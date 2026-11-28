@@ -48,6 +48,16 @@ fn cluster_value_follows_each_parser() {
     assert_eq!(o(None, 'a', "b+"), None);
 }
 
+#[test] // CC-7 review round 1, F1: an empty rest gives no value for every client and arity
+fn cluster_value_of_an_empty_rest_is_none() {
+    for id in ["claude-code", "opencode"] {
+        let f = spec(id).cluster_value;
+        for arity in [None, Some(Arity::None), Some(Arity::Required), Some(Arity::Optional), Some(Arity::Variadic)] {
+            assert_eq!(f(arity, 'r', ""), None, "{id} {arity:?}");
+        }
+    }
+}
+
 #[test]
 fn unlisted_takes_value_follows_each_parser() {
     let c = spec("claude-code").unlisted_takes_value;
