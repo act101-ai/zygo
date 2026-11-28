@@ -186,8 +186,11 @@ const ARG_FLAGS: &[ArgFlag] = &[
 ];
 
 /// Commander: a table letter that takes a value (`arity`) takes all of `rest`; an unlisted letter followed by `=` keeps
-/// `rest` as typed. Any other letter takes nothing.
+/// `rest` as typed. Any other letter, and an empty `rest`, takes nothing.
 fn cluster_value(arity: Option<Arity>, _letter: char, rest: &str) -> Option<(&'static str, &str)> {
+    if rest.is_empty() {
+        return None;
+    }
     match arity {
         Some(a) => (a != Arity::None).then_some(("", rest)),
         None => rest.starts_with('=').then_some(("", rest)),
