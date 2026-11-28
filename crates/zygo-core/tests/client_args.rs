@@ -78,16 +78,19 @@ fn unlisted_takes_value_follows_each_parser() {
 fn subcommand_and_events_off_follow_each_client() {
     let c = spec("claude-code");
     assert_eq!((c.subcommand)(&s(&["mcp", "list"])), None);
-    assert!((c.events_off)(&s(&[]), &["--model", "--bare"]));
-    assert!(!(c.events_off)(&s(&["--bare"]), &[]));
+    assert!((c.events_off)(&s(&[]), &|| vec!["--model", "--bare"]));
+    assert!(!(c.events_off)(&s(&["--bare"]), &Vec::new));
     let o = spec("opencode");
     assert_eq!((o.subcommand)(&s(&["--print-logs", "run", "x"])), Some((1, "run")));
     assert_eq!((o.subcommand)(&s(&["--log-level", "X", "attach"])), Some((2, "attach")));
     assert_eq!((o.subcommand)(&s(&["--", "run"])), None);
-    assert!((o.events_off)(&s(&["--pure"]), &[]));
-    assert!((o.events_off)(&s(&["attach", "u"]), &[]));
-    assert!((o.events_off)(&s(&["run", "--attach", "u"]), &[]));
-    assert!(!(o.events_off)(&s(&["run"]), &[]));
-    assert!(!(o.events_off)(&s(&["--", "--pure"]), &[]));
-    assert!(!(o.events_off)(&s(&[]), &["--bare"]));
+    // CC-7 review round 1, F2: the OpenCode rule reads only the arguments, so it never runs the AU30 walk
+    let no_walk = || -> Vec<&'static str> { panic!("the OpenCode events_off rule ran the walk") };
+    assert!((o.events_off)(&s(&["--pure"]), &no_walk));
+    assert!((o.events_off)(&s(&["attach", "u"]), &no_walk));
+    assert!((o.events_off)(&s(&["run", "--attach", "u"]), &no_walk));
+    assert!(!(o.events_off)(&s(&["run"]), &no_walk));
+    assert!(!(o.events_off)(&s(&["--", "--pure"]), &no_walk));
+    assert!(!(o.events_off)(&s(&[]), &no_walk));
+    assert!(!(o.events_off)(&s(&[]), &|| vec!["--bare"]));
 }
