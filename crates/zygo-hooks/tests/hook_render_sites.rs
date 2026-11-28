@@ -357,7 +357,9 @@ fn member_session_start_bytes_and_plain_text() {
     // `HookOutput::Json(json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": output}}))
     // .to_stdout()` are written to `out`, and `session_start::run_member` returns `HookOutput::None`; `:787` (OpenCode):
     // `Ok(Some(output))`, which `run_member` returns as `HookOutput::Text(output)` (`session_start.rs:147-150`).
-    // `output` is the session text, then the M§7.2 delivery line (two messages in `new/`, no workspace state).
+    // `output` is the session text, then the M§7.2 delivery line (two messages in `new/`, no workspace state). Since
+    // phase 3 FX-33, OpenCode gets the delivery line from the plugin's `message` event, not in the session text, so
+    // its plain text is the session text alone.
     let w = member("claude-code");
     put_new(&w, 2);
     let text = format!("{}\n\nzygo: 2 new messages; read them with mail_read", session_text::build(&SessionView::load(&w.dir).unwrap()));
@@ -369,7 +371,7 @@ fn member_session_start_bytes_and_plain_text() {
     assert_eq!(String::from_utf8(out).unwrap(), want);
     let o = member("opencode");
     put_new(&o, 2);
-    let text = format!("{}\n\nzygo: 2 new messages; read them with mail_read", session_text::build(&SessionView::load(&o.dir).unwrap()));
+    let text = session_text::build(&SessionView::load(&o.dir).unwrap());
     let i = input("opencode", &json!({"input": {"model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}));
     let mut out = Vec::new();
     match session_start::run_member(&i, &o.dir, &o.paths, &o.t.path().join("no-zygo"), &mut out).unwrap() {
