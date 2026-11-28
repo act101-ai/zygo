@@ -184,6 +184,22 @@ fn trim_context_bytes() {
 }
 
 #[test]
+fn trim_error_with_flag_context_bytes() {
+    // Review round 3 F2. 523402a0 `trim.rs:228-238`: `trim_out` fails (a file where the results folder goes, so
+    // `Store::put` fails) while the re-inject flag is set: one stderr line, then `with_context(HookOutput::None, m)` =
+    // `trim.rs:272`: json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": m}}).
+    for id in CLIENTS {
+        let (_t, d, db) = trim_env();
+        set_flag(&d);
+        fs::write(d.results(), b"in the way").unwrap();
+        let m = session_start::mechanics_with_overrides(&d, &SessionView::load(&d).unwrap());
+        let want = format!(r#"{{"hookSpecificOutput":{{"hookEventName":"PostToolUse","additionalContext":{}}}}}"#, q(&m));
+        assert_eq!(trim_out(id, &d, &db, &big_bash()), want, "{id}");
+        assert!(!d.reinject().join(SUB).exists(), "{id}");
+    }
+}
+
+#[test]
 fn trim_tool_output_bytes() {
     // 523402a0 `trim.rs:327-330`: json!({"hookSpecificOutput": {"hookEventName": "PostToolUse",
     // "updatedToolOutput": updated}}).
@@ -382,6 +398,7 @@ mod work {
     /// The `SubagentStop-zygo-code-sub.json` agent id.
     const ZSUB: &str = "acfd66ba917fc3494";
     const OUTPUT: &str = "zygo: do not shorten output with `| head`/`| tail`; zygo stores large results and gives you `result_search`.";
+    const CLAIMS_NOTIFY: &str = "zygo: this subagent did not run its acceptance check after its last edit (`beads:bd-a1b2`).";
     const CLAIMS_ENFORCE: &str = "zygo: run the acceptance check `cargo test -p demo` alone, in the repository you changed, after your last edit, and quote its output in your report; say so if it fails.";
 
     struct Env {
@@ -460,30 +477,49 @@ mod work {
         }
     }
 
+    /// An open unit of `ZSUB` with the check `cargo test -p demo` and no check run; the `SubagentStop` input of `ZSUB`.
+    fn claims_stop(e: &Env) -> Value {
+        let wd = e.sd.work();
+        log::append(&wd, ZSUB, &LogLine { n: 0, ts: 1000, kind: Kind::Begin { unit: "beads:bd-a1b2".into(), round: 1 } }).unwrap();
+        let b = Begin {
+            unit: "beads:bd-a1b2".into(),
+            round: 1,
+            check: "cargo test -p demo".into(),
+            files: vec![],
+            began_at: 1000,
+            offset: 0,
+            session: "S1".into(),
+            agent_type: Some("zygo-code".into()),
+            stopped_at: None,
+            edit_root: None,
+        };
+        std::fs::write(log::begin_path(&wd, ZSUB), serde_json::to_vec(&b).unwrap()).unwrap();
+        let mut stop = fixture("SubagentStop-zygo-code-sub");
+        stop["cwd"] = json!(e.repo);
+        stop
+    }
+
     #[test]
     fn claims_block_bytes() {
         // 523402a0 `guards.rs:153`: json!({"decision": "block", "reason": t}) on "SubagentStop" (`guards.rs:1204`).
         let want = format!(r#"{{"decision":"block","reason":{}}}"#, q(CLAIMS_ENFORCE));
         for id in CLIENTS {
             let e = env();
-            let wd = e.sd.work();
-            log::append(&wd, ZSUB, &LogLine { n: 0, ts: 1000, kind: Kind::Begin { unit: "beads:bd-a1b2".into(), round: 1 } }).unwrap();
-            let b = Begin {
-                unit: "beads:bd-a1b2".into(),
-                round: 1,
-                check: "cargo test -p demo".into(),
-                files: vec![],
-                began_at: 1000,
-                offset: 0,
-                session: "S1".into(),
-                agent_type: Some("zygo-code".into()),
-                stopped_at: None,
-                edit_root: None,
-            };
-            std::fs::write(log::begin_path(&wd, ZSUB), serde_json::to_vec(&b).unwrap()).unwrap();
-            let mut stop = fixture("SubagentStop-zygo-code-sub");
-            stop["cwd"] = json!(e.repo);
+            let stop = claims_stop(&e);
             assert_eq!(run(&e, id, "[guards]\nclaims = \"enforce\"\n", &stop, false, None), want, "{id}");
+        }
+    }
+
+    #[test]
+    fn claims_notify_context_bytes() {
+        // Review round 3 F1. 523402a0 `guards.rs:1197` (`Level::Notify` text) then `guards.rs:1204` `print(..,
+        // "SubagentStop")` = `guards.rs:155`: json!({"hookSpecificOutput": {"hookEventName": hook_event,
+        // "additionalContext": t}}) with hook_event = "SubagentStop".
+        let want = format!(r#"{{"hookSpecificOutput":{{"hookEventName":"SubagentStop","additionalContext":{}}}}}"#, q(CLAIMS_NOTIFY));
+        for id in CLIENTS {
+            let e = env();
+            let stop = claims_stop(&e);
+            assert_eq!(run(&e, id, "[guards]\nclaims = \"notify\"\n", &stop, false, None), want, "{id}");
         }
     }
 
