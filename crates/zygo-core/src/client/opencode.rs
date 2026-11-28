@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::ClientSpec;
+use super::{ClientSpec, Dialect};
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
     id: "opencode",
@@ -15,7 +15,33 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     supported: true,
     status_line: false,
     hook_input: normalize,
+    dialect: Dialect::Anthropic,
+    request_class_header: None,
+    compaction_header: None,
+    agent_id_header: None,
+    agent_type_header: None,
+    window_rewrite: false,
+    passthrough_credential: None,
+    cache_markers: true,
+    redact_skip_tags: &["file", "shell"],
+    // The base content pass applied the Claude Code harness rule to every client; OpenCode keeps it (K-D3).
+    redact_harness_prefixes: &[
+        "<system-reminder>",
+        "<bash-stdout>",
+        "<bash-stderr>",
+        "<system-update>",
+        "Stop hook feedback:",
+        "SubagentStop hook feedback:",
+    ],
+    redact_harness_spans: &["command-name"],
+    mcp_server,
+    lists_compact_tool: false,
 };
+
+/// The server of `name` when it is the MCP tool `tool` in OpenCode's form `<server>_<tool>`.
+pub(super) fn mcp_server<'a>(name: &'a str, tool: &str) -> Option<&'a str> {
+    name.strip_suffix(tool)?.strip_suffix('_')
+}
 
 /// The Claude Code name of an OpenCode tool; any other name is unchanged.
 fn tool_name(t: &str) -> &str {
