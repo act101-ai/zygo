@@ -16,8 +16,6 @@ use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Plugins, Preflight};
 const HINT: &str = "zygo: claude not found on PATH; install Claude Code: https://code.claude.com/docs/en/setup";
 const PT_MODEL: &str = "--passthrough sends model names to the vendor; use a vendor model id";
 const PT_BARE: &str = "--passthrough does not work with --bare: bare mode reads only API keys";
-/// FIX-24 diff review round 3, finding 4: [PT_BARE] when the cause is `CLAUDE_CODE_SIMPLE` in the agent's environment.
-const PT_BARE_ENV: &str = "--passthrough does not work with CLAUDE_CODE_SIMPLE: bare mode reads only API keys";
 const PT_MANAGED: &str = "passthrough needs your claude.ai login; a managed setting replaces it";
 const BAD_AGENTS: &str = "--agents: not a JSON object (or, with --print, a file that holds one)";
 /// §8.5 Flags (FIX-21 round 2 F1): the user's `--settings` values are merged into zygo's file; the line when the merged settings do not set `disableAllHooks: true`.
@@ -52,9 +50,15 @@ pub fn simple_mode(value: Option<&std::ffi::OsStr>) -> bool {
 
 /// Bare mode from the environment that the agent gets: the launch environment after the §8.4 deny list
 /// (`crate::env::child_env`); zygo sets no `CLAUDE_CODE_SIMPLE` itself. The variable name and the rule are the
-/// descriptor's (`ClientSpec::bare_env`).
-fn bare_env(ctx: &LaunchCtx) -> bool {
-    bare_rule().is_some_and(|b| simple_mode(crate::env::child_env(&ctx.env, &ctx.cfg, &[]).0.get(b.name)))
+/// descriptor's (`ClientSpec::bare_env`). Gives the variable name when bare mode is on.
+fn bare_env(ctx: &LaunchCtx) -> Option<&'static str> {
+    bare_rule().filter(|b| simple_mode(crate::env::child_env(&ctx.env, &ctx.cfg, &[]).0.get(b.name))).map(|b| b.name)
+}
+
+/// FIX-24 diff review round 3, finding 4: [PT_BARE] when the cause is the bare-mode variable `name`
+/// (`CLAUDE_CODE_SIMPLE`, from the descriptor) in the agent's environment.
+fn pt_bare_env(name: &str) -> String {
+    format!("--passthrough does not work with {name}: bare mode reads only API keys")
 }
 
 pub struct ClaudeCode {
@@ -655,8 +659,8 @@ impl AgentAdapter for ClaudeCode {
         if has_flag(&ctx.args, "--bare") {
             log.push("degraded: --bare".to_string());
         }
-        if bare_env(ctx) {
-            log.push("degraded: CLAUDE_CODE_SIMPLE".to_string());
+        if let Some(name) = bare_env(ctx) {
+            log.push(format!("degraded: {name}"));
         }
         if !ctx.passthrough
             && ctx.effective_role.is_none()
@@ -683,8 +687,8 @@ impl AgentAdapter for ClaudeCode {
         if has_flag(&ctx.args, "--bare") {
             return Some(PT_BARE.into());
         }
-        if bare_env(ctx) {
-            return Some(PT_BARE_ENV.into());
+        if let Some(name) = bare_env(ctx) {
+            return Some(pt_bare_env(name));
         }
         let c = &ctx.config;
         let is_role = |m: &str| {
