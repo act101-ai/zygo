@@ -24,23 +24,25 @@ fn client_specs_hold_the_concern_4_values() {
     assert!(o.model_aliases.is_empty());
 }
 
+/// The bytes (key order included) of each reply, compared as strings (review round 2 F2). The literals are the
+/// renders of the code at 523402a0, as `crates/zygo-hooks/tests/hook_render.rs` pins them.
 #[test]
 fn hook_output_renders_each_reply_in_the_claude_code_shape() {
     let u = json!({"stdout": "v", "stderr": ""});
     for id in ["claude-code", "opencode"] {
-        let r = spec(id).hook_output;
+        let r = |reply: &HookReply<'_>| (spec(id).hook_output)(reply).to_string();
         for e in ["SessionStart", "SubagentStart", "UserPromptSubmit", "PostToolUse", "PreToolUse", "SubagentStop"] {
             assert_eq!(r(&HookReply::Context { event: e, text: "T" }),
-                json!({"hookSpecificOutput": {"hookEventName": e, "additionalContext": "T"}}), "{id} {e}");
+                format!(r#"{{"hookSpecificOutput":{{"hookEventName":"{e}","additionalContext":"T"}}}}"#), "{id} {e}");
         }
         assert_eq!(r(&HookReply::Deny { reason: "R" }),
-            json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "R"}}), "{id}");
-        assert_eq!(r(&HookReply::Block { reason: "R", suppress_prompt: false }), json!({"decision": "block", "reason": "R"}), "{id}");
+            r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"R"}}"#, "{id}");
+        assert_eq!(r(&HookReply::Block { reason: "R", suppress_prompt: false }), r#"{"decision":"block","reason":"R"}"#, "{id}");
         assert_eq!(r(&HookReply::Block { reason: "R", suppress_prompt: true }),
-            json!({"decision": "block", "reason": "R", "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": true}}), "{id}");
+            r#"{"decision":"block","reason":"R","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}"#, "{id}");
         assert_eq!(r(&HookReply::ToolOutput { output: &u, context: None }),
-            json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": u}}), "{id}");
+            r#"{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":{"stdout":"v","stderr":""}}}"#, "{id}");
         assert_eq!(r(&HookReply::ToolOutput { output: &u, context: Some("M") }),
-            json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": u, "additionalContext": "M"}}), "{id}");
+            r#"{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":{"stdout":"v","stderr":""},"additionalContext":"M"}}"#, "{id}");
     }
 }
