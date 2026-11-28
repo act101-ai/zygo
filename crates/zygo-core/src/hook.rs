@@ -81,7 +81,7 @@ pub enum HookReply<'a> {
     ToolOutput { output: &'a Value, context: Option<&'a str> },
 }
 
-pub type HookFn =fn(&HookInput) -> anyhow::Result<HookOutput>;
+pub type HookFn = fn(&HookInput) -> anyhow::Result<HookOutput>;
 
 /// C6 wrapper: a hook never breaks the agent. Exit code is always 0.
 pub fn guarded(f: &dyn Fn(&[u8]) -> anyhow::Result<HookOutput>, stdin: &[u8]) -> (String, i32) {

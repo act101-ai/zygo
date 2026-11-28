@@ -353,9 +353,7 @@ pub fn run_with_sync(
             {
                 let n = unread_mail(&c);
                 if n > 0 && !matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) {
-                    let reason = crate::mail::delivery_line(n);
-                    let block = HookReply::Block { reason: &reason, suppress_prompt: false };
-                    return Ok(Some((c.view.agent.spec().hook_output)(&block).to_string()));
+                    return Ok(Some(crate::mail::stop_block_for(c.view.agent.spec(), n)));
                 }
             }
             change(&c, &mut |a| {

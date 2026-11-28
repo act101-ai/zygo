@@ -1,9 +1,10 @@
 //! Workspace mail in the session text (M§8a; owner: node ML-9) and the hook delivery texts (M§7.1, M§7.2; owner:
 //! node ML-10).
-use serde_json::json;
 use zygo_config::JOBS;
 use zygo_core::esc;
+use zygo_core::hook::HookReply;
 use zygo_core::paths::Paths;
+use zygo_core::{Agent, ClientSpec};
 use zygo_mail_sync::registry::read_cache;
 use zygo_mail_sync::state::SyncPaths;
 use zygo_workspace::mail::names;
@@ -115,7 +116,14 @@ pub fn delivery_line(n: usize) -> String {
     format!("zygo: {n} new messages; read them with mail_read")
 }
 
-/// The Stop hook output that blocks the end of a turn once for `n` unread messages (M§7.1).
+/// The Stop hook output that blocks the end of a turn once for `n` unread messages (M§7.1), rendered by the client's
+/// `hook_output` (K§6.1.2 concern 3).
+pub fn stop_block_for(spec: &ClientSpec, n: usize) -> String {
+    let reason = delivery_line(n);
+    (spec.hook_output)(&HookReply::Block { reason: &reason, suppress_prompt: false }).to_string()
+}
+
+/// `stop_block_for` of the client that a value with no client names (`Agent::DEFAULT`).
 pub fn stop_block(n: usize) -> String {
-    json!({"decision": "block", "reason": delivery_line(n)}).to_string()
+    stop_block_for(Agent::DEFAULT.spec(), n)
 }
