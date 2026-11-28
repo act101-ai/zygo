@@ -335,6 +335,34 @@ fn workspace_mail_stop_block_bytes() {
     assert_eq!(ws(&w, "stop", &fixture("Stop-main")).as_deref(), Some(r#"{"decision":"block","reason":"zygo: 2 new messages; read them with mail_read"}"#));
 }
 
+#[test]
+fn member_session_start_bytes_and_plain_text() {
+    // Review round 2 F1. 523402a0 `workspace.rs:767-773` (`session_start_with_sync`, Claude Code): the bytes of
+    // `HookOutput::Json(json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": output}}))
+    // .to_stdout()` are written to `out`, and `session_start::run_member` returns `HookOutput::None`; `:787` (OpenCode):
+    // `Ok(Some(output))`, which `run_member` returns as `HookOutput::Text(output)` (`session_start.rs:147-150`).
+    // `output` is the session text, then the M§7.2 delivery line (two messages in `new/`, no workspace state).
+    let w = member("claude-code");
+    put_new(&w, 2);
+    let text = format!("{}\n\nzygo: 2 new messages; read them with mail_read", session_text::build(&SessionView::load(&w.dir).unwrap()));
+    let want = format!(r#"{{"hookSpecificOutput":{{"hookEventName":"SessionStart","additionalContext":{}}}}}"#, q(&text));
+    let mut out = Vec::new();
+    let i = input("claude-code", &fixture("SessionStart-main"));
+    let zygo = w.t.path().join("no-zygo");
+    assert!(matches!(session_start::run_member(&i, &w.dir, &w.paths, &zygo, &mut out).unwrap(), HookOutput::None));
+    assert_eq!(String::from_utf8(out).unwrap(), want);
+    let o = member("opencode");
+    put_new(&o, 2);
+    let text = format!("{}\n\nzygo: 2 new messages; read them with mail_read", session_text::build(&SessionView::load(&o.dir).unwrap()));
+    let i = input("opencode", &json!({"input": {"model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}));
+    let mut out = Vec::new();
+    match session_start::run_member(&i, &o.dir, &o.paths, &o.t.path().join("no-zygo"), &mut out).unwrap() {
+        HookOutput::Text(t) => assert_eq!(t, text),
+        _ => panic!("OpenCode gets plain text"),
+    }
+    assert!(out.is_empty());
+}
+
 // --- zygo-work guards and work hook (`guards::print`, `hooks::deny`), in this crate's build (`preserve_order`). ---
 
 mod work {
