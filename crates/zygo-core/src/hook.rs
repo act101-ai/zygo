@@ -68,7 +68,20 @@ impl HookOutput {
     }
 }
 
-pub type HookFn = fn(&HookInput) -> anyhow::Result<HookOutput>;
+/// A hook's reply in the common form (K§6.1.2 concern 3); `ClientSpec::hook_output` renders it in the client's shape.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HookReply<'a> {
+    /// Text the model gets as context at the hook event `event`.
+    Context { event: &'a str, text: &'a str },
+    /// A `PreToolUse` refusal of the tool call.
+    Deny { reason: &'a str },
+    /// A blocked prompt or stop; `suppress_prompt` also drops the user's prompt (`UserPromptSubmit`).
+    Block { reason: &'a str, suppress_prompt: bool },
+    /// A `PostToolUse` replacement of the tool output, with optional context text.
+    ToolOutput { output: &'a Value, context: Option<&'a str> },
+}
+
+pub type HookFn =fn(&HookInput) -> anyhow::Result<HookOutput>;
 
 /// C6 wrapper: a hook never breaks the agent. Exit code is always 0.
 pub fn guarded(f: &dyn Fn(&[u8]) -> anyhow::Result<HookOutput>, stdin: &[u8]) -> (String, i32) {
