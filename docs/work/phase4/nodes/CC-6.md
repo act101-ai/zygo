@@ -14,7 +14,7 @@
 
 ## Test logic edits
 
-None.
+- fixture crates/zygo-hooks/src/mail.rs — review round 1 F1: `stop_block` renders through `stop_block_for` and the descriptor; `crates/zygo-mail-sync/tests/sync_pass.rs:1100` reads this file with `include_str!` and asserts only that it holds `new messages; read them with mail_read` (in `delivery_line`, unchanged), so the test logic does not change.
 
 ## Plan
 
@@ -237,3 +237,4 @@ Author's checks (2026-11-28):
 - 2026-11-28 review round 1 F3 (known limit, routed to P4-7): the client is read from the session view (`view.agent`) at the `workspace.rs` sites and from the hook input (`input.agent`) at the `session_start.rs`, `role_guard.rs`, `prompt.rs`, `trim.rs`, `guards.rs` and `hooks.rs` sites. Today this gives no difference, because both clients use the Claude Code reply shape. The first client with its own reply shape (P4-7, Codex) must make every site read one source. `docs/work/phase4/nodes/P4-7.md` does not exist yet, so the line is recorded here only.
 - 2026-11-28 review round 1 F4 (rejected): `SessionText` keeps two modes. The third mode of the spec ("at launch in config", K§6.3.3) has no client yet; an unused variant would be a placeholder that no test can reach. It goes in with the client that needs it (P4-7).
 - 2026-11-28 review round 1 F5 (fixed): `crates/zygo-core/src/hook.rs` `pub type HookFn = fn(…` is back to its 523402a0 form (the step 3 edit had dropped the space); the Produces line names the reply kinds as the code has them.
+- 2026-11-28 review round 1 (K-C7): after F1 the gate printed one offence, `fixture crates/zygo-hooks/src/mail.rs`: `crates/zygo-mail-sync/tests/sync_pass.rs:1100` (`idle_member_is_woken_once_busy_member_is_not`) reads `mail.rs` with `include_str!`, so the checker counts it as that test's fixture (D2). The test asserts only that the file holds `new messages; read them with mail_read`; `delivery_line` keeps that text, and the test passes (`cargo test -p zygo-mail-sync --test sync_pass idle_member_is_woken_once_busy_member_is_not`: 1 passed). `## Test logic edits` gets the one `fixture` entry for it; step 7's note ("stays `None.`") held for the planned steps only.
