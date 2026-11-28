@@ -87,7 +87,7 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | CC-4 | Proxy, redaction, usage and work-join client facts (concern 9) read the descriptor | CC-3, RS-6, RS-7 | DONE | judgment | PR #261 merged a081c87b, head 9b3f8280; acceptance exit 0 (1582 passed); cargo test --workspace 4596 passed 0 failed; K-C7 gate ok (275 units); CI green 5/5 (run 46158508752); 3 review rounds |
 | CC-5 | MCP tool naming and `compact` tool listing (concern 5) read the descriptor | CC-4 | DONE | implementation | PR #274 merged 68c61b49, head 3f0903dd; acceptance: cargo test --workspace 4603 passed 0 failed; zygo-proxy 670 passed; K-C7 gate ok (281 units); CI green 5/5 on 3f0903dd |
 | CC-6 | Hook output and session text delivery (concerns 3, 4) read the descriptor | CC-5 | DONE | implementation | PR #275 merged 4c189602, head 8ca92834; acceptance exit 0; zygo-core/hooks/work 989 passed 0 failed; zygo mail_sync_no_content 5 passed; K-C7 gate ok (285 units); CI green 5/5 on 8ca92834; 3 review rounds |
-| CC-7 | Argument grammar and session flags (concern 7) read the descriptor | CC-6 | TODO | implementation | — |
+| CC-7 | Argument grammar and session flags (concern 7) read the descriptor | CC-6 | PLANNED | implementation | — |
 | CC-8 | Pane kind, resume kind, turn events, workspace definition kinds (concern 8); `PaneKind` = `Agent(Agent)` or `Shell` | CC-7, TF-1, TF-6 | TODO | judgment | — |
 | CC-9 | Launch layer: `adapter_for` registry, adapters under `client/`, plugin delivery and env rows (concerns 6, 11), `Plugins` removed | CC-8 | TODO | judgment | — |
 | CC-10 | CLI shims under `cmd/client/`; binary-crate client sites read the registry (concern 10) | CC-9 | TODO | implementation | — |
@@ -250,3 +250,5 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | 2026-11-28 | Known limit for P4-7 (CC-6): SessionText has StartHook and PerRequest; the third mode (at launch in config, K§6.1.2 row 4) comes with the client that needs it; workspace.rs matches are exhaustive, so it fails to compile until handled. |
 | 2026-11-28 | Author's call (CC-6): clippy -D warnings (9 faults) and cargo fmt --check (90 files) fail on code that already failed at the parent; CI runs neither; not a node defect, no node made. |
 | 2026-11-28 | Process note: CC-6 R1 and R2 reviewers each piped one cargo run through grep/rg, against the session rule; results not affected. |
+| 2026-11-28 | CC-7 planned: ClientSpec concern 7 (arg_flags, cluster and unlisted value rules, subcommand, session_args_after, session_id_flags, events_off, bare_env); args::subcommand, session_args_at; K§6.1.1, row 7 rewritten (author's call); 4 new test files; 9 steps. |
+| 2026-11-28 | Author's call (CC-7 plan): args.rs:507's Claude Code clause is removed, not moved: it changes no result (the last letter ends the cluster anyway); parity tests pin it. member.rs:236 and :759-760 stay CC-10's; CC-7 only adds the fields they read. |
