@@ -329,9 +329,9 @@ pub fn has_session_arg(agent: Agent, args: &[String]) -> bool {
 
 /// W§7.2 member.launch.events_off (FIX-24, AU26): the agent of a start with `args` sends no member events, by the
 /// client's "bare" rule (`ClientSpec::events_off`) with the table flags of `args` by the walk of [`filter`] (a flag
-/// value and a token after `--` count as nothing).
+/// value and a token after `--` count as nothing). The walk runs only when the client's rule reads it.
 pub fn events_off(agent: Agent, args: &[String]) -> bool {
-    (agent.spec().events_off)(args, &flags(agent, args))
+    (agent.spec().events_off)(args, &|| flags(agent, args))
 }
 
 /// The subcommand in `args` and its index, by the client's subcommand rule (`ClientSpec::subcommand`); `None` when

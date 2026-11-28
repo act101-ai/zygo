@@ -208,9 +208,9 @@ fn subcommand(_args: &[String]) -> Option<(usize, &str)> {
     None
 }
 
-/// `--bare` among the table flags of the walk (a flag value and a token after `--` count as nothing).
-fn events_off(_args: &[String], flags: &[&str]) -> bool {
-    flags.contains(&"--bare")
+/// `--bare` among the table flags of the walk `flags` (a flag value and a token after `--` count as nothing).
+fn events_off(_args: &[String], flags: &dyn Fn() -> Vec<&'static str>) -> bool {
+    flags().contains(&"--bare")
 }
 
 /// The server of `name` when it is the MCP tool `tool` in Claude Code's form `mcp__<server>__<tool>`.

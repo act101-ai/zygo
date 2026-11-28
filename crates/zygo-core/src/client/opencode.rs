@@ -194,8 +194,8 @@ fn unlisted_takes_value(token: &str, after: Option<&str>) -> bool {
 
 /// A flag `--pure` or `--attach` is a token before `--` with that name before any `=` (a value never starts with `-`,
 /// so such a token is always a flag); the subcommand comes from [`subcommand`]. Events are off with `--pure`, the
-/// subcommand `attach`, or the subcommand `run` with `--attach`.
-fn events_off(args: &[String], _flags: &[&str]) -> bool {
+/// subcommand `attach`, or the subcommand `run` with `--attach`. The rule reads only `args`: it never runs the walk.
+fn events_off(args: &[String], _flags: &dyn Fn() -> Vec<&'static str>) -> bool {
     let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
     let has = |n: &str| args[..end].iter().any(|t| t.starts_with('-') && t.split('=').next() == Some(n));
     has("--pure")

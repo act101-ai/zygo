@@ -128,9 +128,9 @@ pub struct ClientSpec {
     /// The long names of the flags whose one value is the session id of the launch (AU94, concern 7).
     pub session_id_flags: &'static [&'static str],
     /// Whether the client started with the arguments (1st argument) sends no member events (W§7.2
-    /// `member.launch.events_off`, AU26); the 2nd argument is the long name of each table flag in the arguments, in
-    /// order, by AU30's walk (the "bare" rule, concern 7).
-    pub events_off: fn(&[String], &[&str]) -> bool,
+    /// `member.launch.events_off`, AU26); the 2nd argument runs AU30's walk and gives the long name of each table flag
+    /// in the arguments, in order. A rule calls it only when it reads it (the "bare" rule, concern 7).
+    pub events_off: fn(&[String], &dyn Fn() -> Vec<&'static str>) -> bool,
     /// The environment variable that can turn on the client's bare mode (no member events); `None`: none (concern 7).
     pub bare_env: Option<&'static str>,
 }
