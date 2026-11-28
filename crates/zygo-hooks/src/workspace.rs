@@ -21,13 +21,14 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
-use serde_json::{json, Value};
+use serde_json::Value;
 use zygo_core::esc;
 use zygo_core::client::SessionText;
 use zygo_core::hook::{error_line, slash_dispatch, HookOutput, HookReply, SlashDispatch};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{ResumeNote, SessionView};
+use zygo_core::Agent;
 use zygo_mail_sync::env::{Env, NoSeam, SystemClock, TmuxWake};
 use zygo_mail_sync::public::LsRemote;
 use zygo_mail_sync::spawn::ChildSpawner;
@@ -312,7 +313,7 @@ pub fn run_with_sync(
             if payload.get("tool_name").and_then(Value::as_str) == Some("Agent")
                 && let Some(reason) = deny_reason(&c)
             {
-                return Ok(Some(deny_json(reason)));
+                return Ok(Some(deny_json(c.view.agent, reason)));
             }
             if main {
                 change(&c, &mut |a| a.tools_running = a.tools_running.saturating_add(1));
@@ -326,7 +327,8 @@ pub fn run_with_sync(
                 && c.store.phase_unlocked() == Some(Phase::Stopping)
                 && !c.store.op_lock_free()
             {
-                return Ok(Some(json!({"decision": "block", "reason": STOPPING}).to_string()));
+                let block = HookReply::Block { reason: STOPPING, suppress_prompt: false };
+                return Ok(Some((c.view.agent.spec().hook_output)(&block).to_string()));
             }
             if main {
                 change(&c, &mut start_turn);
@@ -336,10 +338,8 @@ pub fn run_with_sync(
                     let n = unread_mail(&c);
                     if n > 0 {
                         let line = crate::mail::delivery_line(n);
-                        return Ok(Some(
-                            json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": line}})
-                                .to_string(),
-                        ));
+                        let reply = HookReply::Context { event: "UserPromptSubmit", text: &line };
+                        return Ok(Some((c.view.agent.spec().hook_output)(&reply).to_string()));
                     }
                 }
             }
@@ -353,7 +353,9 @@ pub fn run_with_sync(
             {
                 let n = unread_mail(&c);
                 if n > 0 && !matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) {
-                    return Ok(Some(crate::mail::stop_block(n)));
+                    let reason = crate::mail::delivery_line(n);
+                    let block = HookReply::Block { reason: &reason, suppress_prompt: false };
+                    return Ok(Some((c.view.agent.spec().hook_output)(&block).to_string()));
                 }
             }
             change(&c, &mut |a| {
@@ -456,9 +458,9 @@ fn deny_reason(c: &Ctx) -> Option<&'static str> {
     }
 }
 
-fn deny_json(reason: &str) -> String {
-    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
-        .to_string()
+/// The `PreToolUse` refusal with `reason`, rendered for `agent`.
+fn deny_json(agent: Agent, reason: &str) -> String {
+    (agent.spec().hook_output)(&HookReply::Deny { reason }).to_string()
 }
 
 /// The id at `key` of a payload (an agent session id, C8, D9, or a subagent id, D7): a non-empty string; a missing

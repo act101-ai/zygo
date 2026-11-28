@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use regex::Regex;
-use serde_json::{json, Value};
-use zygo_core::hook::{HookInput, HookOutput, SlashDispatch};
+use serde_json::Value;
+use zygo_core::hook::{HookInput, HookOutput, HookReply, SlashDispatch};
 use zygo_core::paths::Paths;
 use zygo_core::verbs::VERB_SPECS;
 
@@ -137,11 +137,8 @@ pub fn run_with(input: &HookInput, dispatch: Option<SlashDispatch>, deadline: Du
         // The verb thread died (a panic): an internal error, so the prompt passes (C6; H1 round 4 T1).
         Err(RecvTimeoutError::Disconnected) => return Err(VerbPanicked(verb).into()),
     };
-    Ok(HookOutput::Json(json!({
-        "decision": "block",
-        "reason": format!("zygo: {text}"),
-        "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": true }
-    })))
+    let reason = format!("zygo: {text}");
+    Ok(HookOutput::Json((input.agent.spec().hook_output)(&HookReply::Block { reason: &reason, suppress_prompt: true })))
 }
 
 #[cfg(test)]

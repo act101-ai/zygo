@@ -1,5 +1,4 @@
-use serde_json::json;
-use zygo_core::hook::{HookInput, HookOutput};
+use zygo_core::hook::{HookInput, HookOutput, HookReply};
 use zygo_config::Level;
 use zygo_core::session_dir::SessionDir;
 use zygo_work::log::{self, Kind, LogLine};
@@ -25,9 +24,5 @@ pub fn guard_in(input: &HookInput, dir: Option<&SessionDir>) -> anyhow::Result<H
         // The lead's log is `main` (`agent_of`). `Ok(None)` is a full log: the refusal stands. `Err` is a C6 error.
         log::lock(&dir.work(), "main")?.append(&LogLine { n: 0, ts, kind })?;
     }
-    Ok(HookOutput::Json(json!({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "deny",
-        "permissionDecisionReason": DENY_REASON,
-    }})))
+    Ok(HookOutput::Json((input.agent.spec().hook_output)(&HookReply::Deny { reason: DENY_REASON })))
 }

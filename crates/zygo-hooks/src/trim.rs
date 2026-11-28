@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use zygo_config::ResultsConfig;
-use zygo_core::hook::{error_line, HookInput, HookOutput};
+use zygo_core::hook::{error_line, HookInput, HookOutput, HookReply};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
+use zygo_core::Agent;
 use zygo_results::kind::sniff;
 use zygo_results::shape::{self, command, ShapeInput, Shaped, Shaper, MIN_SAVING_BYTES, SHAPE_MAX_BYTES};
 use zygo_results::view::{shaped_view, size_view};
@@ -228,10 +229,10 @@ fn used(p: &Pending, tool: &str, cfg: &ResultsConfig) -> bool {
 pub fn trim_in_with(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpts) -> anyhow::Result<HookOutput> {
     let m = take_flag(input, dir)?;
     match trim_out(input, dir, usage_db, opts) {
-        Ok(out) => Ok(with_context(out, m)),
+        Ok(updated) => Ok(with_context(input.agent, updated, m)),
         Err(e) if m.is_some() => {
             error_line(&format!("{e:#}"));
-            Ok(with_context(HookOutput::None, m))
+            Ok(with_context(input.agent, None, m))
         }
         Err(e) => Err(e),
     }
@@ -261,32 +262,31 @@ fn take_flag(input: &HookInput, dir: &SessionDir) -> anyhow::Result<Option<Strin
     }
 }
 
-/// `out` with `additionalContext` = `m` added; `out` unchanged when `m` is `None`.
-fn with_context(out: HookOutput, m: Option<String>) -> HookOutput {
-    let Some(m) = m else { return out };
-    match out {
-        HookOutput::Json(mut v) => {
-            v["hookSpecificOutput"]["additionalContext"] = json!(m);
-            HookOutput::Json(v)
-        }
-        _ => HookOutput::Json(json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": m}})),
+/// The hook output of the updated tool output `updated` with the context text `m`, rendered for `agent`: a tool
+/// output reply when `updated` is `Some`, a `PostToolUse` context reply when only `m` is, else nothing.
+fn with_context(agent: Agent, updated: Option<Value>, m: Option<String>) -> HookOutput {
+    let render = agent.spec().hook_output;
+    match (updated, m) {
+        (Some(u), m) => HookOutput::Json(render(&HookReply::ToolOutput { output: &u, context: m.as_deref() })),
+        (None, Some(m)) => HookOutput::Json(render(&HookReply::Context { event: "PostToolUse", text: &m })),
+        (None, None) => HookOutput::None,
     }
 }
 
 /// §10.1, O§7.8: store a result in the session's results directory and return its shaped or head/tail view in its place.
-fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpts) -> anyhow::Result<HookOutput> {
-    let Some((tool, text)) = target(input) else { return Ok(HookOutput::None) };
+fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpts) -> anyhow::Result<Option<Value>> {
+    let Some((tool, text)) = target(input) else { return Ok(None) };
     let sv = SessionView::load(dir)?;
     // §17.1: `overrides.json` is read on every call.
     let ov = Overrides::load(dir);
     let threshold = ov.results_threshold.unwrap_or(sv.trim_threshold_bytes);
     if !ov.results.unwrap_or(sv.results) {
-        return Ok(HookOutput::None);
+        return Ok(None);
     }
-    let Some(p) = pending(input, text, &sv, threshold, opts) else { return Ok(HookOutput::None) };
+    let Some(p) = pending(input, text, &sv, threshold, opts) else { return Ok(None) };
     let cfg = ResultsConfig { trim_threshold_bytes: threshold, head_lines: sv.head_lines, tail_lines: sv.tail_lines, shape: sv.shape };
     if !used(&p, &tool, &cfg) {
-        return Ok(HookOutput::None);
+        return Ok(None);
     }
     // C3: the store's own error text holds paths, so the error is a fixed text.
     let stored = Store::put(&dir.results(), &tool, Some(&sv.session), p.raw.as_bytes()).map_err(|_| anyhow::anyhow!("cannot store the tool result"))?;
@@ -324,10 +324,7 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpt
     if p.clear_stderr {
         updated["stderr"] = json!("");
     }
-    Ok(HookOutput::Json(json!({"hookSpecificOutput": {
-        "hookEventName": "PostToolUse",
-        "updatedToolOutput": updated,
-    }})))
+    Ok(Some(updated))
 }
 
 /// One fixed stderr line; never tool output (C3).
