@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::{flag, AliasRole, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, ModelAlias, SessionText};
+use super::{flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, ModelAlias, SessionText};
 use crate::hook::HookReply;
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
@@ -52,7 +52,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     session_args_after: None,
     session_id_flags: &["--resume", "--session-id"],
     events_off,
-    bare_env: Some("CLAUDE_CODE_SIMPLE"),
+    bare_env: Some(BareEnv { name: "CLAUDE_CODE_SIMPLE", is_on: simple_mode }),
 };
 
 /// fixtures/claude-code/help.txt, and every other root option of Claude Code 2.1.331 that takes a value or must be removed (fixtures/claude-code/options-2.1.331.txt, FIX-31). The table is complete for 2.1.331; a flag that is not here is kept as typed and takes no value (unlisted_takes_value).
@@ -211,6 +211,13 @@ fn subcommand(_args: &[String]) -> Option<(usize, &str)> {
 /// `--bare` among the table flags of the walk `flags` (a flag value and a token after `--` count as nothing).
 fn events_off(_args: &[String], flags: &dyn Fn() -> Vec<&'static str>) -> bool {
     flags().contains(&"--bare")
+}
+
+/// Claude Code's own rule for `CLAUDE_CODE_SIMPLE` (FIX-24 diff review round 3, finding 1): the installed 2.1.331
+/// binary turns bare mode on with `De(process.env.CLAUDE_CODE_SIMPLE)`, where `De` lowers the case, trims, and accepts
+/// one of `1`, `true`, `yes`, `on`. An unset variable (`None`) is not bare mode.
+fn simple_mode(value: Option<&str>) -> bool {
+    value.is_some_and(|v| ["1", "true", "yes", "on"].contains(&v.to_lowercase().trim()))
 }
 
 /// The server of `name` when it is the MCP tool `tool` in Claude Code's form `mcp__<server>__<tool>`.

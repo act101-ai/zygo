@@ -37,17 +37,24 @@ const MANAGED: &str = r"C:\Program Files\ClaudeCode\managed-settings.json";
 #[cfg(not(any(target_os = "macos", windows)))]
 const MANAGED: &str = "/etc/claude-code/managed-settings.json";
 
-/// Claude Code's own rule for `CLAUDE_CODE_SIMPLE` (FIX-24 diff review round 3, finding 1): the installed 2.1.331
-/// binary turns bare mode on with `De(process.env.CLAUDE_CODE_SIMPLE)`, where `De` lowers the case, trims, and accepts
-/// one of `1`, `true`, `yes`, `on`. An unset variable, and a value that is not UTF-8, are not bare mode.
+/// Claude Code's bare-mode variable (`CLAUDE_CODE_SIMPLE`) and its own rule for the value, from the descriptor
+/// (`ClientSpec::bare_env`, K§6.1.2 concern 7; FIX-24 diff review round 3, finding 1).
+fn bare_rule() -> Option<zygo_core::client::BareEnv> {
+    Agent::ClaudeCode.spec().bare_env
+}
+
+/// Whether `value` of Claude Code's bare-mode variable turns bare mode on, by the descriptor's rule (`BareEnv::is_on`:
+/// lower case, trim, one of `1`, `true`, `yes`, `on`). An unset variable, and a value that is not UTF-8, are not bare
+/// mode.
 pub fn simple_mode(value: Option<&std::ffi::OsStr>) -> bool {
-    value.and_then(|v| v.to_str()).is_some_and(|v| ["1", "true", "yes", "on"].contains(&v.to_lowercase().trim()))
+    bare_rule().is_some_and(|b| (b.is_on)(value.and_then(|v| v.to_str())))
 }
 
 /// Bare mode from the environment that the agent gets: the launch environment after the §8.4 deny list
-/// (`crate::env::child_env`); zygo sets no `CLAUDE_CODE_SIMPLE` itself.
+/// (`crate::env::child_env`); zygo sets no `CLAUDE_CODE_SIMPLE` itself. The variable name and the rule are the
+/// descriptor's (`ClientSpec::bare_env`).
 fn bare_env(ctx: &LaunchCtx) -> bool {
-    simple_mode(crate::env::child_env(&ctx.env, &ctx.cfg, &[]).0.get("CLAUDE_CODE_SIMPLE"))
+    bare_rule().is_some_and(|b| simple_mode(crate::env::child_env(&ctx.env, &ctx.cfg, &[]).0.get(b.name)))
 }
 
 pub struct ClaudeCode {

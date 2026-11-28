@@ -131,8 +131,19 @@ pub struct ClientSpec {
     /// `member.launch.events_off`, AU26); the 2nd argument runs AU30's walk and gives the long name of each table flag
     /// in the arguments, in order. A rule calls it only when it reads it (the "bare" rule, concern 7).
     pub events_off: fn(&[String], &dyn Fn() -> Vec<&'static str>) -> bool,
-    /// The environment variable that can turn on the client's bare mode (no member events); `None`: none (concern 7).
-    pub bare_env: Option<&'static str>,
+    /// The environment variable that can turn on the client's bare mode (no member events) and the client's rule for its
+    /// value; `None`: none (concern 7).
+    pub bare_env: Option<BareEnv>,
+}
+
+/// The environment variable that turns on a client's bare mode, and the client's own rule for its value (K§6.1.2
+/// concern 7).
+#[derive(Debug, Clone, Copy)]
+pub struct BareEnv {
+    /// The variable name.
+    pub name: &'static str,
+    /// Whether the value (`None`: unset, or not UTF-8) turns bare mode on.
+    pub is_on: fn(Option<&str>) -> bool,
 }
 
 /// How many value tokens a flag takes, from the pinned `--help` of the client (K§6.1.2 concern 7).
