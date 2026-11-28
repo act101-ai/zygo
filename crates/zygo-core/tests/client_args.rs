@@ -1,0 +1,83 @@
+use zygo_core::client::{ArgClass, Arity};
+use zygo_core::{Agent, ClientSpec};
+
+fn spec(id: &str) -> &'static ClientSpec { id.parse::<Agent>().unwrap().spec() }
+fn s(a: &[&str]) -> Vec<String> { a.iter().map(|t| t.to_string()).collect() }
+fn session_class(c: &ClientSpec) -> Vec<&'static str> {
+    c.arg_flags.iter().filter(|f| f.class == ArgClass::Session).flat_map(|f| f.names.iter().copied()).collect()
+}
+fn row(c: &ClientSpec, long: &str) -> (Arity, ArgClass) {
+    let f = c.arg_flags.iter().find(|f| f.names.last() == Some(&long)).unwrap();
+    (f.arity, f.class)
+}
+
+#[test]
+fn client_specs_hold_the_concern_7_values() {
+    let c = spec("claude-code");
+    assert_eq!(c.arg_flags.len(), 116);
+    assert_eq!(session_class(c), ["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--cloud", "--teleport", "--remote"]);
+    assert_eq!(row(c, "--bare"), (Arity::None, ArgClass::Keep));
+    assert_eq!(row(c, "--settings"), (Arity::Required, ArgClass::PathOrInline));
+    assert_eq!(row(c, "--mcp-config"), (Arity::Variadic, ArgClass::Content));
+    assert_eq!(c.session_args_after, None);
+    assert_eq!(c.session_id_flags, ["--resume", "--session-id"]);
+    assert_eq!(c.bare_env, Some("CLAUDE_CODE_SIMPLE"));
+    let o = spec("opencode");
+    assert_eq!(o.arg_flags.len(), 28);
+    assert_eq!(session_class(o), ["-c", "--continue", "-s", "--session", "--fork"]);
+    assert_eq!(row(o, "--cors"), (Arity::Variadic, ArgClass::Keep));
+    assert_eq!(row(o, "--file"), (Arity::Variadic, ArgClass::Remove));
+    assert_eq!(o.session_args_after, Some("run"));
+    assert_eq!(o.session_id_flags, ["--session"]);
+    assert_eq!(o.bare_env, None);
+}
+
+#[test]
+fn cluster_value_follows_each_parser() {
+    let c = spec("claude-code").cluster_value;
+    assert_eq!(c(Some(Arity::Optional), 'r', "abc"), Some(("", "abc")));
+    assert_eq!(c(Some(Arity::None), 'c', "r"), None);
+    assert_eq!(c(None, 'x', "=1"), Some(("", "=1")));
+    assert_eq!(c(None, 'x', "1"), None);
+    let o = spec("opencode").cluster_value;
+    assert_eq!(o(None, 's', "=ses_1"), Some(("=", "ses_1")));
+    assert_eq!(o(Some(Arity::Required), 'm', "5"), Some(("", "5")));
+    assert_eq!(o(None, 'x', "-"), Some(("", "-")));
+    assert_eq!(o(None, 'a', ".x"), Some(("", ".x")));
+    assert_eq!(o(None, 'a', "b"), None);
+    assert_eq!(o(None, 'a', "b+"), None);
+}
+
+#[test]
+fn unlisted_takes_value_follows_each_parser() {
+    let c = spec("claude-code").unlisted_takes_value;
+    assert!(!c("--foo", Some("bar")));
+    assert!(!c("-x", Some("y")));
+    let o = spec("opencode").unlisted_takes_value;
+    assert!(o("--foo", Some("bar")));
+    assert!(o("-ab", Some("c")));
+    assert!(o("--pure", Some("true")));
+    assert!(!o("--pure", Some("x")));
+    assert!(!o("--foo", Some("-b")));
+    assert!(!o("--foo=1", Some("bar")));
+    assert!(!o("--no-x", Some("y")));
+    assert!(!o("--foo", None));
+}
+
+#[test]
+fn subcommand_and_events_off_follow_each_client() {
+    let c = spec("claude-code");
+    assert_eq!((c.subcommand)(&s(&["mcp", "list"])), None);
+    assert!((c.events_off)(&s(&[]), &["--model", "--bare"]));
+    assert!(!(c.events_off)(&s(&["--bare"]), &[]));
+    let o = spec("opencode");
+    assert_eq!((o.subcommand)(&s(&["--print-logs", "run", "x"])), Some((1, "run")));
+    assert_eq!((o.subcommand)(&s(&["--log-level", "X", "attach"])), Some((2, "attach")));
+    assert_eq!((o.subcommand)(&s(&["--", "run"])), None);
+    assert!((o.events_off)(&s(&["--pure"]), &[]));
+    assert!((o.events_off)(&s(&["attach", "u"]), &[]));
+    assert!((o.events_off)(&s(&["run", "--attach", "u"]), &[]));
+    assert!(!(o.events_off)(&s(&["run"]), &[]));
+    assert!(!(o.events_off)(&s(&["--", "--pure"]), &[]));
+    assert!(!(o.events_off)(&s(&[]), &["--bare"]));
+}
