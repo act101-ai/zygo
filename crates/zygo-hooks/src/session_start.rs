@@ -5,8 +5,9 @@
 use std::io::Write;
 use std::path::Path;
 
-use serde_json::{json, Value};
-use zygo_core::hook::{error_line, HookInput, HookOutput};
+use serde_json::Value;
+use zygo_core::client::SessionText;
+use zygo_core::hook::{error_line, HookInput, HookOutput, HookReply};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -43,8 +44,8 @@ fn subagent(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput> {
         return Ok(HookOutput::None);
     }
     let v = SessionView::load(dir)?;
-    Ok(HookOutput::Json(json!({"hookSpecificOutput": {"hookEventName": "SubagentStart",
-        "additionalContext": mechanics_with_overrides(dir, &v)}})))
+    let m = mechanics_with_overrides(dir, &v);
+    Ok(HookOutput::Json((input.agent.spec().hook_output)(&HookReply::Context { event: "SubagentStart", text: &m })))
 }
 
 /// T§7.2 item 2: `session-start --event subagent` (the OpenCode transform for a request on a `zygo/` model that is
@@ -73,13 +74,13 @@ fn with_overrides(dir: &SessionDir, v: &SessionView) -> SessionView {
     v
 }
 
-/// The hook output of `text` for `agent`.
+/// The hook output of `text` for `agent`, by the client's session text delivery mode.
 fn output(agent: Agent, text: String) -> HookOutput {
-    match agent {
-        Agent::ClaudeCode => {
-            HookOutput::Json(json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
+    match agent.spec().session_text {
+        SessionText::StartHook => {
+            HookOutput::Json((agent.spec().hook_output)(&HookReply::Context { event: "SessionStart", text: &text }))
         }
-        _ => HookOutput::Text(text),
+        SessionText::PerRequest => HookOutput::Text(text),
     }
 }
 

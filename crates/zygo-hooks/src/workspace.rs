@@ -23,11 +23,11 @@ use std::time::Duration;
 use anyhow::{anyhow, bail};
 use serde_json::{json, Value};
 use zygo_core::esc;
-use zygo_core::hook::{error_line, slash_dispatch, HookOutput, SlashDispatch};
+use zygo_core::client::SessionText;
+use zygo_core::hook::{error_line, slash_dispatch, HookOutput, HookReply, SlashDispatch};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{ResumeNote, SessionView};
-use zygo_core::Agent;
 use zygo_mail_sync::env::{Env, NoSeam, SystemClock, TmuxWake};
 use zygo_mail_sync::public::LsRemote;
 use zygo_mail_sync::spawn::ChildSpawner;
@@ -322,7 +322,7 @@ pub fn run_with_sync(
         "prompt" => {
             // AU86, D4: a Claude Code prompt while `down` holds `op.lock` in `stopping` is blocked and changes
             // nothing; an OpenCode prompt is never blocked, and `draining` blocks no prompt.
-            if matches!(c.view.agent, Agent::ClaudeCode)
+            if c.view.agent.spec().blocks_prompt_while_stopping
                 && c.store.phase_unlocked() == Some(Phase::Stopping)
                 && !c.store.op_lock_free()
             {
@@ -332,7 +332,7 @@ pub fn run_with_sync(
                 change(&c, &mut start_turn);
                 // M§7.2, ML-10 D3: a Claude Code prompt adds the delivery line; the OpenCode plugin drops this output
                 // and gets the line from the per-request session text.
-                if matches!(c.view.agent, Agent::ClaudeCode) {
+                if c.view.agent.spec().session_text == SessionText::StartHook {
                     let n = unread_mail(&c);
                     if n > 0 {
                         let line = crate::mail::delivery_line(n);
@@ -746,7 +746,7 @@ pub fn session_start_with_sync(
     sync: &Env,
 ) -> anyhow::Result<Option<String>> {
     // The OpenCode call runs per model request: a marker that fails its check writes no line there (D6).
-    let log = matches!(view.agent, Agent::ClaudeCode);
+    let log = view.agent.spec().session_text == SessionText::StartHook;
     let Some(c) = ctx_of("session-start", dir, view.clone(), paths, log) else { return Ok(Some(text.to_string())) };
     let inputs = view.workspace.as_ref().and_then(|w| w.resume_note.as_ref());
     // M§8a item 1: item 8 after the mechanics text, before the resume note, from `workspace.json` read at this start,
@@ -764,11 +764,12 @@ pub fn session_start_with_sync(
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    match view.agent {
-        Agent::ClaudeCode => {
-            let rendered = HookOutput::Json(
-                json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": output}}),
-            )
+    match view.agent.spec().session_text {
+        SessionText::StartHook => {
+            let rendered = HookOutput::Json((view.agent.spec().hook_output)(&HookReply::Context {
+                event: "SessionStart",
+                text: &output,
+            }))
             .to_stdout();
             out.write_all(rendered.as_bytes())?;
             out.flush()?;
@@ -783,6 +784,6 @@ pub fn session_start_with_sync(
             }
             Ok(None)
         }
-        Agent::OpenCode => Ok(Some(output)),
+        SessionText::PerRequest => Ok(Some(output)),
     }
 }
