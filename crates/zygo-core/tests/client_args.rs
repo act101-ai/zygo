@@ -21,7 +21,7 @@ fn client_specs_hold_the_concern_7_values() {
     assert_eq!(row(c, "--mcp-config"), (Arity::Variadic, ArgClass::Content));
     assert_eq!(c.session_args_after, None);
     assert_eq!(c.session_id_flags, ["--resume", "--session-id"]);
-    assert_eq!(c.bare_env, Some("CLAUDE_CODE_SIMPLE"));
+    assert_eq!(c.bare_env.map(|b| b.name), Some("CLAUDE_CODE_SIMPLE"));
     let o = spec("opencode");
     assert_eq!(o.arg_flags.len(), 28);
     assert_eq!(session_class(o), ["-c", "--continue", "-s", "--session", "--fork"]);
@@ -29,7 +29,7 @@ fn client_specs_hold_the_concern_7_values() {
     assert_eq!(row(o, "--file"), (Arity::Variadic, ArgClass::Remove));
     assert_eq!(o.session_args_after, Some("run"));
     assert_eq!(o.session_id_flags, ["--session"]);
-    assert_eq!(o.bare_env, None);
+    assert_eq!(o.bare_env.map(|b| b.name), None);
 }
 
 #[test]
@@ -48,14 +48,29 @@ fn cluster_value_follows_each_parser() {
     assert_eq!(o(None, 'a', "b+"), None);
 }
 
-#[test] // CC-7 review round 1, F1: an empty rest gives no value for every client and arity
+#[test] // CC-7 review round 1, F1 (round 2, F3: every client): an empty rest gives no value for every arity
 fn cluster_value_of_an_empty_rest_is_none() {
-    for id in ["claude-code", "opencode"] {
-        let f = spec(id).cluster_value;
+    for agent in Agent::ALL {
+        let f = agent.spec().cluster_value;
         for arity in [None, Some(Arity::None), Some(Arity::Required), Some(Arity::Optional), Some(Arity::Variadic)] {
-            assert_eq!(f(arity, 'r', ""), None, "{id} {arity:?}");
+            assert_eq!(f(arity, 'r', ""), None, "{} {arity:?}", agent.spec().id);
         }
     }
+}
+
+#[test] // CC-7 review round 2, F1: the bare-mode variable and its value rule are the descriptor's
+fn bare_env_holds_the_name_and_the_value_rule() {
+    let b = spec("claude-code").bare_env.unwrap();
+    assert_eq!(b.name, "CLAUDE_CODE_SIMPLE");
+    // Claude Code 2.1.331's rule: lower case, trim, one of 1, true, yes, on
+    for v in ["1", "true", "yes", "on", "TRUE", "True", "YES", "On", " yes ", "\tON\n", " 1", "1 "] {
+        assert!((b.is_on)(Some(v)), "{v:?}");
+    }
+    for v in ["false", "no", "off", "2", " 0", "0", "", " ", "y", "1 1", "t", "yes!"] {
+        assert!(!(b.is_on)(Some(v)), "{v:?}");
+    }
+    assert!(!(b.is_on)(None), "unset");
+    assert!(spec("opencode").bare_env.is_none());
 }
 
 #[test]
