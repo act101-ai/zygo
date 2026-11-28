@@ -19,6 +19,8 @@ None.
 
 ## Plan
 
+Parent: 0c61b46401264327a374e2b83da1a3285be491b6
+
 Written when the node starts. Its first line is `Parent: <40-hex>`, the commit this node's layer starts from. Step 1 writes it; this file has no `Parent:` line until step 1.
 
 Planning base: `phase-4` at `4c189602` (2026-11-28; CC-6 merged; the later planning commits change only `docs/`). `git diff --stat b324e1dc 4c189602 -- crates/zygo-workspace/src/args.rs crates/zygo-workspace/tests/args.rs crates/zygo-launch/src/launcher.rs crates/zygo/src/cmd/member.rs crates/zygo-launch/src/claude_code.rs crates/zygo-launch/src/opencode.rs` is empty, so every CC-1 row of this node keeps its base line. Every line number below is at `4c189602`.
@@ -93,7 +95,7 @@ Interfaces (live at `4c189602`):
 
 Steps (TMPDIR and CARGO_TARGET_DIR for every cargo run: `TMPDIR=/home/kagemartin/.cache/zygo-phase4-tmp CARGO_TARGET_DIR=/home/kagemartin/.cache/zygo-phase4-target/CC-7`; a temp folder outside any git checkout, 2026-11-26 Log):
 
-- [ ] 1. **Parent line.** When the node starts, insert as the first line under `## Plan` the line `Parent: <40-hex>` = `git merge-base HEAD <layer base branch>`, where the layer base branch is the branch of the open layer directly below this one, or `origin/phase-4` when the stack below is empty (Workflows (2); CC-2 Definitions "Parent"). CC-12's layer is open but shares no file with this node, so the layer branches from `origin/phase-4`. After every merge into the node branch, recompute the line and rewrite it in the merge commit. Check: `sed -n 's/^Parent: \([0-9a-f]\{40\}\)$/\1/p' docs/work/phase4/nodes/CC-7.md` prints exactly one hash, equal to `git merge-base HEAD <layer base branch>`. Commit `docs(work): CC-7 parent`.
+- [x] 1. **Parent line.** When the node starts, insert as the first line under `## Plan` the line `Parent: <40-hex>` = `git merge-base HEAD <layer base branch>`, where the layer base branch is the branch of the open layer directly below this one, or `origin/phase-4` when the stack below is empty (Workflows (2); CC-2 Definitions "Parent"). CC-12's layer is open but shares no file with this node, so the layer branches from `origin/phase-4`. After every merge into the node branch, recompute the line and rewrite it in the merge commit. Check: `sed -n 's/^Parent: \([0-9a-f]\{40\}\)$/\1/p' docs/work/phase4/nodes/CC-7.md` prints exactly one hash, equal to `git merge-base HEAD <layer base branch>`. Commit `docs(work): CC-7 parent`.
 - [ ] 2. **Tests**, four new files (K-C7 does not check a file that is new in the node). No new test names an `Agent` variant by path (CC-13, CC-14): a client comes from its id.
   - `crates/zygo-core/tests/client_args.rs` (fails first: the types and fields do not exist):
     ```rust
