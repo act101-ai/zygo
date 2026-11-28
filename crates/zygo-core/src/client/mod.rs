@@ -9,6 +9,8 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use crate::hook::HookReply;
+
 mod claude_code;
 mod opencode;
 
@@ -46,7 +48,8 @@ static IDS: [&str; Agent::COUNT] = {
 };
 
 /// The facts of one client that do not need a behavior (K§6.1.2): concern 1 (identity and updates),
-/// concern 2 (hook input), concern 5 (MCP tool naming) and concern 9 (proxy, redaction, usage and work-join policy).
+/// concern 2 (hook input), concern 3 (hook output), concern 4 (session text delivery), concern 5 (MCP tool naming)
+/// and concern 9 (proxy, redaction, usage and work-join policy).
 /// Each client's value is in its own file of this module.
 #[derive(Debug, Clone)]
 pub struct ClientSpec {
@@ -97,6 +100,39 @@ pub struct ClientSpec {
     pub mcp_server: for<'a> fn(&'a str, &str) -> Option<&'a str>,
     /// zygo's MCP server lists its `compact` tool to the client (when `features.compact_tool` is on, §10.2.3).
     pub lists_compact_tool: bool,
+    /// Renders a common hook reply as the client's hook output (concern 3).
+    pub hook_output: fn(&HookReply<'_>) -> Value,
+    /// How the client gets the §8.6 session text (concern 4).
+    pub session_text: SessionText,
+    /// The rows of the alias sentence (§8.6 item 5), in sentence order; empty: no alias sentence (concern 4).
+    pub model_aliases: &'static [ModelAlias],
+    /// A prompt sent while the workspace is stopping is blocked (AU86, concern 4).
+    pub blocks_prompt_while_stopping: bool,
+}
+
+/// How the client gets the §8.6 session text (K§6.1.2 concern 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionText {
+    /// At session start, as `HookReply::Context` of `SessionStart`.
+    StartHook,
+    /// On every model request, as plain text that the client's plugin adds.
+    PerRequest,
+}
+
+/// One row of the alias sentence (§8.6 item 5): a model alias and the subagent it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelAlias {
+    pub alias: &'static str,
+    pub role: AliasRole,
+}
+
+/// The subagent of a model alias.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AliasRole {
+    /// The `zygo-<role>` subagent.
+    Role(&'static str),
+    /// The premium subagent that fits the task: the enabled text roles.
+    Premium,
 }
 
 impl Agent {

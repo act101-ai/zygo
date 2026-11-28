@@ -21,9 +21,10 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
-use serde_json::{json, Value};
+use serde_json::Value;
 use zygo_core::esc;
-use zygo_core::hook::{error_line, slash_dispatch, HookOutput, SlashDispatch};
+use zygo_core::client::SessionText;
+use zygo_core::hook::{error_line, slash_dispatch, HookOutput, HookReply, SlashDispatch};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{ResumeNote, SessionView};
@@ -312,7 +313,7 @@ pub fn run_with_sync(
             if payload.get("tool_name").and_then(Value::as_str) == Some("Agent")
                 && let Some(reason) = deny_reason(&c)
             {
-                return Ok(Some(deny_json(reason)));
+                return Ok(Some(deny_json(c.view.agent, reason)));
             }
             if main {
                 change(&c, &mut |a| a.tools_running = a.tools_running.saturating_add(1));
@@ -322,25 +323,27 @@ pub fn run_with_sync(
         "prompt" => {
             // AU86, D4: a Claude Code prompt while `down` holds `op.lock` in `stopping` is blocked and changes
             // nothing; an OpenCode prompt is never blocked, and `draining` blocks no prompt.
-            if matches!(c.view.agent, Agent::ClaudeCode)
+            if c.view.agent.spec().blocks_prompt_while_stopping
                 && c.store.phase_unlocked() == Some(Phase::Stopping)
                 && !c.store.op_lock_free()
             {
-                return Ok(Some(json!({"decision": "block", "reason": STOPPING}).to_string()));
+                let block = HookReply::Block { reason: STOPPING, suppress_prompt: false };
+                return Ok(Some((c.view.agent.spec().hook_output)(&block).to_string()));
             }
             if main {
                 change(&c, &mut start_turn);
                 // M§7.2, ML-10 D3: a Claude Code prompt adds the delivery line; the OpenCode plugin drops this output
                 // and gets the line from the per-request session text.
-                if matches!(c.view.agent, Agent::ClaudeCode) {
-                    let n = unread_mail(&c);
-                    if n > 0 {
-                        let line = crate::mail::delivery_line(n);
-                        return Ok(Some(
-                            json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": line}})
-                                .to_string(),
-                        ));
+                match c.view.agent.spec().session_text {
+                    SessionText::StartHook => {
+                        let n = unread_mail(&c);
+                        if n > 0 {
+                            let line = crate::mail::delivery_line(n);
+                            let reply = HookReply::Context { event: "UserPromptSubmit", text: &line };
+                            return Ok(Some((c.view.agent.spec().hook_output)(&reply).to_string()));
+                        }
                     }
+                    SessionText::PerRequest => {}
                 }
             }
         }
@@ -353,7 +356,7 @@ pub fn run_with_sync(
             {
                 let n = unread_mail(&c);
                 if n > 0 && !matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) {
-                    return Ok(Some(crate::mail::stop_block(n)));
+                    return Ok(Some(crate::mail::stop_block_for(c.view.agent.spec(), n)));
                 }
             }
             change(&c, &mut |a| {
@@ -456,9 +459,9 @@ fn deny_reason(c: &Ctx) -> Option<&'static str> {
     }
 }
 
-fn deny_json(reason: &str) -> String {
-    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
-        .to_string()
+/// The `PreToolUse` refusal with `reason`, rendered for `agent`.
+fn deny_json(agent: Agent, reason: &str) -> String {
+    (agent.spec().hook_output)(&HookReply::Deny { reason }).to_string()
 }
 
 /// The id at `key` of a payload (an agent session id, C8, D9, or a subagent id, D7): a non-empty string; a missing
@@ -746,7 +749,10 @@ pub fn session_start_with_sync(
     sync: &Env,
 ) -> anyhow::Result<Option<String>> {
     // The OpenCode call runs per model request: a marker that fails its check writes no line there (D6).
-    let log = matches!(view.agent, Agent::ClaudeCode);
+    let log = match view.agent.spec().session_text {
+        SessionText::StartHook => true,
+        SessionText::PerRequest => false,
+    };
     let Some(c) = ctx_of("session-start", dir, view.clone(), paths, log) else { return Ok(Some(text.to_string())) };
     let inputs = view.workspace.as_ref().and_then(|w| w.resume_note.as_ref());
     // M§8a item 1: item 8 after the mechanics text, before the resume note, from `workspace.json` read at this start,
@@ -764,11 +770,12 @@ pub fn session_start_with_sync(
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    match view.agent {
-        Agent::ClaudeCode => {
-            let rendered = HookOutput::Json(
-                json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": output}}),
-            )
+    match view.agent.spec().session_text {
+        SessionText::StartHook => {
+            let rendered = HookOutput::Json((view.agent.spec().hook_output)(&HookReply::Context {
+                event: "SessionStart",
+                text: &output,
+            }))
             .to_stdout();
             out.write_all(rendered.as_bytes())?;
             out.flush()?;
@@ -783,6 +790,6 @@ pub fn session_start_with_sync(
             }
             Ok(None)
         }
-        Agent::OpenCode => Ok(Some(output)),
+        SessionText::PerRequest => Ok(Some(output)),
     }
 }

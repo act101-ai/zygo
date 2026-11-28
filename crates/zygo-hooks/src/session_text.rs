@@ -1,7 +1,7 @@
 //! §8.6 session text and the mechanics text shared with the subagent prompts.
 
+use zygo_core::client::AliasRole;
 use zygo_core::session_view::SessionView;
-use zygo_core::Agent;
 
 const REDACT: &str = "`[REDACTED:<id>]` marks a secret zygo removed; never write it into a file.";
 /// §8.6 item 7: the attribution sentence, always in (operator, 2026-11-22).
@@ -79,24 +79,28 @@ fn text_roles(v: &SessionView) -> Vec<String> {
     TEXT_ROLES.iter().filter(|r| enabled(v, r)).map(|r| format!("zygo-{r}")).collect()
 }
 
+/// §8.6 item 5: the alias sentence of the client's model alias table, in table order; an empty table gives none.
 fn alias(v: &SessionView) -> Option<String> {
-    if v.agent != Agent::ClaudeCode {
+    let table = v.agent.spec().model_aliases;
+    if table.is_empty() {
         return None;
     }
     let mut clauses: Vec<String> = Vec::new();
-    if enabled(v, "read") {
-        clauses.push("`haiku` is `zygo-read`".into());
-    }
-    if enabled(v, "code") {
-        clauses.push("`sonnet` is `zygo-code`".into());
-    }
-    let t = text_roles(v);
-    if !t.is_empty() {
-        let names: Vec<&str> = t.iter().map(String::as_str).collect();
-        clauses.push(format!("`opus` is the premium subagent that fits the task ({})", list(&names)));
-    }
-    if enabled(v, "design") {
-        clauses.push("`fable` is `zygo-design`".into());
+    for a in table {
+        match a.role {
+            AliasRole::Role(r) => {
+                if enabled(v, r) {
+                    clauses.push(format!("`{}` is `zygo-{r}`", a.alias));
+                }
+            }
+            AliasRole::Premium => {
+                let t = text_roles(v);
+                if !t.is_empty() {
+                    let names: Vec<&str> = t.iter().map(String::as_str).collect();
+                    clauses.push(format!("`{}` is the premium subagent that fits the task ({})", a.alias, list(&names)));
+                }
+            }
+        }
     }
     Some(if clauses.is_empty() {
         format!("{ALIAS_HEAD} {ALIAS_TAIL}")

@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{ClientSpec, Dialect};
+use super::{ClientSpec, Dialect, SessionText};
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
     id: "opencode",
@@ -36,6 +36,11 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     redact_harness_spans: &["command-name"],
     mcp_server,
     lists_compact_tool: false,
+    // The OpenCode plugin reads the Claude Code shape (`hookSpecificOutput`).
+    hook_output: super::claude_code::hook_output,
+    session_text: SessionText::PerRequest,
+    model_aliases: &[],
+    blocks_prompt_while_stopping: false,
 };
 
 /// The server of `name` when it is the MCP tool `tool` in OpenCode's form `<server>_<tool>`.
