@@ -114,6 +114,7 @@ pub struct ClientSpec {
     /// (3rd argument, never empty), with the separator that a kept token writes before the saved value; `None`: no value
     /// from the token. The 1st argument is the arity of the letter's table flag, `None` when the table does not hold it
     /// (concern 7).
+    #[allow(clippy::type_complexity)]
     pub cluster_value: for<'a> fn(Option<Arity>, char, &'a str) -> Option<(&'static str, &'a str)>,
     /// Whether a flag token that the table does not hold (1st argument; `-<letter>` for the last letter of a short
     /// cluster) takes the next token (2nd argument) as its value (concern 7).
