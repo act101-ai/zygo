@@ -18,6 +18,8 @@ None.
 
 ## Plan
 
+Parent: 523402a0fbe46574e78db91cc4d57b0801284b74
+
 Step 1 writes the first line of this section: `Parent: <40-hex>`, the commit this node's layer starts from. This file has no `Parent:` line until step 1.
 
 Planning base: `phase-4` at `68c61b49` (2026-11-28; CC-5 merged; the later planning commits change only `docs/`). Since the inventory base `b324e1dc`, `crates/zygo-hooks/src/` is unchanged, so every CC-1 row of `zygo-hooks` keeps its line. `crates/zygo-work/src/hooks.rs` changed in CC-5 (`nav_tool`): the rows `:171`, `:196`, `:197` keep their lines, `:445` is now `:439`. `crates/zygo-work/src/guards.rs` is unchanged. `crates/zygo-core/src/hook.rs` changed in CC-3 (`guarded` is now `:73-90`).
@@ -110,7 +112,7 @@ Descriptor values (K-D3: today's behavior):
 
 Steps:
 
-- [ ] 1. **Parent line.** When the node starts, insert as the first line under `## Plan` the line `Parent: <40-hex>` = `git merge-base HEAD <layer base branch>`, where the layer base branch is the branch of the open layer directly below this one, or `origin/phase-4` when the stack below is empty (Workflows (2); CC-2 Definitions "Parent"). CC-12's layer is open but shares no file with this node, so the layer branches from `origin/phase-4`. After every merge into the node branch, recompute the line and rewrite it in the merge commit. Check: `sed -n 's/^Parent: \([0-9a-f]\{40\}\)$/\1/p' docs/work/phase4/nodes/CC-6.md` prints exactly one hash, equal to `git merge-base HEAD <layer base branch>`. Commit `docs(work): CC-6 parent`.
+- [x] 1. **Parent line.** When the node starts, insert as the first line under `## Plan` the line `Parent: <40-hex>` = `git merge-base HEAD <layer base branch>`, where the layer base branch is the branch of the open layer directly below this one, or `origin/phase-4` when the stack below is empty (Workflows (2); CC-2 Definitions "Parent"). CC-12's layer is open but shares no file with this node, so the layer branches from `origin/phase-4`. After every merge into the node branch, recompute the line and rewrite it in the merge commit. Check: `sed -n 's/^Parent: \([0-9a-f]\{40\}\)$/\1/p' docs/work/phase4/nodes/CC-6.md` prints exactly one hash, equal to `git merge-base HEAD <layer base branch>`. Commit `docs(work): CC-6 parent`.
 - [ ] 2. **Failing tests**, two new files (K-C7 does not check a file that is new in the node). No test names an `Agent` variant by path (CC-13, CC-14): a client comes from its id.
   - `crates/zygo-core/tests/client_hooks.rs`:
     ```rust
