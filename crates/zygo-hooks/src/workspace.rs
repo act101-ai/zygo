@@ -334,13 +334,16 @@ pub fn run_with_sync(
                 change(&c, &mut start_turn);
                 // M§7.2, ML-10 D3: a Claude Code prompt adds the delivery line; the OpenCode plugin drops this output
                 // and gets the line from the per-request session text.
-                if c.view.agent.spec().session_text == SessionText::StartHook {
-                    let n = unread_mail(&c);
-                    if n > 0 {
-                        let line = crate::mail::delivery_line(n);
-                        let reply = HookReply::Context { event: "UserPromptSubmit", text: &line };
-                        return Ok(Some((c.view.agent.spec().hook_output)(&reply).to_string()));
+                match c.view.agent.spec().session_text {
+                    SessionText::StartHook => {
+                        let n = unread_mail(&c);
+                        if n > 0 {
+                            let line = crate::mail::delivery_line(n);
+                            let reply = HookReply::Context { event: "UserPromptSubmit", text: &line };
+                            return Ok(Some((c.view.agent.spec().hook_output)(&reply).to_string()));
+                        }
                     }
+                    SessionText::PerRequest => {}
                 }
             }
         }
@@ -746,7 +749,10 @@ pub fn session_start_with_sync(
     sync: &Env,
 ) -> anyhow::Result<Option<String>> {
     // The OpenCode call runs per model request: a marker that fails its check writes no line there (D6).
-    let log = view.agent.spec().session_text == SessionText::StartHook;
+    let log = match view.agent.spec().session_text {
+        SessionText::StartHook => true,
+        SessionText::PerRequest => false,
+    };
     let Some(c) = ctx_of("session-start", dir, view.clone(), paths, log) else { return Ok(Some(text.to_string())) };
     let inputs = view.workspace.as_ref().and_then(|w| w.resume_note.as_ref());
     // M§8a item 1: item 8 after the mechanics text, before the resume note, from `workspace.json` read at this start,
