@@ -1,9 +1,9 @@
 # CC-7 — Argument grammar and session flags (concern 7) read the descriptor
 
 **Spec:** docs/specs/2026-11-25-client-model-design.md K§6.1.2 concern 7, K§6.1.1 (pure-function types), K§9 (P4-6: `args.rs`, `launcher.rs`), K-D3
-**Files:** `crates/zygo-core/src/client/mod.rs`, `crates/zygo-core/src/client/claude_code.rs`, `crates/zygo-core/src/client/opencode.rs`, `crates/zygo-workspace/src/args.rs`, `crates/zygo-launch/src/launcher.rs`, `crates/zygo-workspace/tests/args.rs` (from the CC-1 inventory at `b324e1dc`, round 2), `crates/zygo-core/tests/client_args.rs` (new), `crates/zygo-workspace/tests/args_spec.rs` (new), `crates/zygo-workspace/tests/args_parity.rs` (new), `crates/zygo-launch/tests/session_args.rs` (new) (CC-7 plan)
+**Files:** `crates/zygo-core/src/client/mod.rs`, `crates/zygo-core/src/client/claude_code.rs`, `crates/zygo-core/src/client/opencode.rs`, `crates/zygo-workspace/src/args.rs`, `crates/zygo-launch/src/launcher.rs`, `crates/zygo-workspace/tests/args.rs` (from the CC-1 inventory at `b324e1dc`, round 2), `crates/zygo-core/tests/client_args.rs` (new), `crates/zygo-workspace/tests/args_spec.rs` (new), `crates/zygo-workspace/tests/args_parity.rs` (new), `crates/zygo-launch/tests/session_args.rs` (new) (CC-7 plan), `crates/zygo-launch/src/claude_code.rs` (`simple_mode`, `bare_env` read `spec().bare_env`; CC-7 review round 2, F1)
 **Consumes:** `Agent::spec` (CC-3), `ClientSpec` (CC-3), `inventory` (CC-1), `check-test-edits.sh` (CC-2)
-**Produces:** `ClientSpec` concern 7 fields: the flag table, the subcommand rule, the session-flag names, the insertion point of session arguments, the "bare" rule (names: the builder's, K§10); kept unchanged: the signatures of `zygo_workspace::args::{occurrences, flags, has_session_arg}` at `b324e1dc` (the CC-9 adapter rows call them, so CC-7 makes no adapter edit; CC-1 round 1, F8). Exact (CC-7 plan): `zygo_core::client::{Arity, ArgClass, ArgFlag}`; `ClientSpec` fields `arg_flags: &'static [ArgFlag]`, `cluster_value: for<'a> fn(Option<Arity>, char, &'a str) -> Option<(&'static str, &'a str)>`, `unlisted_takes_value: fn(&str, Option<&str>) -> bool`, `subcommand: for<'a> fn(&'a [String]) -> Option<(usize, &'a str)>`, `session_args_after: Option<&'static str>`, `session_id_flags: &'static [&'static str]`, `events_off: fn(&[String], &dyn Fn() -> Vec<&'static str>) -> bool` (CC-7 review round 1, F2), `bare_env: Option<&'static str>`; `zygo_workspace::args::subcommand(agent: Agent, args: &[String]) -> Option<(usize, &str)>`, `zygo_workspace::args::session_args_at(agent: Agent, args: &[String]) -> usize`; removed: `zygo_workspace::args::opencode_subcommand`
+**Produces:** `ClientSpec` concern 7 fields: the flag table, the subcommand rule, the session-flag names, the insertion point of session arguments, the "bare" rule (names: the builder's, K§10); kept unchanged: the signatures of `zygo_workspace::args::{occurrences, flags, has_session_arg}` at `b324e1dc` (the CC-9 adapter rows call them, so CC-7 makes no adapter edit; CC-1 round 1, F8). Exact (CC-7 plan): `zygo_core::client::{Arity, ArgClass, ArgFlag, BareEnv}`; `ClientSpec` fields `arg_flags: &'static [ArgFlag]`, `cluster_value: for<'a> fn(Option<Arity>, char, &'a str) -> Option<(&'static str, &'a str)>`, `unlisted_takes_value: fn(&str, Option<&str>) -> bool`, `subcommand: for<'a> fn(&'a [String]) -> Option<(usize, &'a str)>`, `session_args_after: Option<&'static str>`, `session_id_flags: &'static [&'static str]`, `events_off: fn(&[String], &dyn Fn() -> Vec<&'static str>) -> bool` (CC-7 review round 1, F2), `bare_env: Option<BareEnv>` with `pub struct BareEnv { pub name: &'static str, pub is_on: fn(Option<&str>) -> bool }` in `zygo_core::client` (CC-7 review round 2, F1); `zygo_workspace::args::subcommand(agent: Agent, args: &[String]) -> Option<(usize, &str)>`, `zygo_workspace::args::session_args_at(agent: Agent, args: &[String]) -> usize`; removed: `zygo_workspace::args::opencode_subcommand`
 **Acceptance:** `test -z "$(for f in crates/zygo-workspace/src/args.rs; do test ! -e "$f" || awk 'FNR==1{t=0;a=0} a && /^(pub(\([^)]*\))? )?mod [A-Za-z_][A-Za-z0-9_]* \{/{t=1} {a=0} /^#\[cfg\((test|all\(test, [^"]*\)|all\([^"]*, test\))\)\]/{a=1} !t && !/^[[:space:]]*\/\// && /Agent::(ClaudeCode|OpenCode)/{print FILENAME":"FNR}' "$f"; done)" && cargo test -p zygo-workspace -p zygo-launch -p zygo-core --locked --no-fail-fast && S=$(git show "$(sed -n 's/^Parent: \([0-9a-f]\{40\}\)$/\1/p' docs/work/phase4/nodes/CC-7.md):scripts/check-test-edits.sh") && printf '%s\n' "$S" | sh -s -- "$(sed -n 's/^Parent: \([0-9a-f]\{40\}\)$/\1/p' docs/work/phase4/nodes/CC-7.md)" docs/work/phase4/nodes/CC-7.md` → every command exits 0, and `cargo test --workspace --locked --no-fail-fast` is green on ubuntu, macOS and Windows CI The first command (CC-1 round 3 F3): no production line names `Agent::ClaudeCode` or `Agent::OpenCode` in the files whose last production variant-path row at `b324e1dc` is this node's (9 lines there); a production line is a line before the file's test region (the inline `mod <name> {` that directly follows a column-0 `#[cfg(test)]`, `#[cfg(all(test, …))]` or `#[cfg(all(…, test))]`) and not a `//` comment; a file that no longer exists passes. A file that also holds a later node's variant-path rows is checked by that later node (`crates/zygo-launch/src/launcher.rs` CC-9, `crates/zygo/src/cmd/member.rs` and `ws.rs` CC-10).
 
 ## Planning notes
@@ -88,16 +88,16 @@ Interfaces (live at `4c189602`):
     /// order, by AU30's walk (the "bare" rule).
     pub events_off: fn(&[String], &dyn Fn() -> Vec<&'static str>) -> bool,   // the 2nd argument runs the walk; a rule calls it only when it reads it (CC-7 review round 1, F2)
     /// The environment variable that can turn on the client's bare mode (no member events); `None`: none.
-    pub bare_env: Option<&'static str>,
+    pub bare_env: Option<BareEnv>,   // BareEnv { name: &'static str, is_on: fn(Option<&str>) -> bool } (CC-7 review round 2, F1)
     ```
-  - Values: Claude Code `arg_flags: ARG_FLAGS`, `cluster_value`, `unlisted_takes_value`, `subcommand`, `session_args_after: None`, `session_id_flags: &["--resume", "--session-id"]`, `events_off`, `bare_env: Some("CLAUDE_CODE_SIMPLE")`; OpenCode `arg_flags: ARG_FLAGS`, `cluster_value`, `unlisted_takes_value`, `subcommand`, `session_args_after: Some("run")`, `session_id_flags: &["--session"]`, `events_off`, `bare_env: None` (each function is the one of its own file).
+  - Values: Claude Code `arg_flags: ARG_FLAGS`, `cluster_value`, `unlisted_takes_value`, `subcommand`, `session_args_after: None`, `session_id_flags: &["--resume", "--session-id"]`, `events_off`, `bare_env: Some(BareEnv { name: "CLAUDE_CODE_SIMPLE", is_on: simple_mode })` (CC-7 review round 2, F1: `simple_mode` is the rule of `crates/zygo-launch/src/claude_code.rs:43-45` on `Option<&str>`); OpenCode `arg_flags: ARG_FLAGS`, `cluster_value`, `unlisted_takes_value`, `subcommand`, `session_args_after: Some("run")`, `session_id_flags: &["--session"]`, `events_off`, `bare_env: None` (each function is the one of its own file).
   - In `crates/zygo-workspace/src/args.rs`: `pub fn subcommand(agent: Agent, args: &[String]) -> Option<(usize, &str)>` and `pub fn session_args_at(agent: Agent, args: &[String]) -> usize`. `pub fn opencode_subcommand` is removed.
 
 Steps (TMPDIR and CARGO_TARGET_DIR for every cargo run: `TMPDIR=/home/kagemartin/.cache/zygo-phase4-tmp CARGO_TARGET_DIR=/home/kagemartin/.cache/zygo-phase4-target/CC-7`; a temp folder outside any git checkout, 2026-11-26 Log):
 
 - [x] 1. **Parent line.** When the node starts, insert as the first line under `## Plan` the line `Parent: <40-hex>` = `git merge-base HEAD <layer base branch>`, where the layer base branch is the branch of the open layer directly below this one, or `origin/phase-4` when the stack below is empty (Workflows (2); CC-2 Definitions "Parent"). CC-12's layer is open but shares no file with this node, so the layer branches from `origin/phase-4`. After every merge into the node branch, recompute the line and rewrite it in the merge commit. Check: `sed -n 's/^Parent: \([0-9a-f]\{40\}\)$/\1/p' docs/work/phase4/nodes/CC-7.md` prints exactly one hash, equal to `git merge-base HEAD <layer base branch>`. Commit `docs(work): CC-7 parent`.
 - [x] 2. **Tests**, four new files (K-C7 does not check a file that is new in the node). No new test names an `Agent` variant by path (CC-13, CC-14): a client comes from its id.
-  - `crates/zygo-core/tests/client_args.rs` (fails first: the types and fields do not exist):
+  - `crates/zygo-core/tests/client_args.rs` (fails first: the types and fields do not exist; the text below is the committed file after CC-7 review rounds 1 and 2):
     ```rust
     use zygo_core::client::{ArgClass, Arity};
     use zygo_core::{Agent, ClientSpec};
@@ -122,7 +122,7 @@ Steps (TMPDIR and CARGO_TARGET_DIR for every cargo run: `TMPDIR=/home/kagemartin
         assert_eq!(row(c, "--mcp-config"), (Arity::Variadic, ArgClass::Content));
         assert_eq!(c.session_args_after, None);
         assert_eq!(c.session_id_flags, ["--resume", "--session-id"]);
-        assert_eq!(c.bare_env, Some("CLAUDE_CODE_SIMPLE"));
+        assert_eq!(c.bare_env.map(|b| b.name), Some("CLAUDE_CODE_SIMPLE"));
         let o = spec("opencode");
         assert_eq!(o.arg_flags.len(), 28);
         assert_eq!(session_class(o), ["-c", "--continue", "-s", "--session", "--fork"]);
@@ -130,7 +130,7 @@ Steps (TMPDIR and CARGO_TARGET_DIR for every cargo run: `TMPDIR=/home/kagemartin
         assert_eq!(row(o, "--file"), (Arity::Variadic, ArgClass::Remove));
         assert_eq!(o.session_args_after, Some("run"));
         assert_eq!(o.session_id_flags, ["--session"]);
-        assert_eq!(o.bare_env, None);
+        assert_eq!(o.bare_env.map(|b| b.name), None);
     }
 
     #[test]
@@ -147,6 +147,31 @@ Steps (TMPDIR and CARGO_TARGET_DIR for every cargo run: `TMPDIR=/home/kagemartin
         assert_eq!(o(None, 'a', ".x"), Some(("", ".x")));
         assert_eq!(o(None, 'a', "b"), None);
         assert_eq!(o(None, 'a', "b+"), None);
+    }
+
+    #[test] // CC-7 review round 1, F1 (round 2, F3: every client): an empty rest gives no value for every arity
+    fn cluster_value_of_an_empty_rest_is_none() {
+        for agent in Agent::ALL {
+            let f = agent.spec().cluster_value;
+            for arity in [None, Some(Arity::None), Some(Arity::Required), Some(Arity::Optional), Some(Arity::Variadic)] {
+                assert_eq!(f(arity, 'r', ""), None, "{} {arity:?}", agent.spec().id);
+            }
+        }
+    }
+
+    #[test] // CC-7 review round 2, F1: the bare-mode variable and its value rule are the descriptor's
+    fn bare_env_holds_the_name_and_the_value_rule() {
+        let b = spec("claude-code").bare_env.unwrap();
+        assert_eq!(b.name, "CLAUDE_CODE_SIMPLE");
+        // Claude Code 2.1.331's rule: lower case, trim, one of 1, true, yes, on
+        for v in ["1", "true", "yes", "on", "TRUE", "True", "YES", "On", " yes ", "\tON\n", " 1", "1 "] {
+            assert!((b.is_on)(Some(v)), "{v:?}");
+        }
+        for v in ["false", "no", "off", "2", " 0", "0", "", " ", "y", "1 1", "t", "yes!"] {
+            assert!(!(b.is_on)(Some(v)), "{v:?}");
+        }
+        assert!(!(b.is_on)(None), "unset");
+        assert!(spec("opencode").bare_env.is_none());
     }
 
     #[test]
@@ -169,18 +194,21 @@ Steps (TMPDIR and CARGO_TARGET_DIR for every cargo run: `TMPDIR=/home/kagemartin
     fn subcommand_and_events_off_follow_each_client() {
         let c = spec("claude-code");
         assert_eq!((c.subcommand)(&s(&["mcp", "list"])), None);
-        assert!((c.events_off)(&s(&[]), &["--model", "--bare"]));
-        assert!(!(c.events_off)(&s(&["--bare"]), &[]));
+        assert!((c.events_off)(&s(&[]), &|| vec!["--model", "--bare"]));
+        assert!(!(c.events_off)(&s(&["--bare"]), &Vec::new));
         let o = spec("opencode");
         assert_eq!((o.subcommand)(&s(&["--print-logs", "run", "x"])), Some((1, "run")));
         assert_eq!((o.subcommand)(&s(&["--log-level", "X", "attach"])), Some((2, "attach")));
         assert_eq!((o.subcommand)(&s(&["--", "run"])), None);
-        assert!((o.events_off)(&s(&["--pure"]), &[]));
-        assert!((o.events_off)(&s(&["attach", "u"]), &[]));
-        assert!((o.events_off)(&s(&["run", "--attach", "u"]), &[]));
-        assert!(!(o.events_off)(&s(&["run"]), &[]));
-        assert!(!(o.events_off)(&s(&["--", "--pure"]), &[]));
-        assert!(!(o.events_off)(&s(&[]), &["--bare"]));
+        // CC-7 review round 1, F2: the OpenCode rule reads only the arguments, so it never runs the AU30 walk
+        let no_walk = || -> Vec<&'static str> { panic!("the OpenCode events_off rule ran the walk") };
+        assert!((o.events_off)(&s(&["--pure"]), &no_walk));
+        assert!((o.events_off)(&s(&["attach", "u"]), &no_walk));
+        assert!((o.events_off)(&s(&["run", "--attach", "u"]), &no_walk));
+        assert!(!(o.events_off)(&s(&["run"]), &no_walk));
+        assert!(!(o.events_off)(&s(&["--", "--pure"]), &no_walk));
+        assert!(!(o.events_off)(&s(&[]), &no_walk));
+        assert!(!(o.events_off)(&s(&[]), &|| vec!["--bare"]));
     }
     ```
   - `crates/zygo-workspace/tests/args_spec.rs` (fails first: the two functions do not exist):
@@ -331,7 +359,7 @@ Steps (TMPDIR and CARGO_TARGET_DIR for every cargo run: `TMPDIR=/home/kagemartin
 - [x] 5. **`args.rs` reads the descriptor.** In `crates/zygo-workspace/src/args.rs`: `use zygo_core::client::{ArgClass, ArgFlag, Arity};`. Delete `Arity` and `Class` (`:9-39`), `Flag` and `flag` (`:46-55`), both tables (`:57-221`), `table` (`:356-361`), `yargs_number` (`:363-383`), `OPENCODE_GLOBAL_BOOLEANS`, `OPENCODE_COMMAND_BOOLEANS`, `opencode_takes_value` (`:611-646`), `unlisted_takes_value` (`:648-657`) and `opencode_subcommand` (`:659-681`). `inline_json` (`:41-44`) stays. Rename `Class` → `ArgClass` and `Flag` → `ArgFlag` in the rest. Then:
   - `attached_value` (`:397-417`) keeps its signature with `flag: Option<&ArgFlag>`, keeps the `rest.is_empty()` guard and returns `(agent.spec().cluster_value)(flag.map(|f| f.arity), letter, rest)`; its doc keeps the general sentences of `:385-388` and says the rest is the client's parser (`ClientSpec::cluster_value`);
   - `walk`: `let table = agent.spec().arg_flags;` (`:420`); `:447` and `:514` call `(agent.spec().unlisted_takes_value)(token, …)` and `(agent.spec().unlisted_takes_value)(&format!("-{letter}"), …)`; `:507` becomes `if attached.is_some() {` (author's call, premise results);
-  - `pub fn events_off(agent: Agent, args: &[String]) -> bool` (`:595`) → `(agent.spec().events_off)(args, &flags(agent, args))`; doc: by the client's "bare" rule (`ClientSpec::events_off`) with the table flags of `args` by the walk of [`filter`];
+  - `pub fn events_off(agent: Agent, args: &[String]) -> bool` (`:595`) → `(agent.spec().events_off)(args, &|| flags(agent, args))` (CC-7 review round 1, F2); doc: by the client's "bare" rule (`ClientSpec::events_off`) with the table flags of `args` by the walk of [`filter`];
   - `is_flag` (`:686`) and `session_flags` (`:691`) read `agent.spec().arg_flags`;
   - add, after `events_off`, `pub fn subcommand(agent: Agent, args: &[String]) -> Option<(usize, &str)>` → `(agent.spec().subcommand)(args)`, and `pub fn session_args_at(agent: Agent, args: &[String]) -> usize` → the index right after `subcommand(agent, args)` when its name equals `agent.spec().session_args_after`, else `0`.
 
@@ -355,3 +383,8 @@ Review focus for this node: the moved tables are byte-equal to the parent's (`gi
 - 2026-11-28 review round 1, F1 (fixed, `f0ec25da` test, `aca9db2f` fix): the doc of `ClientSpec::cluster_value` said the 3rd argument is never empty, but nothing enforced it. Claude Code gave `Some(("", ""))` for `(Some(Arity::Required), 'r', "")`; OpenCode gave `None`. Test first: `client_args.rs` `cluster_value_of_an_empty_rest_is_none` (each client, each arity, `rest` empty → `None`) failed on `claude-code Some(Required)` (`left: Some(("", ""))`, `right: None`). Fix: Claude Code `cluster_value` returns `None` for an empty `rest`; the field doc says "always `None` for an empty 3rd argument". `args.rs` `attached_value` keeps its `rest.is_empty()` guard (plan step 5), so the walk calls no client function with an empty `rest`; no walk result changes (`args_parity` 2 passed, `tests/args.rs` 35 passed).
 - 2026-11-28 review round 1, F2 (fixed, `e6d56420` test, `6a63e3ef` fix): `args::events_off` ran the AU30 walk (`flags`) for OpenCode, whose rule does not read it; the parent did not run that walk. Fix, the smallest typed form: the field is `events_off: fn(&[String], &dyn Fn() -> Vec<&'static str>) -> bool`; `args::events_off` passes `&|| flags(agent, args)`; Claude Code calls it (`flags().contains(&"--bare")`), OpenCode does not. Plan text (Produces line, the field block, the two `events_off` bullets) changed to the new type (author's call: the review finding changes the interface). Proof that no OpenCode call reaches `flags`: test first, `client_args.rs` `subcommand_and_events_off_follow_each_client` gives the OpenCode rule a closure that panics when called (`no_walk`) for each of its 6 argument cases; before the fix it failed to compile (9 × E0308, the old `&[&str]` type), after the fix it passes, so the OpenCode rule never calls the walk. Results unchanged: `args_parity` 2, `args_spec` 2, `tests/args.rs` 35, `session_args` 2 passed.
 - 2026-11-28 review round 1 checks (code head `a3324857`; later commits change only this file): the Acceptance line exits 0 (variant-path check prints nothing; `zygo-workspace`, `zygo-launch`, `zygo-core` tests 856 passed, 0 failed, 340 ignored; `check-test-edits: ok (289 units)`); `cargo test --locked --no-fail-fast -p zygo-core -p zygo-workspace -p zygo-launch` 856 passed, 0 failed, 340 ignored, no warning; `ZYGO_WRITE_CONFORMANCE=1 cargo test -p zygo-core --test conformance --locked` 121 passed, then `git diff --exit-code docs/conformance.md docs/conformance.json` exit 0; K-C7 gate, temp-file form against `0c61b464`, `check-test-edits: ok (289 units)`; `cargo clippy -p zygo-core -p zygo-workspace -p zygo-launch --no-deps --all-targets -- -D warnings` with the four lints of the parent faults allowed exits 0.
+- 2026-11-28 review round 2, F1 (fixed, `c95b0052` test, `2b3b292b` fix): `ClientSpec::bare_env` held only the variable name; the value rule and a second copy of the name stayed in the Claude Code adapter (`crates/zygo-launch/src/claude_code.rs:43-45`, `:50`). Now `bare_env: Option<BareEnv>` with `pub struct BareEnv { pub name: &'static str, pub is_on: fn(Option<&str>) -> bool }` (`zygo_core::client`, `Debug, Clone, Copy`); Claude Code's value is `BareEnv { name: "CLAUDE_CODE_SIMPLE", is_on: simple_mode }`, the rule moved from the adapter (lower case, trim, one of `1`, `true`, `yes`, `on`). The adapter reads both from `Agent::ClaudeCode.spec().bare_env` in one helper (`bare_rule`): `simple_mode(Option<&OsStr>)` keeps its signature (called by `member.rs:236` and `tests/claude_code.rs`) and gives `is_on` the UTF-8 value (a value that is not UTF-8 is `None`, not bare mode, as before); `bare_env(ctx)` reads the variable `name` from the child environment. The two user-visible texts that name the variable (`PT_BARE_ENV`, the `degraded: CLAUDE_CODE_SIMPLE` log line) are kept as typed: they are output text, as `PT_BARE` names `--bare` (author's call). Test first: `client_args.rs` `bare_env_holds_the_name_and_the_value_rule` (12 on values with case and whitespace forms, 12 off values, unset, OpenCode none) failed to compile (6 × E0609 on `&str`); it passes after the fix. `member.rs:236` is not changed (CC-10). Behavior: `tests/claude_code.rs` 64 passed (among them `simple_mode_is_claude_codes_rule` and the `CLAUDE_CODE_SIMPLE` log and refusal tests). Files line: `crates/zygo-launch/src/claude_code.rs` added.
+- 2026-11-28 review round 2, F2 (fixed): K§6.1.1 (`docs/specs/2026-11-25-client-model-design.md`) now names `Option<&str>`, `Vec<&'static str>`, the `&dyn Fn() -> Vec<&'static str>` callback and `BareEnv`; K§6.1.2 row 7 names the bare-mode value rule and the adapter site `crates/zygo-launch/src/claude_code.rs:43-50`; one Change log line (2026-11-28, last line, date order kept). This file's Produces line, the field block, the values bullet, the `args.rs` `events_off` bullet and the `client_args.rs` block of step 2 now hold the final types and text.
+- 2026-11-28 review round 2, F3 (fixed, `c95b0052`): `cluster_value_of_an_empty_rest_is_none` loops over `Agent::ALL` and calls each `agent.spec()`.
+- 2026-11-28 review round 2, F4 (routed to CC-10): `own_session` (`crates/zygo/src/cmd/member.rs:759-762`) keeps its own session-id flag lists and `:236` its own bare check. CC-10's contract named neither, so `docs/work/phase4/nodes/CC-10.md` now consumes `session_id_flags` (CC-7) and `bare_env` (CC-7) (the validator form: the produced field names) and has one planning note that says `own_session` reads `spec().session_id_flags` and `:236` reads `spec().bare_env`. `work_graph.py check docs/work/phase4/graph.md`: ok.
+- 2026-11-28 review round 2, F5 (rejected): the table lengths (116, 28) in `client_args.rs` state the values; `args_parity.rs` proves the grammar results equal to the parent's output (step 3 (b): 2 passed on a clean `git archive` export of `0c61b464`). Two reviews showed by table diff that both tables equal the parent's rows, one of them after the `Class::` → `ArgClass::` rename; review round 1 compared 130,230 argument vectors per client and round 2 about 49,700, all byte-equal to the parent. No further test is added.
