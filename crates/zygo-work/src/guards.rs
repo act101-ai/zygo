@@ -117,7 +117,7 @@ fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx) -> an
         }
     }
     let written = record(ctx, &agent, events)?;
-    Ok(print(input.agent, &written, "PreToolUse"))
+    Ok(print(input.agent, &written, GuardEvent::PreToolUse))
 }
 
 /// One `guard` line per event; the events to print. A line that cannot be written is an error for every guard (G4, C6).
@@ -141,9 +141,28 @@ fn guard_line(g: Guard, l: Level) -> Kind {
     Kind::Guard { guard: g.name().into(), level: l.name().into() }
 }
 
+/// The hook events whose guard output `print` renders (CC-6 review round 2 F3): each has its enforce reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuardEvent {
+    /// Enforce refuses the tool call (`HookReply::Deny`).
+    PreToolUse,
+    /// Enforce blocks the stop (`HookReply::Block`).
+    SubagentStop,
+}
+
+impl GuardEvent {
+    /// The hook event name (the `hookEventName` of a notify reply).
+    fn name(self) -> &'static str {
+        match self {
+            GuardEvent::PreToolUse => "PreToolUse",
+            GuardEvent::SubagentStop => "SubagentStop",
+        }
+    }
+}
+
 /// §13.4 output: enforce wins; the enforce texts, then the notify texts, joined by `\n` (G2), rendered for `agent`.
-/// Enforce is a block on `SubagentStop` and a refusal on `PreToolUse` (the only other event of the callers).
-fn print(agent: Agent, events: &[Event], hook_event: &str) -> HookOutput {
+/// Enforce is a refusal on `PreToolUse` and a block on `SubagentStop`; notify is context text at `event`.
+fn print(agent: Agent, events: &[Event], event: GuardEvent) -> HookOutput {
     let texts = |l: Level| events.iter().filter(move |e| e.level == l).map(|e| e.text.as_str());
     let enforce: Vec<&str> = texts(Level::Enforce).collect();
     let all: Vec<&str> = texts(Level::Enforce).chain(texts(Level::Notify)).collect();
@@ -151,10 +170,10 @@ fn print(agent: Agent, events: &[Event], hook_event: &str) -> HookOutput {
         return HookOutput::None;
     }
     let t = all.join("\n");
-    let reply = match (enforce.is_empty(), hook_event) {
-        (false, "SubagentStop") => HookReply::Block { reason: &t, suppress_prompt: false },
-        (false, _) => HookReply::Deny { reason: &t },
-        (true, _) => HookReply::Context { event: hook_event, text: &t },
+    let reply = match (enforce.is_empty(), event) {
+        (false, GuardEvent::PreToolUse) => HookReply::Deny { reason: &t },
+        (false, GuardEvent::SubagentStop) => HookReply::Block { reason: &t, suppress_prompt: false },
+        (true, _) => HookReply::Context { event: event.name(), text: &t },
     };
     HookOutput::Json((agent.spec().hook_output)(&reply))
 }
@@ -1204,7 +1223,7 @@ pub(crate) fn claims(g: &AgentLock, b: &Begin, p: &Policy, ctx: &HookCtx, agent:
         ),
         Level::Enforce => return Ok(HookOutput::None),
     };
-    Ok(print(agent, &[Event { guard: Guard::Claims, level, text }], "SubagentStop"))
+    Ok(print(agent, &[Event { guard: Guard::Claims, level, text }], GuardEvent::SubagentStop))
 }
 
 /// `{"t":"guard","guard":"repeat","level":"monitor"}` (§13.4: monitor only).
