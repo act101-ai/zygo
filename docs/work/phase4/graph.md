@@ -87,7 +87,7 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | CC-3 | Core client module `zygo_core::client`: descriptor type, concerns 1 and 2, `Agent::ALL`/`DEFAULT`/`spec()`, `Dialect` in core, minimum version from the descriptor | CC-1, CC-2, CF-4 | DONE | judgment | PR #258 merged 4194b7a7, head 89e5154c; acceptance exit 0; K-C7 gate ok (273 units); cargo test --workspace 4584 passed 0 failed (at 89ae96ca); CI green 5/5 (run 46143015689); 3 review rounds |
 | CC-4 | Proxy, redaction, usage and work-join client facts (concern 9) read the descriptor | CC-3, RS-6, RS-7 | DONE | judgment | PR #261 merged a081c87b, head 9b3f8280; acceptance exit 0 (1582 passed); cargo test --workspace 4596 passed 0 failed; K-C7 gate ok (275 units); CI green 5/5 (run 46158508752); 3 review rounds |
 | CC-5 | MCP tool naming and `compact` tool listing (concern 5) read the descriptor | CC-4 | DONE | implementation | PR #274 merged 68c61b49, head 3f0903dd; acceptance: cargo test --workspace 4603 passed 0 failed; zygo-proxy 670 passed; K-C7 gate ok (281 units); CI green 5/5 on 3f0903dd |
-| CC-6 | Hook output and session text delivery (concerns 3, 4) read the descriptor | CC-5 | TODO | implementation | — |
+| CC-6 | Hook output and session text delivery (concerns 3, 4) read the descriptor | CC-5 | PLANNED | implementation | — |
 | CC-7 | Argument grammar and session flags (concern 7) read the descriptor | CC-6 | TODO | implementation | — |
 | CC-8 | Pane kind, resume kind, turn events, workspace definition kinds (concern 8); `PaneKind` = `Agent(Agent)` or `Shell` | CC-7, TF-1, TF-6 | TODO | judgment | — |
 | CC-9 | Launch layer: `adapter_for` registry, adapters under `client/`, plugin delivery and env rows (concerns 6, 11), `Plugins` removed | CC-8 | TODO | judgment | — |
@@ -244,3 +244,4 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | 2026-11-28 | Author's call: CC-12 depends on CC-5 (both edit the client-model spec change log and tool-name surfaces); CC-12 re-merges phase-4 before its operator merge. |
 | 2026-11-28 | Author's call: CC-5 R3 finding 1 rejected. Route wiring cannot be exercised with the two shipped clients; P4-7 (Codex) must add a stage-level test. Known limit recorded in CC-5.md and spec K§6.3.2. |
 | 2026-11-28 | Process note: the CC-5 implementer amended an unpushed commit because the K-C7 gate refuses an uncommitted tree; nothing pushed was rewritten. |
+| 2026-11-28 | CC-6 planned: ClientSpec hook_output (HookReply: context, deny, block, tool output), session_text, model_aliases, blocks_prompt_while_stopping; 13 render sites in 8 files; K§6.1.2 rows 3-4 rewritten (author's call); 2 new test files, no test edit; 8 steps; no edge. |
