@@ -48,8 +48,8 @@ static IDS: [&str; Agent::COUNT] = {
 };
 
 /// The facts of one client that do not need a behavior (K§6.1.2): concern 1 (identity and updates),
-/// concern 2 (hook input), concern 3 (hook output), concern 4 (session text delivery), concern 5 (MCP tool naming)
-/// and concern 9 (proxy, redaction, usage and work-join policy).
+/// concern 2 (hook input), concern 3 (hook output), concern 4 (session text delivery), concern 5 (MCP tool naming),
+/// concern 7 (argument grammar and session flags) and concern 9 (proxy, redaction, usage and work-join policy).
 /// Each client's value is in its own file of this module.
 #[derive(Debug, Clone)]
 pub struct ClientSpec {
@@ -108,6 +108,76 @@ pub struct ClientSpec {
     pub model_aliases: &'static [ModelAlias],
     /// A prompt sent while the workspace is stopping is blocked (AU86, concern 4).
     pub blocks_prompt_while_stopping: bool,
+    /// The argument table: each flag that takes a value or that AU30 removes, from the pinned `--help` (concern 7).
+    pub arg_flags: &'static [ArgFlag],
+    /// The value that a letter (2nd argument) of a short-flag cluster takes from the text after it in the same token
+    /// (3rd argument, never empty), with the separator that a kept token writes before the saved value; `None`: no value
+    /// from the token. The 1st argument is the arity of the letter's table flag, `None` when the table does not hold it
+    /// (concern 7).
+    pub cluster_value: for<'a> fn(Option<Arity>, char, &'a str) -> Option<(&'static str, &'a str)>,
+    /// Whether a flag token that the table does not hold (1st argument; `-<letter>` for the last letter of a short
+    /// cluster) takes the next token (2nd argument) as its value (concern 7).
+    pub unlisted_takes_value: fn(&str, Option<&str>) -> bool,
+    /// The subcommand in the arguments and its index; `None` when there is none or zygo reads no subcommand of the
+    /// client (concern 7).
+    pub subcommand: for<'a> fn(&'a [String]) -> Option<(usize, &'a str)>,
+    /// The subcommand right after which the session arguments go when it is the subcommand of the arguments; else, and
+    /// when `None`, they go first (W§8.3, AU3, concern 7).
+    pub session_args_after: Option<&'static str>,
+    /// The long names of the flags whose one value is the session id of the launch (AU94, concern 7).
+    pub session_id_flags: &'static [&'static str],
+    /// Whether the client started with the arguments (1st argument) sends no member events (W§7.2
+    /// `member.launch.events_off`, AU26); the 2nd argument is the long name of each table flag in the arguments, in
+    /// order, by AU30's walk (the "bare" rule, concern 7).
+    pub events_off: fn(&[String], &[&str]) -> bool,
+    /// The environment variable that can turn on the client's bare mode (no member events); `None`: none (concern 7).
+    pub bare_env: Option<&'static str>,
+}
+
+/// How many value tokens a flag takes, from the pinned `--help` of the client (K§6.1.2 concern 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arity {
+    /// No value.
+    None,
+    /// The next token, whatever it is.
+    Required,
+    /// The next token when it does not start with `-`.
+    Optional,
+    /// The next tokens up to the first one that starts with `-`.
+    Variadic,
+}
+
+/// What AU30 does with a flag and its values (K§6.1.2 concern 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgClass {
+    /// Kept as typed.
+    Keep,
+    /// Removed with its values.
+    Remove,
+    /// Removed with its values; a session argument (W§8.3, AU30).
+    Session,
+    /// Kept; each value is a path and is stored absolute.
+    Path,
+    /// A value is kept (absolute) only when it names an existing file.
+    Content,
+    /// The class depends on the value (FIX-32 B2, W-C7): a value whose first non-space character is `{` is inline JSON
+    /// and is removed with the flag, as an inline content value is (the flag name goes to `dropped_flags`); any other
+    /// value is a file path and is kept as typed (no absolute form, no existence check). The flag with no value is kept.
+    PathOrInline,
+}
+
+/// One flag of a client's argument table (K§6.1.2 concern 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArgFlag {
+    /// All names of the flag; the long name is last.
+    pub names: &'static [&'static str],
+    pub arity: Arity,
+    pub class: ArgClass,
+}
+
+/// One row of an argument table, for the client files of this module.
+const fn flag(names: &'static [&'static str], arity: Arity, class: ArgClass) -> ArgFlag {
+    ArgFlag { names, arity, class }
 }
 
 /// How the client gets the §8.6 session text (K§6.1.2 concern 4).
