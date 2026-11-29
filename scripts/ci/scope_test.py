@@ -176,8 +176,29 @@ class ConformanceReads(unittest.TestCase):
         # The conformance read selects zygo-core alone, not its dependents: zygo-proxy and zygo-workspace depend on
         # zygo-core but not on zygo-hooks.
         self.assertEqual(run("crates/zygo-hooks/src/token.rs"), ["zygo", "zygo-core", "zygo-hooks", "zygo-launch"])
-        # zygo-results has no `test:` citation.
-        self.assertNotIn("zygo-core", run("crates/zygo-results/src/lib.rs"))
+        # A src file of a crate that docs/conformance/*.toml does not cite, and whose dependents closure does not hold
+        # zygo-core, does not select zygo-core. The cited set is read at run time, so new citations do not break this.
+        root = repo_root()
+        reads = scope.conformance_reads(root)
+        meta = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=root, check=True,
+                              capture_output=True, text=True).stdout
+        members = scope.members_from_metadata(json.loads(meta))
+        tracked = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True,
+                                 text=True).stdout.splitlines()
+        candidate = None
+        for name in sorted(members):
+            d = members[name]["dir"]
+            if name == "zygo-core" or "zygo-core" in scope.dependents_closure({name}, members):
+                continue
+            if any(scope.under(d, e) or scope.under(e, d) for e, _ in reads):
+                continue
+            src = sorted(t for t in tracked if scope.under(t, d + "/src") and t.endswith(".rs"))
+            if src:
+                candidate = src[0]
+                break
+        if candidate is None:
+            self.skipTest("every crate is cited")
+        self.assertNotIn("zygo-core", run(candidate), candidate)
 
     def test_file_outside_crates_and_docs_selects_zygo_alone(self):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scope.py")

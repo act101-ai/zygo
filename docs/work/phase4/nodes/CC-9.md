@@ -32,7 +32,7 @@ The K-C7 checker reports no offence for these two edits (gate `ok (299 units)` a
 
 ## Plan
 
-Parent: 2881a85eb6c0a66d852a3a48dfc973f036716684
+Parent: 0d17f499bdeb68d6699c6b1f420314ea96a537ed
 
 Written when the node starts. Its first line is `Parent: <40-hex>`, the commit this node's layer starts from. Step 1 writes it; this file has no `Parent:` line until step 1.
 
