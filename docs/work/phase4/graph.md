@@ -94,7 +94,7 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | CC-14 | Opaque client kind `pub struct Agent(Kind)` and the `trybuild` compile-fail cases | CC-13 | TODO | judgment | — |
 | CC-15 | Boundary check `client_boundary` (K§6.1.4) with its exception list | CC-14 | TODO | judgment | — |
 | CC-16 | Base-spec notes: §8.1 (phase 3 features), §8.4 (`ZYGO_AGENT` ids, client denylist rows), §8.8 (superseded) | BS-1, CC-12, CC-15 | TODO | mechanical | — |
-| CC-17 | Conformance generator keeps the reason on a met grade | CC-3, CC-12 | TODO | implementation | CC-12 round 1 F2 |
+| CC-17 | Conformance generator keeps the reason on a met grade | CC-3, CC-12 | PLANNED | implementation | CC-12 round 1 F2; plan Parent ac958b51 |
 | CC-18 | Conformance data fix: remove or replace each evidence item that does not count (one-shot audit) | CC-12, CC-17 | TODO | implementation | found after CC-8 (stale FX-33 `test:` item unseen in CC-12) |
 | TF-1 | Tests: a child that exits before reading stdin does not fail the test (BrokenPipe) | — | DONE | mechanical | PR #193 merged 245bae26; acceptance exit 0 on merged tree (compact_cmd 6 passed, 19 ignored); CI run 45810685136 green on 1082c520 |
 | TF-2 | CI runs the premise test scripts | PC-13 | DONE | mechanical | PR #197 merged 80a4f52b; acceptance exit 0 on merged tree (lib tests ok (183), scrub 156, rescrub 172, check-premises ok P1 … PC19, ci.yml names 5 scripts); CI run 45888172612 green on d10d771a (test ubuntu/macos/windows, premises ubuntu/macos) |
@@ -269,3 +269,4 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | 2026-11-29 | CC-12 DONE, PR #257 merged after the phase-3 sync: WA-3.2 OpenCode evidence now the FX-33 message-event tests (PM3 removed); R3 rewritten for the FX-35 turn-end wake; WA-3.3 OpenCode evidence added; scores unchanged. New standard text and tiers: operator review at PR #241. |
 | 2026-11-29 | CC-12 CI: scope_test.py asserted zygo-results uncited; CC-12 cites it; the test now picks an uncited crate at run time (recorded in CC-12.md, outside the K-C7 checker). premises (macos) J3a failed once on 62c5dff9, passed on the next two heads (not changed by CC-12). |
 | 2026-11-29 | Process note: the CC-12 sync coder filtered cargo output through a python pipe once, against the session rule. |
+| 2026-11-29 | CC-17 planned: derive::met_reasons, met suffix and met_reasons key; tests in new conformance/met_reason.rs; contract fixed (author's call): acceptance grep for md_text ids, 2 Test logic edits entries (render.rs is a K-C7 unit). 9 steps; no spec edit. |
