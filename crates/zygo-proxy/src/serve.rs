@@ -434,14 +434,23 @@ pub fn run(opts: ServeOpts) -> anyhow::Result<()> {
 
 /// `zygo serve reload`: signals the server only when one holds the pid-file lock (D6); else `NoServer`.
 pub fn reload_running(pid_file: &Path) -> anyhow::Result<u32> {
+    reload_running_with(pid_file, &mut || {})
+}
+
+/// [`reload_running`] with a test seam: `probed` runs while the check holds the pid lock that no server holds.
+fn reload_running_with(pid_file: &Path, probed: &mut dyn FnMut()) -> anyhow::Result<u32> {
     let f = match File::open(pid_file) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(NoServer.into()),
         Err(e) => return Err(e).with_context(|| pid_file.display().to_string()),
     };
     match FileLock::try_lock(f, Mode::Exclusive) {
-        // Dropping the lock unlocks, then closes.
-        Ok(_held) => Err(NoServer.into()),
+        Ok(held) => {
+            probed();
+            // Unlocks, then closes (§4 C11).
+            drop(held);
+            Err(NoServer.into())
+        }
         Err(NotLocked { mut file, error: TryLockError::WouldBlock }) => {
             // Windows: the locked file cannot be read, and `signal_reload` refuses anyway.
             let pid = if cfg!(unix) { read_pid(&mut file).with_context(|| pid_file.display().to_string())? } else { 0 };
@@ -611,5 +620,21 @@ mod tests {
         let free = lock_pid(&p).is_ok();
         w.close();
         assert!(free, "the dropped serve pid lock must be free although a child holds a copy of its descriptor");
+    }
+
+    #[test] // §14 Serve-mode note, §4 C11: the reload check that locks a free pid file releases it
+    fn reload_running_frees_the_free_pid_lock_it_probed_while_a_spawning_child_holds_a_copy() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("serve.pid");
+        std::fs::write(&p, "4242\n").unwrap();
+        let mut w = None;
+        let r = reload_running_with(&p, &mut || {
+            assert!(lock_pid(&p).unwrap_err().is::<AlreadyRunning>(), "reload_running must hold the pid lock while it probes");
+            w = Some(ExecWindow::open(&[]));
+        });
+        assert!(r.as_ref().is_err_and(|e| e.is::<NoServer>()), "a pid file that no server locks is NoServer: {r:?}");
+        let free = lock_pid(&p).is_ok();
+        w.expect("the check probed").close();
+        assert!(free, "the reload check's pid lock must be free although a child holds a copy of its descriptor");
     }
 }

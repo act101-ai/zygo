@@ -145,16 +145,18 @@ impl env::Wake for NoWake {
     fn wake(&self, _: &Paths, _: &Workspace, _: &[String], _: &MailConfig, _: SystemTime) {}
 }
 
-/// At `before_release` (under the lock): checks that the sync holds its lock, then opens the window.
+/// At the first `before_release` (under the lock): checks that the sync holds its lock, then opens the window. A
+/// later pass opens no second window, so it cannot wait for the first one.
 struct OpenAt {
     lock: PathBuf,
     window: Arc<Mutex<Option<ExecWindow>>>,
 }
 impl env::Seam for OpenAt {
     fn at(&self, point: &'static str) -> Result<(), Crash> {
-        if point == "before_release" {
+        let mut window = self.window.lock().unwrap();
+        if point == "before_release" && window.is_none() {
             assert!(held(&self.lock), "the sync must hold its lock at before_release");
-            *self.window.lock().unwrap() = Some(ExecWindow::open(&[]));
+            *window = Some(ExecWindow::open(&[]));
         }
         Ok(())
     }
