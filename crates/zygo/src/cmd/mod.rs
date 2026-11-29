@@ -526,15 +526,19 @@ fn start_check(rest: &[String]) -> Option<i32> {
     }
 }
 
-/// `zygo <verb>` (K§6.8 flow 1): the release gate of K§6.2.7 directly after the CLI shim, before the update check and
-/// the shim's `run` (the `--name` grammar, the hand-start checks, any write). A refusal prints the K§6.2.7 line and
-/// exits 2, as the launcher's gate does.
-fn client_start(agent: Agent, rest: &[String], run: impl FnOnce() -> i32) -> i32 {
-    if let Err(line) = zygo_launch::gate::launch_gate(agent.spec(), &zygo_launch::env::Env::from_process()) {
-        print_err(&format!("{line}\n"));
-        return 2;
-    }
-    start_check(rest).unwrap_or_else(run)
+/// `zygo <verb>` (K§6.8 flow 1): the release gate of K§6.2.7 directly after the CLI shim's parse, before the results
+/// and mail sweeps, the update check and the shim's `run` (the `--name` grammar, the hand-start checks, any write).
+/// `Some(2)` after the K§6.2.7 line for a refused client, as the launcher's gate does; `None` for a client that passes
+/// and for every other command.
+fn verb_gate(c: &Cmd) -> Option<i32> {
+    let agent = match c {
+        Cmd::Claude(_) => client::claude_code::this_client(),
+        Cmd::Opencode(_) => client::opencode::this_client(),
+        _ => return None,
+    };
+    let line = zygo_launch::gate::launch_gate(agent.spec(), &zygo_launch::env::Env::from_process()).err()?;
+    print_err(&format!("{line}\n"));
+    Some(2)
 }
 
 /// The commands that run no results sweep and no mail sweep at their start: hooks and `zygo mcp` (time-bounded; C6),
@@ -563,6 +567,10 @@ pub fn run() -> i32 {
             e.exit()
         }
     };
+    // K§6.2.7: a refused `zygo <verb>` ends here, before any sweep (its file deletes) and any other step.
+    if let Some(code) = verb_gate(&cli.command) {
+        return code;
+    }
     // §10.1 and its N71 note: results of ended sessions are swept at the next `zygo` command, except hooks,
     // `zygo mcp` (time-bounded; C6), `zygo ws` and `zygo mail sync --background` (AU71; mail sync design S§17).
     // I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
@@ -580,8 +588,8 @@ pub fn run() -> i32 {
         c => c,
     };
     let verb = match &command {
-        Cmd::Claude(l) => return client_start(client::claude_code::this_client(), &l.rest, || client::claude_code::run(l)),
-        Cmd::Opencode(a) => return client_start(client::opencode::this_client(), &a.rest, || client::opencode::run(a)),
+        Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| client::claude_code::run(l)),
+        Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| client::opencode::run(a)),
         Cmd::Serve { .. } => return serve::run(),
         Cmd::Doctor => return doctor::run(),
         Cmd::Plugin { sub: PluginCmd::Check { dir } } => return plugin::run(dir),
