@@ -7,13 +7,15 @@ use anyhow::{anyhow, Context};
 use serde_json::{json, Map, Value};
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
+use zygo_plugins::snapshot::Snapshot;
 use zygo_proxy::session::SessionConfig;
 use zygo_work::policy::Policy;
 use zygo_workspace::args::occurrences;
 
-use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Plugins, Preflight};
+use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, Resumed};
+use crate::client::saved_program;
+use crate::env::Env;
 
-const HINT: &str = "zygo: claude not found on PATH; install Claude Code: https://code.claude.com/docs/en/setup";
 const PT_MODEL: &str = "--passthrough sends model names to the vendor; use a vendor model id";
 const PT_BARE: &str = "--passthrough does not work with --bare: bare mode reads only API keys";
 const PT_MANAGED: &str = "passthrough needs your claude.ai login; a managed setting replaces it";
@@ -35,10 +37,33 @@ const MANAGED: &str = r"C:\Program Files\ClaudeCode\managed-settings.json";
 #[cfg(not(any(target_os = "macos", windows)))]
 const MANAGED: &str = "/etc/claude-code/managed-settings.json";
 
+/// The client id of this adapter's row in `client::ADAPTERS` (K§6.1.1); the descriptor's `id`.
+pub const ID: &str = "claude-code";
+
+/// The adapter of this client for one launch (its row in `client::ADAPTERS`).
+pub fn adapter(zygo: PathBuf) -> Box<dyn AgentAdapter> {
+    Box::new(ClaudeCode::for_zygo(zygo))
+}
+
+fn this_client() -> Agent {
+    ID.parse().expect("the adapter's ID is the id of a client of Agent::ALL")
+}
+
+/// AU61, PW16 (D8, at a resume): removes the descriptor's config-folder variable (`ClientSpec::config_dir_env`) from
+/// `env`, then sets it to `saved` when there is one.
+pub fn saved_config_dir(env: &mut Env, saved: Option<&Path>) {
+    let Some(var) = this_client().spec().config_dir_env else { return };
+    let same = |n: &std::ffi::OsStr| if cfg!(windows) { n.to_str().is_some_and(|n| n.eq_ignore_ascii_case(var)) } else { n == var };
+    env.0.retain(|(k, _)| !same(k));
+    if let Some(s) = saved {
+        env.0.push((var.into(), s.as_os_str().to_os_string()));
+    }
+}
+
 /// Claude Code's bare-mode variable (`CLAUDE_CODE_SIMPLE`) and its own rule for the value, from the descriptor
 /// (`ClientSpec::bare_env`, K§6.1.2 concern 7; FIX-24 diff review round 3, finding 1).
 fn bare_rule() -> Option<zygo_core::client::BareEnv> {
-    Agent::ClaudeCode.spec().bare_env
+    this_client().spec().bare_env
 }
 
 /// Whether `value` of Claude Code's bare-mode variable turns bare mode on, by the descriptor's rule (`BareEnv::is_on`:
@@ -52,7 +77,7 @@ pub fn simple_mode(value: Option<&std::ffi::OsStr>) -> bool {
 /// (`crate::env::child_env`); zygo sets no `CLAUDE_CODE_SIMPLE` itself. The variable name and the rule are the
 /// descriptor's (`ClientSpec::bare_env`). Gives the variable name when bare mode is on.
 fn bare_env(ctx: &LaunchCtx) -> Option<&'static str> {
-    bare_rule().filter(|b| simple_mode(crate::env::child_env(&ctx.env, &ctx.cfg, &[]).0.get(b.name))).map(|b| b.name)
+    bare_rule().filter(|b| simple_mode(crate::env::child_env(&ctx.env, &ctx.cfg, this_client().spec(), &[]).0.get(b.name))).map(|b| b.name)
 }
 
 /// FIX-24 diff review round 3, finding 4: [PT_BARE] when the cause is the bare-mode variable `name`
@@ -78,7 +103,7 @@ impl ClaudeCode {
     /// [`ClaudeCode::new`] with the default program (`claude`) and managed-settings path, and the zygo binary `zygo`
     /// that the hooks run (`zygo ws run` gives the path it read before its update check).
     pub fn for_zygo(zygo: PathBuf) -> ClaudeCode {
-        ClaudeCode::new("claude", MANAGED.into(), zygo)
+        ClaudeCode::new(this_client().spec().program, MANAGED.into(), zygo)
     }
 }
 
@@ -98,18 +123,18 @@ pub fn shell_quote(p: &Path) -> String {
 
 /// The values of the flag `name` (its long name), in order.
 fn flag_values(args: &[String], name: &str) -> Vec<String> {
-    occurrences(Agent::ClaudeCode, args).into_iter().filter(|o| o.name == name).flat_map(|o| o.values).collect()
+    occurrences(this_client(), args).into_iter().filter(|o| o.name == name).flat_map(|o| o.values).collect()
 }
 
 /// `args` without the tokens of the flag `name` (its long name) and its values.
 fn without_flag(args: &[String], name: &str) -> Vec<String> {
-    let gone: Vec<std::ops::Range<usize>> = occurrences(Agent::ClaudeCode, args).into_iter().filter(|o| o.name == name).map(|o| o.tokens).collect();
+    let gone: Vec<std::ops::Range<usize>> = occurrences(this_client(), args).into_iter().filter(|o| o.name == name).map(|o| o.tokens).collect();
     args.iter().enumerate().filter(|(i, _)| !gone.iter().any(|r| r.contains(i))).map(|(_, a)| a.clone()).collect()
 }
 
 /// Whether `args` hold the flag `name` (its long name).
 fn has_flag(args: &[String], name: &str) -> bool {
-    zygo_workspace::args::flags(Agent::ClaudeCode, args).contains(&name)
+    zygo_workspace::args::flags(this_client(), args).contains(&name)
 }
 
 /// Whether the user's arguments hold `--settings` before any `--`, by W4's walk (D5): the §8.5 Flags rule.
@@ -137,7 +162,7 @@ fn alias(cfg: &SessionConfig, role: &str) -> String {
     [role, "lead", "code", "read"].into_iter().find(|r| cfg.roles.contains_key(*r)).unwrap_or(cfg.main_role.as_str()).to_string()
 }
 
-fn env_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
+fn set_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
     let c = &ctx.config;
     let mut headers = vec![format!("X-Zygo-Session: {}", ctx.session)];
     if !ctx.agent_version.is_empty() {
@@ -595,13 +620,13 @@ impl ClaudeCode {
 
 impl AgentAdapter for ClaudeCode {
     fn agent(&self) -> Agent {
-        Agent::ClaudeCode
+        this_client()
     }
     fn program(&self) -> &str {
         &self.program
     }
     fn install_hint(&self) -> &str {
-        HINT
+        this_client().spec().install_hint
     }
     fn picked_model(&self, args: &[String]) -> Option<String> {
         let v = flag_values(args, "--model").pop()?;
@@ -615,7 +640,7 @@ impl AgentAdapter for ClaudeCode {
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the zygo binary"))?;
         ctx.session_dir.root.to_str().ok_or_else(|| anyhow!("cannot use the session directory path: it is not valid UTF-8"))?;
         let sd = &ctx.session_dir;
-        let env = env_rows(ctx);
+        let env = set_rows(ctx);
         let settings = sd.settings_json();
         // FIX-21 rounds 2 and 3: user `--settings` values zygo can read are merged into its file; no user value is
         // passed on, so the agent gets only zygo's file.
@@ -627,7 +652,7 @@ impl AgentAdapter for ClaudeCode {
         let hooks_off = file.get("disableAllHooks") == Some(&Value::Bool(true));
         write_private(&settings, file.to_string().as_bytes())?;
         let mcp = sd.root.join("mcp.json");
-        let servers = json!({ "mcpServers": { "zygo": { "command": zygo, "args": ["mcp", "--agent", "claude-code"] } } });
+        let servers = json!({ "mcpServers": { "zygo": { "command": zygo, "args": ["mcp", "--agent", this_client().spec().id] } } });
         std::fs::write(&mcp, servers.to_string()).with_context(|| mcp.display().to_string())?;
         let path = |p: &Path| p.to_string_lossy().into_owned();
         let mut args = vec![
@@ -638,7 +663,7 @@ impl AgentAdapter for ClaudeCode {
             "--agents".into(),
             agents(ctx, self.user_agents(ctx).unwrap_or_default()).to_string(),
         ];
-        if let Plugins::Snapshot(s) = &ctx.plugins
+        if let Some(s) = ctx.plugins.get::<Snapshot>()
             && !s.plugin_dirs().is_empty()
         {
             args.extend(["--plugin-dir".into(), path(&sd.root.join("plugins"))]);
@@ -709,7 +734,7 @@ impl AgentAdapter for ClaudeCode {
         (m.contains_key("apiKeyHelper") || key("ANTHROPIC_API_KEY") || key("ANTHROPIC_AUTH_TOKEN")).then(|| PT_MANAGED.into())
     }
     fn has_session_arg(&self, args: &[String]) -> bool {
-        zygo_workspace::args::has_session_arg(Agent::ClaudeCode, args)
+        zygo_workspace::args::has_session_arg(this_client(), args)
     }
     /// `--session-id=<id>`: one token, so the id is never read as another flag or a prompt word. The pinned help uses
     /// the `=` form for options of the same parser (`--output-format=stream-json`).
@@ -720,5 +745,12 @@ impl AgentAdapter for ClaudeCode {
     /// uses the `=` form for optional values of the same parser (`--debug=hooks,mcp`, `--tmux=classic`).
     fn resume_args(&self, id: &str) -> Vec<String> {
         vec![format!("--resume={id}")]
+    }
+    fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
+        saved_config_dir(r.env, r.config_dir);
+        match saved_program(r.env, &self.program, r.program, r.cwd).as_deref().and_then(Path::to_str) {
+            Some(p) => Resumed::Adapter(Box::new(ClaudeCode::new(p, self.managed_settings.clone(), self.zygo.clone()))),
+            None => Resumed::Keep,
+        }
     }
 }

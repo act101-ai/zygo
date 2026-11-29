@@ -14,8 +14,8 @@ use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
 use zygo_launch::env::Env;
-use zygo_launch::opencode::OpenCode;
-use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, Plugins};
+use zygo_launch::client::opencode::OpenCode;
+use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, PluginValue};
 use zygo_proxy::client::WindowArg;
 use zygo_proxy::session::SessionConfig;
 use zygo_work::hooks::HookCtx;
@@ -241,7 +241,7 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         effective_role: Some("lead".into()),
         repo: None,
         work: None,
-        plugins: Plugins::Delivered(None),
+        plugins: PluginValue::none(),
         args: vec![],
         passthrough: false,
         yolo: false,
@@ -727,7 +727,7 @@ fn inline_config_validates_against_the_pinned_schema() {
 
 // ---- Task 3: the plugin file ----
 
-const TEMPLATE: &str = include_str!("../assets/opencode-plugin.js");
+const TEMPLATE: &str = include_str!("../src/client/opencode/opencode-plugin.js");
 
 fn plugin_js(c: &LaunchCtx, zygo: &Path) -> String {
     OpenCode { zygo: zygo.to_path_buf() }.build(c).unwrap();
@@ -1602,7 +1602,7 @@ fn acme(fx: &Fx) -> DeliveredPlugin {
 
 fn with_plugins(fx: &Fx, plugins: Vec<DeliveredPlugin>, lines: &[&str], details: &[&str]) -> LaunchCtx {
     let d = delivered(&fx.paths.plugin_store, plugins, lines, details);
-    ctx(fx, |c| c.plugins = Plugins::Delivered(Some(d)))
+    ctx(fx, |c| c.plugins = PluginValue::new(d))
 }
 
 fn text(p: &Path) -> String {
@@ -1752,7 +1752,7 @@ fn a_store_copy_that_differs_is_skipped() {
 #[test]
 fn a_snapshot_is_refused() {
     let fx = fx();
-    let c = ctx(&fx, |c| c.plugins = Plugins::Snapshot(zygo_plugins::snapshot::Snapshot::default()));
+    let c = ctx(&fx, |c| c.plugins = PluginValue::new(zygo_plugins::snapshot::Snapshot::default()));
     assert!(oc().build(&c).is_err());
 }
 
@@ -1799,7 +1799,7 @@ fn preflight_names_the_file_and_key() {
         put(&fx, rel, text);
         let plugin = put_plugin(&fx.paths.plugin_store, "mk", "acme", &[("agents/helper.md", "---\ndescription: d\n---\nA\n")], &[]);
         let d = delivered(&fx.paths.plugin_store, vec![plugin], &[], &[]);
-        let c = pf_ctx(&fx, &[], |c| c.plugins = Plugins::Delivered(Some(d)));
+        let c = pf_ctx(&fx, &[], |c| c.plugins = PluginValue::new(d));
         let got = oc().preflight(&c);
         assert_eq!(got, Err(Preflight { file: fx.root.join(rel), key: key.into() }), "{rel} {text}");
     }

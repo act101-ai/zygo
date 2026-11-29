@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context};
 use serde_json::{json, Map, Value};
 use zygo_core::Agent;
-use zygo_plugins::snapshot::command_found;
+use zygo_plugins::snapshot::{command_found, Delivered};
 use zygo_plugins::{embedded, store};
 use zygo_proxy::client::WindowArg;
 
-use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Plugins, Preflight};
+use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, Resumed};
+use crate::client::saved_program;
 
 /// OpenCode's built-in agents: name, the role it runs, and whether it is a primary agent.
 const BUILTIN: [(&str, &str, bool); 4] = [("build", "lead", true), ("plan", "plan", true), ("general", "code", false), ("explore", "read", false)];
@@ -20,7 +21,19 @@ const BUILTIN: [(&str, &str, bool); 4] = [("build", "lead", true), ("plan", "pla
 const DEFAULT_WINDOW: u64 = 200_000;
 
 /// The generated plugin; `__ZYGO_PATH__` is replaced by the zygo path as a JSON string.
-const PLUGIN: &str = include_str!("../assets/opencode-plugin.js");
+const PLUGIN: &str = include_str!("opencode-plugin.js");
+
+/// The client id of this adapter's row in `client::ADAPTERS` (K§6.1.1); the descriptor's `id`.
+pub const ID: &str = "opencode";
+
+/// The adapter of this client for one launch (its row in `client::ADAPTERS`).
+pub fn adapter(zygo: PathBuf) -> Box<dyn AgentAdapter> {
+    Box::new(OpenCode::new(zygo))
+}
+
+fn this_client() -> Agent {
+    ID.parse().expect("the adapter's ID is the id of a client of Agent::ALL")
+}
 
 pub struct OpenCode {
     pub zygo: PathBuf,
@@ -74,7 +87,7 @@ fn agent_names(ctx: &LaunchCtx) -> AgentNames {
             n.edit_deny.insert(format!("zygo-{role}"));
         }
     }
-    if let Plugins::Delivered(Some(d)) = &ctx.plugins {
+    if let Some(d) = ctx.plugins.get::<Delivered>() {
         for p in &d.plugins {
             for rel in p.entry.files.keys() {
                 if let Some(a) = rel.strip_prefix("agents/").and_then(|f| f.strip_suffix(".md")).filter(|a| !a.contains('/')) {
@@ -169,7 +182,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, disabled:
     }
     agent.extend(d.agents.clone());
     let mut mcp = Map::new();
-    mcp.insert("zygo".into(), json!({ "type": "local", "command": [zygo, "mcp", "--agent", "opencode"] }));
+    mcp.insert("zygo".into(), json!({ "type": "local", "command": [zygo, "mcp", "--agent", this_client().spec().id] }));
     mcp.extend(d.mcp.clone());
     let small = if c.roles.contains_key("read") { "read" } else { &c.main_role };
     let mut cfg = json!({
@@ -282,10 +295,7 @@ fn homepage(files: &Files) -> Option<String> {
 /// forms of §15.3, written under `dir`; the first plugin to hold a key keeps it.
 fn deliver(ctx: &LaunchCtx, dir: &Path) -> anyhow::Result<Delivery> {
     let mut d = Delivery::default();
-    let delivered = match &ctx.plugins {
-        Plugins::Delivered(Some(x)) => Some(x),
-        _ => None,
-    };
+    let delivered = ctx.plugins.get::<Delivered>();
     let Some(x) = delivered else {
         d.partial = true;
         install_embedded(dir, &mut d)?;
@@ -427,13 +437,13 @@ fn role_of_agent(name: &str) -> &str {
 
 impl AgentAdapter for OpenCode {
     fn agent(&self) -> Agent {
-        Agent::OpenCode
+        this_client()
     }
     fn program(&self) -> &str {
-        "opencode"
+        this_client().spec().program
     }
     fn install_hint(&self) -> &str {
-        "zygo: opencode was not found on PATH; install OpenCode: https://opencode.ai/docs/"
+        this_client().spec().install_hint
     }
     fn picked_model(&self, args: &[String]) -> Option<String> {
         let (mut model, mut agent): (Option<&str>, Option<&str>) = (None, None);
@@ -467,7 +477,7 @@ impl AgentAdapter for OpenCode {
         let path = serde_json::to_string(zygo)?;
         let plugins = dir.join("plugins");
         write_file(&plugins, "zygo.js", PLUGIN.replacen("__ZYGO_PATH__", &path, 1).as_bytes(), false)?;
-        if matches!(ctx.plugins, Plugins::Snapshot(_)) {
+        if !ctx.plugins.is_none() && ctx.plugins.get::<Delivered>().is_none() {
             bail!("OpenCode takes delivered plugins, not a snapshot");
         }
         let mut d = deliver(ctx, &dir)?;
@@ -509,12 +519,15 @@ impl AgentAdapter for OpenCode {
         Ok(())
     }
     fn has_session_arg(&self, args: &[String]) -> bool {
-        zygo_workspace::args::has_session_arg(Agent::OpenCode, args)
+        zygo_workspace::args::has_session_arg(this_client(), args)
     }
     /// `--session=<id>`: one token, so an id that starts with `-` stays the value; OpenCode 1.19.6 binds the `=` form
     /// to the session option (probe 2026-11-22, AU3).
     fn resume_args(&self, id: &str) -> Vec<String> {
         vec![format!("--session={id}")]
+    }
+    fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
+        saved_program(r.env, self.program(), r.program, r.cwd).map_or(Resumed::Keep, Resumed::ProgramFolder)
     }
 }
 

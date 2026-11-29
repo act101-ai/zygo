@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use zygo_core::paths::Paths;
-use zygo_launch::claude_code::ClaudeCode;
+use zygo_launch::client::adapter_for;
 use zygo_launch::env::Env;
-use zygo_launch::{AgentAdapter, LaunchOpts};
+use zygo_launch::LaunchOpts;
 
 use super::compact::{parse_window, Change};
 use super::{bad_compact, member, print_err, Launch};
@@ -18,7 +18,11 @@ pub(super) fn run(l: &Launch) -> i32 {
         }
     };
     match launch_opts(l, Env::from_process(), cwd, Paths::from_env()) {
-        Ok(opts) => member::launch_hand(&|z| -> Box<dyn AgentAdapter> { Box::new(ClaudeCode::for_zygo(z)) }, opts, saved_launch(l), l.name.clone()),
+        Ok(opts) => {
+            let launch = saved_launch(l);
+            let kind = launch.kind;
+            member::launch_hand(&|z| adapter_for(kind, z), opts, launch, l.name.clone())
+        }
         Err(m) => {
             print_err(&format!("{m}\n"));
             2

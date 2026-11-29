@@ -14,9 +14,8 @@ use zygo_core::session_dir::{write_atomic, SessionDir};
 use zygo_core::session_view::Member;
 use zygo_core::Agent;
 use zygo_launch::env::Env;
-use zygo_launch::claude_code::{simple_mode, ClaudeCode};
+use zygo_launch::client::{adapter_for, claude_code::simple_mode};
 use zygo_launch::launcher::{resume_argv, AgentSession, LaunchOutcome, NotMember, StopLaunch};
-use zygo_launch::opencode::OpenCode;
 use zygo_launch::{AgentAdapter, LaunchOpts, Launcher};
 use zygo_proxy::client::{SessionClient, SessionSettings};
 use zygo_workspace::{admin, args};
@@ -236,7 +235,7 @@ impl Callback {
         // FIX-24 diff review round 3, finding 3: bare mode from the environment that the agent gets. `env` is the launch
         // environment after the §8.4 deny list of crates/zygo-launch/src/env.rs (`child_env`), as the launcher passes it
         // to the session callback; the launcher sets no CLAUDE_CODE_SIMPLE itself (crates/zygo-launch/src/launcher.rs, the
-        // `set` list). The rule is Claude Code's own (`zygo_launch::claude_code::simple_mode`, round 3, finding 1).
+        // `set` list). The rule is Claude Code's own (`zygo_launch::client::claude_code::simple_mode`, round 3, finding 1).
         let bare_env = self.launch.kind == Agent::ClaudeCode && simple_mode(env.get("CLAUDE_CODE_SIMPLE"));
         // D8: the saved path, not the link of the OpenCode program folder.
         let folder = self.paths.workspace_cache_dir().join(&self.ws_id).join("program");
@@ -471,7 +470,7 @@ pub(crate) struct Start {
     pub config_dir: Option<PathBuf>,
     pub program: PathBuf,
     /// A Claude Code start whose agent gets CLAUDE_CODE_SIMPLE with a value that turns bare mode on by Claude Code's rule
-    /// (`zygo_launch::claude_code::simple_mode`), so no member hook runs (FIX-24, AU26).
+    /// (`zygo_launch::client::claude_code::simple_mode`), so no member hook runs (FIX-24, AU26).
     pub bare_env: bool,
 }
 
@@ -663,7 +662,7 @@ pub(crate) fn resume_command(rec: &MemberRecord, id: &str, config_dir: Option<&P
             if l.yolo {
                 flag("yolo", None);
             }
-            resume_argv(&ClaudeCode::for_zygo(PathBuf::new()), &l.rest, id)
+            resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &l.rest, id)
         }
         Agent::OpenCode => {
             let l = super::ws::launch_open_code_of(rec);
@@ -679,7 +678,7 @@ pub(crate) fn resume_command(rec: &MemberRecord, id: &str, config_dir: Option<&P
             if l.yolo {
                 flag("yolo", None);
             }
-            resume_argv(&OpenCode::new(PathBuf::new()), &l.rest, id)
+            resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &l.rest, id)
         }
     };
     let words: Vec<String> = args

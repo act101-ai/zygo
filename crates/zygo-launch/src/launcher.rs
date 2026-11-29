@@ -12,13 +12,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zygo_config::profile::{requested, select, valid_name, validate, Profile};
 use zygo_config::keys::default_store;
 use zygo_config::repo_def::{check_default, check_pinned, is_workspace_approved_in, short, GitRunner, Pin, PinnedUse, SystemGit, Use};
-use zygo_config::{load, Dialect, LoadContext, Merged};
+use zygo_config::{load, LoadContext, Merged};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
 use zygo_core::Agent;
 use zygo_plugins::select::{known_plugins, selection};
-use zygo_plugins::snapshot::{delivered_in, missing_commands, snapshot_in, Snapshot};
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
 use zygo_proxy::server::StartOpts;
@@ -31,8 +30,8 @@ use zygo_work::repo::{checkout, repository_id};
 use zygo_work::WorkItem;
 use zygo_workspace::identity::workspace_id;
 
-use crate::adapter::{AgentAdapter, LaunchCtx, Plugins};
-use crate::env::{child_env, Env};
+use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
+use crate::env::Env;
 use crate::serve_client::{self, end_rows, write_team, Bounds, Heartbeat, Refused, ServeClient, HEARTBEAT_EVERY};
 use crate::{session_dir, signals};
 
@@ -338,7 +337,7 @@ impl Launcher {
             out.line(adapter.install_hint());
             return 13;
         };
-        let probe_env = child_env(&opts.env, &cfg, &[]).0;
+        let probe_env = adapter.env_rows(&opts.env, &cfg, &[]).0;
         let agent_version = agent_version(&program, &probe_env, &opts.cwd);
 
         let repo = repository_id(&opts.cwd);
@@ -422,7 +421,7 @@ impl Launcher {
             }
             if let Some(p) = select(&cfg, Some(&n)) {
                 let c = &cfg.config;
-                match validate(&p, &c.role, &c.main_role, &c.catalog.view(), Dialect::Anthropic, &known) {
+                match validate(&p, &c.role, &c.main_role, &c.catalog.view(), adapter.agent().spec().dialect, &known) {
                     Err(v) => out.line(&format!("zygo: {v}; launching without the profile")),
                     Ok(()) => match cfg.apply_profile(&p.name) {
                         Ok(m) => {
@@ -617,36 +616,13 @@ impl Session<'_> {
         let sel = selection(&self.cfg, self.profile.as_ref());
         let deadline = Instant::now() + TOTAL;
         let search = self.search.as_deref();
-        let (plugins, navigation) = match adapter.agent() {
-            Agent::ClaudeCode => {
-                let snap = match snapshot_in(paths, &sd.root, Agent::ClaudeCode, &sel, search, deadline) {
-                    Ok(s) => {
-                        for l in &s.lines {
-                            out.line(l);
-                        }
-                        s
-                    }
-                    Err(_) => {
-                        out.line("plugins: partial");
-                        Snapshot::default()
-                    }
-                };
-                let nav = snap.plugins.iter().any(|p| p.marketplace == "act101" && p.name == "act-lite" && !p.mcp.is_empty());
-                (Plugins::Snapshot(snap), nav)
-            }
-            Agent::OpenCode => {
-                let d = delivered_in(paths, &sel, deadline).ok();
-                let nav = d.iter().flat_map(|d| &d.plugins).any(|p| {
-                    p.id.marketplace == "act101"
-                        && p.id.plugin == "act-lite"
-                        && p.entry.files.contains_key(".mcp.json")
-                        && missing_commands(&p.dir, search).is_empty()
-                });
-                (Plugins::Delivered(d), nav)
-            }
-        };
+        let delivery = adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline });
+        for l in &delivery.lines {
+            out.line(l);
+        }
+        let navigation = delivery.navigation;
         if navigation && let Ok(p) = which::which_in("act-lite", self.search.as_ref(), &opts.cwd) {
-            let env = child_env(&opts.env, &self.cfg, &[]).0;
+            let env = adapter.env_rows(&opts.env, &self.cfg, &[]).0;
             let compiled = compiled_act_lite();
             if let Some(v) = version_within_bound(&p, &env, &opts.cwd)
                 && v != compiled
@@ -728,7 +704,7 @@ impl Session<'_> {
             effective_role: effective_role.clone(),
             repo: self.repo.clone(),
             work: self.work.clone(),
-            plugins,
+            plugins: delivery.value,
             args: opts.args.clone(),
             passthrough: opts.passthrough,
             yolo: opts.yolo,
@@ -777,7 +753,7 @@ impl Session<'_> {
             set.push(("ZYGO_WORKSPACE".into(), m.ws_id.clone()));
             set.push(("ZYGO_PANE".into(), m.pane.clone()));
         }
-        let (env, removed) = child_env(&opts.env, &self.cfg, &set);
+        let (env, removed) = adapter.env_rows(&opts.env, &self.cfg, &set);
         if !removed.is_empty() {
             sd.append_log(&format!("env: removed {}", removed.join(", ")));
         }

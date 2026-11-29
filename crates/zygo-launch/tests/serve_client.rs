@@ -17,7 +17,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_launch::env::{child_env_with, Env};
-use zygo_launch::opencode::OpenCode;
+use zygo_launch::client::opencode::OpenCode;
 use zygo_launch::serve_client::*;
 use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Preflight};
 use zygo_proxy::client::{SessionClient, SessionStatus, WindowArg};

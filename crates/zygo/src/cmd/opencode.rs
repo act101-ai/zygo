@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use zygo_core::paths::Paths;
 use zygo_launch::env::Env;
-use zygo_launch::opencode::OpenCode;
-use zygo_launch::{AgentAdapter, LaunchOpts};
+use zygo_launch::client::adapter_for;
+use zygo_launch::LaunchOpts;
 
 use super::compact::{parse_window, Change};
 use super::{bad_compact, member, print_err, LaunchOpenCode};
@@ -18,7 +18,11 @@ pub(crate) fn run(a: &LaunchOpenCode) -> i32 {
         }
     };
     match launch_opts(a, Env::from_process(), cwd, Paths::from_env()) {
-        Ok(opts) => member::launch_hand(&|z| -> Box<dyn AgentAdapter> { Box::new(OpenCode::new(z)) }, opts, saved_launch(a), a.name.clone()),
+        Ok(opts) => {
+            let launch = saved_launch(a);
+            let kind = launch.kind;
+            member::launch_hand(&|z| adapter_for(kind, z), opts, launch, a.name.clone())
+        }
         Err(m) => {
             print_err(&format!("{m}\n"));
             2
