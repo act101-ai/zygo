@@ -10,9 +10,9 @@ Prints one line on stdout:
   -p <crate> ...        test these crates
 
 A crate is selected when a changed file is under its manifest directory, or when it reads a changed file from
-outside its directory (OUTSIDE_READS, plus the `crates/...` files that docs/conformance/*.toml cites as evidence,
-which zygo-core's conformance test reads; see conformance_reads). Then every workspace crate that depends on a selected crate (normal, dev or
-build dependency, transitively) is selected too. A change to a file in ALL_FILES or under ALL_PREFIXES selects
+outside its directory (OUTSIDE_READS, plus the `crates/...` paths that docs/conformance/*.toml cites as evidence,
+which zygo-core's conformance test reads; see conformance_reads). Then every workspace crate that depends on a
+selected crate (normal, dev or build dependency, transitively) is selected too. A change to a file in ALL_FILES or under ALL_PREFIXES selects
 `all`. Any other file selects nothing.
 """
 
@@ -35,8 +35,8 @@ ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 # listed per file, because then every change selects zygo.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
 # docs/conformance.json, the docs/premises.md and docs/live-checks.md headers and fixtures/<client>/; these are listed.
-# The `crates/<crate>/...` files that their evidence cites are read from docs/conformance/*.toml at run time
-# (conformance_reads), so that list does not go stale.
+# The `crates/<crate>/...` paths that their evidence cites (the whole crates/<crate>/tests/ folder for a cited test
+# there) are read from docs/conformance/*.toml at run time (conformance_reads), so that list does not go stale.
 OUTSIDE_READS = (
     (".gitattributes", ("zygo-hooks",)),
     ("crates/zygo-hooks/src/mail.rs", ("zygo-mail-sync",)),
@@ -69,17 +69,21 @@ CONFORMANCE_CRATE = "zygo-core"
 
 
 def conformance_reads(root):
-    """OUTSIDE_READS entries for each `crates/...` file that a string in docs/conformance/*.toml cites.
+    """OUTSIDE_READS entries of zygo-core for the `crates/...` paths that docs/conformance/*.toml cites.
 
     zygo-core's conformance test (tests/conformance, conformance_tree) checks each `test:crates/<crate>/<file>.rs::<fn>`
     evidence item: the file exists, the fn is a test, it is not ignored and a CI target compiles it. A change to a
-    cited file can fail that test, so the file selects zygo-core. A `test:` item gives its path before `::<fn>`; any
-    other string value that starts with `crates/` is taken as a path (up to `::`, if any).
+    cited file can fail that test, so it selects zygo-core. A `test:` item gives its path before `::<fn>`; any other
+    string value that starts with `crates/` is taken as a path (up to `::`, if any).
+    A `test:` item under `crates/<crate>/tests/` gives the whole folder `crates/<crate>/tests`: the test target roots
+    and the helper modules that reach a cited file by `mod` (its compile unit, its cfg and ignore attributes) are under
+    it. Other cited paths match the file only; a change in src/ that stops a cited test from compiling is caught by
+    that crate's own tests, which the change selects.
     """
     folder = os.path.join(root, CONFORMANCE_DIR)
     if not os.path.isdir(folder):
         return ()
-    paths = set()
+    paths, prefixes = set(), set()
 
     def walk(v):
         if isinstance(v, dict):
@@ -90,13 +94,20 @@ def conformance_reads(root):
                 walk(x)
         elif isinstance(v, str):
             s = v[len("test:"):] if v.startswith("test:") else v
-            if s.startswith("crates/"):
-                paths.add(s.split("::", 1)[0])
+            if not s.startswith("crates/"):
+                return
+            path = s.split("::", 1)[0]
+            parts = path.split("/")
+            if v.startswith("test:") and len(parts) > 3 and parts[2] == "tests":
+                prefixes.add("/".join(parts[:3]))
+            else:
+                paths.add(path)
 
     for name in sorted(os.listdir(folder)):
         if name.endswith(".toml"):
             with open(os.path.join(folder, name), "rb") as fh:
                 walk(tomllib.load(fh))
+    paths = {p for p in paths if not any(under(p, d) for d in prefixes)} | prefixes
     return tuple((p, (CONFORMANCE_CRATE,)) for p in sorted(paths))
 
 

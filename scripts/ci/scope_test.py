@@ -94,13 +94,20 @@ class ConformanceReads(unittest.TestCase):
             self.write(root, "a.toml", 'client = "a"\n[[cell]]\nevidence = ["test:crates/x/tests/t.rs::f", '
                                        '"fixture:fixtures/a/b.json", "premise:docs/premises.md#Q1"]\n'
                                        '[[cell]]\nevidence = ["test:crates/y/src/lib.rs::g"]\nnote = "crates/z/src/m.rs"\n')
-            self.write(root, "b.toml", '[[cell]]\nevidence = ["test:crates/x/tests/t.rs::h"]\n')
+            self.write(root, "b.toml", '[[cell]]\nevidence = ["test:crates/x/tests/sub/u.rs::h"]\n'
+                                       'note = "crates/x/tests/common/mod.rs"\n')
             self.write(root, "notes.md", "test:crates/w/tests/u.rs::f\n")
+            # A `test:` citation under crates/<c>/tests/ gives the whole folder; other cited paths stay exact.
             self.assertEqual(scope.conformance_reads(root), (
-                ("crates/x/tests/t.rs", ("zygo-core",)),
+                ("crates/x/tests", ("zygo-core",)),
                 ("crates/y/src/lib.rs", ("zygo-core",)),
                 ("crates/z/src/m.rs", ("zygo-core",)),
             ))
+
+    def test_note_under_tests_without_a_test_citation_stays_exact(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "a.toml", 'note = "crates/x/tests/t.rs"\n')
+            self.assertEqual(scope.conformance_reads(root), (("crates/x/tests/t.rs", ("zygo-core",)),))
 
     def test_no_conformance_folder_reads_nothing(self):
         with tempfile.TemporaryDirectory() as root:
@@ -117,9 +124,13 @@ class ConformanceReads(unittest.TestCase):
         cited = run("crates/zygo-hooks/tests/hooks_basic.rs")
         self.assertIn("zygo-core", cited)
         self.assertIn("zygo-hooks", cited)
-        uncited = run("crates/zygo-hooks/tests/shaping_off.rs")
-        self.assertIn("zygo-hooks", uncited)
-        self.assertNotIn("zygo-core", uncited)
+        # zygo-hooks has a `test:crates/zygo-hooks/tests/...` citation, so every file under its tests/ selects
+        # zygo-core: an uncited test file and an uncited helper module that cited tests may reach by `mod`.
+        for f in ["crates/zygo-hooks/tests/shaping_off.rs", "crates/zygo-hooks/tests/common/shaping.rs"]:
+            self.assertIn("zygo-core", run(f), f)
+        uncited_src = run("crates/zygo-hooks/src/token.rs")
+        self.assertIn("zygo-hooks", uncited_src)
+        self.assertNotIn("zygo-core", uncited_src)
 
 
 # ---- The outside-read table against the real crate sources ----
