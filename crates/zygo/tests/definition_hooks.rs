@@ -1013,9 +1013,6 @@ mod unix {
         wait_child(&mut c, &format!("bin/git {args:?}")).success()
     }
 
-    /// The file size limit of [`batch_call`] (`RLIMIT_FSIZE`, bytes): smaller than any `cat-file` reply.
-    const FSIZE: libc::rlim_t = 8;
-
     /// `bin/git -C <app> cat-file --batch-command` with stdin and stdout piped, in its own process group, as zygo runs it
     /// (`run_piped`, `crates/zygo-work/src/repo.rs`). With `fsize`, no process of the group can write a file past
     /// `fsize` bytes (`RLIMIT_FSIZE`; SIGXFSZ ignored, so such a write fails with `EFBIG`).
@@ -1180,19 +1177,38 @@ mod unix {
         use std::io::Read;
         let fx = fx(true);
         let root_tree = git(&fx.app, &["rev-parse", "HEAD^{tree}"]);
-        let requests = format!("contents {}\ncontents {root_tree}\n", fx.head);
+        let (first, second) = (format!("contents {}\n", fx.head), format!("contents {root_tree}\n"));
+        let requests = format!("{first}{second}");
         let want = batch_reply(&fx, &requests);
-        // The last reply is the root tree: binary (NUL bytes), and a read of the definition.
-        assert!(want.contains(&0) && output_reads_definition(&want), "{want:?}");
-        // 1. No capture can grow past FSIZE bytes: `bin/git` passes on no byte that its capture does not hold.
-        let mut c = batch_call(&fx, Some(FSIZE));
-        write_stdin(c.stdin.take().unwrap(), requests.as_bytes());
-        let mut got = Vec::new();
-        c.stdout.take().unwrap().read_to_end(&mut got).unwrap();
-        wait_child(&mut c, "bin/git cat-file --batch-command");
-        let cap = only_capture(&fx);
-        assert!(cap.len() <= FSIZE as usize && cap.starts_with(&got), "passed on {} bytes, captured {cap:?}", got.len());
-        clear_logs(fx.h.root());
+        let n1 = batch_reply(&fx, &first).len();
+        // The last reply is the root tree: binary (NUL bytes), and a read of the definition. The first reply (the
+        // commit) is not shorter, so each output chunk fits a file of `n1` bytes.
+        assert!(want.contains(&0) && output_reads_definition(&want[n1..]), "{want:?}");
+        assert!(n1 >= want.len() - n1, "{n1} of {}", want.len());
+        // `bin/git` with the two requests one at a time (the second after the first reply is read), then stdin closed:
+        // (bytes passed on, the stdout capture); the logs are cleared after the call.
+        let staged = |fsize: Option<libc::rlim_t>| {
+            let mut c = batch_call(&fx, fsize);
+            let (mut stdin, mut out) = (c.stdin.take().unwrap(), c.stdout.take().unwrap());
+            write_stdin(&mut stdin, first.as_bytes());
+            let mut got = vec![0; n1];
+            out.read_exact(&mut got).unwrap();
+            write_stdin(&mut stdin, second.as_bytes());
+            drop(stdin);
+            out.read_to_end(&mut got).unwrap();
+            wait_child(&mut c, "bin/git cat-file --batch-command");
+            let cap = only_capture(&fx);
+            clear_logs(fx.h.root());
+            (got, cap)
+        };
+        // 1a. With no fault, `bin/git` passes on both replies, and the capture holds them byte for byte.
+        let (got, cap) = staged(None);
+        assert!(!got.is_empty() && got == want && cap == want, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        // 1b. No file can grow past `n1` bytes: each chunk fits `<capture>.part` (`dd` truncates it), but the capture,
+        //     which holds the first reply, cannot take one more byte. `bin/git` passes on no byte that its capture does
+        //     not hold: the first reply, and nothing of the second.
+        let (got, cap) = staged(Some(n1 as libc::rlim_t));
+        assert!(got == want[..n1] && cap == got, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
         // 2. As zygo does (`Running::drop`): stdin stays open, and the group is killed as soon as the last reply is
         //    read. The capture holds both replies byte for byte, and `take_log` sees the read of the last request.
         let mut c = batch_call(&fx, None);
