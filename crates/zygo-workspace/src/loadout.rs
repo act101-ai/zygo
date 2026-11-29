@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use zygo_config::repo_def::{Pin, REPOSITORY_LOADOUT};
-use zygo_config::{BUILTIN_LOADOUT, Config, LOADOUT_KINDS, Loadout, LoadoutPane, LoadoutWindow};
+use zygo_config::{BUILTIN_LOADOUT, Config, LOADOUT_KINDS, Loadout, LoadoutPane, LoadoutWindow, or_list};
 use zygo_core::{Agent, esc};
 
 use crate::identity::Worktree;
@@ -95,12 +95,8 @@ impl fmt::Display for LoadoutError {
                 write!(f, "loadout {}: window[{window}] must have at least one pane", esc(name))
             }
             LoadoutError::Kind { name, window, pane } => {
-                let [claude_code, opencode, shell] = LOADOUT_KINDS;
-                write!(
-                    f,
-                    "loadout {}: window[{window}].pane[{pane}].kind must be \"{claude_code}\", \"{opencode}\" or \"{shell}\"",
-                    esc(name)
-                )
+                let kinds: Vec<String> = LOADOUT_KINDS.iter().map(|k| format!("\"{k}\"")).collect();
+                write!(f, "loadout {}: window[{window}].pane[{pane}].kind must be {}", esc(name), or_list(&kinds))
             }
         }
     }
@@ -108,9 +104,10 @@ impl fmt::Display for LoadoutError {
 
 impl std::error::Error for LoadoutError {}
 
-/// The built-in loadout `solo` (W§11, AU45): one window with one `claude-code` pane in the main worktree.
+/// The built-in loadout `solo` (W§11, AU45): one window with one pane of the default client (`Agent::DEFAULT`) in the
+/// main worktree.
 pub fn builtin_solo() -> Loadout {
-    let pane = LoadoutPane { kind: "claude-code".into(), ..LoadoutPane::default() };
+    let pane = LoadoutPane { kind: Agent::DEFAULT.spec().id.into(), ..LoadoutPane::default() };
     Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane] }] }
 }
 

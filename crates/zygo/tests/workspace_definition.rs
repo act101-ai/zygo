@@ -599,7 +599,7 @@ fn seed_member_at(h: &Harness, app: &Path, cwd: &Path, m: &MemberRecord) {
     h.seed(WS_ID, &mut |w| {
         w.common_dir = app.join(".git");
         w.main_root = app.to_path_buf();
-        w.panes = vec![Pane { key: KEY.into(), cwd: cwd.to_path_buf(), kind: PaneKind::ClaudeCode, ..Default::default() }];
+        w.panes = vec![Pane { key: KEY.into(), cwd: cwd.to_path_buf(), kind: PaneKind::Agent(Agent::ClaudeCode), ..Default::default() }];
         w.members.clear();
         w.members.insert(KEY.into(), m.clone());
     });

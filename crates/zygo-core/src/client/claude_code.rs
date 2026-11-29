@@ -2,7 +2,9 @@
 
 use serde_json::{json, Value};
 
-use super::{flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, ModelAlias, SessionText};
+use super::{
+    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, ModelAlias, ResumeKind, SessionText, TurnEnd,
+};
 use crate::hook::HookReply;
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
@@ -53,6 +55,9 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     session_id_flags: &["--resume", "--session-id"],
     events_off,
     bare_env: Some(BareEnv { name: "CLAUDE_CODE_SIMPLE", is_on: simple_mode }),
+    resume: ResumeKind::Preassign,
+    config_dir_env: Some("CLAUDE_CONFIG_DIR"),
+    turn_end: TurnEnd::StopBlock,
 };
 
 /// fixtures/claude-code/help.txt, and every other root option of Claude Code 2.1.331 that takes a value or must be removed (fixtures/claude-code/options-2.1.331.txt, FIX-31). The table is complete for 2.1.331; a flag that is not here is kept as typed and takes no value (unlisted_takes_value).

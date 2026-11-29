@@ -1,10 +1,19 @@
 //! Typed shapes of `.zygo/` and the allow-list validation (R§6.2-R§6.4, R-C3, R-C7).
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use toml::{Table, Value};
 
 use super::Files;
+use crate::schema::{kinds_where, or_list, takes_pool};
+
+/// The refusal of a member `kind` that is not a client id (R§6.2).
+static MEMBER_KIND: LazyLock<String> = LazyLock::new(|| format!("must be {}", or_list(&kinds_where(|_| true))));
+
+/// The refusal of `pool` on a member whose client takes no pool directory (R§9.5).
+static POOL_KIND: LazyLock<String> =
+    LazyLock::new(|| format!("only a {} member can take a pool directory", or_list(&kinds_where(takes_pool))));
 
 /// The parsed, valid workspace definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,7 +129,7 @@ fn members_of(v: &Value) -> Result<BTreeMap<String, MemberDef>, Violation> {
         for (key, v) in m {
             match key.as_str() {
                 "kind" => {
-                    let kind = one_of(v, &["claude-code", "opencode"], "must be claude-code or opencode");
+                    let kind = one_of(v, &kinds_where(|_| true), MEMBER_KIND.as_str());
                     def.kind = Some(kind.map_err(|r| (at(key), r))?);
                 }
                 "job" => {
@@ -136,8 +145,8 @@ fn members_of(v: &Value) -> Result<BTreeMap<String, MemberDef>, Violation> {
                 _ => return Err((at(key), NOT_ALLOWED)),
             }
         }
-        if def.pool && def.kind.as_deref().is_some_and(|k| k != "claude-code") {
-            return Err((at("pool"), "only a claude-code member can take a pool directory"));
+        if def.pool && def.kind.as_deref().is_some_and(|k| !kinds_where(takes_pool).contains(&k)) {
+            return Err((at("pool"), POOL_KIND.as_str()));
         }
         if def.job.as_deref() == Some("orchestrator") {
             if orchestrator {

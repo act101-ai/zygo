@@ -177,7 +177,7 @@ fn summary(def: &Definition, cfg: &Config, home: Option<&Path>) -> Vec<String> {
     let members: Vec<(usize, _)> = panes
         .iter()
         .enumerate()
-        .filter(|(_, p)| up::pool_member(p.pool, p.kind == "claude-code", p.server.as_deref()))
+        .filter(|(_, p)| up::pool_member(p.pool, p.kind.parse::<zygo_core::Agent>().ok(), p.server.as_deref()))
         .collect();
     if let Some(text) = cfg.workspace.pool.as_deref().filter(|_| !members.is_empty()) {
         // R§9.5: `zygo up` refuses a pool it cannot expand (`up::pool_unexpanded`), so no member runs in passthrough.
