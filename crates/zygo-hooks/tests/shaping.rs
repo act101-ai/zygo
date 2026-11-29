@@ -169,7 +169,7 @@ fn rows(e: &Env) -> Vec<Row> {
 fn none_row_bash_fixtures_give_no_change() {
     // O§8.2 `none`: each Bash fixture of `fixtures/claude-code/hooks/`
     for p in bash_fixtures() {
-        let e = env(Agent::ClaudeCode);
+        let e = env(Agent::DEFAULT);
         assert_eq!(run(&e, &std::fs::read(&p).unwrap()), "", "{}", p.display());
         assert!(rows(&e).is_empty() && ids(&e).is_empty(), "{}", p.display());
     }
@@ -235,7 +235,7 @@ fn floor_of(c: &Case) -> Floor {
 
 /// Runs `c` through the hook in a fresh session (Decisions 1, 2).
 fn run_case(c: &Case) -> Got {
-    let agent = if c.meta["agent"] == "opencode" { Agent::OpenCode } else { Agent::ClaudeCode };
+    let agent = if c.meta["agent"] == "opencode" { "opencode".parse::<Agent>().unwrap() } else { Agent::DEFAULT };
     let e = env(agent);
     let out = run(&e, &serde_json::to_vec(&shaping::hook_input(c)).unwrap());
     let ids = ids(&e);
@@ -697,7 +697,7 @@ fn case_views_match_goldens() {
 #[should_panic]
 fn run_fails_on_a_hook_error() {
     // F1: a hook error is a test failure, not "no change"
-    run(&env(Agent::ClaudeCode), b"not json");
+    run(&env(Agent::DEFAULT), b"not json");
 }
 
 /// The case `shaper/name` and its hook result.

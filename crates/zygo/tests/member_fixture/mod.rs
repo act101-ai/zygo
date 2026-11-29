@@ -38,7 +38,7 @@ pub fn view(dir: &Path, sid: &str, ws_id: &str, pane: &str) {
 
 /// A record in state `running` whose committed zygo session is `sid`.
 pub fn running(sid: &str) -> MemberRecord {
-    MemberRecord { zygo_session: Some(sid.into()), state: MemberState::Running, ..MemberRecord::new(Agent::ClaudeCode) }
+    MemberRecord { zygo_session: Some(sid.into()), state: MemberState::Running, ..MemberRecord::new(Agent::DEFAULT) }
 }
 
 /// The state of workspace `app` (`WS_ID`) in phase `up` with `records` and `tmux_socket = socket`. The test process

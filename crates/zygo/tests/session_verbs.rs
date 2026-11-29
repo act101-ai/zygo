@@ -53,7 +53,7 @@ fn proxy(home: &Path) -> (ProxyHandle, String, PathBuf) {
     let h = Proxy::start_local(Arc::new(m)).unwrap();
     let g = h
         .create_session(SessionRequest {
-            agent: Agent::ClaudeCode,
+            agent: Agent::DEFAULT,
             agent_version: "2.1.328".into(),
             profile: None,
             passthrough: false,

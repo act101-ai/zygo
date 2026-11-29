@@ -342,7 +342,7 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
     let local = Proxy::start_local(Arc::new(load(&LoadContext { paths: paths(server_dir.path()), repo: None, team: None }).unwrap())).unwrap();
     let lg = local
         .create_session(SessionRequest {
-            agent: Agent::ClaudeCode,
+            agent: Agent::DEFAULT,
             agent_version: "2.1.328".into(),
             profile: None,
             passthrough: false,

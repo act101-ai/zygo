@@ -88,7 +88,7 @@ fn setup() -> X {
     h.config(SYNC_ON);
     let w = h.seed(WS_ID, &mut |w| {
         for (k, n) in [(ALICE, Some("alice")), (ELENA, Some("elena")), (ANON, None)] {
-            w.members.insert(k.to_string(), MemberRecord { name: n.map(String::from), ..MemberRecord::new(Agent::ClaudeCode) });
+            w.members.insert(k.to_string(), MemberRecord { name: n.map(String::from), ..MemberRecord::new(Agent::DEFAULT) });
         }
     });
     let sp = SyncPaths::new(&h.paths, WS_ID).unwrap();
@@ -408,7 +408,7 @@ fn machine(r: &Remote, host: &str, members: &[(&str, &str)]) -> Harness {
     h.config(&text);
     h.seed(WS_ID, &mut |w| {
         for (k, n) in members {
-            w.members.insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new(Agent::ClaudeCode) });
+            w.members.insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new(Agent::DEFAULT) });
         }
     });
     h

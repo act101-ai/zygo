@@ -104,7 +104,7 @@ fn stream_is_redacted(d: Dialect, agent: Agent, up: impl Fn(&str) -> Vec<u8>) {
     assert_eq!(s.as_u16(), 200, "{d:?} {agent:?}");
     assert!(!contains(&b, k.as_bytes()), "{d:?} {agent:?}: {}", String::from_utf8_lossy(&b));
     assert!(hd.get("content-length").is_none_or(|v| v.to_str().unwrap() == b.len().to_string()), "{d:?} {agent:?}");
-    if agent == Agent::OpenCode {
+    if agent == "opencode".parse::<Agent>().unwrap() {
         assert_eq!(String::from_utf8_lossy(&b), String::from_utf8_lossy(&redacted(&up, &k)), "{d:?}");
     }
 }
@@ -114,7 +114,7 @@ fn stream_is_redacted(d: Dialect, agent: Agent, up: impl Fn(&str) -> Vec<u8>) {
 #[test]
 fn non_2xx_body_has_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, body) = pair(d, Agent::ClaudeCode);
+        let (h, path, body) = pair(d, Agent::DEFAULT);
         let k = h.provider_key().to_string();
         let up = if d == Dialect::Anthropic {
             json!({"type":"error","error":{"type":"authentication_error","message":format!("invalid x-api-key: {k}")}})
@@ -136,7 +136,7 @@ fn non_2xx_body_has_no_key() {
 /// K§6.4.4: a non-2xx SSE body is read whole too; `content-type` kept.
 #[test]
 fn non_2xx_sse_body_has_no_key() {
-    let (h, path, body) = pair(Dialect::Openai, Agent::ClaudeCode);
+    let (h, path, body) = pair(Dialect::Openai, Agent::DEFAULT);
     let k = h.provider_key().to_string();
     let up = sse(&[json!({"type":"error","sequence_number":0,"code":"invalid_api_key","message":format!("bad key {k}"),"param":null})]);
     h.reply_with(400, SSE, up.clone());
@@ -152,7 +152,7 @@ fn non_2xx_sse_body_has_no_key() {
 #[test]
 fn non_2xx_over_copy_max_is_502() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, body) = pair(d, Agent::ClaudeCode);
+        let (h, path, body) = pair(d, Agent::DEFAULT);
         let k = h.provider_key().to_string();
         let mut up = format!("{k} ").into_bytes();
         up.resize(COPY_MAX + 1, b'x');
@@ -167,7 +167,7 @@ fn non_2xx_over_copy_max_is_502() {
 /// K§6.4.4: a count_tokens non-2xx body has the key replaced.
 #[test]
 fn count_tokens_non_2xx_has_no_key() {
-    let h = Harness::start(Dialect::Anthropic, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Anthropic, Agent::DEFAULT, "");
     let k = h.provider_key().to_string();
     let up = serde_json::to_vec(
         &json!({"type":"error","error":{"type":"authentication_error","message":format!("invalid x-api-key: {k}")}}),
@@ -184,7 +184,7 @@ fn count_tokens_non_2xx_has_no_key() {
 /// and not (OpenCode).
 #[test]
 fn messages_stream_error_event_has_no_key() {
-    for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
         stream_is_redacted(Dialect::Anthropic, agent, |k| {
             sse(&[
                 message_start(),
@@ -197,7 +197,7 @@ fn messages_stream_error_event_has_no_key() {
 /// K§6.4.4: Responses `error` and `response.failed` events in a 2xx stream have the key replaced.
 #[test]
 fn responses_stream_error_and_failed_have_no_key() {
-    for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
         stream_is_redacted(Dialect::Openai, agent, |k| {
             sse(&[
                 created(),
@@ -212,7 +212,7 @@ fn responses_stream_error_and_failed_have_no_key() {
 #[test]
 fn split_data_in_an_unnamed_event_has_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        stream_is_redacted(d, Agent::OpenCode, |k| {
+        stream_is_redacted(d, "opencode".parse::<Agent>().unwrap(), |k| {
             let mut up = sse(&[first(d)]);
             up.extend_from_slice(format!("data: {{\"type\":\"error\"}}\ndata: {{\"message\":\"{k}\"}}\n\n").as_bytes());
             up
@@ -224,7 +224,7 @@ fn split_data_in_an_unnamed_event_has_no_key() {
 #[test]
 fn event_name_after_data_has_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        stream_is_redacted(d, Agent::OpenCode, |k| {
+        stream_is_redacted(d, "opencode".parse::<Agent>().unwrap(), |k| {
             let mut up = sse(&[first(d)]);
             up.extend_from_slice(
                 format!("data: {{\"error\":{{\"type\":\"overloaded_error\",\"message\":\"{k}\"}}}}\nevent: error\n\n").as_bytes(),
@@ -238,7 +238,7 @@ fn event_name_after_data_has_no_key() {
 #[test]
 fn bare_cr_lines_have_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        stream_is_redacted(d, Agent::OpenCode, |k| {
+        stream_is_redacted(d, "opencode".parse::<Agent>().unwrap(), |k| {
             let mut up = sse(&[first(d)]);
             up.extend_from_slice(
                 format!("event: error\rdata: {{\"type\":\"error\",\"error\":{{\"message\":\"{k}\"}}}}\r\r").as_bytes(),
@@ -252,7 +252,7 @@ fn bare_cr_lines_have_no_key() {
 #[test]
 fn crlf_lines_have_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        stream_is_redacted(d, Agent::OpenCode, |k| {
+        stream_is_redacted(d, "opencode".parse::<Agent>().unwrap(), |k| {
             let mut up = text_stream(d, &format!("echo {k}"));
             up.extend_from_slice(
                 format!("event: error\ndata: {{\"type\":\"error\",\"error\":{{\"message\":\"{k}\"}}}}\n\n").as_bytes(),
@@ -267,7 +267,7 @@ fn crlf_lines_have_no_key() {
 #[test]
 fn key_at_the_end_without_final_newline_is_replaced() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        stream_is_redacted(d, Agent::OpenCode, |k| {
+        stream_is_redacted(d, "opencode".parse::<Agent>().unwrap(), |k| {
             let mut up = sse(&[first(d)]);
             up.extend_from_slice(format!("data: {k}").as_bytes());
             up
@@ -279,7 +279,7 @@ fn key_at_the_end_without_final_newline_is_replaced() {
 #[test]
 fn success_text_delta_has_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+        for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
             stream_is_redacted(d, agent, |k| text_stream(d, &format!("echo {k}")));
         }
     }
@@ -289,7 +289,7 @@ fn success_text_delta_has_no_key() {
 #[test]
 fn success_stream_without_key_passes_byte_for_byte() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, body) = pair(d, Agent::OpenCode);
+        let (h, path, body) = pair(d, "opencode".parse::<Agent>().unwrap());
         let up = text_stream(d, "echo test-key-k-rs partial");
         h.reply_with(200, SSE, up.clone());
         let (s, _, b) = h.post(path, &body);
@@ -302,7 +302,7 @@ fn success_stream_without_key_passes_byte_for_byte() {
 #[test]
 fn success_json_body_has_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, mut body) = pair(d, Agent::OpenCode);
+        let (h, path, mut body) = pair(d, "opencode".parse::<Agent>().unwrap());
         body["stream"] = json!(false);
         let k = h.provider_key().to_string();
         let up = if d == Dialect::Anthropic {
@@ -328,7 +328,7 @@ fn success_json_body_has_no_key() {
 #[test]
 fn error_line_over_hold_max_has_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, body) = pair(d, Agent::OpenCode);
+        let (h, path, body) = pair(d, "opencode".parse::<Agent>().unwrap());
         let k = h.provider_key().to_string();
         let message = format!("{} {k}", "x".repeat(HOLD_MAX));
         let err = if d == Dialect::Anthropic {
@@ -350,7 +350,7 @@ fn error_line_over_hold_max_has_no_key() {
 #[test]
 fn success_line_over_hold_max_passes() {
     for with_key in [false, true] {
-        let (h, path, body) = pair(Dialect::Anthropic, Agent::OpenCode);
+        let (h, path, body) = pair(Dialect::Anthropic, "opencode".parse::<Agent>().unwrap());
         let k = h.provider_key().to_string();
         let text = format!("{} {}", "x".repeat(HOLD_MAX), if with_key { k.as_str() } else { "end" });
         let up = text_stream(Dialect::Anthropic, &text);
@@ -368,7 +368,7 @@ fn header_with_key_is_dropped() {
     // (upstream, client path): untranslated, then translated.
     for (d, path) in [(Dialect::Anthropic, M), (Dialect::Openai, R), (Dialect::Openai, M)] {
         for status in [200u16, 401] {
-            let h = Harness::start(d, Agent::OpenCode, "");
+            let h = Harness::start(d, "opencode".parse::<Agent>().unwrap(), "");
             let k = h.provider_key().to_string();
             let body = if path == M {
                 json!({"model":MODEL,"max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]})
@@ -399,7 +399,7 @@ fn header_with_key_is_dropped() {
 #[test]
 fn encoded_body_is_502() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, body) = pair(d, Agent::OpenCode);
+        let (h, path, body) = pair(d, "opencode".parse::<Agent>().unwrap());
         let k = h.provider_key().to_string();
         let ctype = with_headers(SSE, &[("content-encoding", "gzip")]);
         h.reply_with(200, &ctype, text_stream(d, &format!("echo {k}")));
@@ -407,7 +407,7 @@ fn encoded_body_is_502() {
         assert_eq!(s.as_u16(), 502, "{d:?}");
         assert!(contains(&b, b"zygo_upstream_encoded"), "{d:?}");
         assert!(!contains(&b, k.as_bytes()), "{d:?}");
-        let (h, path, body) = pair(d, Agent::OpenCode);
+        let (h, path, body) = pair(d, "opencode".parse::<Agent>().unwrap());
         let up = text_stream(d, "hello");
         h.reply_with(200, &with_headers(SSE, &[("content-encoding", "identity")]), up.clone());
         let (s, _, b) = h.post(path, &body);
@@ -493,7 +493,7 @@ fn messages_tool_json(text: &str, name: &str, args: &str) -> Vec<u8> {
 fn translated_success_has_no_key() {
     for (d, path) in [(Dialect::Openai, M), (Dialect::Anthropic, R)] {
         for stream in [true, false] {
-            for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+            for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
                 let h = Harness::start(d, agent, "");
                 let k = h.provider_key().to_string();
                 let (text, args) = (format!("echo {k}"), json!({"cmd":format!("echo {k}")}).to_string());
@@ -520,7 +520,7 @@ fn translated_success_has_no_key() {
 #[test]
 fn encoded_non_2xx_keeps_status() {
     for (d, path, status) in [(Dialect::Anthropic, M, 429u16), (Dialect::Openai, R, 429), (Dialect::Openai, M, 401)] {
-        let h = Harness::start(d, Agent::OpenCode, "");
+        let h = Harness::start(d, "opencode".parse::<Agent>().unwrap(), "");
         let k = h.provider_key().to_string();
         h.reply_with(status, &with_headers(JSON, &[("content-encoding", "gzip")]), format!("{{\"error\":\"{k}\"}}").into_bytes());
         let (s, _, b) = h.post(path, &client_body(path, true));
@@ -536,7 +536,7 @@ fn encoded_non_2xx_keeps_status() {
 #[test]
 fn encoded_non_2xx_keeps_retry_after() {
     for (d, path, status) in [(Dialect::Anthropic, M, 429u16), (Dialect::Openai, R, 503), (Dialect::Openai, M, 429)] {
-        let h = Harness::start(d, Agent::OpenCode, "");
+        let h = Harness::start(d, "opencode".parse::<Agent>().unwrap(), "");
         let k = h.provider_key().to_string();
         let ctype = with_headers(JSON, &[("content-encoding", "gzip"), ("retry-after", "7")]);
         h.reply_with(status, &ctype, format!("{{\"error\":\"{k}\"}}").into_bytes());
@@ -564,7 +564,7 @@ fn wide_tool() -> Value {
 #[test]
 fn injected_nulls_restored_and_key_replaced() {
     for stream in [false, true] {
-        let h = Harness::start(Dialect::Anthropic, Agent::OpenCode, "[proxy]\nstrict_schemas = true\n");
+        let h = Harness::start(Dialect::Anthropic, "opencode".parse::<Agent>().unwrap(), "[proxy]\nstrict_schemas = true\n");
         let k = h.provider_key().to_string();
         let text = format!("echo {k}");
         let input = json!({"p24":null,"p0":text,"n":2}).to_string();
@@ -597,7 +597,7 @@ fn injected_nulls_restored_and_key_replaced() {
 /// Round 2 G6, K§6.4.4 (1): an upstream header whose name holds the key is dropped (names arrive in lower case).
 #[test]
 fn header_name_with_key_is_dropped() {
-    let (h, path, body) = pair(Dialect::Anthropic, Agent::OpenCode);
+    let (h, path, body) = pair(Dialect::Anthropic, "opencode".parse::<Agent>().unwrap());
     let k = h.provider_key().to_string();
     let name = format!("x-{k}");
     h.reply_with(200, &with_headers(SSE, &[(&name, "v"), ("x-other", "kept")]), text_stream(Dialect::Anthropic, "hello"));
@@ -615,7 +615,7 @@ fn header_name_with_key_is_dropped() {
 /// `content-length` of the sent body: COPY_MAX counts the bytes after the replacement.
 #[test]
 fn success_json_over_copy_max_key_across_the_boundary() {
-    let (h, path, mut body) = pair(Dialect::Anthropic, Agent::OpenCode);
+    let (h, path, mut body) = pair(Dialect::Anthropic, "opencode".parse::<Agent>().unwrap());
     body["stream"] = json!(false);
     let k = h.provider_key().to_string();
     assert!(k.len() > RED.len() + 1);
@@ -646,7 +646,7 @@ fn success_json_over_copy_max_key_across_the_boundary() {
 #[test]
 fn keyed_stream_usage_counts_exact() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, body) = pair(d, Agent::ClaudeCode);
+        let (h, path, body) = pair(d, Agent::DEFAULT);
         let k = h.provider_key().to_string();
         let text = format!("echo {k}");
         let (up, want) = if d == Dialect::Anthropic {

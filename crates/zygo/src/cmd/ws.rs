@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn effective_compact_has_three_states() { // AU32
-        let mut r = MemberRecord::new(Agent::ClaudeCode);
+        let mut r = MemberRecord::new(Agent::DEFAULT);
         r.launch.compact = Some("600000".into());
         assert_eq!(effective_compact(&r).as_deref(), Some("600000"));
         r.compact = Some(CompactOverride::Set("300000".into()));
@@ -704,7 +704,7 @@ mod tests {
             (Some(CompactOverride::Set("600000".into())), Some(WindowArg::Tokens(600_000))),
             (Some(CompactOverride::Cleared), None),
         ] {
-            let mut r = MemberRecord::new(Agent::ClaudeCode);
+            let mut r = MemberRecord::new(Agent::DEFAULT);
             r.launch.compact = Some("300000".into());
             r.compact = o.clone();
             let c = super::super::client::claude_code::launch_opts(&launch_of(&r, false), Env::default(), PathBuf::from("w"), paths()).unwrap();
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn resume_note_only_with_note_pending_and_bound_to_the_resume_id() { // W§9.4, AU72, H1 seam a
-        let mut r = MemberRecord::new(Agent::ClaudeCode);
+        let mut r = MemberRecord::new(Agent::DEFAULT);
         assert_eq!(resume_note(&r, Some("abc")), None);
         r.note_pending = true;
         r.clean_stop = true;
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn launch_of_maps_the_saved_fields() { // AU45, D8
-        let mut r = MemberRecord::new(Agent::ClaudeCode);
+        let mut r = MemberRecord::new(Agent::DEFAULT);
         r.launch.profile = Some("p".into());
         r.launch.passthrough = true;
         r.launch.server = Some("https://s.invalid".into());
@@ -796,12 +796,12 @@ mod tests {
         std::fs::write(&saved, "").unwrap();
         let mut p = paths();
         p.cache_dir = t.path().join("cache");
-        let dir = program_folder(&p, "0123456789abcdef", "kaaaaaaaa", Agent::OpenCode.spec().program, &saved).unwrap();
+        let dir = program_folder(&p, "0123456789abcdef", "kaaaaaaaa", "opencode".parse::<Agent>().unwrap().spec().program, &saved).unwrap();
         assert_eq!(dir, p.workspace_cache_dir().join("0123456789abcdef/program/kaaaaaaaa"));
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, [OsString::from("opencode")]);
         assert_eq!(std::fs::read_link(dir.join("opencode")).unwrap(), saved);
-        assert_eq!(program_folder(&p, "0123456789abcdef", "kaaaaaaaa", Agent::OpenCode.spec().program, &saved).unwrap(), dir); // again: the link is replaced
+        assert_eq!(program_folder(&p, "0123456789abcdef", "kaaaaaaaa", "opencode".parse::<Agent>().unwrap().spec().program, &saved).unwrap(), dir); // again: the link is replaced
     }
 
     /// D4: the exec failure path. `relaunch` sets `ZYGO_RELAUNCHED`, so std points the process-wide `environ` at a
@@ -854,7 +854,7 @@ mod tests {
     #[test]
     fn launch_of_passes_the_saved_pin() { // R§7.4 bullet 3, R§10 `ws run`
         use zygo_config::repo_def::Pin;
-        let mut r = MemberRecord::new(Agent::ClaudeCode);
+        let mut r = MemberRecord::new(Agent::DEFAULT);
         assert_eq!(launch_of(&r, false).definition, None);
         let pin = Pin::new("a".repeat(40), "b".repeat(64));
         r.launch.definition = Some(pin.clone());

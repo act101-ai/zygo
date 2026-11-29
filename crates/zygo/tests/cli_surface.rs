@@ -381,7 +381,7 @@ fn workspace_hook_needs_a_known_event() {
 fn workspace_hook_end_to_end() {
     use zygo_workspace::drain::{self, Idle};
     let h = tempfile::tempdir().unwrap();
-    let (sd, _paths) = member_home(h.path(), zygo_core::Agent::ClaudeCode);
+    let (sd, _paths) = member_home(h.path(), zygo_core::Agent::DEFAULT);
     let o = run_ws(h.path(), &sd, &["--event", "pre-tool"], &hook_fixture("PreToolUse-Bash-main"));
     assert_eq!((o.status.code(), o.stdout.as_slice(), o.stderr.as_slice()), (Some(0), &b""[..], &b""[..]));
     let a = zygo_workspace::activity::read(&sd).unwrap();
@@ -399,8 +399,8 @@ fn workspace_hook_end_to_end() {
 fn workspace_hook_denies_on_stdout() {
     use zygo_workspace::state::{MemberRecord, Phase};
     let h = tempfile::tempdir().unwrap();
-    let (sd, paths) = member_home(h.path(), zygo_core::Agent::ClaudeCode);
-    let members = std::collections::BTreeMap::from([(WS_KEY.to_string(), MemberRecord::new(zygo_core::Agent::ClaudeCode))]);
+    let (sd, paths) = member_home(h.path(), zygo_core::Agent::DEFAULT);
+    let members = std::collections::BTreeMap::from([(WS_KEY.to_string(), MemberRecord::new(zygo_core::Agent::DEFAULT))]);
     let store = ws_state(&paths, Phase::Draining, members);
     let _op = store.op_lock().unwrap();
     let o = run_ws(h.path(), &sd, &["--event", "pre-tool"], &hook_fixture("PreToolUse-Agent-main"));
@@ -420,8 +420,8 @@ fn workspace_hook_denies_on_stdout() {
 fn opencode_workspace_hook_through_the_binary() {
     use zygo_workspace::state::{MemberRecord, MemberState, Pending, Phase};
     let h = tempfile::tempdir().unwrap();
-    let (sd, paths) = member_home(h.path(), zygo_core::Agent::OpenCode);
-    let mut rec = MemberRecord::new(zygo_core::Agent::OpenCode);
+    let (sd, paths) = member_home(h.path(), "opencode".parse::<zygo_core::Agent>().unwrap());
+    let mut rec = MemberRecord::new("opencode".parse::<zygo_core::Agent>().unwrap());
     rec.pending = Some(Pending { zygo_session: WS_SID.into(), agent_session: None, started_at: 7, ..Default::default() });
     let store = ws_state(&paths, Phase::Up, std::collections::BTreeMap::from([(WS_KEY.to_string(), rec)]));
     let stdin = br#"{"sessionID": "ses_A", "cwd": "/repo"}"#;
@@ -468,7 +468,7 @@ fn member_session_start_refuses_a_linked_or_relative_session_folder() {
     for case in ["link", "relative"] {
         for view_ok in [true, false] {
             let h = tempfile::tempdir().unwrap();
-            let (sd, _paths) = member_home(h.path(), zygo_core::Agent::ClaudeCode);
+            let (sd, _paths) = member_home(h.path(), zygo_core::Agent::DEFAULT);
             let mut v = SessionView::load(&sd).unwrap();
             v.workspace.as_mut().unwrap().resume_note =
                 Some(ResumeNote { clean_stop: false, interrupted: vec![], closed_units: vec!["gh:7".into()], agent_session: None, ..Default::default() });
@@ -484,7 +484,7 @@ fn member_session_start_refuses_a_linked_or_relative_session_folder() {
             };
             let input = hook_fixture("SessionStart-main");
             let want = if view_ok {
-                let i = zygo_core::hook::HookInput::parse(zygo_core::Agent::ClaudeCode, &input).unwrap();
+                let i = zygo_core::hook::HookInput::parse(zygo_core::Agent::DEFAULT, &input).unwrap();
                 zygo_hooks::session_start::run_in(&i, &sd).unwrap().to_stdout()
             } else {
                 String::new()
@@ -520,7 +520,7 @@ fn session_start_opencode_event_subagent_prints_mechanics_only() {
     use zygo_core::session_view::{ResumeNote, SessionView, SubagentRef};
     use zygo_workspace::state::{MemberRecord, MemberState, Pending, Phase};
     let h = tempfile::tempdir().unwrap();
-    let (sd, paths) = member_home(h.path(), zygo_core::Agent::OpenCode);
+    let (sd, paths) = member_home(h.path(), "opencode".parse::<zygo_core::Agent>().unwrap());
     let mut v = SessionView::load(&sd).unwrap();
     let rn = ResumeNote {
         clean_stop: true,
@@ -530,7 +530,7 @@ fn session_start_opencode_event_subagent_prints_mechanics_only() {
     };
     v.workspace.as_mut().unwrap().resume_note = Some(rn.clone());
     v.save(&sd).unwrap();
-    let mut m = MemberRecord::new(zygo_core::Agent::OpenCode);
+    let mut m = MemberRecord::new("opencode".parse::<zygo_core::Agent>().unwrap());
     m.state = MemberState::Resumable;
     m.pending = Some(Pending { zygo_session: WS_SID.into(), agent_session: None, started_at: 7, ..Default::default() });
     m.closed_units = vec!["u-1".into()];
@@ -617,7 +617,7 @@ fn prompt_hook_reads_no_session_view() {
                 std::fs::set_permissions(&view, std::fs::Permissions::from_mode(0o000)).unwrap();
             }
             _ => {
-                member_home(h.path(), zygo_core::Agent::ClaudeCode);
+                member_home(h.path(), zygo_core::Agent::DEFAULT);
             }
         }
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
@@ -642,8 +642,8 @@ fn prompt_hook_reads_no_session_view() {
 fn claude_code_workspace_prompt_blocks_on_stdout() {
     use zygo_workspace::state::{MemberRecord, Phase};
     let h = tempfile::tempdir().unwrap();
-    let (sd, paths) = member_home(h.path(), zygo_core::Agent::ClaudeCode);
-    let members = std::collections::BTreeMap::from([(WS_KEY.to_string(), MemberRecord::new(zygo_core::Agent::ClaudeCode))]);
+    let (sd, paths) = member_home(h.path(), zygo_core::Agent::DEFAULT);
+    let members = std::collections::BTreeMap::from([(WS_KEY.to_string(), MemberRecord::new(zygo_core::Agent::DEFAULT))]);
     let store = ws_state(&paths, Phase::Stopping, members);
     let _op = store.op_lock().unwrap();
     let o = run_ws(h.path(), &sd, &["--event", "prompt"], &hook_fixture("UserPromptSubmit-main"));
@@ -663,7 +663,7 @@ fn claude_code_workspace_prompt_blocks_on_stdout() {
 #[test]
 fn member_prompt_hook_skips_a_consumed_verb_line() {
     let h = tempfile::tempdir().unwrap();
-    let (sd, _paths) = member_home(h.path(), zygo_core::Agent::ClaudeCode);
+    let (sd, _paths) = member_home(h.path(), zygo_core::Agent::DEFAULT);
     zygo_workspace::activity::update(&sd, Duration::from_secs(5), &mut |a| a.tools_running = 2).unwrap();
     let before = std::fs::read(sd.activity_json()).unwrap();
     let line = |p: &str| {

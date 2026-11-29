@@ -35,7 +35,7 @@ fn env(agent: Agent, shape: bool) -> Env {
 
 /// The hook stdout of the Bash input of `agent` with `stdout`; the exit code is 0.
 fn run(e: &Env, agent: Agent, stdout: &str) -> String {
-    let client = if agent == Agent::OpenCode { "opencode" } else { "claude-code" };
+    let client = if agent == "opencode".parse::<Agent>().unwrap() { "opencode" } else { "claude-code" };
     let input = shaping::hook_input(&shaping::Case {
         dir: PathBuf::new(),
         shaper: "none".into(),
@@ -69,7 +69,7 @@ fn shape_off_output_below_the_threshold_passes_unchanged_on_each_client() {
     // 200 equal colored lines: clean and dedup apply, and the text is below the default threshold.
     let text = "\x1b[32mbuilding module core\x1b[0m\n".repeat(200);
     assert!((text.len() as u64) < SessionView::default().trim_threshold_bytes);
-    for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
         let on = env(agent, true);
         let shaped = run(&on, agent, &text);
         assert!(shaped.contains("[zygo shaped this output"), "{agent:?}: shape = true does not shape: {shaped}");

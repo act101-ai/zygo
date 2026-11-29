@@ -141,7 +141,7 @@ fn grant_with(t: &T, agent: Agent, stored: Vec<StoredValue>) -> SessionGrant {
     })
     .unwrap()
 }
-fn grant(t: &T, stored: Vec<StoredValue>) -> SessionGrant { grant_with(t, Agent::ClaudeCode, stored) }
+fn grant(t: &T, stored: Vec<StoredValue>) -> SessionGrant { grant_with(t, Agent::DEFAULT, stored) }
 fn key_sample() -> String { ["sk-", "ant-api03-", &"Ab1_".repeat(24)].concat() }   // built-in `anthropic_api_key`
 fn block_sample() -> String { format!("TRACERBLOCK_{}", 123456) }
 fn body(messages: Value) -> Value { json!({"model": "test-same", "max_tokens": 64, "messages": messages}) }
@@ -560,7 +560,7 @@ fn content_pass_still_runs_when_secrets_toggle_off() {
 fn content_agent_reaches_the_pass() {
     let t = setup("", generous());
     let b = body(json!([{"role":"user","content":format!("see <file path=\"a.rs\">{TRACER}</file> and {TRACER}")}]));
-    let (cc, oc) = (grant_with(&t, Agent::ClaudeCode, vec![]), grant_with(&t, Agent::OpenCode, vec![]));
+    let (cc, oc) = (grant_with(&t, Agent::DEFAULT, vec![]), grant_with(&t, "opencode".parse::<Agent>().unwrap(), vec![]));
     post(&t, &cc, M, &b, &[]);
     post(&t, &oc, M, &b, &[]);
     assert_eq!(up_json(&t, 0)["messages"][0]["content"], "see <file path=\"a.rs\">🤬</file> and 🤬");
@@ -744,7 +744,7 @@ fn secret_two_block_patterns_both_listed() {
 
 #[test] // N11 `cache_markers_opencode_only`: stage 4 changed the body and stage 6 found nothing: the changed body goes out
 fn secret_keeps_an_earlier_stage_change() {
-    let t = setup("", generous()); let g = grant_with(&t, Agent::OpenCode, vec![]);
+    let t = setup("", generous()); let g = grant_with(&t, "opencode".parse::<Agent>().unwrap(), vec![]);
     let b = json!({"model":"test-same","max_tokens":64,"system":[{"type":"text","text":"a"},{"type":"text","text":"b"}],
       "tools":[{"name":"t1","input_schema":{"type":"object"}},{"name":"t2","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"hi"}]});
     let mut want = b.clone();

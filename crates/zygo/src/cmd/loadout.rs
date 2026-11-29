@@ -621,7 +621,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let input: Vec<&str> = FORMS.iter().map(|f| f.0).collect();
         let shown: Vec<&str> = FORMS.iter().map(|f| f.1).collect();
-        assert_eq!(shown_args(Agent::ClaudeCode, &strings(&input), t.path()), strings(&shown));
+        assert_eq!(shown_args(Agent::DEFAULT, &strings(&input), t.path()), strings(&shown));
     }
 
     #[cfg(unix)]
@@ -645,7 +645,7 @@ mod tests {
             "--settings=<inline JSON not shown>", "--plugin-url=<inline JSON not shown>", "--mcp-config", "--model", "m",
             "--name=a=b", "--", "--settings", "after", H,
         ];
-        assert_eq!(shown_args(Agent::ClaudeCode, &strings(&args), b), strings(&shown));
+        assert_eq!(shown_args(Agent::DEFAULT, &strings(&args), b), strings(&shown));
     }
 
     #[test] // attempt 1 round 1 and round 3 F1
@@ -730,7 +730,7 @@ mod tests {
 
     fn shown(args: &[&str]) -> Vec<String> {
         let t = tempfile::tempdir().unwrap();
-        shown_args(Agent::ClaudeCode, &strings(args), t.path())
+        shown_args(Agent::DEFAULT, &strings(args), t.path())
     }
 
     #[test] // round 2 finding 1; kills: `starts_with` in place of the `json_like` blank rule for an attached short value
@@ -848,7 +848,7 @@ mod tests {
     fn shown_args_chain_secret_flags_and_keep_known_flags() {
         let t = tempfile::tempdir().unwrap();
         std::fs::write(t.path().join("m.json"), "{}").unwrap();
-        let s = |a: &[&str]| shown_args(Agent::ClaudeCode, &strings(a), t.path());
+        let s = |a: &[&str]| shown_args(Agent::DEFAULT, &strings(a), t.path());
         assert_eq!(s(&["--auth", "--api-key", "SECRET1"]), strings(&["--auth", "--api-key", V]));
         assert_eq!(s(&["--api-key", "--mcp-config", "m.json"]), strings(&["--api-key", "--mcp-config", "m.json"]));
         assert_eq!(s(&["--api-key", "--mcp-config", "SECRET2.json"]), strings(&["--api-key", "--mcp-config", H]));

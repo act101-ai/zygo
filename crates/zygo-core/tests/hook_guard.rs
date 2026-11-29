@@ -3,7 +3,7 @@ use zygo_core::hook::{guarded, HookInput, HookOutput};
 use zygo_core::Agent;
 
 fn parse_then_json(b: &[u8]) -> anyhow::Result<HookOutput> {
-    HookInput::parse(Agent::ClaudeCode, b)?;
+    HookInput::parse(Agent::DEFAULT, b)?;
     Ok(HookOutput::Json(json!({"x":1})))
 }
 
@@ -20,7 +20,7 @@ fn empty() {
 #[test]
 fn newer_version() {
     let i = HookInput::parse(
-        Agent::ClaudeCode,
+        Agent::DEFAULT,
         br#"{"hook_event_name":"PreToolUse","tool_name":"Edit","future_field":{"a":1}}"#,
     )
     .unwrap();
@@ -30,7 +30,7 @@ fn newer_version() {
 
 #[test]
 fn agent_id_null() {
-    let i = HookInput::parse(Agent::ClaudeCode, br#"{"agent_id":null}"#).unwrap();
+    let i = HookInput::parse(Agent::DEFAULT, br#"{"agent_id":null}"#).unwrap();
     assert!(i.has_agent_id);
     assert_eq!(i.agent_id, None);
 }

@@ -208,7 +208,7 @@ fn machine(r: &Remote, host: &str, key: &str, name: &str) -> Harness {
     h.seed(WS_ID, &mut |w| {
         w.phase = Phase::Down;
         w.tmux_socket = Some(sock.clone());
-        w.members.insert(key.to_string(), MemberRecord { name: Some(name.to_string()), ..MemberRecord::new(Agent::ClaudeCode) });
+        w.members.insert(key.to_string(), MemberRecord { name: Some(name.to_string()), ..MemberRecord::new(Agent::DEFAULT) });
     });
     h
 }
@@ -490,7 +490,7 @@ fn tools_spawn(h: &Harness, key: &str, spawner: Box<dyn Spawner>) -> Vec<Box<dyn
         workspace: Some(ViewWorkspace { member: Member { ws_id: WS_ID.into(), pane: key.into(), ..Default::default() }, ..Default::default() }),
         ..Default::default()
     }.save(&sd).unwrap();
-    let ctx = McpCtx { agent: Agent::ClaudeCode, features: Features { mail: true, ..Default::default() }, session_dir: Some(sd) };
+    let ctx = McpCtx { agent: Agent::DEFAULT, features: Features { mail: true, ..Default::default() }, session_dir: Some(sd) };
     tools_with_sync(&ctx, h.paths.clone(), cfg(h).mail, Arc::new(t0),
         Arc::new(|_: &Paths, _: &Workspace, _: &[String], _: &MailConfig| {}), spawner, far())
 }
@@ -1863,7 +1863,7 @@ fn no_mail_content_after_the_scenarios() {
     // Bob sends to `alice-q7x@<HOST_A>`; A delivers it and acknowledges it; then B takes `HOST_A` and must not deliver
     // it (S§7.6 `--take-host` keeps the ack's entries).
     b.store(WS_ID).update(Duration::from_secs(5), &mut |w| {
-        w.members.insert(B_ALICE.to_string(), MemberRecord { name: Some(A_NAME.to_string()), ..MemberRecord::new(Agent::ClaudeCode) });
+        w.members.insert(B_ALICE.to_string(), MemberRecord { name: Some(A_NAME.to_string()), ..MemberRecord::new(Agent::DEFAULT) });
         Ok(())
     }).unwrap();
     let i9 = send_ok(&b, BOB, &format!("{A_NAME}@{HOST_A}"), 30);
@@ -2031,7 +2031,7 @@ fn no_mail_content_after_the_scenarios() {
     // Usage row (author's call 5), on B.
     let sd = SessionDir::new(b.root().join("sess-u"));
     sd.create().unwrap();
-    SessionView { session: "u".into(), agent: Agent::ClaudeCode, results: true, trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }.save(&sd).unwrap();
+    SessionView { session: "u".into(), agent: Agent::DEFAULT, results: true, trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }.save(&sd).unwrap();
     drop(zygo_usage::Store::open(&b.paths.usage_db).unwrap()); // the database as the launcher leaves it (hook_trim.rs:30)
     // Each line numbered, so the shaper counts no repeated lines and the size trim stores the output (implementer's
     // note, step 6).
@@ -2487,7 +2487,7 @@ fn no_mail_content_after_the_hook_wake_and_text_scenarios() {
     let a = machine(&r, HOST_A, ALICE, A_NAME);
     let b = machine(&r, HOST_B, BOB, B_NAME);
     a.store(WS_ID).update(Duration::from_secs(5), &mut |w| {
-        w.members.insert(ANON.into(), MemberRecord { name: None, ..MemberRecord::new(Agent::ClaudeCode) });
+        w.members.insert(ANON.into(), MemberRecord { name: None, ..MemberRecord::new(Agent::DEFAULT) });
         Ok(())
     }).unwrap();
     b.store(WS_ID).update(Duration::from_secs(5), &mut |w| {

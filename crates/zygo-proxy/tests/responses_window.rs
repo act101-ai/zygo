@@ -228,7 +228,7 @@ fn rewrite_responses_usage_sets_three_numbers_only() {
 #[test]
 fn armed_anthropic_and_chat_upstreams_rewrite_before_the_encoder() {
     for d in [Dialect::Anthropic, Dialect::OpenaiChat] {
-        let h = Harness::start(d, Agent::ClaudeCode, "");
+        let h = Harness::start(d, Agent::DEFAULT, "");
         let reply = match d {
             Dialect::Anthropic => anthropic_stream(
                 json!({"input_tokens":40000,"cache_read_input_tokens":150000,"cache_creation_input_tokens":0,"output_tokens":1}),
@@ -258,7 +258,7 @@ fn armed_anthropic_and_chat_upstreams_rewrite_before_the_encoder() {
 
 #[test]
 fn armed_responses_upstream_rewrites_completed_usage() {
-    let h = Harness::start(Dialect::Openai, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, "");
     let up = responses_stream("response.completed", "completed", vec![], usage_up());
     h.reply_with(200, SSE, up.clone());
     let (s, _, b) = h.post(R, &codex_request("turn-with-reasoning"));
@@ -274,14 +274,14 @@ fn armed_responses_upstream_rewrites_completed_usage() {
 fn unarmed_bytes_pass_unchanged() {
     let up = responses_stream("response.completed", "completed", vec![], usage_up());
     // (a) Not Claude Code, Responses upstream.
-    let h = Harness::start(Dialect::Openai, Agent::OpenCode, "");
+    let h = Harness::start(Dialect::Openai, "opencode".parse::<Agent>().unwrap(), "");
     h.reply_with(200, SSE, up.clone());
     let (s, _, b) = h.post(R, &codex_request("turn-with-reasoning"));
     assert_eq!(s.as_u16(), 200);
     assert_eq!(&b[..], &up[..]);
     assert!(codes(&h.usage_rows()[0]).is_empty());
     // (b) Not Claude Code, Anthropic upstream.
-    let h = Harness::start(Dialect::Anthropic, Agent::OpenCode, "");
+    let h = Harness::start(Dialect::Anthropic, "opencode".parse::<Agent>().unwrap(), "");
     h.reply_with(
         200,
         SSE,
@@ -299,7 +299,7 @@ fn unarmed_bytes_pass_unchanged() {
     );
     assert!(codes(&h.usage_rows()[0]).is_empty());
     // (c) Claude Code, a compaction request.
-    let h = Harness::start(Dialect::Openai, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, "");
     h.reply_with(200, SSE, up.clone());
     let bearer = format!("Bearer {}", h.token());
     let (s, _, b) = h.post_as(R, &auth(&h, &bearer, &[("x-claude-code-compaction", "1")]), &codex_request("turn-with-reasoning"));
@@ -311,7 +311,7 @@ fn unarmed_bytes_pass_unchanged() {
 fn compact_call_rewrites_on_both_forms() {
     let compact_usage = json!({"input_tokens":1000000,"input_tokens_details":{"cached_tokens":999000},"output_tokens":30,"total_tokens":1000030});
     // (a) Anthropic upstream: a compact tool_use block.
-    let h = Harness::start(Dialect::Anthropic, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Anthropic, Agent::DEFAULT, "");
     h.reply_with(
         200,
         SSE,
@@ -328,14 +328,14 @@ fn compact_call_rewrites_on_both_forms() {
     // (b) Responses upstream: a namespaced compact function_call.
     let call = |ns: &str| json!({"type":"function_call","id":"fc_1","call_id":"call_1","name":"compact","namespace":ns,"arguments":"{}","status":"completed"});
     let usage = json!({"input_tokens":1000,"input_tokens_details":{"cached_tokens":0},"output_tokens":30,"total_tokens":1030});
-    let h = Harness::start(Dialect::Openai, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, "");
     h.reply_with(200, SSE, responses_stream("response.completed", "completed", vec![call("mcp__zygo")], usage.clone()));
     let (s, _, b) = h.post(R, &codex_request("turn-with-reasoning"));
     assert_eq!(s.as_u16(), 200);
     assert_eq!(terminal_usage(&b), compact_usage);
     assert_eq!(codes(&h.usage_rows()[0]), ["context_compact"]);
     // (c) Another server's tool: unchanged.
-    let h = Harness::start(Dialect::Openai, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, "");
     let up = responses_stream("response.completed", "completed", vec![call("mcp__zygox")], usage);
     h.reply_with(200, SSE, up.clone());
     let (s, _, b) = h.post(R, &codex_request("turn-with-reasoning"));
@@ -346,7 +346,7 @@ fn compact_call_rewrites_on_both_forms() {
 
 #[test]
 fn soft_window_fires_at_end_of_turn_on_responses_form() {
-    let h = Harness::start(Dialect::Openai, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, "");
     let bearer = format!("Bearer {}", h.token());
     let (s, _, b) = h.post_as(&format!("v1/zygo/sessions/{}/compact", h.session_id()), &auth(&h, &bearer, &[]), &json!({"window":100000}));
     assert_eq!(s.as_u16(), 200, "{}", String::from_utf8_lossy(&b));
@@ -379,7 +379,7 @@ fn soft_window_fires_at_end_of_turn_on_responses_form() {
 
 #[test] // RS-7 round 1 review F1, F3: a call item seen in the stream ends no turn, though the terminal output is empty
 fn end_of_turn_uses_streamed_call_items() {
-    let h = Harness::start(Dialect::Openai, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, "");
     let bearer = format!("Bearer {}", h.token());
     let (s, _, b) = h.post_as(&format!("v1/zygo/sessions/{}/compact", h.session_id()), &auth(&h, &bearer, &[]), &json!({"window":100000}));
     assert_eq!(s.as_u16(), 200, "{}", String::from_utf8_lossy(&b));
@@ -425,7 +425,7 @@ fn non_integer_usage_leaves_the_line_unchanged() {
 #[test] // RS-7 round 1 review F3: `response.incomplete` usage is rewritten end to end on both forms
 fn incomplete_usage_rewritten_on_both_forms() {
     // (a) Anthropic upstream: a `max_tokens` stop through the encoder.
-    let h = Harness::start(Dialect::Anthropic, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Anthropic, Agent::DEFAULT, "");
     h.reply_with(
         200,
         SSE,
@@ -444,7 +444,7 @@ fn incomplete_usage_rewritten_on_both_forms() {
     assert_eq!(t[0].1["response"]["usage"], rewritten());
     assert_eq!(codes(&h.usage_rows()[0]), ["context_safety"]);
     // (b) Responses upstream.
-    let h = Harness::start(Dialect::Openai, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, "");
     let up = responses_stream("response.incomplete", "incomplete", vec![], usage_up());
     h.reply_with(200, SSE, up.clone());
     let (s, _, b) = h.post(R, &codex_request("turn-with-reasoning"));
@@ -456,7 +456,7 @@ fn incomplete_usage_rewritten_on_both_forms() {
 
 #[test] // RS-7 round 1 review F3: trigger 1, Responses client, Anthropic upstream: `end_turn` fires, `tool_use` does not
 fn soft_window_on_anthropic_upstream_fires_at_end_turn_only() {
-    let h = Harness::start(Dialect::Anthropic, Agent::ClaudeCode, "");
+    let h = Harness::start(Dialect::Anthropic, Agent::DEFAULT, "");
     let bearer = format!("Bearer {}", h.token());
     let (s, _, b) = h.post_as(&format!("v1/zygo/sessions/{}/compact", h.session_id()), &auth(&h, &bearer, &[]), &json!({"window":100000}));
     assert_eq!(s.as_u16(), 200, "{}", String::from_utf8_lossy(&b));

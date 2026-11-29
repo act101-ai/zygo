@@ -33,7 +33,7 @@ fn builtin_solo_is_one_claude_code_pane_in_the_main_worktree() {
     assert_eq!(builtin_solo(), Loadout { window: vec![window(vec![pane("claude-code")])] });
     let solo = Plan {
         loadout: "solo".into(),
-        windows: vec![PlanWindow { name: None, layout: None, panes: vec![plain(PaneKind::Agent(Agent::ClaudeCode))] }],
+        windows: vec![PlanWindow { name: None, layout: None, panes: vec![plain(PaneKind::Agent(Agent::DEFAULT))] }],
         warnings: vec![],
     };
     assert_eq!(resolve(&Config::default(), None, &root(), &[]), Ok(solo.clone()));
@@ -54,9 +54,9 @@ fn unset_pane_fields_take_the_launch_defaults_and_set_fields_are_kept() {
     let p = resolve(&cfg("pair", vec![("pair", vec![w])]), None, &root(), &[]).unwrap();
     assert_eq!((p.loadout.as_str(), p.windows.len(), &p.warnings), ("pair", 1, &vec![]));
     assert_eq!((p.windows[0].name.as_deref(), p.windows[0].layout.as_deref()), (Some("agents"), Some("main-vertical")));
-    assert_eq!(p.windows[0].panes[..3], [plain(PaneKind::Agent(Agent::ClaudeCode)), plain(PaneKind::Agent(Agent::OpenCode)), plain(PaneKind::Shell)]);
+    assert_eq!(p.windows[0].panes[..3], [plain(PaneKind::Agent(Agent::DEFAULT)), plain(PaneKind::Agent("opencode".parse::<Agent>().unwrap())), plain(PaneKind::Shell)]);
     assert_eq!(p.windows[0].panes[3], PlanPane {
-        kind: PaneKind::Agent(Agent::ClaudeCode), name: None, cwd: root(), profile: Some("cheap".into()), args: vec!["--model".into(), "lead".into()],
+        kind: PaneKind::Agent(Agent::DEFAULT), name: None, cwd: root(), profile: Some("cheap".into()), args: vec!["--model".into(), "lead".into()],
         yolo: true, passthrough: true, server: Some("https://zygo.example".into()), compact: Some("600k".into()), config_dir: Some("~/.claude-work".into()),
         job: None, pool: false, definition: None,
     });
@@ -72,7 +72,7 @@ fn member_name_resolve_copies_the_pane_name() {
     let p = resolve(&cfg("team", vec![("team", vec![w])]), None, &root(), &[]).unwrap();
     let names: Vec<Option<&str>> = p.windows[0].panes.iter().map(|pp| pp.name.as_deref()).collect();
     assert_eq!(names, [Some("lead"), None, None, None, None]);
-    assert_eq!(p.windows[0].panes[0], PlanPane { name: Some("lead".into()), ..plain(PaneKind::Agent(Agent::ClaudeCode)) });
+    assert_eq!(p.windows[0].panes[0], PlanPane { name: Some("lead".into()), ..plain(PaneKind::Agent(Agent::DEFAULT)) });
 }
 
 #[test] // M§6, ML-3 review round 1: a name that an earlier pane of the same plan took reads as no name (the first wins)
@@ -171,7 +171,7 @@ fn def(members: BTreeMap<String, MemberDef>) -> Definition {
 #[test] // R§9.2, R§7.4, R§9.3 effect 2: each pane of the default set has its job, pool and the pin, in the main worktree
 fn repository_default_set_panes_carry_job_pool_and_the_pin() {
     let member = |n: &str, job: &str| PlanPane {
-        name: Some(n.into()), job: Some(job.into()), pool: true, definition: Some(pin()), ..plain(PaneKind::Agent(Agent::ClaudeCode))
+        name: Some(n.into()), job: Some(job.into()), pool: true, definition: Some(pin()), ..plain(PaneKind::Agent(Agent::DEFAULT))
     };
     let l = repository_loadout(&def(BTreeMap::new())).unwrap();
     assert_eq!(resolve_repository(&l, &pin(), &root(), &trees()), Ok(Plan {
@@ -196,7 +196,7 @@ fn repository_branch_cwd_without_a_worktree_gives_the_main_worktree_and_the_warn
 #[test] // R§9.1, R§9.3: a user loadout pane carries `job` and `pool`; only resolve_repository gives a pin
 fn repository_user_loadout_pane_carries_job_and_pool_and_no_pin() {
     let set = LoadoutPane { job: Some("orchestrator".into()), pool: true, ..pane("claude-code") };
-    let want = vec![PlanPane { job: Some("orchestrator".into()), pool: true, ..plain(PaneKind::Agent(Agent::ClaudeCode)) }, plain(PaneKind::Shell)];
+    let want = vec![PlanPane { job: Some("orchestrator".into()), pool: true, ..plain(PaneKind::Agent(Agent::DEFAULT)) }, plain(PaneKind::Shell)];
     for name in ["team", REPOSITORY_LOADOUT] {
         let p = resolve(&cfg(name, vec![(name, vec![window(vec![set.clone(), pane("shell")])])]), None, &root(), &[]).unwrap();
         assert_eq!(p.windows[0].panes, want, "{name}");

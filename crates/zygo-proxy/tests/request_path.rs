@@ -690,7 +690,7 @@ fn tee_line_mode_whole_lines_and_large_line() {
 #[test]
 fn stale_override_falls_back_to_role_model() {
     let t = setup(none);
-    let s = t.h.session(&session(&t.h, Agent::ClaudeCode, Some(p1())).session).unwrap();
+    let s = t.h.session(&session(&t.h, Agent::DEFAULT, Some(p1())).session).unwrap();
     let r = resolve("code", Dialect::Anthropic, &s, &s.cfg).unwrap();
     assert_eq!((r.role.as_str(), r.model.as_str(), r.adjustments.len()), ("code", "test-alt", 0));
     let d2 = TempDir::new().unwrap();
@@ -785,7 +785,7 @@ fn upstream_loopback_bypasses_system_proxy() {
             o.upstream_proxy = Some(purl.clone());
         },
     );
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     assert_eq!(post(&t.h, &g, M, msg("code"), &[]).0, 200);
     assert_eq!(hv(&t.up.at("").headers, "x-api-key"), t.k["k-code"].expose());
     assert!(seen.lock().unwrap().is_empty(), "the proxy saw a loopback request");
@@ -824,7 +824,7 @@ fn no_client_identity(h: &HeaderMap) {
 #[test]
 fn headers_outbound_anthropic_provider() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let bearer = format!("Bearer {}", g.token);
     let r = send(&t.h, "POST", &format!("{M}?beta=true"), &wire_headers(&g, &bearer), Some(msg("code").into()));
     assert_eq!(r.0, 200);
@@ -849,7 +849,7 @@ fn headers_forward_headers_list() {
         let list = r#"forward_headers = ["content-type", "x-stainless-os", "authorization", "x-zygo-session", "x-claude-code-request-class", "host", "content-length", "transfer-encoding", "connection", "te", "upgrade", "proxy-authorization", "cookie", "accept-encoding"]"#;
         model("test-fh", &[prov("p-fh", &format!("{u}/fh"), "up-fh", Some("k-code"), &format!("{list}\n"))])
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let bearer = format!("Bearer {}", g.token);
     let mut hd = wire_headers(&g, &bearer);
     hd.push(("host", "client.test"));
@@ -876,7 +876,7 @@ fn headers_forward_headers_list() {
 #[test]
 fn route_role_reaches_role_model_provider() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let (s, hd, b) = post(
         &t.h,
         &g,
@@ -922,7 +922,7 @@ fn route_unchanged_body_byte_for_byte() {
   "max_tokens": 1.0e2, "stream": true, "messages": [{"role":"user","content":"café \/ x"}] }"#
         .as_bytes()
         .to_vec();
-    for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
         let g = session(&t.h, agent, None);
         assert_eq!(post(&t.h, &g, M, raw.clone(), &[]).0, 200);
         assert_eq!(t.up.got().last().unwrap().body, raw, "{agent}");
@@ -932,7 +932,7 @@ fn route_unchanged_body_byte_for_byte() {
 #[test]
 fn route_profile_override_serves() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, Some(p1()));
+    let g = session(&t.h, Agent::DEFAULT, Some(p1()));
     assert_eq!(g.profile_warning, None);
     let (s, hd, _) = post(&t.h, &g, M, msg("code"), &[]);
     assert_eq!(s, 200);
@@ -947,7 +947,7 @@ fn route_profile_override_serves() {
 #[test]
 fn route_disabled_role_and_unknown_name() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, Some(p1()));
+    let g = session(&t.h, Agent::DEFAULT, Some(p1()));
     assert_eq!(st(post(&t.h, &g, M, msg("design"), &[])), (400, "zygo_role_disabled".into()));
     assert_eq!(st(post(&t.h, &g, M, msg("nope"), &[])), (400, "zygo_unknown_model".into()));
     assert!(t.up.got().is_empty());
@@ -960,7 +960,7 @@ fn route_disabled_role_and_unknown_name() {
 #[test]
 fn route_custom_role_served() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, Some(p1()));
+    let g = session(&t.h, Agent::DEFAULT, Some(p1()));
     let (s, hd, _) = post(&t.h, &g, M, msg("bench"), &[]);
     assert_eq!(s, 200);
     assert_eq!((hv(&hd, "x-zygo-role"), hv(&hd, "x-zygo-model")), ("bench", "test-alt"));
@@ -970,7 +970,7 @@ fn route_custom_role_served() {
 #[test]
 fn route_direct_id_and_1m_suffix() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let (s, hd, _) = post(&t.h, &g, M, msg("test-code[1m]"), &[]);
     assert_eq!(s, 200);
     assert_eq!((hv(&hd, "x-zygo-role"), hv(&hd, "x-zygo-model")), ("direct", "test-code"));
@@ -992,7 +992,7 @@ fn route_kill_switch_and_empty_catalog_row() {
                 &[prov("p-off", &format!("{u}/off"), "x", None, "enabled = false\n"), prov("p-mk", &format!("{u}/mk"), "x", Some("k-missing"), "")],
             )
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     assert_eq!(st(post(&t.h, &g, M, msg("test-none"), &[])), (400, "zygo_no_provider".into()));
     assert_eq!(st(post(&t.h, &g, M, msg("test-off"), &[])), (503, "zygo_provider_unavailable".into()));
     assert_eq!(post(&t.h, &g, M, msg("test-half"), &[]).0, 200);
@@ -1005,7 +1005,7 @@ fn route_kill_switch_and_empty_catalog_row() {
 #[test]
 fn route_bad_requests_and_identity() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let mut errs = vec![];
     let r = send(&t.h, "POST", M, &[("x-zygo-session", g.session.as_str())], Some(msg("code").into()));
     errs.push(r.2.clone());
@@ -1032,7 +1032,7 @@ fn route_bad_requests_and_identity() {
 #[test] // §7.2 (FIX-18): no idle expiry on the model route; no request removes an idle session
 fn route_session_has_no_idle_expiry() {
     let t = setup(none);
-    let (old, g) = (session(&t.h, Agent::ClaudeCode, None), session(&t.h, Agent::ClaudeCode, None));
+    let (old, g) = (session(&t.h, Agent::DEFAULT, None), session(&t.h, Agent::DEFAULT, None));
     t.c.advance(25 * HOUR);
     assert_eq!(post(&t.h, &g, M, msg("code"), &[]).0, 200);
     assert!(t.h.session(&old.session).is_some());
@@ -1060,7 +1060,7 @@ fn refused_port_cannot_go_to_another_listener() {
 #[test]
 fn fallback_500_moves_pin() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     t.up.script("/a", vec![Reply::Status(500)]);
     let (s, _, b) = post(&t.h, &g, M, msg("test-fb"), &[]);
     assert_eq!((s, b.as_slice()), (200, SSE.as_bytes()));
@@ -1087,7 +1087,7 @@ fn fallback_429_and_connect_refused() {
             ],
         )
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     t.up.script("/a", vec![Reply::Status(429)]);
     assert_eq!(post(&t.h, &g, M, msg("test-fb2"), &[]).0, 200);
     assert_eq!((t.up.count("/a"), t.up.count("/b")), (1, 1));
@@ -1100,7 +1100,7 @@ fn fallback_not_on_4xx_or_send_error() {
     let t = setup(|u, _| {
         model("test-cl", &[prov("cl", &format!("http://127.0.0.1:{cl}"), "x", None, ""), prov("b", &format!("{u}/b"), "x", None, "")])
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     t.up.script("/a", vec![Reply::Status(400)]);
     let (s, _, b) = post(&t.h, &g, M, msg("test-fb"), &[]);
     assert_eq!((s, b.as_slice()), (400, ERR.as_bytes()));
@@ -1124,7 +1124,7 @@ fn redirect_not_followed_and_provider_urls_dropped() {
     );
     let (port, n) = raw_upstream(resp.into_bytes(), Duration::ZERO);
     let t = setup(move |_, _| model("test-r", &[prov("r", &format!("http://127.0.0.1:{port}"), "up-r", None, "")]));
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let (s, hd, b) = post(&t.h, &g, M, msg("test-r"), &[]);
     assert_eq!((s, b.as_slice()), (307, b"{}".as_slice()));
     assert_eq!((n.load(Ordering::SeqCst), other.got().len()), (1, 0));
@@ -1136,7 +1136,7 @@ fn redirect_not_followed_and_provider_urls_dropped() {
 #[test] // §7.3 note (c) is serve mode only
 fn local_keeps_provider_account_headers() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let (s, hd, _) = post(&t.h, &g, M, msg("code"), &[]);
     assert_eq!((s, hv(&hd, "openai-organization")), (200, "org-test"));
 }
@@ -1154,7 +1154,7 @@ fn fallback_all_failed_removes_pin() {
             ],
         )
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     assert_eq!(post(&t.h, &g, M, msg("test-fb"), &[]).0, 200);
     assert_eq!(pin(&t, &g, "test-fb").as_deref(), Some("a"));
     t.up.script("/a", vec![Reply::Status(500)]);
@@ -1181,7 +1181,7 @@ fn provider_missing_key() {
                 &[prov("miss", &format!("{u}/miss"), "x", Some("k-missing"), ""), prov("ok", &format!("{u}/ok"), "x", Some("k-code"), "")],
             )
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     assert_eq!(st(post(&t.h, &g, M, msg("test-k1"), &[])), (503, "zygo_provider_key_missing".into()));
     assert_eq!(post(&t.h, &g, M, msg("test-k2"), &[]).0, 200);
     assert_eq!((t.up.count("/miss"), t.up.count("/ok")), (0, 1));
@@ -1204,7 +1204,7 @@ fn provider_zdr_openrouter() {
                 &[prov("orf2", &format!("http://openrouter.ai:{port}/orf2"), "x-or", None, zdr), prov("plain2", &format!("{u}/plain2"), "x-plain", None, "")],
             )
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let p = |v: Value| post(&t.h, &g, M, to_vec(&v), &[]);
     assert_eq!(p(json!({"model":"test-or","max_tokens":8,"messages":[],"provider":{"order":["x"],"zdr":false}})).0, 200);
     assert_eq!(body_json(t.up.at("/or"))["provider"], json!({"order":["x"],"zdr":true}));
@@ -1231,7 +1231,7 @@ fn provider_zdr_openrouter() {
             v["provider"] = c.clone();
         }
         // A new session each time: no pin from the last round.
-        assert_eq!(post(&t.h, &session(&t.h, Agent::ClaudeCode, None), M, to_vec(&v), &[]).0, 200);
+        assert_eq!(post(&t.h, &session(&t.h, Agent::DEFAULT, None), M, to_vec(&v), &[]).0, 200);
         let mut want_or = v.clone();
         want_or["model"] = json!("x-or");
         want_or["provider"] = client.clone().map_or(json!({"zdr":true}), |_| json!({"order":["q"],"zdr":true}));
@@ -1256,7 +1256,7 @@ fn provider_require_zdr() {
                 &[prov("nz", &format!("{u}/nz"), "x", Some("k-code"), ""), prov("mz", &format!("http://openrouter.ai:{port}/mz"), "x", Some("k-missing"), zdr)],
             )
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     assert_eq!(post(&t.h, &g, M, msg("test-rz"), &[]).0, 200);
     assert_eq!((t.up.count("/plain"), t.up.count("/rz")), (0, 1));
     assert_eq!(st(post(&t.h, &g, M, msg("test-code"), &[])), (503, "zygo_provider_unavailable".into()));
@@ -1270,7 +1270,7 @@ fn provider_plain_http_remote_refused() {
         model("test-rem", &[prov("rem", "http://10.0.0.5:9", "x", Some("k-code"), "")])
             + &model("test-rem2", &[prov("rem", "http://10.0.0.5:9", "x", Some("k-code"), ""), prov("ok", &format!("{u}/ok"), "x", None, "")])
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let t0 = Instant::now();
     assert_eq!(st(post(&t.h, &g, M, msg("test-rem"), &[])), (503, "zygo_provider_unavailable".into()));
     assert!(t0.elapsed() < Duration::from_secs(5));
@@ -1283,7 +1283,7 @@ fn provider_plain_http_remote_refused() {
 #[test]
 fn body_numbers_unchanged_after_rewrite() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let body = |m: &str| {
         format!(
             r#"{{"model":"{m}","max_tokens":64,"messages":[{{"role":"assistant","content":[{{"type":"tool_use","id":"t","name":"n","input":{{"big":123456789012345678901234567890,"e":1e5,"f":0.1,"neg0":-0.0}}}}]}}],"metadata":{{"n":1e400}}}}"#
@@ -1304,8 +1304,8 @@ fn body_numbers_unchanged_after_rewrite() {
 #[test]
 fn cache_markers_opencode_only() {
     let t = setup(none);
-    let oc = session(&t.h, Agent::OpenCode, None);
-    let cc = session(&t.h, Agent::ClaudeCode, None);
+    let oc = session(&t.h, "opencode".parse::<Agent>().unwrap(), None);
+    let cc = session(&t.h, Agent::DEFAULT, None);
     let b = json!({"model":"test-same","max_tokens":64,"system":[{"type":"text","text":"a"},{"type":"text","text":"b"}],
       "tools":[{"name":"t1","input_schema":{"type":"object"}},{"name":"t2","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"hi"}]});
     let mark = json!({"type":"ephemeral","ttl":"1h"});
@@ -1342,7 +1342,7 @@ fn cache_markers_opencode_only() {
 #[test]
 fn count_tokens_forwarded_on_anthropic() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     t.up.script("", vec![Reply::Json(json!({"input_tokens":17}))]);
     let (s, hd, b) = post(&t.h, &g, CT, msg("code"), &[]);
     assert_eq!((s, serde_json::from_slice::<Value>(&b).unwrap()), (200, json!({"input_tokens":17})));
@@ -1355,7 +1355,7 @@ fn count_tokens_forwarded_on_anthropic() {
 #[test]
 fn count_tokens_estimated_locally() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let body = to_vec(&json!({"model":"test-oai","messages":[{"role":"user","content":"ééééé"}]}));
     let (s, hd, b) = post(&t.h, &g, CT, body, &[]);
     // 8 + 4 + 10 bytes = 22, ceil(22 / 4) = 6 (5 by characters).
@@ -1371,7 +1371,7 @@ fn count_tokens_estimated_locally() {
 #[test]
 fn models_list_annotations() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, Some(p1()));
+    let g = session(&t.h, Agent::DEFAULT, Some(p1()));
     let v = models(&t, &g);
     let all = ids(&v);
     for id in ["code", "lead", "bench", "test-code", "test-alt", "test-same", "test-oai"] {
@@ -1398,7 +1398,7 @@ fn models_list_annotations() {
 #[test]
 fn limits_body_over_32_mib() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let b = vec![b' '; (32 << 20) + 1];
     assert_eq!(st(post_cl(&t.h, &g, b.clone())), (413, "zygo_body_too_large".into()));
     assert_eq!(st(post_chunked(&t.h, &g, b)), (413, "zygo_body_too_large".into()));
@@ -1411,7 +1411,7 @@ fn limits_inflight_waits_then_busy() {
     assert_eq!((BUSY_WAIT, StartOpts::default().busy_wait), (Duration::from_secs(5), Duration::from_secs(5)));
     assert_eq!((ProxyConfig::default().max_inflight_mib, INFLIGHT_FACTOR), (512, 4));
     let t = setup_with(|_, _| "[proxy]\nmax_inflight_mib = 1\n".into(), |o, _| o.busy_wait = Duration::from_millis(200));
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     assert_eq!(post_cl(&t.h, &g, big(200 << 10)).0, 200); // ≈ 800 KiB ≤ 1 MiB
     let hold = t.h.hold_inflight(600 << 10);
     for send in [post_cl, post_chunked] {
@@ -1433,7 +1433,7 @@ fn limits_inflight_waits_then_busy() {
 #[test]
 fn limits_busy_reads_the_body_before_replying() {
     let t = setup_with(|_, _| "[proxy]\nmax_inflight_mib = 1\n".into(), |o, _| o.busy_wait = Duration::from_millis(200));
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let _hold = t.h.hold_inflight(900 << 10);
     let body = big(200 << 10);
     let mut s = std::net::TcpStream::connect(format!("127.0.0.1:{}", t.h.url().port().unwrap())).unwrap();
@@ -1455,7 +1455,7 @@ fn limits_busy_reads_the_body_before_replying() {
 #[ignore = "timing: a 400 ms client sleep races the 2 s busy wait"]
 fn limits_chunked_no_hold_and_wait() {
     let t = setup_with(|_, _| "[proxy]\nmax_inflight_mib = 1\n".into(), |o, _| o.busy_wait = Duration::from_secs(2));
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let addr = format!("127.0.0.1:{}", t.h.url().port().unwrap());
     let body = big(200 << 10);
     let (b1, b2) = body.split_at(100 << 10);
@@ -1490,7 +1490,7 @@ fn limits_chunked_no_hold_and_wait() {
 #[test]
 fn usage_non_streamed_json() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let reply = json!({"id":"m","type":"message","usage":{"input_tokens":11,"output_tokens":12,"cache_read_input_tokens":13,"cache_creation_input_tokens":14}});
     t.up.script("", vec![Reply::Json(reply.clone())]);
     let (s, hd, b) = post(&t.h, &g, M, msg("code"), &[]);
@@ -1503,7 +1503,7 @@ fn usage_non_streamed_json() {
 #[test]
 fn usage_written_on_client_disconnect() {
     let t = setup(none);
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     t.up.script("", vec![Reply::Hang]);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
@@ -1533,7 +1533,7 @@ fn usage_status_0_without_upstream_response() {
     let reply = format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n{SSE}", SSE.len());
     let (port, n) = raw_upstream(reply.into_bytes(), Duration::from_secs(2));
     let t = setup(move |_, _| model("test-slow", &[prov("slow", &format!("http://127.0.0.1:{port}"), "up", None, "")]));
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let r = rt.block_on(async {
         http_client()
@@ -1555,7 +1555,7 @@ fn usage_status_0_without_upstream_response() {
 #[test]
 fn usage_flushed_on_shutdown() {
     let T { d, up: _up, h, .. } = setup(none);
-    let g = session(&h, Agent::ClaudeCode, None);
+    let g = session(&h, Agent::DEFAULT, None);
     assert_eq!(post(&h, &g, M, msg("code"), &[]).0, 200);
     assert_eq!(post(&h, &g, M, msg("code"), &[]).0, 200);
     h.shutdown();
@@ -1568,12 +1568,12 @@ fn usage_store_open_failure_fails_open() {
         std::fs::write(d.path().join("blocker"), b"file").unwrap();
         o.usage_db = Some(d.path().join("blocker/usage.db"));
     });
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     assert_eq!(g.usage_note.as_deref(), Some(USAGE_OFF_NOTE));
     assert_eq!(post(&t.h, &g, M, msg("code"), &[]).0, 200);
     assert_eq!(t.h.session(&g.session).unwrap().status().usage_note.as_deref(), Some(USAGE_OFF_NOTE));
     let good = setup(none);
-    assert_eq!(session(&good.h, Agent::ClaudeCode, None).usage_note, None);
+    assert_eq!(session(&good.h, Agent::DEFAULT, None).usage_note, None);
 }
 
 // ---- upstream bounds (§7 note 2026-11-19) ----
@@ -1587,7 +1587,7 @@ fn upstream_silent_before_headers_ends_at_the_read_idle_bound() {
         move |_, _| model("test-silent", &[prov("silent", &format!("http://127.0.0.1:{port}"), "up", None, "")]),
         |o, _| o.upstream_read_idle = Duration::from_millis(300),
     );
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let t0 = Instant::now();
     assert_eq!(st(post(&t.h, &g, M, msg("test-silent"), &[])), (503, "zygo_provider_unavailable".into()));
     assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
@@ -1603,7 +1603,7 @@ fn upstream_stalled_body_ends_at_the_read_idle_bound() {
         move |_, _| model("test-stall", &[prov("stall", &format!("http://127.0.0.1:{port}"), "up", None, "")]),
         |o, _| o.upstream_read_idle = Duration::from_millis(300),
     );
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let t0 = Instant::now();
     rt.block_on(async {
@@ -1631,7 +1631,7 @@ fn upstream_stream_longer_than_the_idle_bound_is_not_cut() {
         move |_, _| model("test-drip", &[prov("drip", &format!("http://127.0.0.1:{port}"), "up", None, "")]),
         |o, _| o.upstream_read_idle = Duration::from_secs(3),
     );
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let (s, _, b) = post(&t.h, &g, M, msg("test-drip"), &[]);
     assert_eq!(s, 200);
     assert!(String::from_utf8_lossy(&b).contains(r#"{"type":"message_stop"}"#));
@@ -1641,7 +1641,7 @@ fn upstream_stream_longer_than_the_idle_bound_is_not_cut() {
 #[test]
 fn local_mode_reads_a_body_with_no_idle_bound() { // §7 note 2026-11-19: the body bound is serve mode only
     let t = setup_with(none, |o, _| o.body_read_idle = Duration::from_secs(1));
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let b = msg("code");
     let parts = vec![b[..b.len() / 2].to_vec(), b[b.len() / 2..].to_vec()];
     let body = futures_util::stream::iter(parts.into_iter().enumerate()).then(|(i, p)| async move {
@@ -1680,7 +1680,7 @@ fn upstream_connect_bound_falls_back_to_the_next_provider() {
             o.upstream_read_idle = Duration::from_secs(60);
         },
     );
-    let g = session(&t.h, Agent::ClaudeCode, None);
+    let g = session(&t.h, Agent::DEFAULT, None);
     let t0 = Instant::now();
     assert_eq!(post(&t.h, &g, M, msg("test-conn"), &[]).0, 200);
     assert_eq!(t.up.count("/b"), 1);

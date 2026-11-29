@@ -56,7 +56,7 @@ fn ws(root: &Path) -> Workspace {
     ws.name = "app".into(); ws.common_dir = root.join(".git"); ws.main_root = root.to_path_buf();
     ws.tmux_session = "zygo-app".into(); ws.loadout = "solo".into(); ws.phase = Phase::Up;
     for (k, n) in [(LEAD, Some("lead")), (ELENA, Some("elena")), (ANON, None)] {
-        let mut m = MemberRecord::new(Agent::ClaudeCode);
+        let mut m = MemberRecord::new(Agent::DEFAULT);
         m.name = n.map(String::from);
         ws.members.insert(k.into(), m);
     }
@@ -108,7 +108,7 @@ fn tools_p(x: &X, fail: bool, policy: DeadlinePolicy) -> Vec<Box<dyn Tool>> { to
 /// `tools_p` with the clock of the send given: `mail_send` reads it after its state read and right before the outbox
 /// send, so a test clock can change the state between the two.
 fn tools_c(x: &X, fail: bool, policy: DeadlinePolicy, clock: mail::Clock) -> Vec<Box<dyn Tool>> {
-    let ctx = McpCtx { agent: Agent::ClaudeCode, features: Features { mail: true, ..Default::default() }, session_dir: Some(x.sd.clone()) };
+    let ctx = McpCtx { agent: Agent::DEFAULT, features: Features { mail: true, ..Default::default() }, session_dir: Some(x.sd.clone()) };
     let woke = Arc::clone(&x.woke);
     mail::tools_with_sync(&ctx, x.p.clone(), MailConfig::default(), clock,
         Arc::new(move |_: &Paths, _: &Workspace, k: &[String], _: &MailConfig| woke.lock().unwrap().push(k.to_vec())),

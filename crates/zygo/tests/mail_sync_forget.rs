@@ -68,7 +68,7 @@ fn seed_down(h: &Harness, members: &[(&str, &str)]) {
         w.phase = Phase::Down;
         w.tmux_socket = Some(sock.clone());
         for (k, n) in members {
-            w.members.insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new(Agent::ClaudeCode) });
+            w.members.insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new(Agent::DEFAULT) });
         }
     });
 }

@@ -32,7 +32,7 @@ fn env_at(shape: bool, threshold: u64, head_lines: u32, tail_lines: u32) -> Env 
     let t = tempfile::tempdir().unwrap();
     let dir = SessionDir::new(t.path().join("s"));
     dir.create().unwrap();
-    SessionView { session: "sess-1".into(), agent: Agent::ClaudeCode, results: true, shape, trim_threshold_bytes: threshold, head_lines, tail_lines, ..Default::default() }
+    SessionView { session: "sess-1".into(), agent: Agent::DEFAULT, results: true, shape, trim_threshold_bytes: threshold, head_lines, tail_lines, ..Default::default() }
         .save(&dir)
         .unwrap();
     let db = t.path().join("usage.db");
@@ -95,7 +95,7 @@ fn masked(e: &Env, out: &str) -> String {
 /// The same input with `shape = false`: (hook stdout with its stored id masked, stored bytes).
 fn off(input: &Value) -> (String, Option<Vec<u8>>) {
     let e = env(false);
-    let out = run(&e, Agent::ClaudeCode, input, &TrimOpts::default());
+    let out = run(&e, Agent::DEFAULT, input, &TrimOpts::default());
     match ids(&e).first() {
         Some(id) => (masked(&e, &out), Some(std::fs::read(e.dir.results().join(id)).unwrap())),
         None => (out, None),
@@ -161,8 +161,8 @@ fn po1_failed_bash_capture_gives_no_output_and_no_row() {
         let raw = fixture("claude-code/hooks/PostToolUseFailure-Bash-output-main.json");
         assert_eq!(raw["error"], "Exit code 3\nout-line\nerr-line");
         for input in [&raw, &big, &with_response] {
-            assert_eq!(run(&e, Agent::ClaudeCode, input, &TrimOpts::default()), "");
-            assert_eq!(run(&e, Agent::ClaudeCode, input, &TrimOpts { stderr_cleared: false, ..TrimOpts::default() }), "");
+            assert_eq!(run(&e, Agent::DEFAULT, input, &TrimOpts::default()), "");
+            assert_eq!(run(&e, Agent::DEFAULT, input, &TrimOpts { stderr_cleared: false, ..TrimOpts::default() }), "");
         }
         assert!(rows(&e).is_empty() && ids(&e).is_empty(), "shape = {shape}");
     }
@@ -174,7 +174,7 @@ fn po1_silent_failed_bash_gives_no_output() {
     let e = env(true);
     let v = fixture("claude-code/live/p-n24-1-exit.json");
     assert_eq!(v["error"], "Exit code 3");
-    assert_eq!(run(&e, Agent::ClaudeCode, &v, &TrimOpts::default()), "");
+    assert_eq!(run(&e, Agent::DEFAULT, &v, &TrimOpts::default()), "");
     assert!(rows(&e).is_empty() && ids(&e).is_empty());
 }
 
@@ -183,7 +183,7 @@ fn po1_same_text_after_a_passing_call_is_shaped() {
     // O§7.13 "A passing run is still shaped": the same text as `PostToolUse` stdout is stored and replaced
     let (big, text) = po1_big();
     let e = env(true);
-    let out = run(&e, Agent::ClaudeCode, &bash(big["tool_input"]["command"].clone(), &text, ""), &TrimOpts::default());
+    let out = run(&e, Agent::DEFAULT, &bash(big["tool_input"]["command"].clone(), &text, ""), &TrimOpts::default());
     assert!(!out.is_empty());
     assert_eq!(ids(&e).len(), 1);
     assert_eq!(rows(&e).len(), 1);
@@ -203,10 +203,10 @@ fn bash_fixtures_give_no_output_and_no_row() {
     // O§16 item 5
     let e = env(true);
     for n in ["PostToolUse-Bash-main", "PostToolUse-Bash-sub"] {
-        assert_eq!(run(&e, Agent::ClaudeCode, &fixture(&format!("claude-code/hooks/{n}.json")), &TrimOpts::default()), "", "{n}");
+        assert_eq!(run(&e, Agent::DEFAULT, &fixture(&format!("claude-code/hooks/{n}.json")), &TrimOpts::default()), "", "{n}");
     }
     let oc = fixture("opencode/plugin-hooks/tool.execute.after-bash.json");
-    assert_eq!(run(&e, Agent::OpenCode, &oc, &TrimOpts::default()), "");
+    assert_eq!(run(&e, "opencode".parse::<Agent>().unwrap(), &oc, &TrimOpts::default()), "");
     assert!(rows(&e).is_empty() && ids(&e).is_empty());
 }
 
@@ -230,7 +230,7 @@ fn file_printers_get_the_size_view_of_stdout_only() {
     ] {
         let e = env(true);
         let input = bash(json!(cmd), &out, "warn\n");
-        let got = run(&e, Agent::ClaudeCode, &input, &TrimOpts::default());
+        let got = run(&e, Agent::DEFAULT, &input, &TrimOpts::default());
         let id = ids(&e).first().cloned().unwrap_or_else(|| panic!("{cmd}: nothing stored"));
         assert_eq!((masked(&e, &got), Some(stored(&e, &id))), off(&input), "{cmd}");
         assert_eq!(resp(&got)["stderr"], "warn\n", "{cmd}");
@@ -245,11 +245,11 @@ fn command_names_are_recorded() {
     let e = env(true);
     let so = (0..1000).map(|i| format!("test tests_{i:04} ... ok\n")).collect::<String>()
         + "\ntest result: ok. 1000 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
-    assert!(!run(&e, Agent::ClaudeCode, &bash(json!("cargo test || true"), &so, ""), &TrimOpts::default()).is_empty());
+    assert!(!run(&e, Agent::DEFAULT, &bash(json!("cargo test || true"), &so, ""), &TrimOpts::default()).is_empty());
     assert_eq!(rows(&e)[0].3.as_deref(), Some("cargo test"));
     let e = env(true);
     let d = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -0,0 +1,2000 @@\n".to_string() + &(0..2000).map(|i| format!("+line {i:05}\n")).collect::<String>();
-    assert!(!run(&e, Agent::ClaudeCode, &bash(json!("cd x && git diff"), &d, ""), &TrimOpts::default()).is_empty());
+    assert!(!run(&e, Agent::DEFAULT, &bash(json!("cd x && git diff"), &d, ""), &TrimOpts::default()).is_empty());
     assert_eq!(rows(&e)[0].3.as_deref(), Some("git diff"));
 }
 
@@ -266,7 +266,7 @@ fn reuse_text_loses_only_escapes() {
         raw += "\x1b[32m+same line\x1b[m\n";
     }
     let clean = raw.replace("\x1b[1m", "").replace("\x1b[36m", "").replace("\x1b[32m", "").replace("\x1b[m", "");
-    let got = run(&e, Agent::ClaudeCode, &bash(json!("git diff --color=always"), &raw, ""), &TrimOpts::default());
+    let got = run(&e, Agent::DEFAULT, &bash(json!("git diff --color=always"), &raw, ""), &TrimOpts::default());
     let id = ids(&e)[0].clone();
     assert_eq!(resp(&got)["stdout"], format!("{}\n{clean}", shaped_marker(&raw, "color codes removed", &id)));
     assert_eq!(stored(&e, &id), raw.as_bytes());
@@ -274,10 +274,10 @@ fn reuse_text_loses_only_escapes() {
     let e = env(true);
     let line = format!("  \"{}\",\n", "x".repeat(300));
     let json = format!("[\n{line}{line}{line}  1\n]\n");
-    assert_eq!(run(&e, Agent::ClaudeCode, &bash(json!("curl -s localhost/x"), &json, ""), &TrimOpts::default()), "");
+    assert_eq!(run(&e, Agent::DEFAULT, &bash(json!("curl -s localhost/x"), &json, ""), &TrimOpts::default()), "");
     assert!(rows(&e).is_empty() && ids(&e).is_empty());
     // Control: the same lines in text are counted.
-    let got = run(&e, Agent::ClaudeCode, &bash(json!("curl -s localhost/x"), &format!("note\n{json}"), ""), &TrimOpts::default());
+    let got = run(&e, Agent::DEFAULT, &bash(json!("curl -s localhost/x"), &format!("note\n{json}"), ""), &TrimOpts::default());
     assert!(resp(&got)["stdout"].as_str().unwrap().contains(" [repeated 3 times]"));
 }
 
@@ -295,7 +295,7 @@ fn stderr_cleared_branch_counts_both_streams() {
     let e = env(true);
     let (so, se) = streams();
     let raw = format!("{so}[stderr]\n{se}");
-    let got = run(&e, Agent::ClaudeCode, &bash(json!("cargo test"), &so, &se), &TrimOpts::default());
+    let got = run(&e, Agent::DEFAULT, &bash(json!("cargo test"), &so, &se), &TrimOpts::default());
     let id = ids(&e)[0].clone();
     let r = resp(&got);
     assert_eq!(r["stdout"], format!("{}\n{}", shaped_marker(&raw, "color codes removed", &id), raw.replace("\x1b[32m", "").replace("\x1b[0m", "")));
@@ -312,7 +312,7 @@ fn stderr_kept_branch_counts_stdout_only() {
     let (so, se) = streams();
     let raw = format!("{so}[stderr]\n{se}");
     let opts = TrimOpts { stderr_cleared: false, ..Default::default() };
-    let got = run(&e, Agent::ClaudeCode, &bash(json!("cargo test"), &so, &se), &opts);
+    let got = run(&e, Agent::DEFAULT, &bash(json!("cargo test"), &so, &se), &opts);
     let id = ids(&e)[0].clone();
     let r = resp(&got);
     assert_eq!(r["stdout"], format!("{}\n{}", shaped_marker(&raw, "color codes removed", &id), so.replace("\x1b[32m", "").replace("\x1b[0m", "")));
@@ -335,7 +335,7 @@ fn po2_stderr_cleared_equals_the_premise_row() {
     let e = env(true);
     let (so, se) = streams();
     let raw = format!("{so}[stderr]\n{se}");
-    let r = resp(&run(&e, Agent::ClaudeCode, &bash(json!("cargo test"), &so, &se), &o));
+    let r = resp(&run(&e, Agent::DEFAULT, &bash(json!("cargo test"), &so, &se), &o));
     let id = ids(&e)[0].clone();
     assert!(r["stdout"].as_str().unwrap().starts_with(&shaped_marker(&raw, "color codes removed", &id)));
     assert_eq!(stored(&e, &id), raw.as_bytes());
@@ -354,7 +354,7 @@ fn stderr_after_stdout_without_newline() {
     let e = env(true);
     let mut so = colored(70);
     so.pop();
-    run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &so, "e\n"), &TrimOpts::default());
+    run(&e, Agent::DEFAULT, &bash(json!("echo x"), &so, "e\n"), &TrimOpts::default());
     assert_eq!(stored(&e, &ids(&e)[0]), format!("{so}\n[stderr]\ne\n").as_bytes());
 }
 
@@ -362,7 +362,7 @@ fn stderr_after_stdout_without_newline() {
 fn command_missing_shapes_and_records_other() {
     // O§10 "Command missing or not a string"
     let e = env(true);
-    let got = run(&e, Agent::ClaudeCode, &bash(json!(12345), &colored(70), ""), &TrimOpts::default());
+    let got = run(&e, Agent::DEFAULT, &bash(json!(12345), &colored(70), ""), &TrimOpts::default());
     assert!(resp(&got)["stdout"].as_str().unwrap().starts_with("[zygo shaped this output: color codes removed."));
     assert_eq!(rows(&e)[0].3.as_deref(), Some("other"));
 }
@@ -380,11 +380,11 @@ fn saving_of_255_gives_nothing_and_256_is_used() {
     let e = env(true);
     let raw = saving_input(255);
     assert_eq!(raw.len(), 2000);
-    assert_eq!(run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &raw, ""), &TrimOpts::default()), "");
+    assert_eq!(run(&e, Agent::DEFAULT, &bash(json!("echo x"), &raw, ""), &TrimOpts::default()), "");
     assert!(ids(&e).is_empty() && rows(&e).is_empty());
     assert!(std::fs::read_dir(e.dir.results()).map(|d| d.count() == 0).unwrap_or(true));
     let raw = saving_input(256);
-    assert!(!run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &raw, ""), &TrimOpts::default()).is_empty());
+    assert!(!run(&e, Agent::DEFAULT, &bash(json!("echo x"), &raw, ""), &TrimOpts::default()).is_empty());
     let id = ids(&e)[0].clone();
     assert_eq!(rows(&e), [(2000, 1744, Some(id), Some("other".to_string()), Some("clean".to_string()))]);
 }
@@ -394,7 +394,7 @@ fn over_4_mib_gets_only_the_size_view() {
     // O§7.3, O§10 "Raw text over 4 MiB"
     let e = env(true);
     let input = bash(json!("echo x"), &colored(5 * 1024 * 1024 / 29 + 1), "");
-    let got = run(&e, Agent::ClaudeCode, &input, &TrimOpts::default());
+    let got = run(&e, Agent::DEFAULT, &input, &TrimOpts::default());
     assert_eq!(masked(&e, &got), off(&input).0);
     assert!(resp(&got)["stdout"].as_str().unwrap().contains('\x1b'));
     assert_eq!(rows(&e)[0].4.as_deref(), Some("size"));
@@ -406,10 +406,10 @@ fn store_failure_gives_fixed_error_and_no_row() {
     let e = env(true);
     std::fs::write(e.dir.results(), b"in the way").unwrap();
     let input = bash(json!("echo x"), &colored(70), "");
-    let parsed = HookInput::parse(Agent::ClaudeCode, &serde_json::to_vec(&input).unwrap()).unwrap();
+    let parsed = HookInput::parse(Agent::DEFAULT, &serde_json::to_vec(&input).unwrap()).unwrap();
     let err = trim::trim_in_with(&parsed, &e.dir, &e.db, &TrimOpts::default()).err().expect("an error");
     assert_eq!(format!("{err:#}"), "cannot store the tool result");
-    assert_eq!(run(&e, Agent::ClaudeCode, &input, &TrimOpts::default()), "");
+    assert_eq!(run(&e, Agent::DEFAULT, &input, &TrimOpts::default()), "");
     assert!(rows(&e).is_empty());
 }
 
@@ -419,7 +419,7 @@ fn read_keeps_the_size_view() {
     let e = env(true);
     let mut v = fixture("claude-code/hooks/PostToolUse-Read-main.json");
     v["tool_response"] = json!({"type": "text", "file": {"filePath": "/repo/f", "content": colored(707), "numLines": 707, "startLine": 1, "totalLines": 707}});
-    let c = resp(&run(&e, Agent::ClaudeCode, &v, &TrimOpts::default()))["file"]["content"].as_str().unwrap().to_string();
+    let c = resp(&run(&e, Agent::DEFAULT, &v, &TrimOpts::default()))["file"]["content"].as_str().unwrap().to_string();
     assert!(c.contains('\x1b') && c.contains("[zygo trimmed this output: 707 lines,"));
     assert_eq!((rows(&e)[0].3.as_deref(), rows(&e)[0].4.as_deref()), (None, Some("size")));
 }
@@ -432,15 +432,15 @@ fn shaper_panic_gives_size_view_of_raw_text() {
     let big = colored(3532);
     assert!(big.len() >= 100 * 1024);
     let input = bash(json!("echo x"), &big, "");
-    let got = run(&e, Agent::ClaudeCode, &input, &panic);
+    let got = run(&e, Agent::DEFAULT, &input, &panic);
     assert_eq!(masked(&e, &got), off(&input).0);
     assert!(resp(&got)["stdout"].as_str().unwrap().contains('\x1b'));
     assert_eq!(rows(&e)[0].4.as_deref(), Some("size"));
     let e = env(true);
     let small = bash(json!("echo x"), &colored(70), "");
-    assert_eq!(run(&e, Agent::ClaudeCode, &small, &panic), "");
+    assert_eq!(run(&e, Agent::DEFAULT, &small, &panic), "");
     assert!(ids(&e).is_empty() && rows(&e).is_empty());
-    let got = run(&e, Agent::ClaudeCode, &small, &TrimOpts::default());
+    let got = run(&e, Agent::DEFAULT, &small, &TrimOpts::default());
     assert!(resp(&got)["stdout"].as_str().unwrap().starts_with("[zygo shaped this output: color codes removed."));
 }
 
@@ -476,7 +476,7 @@ fn json_stdout_with_stderr_keeps_reuse_protection() {
     for cleared in [true, false] {
         let e = env_at(true, 100, 3, 1);
         let opts = TrimOpts { stderr_cleared: cleared, ..Default::default() };
-        let got = run(&e, Agent::ClaudeCode, &bash(json!("curl localhost/x"), &json, "warn\n"), &opts);
+        let got = run(&e, Agent::DEFAULT, &bash(json!("curl localhost/x"), &json, "warn\n"), &opts);
         let raw = format!("{json}[stderr]\nwarn\n");
         let src = if cleared { raw.as_str() } else { json.as_str() };
         assert_eq!(masked(&e, &resp(&got)["stdout"].as_str().unwrap().to_string()), size_view_with(src, &raw, 3, 1), "cleared {cleared}");
@@ -492,7 +492,7 @@ fn non_string_stderr_is_left_in_the_output() {
         let e = env(true);
         let mut input = bash(json!("echo x"), &colored(70), "");
         input["tool_response"]["stderr"] = v.clone();
-        let r = resp(&run(&e, Agent::ClaudeCode, &input, &TrimOpts::default()));
+        let r = resp(&run(&e, Agent::DEFAULT, &input, &TrimOpts::default()));
         assert!(r["stdout"].as_str().unwrap().starts_with("[zygo shaped this output: color codes removed."), "{v}");
         assert_eq!(r["stderr"], v);
     }
@@ -507,7 +507,7 @@ fn po2_fail_bound_is_on_the_raw_text() {
     assert!(so.len() <= 4 * 1024 * 1024 && raw.len() > 4 * 1024 * 1024);
     let e = env(true);
     let opts = TrimOpts { stderr_cleared: false, ..Default::default() };
-    let r = resp(&run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &so, &se), &opts));
+    let r = resp(&run(&e, Agent::DEFAULT, &bash(json!("echo x"), &so, &se), &opts));
     let view = r["stdout"].as_str().unwrap().to_string();
     assert_eq!(masked(&e, &view), size_view_of(&so, &raw));
     assert_eq!(r["stderr"], se.as_str());
@@ -522,7 +522,7 @@ fn opencode_shaped_output_gains_no_stderr_key() {
     let mut v = fixture("opencode/plugin-hooks/tool.execute.after-bash.json");
     v["output"]["output"] = json!(colored(707));
     v["output"]["metadata"]["output"] = json!(colored(707));
-    let r = resp(&run(&e, Agent::OpenCode, &v, &TrimOpts::default()));
+    let r = resp(&run(&e, "opencode".parse::<Agent>().unwrap(), &v, &TrimOpts::default()));
     assert!(r["stdout"].as_str().unwrap().starts_with("[zygo shaped this output: color codes removed."));
     assert!(r.get("stderr").is_none(), "{r}");
 }
@@ -534,7 +534,7 @@ fn shaper_panic_with_stderr_gives_size_view_of_raw_text() {
     let panic = TrimOpts { shape_panic: true, ..Default::default() };
     let so = colored(3532);
     let raw = format!("{so}[stderr]\nwarn\n");
-    let r = resp(&run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &so, "warn\n"), &panic));
+    let r = resp(&run(&e, Agent::DEFAULT, &bash(json!("echo x"), &so, "warn\n"), &panic));
     assert_eq!(masked(&e, &r["stdout"].as_str().unwrap().to_string()), size_view_of(&raw, &raw));
     assert_eq!(r["stderr"], "");
     assert_eq!(stored(&e, &ids(&e)[0]), raw.as_bytes());
@@ -546,7 +546,7 @@ fn empty_stdout_with_stderr_has_no_leading_newline() {
     let e = env(true);
     let se: String = (0..1000).map(|i| format!("warning {i:04}: unused\n")).collect();
     assert!(se.len() > 16384);
-    let r = resp(&run(&e, Agent::ClaudeCode, &bash(json!("echo x"), "", &se), &TrimOpts::default()));
+    let r = resp(&run(&e, Agent::DEFAULT, &bash(json!("echo x"), "", &se), &TrimOpts::default()));
     let raw = format!("[stderr]\n{se}");
     assert_eq!(stored(&e, &ids(&e)[0]), raw.as_bytes());
     assert_eq!(masked(&e, &r["stdout"].as_str().unwrap().to_string()), size_view_of(&raw, &raw));
@@ -568,10 +568,10 @@ fn size_view_use_rule_boundary() {
     // G4, O§7.8 use rule on the size-view path (no step 1-4 applies)
     let raw = size_saving_input(255);
     let e = env_at(true, 100, 60, 20);
-    assert_eq!(run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &raw, ""), &TrimOpts::default()), "");
+    assert_eq!(run(&e, Agent::DEFAULT, &bash(json!("echo x"), &raw, ""), &TrimOpts::default()), "");
     assert!(ids(&e).is_empty() && rows(&e).is_empty());
     let raw = size_saving_input(256);
-    let got = run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &raw, ""), &TrimOpts::default());
+    let got = run(&e, Agent::DEFAULT, &bash(json!("echo x"), &raw, ""), &TrimOpts::default());
     assert!(resp(&got)["stdout"].as_str().unwrap().contains("[zygo trimmed this output: 81 lines,"));
     let id = ids(&e)[0].clone();
     assert_eq!(rows(&e), [(raw.len() as i64, raw.len() as i64 - 256, Some(id), Some("other".to_string()), Some("size".to_string()))]);
@@ -588,7 +588,7 @@ fn log_view_with_its_marker_fits_8_kib() {
     let full = kind_view(&raw, Kind::Log, VIEW_CAP_BYTES).unwrap().0;
     assert!(marker.len() + 1 + full.len() > VIEW_CAP_BYTES); // the old cap's kind view is within one marker length of 8 KiB
     let e = env(true);
-    let out = run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &raw, ""), &TrimOpts::default());
+    let out = run(&e, Agent::DEFAULT, &bash(json!("echo x"), &raw, ""), &TrimOpts::default());
     let view = masked(&e, resp(&out)["stdout"].as_str().unwrap());
     let kv = kind_view(&raw, Kind::Log, VIEW_CAP_BYTES - SHAPED_MARKER_ROOM).unwrap().0;
     assert_eq!(view, format!("{marker}\n{kv}"));
@@ -609,7 +609,7 @@ fn diff_view_with_its_marker_fits_8_kib() {
     let full = kind_view(&raw, Kind::Diff, VIEW_CAP_BYTES).unwrap().0;
     assert!(marker.len() + 1 + full.len() > VIEW_CAP_BYTES); // the old cap's kind view is within one marker length of 8 KiB
     let e = env(true);
-    let out = run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &raw, ""), &TrimOpts::default());
+    let out = run(&e, Agent::DEFAULT, &bash(json!("echo x"), &raw, ""), &TrimOpts::default());
     let view = masked(&e, resp(&out)["stdout"].as_str().unwrap());
     let kv = kind_view(&raw, Kind::Diff, VIEW_CAP_BYTES - SHAPED_MARKER_ROOM).unwrap().0;
     assert_eq!(view, format!("{marker}\n{kv}"));
@@ -631,7 +631,7 @@ fn json_view_with_its_marker_fits_8_kib() {
     let full = kind_view(&raw, Kind::Json, VIEW_CAP_BYTES).unwrap().0;
     assert!(marker.len() + 1 + full.len() > VIEW_CAP_BYTES); // the old cap's kind view is within one marker length of 8 KiB
     let e = env(true);
-    let out = run(&e, Agent::ClaudeCode, &bash(json!("echo x"), &raw, ""), &TrimOpts::default());
+    let out = run(&e, Agent::DEFAULT, &bash(json!("echo x"), &raw, ""), &TrimOpts::default());
     let view = masked(&e, resp(&out)["stdout"].as_str().unwrap());
     let kv = kind_view(&raw, Kind::Json, VIEW_CAP_BYTES - SHAPED_MARKER_ROOM).unwrap().0;
     assert_eq!(view, format!("{marker}\n{kv}"));

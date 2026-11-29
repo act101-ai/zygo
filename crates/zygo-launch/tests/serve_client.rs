@@ -240,7 +240,7 @@ fn client(s: &Srv, t: &Secret) -> ServeClient {
 
 fn req() -> SessionRequest {
     SessionRequest {
-        agent: Agent::ClaudeCode,
+        agent: Agent::DEFAULT,
         agent_version: String::new(),
         profile: None,
         passthrough: false,
@@ -790,7 +790,7 @@ struct Stub {
 }
 
 fn stub() -> Stub {
-    Stub { agent: Agent::ClaudeCode, program: std::env::current_exe().unwrap().display().to_string(), refusal: None }
+    Stub { agent: Agent::DEFAULT, program: std::env::current_exe().unwrap().display().to_string(), refusal: None }
 }
 
 fn refusing_stub() -> Stub {

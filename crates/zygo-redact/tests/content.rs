@@ -14,9 +14,9 @@ use zygo_redact::content::{admits, builtin_classifier_calls, filter, filter_with
 use zygo_redact::{compile, Compiled, SessionCache};
 
 const R: &str = "🤬";
-const CC: Shape = Shape { layout: Layout::Messages, agent: Agent::ClaudeCode };
-const OC: Shape = Shape { layout: Layout::Messages, agent: Agent::OpenCode };
-const RESP: Shape = Shape { layout: Layout::Input, agent: Agent::ClaudeCode };
+const CC: Shape = Shape { layout: Layout::Messages, agent: Agent::DEFAULT };
+fn oc() -> Shape { Shape { layout: Layout::Messages, agent: "opencode".parse::<Agent>().unwrap() } }
+const RESP: Shape = Shape { layout: Layout::Input, agent: Agent::DEFAULT };
 const LONG: Duration = Duration::from_secs(10);
 
 /// Invented words with chosen classifier categories and severities.
@@ -344,7 +344,7 @@ fn opencode_file_and_shell_spans_are_skipped_for_opencode_only() {
     let c = compiled(&["plimsoq"], &[], R);
     let text = "see <file path=\"a.rs\">plimsoq</file> and plimsoq <shell cmd=\"ls\">plimsoq\n</shell> <file a> plimsoq";
     let mut b = user(json!([{"type": "text", "text": text}]));
-    run(&mut b, OC, &c);
+    run(&mut b, oc(), &c);
     assert_eq!(
         b["messages"][0]["content"][0]["text"],
         "see <file path=\"a.rs\">plimsoq</file> and 🤬 <shell cmd=\"ls\">plimsoq\n</shell> <file a> 🤬"
@@ -354,7 +354,7 @@ fn opencode_file_and_shell_spans_are_skipped_for_opencode_only() {
     assert_eq!(f.counts, counts(&[("content_profane", 4)]));
     // A second open tag before the close restarts the span.
     let mut b = user(json!("<file a> plimsoq <file b>plimsoq</file> <shell x><shell y>plimsoq</shell> plimsoq"));
-    run(&mut b, OC, &c);
+    run(&mut b, oc(), &c);
     assert_eq!(b["messages"][0]["content"], "<file a> 🤬 <file b>plimsoq</file> <shell x><shell y>plimsoq</shell> 🤬");
 }
 

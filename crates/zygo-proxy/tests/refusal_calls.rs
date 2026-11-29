@@ -21,7 +21,7 @@ const CUT: &str = "{\"cmd\":";
 const KEY: &[u8] = b"zygo_calls_dropped";
 
 fn start(d: Dialect) -> Harness {
-    Harness::start(d, Agent::ClaudeCode, "")
+    Harness::start(d, Agent::DEFAULT, "")
 }
 
 fn client_body(stream: bool) -> Value {

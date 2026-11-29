@@ -129,7 +129,7 @@ fn session(shape: bool) -> tempfile::TempDir {
     dir.create().unwrap();
     SessionView {
         session: "sess-1".into(),
-        agent: Agent::ClaudeCode,
+        agent: Agent::DEFAULT,
         results: true,
         shape,
         trim_threshold_bytes: SessionView::default().trim_threshold_bytes,
@@ -315,7 +315,7 @@ fn child_trim_process() {
     let db = root.join("usage.db");
     // explicit: `TrimOpts::default()` reads `ZYGO_TEST_SHAPE_PANIC`
     let opts = TrimOpts { db_bound: HOOK_DB_BOUND, stderr_cleared: trim::PO2_STDERR_CLEARED, shape_panic: false };
-    let (out, code) = guarded(&|b| trim::trim_in_with(&HookInput::parse(Agent::ClaudeCode, b)?, &dir, &db, &opts), &stdin);
+    let (out, code) = guarded(&|b| trim::trim_in_with(&HookInput::parse(Agent::DEFAULT, b)?, &dir, &db, &opts), &stdin);
     assert_eq!(code, 0);
     assert!(out.contains("\"updatedToolOutput\""), "{out}"); // the hook gave a view, shape on or off, lock or not
 }

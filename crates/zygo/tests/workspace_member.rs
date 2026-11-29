@@ -164,10 +164,7 @@ fn up_state(h: &Harness, members: &[(&str, MemberRecord)], f: &mut dyn FnMut(&mu
         w.panes = vec![Pane { key: KEY2.into(), cwd: repo.clone(), kind: PaneKind::Shell, ..Default::default() }];
         w.members.clear();
         for (i, (k, m)) in members.iter().enumerate() {
-            let kind = match m.launch.kind {
-                Agent::ClaudeCode => PaneKind::Agent(Agent::ClaudeCode),
-                Agent::OpenCode => PaneKind::Agent(Agent::OpenCode),
-            };
+            let kind = PaneKind::Agent(m.launch.kind);
             w.panes.push(Pane { key: (*k).into(), index: i as u32 + 1, cwd: repo.clone(), kind, ..Default::default() });
             w.members.insert((*k).into(), m.clone());
         }
@@ -310,7 +307,7 @@ fn w18_54_outside_tmux_is_a_v1_launch_with_no_tmux_call() { // decision 8
     ready_exe(&t);
     let _ = std::fs::remove_file(h.root().join("tmux-called")); // the probe of `ready_exe` ran it once
     for (i, tmux) in [None, Some("")].into_iter().enumerate() {
-        let (out, env) = h.stub(Agent::ClaudeCode, &format!("a{i}"));
+        let (out, env) = h.stub(Agent::DEFAULT, &format!("a{i}"));
         let mut extra = pairs(&env);
         extra.extend([("ZYGO_WORKSPACE", OsStr::new(WS_ID)), ("ZYGO_PANE", OsStr::new(KEY)), ("TMUX_PANE", OsStr::new("%0")), no_check()]);
         if let Some(v) = tmux {
@@ -344,7 +341,7 @@ fn w18_54_a_tmux_session_that_is_not_a_workspace_is_a_v1_launch() {
             }
         };
         let before = (case == 3).then(|| state_bytes(&h));
-        let (out, env) = h.stub(Agent::ClaudeCode, "a");
+        let (out, env) = h.stub(Agent::DEFAULT, "a");
         let mut extra = pairs(&env);
         extra.push(("ZYGO_PANE", OsStr::new(KEY)));
         let o = Guarded::spawn(hand(&h, &pane, &["claude"], &extra)).output("hand start");
@@ -370,7 +367,7 @@ fn w18_55_a_launch_from_a_member_tool_does_not_join() {
     let pane = split(&h, "=zygo-app:", "cat");
     let before = state_bytes(&h);
     for (i, zs) in ["01JCCCCCCCCCCCCCCCCCCCCCCC", ""].into_iter().enumerate() {
-        let (out, env) = h.stub(Agent::ClaudeCode, &format!("a{i}"));
+        let (out, env) = h.stub(Agent::DEFAULT, &format!("a{i}"));
         let mut extra = pairs(&env);
         extra.push(("ZYGO_SESSION", OsStr::new(zs)));
         let o = Guarded::spawn(hand(&h, &pane, &["claude"], &extra)).output("hand start");
@@ -394,7 +391,7 @@ fn au9_au79_a_hand_start_in_a_new_split_gets_a_key_and_one_record_write() {
     up_state(&h, &[], &mut |_| {});
     let g = h.root().join("gate");
     let hold = Hold::new(&g, "callback");
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     let c = ctl(&h, "a");
     env.extend([("ZYGO_STUB_CONTROL", c.clone().into_os_string()), ("ZYGO_TEST_MEMBER_GATE", g.clone().into_os_string())]);
     let mut extra = pairs(&env);
@@ -409,7 +406,7 @@ fn au9_au79_a_hand_start_in_a_new_split_gets_a_key_and_one_record_write() {
     let p = m.pending.clone().unwrap();
     assert_eq!(
         (m.state, m.launch.kind, m.zygo_session.clone(), m.agent_session.clone()),
-        (MemberState::Running, Agent::ClaudeCode, None, None)
+        (MemberState::Running, Agent::DEFAULT, None, None)
     );
     assert!(p.agent_session.is_some() && !p.zygo_session.is_empty());
     assert_eq!((m.program.clone(), m.launch.args.clone()), (Some(h.bin.join("claude")), Vec::<String>::new()));
@@ -417,7 +414,7 @@ fn au9_au79_a_hand_start_in_a_new_split_gets_a_key_and_one_record_write() {
     assert!(started(&c));
     // The start snapshot runs after the callback gate and before the agent starts (AU53).
     let ws = h.store(WS_ID).read().unwrap().unwrap();
-    assert!(ws.panes.iter().any(|q| q.key == key && q.kind == PaneKind::Agent(Agent::ClaudeCode)), "{:?}", ws.panes);
+    assert!(ws.panes.iter().any(|q| q.key == key && q.kind == PaneKind::Agent(Agent::DEFAULT)), "{:?}", ws.panes);
     let e = stub_env(&out);
     let id = json_file(&out.join("session-arg.json"))["id"].as_str().unwrap().to_string();
     assert_eq!(Some(id.clone()), p.agent_session);
@@ -447,7 +444,7 @@ fn split_in_workspace(h: &Harness, f: &mut dyn FnMut(&mut Workspace)) -> String 
 fn au9_an_opencode_hand_start_gets_the_member_plugin() {
     let Some(h) = Harness::new() else { return };
     let pane = split_in_workspace(&h, &mut |_| {});
-    let (out, env) = h.stub(Agent::OpenCode, "o");
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let o = Guarded::spawn(hand(&h, &pane, &["opencode"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let key = pane_key(&h, &pane);
@@ -459,7 +456,7 @@ fn au9_an_opencode_hand_start_gets_the_member_plugin() {
     assert!(plugin.contains("process.env.ZYGO_WORKSPACE"));
     assert_eq!(view(&out)["workspace"]["member"], json!({"ws_id": WS_ID, "pane": key}));
     let m = member(&h, &key).unwrap();
-    assert_eq!((m.launch.kind, m.state, m.agent_session.clone()), (Agent::OpenCode, MemberState::Ended, None));
+    assert_eq!((m.launch.kind, m.state, m.agent_session.clone()), ("opencode".parse::<Agent>().unwrap(), MemberState::Ended, None));
     assert_eq!(m.zygo_session.as_deref(), e["ZYGO_SESSION"].as_str());
 }
 
@@ -471,7 +468,7 @@ fn au30_an_own_session_argument_is_not_preassigned_or_saved() { // W§8.3, AU30
     up_state(&h, &[], &mut |_| {});
     for (i, (flag, own)) in [("--resume", "X1"), ("--session-id", "Y1")].into_iter().enumerate() {
         let pane = split(&h, "=zygo-app:", "cat");
-        let (out, env) = h.stub(Agent::ClaudeCode, &format!("a{i}"));
+        let (out, env) = h.stub(Agent::DEFAULT, &format!("a{i}"));
         let o = Guarded::spawn(hand(&h, &pane, &["claude", "--", flag, own], &pairs(&env))).output("hand start");
         assert_eq!(o.status.code(), Some(0), "{flag}: {}", text(&o.stderr));
         // The stub names the session argument it got: the user's, not a pre-assigned one.
@@ -492,7 +489,7 @@ fn a_remote_argument_is_not_preassigned() {
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[], &mut |_| {});
     let pane = split(&h, "=zygo-app:", "cat");
-    let (out, env) = h.stub(Agent::ClaudeCode, "r0");
+    let (out, env) = h.stub(Agent::DEFAULT, "r0");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--", "--remote", "X"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let a = argv(&out);
@@ -510,11 +507,11 @@ fn a_saved_attach_flag_without_run_is_not_events_off() {
     let Some(h) = Harness::new() else { return };
     git_repo(&h);
     workspace_session(&h, Some(KEY2), Some(WS_ID));
-    let mut rec = record(Agent::OpenCode, MemberState::Ended, None, None);
+    let mut rec = record("opencode".parse::<Agent>().unwrap(), MemberState::Ended, None, None);
     rec.launch.args = vec!["--attach".into()];
     rec.launch.events_off = true; // a stale value: the start write must compute it again
     up_state(&h, &[(KEY, rec)], &mut |_| {});
-    let (_out, mut env) = h.stub(Agent::OpenCode, "o");
+    let (_out, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let c = ctl(&h, "o");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into_os_string()));
     let run = h.script("run", &["ws", "run", "--ws-id", WS_ID, "--pane", KEY], &pairs(&env));
@@ -540,17 +537,17 @@ fn a_hand_start_with_claude_code_simple_is_saved_with_events_off() {
     up_state(&h, &[], &mut |_| {});
     // Round 3, finding 1: Claude Code 2.1.331's rule (lower case, trim, one of 1, true, yes, on).
     let cases: [(Agent, &str, &str, bool); 11] = [
-        (Agent::ClaudeCode, "claude", "1", true),
-        (Agent::ClaudeCode, "claude", "TRUE", true),
-        (Agent::ClaudeCode, "claude", " yes ", true),
-        (Agent::ClaudeCode, "claude", "on", true),
-        (Agent::ClaudeCode, "claude", "false", false),
-        (Agent::ClaudeCode, "claude", "no", false),
-        (Agent::ClaudeCode, "claude", "off", false),
-        (Agent::ClaudeCode, "claude", "2", false),
-        (Agent::ClaudeCode, "claude", " 0", false),
-        (Agent::ClaudeCode, "claude", "", false),
-        (Agent::OpenCode, "opencode", "1", false), // Claude Code only
+        (Agent::DEFAULT, "claude", "1", true),
+        (Agent::DEFAULT, "claude", "TRUE", true),
+        (Agent::DEFAULT, "claude", " yes ", true),
+        (Agent::DEFAULT, "claude", "on", true),
+        (Agent::DEFAULT, "claude", "false", false),
+        (Agent::DEFAULT, "claude", "no", false),
+        (Agent::DEFAULT, "claude", "off", false),
+        (Agent::DEFAULT, "claude", "2", false),
+        (Agent::DEFAULT, "claude", " 0", false),
+        (Agent::DEFAULT, "claude", "", false),
+        ("opencode".parse::<Agent>().unwrap(), "opencode", "1", false), // Claude Code only
     ];
     for (i, (kind, agent, value, want)) in cases.into_iter().enumerate() {
         let pane = split(&h, "=zygo-app:", "cat");
@@ -569,7 +566,7 @@ fn a_hand_start_with_claude_code_simple_is_saved_with_events_off() {
     }
     // Unset: no bare mode.
     let pane = split(&h, "=zygo-app:", "cat");
-    let (out, env) = h.stub(Agent::ClaudeCode, "unset");
+    let (out, env) = h.stub(Agent::DEFAULT, "unset");
     let o = Guarded::spawn(hand(&h, &pane, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "unset: {}", text(&o.stderr));
     assert!(stub_env(&out).get("CLAUDE_CODE_SIMPLE").is_none());
@@ -589,7 +586,7 @@ fn a_provider_key_named_claude_code_simple_does_not_make_a_member_events_off() {
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[], &mut |_| {});
     let pane = split(&h, "=zygo-app:", "cat");
-    let (out, env) = h.stub(Agent::ClaudeCode, "k");
+    let (out, env) = h.stub(Agent::DEFAULT, "k");
     let mut extra = pairs(&env);
     extra.push(("CLAUDE_CODE_SIMPLE", OsStr::new("1")));
     let o = Guarded::spawn(hand(&h, &pane, &["claude"], &extra)).output("hand start");
@@ -606,9 +603,9 @@ fn a_hand_start_whose_agent_sends_no_member_events_is_saved_with_events_off() {
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[], &mut |_| {});
     let cases: [(Agent, &[&str], &[&str]); 3] = [
-        (Agent::OpenCode, &["opencode", "--", "attach", "http://127.0.0.1:1"], &[]),
-        (Agent::OpenCode, &["opencode", "--", "run", "--attach", "http://127.0.0.1:1"], &[]),
-        (Agent::ClaudeCode, &["claude", "--", "--bare"], &["--bare"]),
+        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "attach", "http://127.0.0.1:1"], &[]),
+        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "run", "--attach", "http://127.0.0.1:1"], &[]),
+        (Agent::DEFAULT, &["claude", "--", "--bare"], &["--bare"]),
     ];
     for (i, (kind, args, want_args)) in cases.into_iter().enumerate() {
         let pane = split(&h, "=zygo-app:", "cat");
@@ -630,9 +627,9 @@ fn a_hand_start_whose_agent_sends_no_member_events_is_saved_with_events_off() {
 fn w18_32_a_resumable_key_refuses_with_its_resume_command_and_an_ended_key_joins() {
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-    up_state(&h, &[(KEY, record(Agent::ClaudeCode, MemberState::Resumable, Some("abc"), Some(OLD_ZS)))], &mut |_| {});
+    up_state(&h, &[(KEY, record(Agent::DEFAULT, MemberState::Resumable, Some("abc"), Some(OLD_ZS)))], &mut |_| {});
     let before = raw_member(&h, KEY);
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(
@@ -649,7 +646,7 @@ fn w18_32_a_resumable_key_refuses_with_its_resume_command_and_an_ended_key_joins
             Ok(())
         })
         .unwrap();
-    let (out, env) = h.stub(Agent::ClaudeCode, "b");
+    let (out, env) = h.stub(Agent::DEFAULT, "b");
     let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let id = json_file(&out.join("session-arg.json"))["id"].as_str().unwrap().to_string();
@@ -664,7 +661,7 @@ fn au94_the_resume_commands_that_zygo_prints_are_accepted() { // decision 4
     for case in ["a", "b", "c"] {
         let Some(h) = Harness::new() else { return };
         let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-        let (kind, id) = if case == "c" { (Agent::OpenCode, "ses_1") } else { (Agent::ClaudeCode, "abc") };
+        let (kind, id) = if case == "c" { ("opencode".parse::<Agent>().unwrap(), "ses_1") } else { (Agent::DEFAULT, "abc") };
         let mut r = record(kind, MemberState::Resumable, Some(id), Some(OLD_ZS));
         r.overrides = Some(json!({"results": false}));
         let dir = h.root().join("c c");
@@ -708,7 +705,7 @@ fn au94_the_resume_commands_that_zygo_prints_are_accepted() { // decision 4
 fn au94_a_live_launcher_on_the_key_refuses() {
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-    up_state(&h, &[(KEY, record(Agent::ClaudeCode, MemberState::Ended, Some("abc"), Some(LIVE_ZS)))], &mut |_| {});
+    up_state(&h, &[(KEY, record(Agent::DEFAULT, MemberState::Ended, Some("abc"), Some(LIVE_ZS)))], &mut |_| {});
     let d = h.paths.sessions_dir.join(LIVE_ZS);
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("token"), "t").unwrap();
@@ -716,7 +713,7 @@ fn au94_a_live_launcher_on_the_key_refuses() {
     let lock = std::fs::File::options().read(true).write(true).open(d.join("pid")).unwrap();
     assert!(fs4::FileExt::try_lock(&lock).is_ok());
     let before = raw_member(&h, KEY);
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(
@@ -733,10 +730,10 @@ fn au94_a_live_launcher_on_the_key_refuses() {
 fn w_c9_an_agent_session_of_another_key_refuses() { // decision 5
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY2), Some(WS_ID));
-    up_state(&h, &[(KEY, record(Agent::ClaudeCode, MemberState::Resumable, Some("abc"), Some(OLD_ZS)))], &mut |_| {});
+    up_state(&h, &[(KEY, record(Agent::DEFAULT, MemberState::Resumable, Some("abc"), Some(OLD_ZS)))], &mut |_| {});
     let pane = split(&h, "=zygo-app:", "cat");
     let before = raw_member(&h, KEY);
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--", "--resume", "abc"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(
@@ -754,14 +751,14 @@ fn w_c9_an_agent_session_of_another_key_refuses() { // decision 5
 fn a_launch_that_ends_before_the_callback_leaves_the_record_byte_equal() { // decision 3; review round 2, findings 4, 9
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-    let mut r = record(Agent::ClaudeCode, MemberState::Ended, Some("old"), Some(OLD_ZS));
+    let mut r = record(Agent::DEFAULT, MemberState::Ended, Some("old"), Some(OLD_ZS));
     r.overrides = Some(json!({"results": false}));
     up_state(&h, &[(KEY, r)], &mut |_| {});
     let bin2 = h.root().join("bin2");
     std::fs::create_dir(&bin2).unwrap();
     std::os::unix::fs::symlink(h.bin.join("tmux"), bin2.join("tmux")).unwrap();
     let before = raw_member(&h, KEY);
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     // The gate marks `launch` and `returned` of the member wrapper show that the M3 member path ran.
     let g = h.root().join("gate");
     let launch = Hold::new(&g, "launch");
@@ -790,7 +787,7 @@ fn guard_a_v1_launch_that_fails_prints_no_wrapper_line() {
     let h = Harness::no_tmux();
     let bin2 = h.root().join("bin2");
     std::fs::create_dir(&bin2).unwrap();
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let mut extra = pairs(&env);
     extra.extend([("PATH", bin2.as_os_str()), no_check()]);
     let o = Guarded::spawn(h.zygo(&["claude"], &extra)).output("zygo claude");
@@ -804,14 +801,14 @@ fn guard_a_v1_launch_that_fails_prints_no_wrapper_line() {
 fn a_spawn_failure_after_the_callback_puts_the_previous_record_back() { // review round 2, findings 4, 5
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-    let mut r = record(Agent::ClaudeCode, MemberState::Ended, Some("old"), Some(OLD_ZS));
+    let mut r = record(Agent::DEFAULT, MemberState::Ended, Some("old"), Some(OLD_ZS));
     r.overrides = Some(json!({"results": false}));
     up_state(&h, &[(KEY, r)], &mut |_| {});
     let pane = split(&h, "=zygo-app:", "cat");
     let before = raw_member(&h, KEY);
     // `--agents []` is refused by the adapter after the callback (exit 2): the agent never starts.
     for target in [first.as_str(), pane.as_str()] {
-        let (out, env) = h.stub(Agent::ClaudeCode, &format!("a{}", target.trim_start_matches('%')));
+        let (out, env) = h.stub(Agent::DEFAULT, &format!("a{}", target.trim_start_matches('%')));
         let o = Guarded::spawn(hand(&h, target, &["claude", "--", "--agents", "[]"], &pairs(&env))).output("hand start");
         assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
         assert!(!out.join("argv.json").exists());
@@ -828,9 +825,9 @@ fn a_spawn_failure_after_the_callback_puts_the_previous_record_back() { // revie
 fn lifecycle_hand_start_undo_removes_the_maildir() {
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY), Some(WS_ID));
-    up_state(&h, &[(KEY, record(Agent::ClaudeCode, MemberState::Ended, Some("old"), Some(OLD_ZS)))], &mut |_| {});
+    up_state(&h, &[(KEY, record(Agent::DEFAULT, MemberState::Ended, Some("old"), Some(OLD_ZS)))], &mut |_| {});
     let pane = split(&h, "=zygo-app:", "cat");
-    let (_out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (_out, mut env) = h.stub(Agent::DEFAULT, "a");
     let g = h.root().join("gate");
     let returned = Hold::new(&g, "returned");
     env.push(("ZYGO_TEST_MEMBER_GATE", g.clone().into_os_string()));
@@ -868,7 +865,7 @@ fn lifecycle_hand_start_undo_removes_the_maildir() {
 fn not_saved(h: &Harness, reason: &str) -> String {
     workspace_session(h, Some(KEY2), Some(WS_ID));
     let pane = split(h, "=zygo-app:", "cat");
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(h, &pane, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert!(stub_env(&out).get("ZYGO_WORKSPACE").is_none());
@@ -922,7 +919,7 @@ fn the_not_saved_line_names_each_reason() {
         let pane = split(&h, "=zygo-app:", "cat");
         let folder = h.socket().parent().unwrap().to_path_buf();
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let (out, env) = h.stub(Agent::ClaudeCode, "a");
+        let (out, env) = h.stub(Agent::DEFAULT, "a");
         let o = Guarded::spawn(hand(&h, &pane, &["claude"], &pairs(&env))).output("hand start");
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
@@ -940,7 +937,7 @@ fn the_not_saved_line_names_each_reason() {
         up_state(&h, &[], &mut |w| w.phase = ph);
         workspace_session(&h, Some(KEY2), Some(WS_ID));
         let pane = split(&h, "=zygo-app:", "cat");
-        let (out, env) = h.stub(Agent::ClaudeCode, "a");
+        let (out, env) = h.stub(Agent::DEFAULT, "a");
         let o = Guarded::spawn(hand(&h, &pane, &["claude"], &pairs(&env))).output("hand start");
         assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
         assert!(stub_env(&out).get("ZYGO_WORKSPACE").is_none());
@@ -954,7 +951,7 @@ fn the_not_saved_line_names_each_reason() {
     let pane = split(&h, "=zygo-app:", "cat");
     let g = h.root().join("gate");
     let hold = Hold::new(&g, "launch");
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     env.push(("ZYGO_TEST_MEMBER_GATE", g.clone().into_os_string()));
     let child = Guarded::spawn(hand(&h, &pane, &["claude"], &pairs(&env)));
     assert!(until(Duration::from_secs(20), || g.join("launch").exists()));
@@ -978,14 +975,14 @@ fn the_callback_checks_again_and_the_launch_goes_on_as_v1() { // decision 3, AU3
     let pane = split_in_workspace(&h, &mut |_| {});
     let g = h.root().join("gate");
     let hold = Hold::new(&g, "launch");
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     env.push(("ZYGO_TEST_MEMBER_GATE", g.clone().into_os_string()));
     let child = Guarded::spawn(hand(&h, &pane, &["claude"], &pairs(&env)));
     assert!(until(Duration::from_secs(20), || g.join("launch").exists()));
     let key = pane_key(&h, &pane);
     h.store(WS_ID)
         .update_existing(Duration::from_secs(5), &mut |w| {
-            w.members.insert(key.clone(), record(Agent::ClaudeCode, MemberState::Resumable, Some("abc"), Some(OLD_ZS)));
+            w.members.insert(key.clone(), record(Agent::DEFAULT, MemberState::Resumable, Some("abc"), Some(OLD_ZS)));
             Ok(())
         })
         .unwrap();
@@ -1014,7 +1011,7 @@ fn a_not_member_launch_keeps_the_typed_session_argument_and_prints_no_wrapper_li
     let pane = split_in_workspace(&h, &mut |_| {});
     let g = h.root().join("gate");
     let hold = Hold::new(&g, "launch");
-    let (_, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (_, mut env) = h.stub(Agent::DEFAULT, "a");
     env.push(("ZYGO_TEST_MEMBER_GATE", g.clone().into_os_string()));
     let child = Guarded::spawn(hand(&h, &pane, &["claude", "--", "--session-id", "Y1", "--agents", "[]"], &pairs(&env)));
     assert!(until(Duration::from_secs(20), || g.join("launch").exists()));
@@ -1040,7 +1037,7 @@ fn a_not_member_launch_keeps_the_typed_session_argument_and_prints_no_wrapper_li
         .unwrap();
     // The user's own session argument stays in a NotMember launch.
     let hold = Hold::new(&g, "launch");
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "b");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "b");
     env.push(("ZYGO_TEST_MEMBER_GATE", g.clone().into_os_string()));
     let _ = std::fs::remove_file(g.join("launch"));
     let child = Guarded::spawn(hand(&h, &pane2, &["claude", "--", "--session-id", "Y1"], &pairs(&env)));
@@ -1069,7 +1066,7 @@ fn refused_in_callback(
     let pane = split_in_workspace(h, &mut |_| {});
     let g = h.root().join("gate");
     let hold = Hold::new(&g, "launch");
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     env.push(("ZYGO_TEST_MEMBER_GATE", g.clone().into_os_string()));
     let child = Guarded::spawn(hand(h, &pane, args, &pairs(&env)));
     assert!(until(Duration::from_secs(20), || g.join("launch").exists()));
@@ -1119,7 +1116,7 @@ fn the_callback_refuses_a_launcher_that_became_live() {
         lock = Some(f);
         h.store(WS_ID)
             .update_existing(Duration::from_secs(5), &mut |w| {
-                w.members.insert(key.to_string(), record(Agent::ClaudeCode, MemberState::Ended, None, Some(LIVE_ZS)));
+                w.members.insert(key.to_string(), record(Agent::DEFAULT, MemberState::Ended, None, Some(LIVE_ZS)));
                 Ok(())
             })
             .unwrap();
@@ -1135,7 +1132,7 @@ fn the_callback_refuses_an_agent_session_of_another_key() {
     let (o, out, _) = refused_in_callback(&h, &["claude", "--", "--resume", "abc"], &mut |h, _| {
         h.store(WS_ID)
             .update_existing(Duration::from_secs(5), &mut |w| {
-                w.members.insert(KEY.into(), record(Agent::ClaudeCode, MemberState::Resumable, Some("abc"), Some(OLD_ZS)));
+                w.members.insert(KEY.into(), record(Agent::DEFAULT, MemberState::Resumable, Some("abc"), Some(OLD_ZS)));
                 Ok(())
             })
             .unwrap();
@@ -1166,7 +1163,7 @@ fn w_c9_two_hand_starts_with_one_own_session_start_one_agent() { // finding 1
     let b = split(&h, "=zygo-app:", "cat");
     let g = h.root().join("gate");
     let hold = Hold::new(&g, "callback");
-    let (out_a, mut env_a) = h.stub(Agent::ClaudeCode, "a");
+    let (out_a, mut env_a) = h.stub(Agent::DEFAULT, "a");
     let ca = ctl(&h, "a");
     env_a.push(("ZYGO_TEST_MEMBER_GATE", g.clone().into_os_string()));
     env_a.push(("ZYGO_STUB_CONTROL", ca.clone().into_os_string()));
@@ -1177,7 +1174,7 @@ fn w_c9_two_hand_starts_with_one_own_session_start_one_agent() { // finding 1
     let m = member(&h, &key_a).unwrap();
     assert_eq!((m.agent_session.clone(), m.pending.as_ref().and_then(|p| p.agent_session.clone())), (None, Some("X1".to_string())));
     assert!(m.launch.args.is_empty(), "{:?}", m.launch.args);
-    let (out_b, env_b) = h.stub(Agent::ClaudeCode, "b");
+    let (out_b, env_b) = h.stub(Agent::DEFAULT, "b");
     let o = Guarded::spawn(hand(&h, &b, &["claude", "--", "--resume", "X1"], &pairs(&env_b))).output("second hand start");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
     assert_eq!(
@@ -1201,9 +1198,9 @@ fn w_c9_two_hand_starts_with_one_own_session_start_one_agent() { // finding 1
 fn au94_a_resume_of_another_agent_kind_refuses() { // finding 2
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-    up_state(&h, &[(KEY, record(Agent::OpenCode, MemberState::Resumable, Some("ses_1"), Some(OLD_ZS)))], &mut |_| {});
+    up_state(&h, &[(KEY, record("opencode".parse::<Agent>().unwrap(), MemberState::Resumable, Some("ses_1"), Some(OLD_ZS)))], &mut |_| {});
     let before = std::fs::read(h.store(WS_ID).dir().join("workspace.json")).unwrap();
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &first, &["claude", "--", "--resume", "ses_1"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
     assert_eq!(
@@ -1220,12 +1217,12 @@ fn a_resume_command_names_the_saved_launch_and_a_hand_resume_keeps_it() { // fin
     let Some(h) = Harness::new() else { return };
     h.config("[profile.p1]\nprompt = \"P\"\n");
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-    let mut r = record(Agent::ClaudeCode, MemberState::Resumable, Some("abc"), Some(OLD_ZS));
+    let mut r = record(Agent::DEFAULT, MemberState::Resumable, Some("abc"), Some(OLD_ZS));
     r.launch.profile = Some("p1".into());
     r.launch.compact = Some("600k".into());
     r.launch.args = vec!["--model".into(), "m".into()];
     up_state(&h, &[(KEY, r.clone())], &mut |_| {});
-    let (_, env) = h.stub(Agent::ClaudeCode, "a");
+    let (_, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
     let command = "env -u CLAUDE_CONFIG_DIR zygo claude --profile 'p1' --compact '600k' -- --resume='abc' '--model' 'm'";
@@ -1236,7 +1233,7 @@ fn a_resume_command_names_the_saved_launch_and_a_hand_resume_keeps_it() { // fin
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_zygo"), h.bin.join("zygo")).unwrap();
     let env_tool = ["/usr/bin/env", "/bin/env"].into_iter().map(PathBuf::from).find(|p| p.is_file()).unwrap();
     std::os::unix::fs::symlink(env_tool, h.bin.join("env")).unwrap();
-    let (out, env) = h.stub(Agent::ClaudeCode, "b");
+    let (out, env) = h.stub(Agent::DEFAULT, "b");
     let c = hand(&h, &first, &[], &pairs(&env));
     let mut sh = Command::new("/bin/sh");
     sh.args(["-c", command]).env_clear().envs(c.get_envs().filter_map(|(k, v)| v.map(|v| (k.to_os_string(), v.to_os_string()))));
@@ -1254,7 +1251,7 @@ fn a_resume_command_names_the_saved_launch_and_a_hand_resume_keeps_it() { // fin
 fn a_join_in_phase_draining_works() {
     let Some(h) = Harness::new() else { return };
     let pane = split_in_workspace(&h, &mut |w| w.phase = Phase::Draining);
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &pane, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let key = pane_key(&h, &pane);
@@ -1275,7 +1272,7 @@ fn au98_a_hand_launch_with_user_info_is_v1_for_both_agents() {
     let before = state_bytes(&h);
     for agent in ["claude", "opencode"] {
         let pane = split(&h, "=zygo-app:", "cat");
-        let kind = if agent == "claude" { Agent::ClaudeCode } else { Agent::OpenCode };
+        let kind = if agent == "claude" { Agent::DEFAULT } else { "opencode".parse::<Agent>().unwrap() };
         let (_, env) = h.stub(kind, agent);
         let o = Guarded::spawn(hand(&h, &pane, &[agent, "--server", &url], &pairs(&env))).output("hand start");
         assert_eq!(text(&o.stderr).matches(&format!("{AU98}\n")).count(), 1, "{agent}: {}", text(&o.stderr));
@@ -1301,7 +1298,7 @@ fn w18_56_a_settings_argument_keeps_a_hand_start_a_member_through_down_and_up() 
         if case == "readable" {
             std::fs::write(&file, r#"{"env":{"W":"1"}}"#).unwrap();
         }
-        let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+        let (out, mut env) = h.stub(Agent::DEFAULT, "a");
         let c = ctl(&h, "a");
         env.push(("ZYGO_STUB_CONTROL", c.clone().into_os_string()));
         let mut extra = pairs(&env);
@@ -1325,7 +1322,7 @@ fn w18_56_a_settings_argument_keeps_a_hand_start_a_member_through_down_and_up() 
         assert_eq!(o.status.code(), Some(0), "{case}: {}", text(&o.stderr));
         assert!(until(Duration::from_secs(20), || h.store(&id).read().unwrap().unwrap().members[&key].state
             == MemberState::Resumable));
-        let (out_b, env_b) = h.stub(Agent::ClaudeCode, "b");
+        let (out_b, env_b) = h.stub(Agent::DEFAULT, "b");
         let o = cli(&h, &["up", &ws.name, "--no-attach"], &pairs(&env_b));
         assert_eq!(o.status.code(), Some(0), "{case}: {}", text(&o.stderr));
         // FIX-24 diff review round 2, finding 6: the stub writes argv.json before settings.json (stub.rs:282, :308), so
@@ -1361,7 +1358,7 @@ fn w18_19_loadout_values_reach_the_launch_and_the_resume() { // decision 2; #19 
     );
     h.config(&config);
     let token = OsString::from(zygo_proxy::team::new_token().0);
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     let c = ctl(&h, "a");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into_os_string()));
     let mut extra = pairs(&env);
@@ -1389,7 +1386,7 @@ fn w18_19_loadout_values_reach_the_launch_and_the_resume() { // decision 2; #19 
     assert_eq!(cli(&h, &["down", &ws.name, "--now", "--wait"], &[]).status.code(), Some(0));
     assert!(until(Duration::from_secs(20), || h.store(&id).read().unwrap().unwrap().members[&agent_key].state
         == MemberState::Resumable));
-    let (out_b, mut env_b) = h.stub(Agent::ClaudeCode, "b");
+    let (out_b, mut env_b) = h.stub(Agent::DEFAULT, "b");
     let cb = ctl(&h, "b");
     env_b.push(("ZYGO_STUB_CONTROL", cb.clone().into_os_string()));
     let mut extra = pairs(&env_b);
@@ -1430,7 +1427,7 @@ fn w18_19_config_check_and_a_hand_launch_report_user_info() { // #19 sentence 3;
     let (id, ws) = only_state(&h);
     let pane = split(&h, &format!("={}:", ws.tmux_session), "cat");
     let url = format!("https://u:p@127.0.0.1:{}", dead_port::closed_port());
-    let (_, env) = h.stub(Agent::ClaudeCode, "a");
+    let (_, env) = h.stub(Agent::DEFAULT, "a");
     let mut extra = pairs(&env);
     extra.push(("ZYGO_WORKSPACE", OsStr::new(&id)));
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--server", &url], &extra)).output("hand start");
@@ -1540,7 +1537,7 @@ fn sh_in_pane(h: &Harness, pane: &str, line: &str, extra: &[(&str, &OsStr)]) -> 
 fn controlled(
     h: &Harness, name: &str, extra: &[(&str, &OsStr)], cmd: &MakeCommand<'_>,
 ) -> (Seen, Option<zygo_proxy::client::WindowArg>, Output) {
-    let (out, mut env) = h.stub(Agent::ClaudeCode, name);
+    let (out, mut env) = h.stub(Agent::DEFAULT, name);
     let c = ctl(h, name);
     env.push(("ZYGO_STUB_CONTROL", c.clone().into_os_string()));
     let mut all = pairs(&env);
@@ -1572,7 +1569,7 @@ fn the_printed_resume_command_starts_the_agent_as_ws_run_does() { // diff review
         let config = if serve { TEAM_SERVER } else { "" };
         h.config(&format!("{config}[profile.p1]\nprompt = \"P\"\n"));
         let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-        let mut r = record(Agent::ClaudeCode, MemberState::Resumable, Some("abc"), Some(OLD_ZS));
+        let mut r = record(Agent::DEFAULT, MemberState::Resumable, Some("abc"), Some(OLD_ZS));
         r.launch.profile = Some("p1".into());
         r.launch.passthrough = passthrough;
         r.launch.server = serve.then(|| srv.url().to_string());
@@ -1584,7 +1581,7 @@ fn the_printed_resume_command_starts_the_agent_as_ws_run_does() { // diff review
         let token = OsString::from(token);
         let extra = [("ZYGO_TEAM_TOKEN", token.as_os_str())];
         // The command that zygo prints for the record (AU94 refusal of a hand start with no session argument).
-        let (_, env) = h.stub(Agent::ClaudeCode, "refused");
+        let (_, env) = h.stub(Agent::DEFAULT, "refused");
         let mut all = pairs(&env);
         all.extend_from_slice(&extra);
         let o = Guarded::spawn(hand(&h, &first, &["claude"], &all)).output("hand start");
@@ -1624,12 +1621,12 @@ fn the_printed_resume_command_starts_the_agent_as_ws_run_does() { // diff review
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
 fn w_c9_a_pending_id_of_a_launcher_that_is_not_live_does_not_hold_it() { // diff review round 3, finding 5
     let Some(h) = Harness::new() else { return };
-    let mut held = record(Agent::ClaudeCode, MemberState::Running, None, None);
+    let mut held = record(Agent::DEFAULT, MemberState::Running, None, None);
     held.pending = Some(Pending { zygo_session: DEAD_ZS.into(), agent_session: Some("X1".into()), started_at: 1, ..Default::default() });
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[(KEY, held)], &mut |_| {});
     let pane = split(&h, "=zygo-app:", "cat");
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--", "--resume", "X1"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert_eq!(json_file(&out.join("session-arg.json")), json!({"flag": "--resume", "id": "X1"}));
@@ -1644,7 +1641,7 @@ fn a_typed_id_that_does_not_exist_is_not_saved() { // diff review round 3, findi
     let Some(h) = Harness::new() else { return };
     let pane = split_in_workspace(&h, &mut |_| {});
     // The agent exits 1 before any hook (as Claude Code does for an id it does not know).
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     env.push(("ZYGO_STUB_EXIT", "1".into()));
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--", "--resume", "typo"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
@@ -1657,7 +1654,7 @@ fn a_typed_id_that_does_not_exist_is_not_saved() { // diff review round 3, findi
     assert!(!text(&o.stderr).contains("is kept by the agent"), "{}", text(&o.stderr));
     // A signal ends the launch and no hook ran (the stub's hook shell fails): no resumable record with the typed id.
     let pane2 = split(&h, "=zygo-app:", "cat");
-    let (_, mut env) = h.stub(Agent::ClaudeCode, "b");
+    let (_, mut env) = h.stub(Agent::DEFAULT, "b");
     let c = ctl(&h, "b");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into_os_string()));
     env.push(("ZYGO_STUB_SHELL", "/bin/false".into()));
@@ -1678,10 +1675,10 @@ fn a_hand_start_exit_line_names_the_saved_launch() { // diff review round 3, fin
     let Some(h) = Harness::new() else { return };
     h.config("[profile.p1]\nprompt = \"P\"\n[profile.p2]\nprompt = \"Q\"\n");
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-    let mut r = record(Agent::ClaudeCode, MemberState::Resumable, Some("abc"), Some(OLD_ZS));
+    let mut r = record(Agent::DEFAULT, MemberState::Resumable, Some("abc"), Some(OLD_ZS));
     r.launch.profile = Some("p1".into());
     up_state(&h, &[(KEY, r)], &mut |_| {});
-    let (_, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (_, mut env) = h.stub(Agent::DEFAULT, "a");
     env.push(("ZYGO_STUB_EXIT", "3".into()));
     let o = Guarded::spawn(hand(&h, &first, &["claude", "--profile", "p2", "--", "--resume", "abc"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(3), "{}", text(&o.stderr));
@@ -1721,9 +1718,9 @@ fn w_c9_the_callback_refuses_a_second_start_of_one_own_session() { // diff revie
     let launch_a = Hold::new(&ga, "launch");
     let callback_a = Hold::new(&ga, "callback");
     let launch_b = Hold::new(&gb, "launch");
-    let (out_a, mut env_a) = h.stub(Agent::ClaudeCode, "a");
+    let (out_a, mut env_a) = h.stub(Agent::DEFAULT, "a");
     env_a.push(("ZYGO_TEST_MEMBER_GATE", ga.clone().into_os_string()));
-    let (out_b, mut env_b) = h.stub(Agent::ClaudeCode, "b");
+    let (out_b, mut env_b) = h.stub(Agent::DEFAULT, "b");
     env_b.push(("ZYGO_TEST_MEMBER_GATE", gb.clone().into_os_string()));
     let first = Guarded::spawn(hand(&h, &a, &["claude", "--", "--resume", "X1"], &pairs(&env_a)));
     let second = Guarded::spawn(hand(&h, &b, &["claude", "--", "--resume", "X1"], &pairs(&env_b)));
@@ -1793,16 +1790,16 @@ fn ws_run_writes_the_record_member_name_into_the_view() {
     up_state(
         &h,
         &[
-            (KEY, named(Agent::ClaudeCode, MemberState::Ended, None, None, "elena")),
-            ("kcccccccc", named(Agent::ClaudeCode, MemberState::Ended, None, None, "Elena")),
+            (KEY, named(Agent::DEFAULT, MemberState::Ended, None, None, "elena")),
+            ("kcccccccc", named(Agent::DEFAULT, MemberState::Ended, None, None, "Elena")),
         ],
         &mut |_| {},
     );
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(h.zygo(&["ws", "run", "--ws-id", WS_ID, "--pane", KEY], &pairs(&env))).output("ws run");
     assert!(o.status.success(), "{}", text(&o.stderr));
     assert_eq!(view(&out)["workspace"]["member"], json!({"ws_id": WS_ID, "pane": KEY, "name": "elena"}));
-    let (out_b, env_b) = h.stub(Agent::ClaudeCode, "b");
+    let (out_b, env_b) = h.stub(Agent::DEFAULT, "b");
     let o = Guarded::spawn(h.zygo(&["ws", "run", "--ws-id", WS_ID, "--pane", "kcccccccc"], &pairs(&env_b))).output("ws run");
     assert!(o.status.success(), "{}", text(&o.stderr));
     assert_eq!(view(&out_b)["workspace"]["member"], json!({"ws_id": WS_ID, "pane": "kcccccccc"}));
@@ -1813,14 +1810,14 @@ fn ws_run_writes_the_record_member_name_into_the_view() {
 fn a_hand_start_with_name_writes_the_member_name_to_the_record_and_the_view() {
     let Some(h) = Harness::new() else { return };
     let pane = split_in_workspace(&h, &mut |_| {});
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--name", "elena"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let key = pane_key(&h, &pane);
     assert_eq!(view(&out)["workspace"]["member"], json!({"ws_id": WS_ID, "pane": key, "name": "elena"}));
     assert_eq!(member(&h, &key).unwrap().name, Some("elena".into()));
     let pane = split(&h, "=zygo-app:", "cat");
-    let (out, env) = h.stub(Agent::OpenCode, "o");
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let o = Guarded::spawn(hand(&h, &pane, &["opencode", "--name", "ops"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let key = pane_key(&h, &pane);
@@ -1836,7 +1833,7 @@ fn a_bad_or_reserved_member_name_exits_1_and_starts_nothing() {
     let before = state_bytes(&h);
     let long = "a".repeat(33);
     for (i, n) in ["Elena", "1x", "a_b", "-a", long.as_str(), "all", "cli", "zygo", "kabcdefgh"].into_iter().enumerate() {
-        let (out, env) = h.stub(Agent::ClaudeCode, &format!("a{i}"));
+        let (out, env) = h.stub(Agent::DEFAULT, &format!("a{i}"));
         let arg = format!("--name={n}");
         let o = Guarded::spawn(hand(&h, &pane, &["claude", &arg], &pairs(&env))).output("hand start");
         assert_eq!(o.status.code(), Some(1), "{n}: {}", text(&o.stderr));
@@ -1849,7 +1846,7 @@ fn a_bad_or_reserved_member_name_exits_1_and_starts_nothing() {
         assert_eq!(state_bytes(&h), before, "{n}");
     }
     let n = "a".repeat(32);
-    let (_, env) = h.stub(Agent::ClaudeCode, "ok");
+    let (_, env) = h.stub(Agent::DEFAULT, "ok");
     let arg = format!("--name={n}");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", &arg], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
@@ -1861,10 +1858,10 @@ fn a_bad_or_reserved_member_name_exits_1_and_starts_nothing() {
 fn a_member_name_another_member_holds_exits_1_and_starts_nothing() {
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY2), Some(WS_ID));
-    up_state(&h, &[(KEY, named(Agent::ClaudeCode, MemberState::Ended, None, None, "elena"))], &mut |_| {});
+    up_state(&h, &[(KEY, named(Agent::DEFAULT, MemberState::Ended, None, None, "elena"))], &mut |_| {});
     let before = raw_member(&h, KEY);
     let pane = split(&h, "=zygo-app:", "cat");
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--name", "elena"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
     assert_eq!(text(&o.stderr), taken("elena", KEY));
@@ -1880,7 +1877,7 @@ fn the_callback_refuses_a_member_name_taken_since_the_check() {
     let (o, out, key) = refused_in_callback(&h, &["claude", "--name", "elena"], &mut |h, _| {
         h.store(WS_ID)
             .update_existing(Duration::from_secs(5), &mut |w| {
-                w.members.insert(KEY.into(), named(Agent::ClaudeCode, MemberState::Ended, None, None, "elena"));
+                w.members.insert(KEY.into(), named(Agent::DEFAULT, MemberState::Ended, None, None, "elena"));
                 Ok(())
             })
             .unwrap();
@@ -1920,7 +1917,7 @@ fn member_name_after_a_not_saved_line_prints_only_that_line() {
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     let pane = split(&h, "=zygo-app:", "cat");
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--name", "elena"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
     assert_eq!(text(&o.stderr), format!("{NOT_SAVED}no workspace state for {WS_ID}\n"));
@@ -1931,7 +1928,7 @@ fn member_name_after_a_not_saved_line_prints_only_that_line() {
 #[test] // M§6: `--name` outside a pane of a workspace exits 1 with one line and starts nothing
 fn member_name_outside_a_workspace_pane_exits_1_and_starts_nothing() {
     let h = Harness::no_tmux();
-    for (kind, verb, stub) in [(Agent::ClaudeCode, "claude", "a"), (Agent::OpenCode, "opencode", "o")] {
+    for (kind, verb, stub) in [(Agent::DEFAULT, "claude", "a"), ("opencode".parse::<Agent>().unwrap(), "opencode", "o")] {
         let (out, env) = h.stub(kind, stub);
         let mut extra = pairs(&env);
         extra.push(no_check());
@@ -1948,8 +1945,8 @@ fn member_name_outside_a_workspace_pane_exits_1_and_starts_nothing() {
 fn an_accepted_hand_resume_keeps_the_member_name_without_name() {
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
-    up_state(&h, &[(KEY, named(Agent::ClaudeCode, MemberState::Resumable, Some("abc"), Some(OLD_ZS), "elena"))], &mut |_| {});
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    up_state(&h, &[(KEY, named(Agent::DEFAULT, MemberState::Resumable, Some("abc"), Some(OLD_ZS), "elena"))], &mut |_| {});
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(hand(&h, &first, &["claude", "--", "--resume", "abc"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert_eq!(view(&out)["workspace"]["member"]["name"], "elena");
@@ -1960,9 +1957,9 @@ fn an_accepted_hand_resume_keeps_the_member_name_without_name() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn au54_the_member_wrapper_logs_its_snapshots_and_makes_no_tmux_call() {
     let (h, sock) = quoted_socket_harness();
-    up_state(&h, &[(KEY, MemberRecord::new(Agent::ClaudeCode))], &mut |w| w.tmux_socket = Some(sock.clone()));
+    up_state(&h, &[(KEY, MemberRecord::new(Agent::DEFAULT))], &mut |w| w.tmux_socket = Some(sock.clone()));
     std::fs::write(h.store(WS_ID).dir().join("snapshot.pending"), "").unwrap();
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = Guarded::spawn(h.zygo(&["ws", "run", "--ws-id", WS_ID, "--pane", KEY], &pairs(&env))).output("ws run");
     assert!(o.status.success(), "{}", text(&o.stderr));
     assert_eq!(stub_env(&out).get("ZYGO_WORKSPACE").and_then(Value::as_str), Some(WS_ID));
@@ -1995,7 +1992,7 @@ fn au54_a_hand_start_with_a_quoted_saved_socket_is_a_v1_launch_with_the_not_save
     let (h, sock) = quoted_socket_harness();
     up_state(&h, &[], &mut |w| w.tmux_socket = Some(sock.clone()));
     let before = state_bytes(&h);
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let t = OsString::from(format!("{},1,0", sock.display()));
     let mut extra = pairs(&env);
     extra.push(("TMUX", t.as_os_str()));
@@ -2013,7 +2010,7 @@ fn au54_a_hand_start_with_a_quoted_saved_socket_is_a_v1_launch_with_the_not_save
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn au54_a_hand_start_on_a_quoted_tmux_socket_is_a_v1_launch_with_the_not_saved_line() {
     let (h, sock) = quoted_socket_harness();
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let t = OsString::from(format!("{},1,0", sock.display()));
     let mut extra = pairs(&env);
     extra.push(("TMUX", t.as_os_str()));

@@ -63,7 +63,7 @@ fn agent_of(agent: Option<&str>) -> Option<zygo_core::Agent> {
                 None
             }
         },
-        None => Some(std::env::var("ZYGO_AGENT").ok().and_then(|a| zygo_core::Agent::from_str(&a).ok()).unwrap_or(zygo_core::Agent::ClaudeCode)),
+        None => Some(std::env::var("ZYGO_AGENT").ok().and_then(|a| zygo_core::Agent::from_str(&a).ok()).unwrap_or(zygo_core::Agent::DEFAULT)),
     }
 }
 

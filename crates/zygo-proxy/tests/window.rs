@@ -559,7 +559,7 @@ fn run(t: &T, g: &SessionGrant, p: &str, body: &str, role: &str, extra: &[(&str,
 #[test]
 fn soft_end_turn_main_rewritten() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let (h, b) = run(&t, &g, "/c", &reply(S0(), &TEXT(), "end_turn", U15()), "lead", &[MAIN]);
     assert_eq!(b, reply(S0(), &TEXT(), "end_turn", R15()));
     assert!(h.get("content-length").is_none());
@@ -582,7 +582,7 @@ fn soft_end_turn_main_rewritten() {
 #[test]
 fn soft_iterations_last_entry_rewritten() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let with_iter = |top: Value, second: Value| {
         let mut first = u4(500, 0, 0, 2);
         first["type"] = json!("message");
@@ -600,7 +600,7 @@ fn soft_iterations_last_entry_rewritten() {
 #[test]
 fn soft_fixture_bytes_kept() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let f = fixture("p1-endturn-full-iter.sse");
     let want = f.replace("\"cache_read_input_tokens\": 999000", "\"cache_read_input_tokens\": 1999000");
     assert_ne!(want, f);
@@ -612,7 +612,7 @@ fn soft_fixture_bytes_kept() {
 #[test]
 fn soft_not_triggered_byte_identical() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let compaction: &[(&str, &str)] = &[("x-claude-code-request-class", "compaction"), ("x-claude-code-compaction", "auto")];
     let cases: Vec<(String, &[(&str, &str)])> = vec![
         (reply(S0(), &TEXT(), "tool_use", U15()), &[MAIN]),
@@ -633,7 +633,7 @@ fn soft_override_and_off() {
     let t = setup("claude-t-1");
     let body = reply(S0(), &TEXT(), "end_turn", U15());
     // claude-ns has no soft window: nothing until an override.
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let (_, b) = run(&t, &g, "/ns", &body, "plan", &[MAIN]);
     assert_eq!(b, body);
     compact(&t, &g, json!(100000));
@@ -642,7 +642,7 @@ fn soft_override_and_off() {
     assert_eq!(codes(&last(&t, &g)), ["context_signal"]);
     // On lead (soft 150,000): an override above the prompt, above the window, and off.
     for w in [json!(160000), json!(600000), json!("off")] {
-        let g = grant(&t, Agent::ClaudeCode);
+        let g = grant(&t, Agent::DEFAULT);
         compact(&t, &g, w.clone());
         let (_, b) = run(&t, &g, "/c", &body, "lead", &[MAIN]);
         assert_eq!(b, body, "{w}");
@@ -653,7 +653,7 @@ fn soft_override_and_off() {
 #[test]
 fn soft_passthrough_armed() {
     let t = setup("claude-t-1");
-    let g = grant_with(&t, Agent::ClaudeCode, true);
+    let g = grant_with(&t, Agent::DEFAULT, true);
     t.anth.script("", vec![sse_reply(&reply(S0(), &TEXT(), "end_turn", U15()))]);
     let mut hd = pt(&g);
     hd.extend([("authorization", OAT_BEARER), MAIN]);
@@ -684,11 +684,11 @@ fn compact_call_rewritten_any_size() {
         assert_eq!(codes(&r), ["context_compact"]);
         assert_eq!(tokens(&r), (120, 42, 30, 7));
     };
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     check(&g, "/c", "lead", &[MAIN]);
     check(&g, "/c", "lead", &[SUB]);
     check(&g, "/ns", "plan", &[MAIN]);
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     compact(&t, &g, json!("off"));
     check(&g, "/c", "lead", &[MAIN]);
     // A compaction request is never armed.
@@ -700,7 +700,7 @@ fn compact_call_rewritten_any_size() {
 #[test]
 fn compact_name_matched_by_parts() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let usage = json!({"output_tokens":42});
     let text = vec![
         ("content_block_start", json!({"index":0,"content_block":{"type":"text","text":"mcp__zygo__compact"}})),
@@ -734,7 +734,7 @@ fn safety_window_native() {
     ];
     for (w, class, stop, want) in cases {
         for (u, rewritten) in [(&over, true), (&under, false)] {
-            let g = grant(&t, Agent::ClaudeCode);
+            let g = grant(&t, Agent::DEFAULT);
             if let Some(w) = &w {
                 compact(&t, &g, w.clone());
             }
@@ -769,7 +769,7 @@ fn one_m_beta_safety_200k() {
     let over = u4(1, 0, 180_000, 5); // prompt 180,001
     let at = u4(1, 0, 179_999, 5); // prompt 180,000
     // With the 1M beta, over the safety window: rewritten to window 1M, code context_safety.
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let (_, b) = run(&t, &g, "/ns", &reply(S0(), &TEXT(), "end_turn", over.clone()), "plan", &[MAIN, ("anthropic-beta", fable)]);
     assert_eq!(b, reply(S0(), &TEXT(), "end_turn", u4(1, 0, 999_999, 5)));
     assert_eq!(codes(&last(&t, &g)), ["context_safety"]);
@@ -779,7 +779,7 @@ fn one_m_beta_safety_200k() {
     assert_eq!(b, body);
     assert!(codes(&last(&t, &g)).is_empty());
     // Same request without the 1M token (the opus alias's beta): agent_window 200k, no safety, unchanged.
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let body = reply(S0(), &TEXT(), "end_turn", over);
     let (_, b) = run(&t, &g, "/ns", &body, "plan", &[MAIN, ("anthropic-beta", opus)]);
     assert_eq!(b, body);
@@ -790,7 +790,7 @@ fn one_m_beta_safety_200k() {
 #[test]
 fn one_m_suffix_in_name() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let (_, b) = run(&t, &g, "/ns", &reply(S0(), &TEXT(), "end_turn", u4(1, 0, 180_000, 5)), "plan[1m]", &[MAIN]);
     assert_eq!(b, reply(S0(), &TEXT(), "end_turn", u4(1, 0, 999_999, 5)));
     assert_eq!(codes(&last(&t, &g)), ["context_safety"]);
@@ -811,7 +811,7 @@ fn responses_text(usage: Value) -> String {
 #[test]
 fn safety_window_translated() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let u = |i: u64| json!({"input_tokens":i,"input_tokens_details":{"cached_tokens":0},"output_tokens":5});
     let (_, b) = run(&t, &g, "/o", &responses_text(u(360001)), "review", &[SUB]);
     assert_eq!(
@@ -829,7 +829,7 @@ fn safety_window_translated() {
 #[test]
 fn safety_p1_tool_use_fixtures() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     for name in ["p1-tooluse-full-iter.sse", "p1-tooluse-full-noiter.sse"] {
         let f = fixture(name);
         let sent = f.replace("\"cache_read_input_tokens\": 999000", "\"cache_read_input_tokens\": 400000");
@@ -880,7 +880,7 @@ fn tool_ab() -> Value {
 #[test]
 fn safety_restore_native() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let up = sse(&[
         ("message_start", json!({"message":{"id":"msg_2","type":"message","role":"assistant","model":"gpt-t-1","content":[],"stop_reason":null,"stop_sequence":null,"usage":S0()}})),
         ("content_block_start", json!({"index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"get","input":{}}})),
@@ -903,7 +903,7 @@ fn safety_restore_native() {
 #[test]
 fn safety_restore_translated() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let up = sse(&[
         ("response.created", json!({"response":{"id":"resp_2","model":"gpt-t-2","status":"in_progress","output":[],"usage":null}})),
         ("response.output_item.added", json!({"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_9","name":"get","arguments":""}})),
@@ -930,7 +930,7 @@ fn safety_restore_translated() {
 #[test]
 fn bound_split_lines_and_large_line() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     // (a) 7-byte chunks: lines are held until their newline.
     let mut r = sse_reply(&reply(S0(), &TEXT(), "end_turn", U15()));
     r.chunk = 7;
@@ -964,13 +964,13 @@ fn bound_armed_drops_content_length() {
         r.cl = true;
         r
     };
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     t.up.script("/c", vec![cl(&body)]);
     let (_, h, b) = post(&t, &g, "lead", &[MAIN]);
     assert!(h.get("content-length").is_none());
     assert_eq!(String::from_utf8(b).unwrap(), reply(S0(), &TEXT(), "end_turn", R15()));
     // OpenCode is never armed (§10.2.5).
-    let g = grant(&t, Agent::OpenCode);
+    let g = grant(&t, "opencode".parse::<Agent>().unwrap());
     t.up.script("/c", vec![cl(&body)]);
     let (s, h, b) = post(&t, &g, "lead", &[]);
     assert_eq!(s, 200);
@@ -982,7 +982,7 @@ fn bound_armed_drops_content_length() {
 #[test]
 fn bound_no_context_window_never_armed() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let body = reply(S0(), &tool("mcp__zygo__compact"), "tool_use", U15());
     let mut r = sse_reply(&body);
     r.cl = true;
@@ -997,7 +997,7 @@ fn bound_no_context_window_never_armed() {
 #[test]
 fn bound_non_streamed_never_rewritten() {
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     // (a) An untranslated JSON 2xx.
     let m = json!({"id":"msg_1","type":"message","role":"assistant","model":"gpt-t-1",
         "content":[{"type":"tool_use","id":"toolu_1","name":"mcp__zygo__compact","input":{}}],"stop_reason":"tool_use","stop_sequence":null,
@@ -1023,7 +1023,7 @@ fn bound_non_streamed_never_rewritten() {
 fn c7_window_never_told() {
     let t = setup("claude-t-1");
     for w in [None, Some(123457)] {
-        let g = grant(&t, Agent::ClaudeCode);
+        let g = grant(&t, Agent::DEFAULT);
         if let Some(w) = w {
             compact(&t, &g, json!(w));
         }
@@ -1100,7 +1100,7 @@ fn status_used_and_effective() {
         (s.used_context, s.effective_window)
     };
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     assert_eq!(st(&t, &g), (None, Some(150000)));
     assert_eq!(windows(&t, &g), (Some("claude-t-1".into()), Some(200000), Some(150000), Some(150000)));
     run(&t, &g, "/c", &reply(S0(), &TEXT(), "end_turn", U15()), "lead", &[MAIN]);
@@ -1114,13 +1114,13 @@ fn status_used_and_effective() {
     assert_eq!(st(&t, &g).1, Some(600000));
     compact(&t, &g, json!("off"));
     assert_eq!(st(&t, &g).1, None);
-    let o = grant(&t, Agent::OpenCode);
+    let o = grant(&t, "opencode".parse::<Agent>().unwrap());
     run(&t, &o, "/c", &reply(S0(), &TEXT(), "end_turn", U15()), "lead", &[]);
     assert_eq!(st(&t, &o).0, Some(151000));
 
     // gpt-t-1 as the main role's model: the safety window applies.
     let t = setup("gpt-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     assert_eq!(st(&t, &g).1, Some(360000));
     assert_eq!(windows(&t, &g), (Some("gpt-t-1".into()), Some(400000), Some(360000), None));
     compact(&t, &g, json!(2000000));
@@ -1143,7 +1143,7 @@ fn unit_soft_threshold_public() { // H§7.2 `threshold`
 #[test]
 fn status_follows_one_m_request() { // AU29 `[1m]` name; AU28 example: 190k clamped by safety 180k → 180k
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let small = reply(S0(), &TEXT(), "end_turn", u4(1, 0, 5000, 1));
     run(&t, &g, "/ns", &small, "plan[1m]", &[MAIN]);
     assert_eq!(windows(&t, &g), (Some("claude-ns".into()), Some(200000), Some(180000), None));
@@ -1156,7 +1156,7 @@ fn status_follows_one_m_request() { // AU29 `[1m]` name; AU28 example: 190k clam
 #[test]
 fn status_follows_one_m_beta() { // AU29: the `context-1m-` beta form of `[1m]` (Q7 capture)
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let fable = q7_beta("fable");
     run(&t, &g, "/ns", &reply(S0(), &TEXT(), "end_turn", u4(1, 0, 5000, 1)), "plan", &[MAIN, ("anthropic-beta", fable.as_str())]);
     assert_eq!(windows(&t, &g), (Some("claude-ns".into()), Some(200000), Some(180000), None));
@@ -1165,7 +1165,7 @@ fn status_follows_one_m_beta() { // AU29: the `context-1m-` beta form of `[1m]` 
 #[test]
 fn status_follows_other_role() { // AU29: `/model` picks another role; a subagent request stores nothing
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
     assert_eq!(windows(&t, &g), (Some("claude-big".into()), Some(2000000), Some(900000), Some(900000)));
     run(&t, &g, "/ns", &reply(S0(), &TEXT(), "end_turn", u4(1, 0, 5000, 1)), "plan", &[SUB]);
@@ -1175,7 +1175,7 @@ fn status_follows_other_role() { // AU29: `/model` picks another role; a subagen
 #[test]
 fn status_ignores_compaction_request() { // AU29: class `compaction` stores nothing
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
     let before = windows(&t, &g);
     let compaction = [("x-claude-code-request-class", "compaction"), ("x-claude-code-compaction", "auto")];
@@ -1187,7 +1187,7 @@ fn status_ignores_compaction_request() { // AU29: class `compaction` stores noth
 #[test]
 fn status_ignores_non_2xx_reply() { // AU29: only a 2xx main-loop reply stores
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
     let before = windows(&t, &g);
     // The 400 body carries usage, so the prompt is > 0 and only the 2xx test keeps it out.
@@ -1205,7 +1205,7 @@ fn status_ignores_non_2xx_reply() { // AU29: only a 2xx main-loop reply stores
 #[test]
 fn status_ignores_count_tokens() { // AU29: requests on other routes store nothing
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
     let before = windows(&t, &g);
     // The reply carries usage, so the prompt is > 0 and only the route keeps it out.
@@ -1225,7 +1225,7 @@ fn status_ignores_count_tokens() { // AU29: requests on other routes store nothi
 #[test]
 fn status_follows_non_streamed_request() { // AU29: the condition does not test streaming
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let m = json!({"id":"msg_1","type":"message","role":"assistant","model":"gpt-t-1",
         "content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","stop_sequence":null,
         "usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":5000,"output_tokens":5}});
@@ -1240,7 +1240,7 @@ fn status_follows_non_streamed_request() { // AU29: the condition does not test 
 #[test]
 fn status_follows_dropped_stream() { // AU29: stored under the used_context condition, with no message_delta
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     let start = json!({"message":{"id":"msg_1","type":"message","role":"assistant","content":[],"usage":u4(1, 0, 5000, 1)}});
     let body = sse(&[("message_start", start)]);
     let mut r = sse_reply(&body);
@@ -1256,7 +1256,7 @@ fn status_follows_dropped_stream() { // AU29: stored under the used_context cond
 #[test]
 fn status_follows_opencode_request() { // AU29: OpenCode stores its model with agent_window(row)
     let t = setup("claude-t-1");
-    let o = grant(&t, Agent::OpenCode);
+    let o = grant(&t, "opencode".parse::<Agent>().unwrap());
     assert_eq!(windows(&t, &o), (Some("claude-t-1".into()), Some(200000), Some(150000), Some(150000)));
     run(&t, &o, "/g", &reply(S0(), &TEXT(), "end_turn", U15()), "code", &[]);
     assert_eq!(windows(&t, &o), (Some("gpt-t-1".into()), Some(400000), Some(360000), None));
@@ -1275,7 +1275,7 @@ fn passthrough_request(t: &T, g: &SessionGrant, name: &str) {
 #[test]
 fn status_passthrough_no_model_until_served() { // AU29, H§7.2 `model`
     let t = setup("claude-t-1");
-    let g = grant_with(&t, Agent::ClaudeCode, true);
+    let g = grant_with(&t, Agent::DEFAULT, true);
     assert_eq!(windows(&t, &g), (None, None, None, None));
     passthrough_request(&t, &g, "claude-t-1");
     assert_eq!(windows(&t, &g), (Some("claude-t-1".into()), Some(200000), Some(150000), Some(150000)));
@@ -1284,7 +1284,7 @@ fn status_passthrough_no_model_until_served() { // AU29, H§7.2 `model`
 #[test]
 fn status_model_name_capped() { // author's call (HUD-5 review): at most 128 bytes, cut on a char boundary
     let t = setup("claude-t-1");
-    let g = grant_with(&t, Agent::ClaudeCode, true);
+    let g = grant_with(&t, Agent::DEFAULT, true);
     passthrough_request(&t, &g, &format!("x{}", "é".repeat(100))); // 201 bytes, no catalog row
     let w = windows(&t, &g);
     assert_eq!(w, (Some(format!("x{}", "é".repeat(63))), None, None, None)); // byte 128 is inside an `é`: 127 bytes
@@ -1294,7 +1294,7 @@ fn status_model_name_capped() { // author's call (HUD-5 review): at most 128 byt
 #[test]
 fn status_ignores_zero_prompt_reply() { // AU29 (HUD-5 round 2, F3): a 2xx main-loop reply with prompt 0 stores nothing
     let t = setup("claude-t-1");
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
     let before = windows(&t, &g);
     assert_eq!(before, (Some("claude-big".into()), Some(2000000), Some(900000), Some(900000)));
@@ -1325,18 +1325,18 @@ fn h14_08_status_windows_follow_the_served_request() { // H§14 #8 (proxy part):
     let u150 = reply(S0(), &TEXT(), "end_turn", u4(1000, 9000, 140000, 5));
 
     // Passthrough before the first request: no `model` in the status.
-    let p = grant_with(&t, Agent::ClaudeCode, true);
+    let p = grant_with(&t, Agent::DEFAULT, true);
     assert_eq!(windows(&t, &p), (None, None, None, None));
 
     // `[1m]`: role `plan` on a 200k Claude model with no soft window, called as `plan[1m]`, used 150,000. The
     // status has `context_window` 200,000 and `effective_window` 180,000 (the safety window for agent window
     // 1,000,000), not none, and no `threshold`: the bar fraction is 150/180.
-    let g = grant(&t, Agent::ClaudeCode);
+    let g = grant(&t, Agent::DEFAULT);
     run(&t, &g, "/ns", &u150, "plan[1m]", &[MAIN]);
     assert_eq!(windows(&t, &g), (Some("claude-ns".into()), Some(200000), Some(180000), None));
     assert_eq!(used(&g), Some(150000));
     // The same with an `anthropic-beta` token `context-1m-…`.
-    let b = grant(&t, Agent::ClaudeCode);
+    let b = grant(&t, Agent::DEFAULT);
     let beta = q7_beta("fable");
     run(&t, &b, "/ns", &u150, "plan", &[MAIN, ("anthropic-beta", beta.as_str())]);
     assert_eq!(windows(&t, &b), (Some("claude-ns".into()), Some(200000), Some(180000), None));
@@ -1384,7 +1384,7 @@ fn h14_08_status_windows_follow_the_served_request() { // H§14 #8 (proxy part):
     assert_eq!(last(&t, &g).route, "/anthropic/v1/messages/count_tokens");
 
     // An OpenCode request on `/anthropic/v1/messages` stores its model with `agent_window(row)`.
-    let o = grant(&t, Agent::OpenCode);
+    let o = grant(&t, "opencode".parse::<Agent>().unwrap());
     run(&t, &o, "/g", &u150, "code", &[]);
     assert_eq!(windows(&t, &o), (Some("gpt-t-1".into()), Some(400000), Some(360000), None));
 }

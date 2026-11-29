@@ -31,7 +31,7 @@ fn fixture(name: &str) -> Value {
     serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
 }
 fn view(work_units: bool) -> SessionView {
-    SessionView { session: "S1".into(), agent: Agent::ClaudeCode, main_role: "lead".into(), effective_role: None, role_prompt: None,
+    SessionView { session: "S1".into(), agent: Agent::DEFAULT, main_role: "lead".into(), effective_role: None, role_prompt: None,
         user_prompt: None, profile: None, profile_prompt: None, work_item: None, legend: vec![], disabled_roles: vec![],
         work_units, results: true, compact_tool: true, navigation: false,
         trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }
@@ -68,7 +68,7 @@ fn ctx<'a>(e: &'a Env, now: i64) -> HookCtx<'a> {
               temp_roots: vec![] }
 }
 fn hook(v: &Value, cli_event: Option<&str>) -> HookInput {
-    let mut i = HookInput::parse(Agent::ClaudeCode, v.to_string().as_bytes()).unwrap();
+    let mut i = HookInput::parse(Agent::DEFAULT, v.to_string().as_bytes()).unwrap();
     i.cli_event = cli_event.map(String::from);
     i
 }
@@ -136,7 +136,7 @@ fn guarded_run(e: &Env, c: &HookCtx, bytes: &[u8], ev: Option<&str>) -> (String,
     e.warns.borrow_mut().clear();
     let err = RefCell::new(None);
     let (out, code) = guarded(&|b| {
-        let r = (|| { let mut i = HookInput::parse(Agent::ClaudeCode, b)?; i.cli_event = ev.map(String::from); hooks::run_with(&i, c) })();
+        let r = (|| { let mut i = HookInput::parse(Agent::DEFAULT, b)?; i.cli_event = ev.map(String::from); hooks::run_with(&i, c) })();
         if let Err(x) = &r { *err.borrow_mut() = Some(format!("zygo hook: {}", format!("{x:#}").replace(['\n', '\r'], " "))); }
         r
     }, bytes);

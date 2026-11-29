@@ -139,11 +139,7 @@ fn resumable(kind: Agent, id: &str) -> MemberRecord {
 
 /// panes[] = one pane KEY in `cwd` (kind from `m`, else shell); members[KEY] = m.
 fn one_pane(h: &Harness, cwd: &Path, m: Option<MemberRecord>) {
-    let kind = match m.as_ref().map(|m| m.launch.kind) {
-        Some(Agent::ClaudeCode) => PaneKind::Agent(Agent::ClaudeCode),
-        Some(Agent::OpenCode) => PaneKind::Agent(Agent::OpenCode),
-        None => PaneKind::Shell,
-    };
+    let kind = m.as_ref().map_or(PaneKind::Shell, |m| PaneKind::Agent(m.launch.kind));
     h.seed(WS_ID, &mut |w| {
         w.panes = vec![Pane { key: KEY.into(), cwd: cwd.to_path_buf(), kind, ..Default::default() }];
         w.members.clear();
@@ -238,7 +234,7 @@ fn au88_the_shell_after_exec_has_no_ignored_signal() {
     let h = Harness::no_tmux();
     one_pane(&h, &h.repo(), None);
     let stub = h.bin.join("claude");
-    let (out, _) = h.stub(Agent::ClaudeCode, "shell");
+    let (out, _) = h.stub(Agent::DEFAULT, "shell");
     let dump = h.root().join("shell-sigign");
     let mut c = h.zygo(
         &["ws", "run", "--ws-id", WS_ID, "--pane", KEY, "--shell"],
@@ -267,10 +263,10 @@ fn au88_the_shell_after_exec_has_no_ignored_signal() {
 #[test]
 fn w18_28_a_missing_cwd_opens_a_shell_in_the_main_worktree() {
     for (kind, id, config, name) in [
-        (Agent::ClaudeCode, "abc", false, "it's gone"),
-        (Agent::OpenCode, "ses_1", false, "it's gone"),
-        (Agent::ClaudeCode, "abc", true, "it's gone"),
-        (Agent::OpenCode, "ses_1", false, "a\nb"), // round 3 finding 3: a control byte gives `$'…'`
+        (Agent::DEFAULT, "abc", false, "it's gone"),
+        ("opencode".parse::<Agent>().unwrap(), "ses_1", false, "it's gone"),
+        (Agent::DEFAULT, "abc", true, "it's gone"),
+        ("opencode".parse::<Agent>().unwrap(), "ses_1", false, "a\nb"), // round 3 finding 3: a control byte gives `$'…'`
     ] {
         let h = Harness::no_tmux();
         let gone = h.repo().join(name);
@@ -283,7 +279,7 @@ fn w18_28_a_missing_cwd_opens_a_shell_in_the_main_worktree() {
         let (out, env) = h.stub(kind, "a");
         let o = ws_run(&h, &pairs(&env), false);
         let cmd = match (kind, config) {
-            (Agent::OpenCode, _) => "zygo opencode -- --session='ses_1'".to_string(),
+            (k, _) if k == "opencode".parse::<Agent>().unwrap() => "zygo opencode -- --session='ses_1'".to_string(),
             (_, false) => "env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'".to_string(),
             (_, true) => format!("CLAUDE_CONFIG_DIR='{}/c c'\\''d' zygo claude -- --resume='abc'", h.root().display()),
         };
@@ -307,10 +303,10 @@ fn w18_28_a_missing_cwd_opens_a_shell_in_the_main_worktree() {
 #[test]
 fn w82_a_state_that_cannot_be_read_opens_a_shell_in_the_current_folder() { // D10; review round 2 finding 8
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &[])));
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &[])));
     let file = h.store(WS_ID).dir().join("workspace.json");
     std::fs::write(&file, "{ not json").unwrap();
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = ws_run(&h, &pairs(&env), false);
     let err = text(&o.stderr);
     assert_eq!(o.status.code(), Some(0), "{err}");
@@ -355,7 +351,7 @@ fn stub_env(out: &Path) -> Value {
 
 /// Writes `h.bin/opencode` as a script: the version branch, then `body`.
 fn opencode_script(h: &Harness, body: &str) {
-    let v = zygo_config::builtin::min_agent_version(Agent::OpenCode);
+    let v = zygo_config::builtin::min_agent_version("opencode".parse::<Agent>().unwrap());
     write_exe(
         &h.bin.join("opencode"),
         &format!("#!/bin/sh\nPATH=/usr/bin:/bin\nif [ \"$1\" = --version ]; then echo '{v}'; exit 0; fi\n{body}\n"),
@@ -376,8 +372,8 @@ fn w18_4_state_holds_no_secret_and_no_prompt_text() {
         "RESUME-X-W18-4",
         "POSITIONAL-W18-4",
     ];
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &args)));
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &args)));
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let mut extra = pairs(&env);
     extra.push(("ANTHROPIC_API_KEY", OsStr::new("provider-key-value-w18-4")));
     assert_eq!(ws_run(&h, &extra, false).status.code(), Some(0));
@@ -398,8 +394,8 @@ fn w18_4_state_holds_no_secret_and_no_prompt_text() {
 fn w18_6_session_args_and_prompt_text_are_not_saved() {
     for (args, kept) in [(&["--resume", "abc", "fix it"][..], &[][..]), (&["-r", "--model", "lead"][..], &["--model", "lead"][..])] {
         let h = Harness::no_tmux();
-        one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, args)));
-        let (out, env) = h.stub(Agent::ClaudeCode, "a");
+        one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, args)));
+        let (out, env) = h.stub(Agent::DEFAULT, "a");
         ws_run(&h, &pairs(&env), false);
         assert!(out.join("argv.json").exists());
         assert_eq!(member(&h).launch.args, kept, "{args:?}");
@@ -410,8 +406,8 @@ fn w18_6_session_args_and_prompt_text_are_not_saved() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn w18_72_ws_run_does_no_tmux_detection() { // AU102: bin/tmux fails every call
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &[])));
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &[])));
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     assert_eq!(ws_run(&h, &pairs(&env), false).status.code(), Some(0));
     let e = stub_env(&out);
     assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(KEY)));
@@ -425,10 +421,10 @@ fn w18_72_ws_run_does_no_tmux_detection() { // AU102: bin/tmux fails every call
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn fix32_b1_a_saved_opencode_cluster_with_continue_gets_no_session_argument() {
     let h = Harness::no_tmux();
-    let mut m = resumable(Agent::OpenCode, "ses_1");
+    let mut m = resumable("opencode".parse::<Agent>().unwrap(), "ses_1");
     m.launch.args = vec!["-mc".into()];
     one_pane(&h, &h.repo(), Some(m));
-    let (out, env) = h.stub(Agent::OpenCode, "o");
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let o = ws_run(&h, &pairs(&env), false);
     let argv: Vec<String> = serde_json::from_value(json_file(&out.join("argv.json"))).unwrap_or_else(|e| panic!("{e}: {}", text(&o.stderr)));
     assert!(argv.iter().any(|t| t == "-mc"), "{argv:?}");
@@ -458,7 +454,7 @@ fn fix32_b3_ws_run_refuses_a_conversation_whose_launcher_is_live() {
     for committed in [true, false] {
         let h = Harness::no_tmux();
         let _lock = live_launcher(&h);
-        let mut m = resumable(Agent::ClaudeCode, "abc");
+        let mut m = resumable(Agent::DEFAULT, "abc");
         if committed {
             m.zygo_session = Some(LIVE_ZS.into());
         } else {
@@ -467,7 +463,7 @@ fn fix32_b3_ws_run_refuses_a_conversation_whose_launcher_is_live() {
         }
         one_pane(&h, &h.repo(), Some(m.clone()));
         let before = std::fs::read(h.store(WS_ID).dir().join("workspace.json")).unwrap();
-        let (out, env) = h.stub(Agent::ClaudeCode, "a");
+        let (out, env) = h.stub(Agent::DEFAULT, "a");
         let o = ws_run(&h, &pairs(&env), false);
         let err = text(&o.stderr);
         assert!(
@@ -489,8 +485,8 @@ fn au59_a_settings_argument_keeps_membership() {
     let h = Harness::no_tmux();
     let s = h.root().join("user-settings.json");
     std::fs::write(&s, r#"{"env":{"W":"1"}}"#).unwrap();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &["--settings", s.to_str().unwrap()])));
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &["--settings", s.to_str().unwrap()])));
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let o = ws_run(&h, &pairs(&env), false);
     let e = stub_env(&out);
     assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(KEY)));
@@ -502,8 +498,8 @@ fn au59_a_settings_argument_keeps_membership() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn w83_a_fresh_claude_member_gets_a_preassigned_id_and_opencode_none() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &["--model", "lead"])));
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &["--model", "lead"])));
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     ws_run(&h, &pairs(&env), false);
     let a = json_file(&out.join("session-arg.json"));
     let id = a["id"].as_str().unwrap().to_string();
@@ -516,8 +512,8 @@ fn w83_a_fresh_claude_member_gets_a_preassigned_id_and_opencode_none() {
     assert_eq!((m.agent_session.as_deref(), m.pending.is_none(), m.state), (Some(id.as_str()), true, MemberState::Ended));
     assert_eq!(m.zygo_session.as_deref(), stub_env(&out)["ZYGO_SESSION"].as_str());
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::OpenCode, &[])));
-    let (out, env) = h.stub(Agent::OpenCode, "o");
+    one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     ws_run(&h, &pairs(&env), false);
     assert!(out.join("argv.json").exists() && !out.join("session-arg.json").exists());
     assert_eq!(member(&h).agent_session, None);
@@ -527,8 +523,8 @@ fn w83_a_fresh_claude_member_gets_a_preassigned_id_and_opencode_none() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn au16_the_results_link_points_into_the_workspace_cache() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &[])));
-    let (_, env) = h.stub(Agent::ClaudeCode, "a");
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &[])));
+    let (_, env) = h.stub(Agent::DEFAULT, "a");
     ws_run(&h, &pairs(&env), false);
     let zs = member(&h).zygo_session.unwrap();
     let link = h.paths.sessions_dir.join(&zs).join("results");
@@ -542,12 +538,12 @@ fn au16_the_results_link_points_into_the_workspace_cache() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn au11_au32_saved_overrides_and_compaction_reach_the_session() {
     let h = Harness::no_tmux();
-    let mut m = fresh(Agent::ClaudeCode, &[]);
+    let mut m = fresh(Agent::DEFAULT, &[]);
     m.overrides = Some(json!({"redaction_content": false, "results": false, "future_key": 7}));
     m.launch.compact = Some("600000".into());
     m.compact = Some(zygo_workspace::state::CompactOverride::Set("300000".into()));
     one_pane(&h, &h.repo(), Some(m));
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     let c = ctl(&h, "a");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into()));
     let mut child = spawn_ws_run(&h, &pairs(&env));
@@ -564,12 +560,12 @@ fn au11_au32_saved_overrides_and_compaction_reach_the_session() {
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn h1_a_resumed_view_carries_the_resume_id_and_a_fresh_one_none() {
-    for (m, want) in [(resumable(Agent::ClaudeCode, "abc"), Some("abc")), (fresh(Agent::ClaudeCode, &[]), None)] {
+    for (m, want) in [(resumable(Agent::DEFAULT, "abc"), Some("abc")), (fresh(Agent::DEFAULT, &[]), None)] {
         let h = Harness::no_tmux();
         let mut m = m;
         m.note_pending = true;
         one_pane(&h, &h.repo(), Some(m));
-        let (out, env) = h.stub(Agent::ClaudeCode, "a");
+        let (out, env) = h.stub(Agent::DEFAULT, "a");
         ws_run(&h, &pairs(&env), false);
         let view: Value = serde_json::from_str(json_file(&out.join("session.json"))["view.json"].as_str().unwrap()).unwrap();
         assert!(view["workspace"]["resume_note"].is_object());
@@ -586,12 +582,12 @@ fn w18_28_a_saved_config_dir_and_the_agent_on_path_are_used_at_resume() {
     let old = h.root().join("old");
     std::fs::create_dir(&old).unwrap();
     write_exe(&old.join("claude"), &format!("#!/bin/sh\n[ \"$1\" = --version ] && exit 0\ntouch '{}'\n", h.root().join("old-ran").display()));
-    let mut m = resumable(Agent::ClaudeCode, "abc");
+    let mut m = resumable(Agent::DEFAULT, "abc");
     m.launch.config_dir = Some(dir.to_str().unwrap().into());
     m.config_dir = Some(dir.clone());
     m.program = Some(old.join("claude"));
     one_pane(&h, &h.repo(), Some(m));
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let mut extra = pairs(&env);
     let other = h.root().join("other");
     extra.push(("CLAUDE_CONFIG_DIR", other.as_os_str()));
@@ -605,8 +601,8 @@ fn w18_28_a_saved_config_dir_and_the_agent_on_path_are_used_at_resume() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn pw16_au61_claude_config_dir_is_set_for_claude_members_only() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(resumable(Agent::ClaudeCode, "abc")));
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    one_pane(&h, &h.repo(), Some(resumable(Agent::DEFAULT, "abc")));
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let mut extra = pairs(&env);
     let other = h.root().join("other");
     extra.push(("CLAUDE_CONFIG_DIR", other.as_os_str()));
@@ -614,8 +610,8 @@ fn pw16_au61_claude_config_dir_is_set_for_claude_members_only() {
     assert!(stub_env(&out).get("CLAUDE_CONFIG_DIR").is_none()); // PW16: saved none → none
     assert!(json_file(&out.join("argv.json")).as_array().unwrap().iter().any(|a| a == "--resume=abc"));
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(resumable(Agent::OpenCode, "ses_1")));
-    let (out, env) = h.stub(Agent::OpenCode, "o");
+    one_pane(&h, &h.repo(), Some(resumable("opencode".parse::<Agent>().unwrap(), "ses_1")));
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let mut extra = pairs(&env);
     extra.push(("CLAUDE_CONFIG_DIR", other.as_os_str()));
     ws_run(&h, &extra, false);
@@ -626,7 +622,7 @@ fn pw16_au61_claude_config_dir_is_set_for_claude_members_only() {
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn au61_the_saved_program_runs_when_path_has_none() {
-    for (kind, name, id) in [(Agent::ClaudeCode, "claude", "abc"), (Agent::OpenCode, "opencode", "ses_1")] {
+    for (kind, name, id) in [(Agent::DEFAULT, "claude", "abc"), ("opencode".parse::<Agent>().unwrap(), "opencode", "ses_1")] {
         let h = Harness::no_tmux();
         let saved = h.root().join("saved");
         std::fs::create_dir(&saved).unwrap();
@@ -663,8 +659,8 @@ fn pw16_au12_a_failed_resume_runs_once_and_stays_resumable() {
             common::stub_agent().display()
         ),
     );
-    one_pane(&h, &h.repo(), Some(resumable(Agent::ClaudeCode, "abc")));
-    let (_, env) = h.stub(Agent::ClaudeCode, "a");
+    one_pane(&h, &h.repo(), Some(resumable(Agent::DEFAULT, "abc")));
+    let (_, env) = h.stub(Agent::DEFAULT, "a");
     let mut extra = pairs(&env);
     let other = h.root().join("other");
     extra.extend([("PATH", count.as_os_str()), ("CLAUDE_CONFIG_DIR", other.as_os_str()), ("ZYGO_STUB_EXIT", OsStr::new("1"))]);
@@ -683,8 +679,8 @@ fn pw16_au12_a_failed_resume_runs_once_and_stays_resumable() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn w18_27_an_exit_before_the_callback_keeps_the_member() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(resumable(Agent::ClaudeCode, "abc")));
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    one_pane(&h, &h.repo(), Some(resumable(Agent::DEFAULT, "abc")));
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     let empty = h.root().join("empty-path");
     std::fs::create_dir(&empty).unwrap();
     let mut extra = pairs(&env);
@@ -693,19 +689,19 @@ fn w18_27_an_exit_before_the_callback_keeps_the_member() {
     assert!(text(&o.stderr).contains("zygo: the claude launch failed before the agent started (exit 13)\n"), "{}", text(&o.stderr));
     assert!(!text(&o.stderr).contains("try: zygo"));
     assert!(!out.join("argv.json").exists());
-    assert_eq!(member(&h), resumable(Agent::ClaudeCode, "abc"));
+    assert_eq!(member(&h), resumable(Agent::DEFAULT, "abc"));
 }
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn w18_27_the_first_session_start_commits_and_clears() {
     let h = Harness::no_tmux();
-    let mut m = resumable(Agent::ClaudeCode, "abc");
+    let mut m = resumable(Agent::DEFAULT, "abc");
     m.clean_stop = true;
     m.closed_units = vec!["u1".into()];
     m.note_pending = true;
     one_pane(&h, &h.repo(), Some(m));
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     let c = ctl(&h, "a");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into()));
     let mut child = spawn_ws_run(&h, &pairs(&env));
@@ -724,8 +720,8 @@ fn w18_27_the_first_session_start_commits_and_clears() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn au73_an_ended_member_with_a_non_zero_exit_prints_the_resume_command() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &[])));
-    let (_, env) = h.stub(Agent::ClaudeCode, "a");
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &[])));
+    let (_, env) = h.stub(Agent::DEFAULT, "a");
     let mut extra = pairs(&env);
     extra.push(("ZYGO_STUB_EXIT", OsStr::new("3")));
     let o = ws_run(&h, &extra, false);
@@ -747,10 +743,10 @@ fn au61_the_exit_line_names_the_config_dir_quoted() { // review round 2 finding 
     let h = Harness::no_tmux();
     let dir = h.root().join("c c'd");
     std::fs::create_dir(&dir).unwrap();
-    let mut m = fresh(Agent::ClaudeCode, &[]);
+    let mut m = fresh(Agent::DEFAULT, &[]);
     m.launch.config_dir = Some(dir.to_str().unwrap().into());
     one_pane(&h, &h.repo(), Some(m));
-    let (_, env) = h.stub(Agent::ClaudeCode, "a");
+    let (_, env) = h.stub(Agent::DEFAULT, "a");
     let mut extra = pairs(&env);
     extra.push(("ZYGO_STUB_EXIT", OsStr::new("3")));
     let o = ws_run(&h, &extra, false);
@@ -769,8 +765,8 @@ fn au61_the_exit_line_names_the_config_dir_quoted() { // review round 2 finding 
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn au17_sigterm_to_ws_run_keeps_the_member_resumable() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::OpenCode, &[])));
-    let (_, mut env) = h.stub(Agent::OpenCode, "o");
+    one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
+    let (_, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let c = ctl(&h, "o");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into()));
     let mut child = spawn_ws_run(&h, &pairs(&env));
@@ -785,7 +781,7 @@ fn au17_sigterm_to_ws_run_keeps_the_member_resumable() {
 fn au17_an_agent_that_catches_sigterm_and_exits_with_a_code_stays_resumable() { // controller M3
     let h = Harness::no_tmux();
     opencode_script(&h, &format!("trap 'exit 3' TERM\ntouch '{}'\nwhile :; do sleep 1; done", h.root().join("agent-up").display()));
-    one_pane(&h, &h.repo(), Some(fresh(Agent::OpenCode, &[])));
+    one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
     let child = spawn_ws_run(&h, &[]);
     assert!(until(Duration::from_secs(20), || h.root().join("agent-up").exists()));
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
@@ -809,8 +805,8 @@ fn au17_an_agent_that_catches_sigterm_and_exits_with_a_code_stays_resumable() { 
 fn au88_the_agent_starts_with_no_ignored_signal() {
     use std::os::unix::process::CommandExt;
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::OpenCode, &[])));
-    let (out, mut env) = h.stub(Agent::OpenCode, "o");
+    one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
+    let (out, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let dump = h.root().join("agent-sigign");
     env.push(("ZYGO_TEST_SIGDUMP", dump.clone().into()));
     let mut c = h.zygo(&["ws", "run", "--ws-id", WS_ID, "--pane", KEY], &pairs(&env));
@@ -837,8 +833,8 @@ fn au88_the_agent_starts_with_no_ignored_signal() {
 fn w18_58_signals_while_the_agent_runs_do_not_stop_the_record_write() { // AU88 as rewritten (B1)
     use std::os::unix::process::ExitStatusExt;
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::OpenCode, &[])));
-    let (out, mut env) = h.stub(Agent::OpenCode, "o");
+    one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
+    let (out, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let c = ctl(&h, "o");
     env.extend([("ZYGO_STUB_CONTROL", c.clone().into()), ("M2_SHELL_HUP", "1".into())]);
     let mut child = spawn_ws_run(&h, &pairs(&env));
@@ -861,14 +857,14 @@ fn w18_58_signals_while_the_agent_runs_do_not_stop_the_record_write() { // AU88 
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn h1_the_wrapper_commit_moves_pending_and_clears_nothing() { // H1 seam b, c; AU60 known limit
     let h = Harness::no_tmux();
-    let mut m = resumable(Agent::OpenCode, "ses_OLD");
+    let mut m = resumable("opencode".parse::<Agent>().unwrap(), "ses_OLD");
     m.closed_units = vec!["u1".into()];
     m.interrupted = vec![zygo_workspace::state::Subagent { agent_id: "a1".into(), agent_type: "t1".into(), ..Default::default() }];
     m.clean_stop = true;
     m.saved_for = Some("01JSAVEDAAAAAAAAAAAAAAAAAA".into());
     m.note_pending = true;
     one_pane(&h, &h.repo(), Some(m.clone()));
-    let (out, env) = h.stub(Agent::OpenCode, "o");
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     ws_run(&h, &pairs(&env), false);
     let a = member(&h);
     assert_eq!(a.zygo_session.as_deref(), stub_env(&out)["ZYGO_SESSION"].as_str());
@@ -883,8 +879,8 @@ fn h1_the_wrapper_commit_moves_pending_and_clears_nothing() { // H1 seam b, c; A
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn h14_an_early_exit_keeps_the_id_that_the_hook_recorded() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::OpenCode, &[])));
-    let (out, mut env) = h.stub(Agent::OpenCode, "o");
+    one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
+    let (out, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let c = ctl(&h, "o");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into()));
     let mut child = spawn_ws_run(&h, &pairs(&env));
@@ -985,7 +981,7 @@ fn opencode_saved_program(h: &Harness) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&saved).unwrap();
     std::fs::copy(common::stub_agent(), saved.join("opencode")).unwrap();
     ready_exe(&saved.join("opencode"));
-    let mut m = resumable(Agent::OpenCode, "ses_1");
+    let mut m = resumable("opencode".parse::<Agent>().unwrap(), "ses_1");
     m.program = Some(saved.join("opencode"));
     one_pane(h, &h.repo(), Some(m));
     h.seed(WS_ID, &mut |w| w.tmux_socket = None);
@@ -1065,11 +1061,11 @@ fn verb(h: &Harness, args: &[&str]) -> std::process::Output {
 
 /// Starts `ws run` for a fresh OpenCode member with the gate held at `point`; returns after the wrapper reached it.
 fn at_gate(h: &Harness, point: &str) -> (Guarded, Hold, PathBuf) {
-    one_pane(h, &h.repo(), Some(fresh(Agent::OpenCode, &[])));
+    one_pane(h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
     h.seed(WS_ID, &mut |w| w.tmux_socket = None);
     let gate = h.root().join("gate");
     let hold = Hold::new(&gate, point);
-    let (out, mut env) = h.stub(Agent::OpenCode, "o");
+    let (out, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     env.push(("ZYGO_TEST_MEMBER_GATE", gate.clone().into()));
     let child = spawn_ws_run(h, &pairs(&env));
     assert!(until(Duration::from_secs(20), || gate.join(point).exists()));
@@ -1082,12 +1078,12 @@ fn w18_73_launch_and_pending_are_one_write_and_program_is_refreshed() {
     let h = Harness::no_tmux();
     let dir = h.root().join("cc");
     std::fs::create_dir(&dir).unwrap();
-    let mut m = fresh(Agent::ClaudeCode, &["--agents", r#"{"r":{"description":"d","prompt":"p"}}"#, "--model", "lead"]);
+    let mut m = fresh(Agent::DEFAULT, &["--agents", r#"{"r":{"description":"d","prompt":"p"}}"#, "--model", "lead"]);
     m.launch.config_dir = Some(dir.to_str().unwrap().into());
     one_pane(&h, &h.repo(), Some(m));
     let gate = h.root().join("gate");
     let hold = Hold::new(&gate, "callback");
-    let (_, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (_, mut env) = h.stub(Agent::DEFAULT, "a");
     env.push(("ZYGO_TEST_MEMBER_GATE", gate.clone().into()));
     #[cfg(target_os = "linux")]
     let renames = Renames::watch(h.store(WS_ID).dir());
@@ -1110,7 +1106,7 @@ fn w18_73_launch_and_pending_are_one_write_and_program_is_refreshed() {
     std::fs::create_dir(&bin2).unwrap();
     std::fs::copy(common::stub_agent(), bin2.join("claude")).unwrap();
     ready_exe(&bin2.join("claude"));
-    let (_, env) = h.stub(Agent::ClaudeCode, "b");
+    let (_, env) = h.stub(Agent::DEFAULT, "b");
     let mut extra = pairs(&env);
     extra.push(("PATH", bin2.as_os_str()));
     ws_run(&h, &extra, false);
@@ -1122,13 +1118,13 @@ fn w18_73_launch_and_pending_are_one_write_and_program_is_refreshed() {
 fn w18_27_an_exit_after_the_callback_removes_only_pending() { // exit 12: the --compact call finds no server
     let h = Harness::no_tmux();
     let (_d, srv, token) = team_server();
-    let mut m = resumable(Agent::ClaudeCode, "abc");
+    let mut m = resumable(Agent::DEFAULT, "abc");
     m.launch.server = Some(srv.url().to_string());
     m.launch.compact = Some("600000".into());
     one_pane(&h, &h.repo(), Some(m));
     let gate = h.root().join("gate");
     let hold = Hold::new(&gate, "callback");
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     env.extend([("ZYGO_TEST_MEMBER_GATE", gate.clone().into()), ("ZYGO_TEAM_TOKEN", token.into())]);
     // Serve mode takes the team token from `[server] token` of the user config (`serve_client.rs:309-313`).
     h.config("[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n");
@@ -1151,10 +1147,10 @@ fn w18_27_an_exit_after_the_callback_removes_only_pending() { // exit 12: the --
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn m2_a_slow_setup_then_a_fast_exit_is_still_a_failed_fast_resume() { // controller M2: "ran" counts from the spawn
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(resumable(Agent::ClaudeCode, "abc")));
+    one_pane(&h, &h.repo(), Some(resumable(Agent::DEFAULT, "abc")));
     let gate = h.root().join("gate");
     let hold = Hold::new(&gate, "callback");
-    let (_, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (_, mut env) = h.stub(Agent::DEFAULT, "a");
     env.extend([("ZYGO_TEST_MEMBER_GATE", gate.clone().into()), ("ZYGO_STUB_EXIT", "1".into())]);
     let child = spawn_ws_run(&h, &pairs(&env));
     assert!(until(Duration::from_secs(20), || gate.join("callback").exists()));
@@ -1179,7 +1175,7 @@ fn race_at(h: &Harness, point: &str, saved: bool) -> (Guarded, Hold, PathBuf) {
     let (_, empty) = opencode_saved_program(h);
     let gate = h.root().join("gate");
     let hold = Hold::new(&gate, point);
-    let (out, mut env) = h.stub(Agent::OpenCode, "o");
+    let (out, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     env.extend([("ZYGO_TEST_MEMBER_GATE", gate.clone().into()), ("PATH", empty.into())]);
     let child = spawn_ws_run(h, &pairs(&env));
     assert!(until(Duration::from_secs(20), || gate.join(point).exists()));
@@ -1319,10 +1315,10 @@ fn minor2_the_exit_write_after_ws_forget_pane_makes_no_record() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn d5_an_exit_write_that_cannot_take_the_lock_prints_one_line() { // second review finding 8
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &[])));
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &[])));
     let gate = h.root().join("gate");
     let hold = Hold::new(&gate, "returned");
-    let (_, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (_, mut env) = h.stub(Agent::DEFAULT, "a");
     env.extend([("ZYGO_TEST_MEMBER_GATE", gate.clone().into()), ("ZYGO_STUB_EXIT", "3".into())]);
     let child = spawn_ws_run(&h, &pairs(&env));
     assert!(until(Duration::from_secs(20), || gate.join("returned").exists()));
@@ -1368,12 +1364,12 @@ fn f1_a_start_write_that_cannot_take_the_lock_prints_one_line_and_the_agent_star
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn f3_a_link_at_the_results_entry_is_refused() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &[])));
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &[])));
     let outside = h.root().join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::fs::create_dir_all(results_dir(&h).parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&outside, results_dir(&h)).unwrap();
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub(Agent::DEFAULT, "a");
     ws_run(&h, &pairs(&env), false);
     assert!(out.join("argv.json").exists());
     let zs = member(&h).zygo_session.unwrap();
@@ -1393,7 +1389,7 @@ fn f3_a_link_at_the_program_entry_leaves_its_target_alone() {
     std::fs::write(outside.join("opencode"), "keep").unwrap();
     std::fs::create_dir_all(program_dir(&h).parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&outside, program_dir(&h)).unwrap();
-    let (out, env) = h.stub(Agent::OpenCode, "o");
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let mut extra = pairs(&env);
     extra.push(("PATH", empty.as_os_str()));
     let o = ws_run(&h, &extra, false);
@@ -1412,7 +1408,7 @@ fn f3_a_link_at_the_program_entry_leaves_its_target_alone() {
 fn au61_the_opencode_program_folder_holds_only_the_link() {
     let h = Harness::no_tmux();
     let (saved, empty) = opencode_saved_program(&h);
-    let (out, env) = h.stub(Agent::OpenCode, "o");
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let mut extra = pairs(&env);
     extra.push(("PATH", empty.as_os_str()));
     let o = ws_run(&h, &extra, false);
@@ -1453,10 +1449,10 @@ impl Drop for LockIsAFolder {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn d5_an_exit_write_that_fails_with_an_io_error_prints_one_line() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &[])));
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &[])));
     let gate = h.root().join("gate");
     let hold = Hold::new(&gate, "returned");
-    let (_, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (_, mut env) = h.stub(Agent::DEFAULT, "a");
     env.extend([("ZYGO_TEST_MEMBER_GATE", gate.clone().into()), ("ZYGO_STUB_EXIT", "3".into())]);
     let child = spawn_ws_run(&h, &pairs(&env));
     assert!(until(Duration::from_secs(20), || gate.join("returned").exists()));
@@ -1480,11 +1476,11 @@ fn d5_an_exit_write_that_fails_with_an_io_error_prints_one_line() {
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn au16_a_failed_results_link_is_logged_and_the_launch_goes_on() {
     let h = Harness::no_tmux();
-    one_pane(&h, &h.repo(), Some(fresh(Agent::ClaudeCode, &[])));
+    one_pane(&h, &h.repo(), Some(fresh(Agent::DEFAULT, &[])));
     let results = results_dir(&h).parent().unwrap().to_path_buf();
     std::fs::create_dir_all(results.parent().unwrap()).unwrap();
     std::fs::write(&results, "a file").unwrap();
-    let (out, mut env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, mut env) = h.stub(Agent::DEFAULT, "a");
     let c = ctl(&h, "a");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into()));
     let mut child = spawn_ws_run(&h, &pairs(&env));
@@ -1510,8 +1506,8 @@ fn tmux_session(h: &Harness, key: &str, cmd: &str) {
 fn w74_the_wrapper_snapshots_at_agent_start_and_at_agent_exit() {
     let Some(h) = Harness::new() else { return };
     tmux_session(&h, KEY, "cat");
-    one_pane(&h, &h.repo(), Some(fresh(Agent::OpenCode, &[])));
-    let (_, mut env) = h.stub(Agent::OpenCode, "o");
+    one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
+    let (_, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let c = ctl(&h, "o");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into()));
     let mut child = spawn_ws_run(&h, &pairs(&env));
@@ -1530,11 +1526,11 @@ fn w74_an_agent_pane_killed_by_hand_is_recorded_at_agent_exit() {
     h.seed(WS_ID, &mut |w| {
         w.panes = vec![
             Pane { key: KEY2.into(), cwd: h.repo(), kind: PaneKind::Shell, ..Default::default() },
-            Pane { key: KEY.into(), index: 1, cwd: h.repo(), kind: PaneKind::Agent(Agent::OpenCode), ..Default::default() },
+            Pane { key: KEY.into(), index: 1, cwd: h.repo(), kind: PaneKind::Agent("opencode".parse::<Agent>().unwrap()), ..Default::default() },
         ];
-        w.members.insert(KEY.into(), fresh(Agent::OpenCode, &[]));
+        w.members.insert(KEY.into(), fresh("opencode".parse::<Agent>().unwrap(), &[]));
     });
-    let (_, mut env) = h.stub(Agent::OpenCode, "o");
+    let (_, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     let c = ctl(&h, "o");
     env.push(("ZYGO_STUB_CONTROL", c.clone().into()));
     let run = h.script("run", &["ws", "run", "--ws-id", WS_ID, "--pane", KEY], &pairs(&env));
@@ -1554,12 +1550,12 @@ fn w74_an_agent_pane_killed_by_hand_is_recorded_at_agent_exit() {
 fn w73_a_member_write_runs_the_pending_snapshot() {
     let Some(h) = Harness::new() else { return };
     tmux_session(&h, KEY, "cat");
-    one_pane(&h, &h.repo(), Some(fresh(Agent::OpenCode, &[])));
+    one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
     let pending = h.store(WS_ID).dir().join("snapshot.pending");
     std::fs::write(&pending, "").unwrap();
     let gate = h.root().join("gate");
     let hold = Hold::new(&gate, "callback");
-    let (_, mut env) = h.stub(Agent::OpenCode, "o");
+    let (_, mut env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
     env.push(("ZYGO_TEST_MEMBER_GATE", gate.clone().into()));
     let mut child = spawn_ws_run(&h, &pairs(&env));
     assert!(until(Duration::from_secs(20), || gate.join("callback").exists()));

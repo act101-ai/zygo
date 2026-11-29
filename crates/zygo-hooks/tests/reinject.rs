@@ -36,7 +36,7 @@ fn with(mut v: Value, key: &str, val: Value) -> Value {
 }
 
 fn input(v: &Value) -> HookInput {
-    HookInput::parse(Agent::ClaudeCode, &serde_json::to_vec(v).unwrap()).unwrap()
+    HookInput::parse(Agent::DEFAULT, &serde_json::to_vec(v).unwrap()).unwrap()
 }
 
 fn sd() -> (tempfile::TempDir, SessionDir) {
@@ -135,7 +135,7 @@ fn child_flag_blocked() {
     let Some(root) = std::env::var_os(CHILD) else { return };
     let d = SessionDir::new(Path::new(&root).join("s"));
     let stdin = serde_json::to_vec(&fixture("PreCompact-sub")).unwrap();
-    let got = guarded(&|b| pre_compact::run_with(&HookInput::parse(Agent::ClaudeCode, b)?, Some(&d)), &stdin);
+    let got = guarded(&|b| pre_compact::run_with(&HookInput::parse(Agent::DEFAULT, b)?, Some(&d)), &stdin);
     assert_eq!(got, (KEEP_NO_UNIT.to_string(), 0));
 }
 
@@ -207,7 +207,7 @@ fn child_case() {
     let (Some(root), Some(case)) = (std::env::var_os(CHILD), std::env::var(CASE).ok()) else { return };
     let stdin = serde_json::to_vec(&case_input("sub")).unwrap();
     if case == "entry" {
-        let (out, code) = guarded(&|b| pre_compact::run(&HookInput::parse(Agent::ClaudeCode, b)?), &stdin);
+        let (out, code) = guarded(&|b| pre_compact::run(&HookInput::parse(Agent::DEFAULT, b)?), &stdin);
         let mut so = std::io::stdout();
         std::io::Write::write_all(&mut so, out.as_bytes()).unwrap();
         std::io::Write::flush(&mut so).unwrap();
@@ -221,7 +221,7 @@ fn child_case() {
     };
     let d = SessionDir::new(Path::new(&root).join(sub));
     let stdin = serde_json::to_vec(&case_input(input)).unwrap();
-    let got = guarded(&|b| pre_compact::run_with(&HookInput::parse(Agent::ClaudeCode, b)?, Some(&d)), &stdin);
+    let got = guarded(&|b| pre_compact::run_with(&HookInput::parse(Agent::DEFAULT, b)?, Some(&d)), &stdin);
     let want = if case == "no_text" { "" } else { KEEP_NO_UNIT };
     assert_eq!(got, (want.to_string(), 0));
 }
@@ -472,7 +472,7 @@ fn pre_compact_no_flag_cases_write_no_stderr() {
 fn view() -> SessionView {
     SessionView {
         session: "S1".into(),
-        agent: Agent::ClaudeCode,
+        agent: Agent::DEFAULT,
         results: true,
         navigation: true,
         work_units: true,
@@ -497,7 +497,7 @@ fn tenv() -> (tempfile::TempDir, SessionDir, PathBuf) {
 fn trim_run(d: &SessionDir, db: &Path, v: &Value) -> String {
     let stdin = serde_json::to_vec(v).unwrap();
     let (out, code) =
-        guarded(&|b| trim::trim_in_with(&HookInput::parse(Agent::ClaudeCode, b)?, d, db, &TrimOpts::default()), &stdin);
+        guarded(&|b| trim::trim_in_with(&HookInput::parse(Agent::DEFAULT, b)?, d, db, &TrimOpts::default()), &stdin);
     assert_eq!(code, 0);
     out
 }
@@ -677,14 +677,14 @@ fn trim_child_case() {
         "under" => {
             let stdin = serde_json::to_vec(&fixture("PostToolUse-Bash-sub")).unwrap();
             let got = guarded(
-                &|b| trim::trim_in_with(&HookInput::parse(Agent::ClaudeCode, b)?, &d, &db, &TrimOpts::default()),
+                &|b| trim::trim_in_with(&HookInput::parse(Agent::DEFAULT, b)?, &d, &db, &TrimOpts::default()),
                 &stdin,
             );
             assert_eq!(got, (String::new(), 0));
         }
         "run_image" => {
             let stdin = serde_json::to_vec(&fixture("PostToolUse-Read-image-sub")).unwrap();
-            let got = guarded(&|b| trim::run(&HookInput::parse(Agent::ClaudeCode, b)?), &stdin);
+            let got = guarded(&|b| trim::run(&HookInput::parse(Agent::DEFAULT, b)?), &stdin);
             assert_eq!(got, (envelope(&m_full()), 0));
         }
         other => panic!("unknown case {other}"),

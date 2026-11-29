@@ -893,7 +893,7 @@ mod workspace_check {
 
     /// The record that `up` writes for a new loadout member (`zygo-workspace/src/up.rs:565-568`).
     fn loadout_member() -> MemberRecord {
-        let mut r = MemberRecord::new(Agent::ClaudeCode);
+        let mut r = MemberRecord::new(Agent::DEFAULT);
         r.state = MemberState::Running;
         r
     }
@@ -911,7 +911,7 @@ mod workspace_check {
         git_repo(&h, &h.repo());
         let f = Fixture::start(vec![version_file(NEW)]);
         let base = OsString::from(f.base());
-        let (out, stub) = h.stub(Agent::ClaudeCode, "a");
+        let (out, stub) = h.stub(Agent::DEFAULT, "a");
         let tmux = OsString::from(format!("{},1,0", h.socket().display()));
         let mut extra: Vec<(&str, &OsStr)> = vec![("TMUX", tmux.as_os_str())];
         extra.extend(stub.iter().map(|(k, v)| (*k, v.as_os_str())));
@@ -1009,7 +1009,7 @@ mod workspace_check {
         git_repo(&h, &h.repo());
         let f = Fixture::start(vec![version_file(NEW)]);
         let base = OsString::from(f.base());
-        let (out, stub) = h.stub(Agent::ClaudeCode, "a");
+        let (out, stub) = h.stub(Agent::DEFAULT, "a");
         let tmux = OsString::from(format!("{},1,0", h.socket().display()));
         let mut all: Vec<(&str, &OsStr)> = vec![("TMUX", tmux.as_os_str())];
         all.extend(stub.iter().map(|(k, v)| (*k, v.as_os_str())));
@@ -1083,11 +1083,11 @@ mod workspace_check {
     /// stays. `exe` is a `setup()` copy for each answer that can install.
     fn ws_run_member(h: &Harness, exe: &Path, base: &OsStr, check: bool, answer: &[u8], extra: &[(&str, &OsStr)]) -> Run {
         h.seed(WS_ID, &mut |w| {
-            w.panes = vec![Pane { key: KEY.into(), cwd: h.repo(), kind: PaneKind::Agent(Agent::ClaudeCode), ..Default::default() }];
+            w.panes = vec![Pane { key: KEY.into(), cwd: h.repo(), kind: PaneKind::Agent(Agent::DEFAULT), ..Default::default() }];
             w.members.clear();
             w.members.insert(KEY.into(), loadout_member());
         });
-        let (out, stub) = h.stub(Agent::ClaudeCode, "a");
+        let (out, stub) = h.stub(Agent::DEFAULT, "a");
         let mut c = Command::new(exe);
         c.args(["ws", "run", "--ws-id", WS_ID, "--pane", KEY]).env_clear().envs(h.env()).envs(stub);
         if check {

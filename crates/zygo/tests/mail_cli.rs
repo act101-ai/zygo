@@ -34,7 +34,7 @@ mod unix {
     fn ws(h: &Harness) -> Workspace {
         h.seed(WS_ID, &mut |w| {
             for (k, n) in [(KEY, "elena"), (KEY2, "bob")] {
-                w.members.insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new(Agent::ClaudeCode) });
+                w.members.insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new(Agent::DEFAULT) });
             }
         })
     }
@@ -301,7 +301,7 @@ mod unix {
         // Hand starts can give one name to two panes; the record holds nothing more than the name.
         let w = h.seed(WS_ID, &mut |w| {
             for k in [KEY, KEY2] {
-                w.members.insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new(Agent::ClaudeCode) });
+                w.members.insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new(Agent::DEFAULT) });
             }
         });
         put(&h, &w, KEY, "s1", "b1", 1);
@@ -318,7 +318,7 @@ mod unix {
     fn twins(h: &Harness) -> (String, String) {
         let w = h.seed(WS_ID, &mut |w| {
             for k in [KEY, KEY2] {
-                w.members.insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new(Agent::ClaudeCode) });
+                w.members.insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new(Agent::DEFAULT) });
             }
         });
         (put(h, &w, KEY, "s1", "b1", 1), put(h, &w, KEY2, "s2", "b2", 2))
@@ -665,7 +665,7 @@ mod unix {
         // Hand starts can give one name to two panes; the record holds nothing more than the name.
         h.seed(WS_ID, &mut |w| {
             for k in [KEY, KEY2] {
-                w.members.insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new(Agent::ClaudeCode) });
+                w.members.insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new(Agent::DEFAULT) });
             }
         });
         let o = run(&h, &["mail", "watch", "twin", "--timeout", "0s"], &[]);

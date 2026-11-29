@@ -100,7 +100,7 @@ fn claude_snapshot_has_plugin_dirs_and_the_embedded_plugin() {
     let demo = PluginSpec::new("demo").file("commands/go.md", CMD).file("agents/rev.md", AGENT);
     let (paths, cfg) = stored(&fx, &[demo], "");
     let session = fx.path("session");
-    let s = snap(&paths, &session, Agent::ClaudeCode, &selection(&cfg, None), None).unwrap();
+    let s = snap(&paths, &session, Agent::DEFAULT, &selection(&cfg, None), None).unwrap();
     let mut want: std::collections::BTreeSet<String> = embedded::files().into_iter().map(|(n, _)| format!("plugins/zygo/{n}")).collect();
     assert_eq!(want.len(), 21);
     want.extend(["plugins/demo/.claude-plugin/plugin.json", "plugins/demo/skills/hello/SKILL.md", "plugins/demo/commands/go.md", "plugins/demo/agents/rev.md"].map(String::from));
@@ -119,12 +119,12 @@ fn code_plugin_waits_for_approval_and_a_changed_script_needs_a_new_one() {
     let fx = Fx::new();
     let (paths, cfg) = stored(&fx, &[code("demo")], "");
     let sel = selection(&cfg, None);
-    let s = snap(&paths, &fx.path("s1"), Agent::ClaudeCode, &sel, None).unwrap();
+    let s = snap(&paths, &fx.path("s1"), Agent::DEFAULT, &sel, None).unwrap();
     assert!(!fx.path("s1/plugins/demo").exists());
     assert_eq!(s.lines, vec![approve_line("demo")]);
     let d1 = digest(&paths, "team", "demo");
     approve_in(&paths.approvals_file, "team", "demo", &d1).unwrap();
-    let s = snap(&paths, &fx.path("s2"), Agent::ClaudeCode, &sel, None).unwrap();
+    let s = snap(&paths, &fx.path("s2"), Agent::DEFAULT, &sel, None).unwrap();
     assert!(fx.path("s2/plugins/demo/scripts/run.sh").is_file());
     assert!(s.lines.is_empty());
 
@@ -138,11 +138,11 @@ fn code_plugin_waits_for_approval_and_a_changed_script_needs_a_new_one() {
     let d2 = digest(&paths, "team", "demo");
     assert_ne!(d1, d2);
     let sel = selection(&cfg, None);
-    let s = snap(&paths, &fx.path("s3"), Agent::ClaudeCode, &sel, None).unwrap();
+    let s = snap(&paths, &fx.path("s3"), Agent::DEFAULT, &sel, None).unwrap();
     assert!(!fx.path("s3/plugins/demo").exists());
     assert_eq!(s.lines, vec![approve_line("demo")]);
     approve_in(&paths.approvals_file, "team", "demo", &d2).unwrap();
-    snap(&paths, &fx.path("s4"), Agent::ClaudeCode, &sel, None).unwrap();
+    snap(&paths, &fx.path("s4"), Agent::DEFAULT, &sel, None).unwrap();
     assert!(fx.path("s4/plugins/demo/scripts/run.sh").is_file());
 }
 
@@ -154,7 +154,7 @@ fn team_pre_approval_delivers_without_the_approvals_file() {
     let team = mp("team", &origin_src(&fx), "v1.0.0", None, &["demo"]) + &format!("approvals = [{{ plugin = \"demo\", digest = \"{d1}\" }}]\n");
     let cfg = merged(&fx, "", Some(&team));
     let sel = selection(&cfg, None);
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &sel, None).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &sel, None).unwrap();
     assert!(fx.path("session/plugins/demo/scripts/run.sh").is_file());
     assert!(s.lines.is_empty());
     assert!(!paths.approvals_file.exists());
@@ -186,7 +186,7 @@ fn builtin_style_pre_approval_delivers_only_on_an_exact_triple() {
         sel.pre_approved.push(item);
         n += 1;
         let session = fx.path(&format!("s{n}"));
-        let s = snap(&paths, &session, Agent::ClaudeCode, &sel, None).unwrap();
+        let s = snap(&paths, &session, Agent::DEFAULT, &sel, None).unwrap();
         assert_eq!(session.join("plugins/act-lite").exists(), delivered, "case {n}");
         assert_eq!(s.lines, if delivered { vec![] } else { vec![line.clone()] }, "case {n}");
     }
@@ -203,7 +203,7 @@ fn tampered_store_copy_is_not_delivered() {
     let mut b = std::fs::read(&f).unwrap();
     b.push(b'x');
     std::fs::write(&f, b).unwrap();
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &sel, None).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &sel, None).unwrap();
     assert!(!fx.path("session/plugins/demo").exists());
     assert_eq!(s.lines, vec!["plugins: partial"]);
     assert_eq!(s.details, vec!["plugin team:demo: store copy differs from its manifest; run zygo plugins sync"]);
@@ -216,7 +216,7 @@ fn tampered_store_copy_is_not_delivered() {
         let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo")], "");
         let f = paths.plugin_store.join("team/demo/1.0.0/skills/hello/SKILL.md");
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), None).unwrap();
+        let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), None).unwrap();
         assert!(!fx.path("session/plugins/demo").exists());
         assert_eq!(s.lines, vec!["plugins: partial"]);
         assert_eq!(s.details, vec!["plugin team:demo: store copy differs from its manifest; run zygo plugins sync"]);
@@ -229,14 +229,14 @@ fn entries_not_selected_or_from_another_source_are_not_delivered() {
     let (paths, _) = stored(&fx, &[PluginSpec::new("demo"), PluginSpec::new("other")], "");
     let cfg = merged(&fx, &(user(&fx, &["demo", "other"]) + "[plugins]\ndisable = [\"team:other\"]\n"), None);
     let sel = selection(&cfg, None);
-    let s = snap(&paths, &fx.path("s1"), Agent::ClaudeCode, &sel, None).unwrap();
+    let s = snap(&paths, &fx.path("s1"), Agent::DEFAULT, &sel, None).unwrap();
     assert_eq!(s.plugins.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["zygo", "demo"]);
     assert_eq!(delivered_in(&paths, &sel, far()).unwrap().plugins.iter().map(|p| p.id.to_string()).collect::<Vec<_>>(), ["team:demo"]);
 
     let elsewhere = fx.path("elsewhere").display().to_string();
     let cfg = merged(&fx, &mp("team", &elsewhere, "v1.0.0", None, &["demo"]), None);
     let sel = selection(&cfg, None);
-    let s = snap(&paths, &fx.path("s2"), Agent::ClaudeCode, &sel, None).unwrap();
+    let s = snap(&paths, &fx.path("s2"), Agent::DEFAULT, &sel, None).unwrap();
     assert!(!fx.path("s2/plugins/demo").exists());
     assert!(s.lines.is_empty() && s.details.is_empty());
 }
@@ -262,7 +262,7 @@ fn missing_mcp_command_is_left_out_with_one_line() {
     for p in ["demo", "flat", "plain"] { approve(&paths, "team", p); }
     let sel = selection(&cfg, None);
     let empty = empty_dir(&fx, "empty");
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &sel, Some(empty.as_os_str())).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &sel, Some(empty.as_os_str())).unwrap();
     // the remaining servers keep the order of the file
     assert_eq!(keys(&fx.path("session/plugins/demo/.mcp.json")), ["ok", "web"]);
     let d = s.plugins.iter().find(|p| p.name == "demo").unwrap();
@@ -327,7 +327,7 @@ fn command_lookup_rules() {
 fn same_plugin_name_from_two_marketplaces_is_delivered_once() {
     let fx = Fx::new();
     let (paths, cfg) = stored_multi(&fx, &[("m1", &[PluginSpec::new("demo")]), ("m2", &[PluginSpec::new("demo")])], "");
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), None).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), None).unwrap();
     assert_eq!(s.details, vec!["plugin m2:demo: name already delivered from m1"]);
     assert_eq!(s.lines, vec!["plugins: partial"]);
     let demos: Vec<_> = s.plugins.iter().filter(|p| p.name == "demo").collect();
@@ -351,7 +351,7 @@ fn reserved_zygo_name_in_the_manifest_is_never_delivered() {
     let (paths, _) = stored(&fx, &[PluginSpec::new("demo")], "");
     plant_zygo(&paths);
     let cfg = merged(&fx, &user(&fx, &["demo", "zygo"]), None);
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), None).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), None).unwrap();
     assert_eq!(s.details, vec!["plugin team:zygo: name zygo is reserved"]);
     let pj = std::fs::read(fx.path("session/plugins/zygo/.claude-plugin/plugin.json")).unwrap();
     let want = embedded::files().into_iter().find(|(n, _)| n == ".claude-plugin/plugin.json").unwrap().1;
@@ -364,7 +364,7 @@ fn opencode_is_not_built_here() {
     let fx = Fx::new();
     let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo")], "");
     let session = fx.path("session");
-    let e = snap(&paths, &session, Agent::OpenCode, &selection(&cfg, None), None).unwrap_err();
+    let e = snap(&paths, &session, "opencode".parse::<Agent>().unwrap(), &selection(&cfg, None), None).unwrap_err();
     assert!(e.to_string().contains("OpenCode adapter"), "{e}");
     assert!(!session.exists());
 }
@@ -394,7 +394,7 @@ fn snapshot_preserves_executable_bits() {
     let demo = PluginSpec::new("demo").file("scripts/run.sh", "echo one\n").exec("scripts/run.sh").file("skills/hello/notes.txt", "n");
     let (paths, cfg) = stored(&fx, &[demo], "");
     approve(&paths, "team", "demo");
-    snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), None).unwrap();
+    snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), None).unwrap();
     let mode = |r: &str| std::fs::metadata(fx.path(&format!("session/plugins/demo/{r}"))).unwrap().permissions().mode() & 0o777;
     assert_ne!(mode("scripts/run.sh") & 0o111, 0);
     assert_eq!(mode("skills/hello/notes.txt"), 0o644);
@@ -407,7 +407,7 @@ fn busy_store_lock_still_delivers_the_embedded_plugin() {
     let sel = selection(&cfg, None);
     let held = lock_until(&paths.plugin_store, true, far()).unwrap().unwrap();
     let session = fx.path("session");
-    let s = zygo_plugins::snapshot::snapshot_in(&paths, &session, Agent::ClaudeCode, &sel, None, Instant::now()).unwrap();
+    let s = zygo_plugins::snapshot::snapshot_in(&paths, &session, Agent::DEFAULT, &sel, None, Instant::now()).unwrap();
     assert!(session.join("plugins/zygo/skills/zygo-cli/SKILL.md").is_file());
     assert_eq!(s.plugins.len(), 1);
     assert_eq!(s.plugins[0].name, "zygo");
@@ -416,7 +416,7 @@ fn busy_store_lock_still_delivers_the_embedded_plugin() {
     let e = delivered_in(&paths, &sel, Instant::now()).expect_err("busy").to_string();
     assert!(e.contains("store lock busy"), "{e}");
     drop(held);
-    let s = snap(&paths, &fx.path("s2"), Agent::ClaudeCode, &sel, None).unwrap();
+    let s = snap(&paths, &fx.path("s2"), Agent::DEFAULT, &sel, None).unwrap();
     assert_eq!(s.plugins.len(), 2);
     assert_eq!(delivered_in(&paths, &sel, far()).unwrap().plugins.len(), 1);
 }
@@ -439,7 +439,7 @@ fn launch_lines_are_only_the_spec_lines() {
     let cfg = merged(&fx, &(mp("team", &origin_src(&fx), "v1.0.0", None, &["demo", "mcpm", "needs", "tamper", "zygo"])
         + &mp("zz", &fx.path("origin-zz").display().to_string(), "v1.0.0", None, &["demo"])), None);
     let empty = empty_dir(&fx, "empty");
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), Some(empty.as_os_str())).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), Some(empty.as_os_str())).unwrap();
     assert_eq!(s.lines, vec![
         approve_line("needs"),
         "plugin team:mcpm: zygo-no-such-cmd not found".to_string(),
@@ -550,7 +550,7 @@ fn missing_command_line_escapes_command_and_homepage() {
     let (paths, cfg) = stored(&fx, &[forged_demo()], "");
     approve(&paths, "team", "demo");
     let empty = empty_dir(&fx, "empty");
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), Some(empty.as_os_str())).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), Some(empty.as_os_str())).unwrap();
     assert_eq!(s.lines, vec![format!("plugin team:demo: zygo-no-such-cmd{FORGED_ESC} not found (https://example.test/nav{FORGED_ESC})")]);
 }
 
@@ -576,7 +576,7 @@ const MANIFEST_INVALID: &str = "store manifest is invalid; run zygo plugins sync
 fn assert_lock_failed(fx: &Fx, paths: &zygo_core::paths::Paths, cfg: &zygo_config::Merged) {
     let sel = selection(cfg, None);
     let session = fx.path("session");
-    let s = snap(paths, &session, Agent::ClaudeCode, &sel, None).unwrap();
+    let s = snap(paths, &session, Agent::DEFAULT, &sel, None).unwrap();
     assert!(session.join("plugins/zygo/skills/zygo-cli/SKILL.md").is_file());
     assert_eq!(s.plugins.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["zygo"]);
     assert_eq!(s.lines, vec!["plugins: partial"]);
@@ -612,7 +612,7 @@ fn invalid_manifest_is_partial_in_the_snapshot_and_in_list() {
     let fx = Fx::new();
     let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo")], "");
     std::fs::write(paths.plugin_store.join("manifest.json"), "{garbage").unwrap();
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), None).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), None).unwrap();
     assert_eq!(s.plugins.len(), 1);
     assert_eq!(s.lines, vec!["plugins: partial"]);
     assert_eq!(s.details, vec![MANIFEST_INVALID]);
@@ -627,7 +627,7 @@ fn list_and_snapshot_read_mcp_only_from_the_manifest() {
     let empty = empty_dir(&fx, "empty");
     let p = Some(empty.as_os_str());
     assert_eq!(list(&cfg, None, &paths, p), ["team:demo 1.0.0 (default) skills: hello · mcp: - · code: none · missing: -"]);
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), p).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), p).unwrap();
     assert!(s.lines.is_empty() && s.details.is_empty(), "{:?} {:?}", s.lines, s.details);
     assert!(!fx.path("session/plugins/demo/.mcp.json").exists());
 }
@@ -641,7 +641,7 @@ fn mcp_rewrite_keeps_key_order_and_number_text() {
     let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo").file(".mcp.json", &text)], "");
     approve(&paths, "team", "demo");
     let empty = empty_dir(&fx, "empty");
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), Some(empty.as_os_str())).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), Some(empty.as_os_str())).unwrap();
     assert_eq!(s.plugins[1].mcp, ["zeta", "alpha"]);
     let out = std::fs::read_to_string(fx.path("session/plugins/demo/.mcp.json")).unwrap();
     let (z, a) = (out.find("\"zeta\"").unwrap(), out.find("\"alpha\"").unwrap());
@@ -665,7 +665,7 @@ fn session_write_failure_is_not_blamed_on_the_store() {
     }
     assert!(session.as_os_str().len() + "/plugins/zygo/.claude-plugin/plugin.json".len() < PATH_MAX);
     assert!(session.as_os_str().len() + "/plugins/demo/".len() + rel.len() >= PATH_MAX);
-    let s = snap(&paths, &session, Agent::ClaudeCode, &selection(&cfg, None), None).unwrap();
+    let s = snap(&paths, &session, Agent::DEFAULT, &selection(&cfg, None), None).unwrap();
     assert_eq!(s.details, vec!["plugin team:demo: cannot write the session snapshot"]);
     assert_eq!(s.lines, vec!["plugins: partial"]);
     assert_eq!(s.plugins.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["zygo"]);
@@ -685,7 +685,7 @@ fn a_leaf_that_already_exists_is_not_written_through() {
     e.files.insert("skills/hello/skill.md".into(), fe);
     write_manifest(&paths.plugin_store, &m).unwrap();
     let folds = paths.plugin_store.join("team/demo/1.0.0/skills/hello/skill.md").exists();
-    let s = snap(&paths, &fx.path("session"), Agent::ClaudeCode, &selection(&cfg, None), None).unwrap();
+    let s = snap(&paths, &fx.path("session"), Agent::DEFAULT, &selection(&cfg, None), None).unwrap();
     assert!(!fx.path("session/plugins/demo").exists());
     let want = if folds { "plugin team:demo: cannot write the session snapshot" } else { "plugin team:demo: store copy differs from its manifest; run zygo plugins sync" };
     assert_eq!(s.details, vec![want]);
@@ -697,7 +697,7 @@ fn stale_session_plugins_are_removed() {
     let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo")], "");
     for f in ["session/plugins/demo/stale.txt", "session/plugins/gone/skills/old/SKILL.md", "session/plugins/zygo/old.md"] { fx.write(f, "x"); }
     let session = fx.path("session");
-    snap(&paths, &session, Agent::ClaudeCode, &selection(&cfg, None), None).unwrap();
+    snap(&paths, &session, Agent::DEFAULT, &selection(&cfg, None), None).unwrap();
     let mut want: std::collections::BTreeSet<String> = embedded::files().into_iter().map(|(n, _)| format!("plugins/zygo/{n}")).collect();
     want.extend(["plugins/demo/.claude-plugin/plugin.json", "plugins/demo/skills/hello/SKILL.md"].map(String::from));
     assert_eq!(tree(&session), want);

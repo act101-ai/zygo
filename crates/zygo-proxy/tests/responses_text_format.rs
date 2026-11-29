@@ -24,7 +24,7 @@ const ANSWER: &str = "{\"title\":\"Fix the build\"}";
 // ---- helpers (no logic under test) ----
 
 fn start(d: Dialect) -> Harness {
-    Harness::start(d, Agent::ClaudeCode, "")
+    Harness::start(d, Agent::DEFAULT, "")
 }
 
 /// `fixtures/codex/<rel>`: its `body` value.
@@ -264,7 +264,7 @@ fn text_format_json_schema_route_prompted() {
          [[model.provider]]\nname = \"p-none\"\nbase_url = \"http://{host}\"\ndialects = [\"anthropic\"]\n\
          upstream_model = \"up-none\"\nkey = \"keychain:k-rs\"\n"
     );
-    let h = Harness::start(A, Agent::ClaudeCode, &extra);
+    let h = Harness::start(A, Agent::DEFAULT, &extra);
     for rel in TITLE_FIXTURES {
         let mut body = record(rel);
         body["model"] = json!("gpt-none");

@@ -43,9 +43,9 @@ fn full() -> Workspace {
     ws.snapshot_at = Some(1_700_000_050);
     ws.windows.push(Window { index: 0, name: Some("main".into()), layout: "b25d,200x50,0,0,0".into(), width: 200, height: 50,
         active: true, zoomed: false, ..Default::default() });
-    ws.panes.push(Pane { key: KEY.into(), window: 0, index: 0, active: true, cwd: "/srv/app".into(), kind: PaneKind::Agent(Agent::ClaudeCode),
+    ws.panes.push(Pane { key: KEY.into(), window: 0, index: 0, active: true, cwd: "/srv/app".into(), kind: PaneKind::Agent(Agent::DEFAULT),
         ..Default::default() });
-    let mut m = MemberRecord::new(Agent::ClaudeCode);
+    let mut m = MemberRecord::new(Agent::DEFAULT);
     m.zygo_session = Some("01JD0000000000000000000000".into());
     m.pending = Some(Pending { zygo_session: "01JD0000000000000000000001".into(), agent_session: Some("a-2".into()),
         started_at: 1_700_000_100, ..Default::default() });
@@ -97,11 +97,11 @@ fn json_has_the_fields_of_w7_2() {
 
 #[test] // W§7.2: a value that is none or absent is not written; a short file reads with the defaults
 fn none_is_absent_and_absent_reads_as_default() {
-    let v = serde_json::to_value(MemberRecord::new(Agent::OpenCode)).unwrap();
+    let v = serde_json::to_value(MemberRecord::new("opencode".parse::<Agent>().unwrap())).unwrap();
     assert_eq!(v, json!({"state": "ended", "launch": {"kind": "opencode", "passthrough": false, "yolo": false, "args": []},
         "interrupted": [], "closed_units": [], "dropped_flags": [], "clean_stop": false, "note_pending": false}));
     let m: MemberRecord = serde_json::from_value(json!({"state": "resumable", "launch": {"kind": "opencode"}})).unwrap();
-    assert_eq!(m, MemberRecord { state: MemberState::Resumable, ..MemberRecord::new(Agent::OpenCode) });
+    assert_eq!(m, MemberRecord { state: MemberState::Resumable, ..MemberRecord::new("opencode".parse::<Agent>().unwrap()) });
     let ws: Workspace = serde_json::from_value(doc()).unwrap();
     assert_eq!((ws.tmux_socket, ws.snapshot_at, ws.down_all, ws.windows.len(), ws.panes.len(), ws.members.len()), (None, None, false, 0, 0, 0));
 }
@@ -114,7 +114,7 @@ fn enums_use_the_spec_words() {
     for (m, s) in [(MemberState::Running, "running"), (MemberState::Resumable, "resumable"), (MemberState::Ended, "ended")] {
         assert_eq!(serde_json::to_value(m).unwrap(), json!(s));
     }
-    for (k, s) in [(PaneKind::Agent(Agent::ClaudeCode), "claude-code"), (PaneKind::Agent(Agent::OpenCode), "opencode"), (PaneKind::Shell, "shell")] {
+    for (k, s) in [(PaneKind::Agent(Agent::DEFAULT), "claude-code"), (PaneKind::Agent("opencode".parse::<Agent>().unwrap()), "opencode"), (PaneKind::Shell, "shell")] {
         assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
     }
     assert_eq!(serde_json::to_value(CompactOverride::Cleared).unwrap(), json!("cleared"));
@@ -241,7 +241,7 @@ fn update_creates_then_reads_modifies_and_writes() {
     let made = store.update(S5, &mut identity).unwrap();
     assert_eq!((made.version, made.id.as_str(), made.phase), (1, ID, Phase::Building));
     assert_eq!(store.read().unwrap().unwrap(), made);
-    store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), MemberRecord::new(Agent::ClaudeCode)); Ok(()) }).unwrap();
+    store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), MemberRecord::new(Agent::DEFAULT)); Ok(()) }).unwrap();
     let got = store.update(S5, &mut |ws| { ws.snapshot_at = Some(7); Ok(()) }).unwrap();
     assert!(got.members.contains_key(KEY)); // the second writer kept the first writer's change
     assert_eq!(got.snapshot_at, Some(7));
@@ -253,7 +253,7 @@ fn update_refuses_a_result_larger_than_the_read_limit() {
     let t = TempDir::new().unwrap();
     let store = Store::open(&paths(t.path()), ID);
     store.update(S5, &mut identity).unwrap();
-    store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), MemberRecord::new(Agent::ClaudeCode)); Ok(()) }).unwrap();
+    store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), MemberRecord::new(Agent::DEFAULT)); Ok(()) }).unwrap();
     let before = raw(&store);
     let r = store.update(S5, &mut |ws| {
         ws.members.get_mut(KEY).unwrap().zygo_session = Some("x".repeat(2 * 1024 * 1024));
@@ -324,8 +324,8 @@ fn first_started_at_absent_in_an_old_record_reads_as_none_and_a_write_keeps_ever
 
 #[test] // T§3.2, T§7 item 5, W§7.2: MemberRecord::new has none; a set value is written as Unix seconds and kept by a write
 fn first_started_at_set_is_written_as_unix_seconds_and_kept_by_a_write() {
-    assert_eq!(MemberRecord::new(Agent::ClaudeCode).first_started_at, None);
-    assert!(serde_json::to_value(MemberRecord::new(Agent::OpenCode)).unwrap().get("first_started_at").is_none());
+    assert_eq!(MemberRecord::new(Agent::DEFAULT).first_started_at, None);
+    assert!(serde_json::to_value(MemberRecord::new("opencode".parse::<Agent>().unwrap())).unwrap().get("first_started_at").is_none());
     let t = TempDir::new().unwrap();
     let store = Store::open(&paths(t.path()), ID);
     let mut v = serde_json::to_value(full()).unwrap();
@@ -380,26 +380,26 @@ fn launch_definition_and_job_absent_read_as_none_and_are_not_written() {
     assert!(after["members"][KEY]["launch"].get("job").is_none());
     assert!(after["members"][KEY]["launch"].get("definition").is_none());
     assert_eq!(after["members"][KEY], v["members"][KEY]);
-    let l = Launch::new(Agent::OpenCode);
+    let l = Launch::new("opencode".parse::<Agent>().unwrap());
     assert_eq!((l.job, l.definition), (None, None));
-    assert_eq!(serde_json::to_value(Launch::new(Agent::OpenCode)).unwrap(),
+    assert_eq!(serde_json::to_value(Launch::new("opencode".parse::<Agent>().unwrap())).unwrap(),
         json!({"kind": "opencode", "passthrough": false, "yolo": false, "args": []}));
 }
 
 #[test] // M§6: up copies the loadout pane name into the fresh member record
 fn member_name_fresh_member_takes_the_plan_pane_name() {
-    let pp = |name: Option<&str>| PlanPane { kind: PlanKind::Agent(Agent::ClaudeCode), name: name.map(String::from), cwd: "/srv/app".into(),
+    let pp = |name: Option<&str>| PlanPane { kind: PlanKind::Agent(Agent::DEFAULT), name: name.map(String::from), cwd: "/srv/app".into(),
         profile: None, args: vec![], yolo: false, passthrough: false, server: None, compact: None, config_dir: None,
         job: None, pool: false, definition: None };
-    let lead = zygo_workspace::up::testing::fresh_member(Agent::ClaudeCode, &pp(Some("lead")));
+    let lead = zygo_workspace::up::testing::fresh_member(Agent::DEFAULT, &pp(Some("lead")));
     assert_eq!(lead.name.as_deref(), Some("lead"));
     assert_eq!(lead.valid_name(), Some("lead"));
     assert_eq!(lead.state, MemberState::Running);
     assert_eq!(serde_json::to_value(&lead).unwrap()["name"], json!("lead"));
-    let none = zygo_workspace::up::testing::fresh_member(Agent::ClaudeCode, &pp(None));
+    let none = zygo_workspace::up::testing::fresh_member(Agent::DEFAULT, &pp(None));
     assert_eq!((none.name.as_deref(), none.valid_name()), (None, None));
     assert!(serde_json::to_value(&none).unwrap().get("name").is_none());
-    assert_eq!(MemberRecord::new(Agent::OpenCode).name, None);
+    assert_eq!(MemberRecord::new("opencode".parse::<Agent>().unwrap()).name, None);
 }
 
 #[test] // AU78, M§6: a workspace.json without `name` loads; a write keeps the name and every unknown field
@@ -476,7 +476,7 @@ fn member_name_of_the_wrong_json_type_reads_as_none() {
         let ws = store.read().unwrap().unwrap();
         let (pane, m) = (&ws.panes[0], &ws.members[KEY]);
         assert_eq!((pane.name.as_deref(), pane.valid_name(), m.name.as_deref(), m.valid_name()), (None, None, None, None), "{bad}");
-        assert_eq!((pane.index, pane.kind, m.state), (2, PaneKind::Agent(Agent::ClaudeCode), MemberState::Running), "{bad}");
+        assert_eq!((pane.index, pane.kind, m.state), (2, PaneKind::Agent(Agent::DEFAULT), MemberState::Running), "{bad}");
         assert_eq!(m.extra.get("badge"), Some(&json!([1])), "{bad}");
     }
 }
@@ -487,11 +487,11 @@ fn member_name_loadout_pane_entry_takes_the_name_of_an_agent_pane_only() {
         profile: None, args: vec![], yolo: false, passthrough: false, server: server.map(String::from), compact: None, config_dir: None,
         job: None, pool: false, definition: None };
     let entry = |p: &PlanPane| zygo_workspace::up::testing::loadout_pane(p);
-    let agent = entry(&pp(PlanKind::Agent(Agent::ClaudeCode), Some("https://zygo.example")));
-    assert_eq!((agent.kind, agent.name.as_deref(), agent.valid_name()), (PaneKind::Agent(Agent::ClaudeCode), Some("lead"), Some("lead")));
+    let agent = entry(&pp(PlanKind::Agent(Agent::DEFAULT), Some("https://zygo.example")));
+    assert_eq!((agent.kind, agent.name.as_deref(), agent.valid_name()), (PaneKind::Agent(Agent::DEFAULT), Some("lead"), Some("lead")));
     let shell = entry(&pp(PlanKind::Shell, None));
     assert_eq!((shell.kind, shell.name), (PaneKind::Shell, None));
-    let au98 = entry(&pp(PlanKind::Agent(Agent::OpenCode), Some("https://u:p@zygo.example")));
+    let au98 = entry(&pp(PlanKind::Agent("opencode".parse::<Agent>().unwrap()), Some("https://u:p@zygo.example")));
     assert_eq!((au98.kind, au98.name), (PaneKind::Shell, None));
 }
 
@@ -538,7 +538,7 @@ fn update_refuses_an_invalid_result_and_a_closure_error() {
     let t = TempDir::new().unwrap();
     let store = Store::open(&paths(t.path()), ID);
     // a member write for a workspace with no state creates none (design call b)
-    let e = store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), MemberRecord::new(Agent::ClaudeCode)); Ok(()) }).unwrap_err();
+    let e = store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), MemberRecord::new(Agent::DEFAULT)); Ok(()) }).unwrap_err();
     assert!(matches!(e, StateError::Invalid { reason, .. } if reason == "invalid name"));
     assert!(!store.dir().join("workspace.json").exists());
     store.update(S5, &mut identity).unwrap();
@@ -550,7 +550,7 @@ fn update_refuses_an_invalid_result_and_a_closure_error() {
         ("invalid name", |ws| ws.name = "a b".into()),
         ("invalid tmux_session", |ws| ws.tmux_session = "other".into()),
         ("invalid pane key", |ws| ws.panes.push(Pane { key: "k$(x)".into(), ..Default::default() })),
-        ("invalid pane key", |ws| { ws.members.insert("#{pane_id}".into(), MemberRecord::new(Agent::OpenCode)); }),
+        ("invalid pane key", |ws| { ws.members.insert("#{pane_id}".into(), MemberRecord::new("opencode".parse::<Agent>().unwrap())); }),
     ];
     for (reason, change) in hostile {
         let e = store.update(S5, &mut |ws| { change(ws); Ok(()) }).unwrap_err();
@@ -618,7 +618,7 @@ fn concurrent_writers_keep_both_changes() {
             start.wait();
             for i in 0..25u8 {
                 let key = format!("kaaaaaaa{}", (b'a' + i) as char);
-                store.update(Duration::MAX, &mut |ws| { ws.members.insert(key.clone(), MemberRecord::new(Agent::ClaudeCode)); Ok(()) }).unwrap();
+                store.update(Duration::MAX, &mut |ws| { ws.members.insert(key.clone(), MemberRecord::new(Agent::DEFAULT)); Ok(()) }).unwrap();
             }
         });
     });
@@ -748,7 +748,7 @@ fn live_launcher_reads_committed_and_pending_sessions() {
     fs::write(t.path().join("cache/token"), "t").unwrap(); // what `sessions/..` would name
     let _outside = hold(t.path().join("cache/pid"));
     let member = |committed: Option<&str>, pending: Option<&str>| {
-        let mut m = MemberRecord::new(Agent::ClaudeCode);
+        let mut m = MemberRecord::new(Agent::DEFAULT);
         m.zygo_session = committed.map(String::from);
         m.pending = pending.map(|s| Pending { zygo_session: s.into(), ..Default::default() });
         m
@@ -1139,15 +1139,15 @@ fn launch_events_off_defaults_to_false_and_is_left_out_when_false() {
     assert!(on.extra.is_empty(), "the key must not land in extra: {:?}", on.extra);
     let old: Launch = serde_json::from_value(json!({"kind": "opencode"})).unwrap();
     assert!(!old.events_off, "an old file reads false");
-    assert!(serde_json::to_value(Launch::new(Agent::OpenCode)).unwrap().get("events_off").is_none());
-    let mut l = Launch::new(Agent::OpenCode);
+    assert!(serde_json::to_value(Launch::new("opencode".parse::<Agent>().unwrap())).unwrap().get("events_off").is_none());
+    let mut l = Launch::new("opencode".parse::<Agent>().unwrap());
     l.events_off = true;
     assert_eq!(serde_json::to_value(&l).unwrap()["events_off"], json!(true));
     let t = TempDir::new().unwrap();
     let paths = paths(t.path());
     let store = Store::open(&paths, ID);
     store.update(S5, &mut identity).unwrap();
-    let mut m = MemberRecord::new(Agent::OpenCode);
+    let mut m = MemberRecord::new("opencode".parse::<Agent>().unwrap());
     m.launch.events_off = true;
     store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), m.clone()); Ok(()) }).unwrap();
     assert!(store.read().unwrap().unwrap().members[KEY].launch.events_off);

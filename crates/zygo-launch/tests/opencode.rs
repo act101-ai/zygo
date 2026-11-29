@@ -31,7 +31,7 @@ fn normalize(v: Value) -> Value {
 }
 
 fn hook_input(v: &Value) -> HookInput {
-    HookInput::parse(Agent::OpenCode, v.to_string().as_bytes()).unwrap()
+    HookInput::parse("opencode".parse::<Agent>().unwrap(), v.to_string().as_bytes()).unwrap()
 }
 
 fn session(dir: &Path) -> SessionDir {
@@ -44,7 +44,7 @@ fn session(dir: &Path) -> SessionDir {
 fn view() -> SessionView {
     SessionView {
         session: "S1".into(),
-        agent: Agent::OpenCode,
+        agent: "opencode".parse::<Agent>().unwrap(),
         main_role: "lead".into(),
         effective_role: Some("lead".into()),
         role_prompt: None,
@@ -162,8 +162,8 @@ fn hooks_never_break_opencode() {
     let db = t.path().join("usage.db");
     let ctx = guard_ctx(&sd, db.clone(), &no_config);
     type Hook<'a> = Box<dyn Fn(&[u8]) -> anyhow::Result<HookOutput> + 'a>;
-    let trim: Hook = Box::new(|b| zygo_hooks::trim::trim_in(&HookInput::parse(Agent::OpenCode, b)?, &sd, &db));
-    let guard: Hook = Box::new(|b| zygo_work::guards::run_with(&HookInput::parse(Agent::OpenCode, b)?, &ctx));
+    let trim: Hook = Box::new(|b| zygo_hooks::trim::trim_in(&HookInput::parse("opencode".parse::<Agent>().unwrap(), b)?, &sd, &db));
+    let guard: Hook = Box::new(|b| zygo_work::guards::run_with(&HookInput::parse("opencode".parse::<Agent>().unwrap(), b)?, &ctx));
     for h in [&trim, &guard] {
         for bad in [&b"not json"[..], b""] {
             assert_eq!(zygo_core::hook::guarded(h, bad), (String::new(), 0));
@@ -227,7 +227,7 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         guards: cfg.config.guards.clone(),
     };
     let mut c = LaunchCtx {
-        agent: Agent::OpenCode,
+        agent: "opencode".parse::<Agent>().unwrap(),
         program: PathBuf::from("opencode"),
         agent_version: "1.18.16".into(),
         cfg,
@@ -1144,7 +1144,7 @@ fn opencode_transform_item_8_fixed_per_session_end_to_end() {
     let sd = SessionDir::new(fx.paths.sessions_dir.join("S2"));
     sd.create().unwrap();
     let marker = ViewWorkspace { member: Member { ws_id: WS_ID.into(), pane: "kaaaaaaaa".into(), ..Default::default() }, ..Default::default() };
-    SessionView { session: "S2".into(), agent: Agent::OpenCode, main_role: "lead".into(), workspace: Some(marker), mail: true, ..Default::default() }
+    SessionView { session: "S2".into(), agent: "opencode".parse::<Agent>().unwrap(), main_role: "lead".into(), workspace: Some(marker), mail: true, ..Default::default() }
         .save(&sd)
         .unwrap();
     let members = |names: &[(&str, &str)]| {
@@ -1159,7 +1159,7 @@ fn opencode_transform_item_8_fixed_per_session_end_to_end() {
                 ws.phase = Phase::Up;
                 ws.members = names
                     .iter()
-                    .map(|(k, n)| (k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new(Agent::OpenCode) }))
+                    .map(|(k, n)| (k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new("opencode".parse::<Agent>().unwrap()) }))
                     .collect();
                 Ok(())
             })
@@ -1243,7 +1243,7 @@ fn opencode_mail_line_reaches_the_user_turn_not_the_system_end_to_end() {
     let sd = SessionDir::new(fx.paths.sessions_dir.join("S2"));
     sd.create().unwrap();
     let marker = ViewWorkspace { member: Member { ws_id: WS_ID.into(), pane: "kaaaaaaaa".into(), ..Default::default() }, ..Default::default() };
-    SessionView { session: "S2".into(), agent: Agent::OpenCode, main_role: "lead".into(), workspace: Some(marker), mail: true, ..Default::default() }
+    SessionView { session: "S2".into(), agent: "opencode".parse::<Agent>().unwrap(), main_role: "lead".into(), workspace: Some(marker), mail: true, ..Default::default() }
         .save(&sd)
         .unwrap();
     let root = fx.root.join("app");
@@ -1257,7 +1257,7 @@ fn opencode_mail_line_reaches_the_user_turn_not_the_system_end_to_end() {
             ws.phase = Phase::Up;
             ws.members = [("kaaaaaaaa", "elena"), ("kbbbbbbbb", "kai")]
                 .iter()
-                .map(|(k, n)| (k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new(Agent::OpenCode) }))
+                .map(|(k, n)| (k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new("opencode".parse::<Agent>().unwrap()) }))
                 .collect();
             // AU104: the plugin's `session` call recorded `ses_E2E` as the member's main session.
             ws.members.get_mut("kaaaaaaaa").unwrap().agent_session = Some("ses_E2E".into());
@@ -2024,7 +2024,7 @@ fn session_args_follow_w4_and_the_pinned_help() {
     let help = help_names();
     let oc = OpenCode::default();
     let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
-    let names = zygo_workspace::args::session_flags(Agent::OpenCode);
+    let names = zygo_workspace::args::session_flags("opencode".parse::<Agent>().unwrap());
     assert_eq!(names, ["-c", "--continue", "-s", "--session", "--fork"]);
     for f in names {
         assert!(help.contains(f), "{f} is not in the pinned --help");
@@ -2376,7 +2376,7 @@ fn plugin_sends_member_events_under_node() {
     assert_eq!(stdin_of(&r, "stdin-workspace-stop.json"), json!({"sessionID": sid, "cwd": "/r"}));
     let pre = std::fs::read(r.dir.join("stdin-workspace-pre-tool.json")).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&pre).unwrap(), json!({"sessionID": sid, "tool_name": "Agent", "cwd": "/r"}));
-    let i = HookInput::parse(Agent::OpenCode, &pre).unwrap();
+    let i = HookInput::parse("opencode".parse::<Agent>().unwrap(), &pre).unwrap();
     assert_eq!(i.tool_name.as_deref(), Some("Agent"));
     assert!(!i.has_agent_id);
 

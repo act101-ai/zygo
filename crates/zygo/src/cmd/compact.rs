@@ -171,7 +171,7 @@ pub(crate) mod tests {
         let h = Proxy::start_local(Arc::new(m)).unwrap();
         let g = h
             .create_session(SessionRequest {
-                agent: Agent::ClaudeCode,
+                agent: Agent::DEFAULT,
                 agent_version: "2.1.328".into(),
                 profile: None,
                 passthrough: false,
@@ -267,7 +267,7 @@ pub(crate) mod tests {
     #[test]
     fn opencode_refused_first() {
         let d = TempDir::new().unwrap();
-        let t = usage_text(run(&ctx(d.path(), None), &v(&["frob"]), None, Some(Agent::OpenCode)));
+        let t = usage_text(run(&ctx(d.path(), None), &v(&["frob"]), None, Some("opencode".parse::<Agent>().unwrap())));
         assert_eq!(t, "OpenCode reads its window at start; relaunch with zygo opencode --compact <n>");
     }
 

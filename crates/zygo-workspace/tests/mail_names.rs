@@ -34,7 +34,7 @@ fn ws() -> Workspace {
     ws.name = "app".into(); ws.common_dir = "/srv/app/.git".into(); ws.main_root = "/srv/app".into();
     ws.tmux_session = "zygo-app".into(); ws.loadout = "solo".into(); ws.phase = Phase::Up;
     for (k, n) in [(LEAD, Some("lead")), (ELENA, Some("elena")), (ANON, None), (BAD, Some("Bad_Name"))] {
-        let mut m = MemberRecord::new(Agent::ClaudeCode);
+        let mut m = MemberRecord::new(Agent::DEFAULT);
         m.name = n.map(String::from);
         ws.members.insert(k.into(), m);
     }

@@ -413,7 +413,7 @@ impl Machine {
             ws.phase = Phase::Up;
             ws.members.clear();
             for (key, name) in members {
-                let mut m = MemberRecord::new(Agent::ClaudeCode);
+                let mut m = MemberRecord::new(Agent::DEFAULT);
                 m.name = Some(name.to_string());
                 m.zygo_session = Some(format!("s{name}"));
                 ws.members.insert(key.to_string(), m);
