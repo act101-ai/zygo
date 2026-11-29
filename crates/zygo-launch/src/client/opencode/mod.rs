@@ -22,6 +22,18 @@ const DEFAULT_WINDOW: u64 = 200_000;
 /// The generated plugin; `__ZYGO_PATH__` is replaced by the zygo path as a JSON string.
 const PLUGIN: &str = include_str!("opencode-plugin.js");
 
+/// The client id of this adapter's row in `client::ADAPTERS` (K§6.1.1); the descriptor's `id`.
+pub const ID: &str = "opencode";
+
+/// The adapter of this client for one launch (its row in `client::ADAPTERS`).
+pub fn adapter(zygo: PathBuf) -> Box<dyn AgentAdapter> {
+    Box::new(OpenCode::new(zygo))
+}
+
+fn this_client() -> Agent {
+    ID.parse().expect("the adapter's ID is the id of a client of Agent::ALL")
+}
+
 pub struct OpenCode {
     pub zygo: PathBuf,
 }
@@ -169,7 +181,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, disabled:
     }
     agent.extend(d.agents.clone());
     let mut mcp = Map::new();
-    mcp.insert("zygo".into(), json!({ "type": "local", "command": [zygo, "mcp", "--agent", "opencode"] }));
+    mcp.insert("zygo".into(), json!({ "type": "local", "command": [zygo, "mcp", "--agent", this_client().spec().id] }));
     mcp.extend(d.mcp.clone());
     let small = if c.roles.contains_key("read") { "read" } else { &c.main_role };
     let mut cfg = json!({
@@ -427,13 +439,13 @@ fn role_of_agent(name: &str) -> &str {
 
 impl AgentAdapter for OpenCode {
     fn agent(&self) -> Agent {
-        Agent::OpenCode
+        this_client()
     }
     fn program(&self) -> &str {
-        "opencode"
+        this_client().spec().program
     }
     fn install_hint(&self) -> &str {
-        "zygo: opencode was not found on PATH; install OpenCode: https://opencode.ai/docs/"
+        this_client().spec().install_hint
     }
     fn picked_model(&self, args: &[String]) -> Option<String> {
         let (mut model, mut agent): (Option<&str>, Option<&str>) = (None, None);
@@ -509,7 +521,7 @@ impl AgentAdapter for OpenCode {
         Ok(())
     }
     fn has_session_arg(&self, args: &[String]) -> bool {
-        zygo_workspace::args::has_session_arg(Agent::OpenCode, args)
+        zygo_workspace::args::has_session_arg(this_client(), args)
     }
     /// `--session=<id>`: one token, so an id that starts with `-` stays the value; OpenCode 1.19.6 binds the `=` form
     /// to the session option (probe 2026-11-22, AU3).

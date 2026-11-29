@@ -8,6 +8,50 @@ use zygo_core::Agent;
 use crate::adapter::AgentAdapter;
 use crate::env::Env;
 
+/// Makes a client's adapter for one launch; the argument is the zygo binary that the hooks and the plugin run.
+pub type MakeAdapter = fn(PathBuf) -> Box<dyn AgentAdapter>;
+
+/// The behavior registry (K§6.1.1, upper layer): one row per client of `Agent::ALL`, keyed by client id.
+pub const ADAPTERS: &[(&str, MakeAdapter)] = &[(claude_code::ID, claude_code::adapter), (opencode::ID, opencode::adapter)];
+
+/// The adapter of `agent` for one launch, from its row of [`ADAPTERS`]; `zygo` is the zygo binary that the hooks and
+/// the plugin run.
+pub fn adapter_for(agent: Agent, zygo: PathBuf) -> Box<dyn AgentAdapter> {
+    let id = agent.spec().id;
+    match ADAPTERS.iter().find(|(row, _)| *row == id) {
+        Some((_, make)) => make(zygo),
+        None => panic!("client {id}: no row in the adapter table (test the_adapter_table_has_one_row_per_client)"),
+    }
+}
+
+/// The faults of an adapter table with the row ids `rows` (K§6.1.1): for each client of `Agent::ALL`, in that order,
+/// no row or more than one row; then, in row order, each row whose id is not the id of a client of `Agent::ALL`.
+pub fn table_faults(rows: &[&str]) -> Vec<String> {
+    let mut faults = Vec::new();
+    for a in Agent::ALL {
+        let id = a.spec().id;
+        match rows.iter().filter(|r| **r == id).count() {
+            0 => faults.push(format!("client {id}: no row in the adapter table")),
+            1 => {}
+            n => faults.push(format!("client {id}: {n} rows in the adapter table")),
+        }
+    }
+    for row in rows {
+        if !Agent::ALL.iter().any(|a| a.spec().id == *row) {
+            faults.push(format!("adapter row {row}: no client of Agent::ALL has this id"));
+        }
+    }
+    faults
+}
+
+/// AU61 (D8, at a resume): `None` when the launch `PATH` has `program`; else `saved` when it is an existing file.
+pub fn saved_program(env: &Env, program: &str, saved: Option<&Path>, cwd: &Path) -> Option<PathBuf> {
+    if which::which_in(program, env.get("PATH"), cwd).is_ok() {
+        return None;
+    }
+    saved.filter(|p| p.is_file()).map(Path::to_path_buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
