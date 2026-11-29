@@ -9,7 +9,6 @@ use zygo_core::Agent;
 use zygo_proxy::client::ClientError;
 
 pub mod attach;
-pub mod claude;
 pub mod client;
 pub mod compact;
 pub mod compact_tool;
@@ -27,7 +26,6 @@ pub mod mail;
 pub mod marketplace;
 pub mod mcp;
 pub mod member;
-pub mod opencode;
 pub mod plugin;
 pub mod plugins;
 pub mod profile;
@@ -48,6 +46,8 @@ mod workspace_files;
 pub mod ws;
 
 pub use zygo_config::display::EscapedLines;
+use client::claude_code::Launch;
+use client::opencode::LaunchOpenCode;
 use verbs::{VerbCtx, VERBS};
 
 /// Writes `text` to stdout and flushes. A closed reader (`BrokenPipe`) ends the write silently; any other error is one
@@ -217,56 +217,6 @@ struct VerbArgs {
     /// Also write the change to user config
     #[arg(long)]
     save: bool,
-}
-
-#[derive(Args)]
-pub(crate) struct Launch {
-    /// Model profile
-    #[arg(long)]
-    pub(crate) profile: Option<String>,
-    /// Use the passthrough credential
-    #[arg(long, hide = false)]
-    pub(crate) passthrough: bool,
-    /// Server URL
-    #[arg(long)]
-    pub(crate) server: Option<String>,
-    /// Compaction window in tokens, or off
-    #[arg(long)]
-    pub(crate) compact: Option<String>,
-    /// Skip permission prompts
-    #[arg(long)]
-    pub(crate) yolo: bool,
-    /// Claude Code config directory (sets CLAUDE_CONFIG_DIR)
-    #[arg(long)]
-    pub(crate) config_dir: Option<String>,
-    /// Member name in a workspace pane (M§6)
-    #[arg(long)]
-    pub(crate) name: Option<String>,
-    /// R§7.4: the saved pin of a `ws run` start; never a flag.
-    #[arg(skip)]
-    pub(crate) definition: Option<zygo_config::repo_def::Pin>,
-    /// Arguments passed to the agent
-    #[arg(last = true)]
-    pub(crate) rest: Vec<String>,
-}
-
-#[derive(Args)]
-pub(crate) struct LaunchOpenCode {
-    #[arg(long)]
-    pub(crate) profile: Option<String>,
-    #[arg(long)]
-    pub(crate) server: Option<String>,
-    #[arg(long)]
-    pub(crate) compact: Option<String>,
-    #[arg(long)]
-    pub(crate) yolo: bool,
-    #[arg(long)]
-    pub(crate) name: Option<String>,
-    /// R§7.4: the saved pin of a `ws run` start; never a flag.
-    #[arg(skip)]
-    pub(crate) definition: Option<zygo_config::repo_def::Pin>,
-    #[arg(last = true)]
-    pub(crate) rest: Vec<String>,
 }
 
 /// The `--compact` error line shared by the launch subcommands (exit 2).
@@ -607,8 +557,8 @@ pub fn run() -> i32 {
         c => c,
     };
     let verb = match &command {
-        Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| claude::run(l)),
-        Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| opencode::run(a)),
+        Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| client::claude_code::run(l)),
+        Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| client::opencode::run(a)),
         Cmd::Serve { .. } => return serve::run(),
         Cmd::Doctor => return doctor::run(),
         Cmd::Plugin { sub: PluginCmd::Check { dir } } => return plugin::run(dir),

@@ -11,7 +11,6 @@ use zygo_core::esc;
 use zygo_core::paths::Paths;
 use zygo_core::session_view::{ResumeNote, SubagentRef};
 use zygo_hooks::workspace::snapshot_child;
-use zygo_core::Agent;
 use zygo_launch::client::adapter_for;
 use zygo_launch::env::Env;
 use zygo_launch::launcher::AgentSession;
@@ -26,7 +25,8 @@ use zygo_workspace::snapshot::{self, SkipReason, SnapshotOutcome, HOOK_WAIT, OP_
 use zygo_workspace::state::{CompactOverride, MemberRecord, Store, Workspace};
 
 use super::member::{self, MemberCtx};
-use super::{cwd_or_exit, op5_exit, print_err, tmux_program, Launch, LaunchOpenCode};
+use super::client::shim_for;
+use super::{cwd_or_exit, op5_exit, print_err, tmux_program};
 
 #[derive(clap::Args)]
 pub struct WsArgs {
@@ -593,45 +593,11 @@ pub(crate) fn resume_note(rec: &MemberRecord, resumed: Option<&str>) -> Option<R
     })
 }
 
-/// W§8.2 step 2: the launch options of the saved launch of `rec`, as `ws run` and a restore build them: the flags of
-/// [`launch_of`] (Claude Code) or [`launch_open_code_of`] (OpenCode), mapped by that agent's `launch_opts`. `resumed`:
-/// the launch resumes the member's agent session.
+/// W§8.2 step 2: the launch options of the saved launch of `rec`, as `ws run` and a restore build them: the
+/// `member_launch_opts` of the client's row of the shim table (`client::shim_for`, K§6.1.1). `resumed`: the launch
+/// resumes the member's agent session.
 pub fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
-    match rec.launch.kind {
-        Agent::ClaudeCode => super::claude::launch_opts(&launch_of(rec, resumed), env, cwd, paths),
-        Agent::OpenCode => super::opencode::launch_opts(&launch_open_code_of(rec), env, cwd, paths),
-    }
-}
-
-/// The `zygo claude` flags of a saved member launch (AU45): the saved fields, the AU32 compaction, at a resume no
-/// `--config-dir` (AU61: `ws run` sets the saved `CLAUDE_CONFIG_DIR` itself), and the saved pin (R§7.4).
-pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
-    let l = &rec.launch;
-    Launch {
-        profile: l.profile.clone(),
-        passthrough: l.passthrough,
-        server: l.server.clone(),
-        compact: effective_compact(rec),
-        yolo: l.yolo,
-        config_dir: if resumed { None } else { l.config_dir.clone() },
-        name: None,
-        definition: l.definition.clone(),
-        rest: l.args.clone(),
-    }
-}
-
-/// The `zygo opencode` flags of a saved member launch (AU45, AU32), and the saved pin (R§7.4).
-pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
-    let l = &rec.launch;
-    LaunchOpenCode {
-        profile: l.profile.clone(),
-        server: l.server.clone(),
-        compact: effective_compact(rec),
-        yolo: l.yolo,
-        name: None,
-        definition: l.definition.clone(),
-        rest: l.args.clone(),
-    }
+    (shim_for(rec.launch.kind).member_launch_opts)(rec, resumed, env, cwd, paths)
 }
 
 /// AU61 (D8, OpenCode): the folder `<workspace cache>/<ws_id>/program/<pane>` that holds only the link `opencode` to
@@ -653,6 +619,8 @@ pub(crate) fn program_folder(paths: &Paths, ws_id: &str, pane: &str, saved: &Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::client::claude_code::launch_of;
+    use super::super::client::opencode::launch_open_code_of;
     use zygo_launch::client::{claude_code::saved_config_dir, saved_program};
     use std::ffi::{OsStr, OsString};
     use std::path::{Path, PathBuf};
@@ -696,9 +664,9 @@ mod tests {
             let mut r = MemberRecord::new(Agent::ClaudeCode);
             r.launch.compact = Some("300000".into());
             r.compact = o.clone();
-            let c = super::super::claude::launch_opts(&launch_of(&r, false), Env::default(), PathBuf::from("w"), paths()).unwrap();
+            let c = super::super::client::claude_code::launch_opts(&launch_of(&r, false), Env::default(), PathBuf::from("w"), paths()).unwrap();
             assert_eq!(c.compact, want, "{o:?}");
-            let c = super::super::opencode::launch_opts(&launch_open_code_of(&r), Env::default(), PathBuf::from("w"), paths()).unwrap();
+            let c = super::super::client::opencode::launch_opts(&launch_open_code_of(&r), Env::default(), PathBuf::from("w"), paths()).unwrap();
             assert_eq!(c.compact, want, "{o:?}");
         }
     }
@@ -850,8 +818,8 @@ mod tests {
         assert_eq!(launch_of(&r, false).definition.as_ref(), Some(&pin));
         assert_eq!(launch_of(&r, true).definition.as_ref(), Some(&pin));
         assert_eq!(launch_open_code_of(&r).definition.as_ref(), Some(&pin));
-        let c = super::super::claude::launch_opts(&launch_of(&r, true), Env::default(), PathBuf::from("w"), paths()).unwrap();
-        let o = super::super::opencode::launch_opts(&launch_open_code_of(&r), Env::default(), PathBuf::from("w"), paths()).unwrap();
+        let c = super::super::client::claude_code::launch_opts(&launch_of(&r, true), Env::default(), PathBuf::from("w"), paths()).unwrap();
+        let o = super::super::client::opencode::launch_opts(&launch_open_code_of(&r), Env::default(), PathBuf::from("w"), paths()).unwrap();
         assert_eq!((c.definition.as_ref(), o.definition.as_ref()), (Some(&pin), Some(&pin)));
         assert!(c.definition_out.is_none() && o.definition_out.is_none());
     }

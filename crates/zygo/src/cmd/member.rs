@@ -25,6 +25,7 @@ use zygo_workspace::{repair, snapshot, up};
 use zygo_workspace::identity::{valid_name, valid_ws_id};
 use zygo_workspace::state::{valid_session_id, MemberRecord, MemberState, Pending, Phase, StateError, Store, Workspace};
 
+use super::client::shim_for;
 use super::{print_err, tmux_program};
 
 /// A resume that fails with a non-zero code in less than this time from the agent's spawn failed fast (W§8.2 step 7).
@@ -630,57 +631,25 @@ pub(crate) fn quoted(p: &Path) -> String {
 }
 
 /// The command that resumes the agent session `id` of the member `rec` (D7, AU3, AU61, PW16): the `zygo` launch that
-/// reproduces the `ws run` resume of `rec`. Its flags are those of `ws::launch_of` (Claude Code) or
-/// `ws::launch_open_code_of` (OpenCode), the functions that `ws run` gives `launch_opts`: `--profile`,
-/// `--passthrough`, `--server` (the saved value), `--compact` (the effective compaction of AU32; none when cleared),
-/// `--yolo`. After `--` come the agent arguments of [`resume_argv`]: the saved `launch.args` with the resume tokens of
-/// the adapter where the launcher puts them. Each value is one shell word ([`shell_word`] of the raw bytes); a resume
-/// token is `<flag>=<id word>`. For Claude Code the command starts with `CLAUDE_CONFIG_DIR=<dir>` when the member has
-/// a config dir, else `env -u CLAUDE_CONFIG_DIR`, as `ws run` sets the variable at a resume (AU61).
+/// reproduces the `ws run` resume of `rec`. Its flags are the `resume_flags` of the client's shim
+/// (`client::shim_for`, K§6.1.1), from the flags that `ws run` gives `launch_opts`: `--profile`, `--passthrough`,
+/// `--server` (the saved value), `--compact` (the effective compaction of AU32; none when cleared), `--yolo`, each
+/// that the shim has. After `--` come the agent arguments of [`resume_argv`]: the saved `launch.args` with the resume
+/// tokens of the adapter where the launcher puts them. Each value is one shell word ([`shell_word`] of the raw bytes);
+/// a resume token is `<flag>=<id word>`. For a client with a config-folder variable (`ClientSpec::config_dir_env`) the
+/// command starts with `<var>=<dir>` when the member has a config dir, else `env -u <var>`, as `ws run` sets the
+/// variable at a resume (AU61).
 pub(crate) fn resume_command(rec: &MemberRecord, id: &str, config_dir: Option<&Path>) -> String {
     let word = |v: &str| shell_word(OsStr::new(v));
+    let (named, rest) = (shim_for(rec.launch.kind).resume_flags)(rec);
     let mut flags = String::new();
-    let mut flag = |name: &str, value: Option<&str>| match value {
-        Some(v) => flags.push_str(&format!(" --{name} {}", word(v))),
-        None => flags.push_str(&format!(" --{name}")),
-    };
-    let (args, inserted) = match rec.launch.kind {
-        Agent::ClaudeCode => {
-            let l = super::ws::launch_of(rec, true);
-            if let Some(p) = &l.profile {
-                flag("profile", Some(p));
-            }
-            if l.passthrough {
-                flag("passthrough", None);
-            }
-            if let Some(s) = &l.server {
-                flag("server", Some(s));
-            }
-            if let Some(c) = &l.compact {
-                flag("compact", Some(c));
-            }
-            if l.yolo {
-                flag("yolo", None);
-            }
-            resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &l.rest, id)
+    for (name, value) in &named {
+        match value {
+            Some(v) => flags.push_str(&format!(" --{name} {}", word(v))),
+            None => flags.push_str(&format!(" --{name}")),
         }
-        Agent::OpenCode => {
-            let l = super::ws::launch_open_code_of(rec);
-            if let Some(p) = &l.profile {
-                flag("profile", Some(p));
-            }
-            if let Some(s) = &l.server {
-                flag("server", Some(s));
-            }
-            if let Some(c) = &l.compact {
-                flag("compact", Some(c));
-            }
-            if l.yolo {
-                flag("yolo", None);
-            }
-            resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &l.rest, id)
-        }
-    };
+    }
+    let (args, inserted) = resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &rest, id);
     let words: Vec<String> = args
         .iter()
         .enumerate()
@@ -690,10 +659,12 @@ pub(crate) fn resume_command(rec: &MemberRecord, id: &str, config_dir: Option<&P
         })
         .collect();
     let tail = format!("{flags} -- {}", words.join(" "));
-    match (rec.launch.kind, config_dir) {
-        (Agent::ClaudeCode, Some(d)) => format!("CLAUDE_CONFIG_DIR={} zygo claude{tail}", quoted(d)),
-        (Agent::ClaudeCode, None) => format!("env -u CLAUDE_CONFIG_DIR zygo claude{tail}"),
-        (Agent::OpenCode, _) => format!("zygo opencode{tail}"),
+    let spec = rec.launch.kind.spec();
+    let verb = spec.verb;
+    match (spec.config_dir_env, config_dir) {
+        (Some(var), Some(d)) => format!("{var}={} zygo {verb}{tail}", quoted(d)),
+        (Some(var), None) => format!("env -u {var} zygo {verb}{tail}"),
+        (None, _) => format!("zygo {verb}{tail}"),
     }
 }
 
