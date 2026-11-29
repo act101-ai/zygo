@@ -195,13 +195,15 @@ fn spawn_not_found(message: &str) -> bool {
     code.map(std::io::Error::from_raw_os_error).is_some_and(|e| e.kind() == kind && e.to_string() == message)
 }
 
-pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
+/// §8.1 A-13, K§6.2.7: the version line of each client of `specs` that is `client::listed`, in order; `probe` runs
+/// `<program> --version`.
+pub fn agent_lines(specs: &[&ClientSpec], probe: &dyn Fn(&str) -> Probe) -> Vec<String> {
     let mut out = Vec::new();
-    for agent in Agent::ALL {
-        let program = agent.spec().program;
-        let min = zygo_config::builtin::min_agent_version(agent);
-        let name = agent.as_str();
-        let probe = (env.probe)(program);
+    for spec in specs.iter().filter(|s| super::client::listed(s)) {
+        let program = spec.program;
+        let min = Version::parse(spec.min_version).expect("minimum version is semver");
+        let name = spec.id;
+        let probe = probe(program);
         out.push(match (&probe, parsed_version(&probe)) {
             (Probe::NotFound, _) => format!("agent {name}: not found"),
             (_, None) => format!("agent {name}: unknown (minimum {min})"),
@@ -209,6 +211,11 @@ pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
             (_, Some(v)) => format!("agent {name}: {v} (minimum {min})"),
         });
     }
+    out
+}
+
+pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
+    let mut out = agent_lines(&Agent::ALL.map(Agent::spec), env.probe);
     let compiled = compiled_act_lite_version();
     let probe = (env.probe)("act-lite");
     out.push(match (&probe, parsed_version(&probe)) {

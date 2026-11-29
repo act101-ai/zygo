@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use zygo_core::paths::Paths;
-use zygo_core::Agent;
+use zygo_core::{Agent, ClientSpec};
 use zygo_launch::env::Env;
 use zygo_launch::LaunchOpts;
 use zygo_workspace::state::MemberRecord;
@@ -36,6 +36,11 @@ pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
         .iter()
         .find(|s| s.id == id)
         .unwrap_or_else(|| panic!("client {id}: no row in the shim table (test the_shim_table_has_one_row_per_client)"))
+}
+
+/// K§6.2.7: a client is listed by `zygo --help` and `zygo doctor` only when its descriptor is supported.
+pub fn listed(spec: &ClientSpec) -> bool {
+    spec.supported
 }
 
 #[cfg(test)]
