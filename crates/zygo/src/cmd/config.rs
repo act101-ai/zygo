@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use zygo_config::layers::seg;
 use zygo_config::repo_def::SystemGit;
-use zygo_config::check::{check_with, RepositoryLoadout};
+use zygo_config::check::{check_with, release_violations, RepositoryLoadout, PREVIEW_CLIENT};
 use zygo_config::{load, Config, KeyRef, Layer, LoadContext, Merged, Severity, Violation};
 use zygo_core::exit::ExitCode;
 use zygo_core::paths::Paths;
@@ -266,6 +266,7 @@ fn run_in(tokens: &[String], ctx: &LoadContext, s: &dyn SecretStore, team: &dyn 
         Sub::Check => {
             let mut violations = check_with(&merged.config, repository_of(&v.state));
             violations.extend(loadout_checks(&merged.config, &base));
+            violations.extend(release_violations(&merged.config, std::env::var(PREVIEW_CLIENT).ok().as_deref(), &Agent::ALL.map(Agent::spec)));
             // R§10 `config check`: an invalid definition is one warning, so the exit status stays that of the config;
             // an unread one is its line on stderr; the other states print nothing here.
             match &v.state {
