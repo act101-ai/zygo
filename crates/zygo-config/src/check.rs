@@ -5,7 +5,7 @@ use zygo_core::ids::{reserved_member_name, valid_member_name};
 
 use crate::layers::{join, seg};
 use crate::profile::valid_name;
-use crate::schema::{parse_duration, parse_sync_gap, valid_mail_host, valid_sync_branch, BUILTIN_LOADOUT, Config, KeyRef, JOBS, LOADOUT_KINDS, Reasoning, REPOSITORY_LOADOUT, STATUSLINE_STYLES};
+use crate::schema::{kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_passthrough, takes_pool, valid_mail_host, valid_sync_branch, BUILTIN_LOADOUT, Config, KeyRef, JOBS, LOADOUT_KINDS, Reasoning, REPOSITORY_LOADOUT, STATUSLINE_STYLES};
 
 const MAIL_HOST_FORM: &str = "must match ^[a-z0-9][a-z0-9-]{0,31}$";
 const MAIL_SYNC_FORM: &str = "must match ^zygo/[a-z0-9][a-z0-9-]{0,31}$";
@@ -216,11 +216,15 @@ pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation>
 
 /// The structural rules of `[workspace]` and `[loadout.<name>]` (workspaces design W§11). The rules that need the
 /// launch-argument filter or the compact-window parser are not here: this crate depends on neither (AU103).
-/// `job` only on an agent pane (`claude-code`, `opencode`) and a refused `job` takes no orchestrator slot (R§9.1).
+/// `job` only on an agent pane (a client id) and a refused `job` takes no orchestrator slot (R§9.1).
 /// `default_loadout = "repository"` with no user table follows `repository` (R§10 `zygo config check` row, FX-29).
 fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Severity, String, String)> {
-    const CLAUDE_ONLY: &str = "only with kind = \"claude-code\"";
-    const AGENT_ONLY: &str = "only with kind = \"claude-code\" or \"opencode\"";
+    let quoted = |kinds: &[&str]| kinds.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>();
+    let only_with = |f: fn(&zygo_core::ClientSpec) -> bool| format!("only with kind = {}", or_list(&quoted(&kinds_where(f))));
+    let passthrough_only = only_with(takes_passthrough);
+    let config_dir_only = only_with(takes_config_dir);
+    let pool_only = only_with(takes_pool);
+    let agent_only = only_with(|_| true);
     let mut v = Vec::new();
     let default = cfg.workspace.default_loadout.as_str();
     if default != BUILTIN_LOADOUT && !cfg.loadout.contains_key(default) {
@@ -250,21 +254,20 @@ fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Sever
             }
             for (pi, p) in w.pane.iter().enumerate() {
                 let pp = format!("{wp}.pane[{pi}]");
-                let claude = p.kind == "claude-code";
-                let agent = claude || p.kind == "opencode";
+                let spec = p.kind.parse::<zygo_core::Agent>().ok().map(zygo_core::Agent::spec);
+                let agent = spec.is_some();
                 if !LOADOUT_KINDS.contains(&p.kind.as_str()) {
-                    let [claude_code, opencode, shell] = LOADOUT_KINDS;
-                    v.push((Severity::Error, format!("{pp}.kind"), format!("must be \"{claude_code}\", \"{opencode}\" or \"{shell}\"")));
+                    v.push((Severity::Error, format!("{pp}.kind"), format!("must be {}", or_list(&quoted(&LOADOUT_KINDS)))));
                 }
-                if p.passthrough && !claude {
-                    v.push((Severity::Error, format!("{pp}.passthrough"), CLAUDE_ONLY.into()));
+                if p.passthrough && !spec.is_some_and(takes_passthrough) {
+                    v.push((Severity::Error, format!("{pp}.passthrough"), passthrough_only.clone()));
                 }
-                if p.config_dir.is_some() && !claude {
-                    v.push((Severity::Error, format!("{pp}.config_dir"), CLAUDE_ONLY.into()));
+                if p.config_dir.is_some() && !spec.is_some_and(takes_config_dir) {
+                    v.push((Severity::Error, format!("{pp}.config_dir"), config_dir_only.clone()));
                 }
                 if let Some(job) = p.job.as_deref() {
                     if !agent {
-                        v.push((Severity::Error, format!("{pp}.job"), AGENT_ONLY.into()));
+                        v.push((Severity::Error, format!("{pp}.job"), agent_only.clone()));
                     } else if !JOBS.contains(&job) {
                         let [orch, worker] = JOBS;
                         v.push((Severity::Error, format!("{pp}.job"), format!("must be \"{orch}\" or \"{worker}\"")));
@@ -275,8 +278,8 @@ fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Sever
                         orchestrator = true;
                     }
                 }
-                if p.pool && !claude {
-                    v.push((Severity::Error, format!("{pp}.pool"), CLAUDE_ONLY.into()));
+                if p.pool && !spec.is_some_and(takes_pool) {
+                    v.push((Severity::Error, format!("{pp}.pool"), pool_only.clone()));
                 }
                 if p.pool && p.config_dir.is_some() {
                     v.push((Severity::Error, format!("{pp}.pool"), "not with config_dir".into()));
@@ -288,7 +291,7 @@ fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Sever
                 if let Some(n) = &p.name {
                     // a shell pane has no member record (W AU53): its name has no effect
                     let msg = if p.kind == "shell" {
-                        Some(AGENT_ONLY)
+                        Some(agent_only.as_str())
                     } else if reserved_member_name(n) {
                         Some("is reserved")
                     } else if !valid_member_name(n) {

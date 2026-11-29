@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use zygo_core::Agent;
+
 use super::{Definition, MemberDef};
 use crate::{Loadout, LoadoutPane, LoadoutWindow};
 
@@ -16,7 +18,7 @@ pub fn repository_loadout(def: &Definition) -> Option<Loadout> {
     let mut pane: Vec<LoadoutPane> = members
         .into_iter()
         .map(|(name, m)| LoadoutPane {
-            kind: m.kind.unwrap_or_else(|| "claude-code".into()),
+            kind: m.kind.unwrap_or_else(|| Agent::DEFAULT.spec().id.into()),
             name: Some(name),
             job: Some(m.job.unwrap_or_else(|| "worker".into())),
             profile: m.profile,
@@ -32,10 +34,10 @@ pub fn repository_loadout(def: &Definition) -> Option<Loadout> {
     Some(Loadout { window: vec![LoadoutWindow { name: None, layout: Some(layout), pane }] })
 }
 
-/// R§9.2: `orchestrator` and `worker-1` to `worker-4`, each a claude-code member with a pool directory.
+/// R§9.2: `orchestrator` and `worker-1` to `worker-4`, each a member of the default client (`Agent::DEFAULT`) with a pool directory.
 fn default_set() -> BTreeMap<String, MemberDef> {
     let member = |job: &str| MemberDef {
-        kind: Some("claude-code".into()),
+        kind: Some(Agent::DEFAULT.spec().id.into()),
         job: Some(job.into()),
         profile: None,
         pool: true,
