@@ -12,7 +12,9 @@ use zygo_proxy::session::SessionConfig;
 use zygo_work::policy::Policy;
 use zygo_workspace::args::occurrences;
 
-use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight};
+use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, Resumed};
+use crate::client::saved_program;
+use crate::env::Env;
 
 const PT_MODEL: &str = "--passthrough sends model names to the vendor; use a vendor model id";
 const PT_BARE: &str = "--passthrough does not work with --bare: bare mode reads only API keys";
@@ -45,6 +47,17 @@ pub fn adapter(zygo: PathBuf) -> Box<dyn AgentAdapter> {
 
 fn this_client() -> Agent {
     ID.parse().expect("the adapter's ID is the id of a client of Agent::ALL")
+}
+
+/// AU61, PW16 (D8, at a resume): removes the descriptor's config-folder variable (`ClientSpec::config_dir_env`) from
+/// `env`, then sets it to `saved` when there is one.
+pub fn saved_config_dir(env: &mut Env, saved: Option<&Path>) {
+    let Some(var) = this_client().spec().config_dir_env else { return };
+    let same = |n: &std::ffi::OsStr| if cfg!(windows) { n.to_str().is_some_and(|n| n.eq_ignore_ascii_case(var)) } else { n == var };
+    env.0.retain(|(k, _)| !same(k));
+    if let Some(s) = saved {
+        env.0.push((var.into(), s.as_os_str().to_os_string()));
+    }
 }
 
 /// Claude Code's bare-mode variable (`CLAUDE_CODE_SIMPLE`) and its own rule for the value, from the descriptor
@@ -732,5 +745,12 @@ impl AgentAdapter for ClaudeCode {
     /// uses the `=` form for optional values of the same parser (`--debug=hooks,mcp`, `--tmux=classic`).
     fn resume_args(&self, id: &str) -> Vec<String> {
         vec![format!("--resume={id}")]
+    }
+    fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
+        saved_config_dir(r.env, r.config_dir);
+        match saved_program(r.env, &self.program, r.program, r.cwd).as_deref().and_then(Path::to_str) {
+            Some(p) => Resumed::Adapter(Box::new(ClaudeCode::new(p, self.managed_settings.clone(), self.zygo.clone()))),
+            None => Resumed::Keep,
+        }
     }
 }

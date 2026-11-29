@@ -16,6 +16,7 @@ use zygo_core::exit::ExitCode;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
+use zygo_core::ClientSpec;
 use zygo_hooks::statusline::render::{glyphs, icon_set, IconSet};
 use zygo_mail_sync::identity::Stop;
 use zygo_plugins::check::esc;
@@ -380,7 +381,14 @@ fn icon_line(active: IconSet) -> String {
     format!("icons: {name} set ({other}); test: {}", test.join(" "))
 }
 
-/// §15.3 last bullet and §17: the plugin store, the selected plugins, and the same plugins in Claude Code's own config.
+/// The client whose config folder holds its own installed-plugins file (`ClientSpec::installed_plugins`, K§6.1.2
+/// concern 6).
+fn own_plugins_client() -> Option<&'static ClientSpec> {
+    Agent::ALL.iter().map(|a| a.spec()).find(|s| s.installed_plugins.is_some())
+}
+
+/// §15.3 last bullet and §17: the plugin store, the selected plugins, and the same plugins in the client's own config
+/// (`ClientSpec::installed_plugins`).
 fn plugin_lines(env: &Env, merged: &Merged, out: &mut Vec<String>) {
     let st = state(&env.paths.plugin_store);
     out.push(match &st.manifest {
@@ -388,7 +396,11 @@ fn plugin_lines(env: &Env, merged: &Merged, out: &mut Vec<String>) {
         ManifestState::Invalid(why) => format!("plugin store: manifest invalid ({})", esc(why.lines().next().unwrap_or_default())),
         ManifestState::Valid => format!("plugin store: manifest valid, plugins: {}", st.plugins.len()),
     });
-    let own = env.claude_config_dir.as_ref().map(|d| d.join("plugins").join("installed_plugins.json"));
+    let own = env
+        .claude_config_dir
+        .as_ref()
+        .zip(own_plugins_client().and_then(|s| s.installed_plugins))
+        .map(|(d, parts)| parts.iter().fold(d.clone(), |p, part| p.join(part)));
     let mut own_keys = Vec::new();
     if let Some(path) = &own {
         match std::fs::read(path) {
@@ -456,8 +468,13 @@ pub fn run() -> i32 {
     };
     let secrets = default_store(&paths);
     let search_path = std::env::var_os("PATH");
-    let claude_config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|h| h.join(".claude")));
+    let claude_config_dir = own_plugins_client().and_then(|s| {
+        s.config_dir_env
+            .and_then(std::env::var_os)
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|h| h.join(s.config_dir)))
+    });
     let probe_path = search_path.clone();
     let mut lines = report(
         &Env {

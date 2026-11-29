@@ -2,7 +2,7 @@
 
 use std::any::Any;
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -71,6 +71,32 @@ pub trait AgentAdapter {
     fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
         crate::env::child_env(parent, cfg, self.agent().spec(), set)
     }
+    /// The client's resume preparation (W§8.3, AU61, D8); by default none.
+    fn prepare_resume(&self, _r: &mut ResumeCtx<'_>) -> Resumed {
+        Resumed::Keep
+    }
+}
+
+/// What `prepare_resume` reads and changes at a member resume (W§8.3, AU61, D8).
+pub struct ResumeCtx<'a> {
+    /// The launch environment; the adapter may change it.
+    pub env: &'a mut Env,
+    pub cwd: &'a Path,
+    /// The config folder saved at the member start (AU61, PW16).
+    pub config_dir: Option<&'a Path>,
+    /// The program saved at the member start (AU61).
+    pub program: Option<&'a Path>,
+}
+
+/// The outcome of `prepare_resume`.
+pub enum Resumed {
+    /// Launch with this adapter as it is.
+    Keep,
+    /// Launch with this adapter instead (the saved program).
+    Adapter(Box<dyn AgentAdapter>),
+    /// Launch with this adapter and the folder of this saved program at the end of `PATH` (D8); the caller makes the
+    /// folder in the workspace cache.
+    ProgramFolder(PathBuf),
 }
 
 /// The delivered plugins of one launch, as the adapter's own type (`Snapshot`, `Delivered`), carried type-erased in

@@ -11,7 +11,8 @@ use zygo_plugins::snapshot::{command_found, Delivered};
 use zygo_plugins::{embedded, store};
 use zygo_proxy::client::WindowArg;
 
-use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight};
+use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, Resumed};
+use crate::client::saved_program;
 
 /// OpenCode's built-in agents: name, the role it runs, and whether it is a primary agent.
 const BUILTIN: [(&str, &str, bool); 4] = [("build", "lead", true), ("plan", "plan", true), ("general", "code", false), ("explore", "read", false)];
@@ -524,6 +525,9 @@ impl AgentAdapter for OpenCode {
     /// to the session option (probe 2026-11-22, AU3).
     fn resume_args(&self, id: &str) -> Vec<String> {
         vec![format!("--session={id}")]
+    }
+    fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
+        saved_program(r.env, self.program(), r.program, r.cwd).map_or(Resumed::Keep, Resumed::ProgramFolder)
     }
 }
 

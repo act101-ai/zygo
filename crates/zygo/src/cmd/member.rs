@@ -14,9 +14,8 @@ use zygo_core::session_dir::{write_atomic, SessionDir};
 use zygo_core::session_view::Member;
 use zygo_core::Agent;
 use zygo_launch::env::Env;
-use zygo_launch::client::claude_code::{simple_mode, ClaudeCode};
+use zygo_launch::client::{adapter_for, claude_code::simple_mode};
 use zygo_launch::launcher::{resume_argv, AgentSession, LaunchOutcome, NotMember, StopLaunch};
-use zygo_launch::client::opencode::OpenCode;
 use zygo_launch::{AgentAdapter, LaunchOpts, Launcher};
 use zygo_proxy::client::{SessionClient, SessionSettings};
 use zygo_workspace::{admin, args};
@@ -663,7 +662,7 @@ pub(crate) fn resume_command(rec: &MemberRecord, id: &str, config_dir: Option<&P
             if l.yolo {
                 flag("yolo", None);
             }
-            resume_argv(&ClaudeCode::for_zygo(PathBuf::new()), &l.rest, id)
+            resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &l.rest, id)
         }
         Agent::OpenCode => {
             let l = super::ws::launch_open_code_of(rec);
@@ -679,7 +678,7 @@ pub(crate) fn resume_command(rec: &MemberRecord, id: &str, config_dir: Option<&P
             if l.yolo {
                 flag("yolo", None);
             }
-            resume_argv(&OpenCode::new(PathBuf::new()), &l.rest, id)
+            resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &l.rest, id)
         }
     };
     let words: Vec<String> = args
