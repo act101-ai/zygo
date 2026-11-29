@@ -87,7 +87,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
     };
     let view = SessionView {
         session: "s-n32".into(),
-        agent: Agent::DEFAULT,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         main_role: "lead".into(),
         effective_role: Some("lead".into()),
         role_prompt: None,
@@ -116,7 +116,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
         mcp: vec![],
     };
     LaunchCtx {
-        agent: Agent::DEFAULT,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         program: PathBuf::from("claude"),
         agent_version: "2.1.328".into(),
         cfg,
@@ -1819,7 +1819,7 @@ fn settings_after_double_dash_is_not_a_flag() {
 fn session_args_follow_w4_and_the_pinned_help() {
     let help = help_names();
     let cc = ClaudeCode::default();
-    let names = zygo_workspace::args::session_flags(Agent::DEFAULT);
+    let names = zygo_workspace::args::session_flags("claude-code".parse::<Agent>().unwrap());
     assert_eq!(names, ["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--cloud", "--teleport", "--remote"]);
     let binary = binary_option_names();
     for f in names {
@@ -1842,7 +1842,7 @@ fn session_args_follow_w4_and_the_pinned_help() {
         assert!(help.contains(a[0].split('=').next().unwrap()), "{}", a[0]);
         // the parse check: W4's walk reads one session flag with the value `U1`
         assert!(cc.has_session_arg(&a), "{a:?}");
-        let o = zygo_workspace::args::occurrences(Agent::DEFAULT, &a);
+        let o = zygo_workspace::args::occurrences("claude-code".parse::<Agent>().unwrap(), &a);
         assert_eq!(o.iter().map(|o| (o.name, o.values.clone())).collect::<Vec<_>>(), [(name, strings(&["U1"]))]);
     }
 }
@@ -1889,7 +1889,7 @@ fn user_settings_rule_is_public_and_stops_at_double_dash() {
 struct Bare;
 impl AgentAdapter for Bare {
     fn agent(&self) -> Agent {
-        Agent::DEFAULT
+        "claude-code".parse::<Agent>().unwrap()
     }
     fn program(&self) -> &str {
         "bare"

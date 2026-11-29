@@ -171,7 +171,7 @@ pub(crate) mod tests {
         let h = Proxy::start_local(Arc::new(m)).unwrap();
         let g = h
             .create_session(SessionRequest {
-                agent: Agent::DEFAULT,
+                agent: "claude-code".parse::<Agent>().unwrap(),
                 agent_version: "2.1.328".into(),
                 profile: None,
                 passthrough: false,

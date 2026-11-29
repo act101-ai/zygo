@@ -93,7 +93,7 @@ fn start(cfg: Merged) -> (ProxyHandle, Arc<ManualClock>, String, String) {
 
 fn req() -> SessionRequest {
     SessionRequest {
-        agent: Agent::DEFAULT,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         agent_version: "2.1.328".into(),
         profile: None,
         passthrough: false,

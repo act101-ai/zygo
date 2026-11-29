@@ -181,10 +181,7 @@ pub fn mock_upstream() -> (u16, Arc<Mutex<Vec<String>>>) {
 /// `prelude = "trap '' TERM"` gives a stub that ignores SIGTERM.
 pub fn per_pane_agent(h: &Harness, kind: Agent, prelude: &str) {
     use std::os::unix::fs::PermissionsExt;
-    let name = match kind {
-        Agent::DEFAULT => "claude",
-        _ => "opencode",
-    };
+    let name = kind.spec().program;
     let root = h.root().display().to_string();
     let body = format!(
         "#!/bin/sh\n\
@@ -209,7 +206,7 @@ pub fn per_pane_agent(h: &Harness, kind: Agent, prelude: &str) {
 
 /// [`per_pane_agent`] for Claude Code.
 pub fn per_pane_claude(h: &Harness, prelude: &str) {
-    per_pane_agent(h, Agent::DEFAULT, prelude)
+    per_pane_agent(h, "claude-code".parse::<Agent>().unwrap(), prelude)
 }
 
 /// The stub output folder of the pane `key`.

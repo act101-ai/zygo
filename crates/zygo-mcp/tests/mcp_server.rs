@@ -42,7 +42,7 @@ fn tools() -> Vec<Box<dyn Tool>> { vec![Box::new(Echo), Box::new(Boom), Box::new
 
 fn run(input: &[u8]) -> Vec<Value> {
     let mut out = Vec::new();
-    serve(Agent::DEFAULT, &tools(), input, &mut out).unwrap();
+    serve("claude-code".parse::<Agent>().unwrap(), &tools(), input, &mut out).unwrap();
     out.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect()
 }
 fn one(line: Value) -> Value { run(format!("{line}\n").as_bytes()).remove(0) }
@@ -123,7 +123,7 @@ fn defs_are_read_once_per_server() {
         json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"count"}}));
-    serve(Agent::DEFAULT, &t, input.as_bytes(), &mut out).unwrap();
+    serve("claude-code".parse::<Agent>().unwrap(), &t, input.as_bytes(), &mut out).unwrap();
     assert_eq!(n.load(Ordering::SeqCst), 1);
 }
 
@@ -288,18 +288,18 @@ fn compact_with_any_property_is_invalid_params() {
     let t: Vec<Box<dyn Tool>> = vec![Box::new(compact::Compact)];
     let mut out = Vec::new();
     let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"compact\",\"arguments\":{\"now\":true}}}\n";
-    serve(Agent::DEFAULT, &t, req.as_bytes(), &mut out).unwrap();
+    serve("claude-code".parse::<Agent>().unwrap(), &t, req.as_bytes(), &mut out).unwrap();
     let r: Value = serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap();
     assert_eq!(r["error"]["code"], -32602);
 }
 
 #[test]
 fn compact_listed_for_claude_code_and_returns_compaction_requested() {
-    let t = tools::build_with(&ctx(Agent::DEFAULT, |_| {}), |_| vec![], |_| vec![]).unwrap();
+    let t = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), |_| vec![], |_| vec![]).unwrap();
     assert_eq!(names(&t), ["compact"]);
     let mut out = Vec::new();
     let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"compact\",\"arguments\":{}}}\n";
-    serve(Agent::DEFAULT, &t, req.as_bytes(), &mut out).unwrap();
+    serve("claude-code".parse::<Agent>().unwrap(), &t, req.as_bytes(), &mut out).unwrap();
     let r: Value = serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap();
     assert_eq!(r["result"]["content"], json!([{"type":"text","text":"compaction requested"}]));
     assert_eq!(r["result"]["isError"], false);
@@ -314,28 +314,28 @@ fn compact_absent_for_opencode() {
 #[test]
 fn feature_switches_remove_their_tools_and_skip_their_seams() {
     let called = Cell::new((false, false));
-    let on = tools::build_with(&ctx(Agent::DEFAULT, |_| {}),
+    let on = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |_| {}),
         |c| { called.set((true, called.get().1)); fake("result_view")(c) },
         |c| { called.set((called.get().0, true)); fake("work_begin")(c) }).unwrap();
     assert_eq!(names(&on), ["compact", "result_view", "work_begin"]);
     assert_eq!(called.get(), (true, true));
 
     called.set((false, false));
-    let off = tools::build_with(&ctx(Agent::DEFAULT, |f| { f.compact_tool = false; f.results = false; f.work_units = false; }),
+    let off = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| { f.compact_tool = false; f.results = false; f.work_units = false; }),
         |c| { called.set((true, called.get().1)); fake("result_view")(c) },
         |c| { called.set((called.get().0, true)); fake("work_begin")(c) }).unwrap();
     assert!(names(&off).is_empty());
     assert_eq!(called.get(), (false, false));
 
-    let t = tools::build_with(&ctx(Agent::DEFAULT, |f| f.results = false), fake("result_view"), fake("work_begin")).unwrap();
+    let t = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.results = false), fake("result_view"), fake("work_begin")).unwrap();
     assert_eq!(names(&t), ["compact", "work_begin"]);
-    let t = tools::build_with(&ctx(Agent::DEFAULT, |f| f.compact_tool = false), fake("result_view"), fake("work_begin")).unwrap();
+    let t = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.compact_tool = false), fake("result_view"), fake("work_begin")).unwrap();
     assert_eq!(names(&t), ["result_view", "work_begin"]);
 }
 
 #[test]
 fn duplicate_tool_names_are_refused_naming_the_name() {
-    let e = tools::build_with(&ctx(Agent::DEFAULT, |_| {}), fake("compact"), |_| vec![]).err().unwrap();
+    let e = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), fake("compact"), |_| vec![]).err().unwrap();
     assert!(e.to_string().contains("compact"), "{e}");
     let e = tools::build_with(&ctx("opencode".parse::<Agent>().unwrap(), |_| {}), fake("result_view"), fake("result_view")).err().unwrap();
     assert!(e.to_string().contains("result_view"), "{e}");
@@ -354,14 +354,14 @@ fn paths(root: &Path, config: &str) -> Paths {
     }
 }
 fn view(results: bool, compact_tool: bool, work_units: bool) -> SessionView {
-    SessionView { session: "s".into(), agent: Agent::DEFAULT, main_role: "lead".into(), effective_role: None,
+    SessionView { session: "s".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: None,
         role_prompt: None, user_prompt: None, profile: None, profile_prompt: None, work_item: None,
         legend: vec![], disabled_roles: vec![], work_units, results, compact_tool, navigation: false,
         trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }
 }
 fn resolve(p: &Paths, sd: Option<SessionDir>) -> (anyhow::Result<McpCtx>, String) {
     let mut warn = Vec::new();
-    let r = McpCtx::resolve_with(Agent::DEFAULT, p, None, sd, &mut warn);
+    let r = McpCtx::resolve_with("claude-code".parse::<Agent>().unwrap(), p, None, sd, &mut warn);
     (r, String::from_utf8(warn).unwrap())
 }
 fn session(root: &Path) -> SessionDir {
@@ -461,7 +461,7 @@ fn child_closed_stderr() {
         other => panic!("unknown case {other}"),
     };
     let mut out = Vec::new();
-    serve(Agent::DEFAULT, &tools(), &input[..], &mut out).unwrap();
+    serve("claude-code".parse::<Agent>().unwrap(), &tools(), &input[..], &mut out).unwrap();
     let n = String::from_utf8(out).unwrap().lines().count();
     assert_eq!(n, 2, "an error or is-error reply, then the ping reply");
 }
@@ -542,18 +542,18 @@ fn workspace_down_listed_only_with_the_toggle_and_a_member_marker() {
     let sd = session(d.path());
     member_view().save(&sd).unwrap();
     let has = |t: &[Box<dyn Tool>]| names(t).iter().any(|n| n == "workspace_down");
-    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let c = in_session(ctx(agent, |f| f.workspace_tool = true), &sd);
         assert_eq!(names(&workspace_down::tools(&c)), ["workspace_down"]);
         assert!(has(&tools::build_with(&c, |_| vec![], |_| vec![]).unwrap()));
     }
-    let off = in_session(ctx(Agent::DEFAULT, |_| {}), &sd);       // the default: off
+    let off = in_session(ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), &sd);       // the default: off
     assert!(!off.features.workspace_tool);
     assert!(workspace_down::tools(&off).is_empty());
     assert!(!has(&tools::build_with(&off, |_| vec![], |_| vec![]).unwrap()));
-    assert!(workspace_down::tools(&ctx(Agent::DEFAULT, |f| f.workspace_tool = true)).is_empty());   // no session
+    assert!(workspace_down::tools(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.workspace_tool = true)).is_empty());   // no session
     view(true, true, true).save(&sd).unwrap();                       // not a member
-    let plain = in_session(ctx(Agent::DEFAULT, |f| f.workspace_tool = true), &sd);
+    let plain = in_session(ctx("claude-code".parse::<Agent>().unwrap(), |f| f.workspace_tool = true), &sd);
     assert!(workspace_down::tools(&plain).is_empty());
     assert!(!has(&tools::build_with(&plain, |_| vec![], |_| vec![]).unwrap()));
 }
@@ -690,7 +690,7 @@ fn workspace_down_unknown_key_is_invalid_params() {
     let listed: Vec<Box<dyn Tool>> = vec![Box::new(t)];
     let mut out = Vec::new();
     let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"workspace_down\",\"arguments\":{\"all\":true}}}\n";
-    serve(Agent::DEFAULT, &listed, req.as_bytes(), &mut out).unwrap();
+    serve("claude-code".parse::<Agent>().unwrap(), &listed, req.as_bytes(), &mut out).unwrap();
     let r: Value = serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap();
     assert_eq!(r["error"]["code"], -32602);
 }
@@ -872,7 +872,7 @@ echo 'zygo: down started; end your turn'"#);
     let listed: Vec<Box<dyn Tool>> = vec![Box::new(WorkspaceDown::new(prog, p, WS_ID.into(), "s".into()))];
     let mut out = Vec::new();
     let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"workspace_down\",\"arguments\":{\"now\":true}}}\n";
-    serve(Agent::DEFAULT, &listed, req.as_bytes(), &mut out).unwrap();
+    serve("claude-code".parse::<Agent>().unwrap(), &listed, req.as_bytes(), &mut out).unwrap();
     let r: Value = serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap();
     assert_eq!(r["id"], 1);
     assert_eq!(r["result"]["isError"], false);
@@ -898,7 +898,7 @@ fn work_verdict_refusals_through_the_dispatch() {
     let call = |args: Value| {
         let line = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"work_verdict","arguments":args}});
         let mut out = Vec::new();
-        serve(Agent::DEFAULT, &tools, format!("{line}\n").as_bytes(), &mut out).unwrap();
+        serve("claude-code".parse::<Agent>().unwrap(), &tools, format!("{line}\n").as_bytes(), &mut out).unwrap();
         serde_json::from_slice::<Value>(out.split(|b| *b == b'\n').next().unwrap()).unwrap()
     };
     let r = call(json!({"unit": "phase3:DR-13", "round": 1, "verdict": "keep", "head": "abcdef1", "dispositions": []}));

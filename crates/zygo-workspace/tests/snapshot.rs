@@ -480,10 +480,10 @@ fn write_shape() {
     let (_d, p, store) = up(&["kaaaaaaaa", "kbbbbbbbb"]);
     store
         .update(S5, &mut |ws| {
-            ws.members.insert("kaaaaaaaa".into(), member(Agent::DEFAULT, MemberState::Running));
+            ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Running));
             ws.members.insert("kbbbbbbbb".into(), member("opencode".parse::<Agent>().unwrap(), MemberState::Resumable));
-            ws.members.insert("kcccccccc".into(), member(Agent::DEFAULT, MemberState::Ended));
-            ws.members.insert("kdddddddd".into(), member(Agent::DEFAULT, MemberState::Resumable));
+            ws.members.insert("kcccccccc".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Ended));
+            ws.members.insert("kdddddddd".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable));
             Ok(())
         })
         .unwrap();
@@ -513,7 +513,7 @@ fn write_shape() {
     );
     assert_eq!(
         ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(),
-        [PaneKind::Agent(Agent::DEFAULT), PaneKind::Agent("opencode".parse::<Agent>().unwrap()), PaneKind::Shell, PaneKind::Shell]
+        [PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), PaneKind::Agent("opencode".parse::<Agent>().unwrap()), PaneKind::Shell, PaneKind::Shell]
     );
     assert_eq!(ws.panes[1].cwd, PathBuf::from("/a|b:c"));
     let k4 = ws.panes[3].key.clone();
@@ -531,7 +531,7 @@ fn shrink_run(reads: Vec<Vec<String>>, phase: Phase, force: bool) -> (SnapshotOu
     store
         .update(S5, &mut |ws| {
             ws.phase = phase;
-            ws.members.insert("kbbbbbbbb".into(), member(Agent::DEFAULT, MemberState::Resumable));
+            ws.members.insert("kbbbbbbbb".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable));
             Ok(())
         })
         .unwrap();
@@ -829,7 +829,7 @@ fn pending_file() {
         store
             .update(S5, &mut |ws| {
                 ws.phase = Phase::Up;
-                ws.members.insert("kmmmmmmmm".into(), member(Agent::DEFAULT, MemberState::Running));
+                ws.members.insert("kmmmmmmmm".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Running));
                 Ok(())
             })
             .unwrap();
@@ -1042,7 +1042,7 @@ fn live_pending_and_concurrent_writers() {
     drop(held);
     l.store
         .update(S5, &mut |ws| {
-            ws.members.insert("kmmmmmmmm".into(), member(Agent::DEFAULT, MemberState::Running));
+            ws.members.insert("kmmmmmmmm".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Running));
             Ok(())
         })
         .unwrap();
@@ -1065,7 +1065,7 @@ fn live_pending_and_concurrent_writers() {
                     let k = format!("kaaaaaa{x}{y}");
                     l.store
                         .update(S5, &mut |ws| {
-                            ws.members.insert(k.clone(), member(Agent::DEFAULT, MemberState::Running));
+                            ws.members.insert(k.clone(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Running));
                             Ok(())
                         })
                         .unwrap();
@@ -1093,7 +1093,7 @@ fn live_kill_pane_drops_the_key() {
     let k2 = l.tmux.show_pane_option(&l.panes[1], "@zygo-pane").unwrap().unwrap();
     l.store
         .update(S5, &mut |ws| {
-            let mut m = member(Agent::DEFAULT, MemberState::Resumable);
+            let mut m = member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable);
             m.agent_session = Some("a-1".into());
             ws.members.insert(k2.clone(), m);
             Ok(())
@@ -1207,9 +1207,9 @@ fn member_name_snapshot_takes_the_name_from_the_member_record() {
             ws.panes[0].name = Some("old".into());
             ws.panes[1].name = Some("gone".into());
             let named = |agent, st, n: &str| MemberRecord { name: Some(n.into()), ..member(agent, st) };
-            ws.members.insert("kaaaaaaaa".into(), named(Agent::DEFAULT, MemberState::Running, "lead"));
+            ws.members.insert("kaaaaaaaa".into(), named("claude-code".parse::<Agent>().unwrap(), MemberState::Running, "lead"));
             ws.members.insert("kbbbbbbbb".into(), named("opencode".parse::<Agent>().unwrap(), MemberState::Resumable, "dev"));
-            ws.members.insert("kcccccccc".into(), named(Agent::DEFAULT, MemberState::Ended, "gone"));
+            ws.members.insert("kcccccccc".into(), named("claude-code".parse::<Agent>().unwrap(), MemberState::Ended, "gone"));
             Ok(())
         })
         .unwrap();

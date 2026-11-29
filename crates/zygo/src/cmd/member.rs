@@ -1143,9 +1143,9 @@ mod tests {
 
     #[test]
     fn record_start_writes_pending_with_the_filtered_launch() {
-        let mut r = MemberRecord::new(Agent::DEFAULT);
+        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         r.dropped_flags = vec!["--old".into()];
-        let mut l = Launch::new(Agent::DEFAULT);
+        let mut l = Launch::new("claude-code".parse::<Agent>().unwrap());
         l.args = ["--model", "lead", "--resume", "x"].map(String::from).to_vec();
         l.compact = Some("600000".into());
         let start = |zs: &str| Start {
@@ -1279,16 +1279,16 @@ mod tests {
     fn effective_config_dir_is_absolute_or_none() {
         let e = |v: &str| Env(vec![("CLAUDE_CONFIG_DIR".into(), v.into())]);
         let w = Path::new("/w");
-        assert_eq!(effective_config_dir(Agent::DEFAULT, &e("/a/b"), w), Some(PathBuf::from("/a/b")));
-        assert_eq!(effective_config_dir(Agent::DEFAULT, &e("rel"), w), Some(PathBuf::from("/w/rel")));
-        assert_eq!(effective_config_dir(Agent::DEFAULT, &e(""), w), None);
-        assert_eq!(effective_config_dir(Agent::DEFAULT, &Env::default(), w), None);
+        assert_eq!(effective_config_dir("claude-code".parse::<Agent>().unwrap(), &e("/a/b"), w), Some(PathBuf::from("/a/b")));
+        assert_eq!(effective_config_dir("claude-code".parse::<Agent>().unwrap(), &e("rel"), w), Some(PathBuf::from("/w/rel")));
+        assert_eq!(effective_config_dir("claude-code".parse::<Agent>().unwrap(), &e(""), w), None);
+        assert_eq!(effective_config_dir("claude-code".parse::<Agent>().unwrap(), &Env::default(), w), None);
     }
 
     #[test]
     fn exit_lines_are_the_spec_texts() { // D7; review round 3 findings 1 and 2
         assert_eq!(
-            exit_lines(&MemberRecord::new(Agent::DEFAULT), &out(1, None, false, 1), Exit::Resumable { failed_fast: true }, Some("abc"), None, None),
+            exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(1, None, false, 1), Exit::Resumable { failed_fast: true }, Some("abc"), None, None),
             ["zygo: resume of claude session abc failed (exit 1); try: env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'"]
         );
         assert_eq!(
@@ -1300,21 +1300,21 @@ mod tests {
             ["zygo: opencode exited 3; agent session ses_1 is kept by the agent; to resume it: zygo opencode -- --session='ses_1'"]
         );
         assert_eq!(
-            exit_lines(&MemberRecord::new(Agent::DEFAULT), &out(3, None, false, 60), Exit::Ended, None, Some("abc"), None),
+            exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, Some("abc"), None),
             ["zygo: claude exited 3; agent session abc is kept by the agent; to resume it: env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'"]
         );
         for code in [12, 13] {
             assert_eq!(
-                exit_lines(&MemberRecord::new(Agent::DEFAULT), &not_spawned(code), Exit::NotStarted, Some("abc"), None, None),
+                exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &not_spawned(code), Exit::NotStarted, Some("abc"), None, None),
                 [format!("zygo: the claude launch failed before the agent started (exit {code})")]
             );
         }
-        assert!(exit_lines(&MemberRecord::new(Agent::DEFAULT), &out(0, None, false, 60), Exit::Ended, None, Some("abc"), None).is_empty());
+        assert!(exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(0, None, false, 60), Exit::Ended, None, Some("abc"), None).is_empty());
         assert!(
-            exit_lines(&MemberRecord::new(Agent::DEFAULT), &out(143, None, true, 60), Exit::Resumable { failed_fast: false }, None, Some("abc"), None)
+            exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(143, None, true, 60), Exit::Resumable { failed_fast: false }, None, Some("abc"), None)
                 .is_empty()
         );
-        assert!(exit_lines(&MemberRecord::new(Agent::DEFAULT), &out(3, None, false, 60), Exit::Ended, None, None, None).is_empty()); // no saved record (D5)
+        assert!(exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, None, None).is_empty()); // no saved record (D5)
         // The prose names the id escaped (C6); the command names it as one shell word.
         assert_eq!(
             exit_lines(&MemberRecord::new("opencode".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, Some("s'\n1"), None),
@@ -1327,22 +1327,22 @@ mod tests {
     fn the_resume_command_names_the_config_dir_quoted() { // AU61, PW16; review round 2 finding 2, round 3 findings 1-3
         let dir = Path::new("/c c/it's");
         assert_eq!(
-            resume_command(&MemberRecord::new(Agent::DEFAULT), "abc", Some(dir)),
+            resume_command(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), "abc", Some(dir)),
             r"CLAUDE_CONFIG_DIR='/c c/it'\''s' zygo claude -- --resume='abc'"
         );
-        assert_eq!(resume_command(&MemberRecord::new(Agent::DEFAULT), "abc", None), "env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'");
+        assert_eq!(resume_command(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), "abc", None), "env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'");
         assert_eq!(resume_command(&MemberRecord::new("opencode".parse::<Agent>().unwrap()), "ses_1", Some(dir)), "zygo opencode -- --session='ses_1'");
         assert_eq!(
-            exit_lines(&MemberRecord::new(Agent::DEFAULT), &out(1, None, false, 1), Exit::Resumable { failed_fast: true }, Some("abc"), None, Some(dir)),
+            exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(1, None, false, 1), Exit::Resumable { failed_fast: true }, Some("abc"), None, Some(dir)),
             [r"zygo: resume of claude session abc failed (exit 1); try: CLAUDE_CONFIG_DIR='/c c/it'\''s' zygo claude -- --resume='abc'"]
         );
         assert_eq!(
-            exit_lines(&MemberRecord::new(Agent::DEFAULT), &out(3, None, false, 60), Exit::Ended, None, Some("abc"), Some(dir)),
+            exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, Some("abc"), Some(dir)),
             [r"zygo: claude exited 3; agent session abc is kept by the agent; to resume it: CLAUDE_CONFIG_DIR='/c c/it'\''s' zygo claude -- --resume='abc'"]
         );
         // A control byte: `$'…'` with `\xHH`, so the line stays one line and names the true path.
         assert_eq!(
-            resume_command(&MemberRecord::new(Agent::DEFAULT), "abc", Some(Path::new("/a\nb"))),
+            resume_command(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), "abc", Some(Path::new("/a\nb"))),
             r"CLAUDE_CONFIG_DIR=$'/a\x0ab' zygo claude -- --resume='abc'"
         );
     }
@@ -1401,13 +1401,13 @@ mod tests {
     #[test]
     fn own_session_reads_the_session_argument_by_au30() {
         let s = |kind, a: &[&str]| own_session(kind, &a.iter().map(|x| x.to_string()).collect::<Vec<_>>());
-        assert_eq!(s(Agent::DEFAULT, &["--resume", "abc"]), Some("abc".into())); // the printed command, unquoted by the shell
-        assert_eq!(s(Agent::DEFAULT, &["-r", "abc", "--model", "m"]), Some("abc".into()));
-        assert_eq!(s(Agent::DEFAULT, &["--resume=abc"]), Some("abc".into()));
-        assert_eq!(s(Agent::DEFAULT, &["--session-id", "u-1"]), Some("u-1".into()));
-        assert_eq!(s(Agent::DEFAULT, &["--resume"]), None); // the picker: no id
-        assert_eq!(s(Agent::DEFAULT, &["--model", "--resume"]), None); // a flag value is not a flag
-        assert_eq!(s(Agent::DEFAULT, &["--", "--resume", "abc"]), None);
+        assert_eq!(s("claude-code".parse::<Agent>().unwrap(), &["--resume", "abc"]), Some("abc".into())); // the printed command, unquoted by the shell
+        assert_eq!(s("claude-code".parse::<Agent>().unwrap(), &["-r", "abc", "--model", "m"]), Some("abc".into()));
+        assert_eq!(s("claude-code".parse::<Agent>().unwrap(), &["--resume=abc"]), Some("abc".into()));
+        assert_eq!(s("claude-code".parse::<Agent>().unwrap(), &["--session-id", "u-1"]), Some("u-1".into()));
+        assert_eq!(s("claude-code".parse::<Agent>().unwrap(), &["--resume"]), None); // the picker: no id
+        assert_eq!(s("claude-code".parse::<Agent>().unwrap(), &["--model", "--resume"]), None); // a flag value is not a flag
+        assert_eq!(s("claude-code".parse::<Agent>().unwrap(), &["--", "--resume", "abc"]), None);
         assert_eq!(s("opencode".parse::<Agent>().unwrap(), &["--session=ses_1"]), Some("ses_1".into()));
         assert_eq!(s("opencode".parse::<Agent>().unwrap(), &["-s", "ses_1"]), Some("ses_1".into()));
         assert_eq!(s("opencode".parse::<Agent>().unwrap(), &["--resume", "abc"]), None);
@@ -1436,7 +1436,7 @@ mod tests {
     }
 
     fn rec(state: MemberState, agent: Option<&str>) -> MemberRecord {
-        let mut r = MemberRecord::new(Agent::DEFAULT);
+        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         r.state = state;
         r.agent_session = agent.map(String::from);
         r.zygo_session = Some("01JZZZZZZZZZZZZZZZZZZZZZZZ".into());
@@ -1463,7 +1463,7 @@ mod tests {
     fn hand_join_writes_the_marker_member_name_to_a_replaced_record() {
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
-        let l = Launch::new(Agent::DEFAULT);
+        let l = Launch::new("claude-code".parse::<Agent>().unwrap());
         let h = |name: Option<&str>, marker: Option<&str>| HandJoin {
             own_session: None,
             name: name.map(String::from),
@@ -1493,7 +1493,7 @@ mod tests {
     fn hand_join_keeps_a_rename_made_after_the_marker_was_read() {
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
-        let l = Launch::new(Agent::DEFAULT);
+        let l = Launch::new("claude-code".parse::<Agent>().unwrap());
         let mut kept_rec = rec(MemberState::Resumable, Some("abc"));
         kept_rec.name = Some("elena".into());
         let h = |name: Option<&str>| HandJoin {
@@ -1513,11 +1513,11 @@ mod tests {
     #[test] // the record that `join` keeps: the accepted resume only (review round 2, finding 6(b))
     fn kept_is_the_record_of_its_own_resume_only() {
         let w = ws_with(&[("kaaaaaaaa", rec(MemberState::Resumable, Some("abc")))]);
-        assert!(kept(&w, "kaaaaaaaa", Agent::DEFAULT, Some("abc")).is_some());
-        assert!(kept(&w, "kaaaaaaaa", Agent::DEFAULT, None).is_none());
-        assert!(kept(&w, "kaaaaaaaa", Agent::DEFAULT, Some("xyz")).is_none());
+        assert!(kept(&w, "kaaaaaaaa", "claude-code".parse::<Agent>().unwrap(), Some("abc")).is_some());
+        assert!(kept(&w, "kaaaaaaaa", "claude-code".parse::<Agent>().unwrap(), None).is_none());
+        assert!(kept(&w, "kaaaaaaaa", "claude-code".parse::<Agent>().unwrap(), Some("xyz")).is_none());
         assert!(kept(&w, "kaaaaaaaa", "opencode".parse::<Agent>().unwrap(), Some("abc")).is_none());
-        assert!(kept(&w, "kbbbbbbbb", Agent::DEFAULT, Some("abc")).is_none());
+        assert!(kept(&w, "kbbbbbbbb", "claude-code".parse::<Agent>().unwrap(), Some("abc")).is_none());
     }
 
     #[test]
@@ -1527,29 +1527,29 @@ mod tests {
         let live = |_: &MemberRecord| Some("01JLLLLLLLLLLLLLLLLLLLLLLL".to_string());
         let cmd = "env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'";
         let res = Some(Conflict::Resumable { id: "abc".into(), command: cmd.into() });
-        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, Agent::DEFAULT, None, &none), res);
-        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Running, Some("abc")))]), k, Agent::DEFAULT, None, &none), res);
-        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, Agent::DEFAULT, Some("abc"), &none), None); // the printed resume
-        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, Agent::DEFAULT, Some("xyz"), &none), res);
-        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Ended, Some("abc")))]), k, Agent::DEFAULT, None, &none), None);
-        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, None))]), k, Agent::DEFAULT, None, &none), None);
-        assert_eq!(conflict(&ws_with(&[]), k, Agent::DEFAULT, None, &none), None);
+        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), res);
+        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Running, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), res);
+        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), Some("abc"), &none), None); // the printed resume
+        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), Some("xyz"), &none), res);
+        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Ended, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), None);
+        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, None))]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), None);
+        assert_eq!(conflict(&ws_with(&[]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), None);
         assert_eq!(
-            conflict(&ws_with(&[(k, rec(MemberState::Ended, Some("abc")))]), k, Agent::DEFAULT, Some("abc"), &live),
+            conflict(&ws_with(&[(k, rec(MemberState::Ended, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), Some("abc"), &live),
             Some(Conflict::Live { id: "abc".into() })
         );
         assert_eq!(
-            conflict(&ws_with(&[(k, rec(MemberState::Ended, None))]), k, Agent::DEFAULT, None, &live),
+            conflict(&ws_with(&[(k, rec(MemberState::Ended, None))]), k, "claude-code".parse::<Agent>().unwrap(), None, &live),
             Some(Conflict::Live { id: "01JLLLLLLLLLLLLLLLLLLLLLLL".into() })
         );
         let other = ws_with(&[("kbbbbbbbb", rec(MemberState::Resumable, Some("abc")))]);
-        assert_eq!(conflict(&other, k, Agent::DEFAULT, Some("abc"), &none), Some(Conflict::OtherKey { id: "abc".into(), other: "kbbbbbbbb".into() }));
+        assert_eq!(conflict(&other, k, "claude-code".parse::<Agent>().unwrap(), Some("abc"), &none), Some(Conflict::OtherKey { id: "abc".into(), other: "kbbbbbbbb".into() }));
         let ended = ws_with(&[("kbbbbbbbb", rec(MemberState::Ended, Some("abc")))]);
-        assert_eq!(conflict(&ended, k, Agent::DEFAULT, Some("abc"), &none), None);
+        assert_eq!(conflict(&ended, k, "claude-code".parse::<Agent>().unwrap(), Some("abc"), &none), None);
         let mut c = rec(MemberState::Resumable, Some("abc"));
         c.config_dir = Some("/c c".into());
         assert_eq!(
-            conflict(&ws_with(&[(k, c)]), k, Agent::DEFAULT, None, &none),
+            conflict(&ws_with(&[(k, c)]), k, "claude-code".parse::<Agent>().unwrap(), None, &none),
             Some(Conflict::Resumable { id: "abc".into(), command: "CLAUDE_CONFIG_DIR='/c c' zygo claude -- --resume='abc'".into() })
         );
     }
@@ -1586,7 +1586,7 @@ mod tests {
     fn join_writes_one_record_with_every_start_field() { // decision 3
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
-        let mut l = Launch::new(Agent::DEFAULT);
+        let mut l = Launch::new("claude-code".parse::<Agent>().unwrap());
         l.args = vec!["--model".into(), "m".into(), "--resume".into(), "x".into()];
         let mut ended = rec(MemberState::Ended, Some("old"));
         ended.overrides = Some(serde_json::json!({"results": false}));
@@ -1596,7 +1596,7 @@ mod tests {
             let m = &w.members[k];
             assert_eq!(
                 (m.state, m.launch.kind, m.launch.args.clone()),
-                (MemberState::Running, Agent::DEFAULT, vec!["--model".to_string(), "m".to_string()])
+                (MemberState::Running, "claude-code".parse::<Agent>().unwrap(), vec!["--model".to_string(), "m".to_string()])
             );
             assert_eq!(
                 m.pending,
@@ -1624,7 +1624,7 @@ mod tests {
     fn join_refuses_with_the_reason_and_changes_nothing() {
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
-        let l = Launch::new(Agent::DEFAULT);
+        let l = Launch::new("claude-code".parse::<Agent>().unwrap());
         let mut w = ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]);
         let before = w.clone();
         assert_eq!(join(&mut w, k, &l, &start(), None, &none), Err("pane kaaaaaaaa holds resumable session abc".into()));
@@ -1644,7 +1644,7 @@ mod tests {
     fn join_first_started_at_is_absent_for_a_replaced_record_and_kept_for_an_accepted_resume() {
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
-        let l = Launch::new(Agent::DEFAULT);
+        let l = Launch::new("claude-code".parse::<Agent>().unwrap());
         // replaced: an ended record with no own session argument is removed and made again
         let mut old = rec(MemberState::Ended, Some("old"));
         old.first_started_at = Some(100);
@@ -1691,7 +1691,7 @@ mod tests {
     fn conflict_reads_pending_agent_sessions_and_the_kind() { // diff review round 2, findings 1 and 2
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
-        let cc = Agent::DEFAULT;
+        let cc = "claude-code".parse::<Agent>().unwrap();
         let other = |id: &str| Some(Conflict::OtherKey { id: id.into(), other: "kbbbbbbbb".into() });
         // W-C9: an own session that another key's start wrote as `pending.agent_session` (not committed yet).
         let mut p = rec(MemberState::Running, None);
@@ -1724,7 +1724,7 @@ mod tests {
     fn join_writes_the_own_session_as_pending_agent_session() { // diff review round 2, finding 1
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
-        let mut l = Launch::new(Agent::DEFAULT);
+        let mut l = Launch::new("claude-code".parse::<Agent>().unwrap());
         l.args = vec!["--resume".into(), "X1".into()];
         let mut w = ws_with(&[]);
         join(&mut w, k, &l, &Start { agent_session: None, ..start() }, Some("X1"), &none).unwrap();
@@ -1732,7 +1732,7 @@ mod tests {
         assert_eq!(m.pending.as_ref().and_then(|p| p.agent_session.as_deref()), Some("X1"));
         assert!(m.launch.args.is_empty()); // AU30: the session argument is not saved
         let mut w = ws_with(&[]);
-        join(&mut w, k, &Launch::new(Agent::DEFAULT), &start(), None, &none).unwrap();
+        join(&mut w, k, &Launch::new("claude-code".parse::<Agent>().unwrap()), &start(), None, &none).unwrap();
         assert_eq!(w.members[k].pending.as_ref().and_then(|p| p.agent_session.as_deref()), Some("U1")); // the pre-assign
     }
 
@@ -1745,7 +1745,7 @@ mod tests {
         saved.launch.compact = Some("600k".into());
         saved.launch.args = vec!["--model".into(), "m".into()];
         saved.dropped_flags = vec!["--agents".into()];
-        let mut hand = Launch::new(Agent::DEFAULT);
+        let mut hand = Launch::new("claude-code".parse::<Agent>().unwrap());
         hand.profile = Some("p1".into());
         hand.compact = Some("600k".into());
         hand.args = vec!["--resume".into(), "abc".into()];
@@ -1761,7 +1761,7 @@ mod tests {
         let mut w = ws_with(&[(k, oc)]);
         join(&mut w, k, &hand, &Start { agent_session: None, ..start() }, Some("abc"), &none).unwrap();
         let m = &w.members[k];
-        assert_eq!((m.launch.kind, m.agent_session.clone(), m.overrides.clone()), (Agent::DEFAULT, None, None));
+        assert_eq!((m.launch.kind, m.agent_session.clone(), m.overrides.clone()), ("claude-code".parse::<Agent>().unwrap(), None, None));
     }
 
     #[test] // FIX-24 D1, W§7.2: events_off comes from the arguments of the start that runs, before the AU30 filter
@@ -1771,8 +1771,8 @@ mod tests {
             ("opencode".parse::<Agent>().unwrap(), &["run", "--attach", "http://h"], true, &[]),
             ("opencode".parse::<Agent>().unwrap(), &["--pure"], true, &["--pure"]),
             ("opencode".parse::<Agent>().unwrap(), &["--prompt", "attach"], false, &[]),
-            (Agent::DEFAULT, &["--bare"], true, &["--bare"]),
-            (Agent::DEFAULT, &["attach"], false, &[]),
+            ("claude-code".parse::<Agent>().unwrap(), &["--bare"], true, &["--bare"]),
+            ("claude-code".parse::<Agent>().unwrap(), &["attach"], false, &[]),
         ];
         for (kind, a, want_off, want_args) in cases {
             let mut r = MemberRecord::new(kind);
@@ -1792,16 +1792,16 @@ mod tests {
     #[test] // FIX-24 diff review round 2, finding 4: both start writes take bare mode from the start's environment
     fn start_writes_take_bare_mode_from_the_environment() {
         let bare = Start { bare_env: true, ..start() };
-        let mut r = MemberRecord::new(Agent::DEFAULT);
-        record_start(&mut r, &Launch::new(Agent::DEFAULT), &bare);
+        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
+        record_start(&mut r, &Launch::new("claude-code".parse::<Agent>().unwrap()), &bare);
         assert!(r.launch.events_off, "record_start");
         assert!(r.launch.args.is_empty());
-        record_start(&mut r, &Launch::new(Agent::DEFAULT), &start());
+        record_start(&mut r, &Launch::new("claude-code".parse::<Agent>().unwrap()), &start());
         assert!(!r.launch.events_off, "computed again without it");
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let mut w = ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]);
-        let mut hand = Launch::new(Agent::DEFAULT);
+        let mut hand = Launch::new("claude-code".parse::<Agent>().unwrap());
         hand.args = vec!["--resume".into(), "abc".into()];
         join(&mut w, k, &hand, &Start { agent_session: None, ..bare }, Some("abc"), &none).unwrap();
         assert!(w.members[k].launch.events_off, "join, accepted resume");
@@ -1815,7 +1815,7 @@ mod tests {
         saved.launch.args = vec!["--model".into(), "m".into()];
         saved.dropped_flags = vec!["--agents".into()];
         let mut w = ws_with(&[(k, saved)]);
-        let mut hand = Launch::new(Agent::DEFAULT);
+        let mut hand = Launch::new("claude-code".parse::<Agent>().unwrap());
         hand.args = vec!["--bare".into(), "--resume".into(), "abc".into()];
         join(&mut w, k, &hand, &Start { agent_session: None, ..start() }, Some("abc"), &none).unwrap();
         assert!(w.members[k].launch.events_off, "the hand resume typed --bare");
@@ -1878,7 +1878,7 @@ mod tests {
 
     #[test]
     fn the_resume_command_reproduces_the_ws_run_launch() { // diff review round 3, findings 1-4; AU61
-        let mut r = saved(Agent::DEFAULT);
+        let mut r = saved("claude-code".parse::<Agent>().unwrap());
         r.launch.passthrough = true;
         let flags = "--profile 'p 1' --passthrough --server 'http://127.0.0.1:8080/x'";
         let tail = "--yolo -- --resume='abc' '--model' 'm'";
@@ -1905,12 +1905,12 @@ mod tests {
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let mut w = ws_with(&[]);
-        join(&mut w, k, &Launch::new(Agent::DEFAULT), &Start { agent_session: None, ..start() }, Some("typo"), &none).unwrap();
+        join(&mut w, k, &Launch::new("claude-code".parse::<Agent>().unwrap()), &Start { agent_session: None, ..start() }, Some("typo"), &none).unwrap();
         let typed = w.members[k].clone();
         let p = typed.pending.clone().unwrap();
         assert_eq!((p.agent_session.as_deref(), p.own_session), (Some("typo"), true));
         let mut w = ws_with(&[]);
-        join(&mut w, k, &Launch::new(Agent::DEFAULT), &start(), None, &none).unwrap();
+        join(&mut w, k, &Launch::new("claude-code".parse::<Agent>().unwrap()), &start(), None, &none).unwrap();
         assert!(!w.members[k].pending.as_ref().unwrap().own_session); // a pre-assign
         for exit in [Exit::Ended, Exit::Resumable { failed_fast: false }] {
             let mut r = typed.clone();
@@ -1937,7 +1937,7 @@ mod tests {
         old.overrides = Some(serde_json::json!({"results": false}));
         let started = |members: &[(&str, MemberRecord)]| {
             let mut w = ws_with(members);
-            join(&mut w, k, &Launch::new(Agent::DEFAULT), &start(), None, &none).unwrap();
+            join(&mut w, k, &Launch::new("claude-code".parse::<Agent>().unwrap()), &start(), None, &none).unwrap();
             let written = w.members[k].clone();
             (w, written)
         };
@@ -1969,7 +1969,7 @@ mod tests {
         let mut old = rec(MemberState::Ended, Some("old"));
         old.first_started_at = Some(100);
         let mut w = ws_with(&[(k, old.clone())]);
-        join(&mut w, k, &Launch::new(Agent::DEFAULT), &start(), None, &none).unwrap();
+        join(&mut w, k, &Launch::new("claude-code".parse::<Agent>().unwrap()), &start(), None, &none).unwrap();
         let written = w.members[k].clone();
         assert_eq!(written.first_started_at, None); // the hand start replaced the record
         assert!(undo_start(&mut w, k, &written, Some(old.clone())));
@@ -1981,7 +1981,7 @@ mod tests {
     fn first_pin_sets_only_an_absent_pin() { // R§7.4 bullet 2 (rewritten), R§12 row
         let p1 = Pin::new("1".repeat(40), "a".repeat(64));
         let p2 = Pin::new("2".repeat(40), "b".repeat(64));
-        let mut r = MemberRecord::new(Agent::DEFAULT);
+        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         first_pin(&mut r, None);
         assert_eq!(r.launch.definition, None);
         first_pin(&mut r, Some(&p1));
@@ -1998,17 +1998,17 @@ mod tests {
         let mut kept_rec = rec(MemberState::Resumable, Some("abc"));
         kept_rec.launch.definition = Some(p.clone());
         let w = ws_with(&[("kaaaaaaaa", kept_rec)]);
-        assert_eq!(kept_pin(&w, "kaaaaaaaa", Agent::DEFAULT, Some("abc")), Some(p));
-        assert_eq!(kept_pin(&w, "kaaaaaaaa", Agent::DEFAULT, None), None);
-        assert_eq!(kept_pin(&w, "kaaaaaaaa", Agent::DEFAULT, Some("xyz")), None);
+        assert_eq!(kept_pin(&w, "kaaaaaaaa", "claude-code".parse::<Agent>().unwrap(), Some("abc")), Some(p));
+        assert_eq!(kept_pin(&w, "kaaaaaaaa", "claude-code".parse::<Agent>().unwrap(), None), None);
+        assert_eq!(kept_pin(&w, "kaaaaaaaa", "claude-code".parse::<Agent>().unwrap(), Some("xyz")), None);
         assert_eq!(kept_pin(&w, "kaaaaaaaa", "opencode".parse::<Agent>().unwrap(), Some("abc")), None);
-        assert_eq!(kept_pin(&w, "kbbbbbbbb", Agent::DEFAULT, Some("abc")), None);
+        assert_eq!(kept_pin(&w, "kbbbbbbbb", "claude-code".parse::<Agent>().unwrap(), Some("abc")), None);
     }
 
     #[test]
     fn record_start_keeps_the_job_and_pin_of_the_saved_launch() { // R§9.3 effect 2, R§7.4 bullet 2; the WD-8 note
         let p = Pin::new("1".repeat(40), "a".repeat(64));
-        let mut r = MemberRecord::new(Agent::DEFAULT);
+        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         r.launch.job = Some("worker".into());
         r.launch.definition = Some(p.clone());
         let saved = r.launch.clone();

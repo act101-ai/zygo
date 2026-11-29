@@ -325,7 +325,7 @@ mod tests {
     fn saved_launch_keeps_the_flags_as_typed() {
         let l = Launch { compact: Some("600k".into()), config_dir: Some("~/cc".into()), ..args(None) };
         let s = saved_launch(&l);
-        assert_eq!(s.kind, zygo_core::Agent::DEFAULT);
+        assert_eq!(s.kind, "claude-code".parse::<zygo_core::Agent>().unwrap());
         assert_eq!((s.profile.as_deref(), s.passthrough, s.server.as_deref()), (Some("p"), true, Some("https://s.invalid")));
         assert_eq!((s.compact.as_deref(), s.yolo, s.config_dir.as_deref()), (Some("600k"), true, Some("~/cc")));
         assert_eq!(s.args, ["-p", "hi"]);

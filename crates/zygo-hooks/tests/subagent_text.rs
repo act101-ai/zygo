@@ -51,14 +51,14 @@ fn without(mut v: Value, key: &str) -> Value {
 }
 
 fn input(v: &Value) -> HookInput {
-    HookInput::parse(Agent::DEFAULT, &serde_json::to_vec(v).unwrap()).unwrap()
+    HookInput::parse("claude-code".parse::<Agent>().unwrap(), &serde_json::to_vec(v).unwrap()).unwrap()
 }
 
 /// Results, navigation and units on; no workspace.
 fn view() -> SessionView {
     SessionView {
         session: "S1".into(),
-        agent: Agent::DEFAULT,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         main_role: "lead".into(),
         role_prompt: Some("ROLE".into()),
         results: true,
@@ -222,7 +222,7 @@ fn c6_child_unparseable_view() {
     let out = RefCell::new(Vec::new());
     let got = guarded(
         &|b| {
-            session_start::run_member(&HookInput::parse(Agent::DEFAULT, b)?, &d, &paths(t), &t.join("no-zygo"),
+            session_start::run_member(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, &d, &paths(t), &t.join("no-zygo"),
                 &mut *out.borrow_mut())
         },
         &stdin,
@@ -251,7 +251,7 @@ fn main_compact_output_equals_startup() {
 /// workspace state with a pending member record for the pane, so the member part of `run_member` would print the
 /// session text, commit the record and clear the note. Returns the session folder and the paths.
 fn member_fx(t: &Path) -> (SessionDir, Paths) {
-    member_fx_as(t, Agent::DEFAULT)
+    member_fx_as(t, "claude-code".parse::<Agent>().unwrap())
 }
 
 /// `member_fx` with `agent` as the view agent and the member record agent.
@@ -391,7 +391,7 @@ fn oc_text(t: &Path, d: &SessionDir, p: &Paths, i: &HookInput) -> String {
 #[test]
 fn opencode_subagent_prints_mechanics_as_plain_text() {
     // T§7.2 item 2, T-C5: a view that is not a member; plain text for either view agent.
-    for agent in ["opencode".parse::<Agent>().unwrap(), Agent::DEFAULT] {
+    for agent in ["opencode".parse::<Agent>().unwrap(), "claude-code".parse::<Agent>().unwrap()] {
         let (t, d) = sd();
         SessionView { agent, ..view() }.save(&d).unwrap();
         let m = [REDACT, ATTRIBUTION, STORE, NAV, TRAILER].join(" ");
@@ -417,7 +417,7 @@ fn opencode_subagent_member_view_prints_only_mechanics() {
     // T§17 check 11, review focus 70: a member view that holds resume-note inputs gives M as plain text, and no
     // file under the root changes (view.json, the workspace state, the session log, errors.log).
     let m = [REDACT, ATTRIBUTION, STORE, NAV, TRAILER].join(" ");
-    for agent in ["opencode".parse::<Agent>().unwrap(), Agent::DEFAULT] {
+    for agent in ["opencode".parse::<Agent>().unwrap(), "claude-code".parse::<Agent>().unwrap()] {
         let t = tempfile::tempdir().unwrap();
         let (d, p) = member_fx_as(t.path(), agent);
         let view = std::fs::read(d.view_json()).unwrap();
@@ -527,7 +527,7 @@ fn overrides_link_case(agent: Agent, case: &str) {
 #[test]
 #[ignore = "timing: the hook must return inside a 60 s bound on a FIFO"]
 fn subagent_start_overrides_fifo_does_not_block() {
-    overrides_fifo_case(Agent::DEFAULT, "subagent");
+    overrides_fifo_case("claude-code".parse::<Agent>().unwrap(), "subagent");
 }
 
 #[cfg(unix)]
@@ -540,7 +540,7 @@ fn opencode_subagent_event_overrides_fifo_does_not_block() {
 #[cfg(unix)]
 #[test]
 fn subagent_start_overrides_link_gives_default() {
-    overrides_link_case(Agent::DEFAULT, "subagent");
+    overrides_link_case("claude-code".parse::<Agent>().unwrap(), "subagent");
 }
 
 #[cfg(unix)]
@@ -566,7 +566,7 @@ fn c6_child_overrides_default() {
             let out = RefCell::new(Vec::new());
             let got = guarded(
                 &|b| {
-                    session_start::run_member(&HookInput::parse(Agent::DEFAULT, b)?, &d, &paths(t),
+                    session_start::run_member(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, &d, &paths(t),
                         &t.join("no-zygo"), &mut *out.borrow_mut())
                 },
                 &stdin,

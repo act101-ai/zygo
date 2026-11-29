@@ -890,7 +890,7 @@ mod tests {
             cache_dir: cache,
             data_dir: data,
         };
-        let named = |n: &str| MemberRecord { name: Some(n.into()), ..MemberRecord::new(Agent::DEFAULT) };
+        let named = |n: &str| MemberRecord { name: Some(n.into()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) };
         let store = zygo_workspace::state::Store::open(&paths, ID);
         let s5 = Duration::from_secs(5);
         store

@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn effective_compact_has_three_states() { // AU32
-        let mut r = MemberRecord::new(Agent::DEFAULT);
+        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         r.launch.compact = Some("600000".into());
         assert_eq!(effective_compact(&r).as_deref(), Some("600000"));
         r.compact = Some(CompactOverride::Set("300000".into()));
@@ -704,7 +704,7 @@ mod tests {
             (Some(CompactOverride::Set("600000".into())), Some(WindowArg::Tokens(600_000))),
             (Some(CompactOverride::Cleared), None),
         ] {
-            let mut r = MemberRecord::new(Agent::DEFAULT);
+            let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
             r.launch.compact = Some("300000".into());
             r.compact = o.clone();
             let c = super::super::client::claude_code::launch_opts(&launch_of(&r, false), Env::default(), PathBuf::from("w"), paths()).unwrap();
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn resume_note_only_with_note_pending_and_bound_to_the_resume_id() { // W§9.4, AU72, H1 seam a
-        let mut r = MemberRecord::new(Agent::DEFAULT);
+        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         assert_eq!(resume_note(&r, Some("abc")), None);
         r.note_pending = true;
         r.clean_stop = true;
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn launch_of_maps_the_saved_fields() { // AU45, D8
-        let mut r = MemberRecord::new(Agent::DEFAULT);
+        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         r.launch.profile = Some("p".into());
         r.launch.passthrough = true;
         r.launch.server = Some("https://s.invalid".into());
@@ -854,7 +854,7 @@ mod tests {
     #[test]
     fn launch_of_passes_the_saved_pin() { // R§7.4 bullet 3, R§10 `ws run`
         use zygo_config::repo_def::Pin;
-        let mut r = MemberRecord::new(Agent::DEFAULT);
+        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         assert_eq!(launch_of(&r, false).definition, None);
         let pin = Pin::new("a".repeat(40), "b".repeat(64));
         r.launch.definition = Some(pin.clone());

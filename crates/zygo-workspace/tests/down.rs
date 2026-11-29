@@ -137,7 +137,7 @@ fn perm_tmux(dir: &Path) -> PathBuf {
 }
 
 fn member(sid: Option<&str>) -> MemberRecord {
-    let mut m = MemberRecord::new(Agent::DEFAULT);
+    let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     m.state = MemberState::Running;
     m.zygo_session = sid.map(String::from);
     m
@@ -2493,7 +2493,7 @@ fn hooks_off_member_whose_launcher_is_gone_is_idle() {
 }
 
 /// The events-off cases: `--pure`, the saved form of `attach <url>` (no args) and Claude Code `--bare`.
-fn events_off_cases() -> [(Agent, &'static [&'static str]); 3] { [("opencode".parse::<Agent>().unwrap(), &["--pure"]), ("opencode".parse::<Agent>().unwrap(), &[]), (Agent::DEFAULT, &["--bare"])] }
+fn events_off_cases() -> [(Agent, &'static [&'static str]); 3] { [("opencode".parse::<Agent>().unwrap(), &["--pure"]), ("opencode".parse::<Agent>().unwrap(), &[]), ("claude-code".parse::<Agent>().unwrap(), &["--bare"])] }
 
 #[test] // FIX-24, AU26 events off, W§9.3 step 6: busy at every poll, reported with its reason at the timeout
 #[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]

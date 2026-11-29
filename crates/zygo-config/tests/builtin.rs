@@ -229,7 +229,7 @@ fn minimum_agent_versions_match_premises() {
     for a in Agent::ALL {
         assert_eq!(min_agent_version(a), pin(&format!("{}: ", a.spec().name)), "{a}");
     }
-    assert!(min_agent_version(Agent::DEFAULT) >= Version::new(2, 1, 323));
+    assert!(min_agent_version("claude-code".parse::<Agent>().unwrap()) >= Version::new(2, 1, 323));
 }
 
 #[test]

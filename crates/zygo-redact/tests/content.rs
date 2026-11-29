@@ -14,9 +14,9 @@ use zygo_redact::content::{admits, builtin_classifier_calls, filter, filter_with
 use zygo_redact::{compile, Compiled, SessionCache};
 
 const R: &str = "🤬";
-const CC: Shape = Shape { layout: Layout::Messages, agent: Agent::DEFAULT };
+fn cc() -> Shape { Shape { layout: Layout::Messages, agent: "claude-code".parse::<Agent>().unwrap() } }
 fn oc() -> Shape { Shape { layout: Layout::Messages, agent: "opencode".parse::<Agent>().unwrap() } }
-const RESP: Shape = Shape { layout: Layout::Input, agent: Agent::DEFAULT };
+fn resp() -> Shape { Shape { layout: Layout::Input, agent: "claude-code".parse::<Agent>().unwrap() } }
 const LONG: Duration = Duration::from_secs(10);
 
 /// Invented words with chosen classifier categories and severities.
@@ -89,7 +89,7 @@ fn messages_shape_filters_user_text_only() {
         ]
     });
     let mut b = orig.clone();
-    let f = run(&mut b, CC, &c);
+    let f = run(&mut b, cc(), &c);
     let mut want = orig.clone();
     want["messages"][0]["content"] = json!("say 🤬");
     want["messages"][2]["content"][0]["text"] = json!("a 🤬 b");
@@ -101,7 +101,7 @@ fn messages_shape_filters_user_text_only() {
 fn responses_shape_filters_user_input_only() {
     let c = compiled(&["plimsoq"], &[], R);
     let mut b = json!({"input": "plimsoq"});
-    run(&mut b, RESP, &c);
+    run(&mut b, resp(), &c);
     assert_eq!(b, json!({"input": "🤬"}));
     let orig = json!({
         "instructions": "plimsoq",
@@ -116,7 +116,7 @@ fn responses_shape_filters_user_input_only() {
         ]
     });
     let mut b = orig.clone();
-    let f = run(&mut b, RESP, &c);
+    let f = run(&mut b, resp(), &c);
     let mut want = orig.clone();
     want["input"][0]["content"] = json!("🤬 one");
     want["input"][1]["content"][0]["text"] = json!("two 🤬");
@@ -140,12 +140,12 @@ fn token_rule_letters_three_to_forty_outside_long_runs() {
         (in65.as_str(), in65.as_str()),
     ] {
         let mut b = user(json!(text));
-        run(&mut b, CC, &c);
+        run(&mut b, cc(), &c);
         assert_eq!(b["messages"][0]["content"], want, "{text}");
     }
     let c = compiled(&["plimsoq"], &[], "[x]");
     let mut b = user(json!("plimsoq"));
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"], "[x]");
 }
 
@@ -156,33 +156,33 @@ fn harness_blocks_are_skipped() {
     let mut blocks: Vec<Value> = prefixes.iter().map(|p| json!({"type": "text", "text": format!("{p} plimsoq")})).collect();
     blocks.push(json!({"type": "text", "text": " <system-reminder> plimsoq"}));
     let mut b = user(Value::Array(blocks));
-    let f = run(&mut b, CC, &c);
+    let f = run(&mut b, cc(), &c);
     for i in 0..prefixes.len() {
         assert!(b["messages"][0]["content"][i]["text"].as_str().unwrap().ends_with(" plimsoq"), "{i}");
     }
     assert_eq!(b["messages"][0]["content"][prefixes.len()]["text"], " <system-reminder> 🤬");
     assert_eq!(f.counts, counts(&[("content_profane", 1)]));
     let mut b = user(json!("<system-reminder>plimsoq"));
-    assert!(!run(&mut b, CC, &c).changed);
+    assert!(!run(&mut b, cc(), &c).changed);
     let mut b = json!({"input": "Stop hook feedback: plimsoq"});
-    assert!(!run(&mut b, RESP, &c).changed);
+    assert!(!run(&mut b, resp(), &c).changed);
 }
 
 #[test]
 fn command_name_element_is_skipped() {
     let c = compiled(&["echo", "plimsoq"], &[], R);
     let mut b = q6("tracer-one");
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(
         b["messages"][0]["content"][0]["text"],
         "<command-message>🤬-a</command-message>\n<command-name>/echo-a</command-name>\n<command-args>tracer one</command-args>\n"
     );
     // Outside a `<command-message>` block the element is typed text.
     let mut b = user(json!("<command-name>plimsoq</command-name> plimsoq"));
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"], "<command-name>🤬</command-name> 🤬");
     let mut b = user(json!([{"type": "text", "text": "hi <command-name>plimsoq</command-name>"}]));
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"][0]["text"], "hi <command-name>🤬</command-name>");
 }
 
@@ -191,7 +191,7 @@ fn stop_hook_feedback_in_q1_capture_is_skipped() {
     let c = compiled(&["tracer"], &[], R);
     let orig = fixture("claude-code/requests/q1-continued-subagent-request.json")["body"].clone();
     let mut b = orig.clone();
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     let mut want = orig.clone();
     want["messages"][0]["content"][2]["text"] = json!("🤬-q1-sub report back");
     assert_eq!(b, want);
@@ -201,28 +201,28 @@ fn stop_hook_feedback_in_q1_capture_is_skipped() {
 fn command_arguments_filtered_in_q6_captures() {
     let c = compiled(&["tracer", "body"], &[], R);
     let mut b = q6("tracer-one");
-    let f = run(&mut b, CC, &c);
+    let f = run(&mut b, cc(), &c);
     let m = &b["messages"][0]["content"];
     assert_eq!(m[0]["text"], "<command-message>echo-a</command-message>\n<command-name>/echo-a</command-name>\n<command-args>🤬 one</command-args>\n");
     assert_eq!(m[1]["text"], "Command A body. Arguments here: 🤬 one. End of A.\n");
     assert_eq!(f.counts, counts(&[("content_profane", 2)]));
     let mut b = q6("tracer-two");
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"][1]["text"], "Command B body without a placeholder.\n\n\nARGUMENTS: 🤬 two");
     // Only the block directly after `<command-message>` is an expanded command file.
     let mut b = q6("tracer-one");
     b["messages"][0]["content"].as_array_mut().unwrap().push(json!({"type": "text", "text": "body"}));
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"][2]["text"], "🤬");
     // Only the block directly after: a harness block there leaves the next block plain user text.
     let mut b = q6("tracer-one");
     b["messages"][0]["content"].as_array_mut().unwrap().insert(1, json!({"type": "text", "text": "<system-reminder>body</system-reminder>"}));
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"][1]["text"], "<system-reminder>body</system-reminder>");
     assert_eq!(b["messages"][0]["content"][2]["text"], "Command A 🤬. Arguments here: 🤬 one. End of A.\n");
     // The title request (auxiliary) carries the typed command line as plain user text.
     let mut b = q6("tracer-three");
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert!(b["messages"][0]["content"][0]["text"].as_str().unwrap().starts_with("<session>\n/echo-a 🤬 three\n"));
 }
 
@@ -234,7 +234,7 @@ fn positional_arguments_are_found_by_whole_token() {
         {"type": "text", "text": "<command-message>pos</command-message>\n<command-name>/pos</command-name>\n<command-args>plimsoq zorp</command-args>\n"},
         {"type": "text", "text": "Use plimsoq, then zorp. Body plimsoqs."}
     ]));
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"][1]["text"], "Use 🤬, then zorp. Body plimsoqs.");
 }
 
@@ -249,7 +249,7 @@ fn command(args: &str, expanded: &str) -> Value {
 fn whole_arguments_and_positional_copies_are_both_filtered() {
     let c = compiled(&["plimsoq"], &[], R);
     let mut b = command("plimsoq zorp", "All: plimsoq zorp. First: plimsoq.");
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"][1]["text"], "All: 🤬 zorp. First: 🤬.");
 }
 
@@ -258,7 +258,7 @@ fn argument_tokens_lose_one_layer_of_shell_quotes() {
     let c = compiled(&["plimsoq"], &[], R);
     for args in ["\"plimsoq zorp\" y", "'plimsoq zorp' y", "\"plimsoq\" \"\" ''"] {
         let mut b = command(args, "First: plimsoq zorp.");
-        run(&mut b, CC, &c);
+        run(&mut b, cc(), &c);
         assert_eq!(b["messages"][0]["content"][1]["text"], "First: 🤬 zorp.", "{args}");
     }
 }
@@ -267,10 +267,10 @@ fn argument_tokens_lose_one_layer_of_shell_quotes() {
 fn arguments_line_counts_only_when_it_holds_the_typed_arguments() {
     let c = compiled(&["plimsoq"], &[], R);
     let mut b = command("zorp", "Body.\nARGUMENTS: plimsoq");
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"][1]["text"], "Body.\nARGUMENTS: plimsoq");
     let mut b = command(" plimsoq ", "Body.\nARGUMENTS: plimsoq");
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"][1]["text"], "Body.\nARGUMENTS: 🤬");
 }
 
@@ -282,7 +282,7 @@ fn only_the_block_directly_after_command_message_is_expanded() {
         {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}},
         {"type": "text", "text": "plimsoq zorp"}
     ]));
-    run(&mut b, CC, &c);
+    run(&mut b, cc(), &c);
     assert_eq!(b["messages"][0]["content"][2]["text"], "🤬 zorp");
 }
 
@@ -294,11 +294,11 @@ fn huge_argument_string_times_out_instead_of_overrunning() {
     let mut k = cache();
     // The `<command-message>` block (plain text, no classifier work) is cached first.
     let mut first = user(json!([{"type": "text", "text": format!("<command-message>x</command-message>\n<command-args>{args}</command-args>")}]));
-    filter(&mut first, CC, &c, &mut k, LONG);
+    filter(&mut first, cc(), &c, &mut k, LONG);
     let mut b = command(&args, "Use t1 and t2. plimsoq");
     let orig = b.clone();
     let t = std::time::Instant::now();
-    let f = filter(&mut b, CC, &c, &mut k, Duration::ZERO);
+    let f = filter(&mut b, cc(), &c, &mut k, Duration::ZERO);
     let took = t.elapsed();
     assert_eq!((b == orig, f.counts), (true, counts(&[("content_timeout", 1)])));
     // Cutting the deadline charge for the argument words makes this take seconds.
@@ -310,7 +310,7 @@ fn a_new_string_repeated_in_one_body_is_classified_once() {
     let c = compiled(&["plimsoq"], &[], R);
     let mut k = cache();
     let mut b = user(json!([{"type": "text", "text": "a plimsoq"}, {"type": "text", "text": "a plimsoq"}]));
-    let f = filter(&mut b, CC, &c, &mut k, LONG);
+    let f = filter(&mut b, cc(), &c, &mut k, LONG);
     assert_eq!(k.scan_count(), 1);
     assert_eq!(b["messages"][0]["content"][1]["text"], "a 🤬");
     assert_eq!(f.counts, counts(&[("content_profane", 2)]));
@@ -323,7 +323,7 @@ fn written_bytes_count_toward_the_64_kib_check() {
     let c = compiled(&["plimsoq"], &[], &long);
     let orig = user(json!("plimsoq ".repeat(1100)));
     let mut b = orig.clone();
-    let f = filter(&mut b, CC, &c, &mut cache(), Duration::ZERO);
+    let f = filter(&mut b, cc(), &c, &mut cache(), Duration::ZERO);
     assert_eq!((b == orig, f.counts), (true, counts(&[("content_timeout", 1)])));
 }
 
@@ -334,7 +334,7 @@ fn runs_are_measured_across_range_edges() {
     for (pad, want) in [(56, "🤬"), (57, "plimsoq")] {
         let text = format!("Args: {}/plimsoq", "a".repeat(pad));
         let mut b = user(json!([cmd.clone(), {"type": "text", "text": text}]));
-        run(&mut b, CC, &c);
+        run(&mut b, cc(), &c);
         assert_eq!(b["messages"][0]["content"][1]["text"], format!("Args: {}/{want}", "a".repeat(pad)), "{pad}");
     }
 }
@@ -350,7 +350,7 @@ fn opencode_file_and_shell_spans_are_skipped_for_opencode_only() {
         "see <file path=\"a.rs\">plimsoq</file> and 🤬 <shell cmd=\"ls\">plimsoq\n</shell> <file a> 🤬"
     );
     let mut b = user(json!([{"type": "text", "text": text}]));
-    let f = run(&mut b, CC, &c);
+    let f = run(&mut b, cc(), &c);
     assert_eq!(f.counts, counts(&[("content_profane", 4)]));
     // A second open tag before the close restarts the span.
     let mut b = user(json!("<file a> plimsoq <file b>plimsoq</file> <shell x><shell y>plimsoq</shell> plimsoq"));
@@ -363,14 +363,14 @@ fn captured_requests_change_only_the_typed_text() {
     let c = compiled(&["answer", "tracer"], &[], R);
     let orig = fixture("claude-code/requests/p2-direct-claude-haiku-4-5.json")["body"].clone();
     let mut b = orig.clone();
-    let f = run(&mut b, CC, &c);
+    let f = run(&mut b, cc(), &c);
     let mut want = orig.clone();
     want["messages"][0]["content"][8]["text"] = json!("🤬-p2-direct-claude-haiku-4-5");
     assert_eq!(b, want);
     assert_eq!(f.counts, counts(&[("content_profane", 1)]));
     let orig = fixture("claude-code/requests/smoke.json")["body"].clone();
     let mut b = orig.clone();
-    let f = run(&mut b, CC, &c);
+    let f = run(&mut b, cc(), &c);
     assert_eq!((b, f), (orig, ContentFindings::default()));
 }
 
@@ -378,7 +378,7 @@ fn captured_requests_change_only_the_typed_text() {
 fn classifier_thresholds_whole_word_and_categories() {
     let c = compiled(&[], &[], R);
     let mut b = user(json!("zorblax quibbet vexmoor glimfen drabwick zib zak zorblaxer Zorblax hello"));
-    let f = filter_with_trie(&mut b, CC, &c, &mut cache(), LONG, &TRIE);
+    let f = filter_with_trie(&mut b, cc(), &c, &mut cache(), LONG, &TRIE);
     assert_eq!(b["messages"][0]["content"], "🤬 quibbet vexmoor 🤬 🤬 zib 🤬 zorblaxer 🤬 hello");
     assert_eq!(f.counts, counts(&[("content_offensive", 1), ("content_profane", 3), ("content_sexual", 1)]));
 }
@@ -387,7 +387,7 @@ fn classifier_thresholds_whole_word_and_categories() {
 fn deny_then_allow_then_classifier() {
     let c = compiled(&["quibbet"], &["zorblax"], R);
     let mut b = user(json!("zorblax quibbet glimfen"));
-    filter_with_trie(&mut b, CC, &c, &mut cache(), LONG, &TRIE);
+    filter_with_trie(&mut b, cc(), &c, &mut cache(), LONG, &TRIE);
     assert_eq!(b["messages"][0]["content"], "zorblax 🤬 🤬");
 }
 
@@ -395,7 +395,7 @@ fn deny_then_allow_then_classifier() {
 fn built_in_classifier_passes_ordinary_text() {
     let c = compiled(&[], &[], R);
     let mut b = user(json!("please refactor the parser, then run the tests and commit"));
-    assert!(!run(&mut b, CC, &c).changed);
+    assert!(!run(&mut b, cc(), &c).changed);
 }
 
 #[test]
@@ -404,10 +404,10 @@ fn built_in_classifier_called_for_new_tokens_only() {
     let mut k = cache();
     let orig = user(json!("please refactor plimsoq parser parser"));
     let n0 = builtin_classifier_calls();
-    filter(&mut orig.clone(), CC, &c, &mut k, LONG);
+    filter(&mut orig.clone(), cc(), &c, &mut k, LONG);
     // "please" and "parser" once each; not the deny word, the allow word or a repeat.
     assert_eq!(builtin_classifier_calls() - n0, 2);
-    filter(&mut orig.clone(), CC, &c, &mut k, LONG);
+    filter(&mut orig.clone(), cc(), &c, &mut k, LONG);
     assert_eq!(builtin_classifier_calls() - n0, 2);
 }
 
@@ -424,18 +424,18 @@ fn session_cache_reuses_results_byte_for_byte() {
     let mut k = cache();
     let orig = user(json!([{"type": "text", "text": "a plimsoq"}, {"type": "text", "text": "clean text"}]));
     let (mut b1, mut b2) = (orig.clone(), orig.clone());
-    let f1 = filter(&mut b1, CC, &c, &mut k, LONG);
+    let f1 = filter(&mut b1, cc(), &c, &mut k, LONG);
     assert_eq!(k.scan_count(), 2);
-    let f2 = filter(&mut b2, CC, &c, &mut k, LONG);
+    let f2 = filter(&mut b2, cc(), &c, &mut k, LONG);
     assert_eq!(k.scan_count(), 2);
     assert_eq!(serde_json::to_vec(&b1).unwrap(), serde_json::to_vec(&b2).unwrap());
     assert_eq!(f1, f2);
     let mut b3 = user(json!("clean text"));
-    assert!(!filter(&mut b3, CC, &c, &mut k, LONG).changed);
+    assert!(!filter(&mut b3, cc(), &c, &mut k, LONG).changed);
     assert_eq!(k.scan_count(), 2);
     let c2 = compiled(&["clean"], &[], R);
     let mut b4 = orig.clone();
-    filter(&mut b4, CC, &c2, &mut k, LONG);
+    filter(&mut b4, cc(), &c2, &mut k, LONG);
     assert_eq!(k.scan_count(), 4);
     assert_eq!(b4["messages"][0]["content"][1]["text"], "🤬 text");
 }
@@ -445,10 +445,10 @@ fn harness_context_is_part_of_the_cache_key() {
     let c = compiled(&["plimsoq"], &[], R);
     let mut k = cache();
     let mut b = user(json!([{"type": "text", "text": "<command-message>x</command-message>"}, {"type": "text", "text": "Body plimsoq"}]));
-    filter(&mut b, CC, &c, &mut k, LONG);
+    filter(&mut b, cc(), &c, &mut k, LONG);
     assert_eq!(b["messages"][0]["content"][1]["text"], "Body plimsoq");
     let mut b = user(json!([{"type": "text", "text": "Body plimsoq"}]));
-    filter(&mut b, CC, &c, &mut k, LONG);
+    filter(&mut b, cc(), &c, &mut k, LONG);
     assert_eq!(b["messages"][0]["content"][0]["text"], "Body 🤬");
     assert_eq!(k.scan_count(), 3);
 }
@@ -460,13 +460,13 @@ fn timeout_at_64_kib_mid_body_fails_open_and_is_not_cached() {
     let orig = json!({"messages": [{"role": "user", "content": "first plimsoq"}, {"role": "user", "content": big}]});
     let mut k = cache();
     let mut b = orig.clone();
-    let f = filter(&mut b, CC, &c, &mut k, Duration::ZERO);
+    let f = filter(&mut b, cc(), &c, &mut k, Duration::ZERO);
     assert_eq!(b["messages"][0]["content"], "first 🤬");
     assert_eq!(b["messages"][1], orig["messages"][1]);
     assert_eq!(f, ContentFindings { counts: counts(&[("content_profane", 1), ("content_timeout", 1)]), changed: true });
     assert_eq!(k.scan_count(), 2);
     let mut b = orig.clone();
-    let f = filter(&mut b, CC, &c, &mut k, LONG);
+    let f = filter(&mut b, cc(), &c, &mut k, LONG);
     assert_eq!(k.scan_count(), 3);
     assert!(b["messages"][1]["content"].as_str().unwrap().starts_with("🤬 word word "));
     assert_eq!(f.counts, counts(&[("content_profane", 2)]));
@@ -479,12 +479,12 @@ fn budget_clock_starts_after_the_cache_lookup() {
     let mut k = cache();
     let msgs: Vec<Value> = (0..64).map(|i| json!({"role": "user", "content": format!("{i} {}", "lorem ipsum ".repeat(340))})).collect();
     let cached = json!({"messages": msgs});
-    filter(&mut cached.clone(), CC, &c, &mut k, LONG);
+    filter(&mut cached.clone(), cc(), &c, &mut k, LONG);
     // A new string that crosses one 64 KiB check; the lookup phase alone outlasts the budget.
     let mut b = cached.clone();
     b["messages"].as_array_mut().unwrap().push(json!({"role": "user", "content": format!("plimsoq {}", "word ".repeat(14_000))}));
     set_lookup_delay(Duration::from_millis(400));
-    let f = filter(&mut b, CC, &c, &mut k, Duration::from_millis(200));
+    let f = filter(&mut b, cc(), &c, &mut k, Duration::from_millis(200));
     set_lookup_delay(Duration::ZERO);
     assert_eq!(f.counts, counts(&[("content_profane", 1)]));
     assert!(b["messages"][64]["content"].as_str().unwrap().starts_with("🤬 word "));
@@ -498,19 +498,19 @@ fn timeout_after_256_classifications() {
     let mut k = cache();
     for n in 1..=2 {
         let mut b = orig.clone();
-        let f = filter(&mut b, CC, &c, &mut k, Duration::ZERO);
+        let f = filter(&mut b, cc(), &c, &mut k, Duration::ZERO);
         assert_eq!((b == orig, f), (true, ContentFindings { counts: counts(&[("content_timeout", 1)]), changed: false }));
         assert_eq!(k.scan_count(), n);
     }
     let mut b = orig.clone();
-    let f = filter(&mut b, CC, &c, &mut k, LONG);
+    let f = filter(&mut b, cc(), &c, &mut k, LONG);
     assert_eq!(b["messages"][0]["content"], format!("{words}🤬"));
     assert_eq!(f.counts, counts(&[("content_profane", 1)]));
     // The check runs at the 256th classification, not before: 255 new words finish under a zero budget, 256 do not.
     for (n, done) in [(255u32, true), (256, false)] {
         let words: String = (0..n).map(|i| format!("qb{}{} ", char::from(b'a' + (i / 26) as u8), char::from(b'a' + (i % 26) as u8))).collect();
         let mut b = user(json!(format!("{words}plimsoq")));
-        let f = filter(&mut b, CC, &c, &mut cache(), Duration::ZERO);
+        let f = filter(&mut b, cc(), &c, &mut cache(), Duration::ZERO);
         assert_eq!(f.counts.contains_key("content_timeout"), !done, "{n}");
         assert_eq!(b["messages"][0]["content"] == format!("{words}🤬"), done, "{n}");
     }
@@ -532,7 +532,7 @@ fn expanded_file_tests_only_words_of_the_typed_arguments() {
         ("foo", "The zorp file text, foo.", "The zorp file text, foo."),
     ] {
         let mut b = command(args, text);
-        run(&mut b, CC, &c);
+        run(&mut b, cc(), &c);
         assert_eq!(b["messages"][0]["content"][1]["text"], want, "{args:?} {text:?}");
     }
 }
@@ -542,7 +542,7 @@ fn a_command_message_block_is_never_an_expanded_file() {
     let c = compiled(&["zorp"], &[], "XXXX");
     let cm = |a: &str| json!({"type": "text", "text": format!("<command-message>{a}</command-message>\n<command-name>/{a}</command-name>\n<command-args>{a}</command-args>")});
     let mut b = user(json!([cm("foo"), cm("zorp"), {"type": "text", "text": "Body of b: zorp"}]));
-    let f = run(&mut b, CC, &c);
+    let f = run(&mut b, cc(), &c);
     let m = &b["messages"][0]["content"];
     assert_eq!(m[1]["text"], "<command-message>XXXX</command-message>\n<command-name>/zorp</command-name>\n<command-args>XXXX</command-args>");
     assert_eq!(m[2]["text"], "Body of b: XXXX");
@@ -559,7 +559,7 @@ fn many_distinct_argument_lengths_stay_linear() {
     args.push_str("zorp");
     let mut b = command(&args, &format!("{}zorp", "! ".repeat(4_000_000)));
     let t = std::time::Instant::now();
-    filter(&mut b, CC, &c, &mut cache(), Duration::from_millis(200));
+    filter(&mut b, cc(), &c, &mut cache(), Duration::from_millis(200));
     let took = t.elapsed();
     assert!(took < Duration::from_millis(3000), "{took:?}");
 }

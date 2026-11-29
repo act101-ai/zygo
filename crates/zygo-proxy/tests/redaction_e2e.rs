@@ -141,7 +141,7 @@ fn grant_with(t: &T, agent: Agent, stored: Vec<StoredValue>) -> SessionGrant {
     })
     .unwrap()
 }
-fn grant(t: &T, stored: Vec<StoredValue>) -> SessionGrant { grant_with(t, Agent::DEFAULT, stored) }
+fn grant(t: &T, stored: Vec<StoredValue>) -> SessionGrant { grant_with(t, "claude-code".parse::<Agent>().unwrap(), stored) }
 fn key_sample() -> String { ["sk-", "ant-api03-", &"Ab1_".repeat(24)].concat() }   // built-in `anthropic_api_key`
 fn block_sample() -> String { format!("TRACERBLOCK_{}", 123456) }
 fn body(messages: Value) -> Value { json!({"model": "test-same", "max_tokens": 64, "messages": messages}) }
@@ -560,7 +560,7 @@ fn content_pass_still_runs_when_secrets_toggle_off() {
 fn content_agent_reaches_the_pass() {
     let t = setup("", generous());
     let b = body(json!([{"role":"user","content":format!("see <file path=\"a.rs\">{TRACER}</file> and {TRACER}")}]));
-    let (cc, oc) = (grant_with(&t, Agent::DEFAULT, vec![]), grant_with(&t, "opencode".parse::<Agent>().unwrap(), vec![]));
+    let (cc, oc) = (grant_with(&t, "claude-code".parse::<Agent>().unwrap(), vec![]), grant_with(&t, "opencode".parse::<Agent>().unwrap(), vec![]));
     post(&t, &cc, M, &b, &[]);
     post(&t, &oc, M, &b, &[]);
     assert_eq!(up_json(&t, 0)["messages"][0]["content"], "see <file path=\"a.rs\">🤬</file> and 🤬");

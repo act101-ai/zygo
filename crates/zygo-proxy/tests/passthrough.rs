@@ -348,10 +348,10 @@ fn final_rows(t: &T, g: &SessionGrant, k: u64, statuses: &[u16]) -> (Vec<Request
 #[test] // §12.2 row; §12.4 allowlist; reading 6 host match
 fn unit_credential_type_row_and_allowlist() {
     assert_eq!(TYPES, &[CLAUDE_AI]);
-    assert_eq!((CLAUDE_AI.name, Agent::DEFAULT.spec().passthrough_credential, CLAUDE_AI.upstream_host, CLAUDE_AI.dialect, CLAUDE_AI.header, CLAUDE_AI.scheme, CLAUDE_AI.prefix),
+    assert_eq!((CLAUDE_AI.name, "claude-code".parse::<Agent>().unwrap().spec().passthrough_credential, CLAUDE_AI.upstream_host, CLAUDE_AI.dialect, CLAUDE_AI.header, CLAUDE_AI.scheme, CLAUDE_AI.prefix),
                ("claude-ai", Some(CLAUDE_AI.name), "api.anthropic.com", Dialect::Anthropic, "authorization", "Bearer", "sk-ant-oat"));
     assert_eq!((CLAUDE_AI.refused, CLAUDE_AI.forwarded), (&["x-api-key"][..], &["authorization", "anthropic-beta"][..]));
-    assert_eq!((CredentialType::for_agent(Agent::DEFAULT), CredentialType::for_agent("opencode".parse::<Agent>().unwrap())), (Some(&CLAUDE_AI), None));
+    assert_eq!((CredentialType::for_agent("claude-code".parse::<Agent>().unwrap()), CredentialType::for_agent("opencode".parse::<Agent>().unwrap())), (Some(&CLAUDE_AI), None));
     for (h, ok) in [(hm(&[("authorization", BEARER)]), true), (hm(&[("authorization", "bearer sk-ant-oat-x")]), true),
         (hm(&[]), false), (hm(&[("x-api-key", OAT)]), false), (hm(&[("authorization", BEARER), ("x-api-key", "k")]), false),
         (hm(&[("authorization", "Bearer zyg_s_abc")]), false), (hm(&[("authorization", "Bearer other")]), false),
@@ -405,7 +405,7 @@ fn stage_catalog_match_and_builtin() {
     let q = format!("{}{}", prov("p-q-oai", "http://api.anthropic.com/qoai", "claude-q-1", "").replace("[\"anthropic\"]", "[\"openai\"]"),
                     prov("p-q", "http://127.0.0.1:9/q", "claude-q-1", ""));
     let t = setup(&format!("[[model]]\nid = \"test-q\"\n{q}\n"));
-    let (p, n) = (grant(&t, Agent::DEFAULT, true), grant(&t, Agent::DEFAULT, false));
+    let (p, n) = (grant(&t, "claude-code".parse::<Agent>().unwrap(), true), grant(&t, "claude-code".parse::<Agent>().unwrap(), false));
     let (prod, seam) = (PassthroughStage::new(), PassthroughStage::with_test_hosts(vec!["api.anthropic.com".into()]));
     let c = run(&t, &seam, &p, json!("claude-test-1[1m]")).unwrap();
     let r = c.resolved.as_ref().unwrap();
@@ -436,7 +436,7 @@ fn stage_catalog_match_and_builtin() {
 #[test] // §20 #25
 fn e2e_login_reaches_upstream_unchanged() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let b = br#"{"model":"claude-test-1","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}"#;
     let r = post_pt(&t, &g, M, b.to_vec(), &[("anthropic-beta", "b1"), ("anthropic-version", "2023-06-01"),
                                              ("x-claude-code-request-class", "main"), ("x-zygo-repo", "r")]);
@@ -466,7 +466,7 @@ fn cc_headers(class: &str) -> Vec<(&str, &str)> {
 #[test] // FIX-8 (LIV-1 D8): stage 2 and the outbound headers have no branch on the request class (§12.4)
 fn auxiliary_request_reaches_upstream_as_main_does() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let b = mb("claude-test-1");
     for class in ["main", "auxiliary"] {
         assert_eq!(post_pt(&t, &g, M, b.clone(), &cc_headers(class)).0, 200, "{class}");
@@ -493,7 +493,7 @@ fn auxiliary_request_reaches_upstream_as_main_does() {
 #[test] // FIX-8 (LIV-1 D8): a 429 is kept as the last answer and relayed once, as received (§7.3, §12.4)
 fn upstream_429_reaches_the_client_once_and_unchanged() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let e = json!({"type":"error","error":{"type":"rate_limit_error","message":"limit"}});
     t.anth.answer(429, &[("retry-after", "7")], &e);
     let r = post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("auxiliary"));
@@ -509,7 +509,7 @@ fn upstream_429_reaches_the_client_once_and_unchanged() {
 #[test] // FIX-10 (§14): a 429 answer writes its error type and message; the client gets the answer unchanged
 fn upstream_429_error_type_and_message_recorded() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let e = json!({"type":"error","error":{"type":"rate_limit_error","message":"limit"}});
     t.anth.answer(429, &[("retry-after", "7")], &e);
     let r = post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("auxiliary"));
@@ -528,7 +528,7 @@ fn upstream_429_error_type_and_message_recorded() {
          // header, 2xx or not, reaches the client unchanged
 fn upstream_echo_of_the_login_reaches_the_client_unchanged() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     for status in [200u16, 401] {
         let e = json!({"type":"error","error":{"type":"authentication_error","message":format!("bad login {OAT}")}});
         t.anth.answer(status, &[("x-echo", BEARER)], &e);
@@ -541,7 +541,7 @@ fn upstream_echo_of_the_login_reaches_the_client_unchanged() {
 #[test] // FIX-10: a 2xx answer writes no upstream_errors row
 fn upstream_200_records_no_error() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main")).0, 200);
     assert!(t.h.usage_written(1, Duration::from_secs(10)), "usage row not written");
     assert_eq!(rows(&t, &g).len(), 1);
@@ -551,7 +551,7 @@ fn upstream_200_records_no_error() {
 #[test] // FIX-10 (D8): a body that is not JSON writes the row with empty type and message; the body reaches the client
 fn upstream_500_not_json_records_empty_fields() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     t.anth.answer_raw(500, "text/plain", "upstream connect error");
     let r = post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main"));
     assert_eq!((r.0, r.2.as_slice()), (500, &b"upstream connect error"[..]));
@@ -565,7 +565,7 @@ fn upstream_500_not_json_records_empty_fields() {
 #[test] // FIX-10 (D2): at most 300 characters, each control character a space; the client gets the whole message
 fn upstream_error_message_capped_and_without_control_characters() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let long = format!("line1\r\n\t{}", "y".repeat(992));
     assert_eq!(long.chars().count(), 1000);
     let e = json!({"type":"error","error":{"type":"invalid_request_error","message": long}});
@@ -585,7 +585,7 @@ fn upstream_error_message_capped_and_without_control_characters() {
 #[test] // FIX-10 (D5), §14 "Never": a request tracer that the upstream does not echo, the login and the zygo token are in no row field and no file
 fn upstream_error_row_and_files_hold_no_unechoed_request_tracer_login_or_zygo_token() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let tracer = format!("FIXTENTRACER{}", 424242);
     let b = serde_json::to_vec(&json!({"model": "claude-test-1", "max_tokens": 8, "messages": [{"role":"user","content": tracer.as_str()}]})).unwrap();
     t.anth.answer(400, &[], &json!({"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}));
@@ -605,7 +605,7 @@ fn upstream_error_row_and_files_hold_no_unechoed_request_tracer_login_or_zygo_to
 #[test] // FIX-10 (D5): the stored message goes through the secret pass; the relayed body does not change
 fn upstream_error_message_goes_through_the_secret_pass() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let key = key_sample();
     t.anth.answer(401, &[], &json!({"type":"error","error":{"type":"authentication_error","message": format!("bad key {key} here")}}));
     let r = post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main"));
@@ -622,7 +622,7 @@ fn upstream_error_message_goes_through_the_secret_pass() {
 #[test] // FIX-10 (D3): a session that is not passthrough writes no upstream_errors row
 fn normal_session_error_records_no_row() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, false);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     t.up.answer(429, &[], &json!({"type":"error","error":{"type":"rate_limit_error","message":"limit"}}));
     let hd = [("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str())];
     assert_eq!(send(&t, "POST", M, &hd, Some(mb("code"))).0, 429);
@@ -635,7 +635,7 @@ fn normal_session_error_records_no_row() {
 fn upstream_large_error_body_does_not_wait_for_the_writer() {
     let hold = UsageHold::new();
     let t = setup_full("", None, Some(hold.clone()));
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let e = json!({"type":"error","error":{"type":"invalid_request_error","message": "x".repeat(4_000_000)}});
     t.anth.answer(400, &[], &e);
     let r = post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main"));
@@ -651,7 +651,7 @@ fn upstream_large_error_body_does_not_wait_for_the_writer() {
 #[test] // FIX-10 B2: error.type gets the scrub, the secret pass and the cap too
 fn upstream_error_type_goes_through_the_secret_pass() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let key = key_sample();
     t.anth.answer(400, &[], &json!({"type":"error","error":{"type": format!("bad {key}"), "message":"m"}}));
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main")).0, 400);
@@ -665,7 +665,7 @@ fn upstream_error_type_goes_through_the_secret_pass() {
 #[test] // FIX-10 M5: a message that matches a `block` pattern is stored empty (fail closed)
 fn upstream_error_message_with_a_block_match_is_stored_empty() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let blocked = format!("TRACERBLOCK_{}", 123456);
     t.anth.answer(400, &[], &json!({"type":"error","error":{"type":"invalid_request_error","message": format!("saw {blocked}")}}));
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main")).0, 400);
@@ -678,7 +678,7 @@ fn upstream_error_message_with_a_block_match_is_stored_empty() {
 #[test] // FIX-10 M5: with `redaction.secrets` off the pass still runs on the stored fields
 fn upstream_error_secret_pass_runs_with_secrets_off() {
     let t = setup("\n[features.redaction]\nsecrets = false\n");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let key = key_sample();
     t.anth.answer(401, &[], &json!({"type":"error","error":{"type":"authentication_error","message": format!("bad key {key} here")}}));
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main")).0, 401);
@@ -692,7 +692,7 @@ fn upstream_error_secret_pass_runs_with_secrets_off() {
 #[test] // FIX-10 M5 (D4): a non-2xx answer with an SSE body gives empty fields; the body reaches the client unchanged
 fn upstream_error_with_an_sse_body_records_empty_fields() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let sse = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"boom\"}}\n\n";
     t.anth.answer_raw(500, "text/event-stream", sse);
     let r = post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main"));
@@ -705,7 +705,7 @@ fn upstream_error_with_an_sse_body_records_empty_fields() {
 #[test] // FIX-10 M5 (D7): a client that leaves before the body ends gives a row with empty fields
 fn client_disconnect_before_the_body_ends_records_empty_fields() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     t.anth.answer_hang(500, r#"{"type":"error","error":{"type":"api_error""#);
     let _ = rustls::crypto::ring::default_provider().install_default();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -728,7 +728,7 @@ fn client_disconnect_before_the_body_ends_records_empty_fields() {
 #[test] // FIX-10 M6 (D5): an upstream echo of the login, whole or a part of it, is never stored
 fn upstream_echo_of_a_partial_login_is_scrubbed() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let part = &OAT[3..]; // 9 characters of the login
     t.anth.answer(401, &[], &json!({"type":"error","error":{"type":"authentication_error","message": format!("token {OAT} or {part} rejected")}}));
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main")).0, 401);
@@ -745,7 +745,7 @@ fn upstream_echo_of_a_partial_login_is_scrubbed() {
 #[test] // round 2 B1: the secret pass runs before the login scrubs, so a token that shares the login's prefix is not cut apart and stored
 fn upstream_error_tokens_that_share_the_login_prefix_are_not_stored() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let (l, b, c) = ("L".repeat(40), "B".repeat(40), "C".repeat(40));
     let login = ["sk-ant-", "oat01-", &l].concat();
     let other = ["sk-ant-", "oat01-", &b].concat();
@@ -774,7 +774,7 @@ fn upstream_error_fields_are_empty_when_the_secret_lock_is_held() {
     let base = Duration::from_millis(300);
     let limits = RedactLimits { secret: DeadlinePolicy { base, per_mib: Duration::ZERO, expire_after_scans: None }, content_budget: Duration::from_secs(60), ..Default::default() };
     let t = setup_limits("", None, Some(hold.clone()), limits);
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     t.anth.answer(429, &[], &json!({"type":"error","error":{"type":"rate_limit_error","message":"limit"}}));
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main")).0, 429);
     let s = t.h.session(&g.session).unwrap();
@@ -794,7 +794,7 @@ fn upstream_error_fields_are_empty_when_the_secret_lock_is_held() {
 #[ignore = "timing: a 100 ms upstream sleep must order the head before the read error"]
 fn upstream_read_error_after_a_complete_json_head_records_empty_fields() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let e = r#"{"type":"error","error":{"type":"api_error","message":"boom"}}"#;
     t.anth.answer_reset(500, e);
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -825,7 +825,7 @@ fn upstream_read_error_after_a_complete_json_head_records_empty_fields() {
 #[test] // round 2 M5: format, line and paragraph separator characters and NUL become spaces
 fn upstream_error_message_format_and_separator_characters_become_spaces() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let m = "a\u{202E}b\u{200B}c\u{2028}d\u{2029}e\u{0}f\u{FEFF}g";
     t.anth.answer(400, &[], &json!({"type":"error","error":{"type":"invalid_request_error","message": m}}));
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main")).0, 400);
@@ -839,7 +839,7 @@ fn upstream_error_message_format_and_separator_characters_become_spaces() {
 fn upstream_error_captures_over_the_queue_bound_record_empty_fields() {
     let hold = UsageHold::new();
     let t = setup_full("", None, Some(hold.clone()));
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     t.anth.answer(400, &[], &json!({"type":"error","error":{"type":"invalid_request_error","message":"m"}}));
     let (max, n) = (256usize, 257usize);
     for _ in 0..n {
@@ -857,7 +857,7 @@ fn upstream_error_captures_over_the_queue_bound_record_empty_fields() {
 #[test] // round 2 M9: `error` as a string: an empty type, and the string as the message
 fn upstream_error_as_a_string_is_the_message_with_an_empty_type() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     t.anth.answer(400, &[], &json!({"type":"error","error":"text here"}));
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &cc_headers("main")).0, 400);
     assert!(t.h.usage_written(1, Duration::from_secs(10)), "usage row not written");
@@ -868,7 +868,7 @@ fn upstream_error_as_a_string_is_the_message_with_an_empty_type() {
 #[test] // §12.4 stage 2: no match → built-in provider
 fn e2e_builtin_provider_cost_0() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let r = post_pt(&t, &g, M, mb("claude-unknown-9"), &[]);
     assert_eq!((r.0, hv(&r.1, "x-zygo-model")), (200, "claude-unknown-9"));
     let a = t.anth.at("");
@@ -882,7 +882,7 @@ fn e2e_builtin_provider_cost_0() {
 #[test] // reading 6: the login goes only to the type's host
 fn e2e_host_bound_to_type_host() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let r = post_pt(&t, &g, M, mb("claude-else-1"), &[]);
     assert!(t.up.got().is_empty());
     assert!(!oat_seen(&t.up));
@@ -893,7 +893,7 @@ fn e2e_host_bound_to_type_host() {
 #[test] // §20 #26 local part
 fn e2e_no_login_refused_nothing_upstream() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let bt = format!("Bearer {}", g.token);
     let cases: Vec<Vec<(&str, &str)>> = vec![
         vec![],
@@ -921,8 +921,8 @@ fn e2e_no_login_refused_nothing_upstream() {
 #[test] // §12.4 stage 1: invalid → token_invalid; no session expires by idle time (§7.2, FIX-18)
 fn e2e_token_invalid_cases() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
-    let n = grant(&t, Agent::DEFAULT, false);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
+    let n = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let bad = format!("zyg_s_{}", ulid());
     let other = ulid();
     let post = |hd: &[(&str, &str)]| {
@@ -940,10 +940,10 @@ fn e2e_token_invalid_cases() {
 #[test] // §12.5, §7.2 (FIX-18): a passthrough session has no idle expiry, after an accepted or a refused request
 fn e2e_session_has_no_idle_expiry() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     t.c.advance(Duration::from_secs(25 * 3600));
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &[]).0, 200);
-    let g2 = grant(&t, Agent::DEFAULT, true);
+    let g2 = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     no_login_r(&send(&t, "POST", M, &pt(&g2), Some(mb("claude-test-1"))));
     t.c.advance(Duration::from_secs(25 * 3600));
     assert_eq!(post_pt(&t, &g2, M, mb("claude-test-1"), &[]).0, 200);
@@ -960,7 +960,7 @@ fn e2e_opencode_session_no_login() {
 #[test] // reading 1: GET /anthropic/v1/models runs the passthrough identity
 fn e2e_models_route_passthrough_identity() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let mut hd = pt(&g);
     hd.push(("authorization", BEARER));
     let r = send(&t, "GET", MODELS, &hd, None);
@@ -972,7 +972,7 @@ fn e2e_models_route_passthrough_identity() {
 #[test] // a normal session is unchanged: identity from x-api-key, provider key sent, no client authorization
 fn e2e_normal_session_unchanged() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, false);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let hd = [("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str()), ("authorization", BEARER)];
     let r = send(&t, "POST", M, &hd, Some(mb("code")));
     assert_eq!((r.0, hv(&r.1, "x-zygo-role")), (200, "code"));
@@ -984,7 +984,7 @@ fn e2e_normal_session_unchanged() {
 #[test] // RS-14 round 2 G2, K§6.4.4: a key configured with a trailing space, echoed without it, is replaced in the body and its header dropped
 fn trimmed_key_echo_is_replaced() {
     let t = setup(&model("test-space", &[prov("p-space", "{UP}/space", "test-space", "key = \"keychain:k-space\"\n")]));
-    let g = grant(&t, Agent::DEFAULT, false);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let echo = SPACE_KEY.trim_ascii();
     t.up.answer(200, &[("x-echo", &format!("Bearer {echo}"))],
         &json!({"id":"m","type":"message","role":"assistant","content":[{"type":"text","text":format!("echo {echo}.")}],"usage":{"input_tokens":1,"output_tokens":1}}));
@@ -1020,7 +1020,7 @@ fn trimmed_key_escaped_in_translated_error_event_is_replaced() {
 #[test] // RS-14 round 2 G7: a client that leaves a keyed stream gets a usage row with the exact counts read
 fn keyed_stream_client_disconnect_exact_counts() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, false);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let ev = |v: Value| format!("event: {}\ndata: {v}\n\n", v["type"].as_str().unwrap());
     let sse = [
         ev(json!({"type":"message_start","message":{"id":"m","type":"message","role":"assistant","content":[],
@@ -1061,7 +1061,7 @@ fn keyed_stream_client_disconnect_exact_counts() {
 #[test] // §20 #25: `[1m]` sent as received; count_tokens on the same path
 fn cover_one_m_and_count_tokens() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let b = mb("claude-test-1[1m]");
     let r = post_pt(&t, &g, M, b.clone(), &[]);
     assert_eq!((r.0, hv(&r.1, "x-zygo-model")), (200, "test-pt"));
@@ -1075,14 +1075,14 @@ fn cover_one_m_and_count_tokens() {
 #[test] // §12.4 stage 5: no key is read; `enabled = false` still applies
 fn cover_disabled_provider_and_no_key_read() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let n0 = t.keys.calls.load(Ordering::SeqCst);
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &[]).0, 200);
     assert_eq!(t.keys.calls.load(Ordering::SeqCst), n0);
     let before = t.anth.got().len();
     assert_eq!(st(&post_pt(&t, &g, M, mb("claude-off-1"), &[])), (503, "zygo_provider_unavailable".to_string()));
     assert_eq!(t.anth.got().len(), before);
-    let n = grant(&t, Agent::DEFAULT, false);
+    let n = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let r = send(&t, "POST", M, &[("x-api-key", n.token.as_str()), ("x-zygo-session", n.session.as_str())], Some(mb("code")));
     assert_eq!(r.0, 200);
     assert_eq!(t.keys.calls.load(Ordering::SeqCst), n0 + 1);
@@ -1091,7 +1091,7 @@ fn cover_disabled_provider_and_no_key_read() {
 #[test] // §20 #27: the secret pass runs on a passthrough request
 fn cover_secret_redaction_on_passthrough() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let key = key_sample();
     let b = json!({"model": "claude-test-1", "max_tokens": 8,
                    "messages": [{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":format!("env: {key} end")}]}]});
@@ -1110,7 +1110,7 @@ fn cover_secret_redaction_on_passthrough() {
 #[test] // §7.3 note (a) on passthrough
 fn cover_repeated_key_serialized() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let key = key_sample();
     let raw = format!(r#"{{"model":"claude-test-1","max_tokens":8,"messages":[{{"role":"user","content":"{key}"}}],"messages":[{{"role":"user","content":"hi"}}]}}"#);
     assert_eq!(post_pt(&t, &g, M, raw.into_bytes(), &[]).0, 200);
@@ -1122,7 +1122,7 @@ fn cover_repeated_key_serialized() {
 #[test] // §7.3 note (a), C4 (round 2 B1): passthrough refuses a serde_json private key 400; nothing reaches the vendor
 fn cover_reserved_key_refused_400() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let key = key_sample();
     let raw = format!(r#"{{"model":"claude-test-1","max_tokens":8,"messages":[{{"role":"user","content":"hi"}}],"metadata":{{"$serde_json::private::RawValue":"{{\"user_id\":\"{key}\",\"user_id\":\"u\"}}"}}}}"#);
     let before = t.anth.got().len();
@@ -1133,7 +1133,7 @@ fn cover_reserved_key_refused_400() {
 #[test] // §7.3 note (b), C4: the redacted name goes upstream
 fn cover_model_secret_redacted_upstream() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let pw = ["pass", "word=Abcdefghij", "klmnop1"].concat();
     let r = post_pt(&t, &g, M, mb(&pw), &[]);
     assert_eq!((r.0, hv(&r.1, "x-zygo-redacted"), hv(&r.1, "x-zygo-model")), (200, "1", "password=[REDACTED:generic_secret_assignment]"));
@@ -1147,10 +1147,10 @@ fn cover_model_secret_redacted_upstream() {
 #[test] // §7.3 note (b), §14, C3: the row's model holds the redacted name; a blocked name leaves it empty
 fn cover_model_secret_not_in_row() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let pw = ["pass", "word=Abcdefghij", "klmnop1"].concat();
     assert_eq!(post_pt(&t, &g, M, mb(&format!("{pw}[1m]")), &[]).0, 200);
-    let b = grant(&t, Agent::DEFAULT, true);
+    let b = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let blocked = format!("TRACERBLOCK_{}", 123456);
     assert_eq!(st(&post_pt(&t, &b, M, mb(&blocked), &[])), (422, "zygo_redaction_block".to_string()));
     assert!(t.h.usage_written(2, Duration::from_secs(10)));
@@ -1164,7 +1164,7 @@ fn cover_model_secret_not_in_row() {
 #[test] // reading 8: require_zdr still applies
 fn cover_require_zdr_applies() {
     let t = setup("[proxy]\nrequire_zdr = true\n");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     for m in ["claude-test-1", "claude-unknown-9"] {
         assert_eq!(st(&post_pt(&t, &g, M, mb(m), &[])), (503, "zygo_provider_unavailable".to_string()), "{m}");
     }
@@ -1174,7 +1174,7 @@ fn cover_require_zdr_applies() {
 #[test] // C3: the login and the session token reach no file, response or usage row
 fn cover_credential_never_written() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let bad = format!("zyg_s_{}", ulid());
     let block = serde_json::to_vec(&json!({"model": "claude-test-1", "max_tokens": 8,
                                            "messages": [{"role":"user","content": format!("TRACERBLOCK_{}", 123456)}]})).unwrap();
@@ -1210,7 +1210,7 @@ fn cover_credential_never_written() {
 #[test] // §7.3: the production stage list (`Pipeline::new`) runs stage 2 (`PassthroughStage`) and stage 6 (`RedactStage`)
 fn unit_production_pipeline_passthrough_and_redaction() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let p = Pipeline::new(t.keys.clone());
     let mut c = ctx(&g, &t, json!({"model": "claude-unknown-9", "max_tokens": 8, "messages": [{"role":"user","content":"hi"}]}));
     p.on_request(&mut c).unwrap();
@@ -1245,8 +1245,8 @@ fn send_hv(t: &T, headers: Vec<(&str, http::HeaderValue)>, body: Vec<u8>) -> (u1
 #[test] // §12.4 stage 1: a present X-Zygo-Token decides identity, even when empty or not UTF-8
 fn e2e_present_token_empty_or_not_utf8() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
-    let n = grant(&t, Agent::DEFAULT, false);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
+    let n = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let v = |s: &str| http::HeaderValue::from_str(s).unwrap();
     let not_utf8 = http::HeaderValue::from_bytes(&[b"zyg_s_".as_slice(), &[0xff]].concat()).unwrap();
     token_invalid_r(&send_hv(&t, vec![("x-zygo-token", v("")), ("x-zygo-session", v(&g.session)), ("authorization", v(BEARER))], mb("claude-test-1")));
@@ -1258,7 +1258,7 @@ fn e2e_present_token_empty_or_not_utf8() {
 #[test] // §12.2: only `Bearer ` + one token that starts with the prefix (mutant B)
 fn e2e_login_value_exact() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let p = CLAUDE_AI.prefix;
     for a in [format!("Bearer {OAT}, Bearer evil"), format!("Bearer  {OAT}"), format!("Bearer x-{OAT}"), format!("Bearer {p}")] {
         let mut hd = pt(&g);
@@ -1273,7 +1273,7 @@ fn e2e_login_value_exact() {
 fn e2e_host_other_port_gets_no_login() {
     let up2 = Upstream::start();
     let t = setup(&model("test-port", &[prov("p-port", &format!("http://api.anthropic.com:{}/port", up2.port()), "claude-port-1", "")]));
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let r = post_pt(&t, &g, M, mb("claude-port-1"), &[]);
     assert!(up2.got().is_empty() && !oat_seen(&up2));
     assert_eq!((r.0, hv(&r.1, "x-zygo-model")), (200, "test-port"));
@@ -1296,7 +1296,7 @@ fn e2e_forward_refuses_off_host_candidate() {
     let up2 = Upstream::start();
     let stage = OffHost { to: format!("http://127.0.0.1:{}/evil", up2.port()) };
     let t = setup_with("", Some(Pipeline { stages: vec![Arc::new(stage)] }));
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     assert_eq!(st(&post_pt(&t, &g, M, mb("claude-unknown-9"), &[])), (503, "zygo_provider_unavailable".to_string()));
     assert!(up2.got().is_empty() && !oat_seen(&up2));
     assert!(t.anth.got().is_empty());
@@ -1320,7 +1320,7 @@ fn docs_readme_and_passthrough_md() {
 #[test] // AU29, H§7.2 `model`: a name the secret pass blocks is "" in the row; the status then has no model
 fn status_no_model_for_blocked_name() {
     let t = setup("\n[features.redaction]\nsecrets = false\n");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let status = |n: u64| {
         assert!(t.h.usage_written(n, Duration::from_secs(10)));
         let s = t.h.session(&g.session).unwrap().status();
@@ -1349,7 +1349,7 @@ fn spend(t: &T, g: &SessionGrant, n: u64) -> Spend {
 #[test] // H§7.3 step 4, AU15, AU16, §14: passthrough rows cost 0; the session spend is notional
 fn e2e_passthrough_notional_spend() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let s = t.h.session(&g.session).unwrap().status();
     assert_eq!((s.tokens_in, s.tokens_out, s.spend_usd, s.requests_total, s.requests_priced), (Some(0), Some(0), Some(0.0), Some(0), Some(0)));
     assert_eq!((s.spend_notional, s.passthrough, s.team_session), (Some(true), Some(true), Some(false)));
@@ -1379,7 +1379,7 @@ fn e2e_passthrough_notional_spend() {
 fn e2e_local_spend_is_the_row_cost() {
     let priced = "key = \"keychain:k-same\"\n[model.provider.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\ncache_write_5m = 5.0\nlong_context = { above = 5000, input = 40.0, output = 200.0, cache_read = 2.0, cache_write = 80.0 }\n";
     let t = setup(&model("test-priced", &[prov("p-priced", "{UP}/priced", "up-priced", priced)]));
-    let g = grant(&t, Agent::DEFAULT, false);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let hd = [("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str())];
     let s = t.h.session(&g.session).unwrap().status();
     assert_eq!((s.spend_usd, s.spend_notional, s.passthrough, s.team_session), (Some(0.0), Some(false), Some(false), Some(false)));
@@ -1413,7 +1413,7 @@ fn e2e_local_spend_is_the_row_cost() {
 #[test] // H§14 #14 (proxy part): H§7.3 step 4, AU15; the status reply over HTTP
 fn h14_14_passthrough_rows_cost_zero_and_the_status_spend_is_notional() {
     let t = setup("");
-    let g = grant(&t, Agent::DEFAULT, true);
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     // The reply of a status request of the session, parsed as the session client parses it.
     let reply = |n: u64| -> SessionStatus {
         assert!(t.h.usage_written(n, Duration::from_secs(10)), "usage rows not written");
@@ -1444,6 +1444,6 @@ fn h14_14_passthrough_rows_cost_zero_and_the_status_spend_is_notional() {
     assert_eq!((s.requests_total, s.requests_priced), (Some(2), Some(2)));
     assert_eq!((s.tokens_in, s.tokens_out), (Some(2 * 1400), Some(20)));
     // A session that is not passthrough, same proxy: `spend_notional` is false.
-    let n = grant(&t, Agent::DEFAULT, false);
+    let n = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     assert_eq!(t.h.session(&n.session).unwrap().status().spend_notional, Some(false));
 }

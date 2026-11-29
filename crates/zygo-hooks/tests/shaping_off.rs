@@ -158,7 +158,7 @@ fn agent_of(c: &shaping::Case) -> Agent {
     if c.meta["agent"] == "opencode" {
         "opencode".parse::<Agent>().unwrap()
     } else {
-        Agent::DEFAULT
+        "claude-code".parse::<Agent>().unwrap()
     }
 }
 
@@ -178,7 +178,7 @@ fn shape_off_shaping_cases_match_goldens() {
             continue;
         }
         // O§7.2 shaping off: the stored raw text is Bash stdout only; stderr is not read.
-        if agent_of(c) == Agent::DEFAULT
+        if agent_of(c) == "claude-code".parse::<Agent>().unwrap()
             && let Some(s) = &got.stored
         {
             assert_eq!(s, &c.stdout, "{rel}");
@@ -215,7 +215,7 @@ fn shape_off_claude_code_bash_fixtures_match_goldens() {
         let rel = format!("claude-code/{}", f.file_stem().unwrap().to_string_lossy());
         let input = std::fs::read(f).unwrap();
         let v: Value = serde_json::from_slice(&input).unwrap();
-        let got = run_off(Agent::DEFAULT, &input);
+        let got = run_off("claude-code".parse::<Agent>().unwrap(), &input);
         if v["hook_event_name"] == "PostToolUseFailure" {
             p.extend(empty(&rel, &got));
         } else {

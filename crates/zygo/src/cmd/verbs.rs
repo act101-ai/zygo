@@ -448,7 +448,7 @@ pub(crate) mod tests {
         let mut c = ctx(d.path(), Some(&dir));
         c.slash = true;
         let store = Store::open(&c.paths, WS);
-        let rec = MemberRecord { zygo_session: Some(SID.into()), state: MemberState::Running, ..MemberRecord::new(zygo_core::Agent::DEFAULT) };
+        let rec = MemberRecord { zygo_session: Some(SID.into()), state: MemberState::Running, ..MemberRecord::new("claude-code".parse::<zygo_core::Agent>().unwrap()) };
         store
             .update(Duration::from_secs(5), &mut |w| {
                 w.name = "app".into();

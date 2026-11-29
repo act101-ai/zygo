@@ -114,7 +114,7 @@ fn stream_is_redacted(d: Dialect, agent: Agent, up: impl Fn(&str) -> Vec<u8>) {
 #[test]
 fn non_2xx_body_has_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, body) = pair(d, Agent::DEFAULT);
+        let (h, path, body) = pair(d, "claude-code".parse::<Agent>().unwrap());
         let k = h.provider_key().to_string();
         let up = if d == Dialect::Anthropic {
             json!({"type":"error","error":{"type":"authentication_error","message":format!("invalid x-api-key: {k}")}})
@@ -136,7 +136,7 @@ fn non_2xx_body_has_no_key() {
 /// K§6.4.4: a non-2xx SSE body is read whole too; `content-type` kept.
 #[test]
 fn non_2xx_sse_body_has_no_key() {
-    let (h, path, body) = pair(Dialect::Openai, Agent::DEFAULT);
+    let (h, path, body) = pair(Dialect::Openai, "claude-code".parse::<Agent>().unwrap());
     let k = h.provider_key().to_string();
     let up = sse(&[json!({"type":"error","sequence_number":0,"code":"invalid_api_key","message":format!("bad key {k}"),"param":null})]);
     h.reply_with(400, SSE, up.clone());
@@ -152,7 +152,7 @@ fn non_2xx_sse_body_has_no_key() {
 #[test]
 fn non_2xx_over_copy_max_is_502() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, body) = pair(d, Agent::DEFAULT);
+        let (h, path, body) = pair(d, "claude-code".parse::<Agent>().unwrap());
         let k = h.provider_key().to_string();
         let mut up = format!("{k} ").into_bytes();
         up.resize(COPY_MAX + 1, b'x');
@@ -167,7 +167,7 @@ fn non_2xx_over_copy_max_is_502() {
 /// K§6.4.4: a count_tokens non-2xx body has the key replaced.
 #[test]
 fn count_tokens_non_2xx_has_no_key() {
-    let h = Harness::start(Dialect::Anthropic, Agent::DEFAULT, "");
+    let h = Harness::start(Dialect::Anthropic, "claude-code".parse::<Agent>().unwrap(), "");
     let k = h.provider_key().to_string();
     let up = serde_json::to_vec(
         &json!({"type":"error","error":{"type":"authentication_error","message":format!("invalid x-api-key: {k}")}}),
@@ -184,7 +184,7 @@ fn count_tokens_non_2xx_has_no_key() {
 /// and not (OpenCode).
 #[test]
 fn messages_stream_error_event_has_no_key() {
-    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         stream_is_redacted(Dialect::Anthropic, agent, |k| {
             sse(&[
                 message_start(),
@@ -197,7 +197,7 @@ fn messages_stream_error_event_has_no_key() {
 /// K§6.4.4: Responses `error` and `response.failed` events in a 2xx stream have the key replaced.
 #[test]
 fn responses_stream_error_and_failed_have_no_key() {
-    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         stream_is_redacted(Dialect::Openai, agent, |k| {
             sse(&[
                 created(),
@@ -279,7 +279,7 @@ fn key_at_the_end_without_final_newline_is_replaced() {
 #[test]
 fn success_text_delta_has_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+        for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
             stream_is_redacted(d, agent, |k| text_stream(d, &format!("echo {k}")));
         }
     }
@@ -493,7 +493,7 @@ fn messages_tool_json(text: &str, name: &str, args: &str) -> Vec<u8> {
 fn translated_success_has_no_key() {
     for (d, path) in [(Dialect::Openai, M), (Dialect::Anthropic, R)] {
         for stream in [true, false] {
-            for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+            for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
                 let h = Harness::start(d, agent, "");
                 let k = h.provider_key().to_string();
                 let (text, args) = (format!("echo {k}"), json!({"cmd":format!("echo {k}")}).to_string());
@@ -646,7 +646,7 @@ fn success_json_over_copy_max_key_across_the_boundary() {
 #[test]
 fn keyed_stream_usage_counts_exact() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
-        let (h, path, body) = pair(d, Agent::DEFAULT);
+        let (h, path, body) = pair(d, "claude-code".parse::<Agent>().unwrap());
         let k = h.provider_key().to_string();
         let text = format!("echo {k}");
         let (up, want) = if d == Dialect::Anthropic {

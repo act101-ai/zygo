@@ -141,7 +141,7 @@ impl Fx {
         }];
         SessionView {
             session: SESSION.into(),
-            agent: Agent::DEFAULT,
+            agent: "claude-code".parse::<Agent>().unwrap(),
             main_role: "lead".into(),
             legend,
             work_units: true,

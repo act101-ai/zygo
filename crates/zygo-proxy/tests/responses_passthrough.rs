@@ -20,7 +20,7 @@ const SSE: &str = "text/event-stream";
 const JSON: &str = "application/json";
 
 fn start() -> Harness {
-    Harness::start(Dialect::Openai, Agent::DEFAULT, "")
+    Harness::start(Dialect::Openai, "claude-code".parse::<Agent>().unwrap(), "")
 }
 
 /// (input, cache read, cache write, output) of a usage row.
@@ -230,7 +230,7 @@ fn non_streaming_records_json_usage() {
 /// K§6.4.3 candidates: a Responses client takes the `openai` dialect first, wherever the provider lists it.
 #[test]
 fn openai_first_candidate_dialect() {
-    let h = Harness::start_dialects(&[Dialect::Anthropic, Dialect::OpenaiChat, Dialect::Openai], Agent::DEFAULT, "");
+    let h = Harness::start_dialects(&[Dialect::Anthropic, Dialect::OpenaiChat, Dialect::Openai], "claude-code".parse::<Agent>().unwrap(), "");
     h.reply_with(200, SSE, completed());
     let (s, _, _) = h.post(R, &codex_request("first-turn"));
     assert_eq!(h.upstream_paths(), ["/v1/responses"]);
@@ -241,7 +241,7 @@ fn openai_first_candidate_dialect() {
 #[test]
 fn mapped_streams_parse_as_messages() {
     for (d, reply) in [(Dialect::Openai, completed()), (Dialect::OpenaiChat, chat_sse())] {
-        let h = Harness::start(d, Agent::DEFAULT, "");
+        let h = Harness::start(d, "claude-code".parse::<Agent>().unwrap(), "");
         h.reply_with(200, SSE, reply);
         let body = json!({"model":MODEL,"max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]});
         let (s, _, _) = h.post(M, &body);
@@ -299,7 +299,7 @@ fn message_json() -> Vec<u8> {
 /// candidate could serve the request.
 #[test]
 fn include_not_array_400_with_second_candidate() {
-    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, &second_provider());
+    let h = Harness::start(Dialect::Openai, "claude-code".parse::<Agent>().unwrap(), &second_provider());
     h.reply_with(200, JSON, message_json());
     let (s, _, b) = h.post(R, &with_include(json!("reasoning.encrypted_content")));
     assert_eq!(s.as_u16(), 400, "{}", String::from_utf8_lossy(&b));
@@ -316,13 +316,13 @@ fn fallback_after_5xx_or_429_translates_the_client_body() {
     req["store"] = json!(true);
     req.as_object_mut().unwrap().remove("include");
     req["stream"] = json!(false);
-    let only = Harness::start(Dialect::Anthropic, Agent::DEFAULT, "");
+    let only = Harness::start(Dialect::Anthropic, "claude-code".parse::<Agent>().unwrap(), "");
     only.reply_with(200, JSON, message_json());
     let (s, _, _) = only.post(R, &req);
     assert_eq!(s.as_u16(), 200);
     let want = only.upstream_bodies().pop().unwrap();
     for status in [500u16, 503, 429] {
-        let h = Harness::start(Dialect::Openai, Agent::DEFAULT, &second_provider());
+        let h = Harness::start(Dialect::Openai, "claude-code".parse::<Agent>().unwrap(), &second_provider());
         let err = br#"{"error":{"type":"server_error","message":"busy"}}"#.to_vec();
         h.reply_seq(vec![(status, JSON, err)]);
         h.reply_with(200, JSON, message_json());
@@ -354,7 +354,7 @@ fn second_openai_provider() -> String {
 /// attempt's edited copy.
 #[test]
 fn fallback_to_second_openai_builds_from_the_client_body() {
-    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, &second_openai_provider());
+    let h = Harness::start(Dialect::Openai, "claude-code".parse::<Agent>().unwrap(), &second_openai_provider());
     let mut req = with_include(json!(["file_search_call.results"]));
     req["store"] = json!(true);
     req["stream"] = json!(false);
@@ -388,7 +388,7 @@ fn streamed_non_2xx_passes_status_and_body() {
 /// RS-5 review F2 (c), K§6.4.3: a request stage's edit (redaction) reaches the passthrough body.
 #[test]
 fn redaction_reaches_passthrough_body() {
-    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, "[redaction.content]\ndeny = [\"plimsoq\"]\n");
+    let h = Harness::start(Dialect::Openai, "claude-code".parse::<Agent>().unwrap(), "[redaction.content]\ndeny = [\"plimsoq\"]\n");
     h.reply_with(200, SSE, completed());
     let mut body = codex_request("turn-with-reasoning");
     body["input"].as_array_mut().unwrap().push(json!({"type":"message","role":"user",
@@ -442,7 +442,7 @@ fn failed_usage_recorded() {
 /// order: `anthropic` first, then `openai`); 400 before any upstream request.
 #[test]
 fn include_not_array_400_with_openai_second() {
-    let h = Harness::start(Dialect::Anthropic, Agent::DEFAULT, &second_openai_provider());
+    let h = Harness::start(Dialect::Anthropic, "claude-code".parse::<Agent>().unwrap(), &second_openai_provider());
     h.reply_with(200, JSON, message_json());
     let (s, _, b) = h.post(R, &with_include(json!("x")));
     assert_eq!(s.as_u16(), 400, "{}", String::from_utf8_lossy(&b));
@@ -480,7 +480,7 @@ fn text_format_passes_to_openai_candidate() {
 /// gets `output_config.format` `json_schema` built from the client's schema (string lengths move into `description`).
 #[test]
 fn text_format_fallback_to_anthropic_maps_schema() {
-    let h = Harness::start(Dialect::Openai, Agent::DEFAULT, &second_provider());
+    let h = Harness::start(Dialect::Openai, "claude-code".parse::<Agent>().unwrap(), &second_provider());
     let req = title_request();
     let err = br#"{"error":{"type":"server_error","message":"busy"}}"#.to_vec();
     h.reply_seq(vec![(500, JSON, err)]);

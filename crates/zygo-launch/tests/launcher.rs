@@ -218,7 +218,7 @@ struct Stub {
 
 fn stub() -> Stub {
     Stub {
-        agent: Agent::DEFAULT,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         program: std::env::current_exe().unwrap().display().to_string(),
         picked: None,
         preflight: None,
@@ -673,7 +673,7 @@ fn valid_profile_and_settings_reach_the_view() {
 #[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
 fn statusline_style_of_the_user_config_reaches_the_view() {
     // Statusline HUD design H§8 row Launch, acceptance 35. Both agents get the same handling.
-    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let fx = fx();
         let (code, err) = run(&Stub { agent, ..stub() }, opts(&fx, "dump", &[]));
         assert_eq!(code, 0, "{err}");

@@ -58,7 +58,7 @@ fn hook_input_claude_code_post_tool_use() {
     assert_eq!(v["tool_input"]["command"], "cargo test -q");
     assert_eq!(v["tool_response"]["stdout"], "out\n");
     assert_eq!(v["tool_response"]["stderr"], "err\n");
-    let h = HookInput::parse(Agent::DEFAULT, &serde_json::to_vec(&v).unwrap()).unwrap();
+    let h = HookInput::parse("claude-code".parse::<Agent>().unwrap(), &serde_json::to_vec(&v).unwrap()).unwrap();
     assert_eq!(h.event.as_deref(), Some("PostToolUse"));
     assert_eq!(h.tool_name.as_deref(), Some("Bash"));
 }

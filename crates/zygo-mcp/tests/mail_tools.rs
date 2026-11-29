@@ -36,7 +36,7 @@ fn ws() -> Workspace {
     ws.name = "app".into(); ws.common_dir = "/srv/app/.git".into(); ws.main_root = "/srv/app".into();
     ws.tmux_session = "zygo-app".into(); ws.loadout = "solo".into(); ws.phase = Phase::Up;
     for (k, n) in [(LEAD, Some("lead")), (ELENA, Some("elena")), (ANON, None)] {
-        let mut m = MemberRecord::new(Agent::DEFAULT);
+        let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         m.name = n.map(String::from);
         ws.members.insert(k.into(), m);
     }
@@ -56,7 +56,7 @@ fn member_view(mail: bool, pane: &str) -> SessionView {
     }
 }
 fn ctx(sd: Option<&SessionDir>, mail: bool) -> McpCtx {
-    McpCtx { agent: Agent::DEFAULT, features: Features { mail, ..Default::default() }, session_dir: sd.cloned() }
+    McpCtx { agent: "claude-code".parse::<Agent>().unwrap(), features: Features { mail, ..Default::default() }, session_dir: sd.cloned() }
 }
 struct X { _d: TempDir, p: Paths, sd: SessionDir, woke: Arc<Mutex<Vec<Vec<String>>>> }
 fn setup() -> X {

@@ -319,7 +319,7 @@ mod tests {
     #[test]
     fn tools_need_a_session() {
         let t = tempfile::tempdir().unwrap();
-        let mut c = McpCtx { agent: Agent::DEFAULT, features: Features::default(), session_dir: None };
+        let mut c = McpCtx { agent: "claude-code".parse::<Agent>().unwrap(), features: Features::default(), session_dir: None };
         assert!(tools(&c).is_empty());
         c.session_dir = Some(SessionDir::new(t.path().join("s")));
         let names: Vec<String> = tools(&c).iter().map(|t| t.def().name).collect();

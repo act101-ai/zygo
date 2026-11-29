@@ -89,7 +89,7 @@ fn saves_are_atomic_and_private() {
     assert_eq!(Overrides::load(&d), o);
     let v = SessionView {
         session: "s".into(),
-        agent: zygo_core::Agent::DEFAULT,
+        agent: "claude-code".parse::<zygo_core::Agent>().unwrap(),
         main_role: "main".into(),
         effective_role: None,
         role_prompt: None,
@@ -199,7 +199,7 @@ fn session_view_default_equals_the_serde_defaults() {
     assert_eq!(v.statusline_style, "verbose");
     let d = SessionView::default();
     assert_eq!(d.statusline_style, "compact");
-    assert_eq!((d.session.as_str(), d.agent, d.main_role.as_str()), ("", zygo_core::Agent::DEFAULT, ""));
+    assert_eq!((d.session.as_str(), d.agent, d.main_role.as_str()), ("", "claude-code".parse::<zygo_core::Agent>().unwrap(), ""));
     assert!(d.compact_tool && !d.work_units && !d.results && !d.navigation);
     assert_eq!((d.trim_threshold_bytes, d.head_lines, d.tail_lines), (16384, 60, 20));
     assert!(d.legend.is_empty() && d.disabled_roles.is_empty() && d.work_item.is_none());

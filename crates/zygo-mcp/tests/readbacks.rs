@@ -233,7 +233,7 @@ fn tools_child() {
     sd.create().unwrap();
     zygo_core::session_view::SessionView { session: "S-view".into(), ..Default::default() }.save(&sd).unwrap();
     let s = zygo_results::Store::put(&sd.results(), "Bash", Some(TRIM), b"a\nb\n").unwrap();
-    let ctx = zygo_mcp::McpCtx { agent: zygo_core::Agent::DEFAULT, features: zygo_config::Features::default(), session_dir: Some(sd) };
+    let ctx = zygo_mcp::McpCtx { agent: "claude-code".parse::<zygo_core::Agent>().unwrap(), features: zygo_config::Features::default(), session_dir: Some(sd) };
     let t = zygo_mcp::tools::results::tools(&ctx);
     assert_eq!(call(by_name(&t, "result_view"), json!({"id": s.id})).unwrap(), "a\nb");
     let r = rows(&db);

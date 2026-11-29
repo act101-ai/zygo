@@ -15,7 +15,7 @@ fn env_with(results: bool, threshold: u64, head: u32, tail: u32) -> Env {
     let t = tempfile::tempdir().unwrap();
     let dir = SessionDir::new(t.path().join("s"));
     dir.create().unwrap();
-    SessionView { session: "sess-1".into(), agent: Agent::DEFAULT, main_role: "lead".into(), effective_role: Some("lead".into()),
+    SessionView { session: "sess-1".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: Some("lead".into()),
         role_prompt: None, user_prompt: None, profile: None, profile_prompt: None, work_item: None, legend: vec![],
         disabled_roles: vec![], work_units: true, results, compact_tool: true, navigation: false,
         trim_threshold_bytes: threshold, head_lines: head, tail_lines: tail, ..Default::default() }.save(&dir).unwrap();
@@ -41,7 +41,7 @@ fn fixture(name: &str) -> Value {
     serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
 }
 fn bytes(v: &Value) -> Vec<u8> { serde_json::to_vec(v).unwrap() }
-fn parse(b: &[u8]) -> anyhow::Result<HookInput> { HookInput::parse(Agent::DEFAULT, b) }
+fn parse(b: &[u8]) -> anyhow::Result<HookInput> { HookInput::parse("claude-code".parse::<Agent>().unwrap(), b) }
 const DENY: &str = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead does not edit files. Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#;
 fn guard(b: &[u8]) -> (String, i32) { guarded(&|b| role_guard::guard_in(&parse(b)?, None), b) }
 fn deny_json() -> Value { serde_json::from_str(DENY).unwrap() }

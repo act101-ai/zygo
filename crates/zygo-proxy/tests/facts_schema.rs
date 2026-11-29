@@ -1021,7 +1021,7 @@ fn setup(strict: bool) -> T {
 
 fn grant(t: &T, passthrough: bool) -> SessionGrant {
     t.h.create_session(SessionRequest {
-        agent: Agent::DEFAULT,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         agent_version: "2.1.328".into(),
         profile: None,
         passthrough,

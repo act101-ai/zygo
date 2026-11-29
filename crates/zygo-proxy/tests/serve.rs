@@ -1464,7 +1464,7 @@ fn h14_15_team_session_spend_at_builtin_list_prices() {
 
     // A local proxy on the same config: not a team session, and its spend is not notional.
     let local = Proxy::start_local(Arc::new(load_in(s.d.path()))).unwrap();
-    let lg = local.create_session(SessionRequest { agent: zygo_core::Agent::DEFAULT, agent_version: "2.1.328".into(), profile: None, passthrough: false, repo: None, work: None, stored_values: Vec::new(), known_plugins: Default::default() }).unwrap();
+    let lg = local.create_session(SessionRequest { agent: "claude-code".parse::<zygo_core::Agent>().unwrap(), agent_version: "2.1.328".into(), profile: None, passthrough: false, repo: None, work: None, stored_values: Vec::new(), known_plugins: Default::default() }).unwrap();
     let r = request(&client(None), local.url().join(&format!("v1/zygo/sessions/{}/status", lg.session)).unwrap(), "GET", &session_hd(&lg), None).unwrap();
     let v: Value = json_of(&r);
     assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["spend_usd"].as_f64()), (json!(false), json!(false), Some(0.0)));

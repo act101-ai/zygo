@@ -34,7 +34,7 @@ fn fixture(name: &str) -> Value {
     serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
 }
 fn view(results: bool, navigation: bool) -> SessionView {
-    SessionView { session: "S1".into(), agent: Agent::DEFAULT, main_role: "lead".into(), effective_role: None, role_prompt: None,
+    SessionView { session: "S1".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: None, role_prompt: None,
         user_prompt: None, profile: None, profile_prompt: None, work_item: None, legend: vec![], disabled_roles: vec![],
         work_units: true, results, compact_tool: true, navigation, trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }
 }
@@ -74,7 +74,7 @@ fn ctx<'a>(e: &'a Env, config: &'a dyn Fn(&Path) -> Option<Merged>) -> HookCtx<'
     HookCtx { session_dir: &e.sd, session: "S1".into(), usage_db: e.t.path().join("usage.db"), now: 1000, config, item: &no_item, warn: &quiet,
               temp_roots: vec![e.scratch.clone()] }
 }
-fn hook(v: &Value) -> HookInput { HookInput::parse(Agent::DEFAULT, v.to_string().as_bytes()).unwrap() }
+fn hook(v: &Value) -> HookInput { HookInput::parse("claude-code".parse::<Agent>().unwrap(), v.to_string().as_bytes()).unwrap() }
 fn as_agent(mut v: Value, agent: Option<(&str, &str)>) -> Value {
     let o = v.as_object_mut().unwrap();
     o.remove("agent_id");

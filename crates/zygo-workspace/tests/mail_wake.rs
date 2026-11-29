@@ -71,7 +71,7 @@ fn ws() -> Workspace {
     let mut ws = Workspace::new(ID);
     ws.name = "app".into(); ws.common_dir = "/srv/app/.git".into(); ws.main_root = "/srv/app".into();
     ws.tmux_session = "zygo-app".into(); ws.loadout = "solo".into(); ws.phase = Phase::Up;
-    let mut m = MemberRecord::new(Agent::DEFAULT);
+    let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     m.name = Some("elena".into());
     m.zygo_session = Some("s1".into());
     ws.members.insert(ELENA.into(), m);
@@ -369,7 +369,7 @@ fn wake_writes_no_activity_json() {
 fn after_send_skips_busy_and_not_live_members() {
     let x = setup();
     let mut w = x.w.clone();
-    let mut anon = MemberRecord::new(Agent::DEFAULT);
+    let mut anon = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     anon.zygo_session = Some("s2".into());
     w.members.insert("kanon2222".into(), anon);
     let tmux = Path::new("/nonexistent/tmux");
@@ -468,7 +468,7 @@ const BOB: &str = "kbob22222";
 /// ELENA (`s1`) and BOB (`s2`), both live, each with a maildir.
 fn two_members(x: &Setup) -> (Workspace, fs::File) {
     let mut w = x.w.clone();
-    let mut m = MemberRecord::new(Agent::DEFAULT);
+    let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     m.name = Some("bob".into());
     m.zygo_session = Some("s2".into());
     w.members.insert(BOB.into(), m);
@@ -588,7 +588,7 @@ fn live_session_prefers_pending_and_refuses_bad_ids() {
     });
     assert_eq!(x.s.live_session(&m), Some(x.p.sessions_dir.join("s2")));
     let _g3 = live(&x.p, "../x");
-    let mut bad = MemberRecord::new(Agent::DEFAULT);
+    let mut bad = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     bad.zygo_session = Some("../x".into());
     assert_eq!(x.s.live_session(&bad), None);
 }

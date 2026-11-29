@@ -43,7 +43,7 @@ fn keep_units(u: &str) -> String {
 fn view() -> SessionView {
     SessionView {
         session: "S1".into(),
-        agent: Agent::DEFAULT,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         main_role: "lead".into(),
         effective_role: None,
         role_prompt: Some("ROLE".into()),
@@ -97,7 +97,7 @@ fn open(d: &SessionDir, agent: &str, b: Begin) {
 }
 fn hook(name: &str) -> HookInput {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/hooks").join(format!("{name}.json"));
-    HookInput::parse(Agent::DEFAULT, &std::fs::read(p).unwrap()).unwrap()
+    HookInput::parse("claude-code".parse::<Agent>().unwrap(), &std::fs::read(p).unwrap()).unwrap()
 }
 fn text(o: anyhow::Result<HookOutput>) -> String {
     o.unwrap().to_stdout()
@@ -136,7 +136,7 @@ fn mechanics_trailer_only_when_work_units_on() {
 
 #[test] // FIX-21, §8.6 item 7: kills: the attribution sentence behind a view flag, on one agent only, or out of the session text
 fn mechanics_always_forbid_claude_attribution() {
-    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         for bits in 0..8u8 {
             let (results, navigation, work_units) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
             let v = SessionView { agent, results, navigation, work_units, ..view() };
@@ -486,7 +486,7 @@ fn item8(first: &str, names: &str) -> String {
     format!("Workspace mail: {first}. Members: `{names}`. {MAIL_TAIL}")
 }
 fn rec(name: Option<&str>) -> MemberRecord {
-    MemberRecord { name: name.map(String::from), ..MemberRecord::new(Agent::DEFAULT) }
+    MemberRecord { name: name.map(String::from), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) }
 }
 fn ws_of(name: &str, members: &[(&str, Option<&str>)]) -> Workspace {
     let mut ws = Workspace::new(WS_ID);
@@ -550,7 +550,7 @@ fn member_text(x: &Mx, input: &HookInput) -> String {
 #[cfg(unix)]
 fn start(agent: Agent) -> HookInput {
     match agent {
-        Agent::DEFAULT => hook("SessionStart-main"),
+        k if k == "claude-code".parse::<Agent>().unwrap() => hook("SessionStart-main"),
         _ => HookInput::parse("opencode".parse::<Agent>().unwrap(), b"{}").unwrap(),
     }
 }
@@ -629,7 +629,7 @@ fn job_value_outside_jobs_reads_as_no_job() {
 #[cfg(unix)]
 #[test] // R§12 row member.launch.job: read by the session-start hook
 fn job_sentence_at_session_start_from_the_member_record() {
-    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let x = mx(agent, true, true, None, &[(OWN, Some("worker-1")), (PEER, Some("orchestrator"))]);
         set_jobs(&x, &[(OWN, "worker"), (PEER, "orchestrator")]);
         let base = build(&SessionView::load(&x.dir).unwrap());
@@ -641,9 +641,9 @@ fn job_sentence_at_session_start_from_the_member_record() {
 #[cfg(unix)]
 #[test] // R§9.3 "with mail off there is no job sentence"
 fn job_sentence_absent_with_mail_off() {
-    let x = mx(Agent::DEFAULT, false, true, None, &[(OWN, Some("worker-1")), (PEER, Some("orchestrator"))]);
+    let x = mx("claude-code".parse::<Agent>().unwrap(), false, true, None, &[(OWN, Some("worker-1")), (PEER, Some("orchestrator"))]);
     set_jobs(&x, &[(OWN, "worker"), (PEER, "orchestrator")]);
-    let got = member_text(&x, &start(Agent::DEFAULT));
+    let got = member_text(&x, &start("claude-code".parse::<Agent>().unwrap()));
     assert_eq!(got, build(&SessionView::load(&x.dir).unwrap()));
     assert!(!got.contains("Your job:"), "{got}");
 }
@@ -675,8 +675,8 @@ fn mail_item_absent_for_a_pane_with_no_member_record() {
 #[cfg(unix)]
 #[test] // review round 2 F1, at session start
 fn mail_item_absent_at_session_start_for_a_pane_with_no_member_record() {
-    let x = mx(Agent::DEFAULT, true, true, None, &[(PEER, Some("kai"))]);
-    assert_eq!(member_text(&x, &start(Agent::DEFAULT)), build(&SessionView::load(&x.dir).unwrap()));
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(PEER, Some("kai"))]);
+    assert_eq!(member_text(&x, &start("claude-code".parse::<Agent>().unwrap())), build(&SessionView::load(&x.dir).unwrap()));
 }
 
 #[test] // AU84, esc
@@ -691,14 +691,14 @@ fn mail_item_escapes_every_name_and_skips_invalid_names() {
 #[cfg(unix)]
 #[test] // M§8a item 1 order, §8.6 items 7 and 8; M§13 #12 second half
 fn mail_item_at_session_start_after_mechanics_before_resume_note() {
-    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let note = ResumeNote { clean_stop: true, closed_units: vec!["u-1".into()], ..Default::default() };
         let x = mx(agent, true, true, Some(note), &[(OWN, Some("elena")), (PEER, Some("kai"))]);
         let base = build(&SessionView::load(&x.dir).unwrap());
         let first = "you are `elena` in workspace `app`";
         assert_eq!(member_text(&x, &start(agent)), format!("{base}\n\n{}\n\n{U1}", item8(first, "elena, kai")), "{agent:?}");
         set_members(&x, &[(OWN, Some("elena")), (PEER, Some("kai")), (LATE, Some("lena"))]);
-        let tail = if agent == Agent::DEFAULT { String::new() } else { format!("\n\n{U1}") };
+        let tail = if agent == "claude-code".parse::<Agent>().unwrap() { String::new() } else { format!("\n\n{U1}") };
         assert_eq!(member_text(&x, &start(agent)), format!("{base}\n\n{}{tail}", item8(first, "elena, kai, lena")), "{agent:?}");
     }
 }
@@ -706,19 +706,19 @@ fn mail_item_at_session_start_after_mechanics_before_resume_note() {
 #[cfg(unix)]
 #[test] // graph review focus 58: item 8 only with `features.mail` on, only in a workspace
 fn mail_item_absent_when_mail_off_or_outside_a_workspace() {
-    let x = mx(Agent::DEFAULT, false, true, None, &[(OWN, Some("elena"))]);
-    let got = member_text(&x, &start(Agent::DEFAULT));
+    let x = mx("claude-code".parse::<Agent>().unwrap(), false, true, None, &[(OWN, Some("elena"))]);
+    let got = member_text(&x, &start("claude-code".parse::<Agent>().unwrap()));
     assert_eq!(got, build(&SessionView::load(&x.dir).unwrap()));
     assert!(!got.contains("Workspace mail:"));
-    let x = mx(Agent::DEFAULT, true, false, None, &[(OWN, Some("elena"))]);
-    assert_eq!(member_text(&x, &start(Agent::DEFAULT)), build(&SessionView::load(&x.dir).unwrap()));
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, false, None, &[(OWN, Some("elena"))]);
+    assert_eq!(member_text(&x, &start("claude-code".parse::<Agent>().unwrap())), build(&SessionView::load(&x.dir).unwrap()));
 }
 
 #[cfg(unix)]
 #[test] // M§8a item 1: not appended to subagent prompts
 fn mail_item_not_in_mechanics_or_subagent_text() {
     assert_eq!(mechanics(&SessionView { mail: true, ..view() }), mechanics(&view()));
-    let x = mx(Agent::DEFAULT, true, true, None, &[(OWN, Some("elena"))]);
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena"))]);
     let m = mechanics(&SessionView::load(&x.dir).unwrap());
     assert_eq!(member_text(&x, &hook("SubagentStart-sub")), m);
     let sub = HookInput { cli_event: Some("subagent".into()), ..HookInput::parse("opencode".parse::<Agent>().unwrap(), b"{}").unwrap() };
@@ -729,7 +729,7 @@ fn mail_item_not_in_mechanics_or_subagent_text() {
 #[test] // review round 2 F2: a `workspace.json` that does not read gives no item 8; the rest is as with `mail` off
 fn mail_item_absent_when_workspace_state_is_unreadable() {
     let note = || Some(ResumeNote { clean_stop: true, closed_units: vec!["u-1".into()], ..Default::default() });
-    for agent in [Agent::DEFAULT, "opencode".parse::<Agent>().unwrap()] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let text = |mail: bool| {
             let x = mx(agent, mail, true, note(), &[(OWN, Some("elena"))]);
             let state = x.paths.workspaces_dir().join(WS_ID);
@@ -744,7 +744,7 @@ fn mail_item_absent_when_workspace_state_is_unreadable() {
         assert_eq!(on, off, "{agent:?}");
         assert_eq!(on, format!("{base}\n\n{U1}"), "{agent:?}");
         // Claude Code: record_session's read writes the one line (C6); OpenCode writes nothing (D10).
-        let lines = if agent == Agent::DEFAULT { 1 } else { 0 };
+        let lines = if agent == "claude-code".parse::<Agent>().unwrap() { 1 } else { 0 };
         assert_eq!((on_lines, off_lines), (lines, lines), "{agent:?}");
     }
 }
@@ -752,11 +752,11 @@ fn mail_item_absent_when_workspace_state_is_unreadable() {
 #[cfg(unix)]
 #[test] // M§8a "names and tool names only", M-C2
 fn mail_item_holds_no_subject_or_body_text() {
-    let x = mx(Agent::DEFAULT, true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
     let ws = Store::open(&x.paths, WS_ID).read().unwrap().unwrap();
     let r = zygo_workspace::mail::send(&x.paths, &ws, Some(PEER), "elena", "subj-7f3a", "body-9c1d", &zygo_config::MailConfig::default(), SystemTime::now()).unwrap();
     assert_eq!(r.sent.len(), 1);
-    let got = member_text(&x, &start(Agent::DEFAULT));
+    let got = member_text(&x, &start("claude-code".parse::<Agent>().unwrap()));
     assert!(got.contains(&item8("you are `elena` in workspace `app`", "elena, kai")), "{got}");
     assert!(!got.contains("subj-7f3a") && !got.contains("body-9c1d"), "{got}");
 }
@@ -847,11 +847,11 @@ fn opencode_stored_item_8_is_used_as_it_is() {
 #[cfg(unix)]
 #[test] // FX-9: Claude Code is not changed; its item 8 is built at each SessionStart and nothing is stored
 fn claude_code_item_8_is_built_at_each_session_start() {
-    let x = mx(Agent::DEFAULT, true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
     let base = build(&SessionView::load(&x.dir).unwrap());
-    assert_eq!(member_text(&x, &start(Agent::DEFAULT)), format!("{base}\n\n{}", item8(ELENA, "elena, kai")));
+    assert_eq!(member_text(&x, &start("claude-code".parse::<Agent>().unwrap())), format!("{base}\n\n{}", item8(ELENA, "elena, kai")));
     joined(&x);
-    assert_eq!(member_text(&x, &start(Agent::DEFAULT)), format!("{base}\n\n{}", item8(ELENA, "elena, kai, lena")));
+    assert_eq!(member_text(&x, &start("claude-code".parse::<Agent>().unwrap())), format!("{base}\n\n{}", item8(ELENA, "elena, kai, lena")));
     assert!(!x.dir.root.join("session-item").exists());
 }
 
@@ -1013,9 +1013,9 @@ fn opencode_mail_off_makes_no_store() {
 #[cfg(unix)]
 #[test] // review F2: the OpenCode guard: a Claude Code payload that holds `input.sessionID` stores nothing
 fn claude_code_payload_with_a_session_id_makes_no_store() {
-    let x = mx(Agent::DEFAULT, true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
     let base = build(&SessionView::load(&x.dir).unwrap());
-    let mut input = start(Agent::DEFAULT);
+    let mut input = start("claude-code".parse::<Agent>().unwrap());
     input.raw["input"] = serde_json::json!({"sessionID": "ses_A"});
     assert_eq!(member_text(&x, &input), format!("{base}\n\n{}", item8(ELENA, "elena, kai")));
     joined(&x);
