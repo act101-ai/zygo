@@ -1,5 +1,6 @@
 pub mod adapter;
 pub mod claude_code;
+pub mod client;
 pub mod env;
 pub mod launcher;
 pub mod opencode;
