@@ -30,6 +30,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | RS-10 | Messages events from a JSON body keep redacted_thinking and drop server-tool blocks (no empty text blocks) | RS-4 | DONE | implementation | PR #172 merged 8b40c60e; acceptance exit 0 on merged tree (translate 54 passed, responses_forward 24 passed, 3 named tests ok); CI run 45762378787 green |
 | RS-11 | Responses text.format json_schema toward Anthropic and chat upstreams (Codex thread titles) | RS-1, RS-2, RS-4, RS-9, PC-5 | DONE | judgment | PR #173 merged e93a6a46; acceptance exit 0 on merged tree (responses_request 62, responses_stream 35, responses_text_format 3 passed; 7 text_format_json_schema_* ok; zygo-proxy 532 passed, 0 failed); CI run 45764378670 green (ubuntu, macos, windows) |
 | RS-5 | Responses → Responses passthrough, `ResponseCtx.lines`, the tee's `response.completed` usage parse | RS-4 | DONE | judgment | PR #174 merged 8c7e3290; acceptance exit 0 on merged tree (responses_passthrough 21; zygo-proxy 553 passed, 0 failed); CI run 45767013776 green on 64c09d1d (ubuntu, macos, windows) |
+| RS-6 | Cache markers at forward time on the Anthropic upstream body of a Responses client | RS-5 | DONE | judgment | PR #176 merged 4483a9cc; acceptance exit 0 on merged tree (responses_cache 7; zygo-proxy 566 passed, 0 failed); CI run 45771123475 green on 06b8e7d6 (ubuntu, macos, windows) |
 
 ## Log
 
