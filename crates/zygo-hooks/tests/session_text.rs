@@ -774,7 +774,7 @@ fn mail_item_view_field_defaults_to_off() {
     assert_eq!(raw["mail"], true);
 }
 
-/// The OpenCode transform payload of a main-role request (`crates/zygo-launch/assets/opencode-plugin.js`, the
+/// The OpenCode transform payload of a main-role request (`crates/zygo-launch/src/client/opencode/opencode-plugin.js`, the
 /// `experimental.chat.system.transform` handler): `{input, output}` with `input.sessionID`
 /// (`fixtures/opencode/live/st-transform.jsonl`: keys `model,sessionID`).
 #[cfg(unix)]

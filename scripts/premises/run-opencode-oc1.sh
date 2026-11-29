@@ -9,7 +9,7 @@
 #      while the control (no enabled_providers) lists catalog, env-key/stored-login and config providers.
 #      The user config.json and the project opencode.json both disable zygo and one more provider. The
 #      script plants the inline disabled_providers that zygo computes for them (crates/zygo-launch/src/
-#      opencode.rs user_disabled: the union of the lists without "zygo", config.json first), which replaces
+#      client/opencode/mod.rs user_disabled: the union of the lists without "zygo", config.json first), which replaces
 #      the earlier lists (arrays replace on merge): zygo/lead lists and answers. Two controls, each with
 #      "zygo" in only one of the two files (the other sets no disabled_providers) and no inline
 #      disabled_providers, list no model, so each file is read. A third control (zygo in the user list, a

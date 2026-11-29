@@ -23,6 +23,13 @@
 - fixture crates/zygo-launch/assets/opencode-plugin.js — K§6.1.1, K§9: moved with the OpenCode adapter to crates/zygo-launch/src/client/opencode/opencode-plugin.js, bytes unchanged
 - fixture crates/zygo-launch/src/client/opencode/opencode-plugin.js — K§6.1.1, K§9: the generated plugin at its new path, bytes equal to crates/zygo-launch/assets/opencode-plugin.js at the parent
 
+## Test logic edits outside the K-C7 checker
+
+The K-C7 checker reports no offence for these two edits (gate `ok (299 units)` at `26a0c695`), so an entry for them in `## Test logic edits` would be `not found`. They change more than names and import paths, and are recorded here (review round 1, F2).
+
+- crates/zygo-launch/tests/launcher.rs:251-257 (`Stub::build`): the `match &ctx.plugins { Plugins::Snapshot(s) => …, Plugins::Delivered(d) => … }` becomes `match ctx.plugins.get::<Snapshot>() { Some(s) => …, None => { let d = ctx.plugins.get::<Delivered>(); … } }`. Behavior is the same: the launcher puts a `Snapshot` value for Claude Code (the old `Plugins::Snapshot` arm), and for OpenCode a `Delivered` value or the empty value (the old `Plugins::Delivered(Some)` and `Plugins::Delivered(None)`). The `None` arm with `d: Option<&Delivered>` gives the same ids (none for the empty value) and `Some(has)` as the old arm with `d: &Option<Delivered>`. Every literal and every assertion is unchanged.
+- crates/zygo-launch/tests/claude_code.rs:1288 (`gh_token_reaches_the_child_env`): `child_env(&c.env, &c.cfg, &spec.env)` becomes `child_env(&c.env, &c.cfg, c.agent.spec(), &spec.env)`. `child_env` now takes the client's descriptor (K§6.1.2 concern 11). `c.agent` is the Claude Code context's own client, and its rows are the rows of the base denylist (`client_env.rs` pins this for each client against the parent output), so the child environment and the `GH_TOKEN` assertion are unchanged.
+
 ## Plan
 
 Parent: 2881a85eb6c0a66d852a3a48dfc973f036716684
@@ -761,3 +768,14 @@ Differences from the plan (implementation, 2026-11-28; Parent `2881a85e`):
 - Step 12 conformance: no `docs/conformance/*.toml` evidence cites a moved file (the evidence cites test files, which did not move); `ZYGO_WRITE_CONFORMANCE=1 cargo test -p zygo-core --test conformance --locked` → 121 passed, `git status --porcelain` empty.
 - Step 11: the Acceptance line, unchanged, ran from `/home/kagemartin/.cache/zygo-phase4-tmp/cc9-acceptance.sh` (the sandbox refuses the inline `$(...)` form) on the committed tree at `70f03796` → exit 0; tests 1258 passed, 0 failed; K-C7 gate `ok (299 units)`.
 - Step 12: the PR goes to base `phase-4` with `gh pr create` (operator brief); no `gh stack link`. CI and the review gate are open at the PR.
+
+Review round 1 (PR #282 at `26a0c695`):
+
+- F1: new test file `crates/zygo-launch/tests/plugin_delivery_store.rs`, 5 tests and none ignored. The fixture syncs a local `act101` marketplace with `sync_with` and a 3600 s budget, so the test does not depend on time. `act-lite` has an MCP server, a command and an agent, and its code is approved; `demo` has a skill and a command. An `act-lite` program is in `bin`, and the folder `empty` has no program. The tests are: Claude Code and OpenCode delivery with and without act-lite on the launch `PATH` (plugin set, lines, navigation), and the OpenCode value holds the store lock until it is dropped. The lock test uses `zygo_plugins::store::lock_until(store, true, Instant::now())`, one try with no wait: the lock is refused while the value is alive and taken after the drop. The Claude Code snapshot holds no lock. Parent proof: the same file, with only `deliver` replaced by the parent launcher's delivery code (`launcher.rs:620`-`:645` at `2881a85e`), ran on a clean `git archive 2881a85e` export → 5 passed, so every literal is the parent's real output. The embedded plugin is named only, because its command list is the verb table. Mutation proofs: each mutation was applied to `crates/zygo-launch/src/adapter.rs`, then `cargo test -p zygo-launch --test plugin_delivery_store --test plugin_delivery` was run, then the mutation was reverted:
+  - M1 `navigation && false` in `snapshot_delivery`: `claude_code_delivers_the_base_snapshot_and_turns_navigation_on` FAILED.
+  - M1 in `converted_delivery`: `opencode_delivers_the_base_store_plugins_and_turns_navigation_on` FAILED.
+  - M2 `.map(|mut d| { d.plugins.clear(); d })` after `delivered_in(…).ok()`: 3 OpenCode tests FAILED.
+  - M3, a `Delivered` value whose lock is a shared lock of another folder, so the store lock goes at once: `the_opencode_value_holds_the_store_lock_until_it_is_dropped` FAILED.
+  - Under each mutation the 3 tests of `plugin_delivery.rs` pass (an empty store), which is the defect that F1 names.
+- F2: see `## Test logic edits outside the K-C7 checker`.
+- F3: these old-path references now name the new paths: `crates/zygo-hooks/tests/session_text.rs:777` (a doc comment only; the K-C7 gate reports no offence), `scripts/premises/run-opencode-oc1.sh:11`-`:12` (a comment) and `docs/premises.md:65` (POC2 evidence, `user_disabled` in `crates/zygo-launch/src/client/opencode/mod.rs`). `sh scripts/check-premises.sh` → ok; `sh scripts/test-check-premises.sh` → `ok (251 cases)`. These stay unchanged because they are dated records or pinned to their base: the `docs/live-checks.md` rows, `docs/roadmap/*.md` and `docs/work/phase4/cc1_check.py`.
