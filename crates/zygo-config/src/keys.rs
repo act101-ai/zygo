@@ -8,6 +8,7 @@ use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use zygo_core::file_lock::{FileLock, Mode};
 use zygo_core::paths::Paths;
 
 pub const SERVICE: &str = "zygo";
@@ -130,8 +131,9 @@ impl FileStore {
         toml::from_str(&text).map_err(|_| anyhow::anyhow!("keys file {} is not valid TOML", self.path.display()))
     }
 
-    /// Creates the directory (0700 on unix) and holds an exclusive lock on `keys.toml.lock` until dropped.
-    fn lock(&self) -> Result<std::fs::File> {
+    /// Creates the directory (0700 on unix) and holds an exclusive lock on `keys.toml.lock` until dropped: unlocked,
+    /// then closed (§4 C11).
+    fn lock(&self) -> Result<FileLock> {
         let dir = self.dir();
         let mut b = std::fs::DirBuilder::new();
         b.recursive(true);
@@ -144,8 +146,7 @@ impl FileStore {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
         let f = opts.open(&lock_path).with_context(|| format!("opening {}", lock_path.display()))?;
-        fs4::FileExt::lock(&f).with_context(|| format!("locking {}", lock_path.display()))?;
-        Ok(f)
+        Ok(FileLock::lock(f, Mode::Exclusive).with_context(|| format!("locking {}", lock_path.display()))?)
     }
 
     /// Writes a 0600 temp file, syncs it, renames it over the file, then syncs the directory (unix).

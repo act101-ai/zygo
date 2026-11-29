@@ -4,16 +4,32 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
+use crate::file_lock::{FileLock, Mode, NotLocked, TryLockError};
+
 /// The launcher's lock file in its session directory: its process id (for people), locked by the launcher from
 /// before `token` is written until its exit ends (N37 U3, §14 note).
 pub const PID_FILE: &str = "pid";
 
 /// A session is live while its directory holds `token` and another holder has the lock on `pid` (N37 R1, U3); a
-/// missing `pid` counts as dead. A lock ends with its holder, so a reused process id does not matter.
+/// missing `pid` counts as dead. A lock ends with its holder, so a reused process id does not matter. The check of a
+/// dead session takes its lock and releases it as §4 C11 requires.
 pub fn live(dir: &Path) -> bool {
+    live_with(dir, &mut || {})
+}
+
+/// [`live`] with a test seam: `probed` runs while the check holds the lock of a dead session's `pid`.
+pub(crate) fn live_with(dir: &Path, probed: &mut dyn FnMut()) -> bool {
     dir.join("token").exists()
-        && fs::File::open(dir.join(PID_FILE))
-            .is_ok_and(|f| matches!(fs4::FileExt::try_lock(&f), Err(fs4::TryLockError::WouldBlock)))
+        && fs::File::open(dir.join(PID_FILE)).is_ok_and(|f| match FileLock::try_lock(f, Mode::Exclusive) {
+            Ok(held) => {
+                probed();
+                // Unlocks, then closes.
+                drop(held);
+                false
+            }
+            Err(NotLocked { error: TryLockError::WouldBlock, .. }) => true,
+            Err(_) => false,
+        })
 }
 
 #[derive(Debug, Clone)]
@@ -153,4 +169,141 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     tmp.as_file().sync_all()?;
     tmp.persist(target)?;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A child process held before its exec: from its fork it holds a copy of each descriptor of this process. No sleep.
+    struct ExecWindow {
+        go: Option<std::io::PipeWriter>,
+        spawner: Option<std::thread::JoinHandle<std::process::ExitStatus>>,
+        _one: OneWindow,
+    }
+
+    /// One open window at a time in this process: two children that wait at once would each hold a copy of the other's
+    /// `go` write end, so neither read of `go` would end. Released after the window's child was joined.
+    struct OneWindow;
+
+    static WINDOW: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+    impl OneWindow {
+        fn take() -> OneWindow {
+            let mut open = WINDOW.0.lock().unwrap_or_else(|e| e.into_inner());
+            while *open {
+                open = WINDOW.1.wait(open).unwrap_or_else(|e| e.into_inner());
+            }
+            *open = true;
+            OneWindow
+        }
+    }
+
+    impl Drop for OneWindow {
+        fn drop(&mut self) {
+            *WINDOW.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+            WINDOW.1.notify_all();
+        }
+    }
+
+    impl ExecWindow {
+        /// Spawns `/bin/sh -c 'exit 0'` from another thread, with a `pre_exec` that closes each fd of `close_in_child`
+        /// and its copy of the write end of `go`, writes one byte to `ready` and reads `go`; returns when `ready` gave its
+        /// byte (a failed spawn ends that read with EOF).
+        fn open(close_in_child: &[std::os::fd::RawFd]) -> ExecWindow {
+            use std::io::Read;
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+            let one = OneWindow::take();
+            let (mut ready_r, ready_w) = std::io::pipe().unwrap();
+            let (go_r, go_w) = std::io::pipe().unwrap();
+            let (ready_fd, go_fd, go_w_fd) = (ready_w.as_raw_fd(), go_r.as_raw_fd(), go_w.as_raw_fd());
+            let close = close_in_child.to_vec();
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", "exit 0"]);
+            // SAFETY: the closure calls only `close`, `write` and `read`, which are async-signal-safe, on descriptors that
+            // stay open in the child until its `exec`; it allocates nothing.
+            unsafe {
+                c.pre_exec(move || {
+                    for &fd in &close {
+                        libc::close(fd);
+                    }
+                    // The child's copy of the write end of `go` closes, so its read ends when the test closes `go`.
+                    libc::close(go_w_fd);
+                    let b = [1u8];
+                    libc::write(ready_fd, b.as_ptr().cast(), 1);
+                    let mut g = [0u8];
+                    libc::read(go_fd, g.as_mut_ptr().cast(), 1);
+                    Ok(())
+                });
+            }
+            // The spawner owns the ends the child uses and closes them when `spawn` returns, so a failed spawn ends the
+            // read of `ready` with EOF.
+            let spawner = std::thread::spawn(move || {
+                let child = c.spawn();
+                drop((ready_w, go_r));
+                child.expect("spawn /bin/sh").wait().expect("wait for the child")
+            });
+            // From here a panic drops the window: `go` closes and the spawner is joined.
+            let w = ExecWindow { go: Some(go_w), spawner: Some(spawner), _one: one };
+            let mut b = [0u8];
+            ready_r.read_exact(&mut b).expect("the child waits before its exec");
+            w
+        }
+
+        /// Closes `go` (the child execs and exits), joins, and asserts the child's exit status is success.
+        fn close(mut self) {
+            drop(self.go.take());
+            let status = self.spawner.take().expect("the spawner").join().expect("the spawner thread");
+            assert!(status.success(), "the child exits 0: {status:?}");
+        }
+    }
+
+    impl Drop for ExecWindow {
+        /// On a panic: closes `go` and joins, ignoring the result, so no test leaves a child or hangs.
+        fn drop(&mut self) {
+            drop(self.go.take());
+            if let Some(s) = self.spawner.take() {
+                let _ = s.join();
+            }
+        }
+    }
+
+    /// A session directory with `token` and an empty `pid`.
+    fn session() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join("token"), "t").unwrap();
+        fs::write(t.path().join(PID_FILE), "").unwrap();
+        t
+    }
+
+    #[test] // §14 Serve-mode note, §4 C11: the check that locks a dead session's pid releases it
+    fn a_dead_session_reads_dead_while_a_child_holds_a_copy_of_the_check_descriptor() {
+        let t = session();
+        let d = t.path();
+        let (mut seen, mut w) = (None, None);
+        let r = live_with(d, &mut || {
+            seen = Some(matches!(
+                fs4::FileExt::try_lock(&fs::File::open(d.join(PID_FILE)).unwrap()),
+                Err(fs4::TryLockError::WouldBlock)
+            ));
+            w = Some(ExecWindow::open(&[]));
+        });
+        assert!(!r, "a session whose pid no holder locks reads dead");
+        assert_eq!(seen, Some(true), "the check holds the pid lock while it probes");
+        let again = live(d);
+        w.expect("the check probed").close();
+        assert!(!again, "a dead session reads live while a child holds a copy of the check's pid descriptor");
+    }
+
+    #[test] // §14 Serve-mode note: a held pid reads live, a released one dead
+    fn a_session_reads_live_while_its_pid_is_locked() {
+        let t = session();
+        let d = t.path();
+        let l = fs::File::open(d.join(PID_FILE)).unwrap();
+        fs4::FileExt::lock(&l).unwrap();
+        assert!(live(d));
+        fs4::FileExt::unlock(&l).unwrap();
+        assert!(!live(d));
+    }
 }

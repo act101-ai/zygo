@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zygo_core::file_lock::{FileLock, Mode};
 
 use crate::check::{Severity, Violation};
 use crate::layers::{ConfigError, Merged};
@@ -267,14 +268,14 @@ pub fn set_default_profile(path: &Path, name: &str) -> Result<(), ConfigError> {
     std::fs::create_dir_all(dir).map_err(io(dir))?;
     let file_name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lock_path = dir.join(format!("{file_name}.lock"));
-    let lock = std::fs::OpenOptions::new()
+    let lock_file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(&lock_path)
         .map_err(io(&lock_path))?;
-    fs4::FileExt::lock(&lock).map_err(io(&lock_path))?;
+    let lock = FileLock::lock(lock_file, Mode::Exclusive).map_err(io(&lock_path))?;
 
     let text = match std::fs::read_to_string(&target) {
         Ok(t) => t,

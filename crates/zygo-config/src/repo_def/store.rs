@@ -6,6 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use serde::Deserialize;
+use zygo_core::file_lock::{FileLock, Mode};
 
 /// What `approve_workspace_in` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,14 +80,14 @@ pub fn approve_workspace_in(file: &Path, ws_id: &str, digest: &str) -> anyhow::R
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let lock_path = dir.join(format!("{name}.lock"));
-    let lock = std::fs::OpenOptions::new()
+    let lock_file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(&lock_path)
         .with_context(|| lock_path.display().to_string())?;
-    fs4::FileExt::lock(&lock).with_context(|| lock_path.display().to_string())?;
+    let lock = FileLock::lock(lock_file, Mode::Exclusive).with_context(|| lock_path.display().to_string())?;
 
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,

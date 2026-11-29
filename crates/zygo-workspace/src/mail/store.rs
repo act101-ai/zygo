@@ -289,7 +289,7 @@ pub fn read_within(mail_dir: &Path, key: &str, max: usize, bound: Duration) -> R
     };
     let state_dir = mail_dir.parent().unwrap_or(mail_dir);
     crate::up::fire(state_dir, "mail_read_after_lock").map_err(|e| std::io::Error::other(e.to_string()))?;
-    if !crate::state::lock_is_at(&lock, &mail_dir.join("lock")) {
+    if !crate::state::lock_is_at(lock.file(), &mail_dir.join("lock")) {
         return Ok(Vec::new());
     }
     for dir in [md.as_path(), new.as_path()] {

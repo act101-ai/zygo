@@ -10,6 +10,7 @@ use std::str::FromStr;
 use anyhow::{anyhow, bail, Context};
 use zygo_config::profile::Profile;
 use zygo_config::{Layer, Merged, Refusal};
+use zygo_core::file_lock::{FileLock, Mode};
 use zygo_core::paths::Paths;
 
 use crate::approve::PreApproval;
@@ -199,8 +200,7 @@ pub(crate) fn edit_user_config<T>(config_file: &Path,
     let lock_path = dir.join(format!("{name}.lock"));
     let lock_file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path)
         .with_context(|| lock_path.display().to_string())?;
-    fs4::FileExt::lock(&lock_file).with_context(|| lock_path.display().to_string())?;
-    let lock = store::LockFile(lock_file);
+    let lock = FileLock::lock(lock_file, Mode::Exclusive).with_context(|| lock_path.display().to_string())?;
 
     let text = match std::fs::read_to_string(&target) {
         Ok(t) => t,

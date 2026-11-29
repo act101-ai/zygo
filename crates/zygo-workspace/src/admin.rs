@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use zygo_core::esc;
+use zygo_core::file_lock::FileLock;
 use zygo_core::ids::valid_member_name;
 use zygo_core::paths::Paths;
 
@@ -694,7 +695,7 @@ fn forget_run(
 /// the link). `None` too when `mail/lock` is a link or not a regular file: no delivery can hold it, since every
 /// delivery refuses to open it, so the forget goes on without it (FX-24 review R2 F4). A lock held for the whole
 /// bound: `zygo: cannot forget <label>: mail is busy; try again` (exit 1); any other error refuses with its text.
-fn mail_lock(store: &Store, label: &str) -> Result<Option<fs::File>, ForgetError> {
+fn mail_lock(store: &Store, label: &str) -> Result<Option<FileLock>, ForgetError> {
     let fail = |e: &dyn fmt::Display| ForgetError::Line(format!("zygo: cannot forget {label}: {e}"));
     let mail = store.dir().join("mail");
     if !real_dir(&mail).map_err(|e| fail(&e))? {
@@ -716,7 +717,7 @@ fn mail_lock(store: &Store, label: &str) -> Result<Option<fs::File>, ForgetError
 /// through the link (review F3). `None` too when `mail/sync/lock` is a link or not a regular file: no sync can hold
 /// it, since the sync refuses to open it, so the forget goes on without it (FX-24 review R2 F4). Held by a sync:
 /// `zygo: a mail sync runs for <label>; try again` (exit 1); any other error refuses with its text.
-fn sync_lock(paths: &Paths, id: &str, label: &str) -> Result<Option<fs::File>, ForgetError> {
+fn sync_lock(paths: &Paths, id: &str, label: &str) -> Result<Option<FileLock>, ForgetError> {
     let fail = |e: std::io::Error| ForgetError::Line(format!("zygo: cannot forget {label}: {e}"));
     let mail = mail_dir(paths, id);
     let dir = mail.join("sync");
@@ -868,7 +869,7 @@ fn check_invalid(store: &Store, id: &str, tmux: &Path, tmux_env: Option<&OsStr>)
 /// `zygo up` of the same id wrote after `op` was released (FX-24 review R2 F3). On an early return the parameters drop
 /// in reverse order, `mail` before `op`, too.
 fn remove(
-    paths: &Paths, store: &Store, id: &str, label: &str, op: OpLock, mail: Option<fs::File>,
+    paths: &Paths, store: &Store, id: &str, label: &str, op: OpLock, mail: Option<FileLock>,
 ) -> Result<String, String> {
     let cannot = |e: &dyn fmt::Display| format!("zygo: cannot forget {label}: {e}");
     let lock = match lock_file(&store.dir().join("lock"), snapshot::OP_WAIT) {
