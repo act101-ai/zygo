@@ -1,4 +1,4 @@
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::SystemTime;
 use zygo_core::exit::ExitCode;
@@ -6,6 +6,7 @@ use zygo_core::hook::set_slash_dispatch;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
+use zygo_core::ClientSpec;
 use zygo_proxy::client::ClientError;
 
 pub mod attach;
@@ -207,6 +208,17 @@ pub(crate) fn finish(r: anyhow::Result<String>) -> i32 {
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
+}
+
+/// The `zygo` command, with the subcommand of each client that is not `client::listed` hidden (K§6.2.7).
+pub fn cli_command() -> clap::Command {
+    hide_unlisted(Cli::command(), &Agent::ALL.map(Agent::spec))
+}
+
+/// `cmd` with the subcommand `spec.verb` of each of `specs` hidden when the client is not `client::listed`, and
+/// shown when it is.
+pub fn hide_unlisted(cmd: clap::Command, specs: &[&ClientSpec]) -> clap::Command {
+    specs.iter().fold(cmd, |cmd, spec| cmd.mut_subcommand(spec.verb, |s| s.hide(!client::listed(spec))))
 }
 
 /// Trailing words and `--save` for a verb; the handler gets the raw argv.
@@ -514,6 +526,21 @@ fn start_check(rest: &[String]) -> Option<i32> {
     }
 }
 
+/// `zygo <verb>` (K§6.8 flow 1): the release gate of K§6.2.7 directly after the CLI shim's parse, before the results
+/// and mail sweeps, the update check and the shim's `run` (the `--name` grammar, the hand-start checks, any write).
+/// `Some(2)` after the K§6.2.7 line for a refused client, as the launcher's gate does; `None` for a client that passes
+/// and for every other command.
+fn verb_gate(c: &Cmd) -> Option<i32> {
+    let agent = match c {
+        Cmd::Claude(_) => client::claude_code::this_client(),
+        Cmd::Opencode(_) => client::opencode::this_client(),
+        _ => return None,
+    };
+    let line = zygo_launch::gate::launch_gate(agent.spec(), &zygo_launch::env::Env::from_process()).err()?;
+    print_err(&format!("{line}\n"));
+    Some(2)
+}
+
 /// The commands that run no results sweep and no mail sweep at their start: hooks and `zygo mcp` (time-bounded; C6),
 /// `zygo ws` (AU71) and the sync child `zygo mail sync --background` (AU71; mail sync design S§17 row `cmd/mod.rs`).
 fn skips_sweep(c: &Cmd) -> bool {
@@ -527,7 +554,7 @@ fn skips_sweep(c: &Cmd) -> bool {
 /// Entry point of the binary; returns the process exit code.
 pub fn run() -> i32 {
     set_slash_dispatch(slash);
-    let cli = match Cli::try_parse() {
+    let cli = match cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map_err(|e| e.format(&mut cli_command()))) {
         Ok(cli) => cli,
         Err(e) => {
             use clap::error::ErrorKind;
@@ -540,6 +567,10 @@ pub fn run() -> i32 {
             e.exit()
         }
     };
+    // K§6.2.7: a refused `zygo <verb>` ends here, before any sweep (its file deletes) and any other step.
+    if let Some(code) = verb_gate(&cli.command) {
+        return code;
+    }
     // §10.1 and its N71 note: results of ended sessions are swept at the next `zygo` command, except hooks,
     // `zygo mcp` (time-bounded; C6), `zygo ws` and `zygo mail sync --background` (AU71; mail sync design S§17).
     // I/O errors are ignored; the mail sweep (M§5) runs under the same rule.

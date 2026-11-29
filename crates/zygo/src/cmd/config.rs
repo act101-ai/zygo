@@ -4,17 +4,18 @@ use clap::{Parser, Subcommand};
 use zygo_config::keys::{self, resolve_with, SecretStore};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use zygo_config::layers::seg;
 use zygo_config::repo_def::SystemGit;
-use zygo_config::check::{check_with, RepositoryLoadout};
+use zygo_config::check::{check_with, release_violations, RepositoryLoadout, PREVIEW_CLIENT};
 use zygo_config::{load, Config, KeyRef, Layer, LoadContext, Merged, Severity, Violation};
 use zygo_core::exit::ExitCode;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
-use zygo_core::Agent;
+use zygo_core::{Agent, ClientSpec};
+use zygo_launch::gate::gated_spec;
 use zygo_workspace::args::{has_user_info, removed_labels};
 
 use super::compact::{parse_window, Change};
@@ -181,10 +182,15 @@ pub fn run() -> i32 {
     let ctx = LoadContext { paths: Paths::from_env(), repo: std::env::current_dir().ok(), team: None };
     let store = keys::default_store(&ctx.paths);
     let verb = VerbCtx { slash: false, save: false, session_dir: SessionDir::from_env(), paths: ctx.paths.clone() };
-    run_in(&tokens, &ctx, &store, &|| super::verbs::team(&verb, "config"))
+    run_in(&tokens, &ctx, &store, &|k| std::env::var_os(k), &|| super::verbs::team(&verb, "config"))
 }
 
-fn run_in(tokens: &[String], ctx: &LoadContext, s: &dyn SecretStore, team: &dyn Fn() -> anyhow::Result<Option<toml::Table>>) -> i32 {
+/// `zygo config` with its inputs given: `env` reads the environment (the variables that `show` resolves, and the
+/// release gate's `ZYGO_PREVIEW_CLIENT`, K§6.2.7).
+fn run_in(
+    tokens: &[String], ctx: &LoadContext, s: &dyn SecretStore, env: &dyn Fn(&str) -> Option<OsString>,
+    team: &dyn Fn() -> anyhow::Result<Option<toml::Table>>,
+) -> i32 {
     let args = match parse(tokens) {
         Ok(a) => a,
         Err(e) => {
@@ -260,12 +266,18 @@ fn run_in(tokens: &[String], ctx: &LoadContext, s: &dyn SecretStore, team: &dyn 
             if let Some(line) = &v.line {
                 super::print_err(&format!("{line}\n"));
             }
-            super::print_out(&render_show(&v.merged, shown, s, &|n| std::env::var_os(n), &mut std::io::stderr(), &base));
+            super::print_out(&render_show(&v.merged, shown, s, env, &mut std::io::stderr(), &base));
             0
         }
         Sub::Check => {
             let mut violations = check_with(&merged.config, repository_of(&v.state));
             violations.extend(loadout_checks(&merged.config, &base));
+            // K§6.2.7: the loadout check of the release gate reads the config with the repository loadout of approved
+            // workspace files (`v.merged`); the other checks read `merged`, as before.
+            let gated: Vec<_> = Agent::ALL.iter().map(|a| gated_spec(a.spec(), env)).collect();
+            let specs: Vec<&ClientSpec> = gated.iter().map(|s| s.as_ref()).collect();
+            let preview = env(PREVIEW_CLIENT);
+            violations.extend(release_violations(&v.merged.config, preview.as_deref().and_then(OsStr::to_str), &specs));
             // R§10 `config check`: an invalid definition is one warning, so the exit status stays that of the config;
             // an unread one is its line on stderr; the other states print nothing here.
             match &v.state {
@@ -421,8 +433,8 @@ key = "keychain:acme"
         };
         let ctx = LoadContext { paths, repo: None, team: None };
         let toks = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(run_in(&toks(&["show", "--layer", "bogus"]), &ctx, &MemStore::new(), &|| unreachable!("the team is read after the layer check and the local load")), ExitCode::Usage as i32);
-        assert_eq!(run_in(&toks(&["show"]), &ctx, &MemStore::new(), &|| unreachable!("the team is read after the layer check and the local load")), ExitCode::ConfigInvalid as i32);
+        assert_eq!(run_in(&toks(&["show", "--layer", "bogus"]), &ctx, &MemStore::new(), &|_| None, &|| unreachable!("the team is read after the layer check and the local load")), ExitCode::Usage as i32);
+        assert_eq!(run_in(&toks(&["show"]), &ctx, &MemStore::new(), &|_| None, &|| unreachable!("the team is read after the layer check and the local load")), ExitCode::ConfigInvalid as i32);
     }
 
 
