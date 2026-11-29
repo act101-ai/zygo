@@ -1,10 +1,13 @@
 #![cfg(unix)]
 //! The sync lock `mail/sync/lock` (S§8.3 step 3, §4 C11) is free once the sync released it, also while a child that
 //! another thread spawned holds a copy of its descriptor. The test seam opens that child at `before_release`, under
-//! the lock; the child waits before its `exec` on a pipe, so no test sleeps or reads a clock.
+//! the lock; the child waits before its `exec` on a pipe, so no test sleeps or reads the wall clock. From that moment
+//! the injected clock steps past `LOCK_WAIT` at each read, so a later pass that meets the lock still held ends its wait
+//! (the sync returns) instead of polling for ever.
 mod common;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -124,10 +127,17 @@ fn held(p: &std::path::Path) -> bool {
     }
 }
 
-/// The injected clock, fixed at 2023-11-14T22:13:20Z.
-struct Fixed;
-impl env::Clock for Fixed {
-    fn now(&self) -> SystemTime { UNIX_EPOCH + Duration::from_secs(1_700_000_000) }
+/// The injected clock: 2023-11-14T22:13:20Z until the window opens; from then each `now()` is 31 s later than the one
+/// before, more than `LOCK_WAIT` (30 s), so a `take_lock` that finds the lock held gives up at its second look.
+struct Steps {
+    opened: Arc<AtomicBool>,
+    reads: AtomicU64,
+}
+impl env::Clock for Steps {
+    fn now(&self) -> SystemTime {
+        let steps = if self.opened.load(Ordering::SeqCst) { self.reads.fetch_add(1, Ordering::SeqCst) + 1 } else { 0 };
+        UNIX_EPOCH + Duration::from_secs(1_700_000_000 + 31 * steps)
+    }
 }
 
 struct Local;
@@ -145,11 +155,13 @@ impl env::Wake for NoWake {
     fn wake(&self, _: &Paths, _: &Workspace, _: &[String], _: &MailConfig, _: SystemTime) {}
 }
 
-/// At the first `before_release` (under the lock): checks that the sync holds its lock, then opens the window. A
-/// later pass opens no second window, so it cannot wait for the first one.
+/// At the first `before_release` (under the lock): checks that the sync holds its lock, opens the window and starts
+/// the steps of the clock. A later pass opens no second window; its `take_lock` either gets the lock or gives up on the
+/// stepping clock, so the run ends and the test passes or fails, never waits.
 struct OpenAt {
     lock: PathBuf,
     window: Arc<Mutex<Option<ExecWindow>>>,
+    opened: Arc<AtomicBool>,
 }
 impl env::Seam for OpenAt {
     fn at(&self, point: &'static str) -> Result<(), Crash> {
@@ -157,6 +169,7 @@ impl env::Seam for OpenAt {
         if point == "before_release" && window.is_none() {
             assert!(held(&self.lock), "the sync must hold its lock at before_release");
             *window = Some(ExecWindow::open(&[]));
+            self.opened.store(true, Ordering::SeqCst);
         }
         Ok(())
     }
@@ -169,11 +182,12 @@ fn a_released_sync_lock_is_free_while_a_spawning_child_holds_a_copy_of_its_descr
     a.config(Some("a"), "");
     a.workspace(&[(ALICE, "alice")]);
     let window = Arc::new(Mutex::new(None));
+    let opened = Arc::new(AtomicBool::new(false));
     let env = Env {
         paths: a.paths.clone(),
-        clock: Box::new(Fixed),
+        clock: Box::new(Steps { opened: opened.clone(), reads: AtomicU64::new(0) }),
         probe: Box::new(Local),
-        seam: Box::new(OpenAt { lock: a.sp().lock, window: window.clone() }),
+        seam: Box::new(OpenAt { lock: a.sp().lock, window: window.clone(), opened }),
         spawner: Box::new(NoSpawn),
         wake: Box::new(NoWake),
         secret_policy: DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() },
