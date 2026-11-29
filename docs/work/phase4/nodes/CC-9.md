@@ -779,3 +779,15 @@ Review round 1 (PR #282 at `26a0c695`):
   - Under each mutation the 3 tests of `plugin_delivery.rs` pass (an empty store), which is the defect that F1 names.
 - F2: see `## Test logic edits outside the K-C7 checker`.
 - F3: these old-path references now name the new paths: `crates/zygo-hooks/tests/session_text.rs:777` (a doc comment only; the K-C7 gate reports no offence), `scripts/premises/run-opencode-oc1.sh:11`-`:12` (a comment) and `docs/premises.md:65` (POC2 evidence, `user_disabled` in `crates/zygo-launch/src/client/opencode/mod.rs`). `sh scripts/check-premises.sh` → ok; `sh scripts/test-check-premises.sh` → `ok (251 cases)`. These stay unchanged because they are dated records or pinned to their base: the `docs/live-checks.md` rows, `docs/roadmap/*.md` and `docs/work/phase4/cc1_check.py`.
+
+Review round 2 (PR #282 at `2ee383ef`):
+
+- Gap: no test covered the launcher's printing of the delivery lines (`crates/zygo-launch/src/launcher.rs`, `for l in &delivery.lines { out.line(l); }`). Mutation E deletes those 3 lines, and `cargo test -p zygo-launch -p zygo` stayed green.
+- The fix is a new test file, `crates/zygo-launch/tests/launch_plugin_lines.rs`, with 1 test (not ignored, no sleeps): `the_launcher_prints_the_delivery_lines_in_order_once_each`.
+  - It launches through the stub harness (`stub_agent/harness.rs`, `launch`, as in `stub_launch.rs`), with output captured by `LaunchOpts.stderr`.
+  - The adapter is `WithLines`. It passes every call to the Claude Code adapter, except `deliver_plugins`, which returns an empty snapshot and the lines `plugin act101:act-lite: act-lite not found` and `plugins: partial`. The first line is the one that the populated store gives in `plugin_delivery_store.rs`.
+  - The test asserts exit 0, and that each line is in the launch output once, in that order.
+- Proof (`cargo test -p zygo-launch --locked --test launch_plugin_lines`):
+  - Before the mutation: 1 passed.
+  - With mutation E applied: FAILED.
+  - After the revert (file equal to the original): 1 passed.
