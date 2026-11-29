@@ -4,12 +4,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
+use crate::file_lock::{FileLock, Mode, NotLocked, TryLockError};
+
 /// The launcher's lock file in its session directory: its process id (for people), locked by the launcher from
 /// before `token` is written until its exit ends (N37 U3, §14 note).
 pub const PID_FILE: &str = "pid";
 
 /// A session is live while its directory holds `token` and another holder has the lock on `pid` (N37 R1, U3); a
-/// missing `pid` counts as dead. A lock ends with its holder, so a reused process id does not matter.
+/// missing `pid` counts as dead. A lock ends with its holder, so a reused process id does not matter. The check of a
+/// dead session takes its lock and releases it as §4 C11 requires.
 pub fn live(dir: &Path) -> bool {
     live_with(dir, &mut || {})
 }
@@ -17,13 +20,15 @@ pub fn live(dir: &Path) -> bool {
 /// [`live`] with a test seam: `probed` runs while the check holds the lock of a dead session's `pid`.
 pub(crate) fn live_with(dir: &Path, probed: &mut dyn FnMut()) -> bool {
     dir.join("token").exists()
-        && fs::File::open(dir.join(PID_FILE)).is_ok_and(|f| match fs4::FileExt::try_lock(&f) {
-            Ok(()) => {
+        && fs::File::open(dir.join(PID_FILE)).is_ok_and(|f| match FileLock::try_lock(f, Mode::Exclusive) {
+            Ok(held) => {
                 probed();
+                // Unlocks, then closes.
+                drop(held);
                 false
             }
-            Err(fs4::TryLockError::WouldBlock) => true,
-            Err(fs4::TryLockError::Error(_)) => false,
+            Err(NotLocked { error: TryLockError::WouldBlock, .. }) => true,
+            Err(_) => false,
         })
 }
 
