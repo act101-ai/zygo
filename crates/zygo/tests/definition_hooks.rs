@@ -1071,16 +1071,28 @@ mod unix {
     /// `.part` staging file and the passed-on output are untouched. A file size limit (`RLIMIT_FSIZE`) is not used:
     /// macOS checks it against the offset of the descriptor, which is 0 for each new `>>` open, not against the file
     /// size (XNU `vn_write`, `bsd/vfs/vfs_vnops.c`), so there it does not stop the append (CC-19, macOS CI fault).
-    /// First it asserts that the capture holds `got`, the bytes passed on so far. File modes do not bind root, so the
-    /// fault asserts that the capture refuses an append.
-    fn refuse_capture(fx: &Fx, ext: &str, got: &[u8]) {
+    /// First it asserts that the capture holds `got`, the bytes passed on so far. Returns whether the capture refuses an
+    /// append. File modes do not bind root: as root it does not, one line says why, and the caller skips the assertion
+    /// of its fault (as `still_readable` of `mail_sync_no_content.rs` does; [`fault_ran`]).
+    fn refuse_capture(fx: &Fx, ext: &str, got: &[u8]) -> bool {
         use std::os::unix::fs::PermissionsExt;
         let cap = only_capture(fx, ext);
         assert!(cap == got, "before the fault: passed on {} bytes, captured {} bytes", got.len(), cap.len());
         let p = capture_path(fx, ext);
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o444)).unwrap();
-        let open = std::fs::OpenOptions::new().append(true).open(&p);
-        assert!(open.is_err(), "{}: the fault needs a user that file modes bind (not root)", p.display());
+        let refused = std::fs::OpenOptions::new().append(true).open(&p).is_err();
+        if !refused {
+            println!("{}: still writable after its mode change (the tests run as root), so the fault assertion is skipped", p.display());
+        }
+        refused
+    }
+
+    /// In CI (the variable `CI` set; read only) the fault of part 1b ran (`refused`, [`refuse_capture`]), as
+    /// `PERMISSION_CASES_RUN` of `mail_sync_no_content.rs`: a CI that runs as root cannot pass without this coverage.
+    fn fault_ran(refused: bool) {
+        if std::env::var_os("CI").is_some() {
+            assert!(refused, "CI is set and the fault of part 1b was skipped (the tests run as root), so the capture order has no coverage");
+        }
     }
 
     /// [`take_log`], then asserts that `git.out` is empty: each `bin/git` call ended, and `take_log` removed its
@@ -1225,34 +1237,35 @@ mod unix {
         // The last reply is the root tree: binary (NUL bytes), and a read of the definition.
         assert!(want.contains(&0) && output_reads_definition(&want[n1..]), "{want:?}");
         // `bin/git` with the two requests one at a time (the second after the whole first reply is read, so each output
-        // chunk holds bytes of one reply only), then stdin closed: (exit status, bytes passed on, the stdout capture);
-        // with `fault`, the capture refuses each append after the first reply ([`refuse_capture`]). The logs and
-        // captures are taken after the call.
+        // chunk holds bytes of one reply only), then stdin closed: (exit status, bytes passed on, the stdout capture,
+        // whether the fault took); with `fault`, the capture refuses each append after the first reply
+        // ([`refuse_capture`]; not as root). The logs and captures are taken after the call.
         let what = "bin/git cat-file --batch-command";
         let staged = |fault: bool| {
             let mut c = batch_call(&fx);
             let (mut stdin, out) = (c.stdin.take().unwrap(), c.stdout.take().unwrap());
             write_stdin(&mut stdin, first.as_bytes());
             let (out, mut got) = bounded_read(out, Some(n1), what);
-            if fault {
-                refuse_capture(&fx, "out", &got);
-            }
+            let refused = fault && refuse_capture(&fx, "out", &got);
             write_stdin(&mut stdin, second.as_bytes());
             drop(stdin);
             got.extend(bounded_read(out, None, what).1);
             let st = wait_child(&mut c, what);
             let cap = only_capture(&fx, "out");
             take_all(&fx);
-            (st, got, cap)
+            (st, got, cap, refused)
         };
         // 1a. With no fault, `bin/git` passes on both replies, and the capture holds them byte for byte.
-        let (st, got, cap) = staged(false);
+        let (st, got, cap, _) = staged(false);
         assert!(st.success(), "{st:?}");
         assert!(!got.is_empty() && got == want && cap == want, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
         // 1b. After the first reply the capture refuses each append; `<capture>.part` and stdout are untouched. `bin/git`
-        //     passes on no byte that its capture does not hold: the first reply, and nothing of the second.
-        let (_, got, cap) = staged(true);
-        assert!(got == want[..n1] && cap == got, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        //     passes on no byte that its capture does not hold: the first reply, and nothing of the second. As root the
+        //     fault does not take, and this assertion is skipped ([`fault_ran`] at the end).
+        let (_, got, cap, refused) = staged(true);
+        if refused {
+            assert!(got == want[..n1] && cap == got, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        }
         // 2. As zygo does (`Running::drop`): stdin stays open, and the group is killed as soon as the last reply is
         //    read. The capture holds both replies byte for byte, and `take_log` sees the read of the last request.
         let mut c = batch_call(&fx);
@@ -1267,6 +1280,7 @@ mod unix {
         assert_eq!(only_capture(&fx, "out"), want);
         let lines = take_log(&fx);
         assert!(lines.contains(&format!("{OUTPUT}-C <root>/app cat-file --batch-command")), "{lines:?}");
+        fault_ran(refused);
     }
 
     /// The git alias of [`h7_the_capture_holds_each_stderr_part_before_zygo_gets_it`]: for each of two stdin lines, the
@@ -1282,35 +1296,36 @@ mod unix {
         let n1 = parts[0].len();
         assert_eq!(n1, parts[1].len());
         // `bin/git` with one stdin line, then (after the whole first stderr part is read, so each stderr chunk holds
-        // bytes of one part only) a second line and stdin closed: (exit status, stderr passed on, the stderr capture);
-        // with `fault`, the capture refuses each append after the first part ([`refuse_capture`]). The logs and
-        // captures are taken after the call.
+        // bytes of one part only) a second line and stdin closed: (exit status, stderr passed on, the stderr capture,
+        // whether the fault took); with `fault`, the capture refuses each append after the first part
+        // ([`refuse_capture`]; not as root). The logs and captures are taken after the call.
         let staged = |fault: bool| {
             let mut c = group_call(&fx, &["-c", ERR_ALIAS, "cc19err"]);
             let (mut stdin, err) = (c.stdin.take().unwrap(), c.stderr.take().unwrap());
             write_stdin(&mut stdin, b"1\n");
             let (err, mut got) = bounded_read(err, Some(n1), what);
-            if fault {
-                refuse_capture(&fx, "err", &got);
-            }
+            let refused = fault && refuse_capture(&fx, "err", &got);
             write_stdin(&mut stdin, b"2\n");
             drop(stdin);
             got.extend(bounded_read(err, None, what).1);
             let st = wait_child(&mut c, what);
             let cap = only_capture(&fx, "err");
             take_all(&fx);
-            (st, got, cap)
+            (st, got, cap, refused)
         };
         // 1a. With no fault, `bin/git` passes on both parts, and the capture holds them byte for byte.
-        let (st, got, cap) = staged(false);
+        let (st, got, cap, _) = staged(false);
         assert!(st.success(), "{st:?}");
         let want = parts.concat().into_bytes();
         assert!(got == want && cap == want, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
         // 1b. After the first part the capture refuses each append; `<capture>.part` and stderr are untouched. `bin/git`
         //     passes on no stderr byte that its capture does not hold, and no byte of its own (the shell's report of the
-        //     refused append).
-        let (_, got, cap) = staged(true);
-        assert!(got == parts[0].as_bytes() && cap == got, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        //     refused append). As root the fault does not take, and this assertion is skipped ([`fault_ran`]).
+        let (_, got, cap, refused) = staged(true);
+        if refused {
+            assert!(got == parts[0].as_bytes() && cap == got, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        }
+        fault_ran(refused);
     }
 
     #[test]
