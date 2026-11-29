@@ -176,11 +176,13 @@ fn fixed_in(folder: &Path, path: &Path, build: &mut dyn FnMut() -> Option<String
 
 /// `session-item/` opened with `O_DIRECTORY | O_NOFOLLOW`: `Ok(None)` when it is missing, `Err(())` when it is a link,
 /// not a folder or cannot be opened. A real folder (not a link) owned by this user that cannot be opened for lack of
-/// read permission (`EACCES`, for example mode 0300) is set to 0700 by path and opened once more (FX-44 review 3).
+/// read permission (`EACCES`, for example mode 0300) is set to 0700 by path without following a link
+/// (`chmod_no_follow`) and opened once more (FX-44 review 3). A link put in place of the folder after the check keeps
+/// its target's mode, and the second open refuses the link (PR #280 F4).
 #[cfg(unix)]
 fn open_item_folder(folder: &Path) -> Result<Option<std::fs::File>, ()> {
     use crate::pre_compact::at;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::MetadataExt;
     let h = match at::open_folder(folder) {
         Ok(h) => h,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -190,7 +192,9 @@ fn open_item_folder(folder: &Path) -> Result<Option<std::fs::File>, ()> {
             if !m.file_type().is_dir() || m.uid() != unsafe { libc::geteuid() } {
                 return Err(());
             }
-            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).map_err(|_| ())?;
+            #[cfg(feature = "test-hooks")]
+            testing::fire_before_chmod(folder);
+            chmod_no_follow(folder, 0o700).map_err(|_| ())?;
             at::open_folder(folder).map_err(|_| ())?
         }
         Err(_) => return Err(()),
@@ -198,6 +202,20 @@ fn open_item_folder(folder: &Path) -> Result<Option<std::fs::File>, ()> {
     #[cfg(feature = "test-hooks")]
     testing::fire(folder);
     Ok(Some(h))
+}
+
+/// `fchmodat(AT_FDCWD, path, mode, AT_SYMLINK_NOFOLLOW)`: the mode of `path` is set and a link at `path` is not
+/// followed, so its target is never changed. On Linux (glibc) a link gives `EOPNOTSUPP`; on macOS the mode of the link
+/// itself is set. Either way the caller's next open with `O_NOFOLLOW` refuses the link.
+#[cfg(unix)]
+fn chmod_no_follow(path: &Path, mode: libc::mode_t) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: `c` is a NUL-terminated path for the call; `AT_FDCWD` needs no open descriptor.
+    if unsafe { libc::fchmodat(libc::AT_FDCWD, c.as_ptr(), mode, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// The stored text `name` in the opened folder `folder`, read as `read_item` reads, through the handle (`openat` with
@@ -407,6 +425,28 @@ pub mod testing {
     /// Runs the hook of `folder`, if one is set, and clears it.
     pub(crate) fn fire(folder: &Path) {
         let hook = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).remove(folder);
+        if let Some(h) = hook {
+            h();
+        }
+    }
+
+    /// The before-chmod hooks by `session-item` folder path.
+    static BEFORE_CHMOD: Mutex<BTreeMap<PathBuf, Hook>> = Mutex::new(BTreeMap::new());
+
+    /// Sets (`Some`) or clears (`None`) the before-chmod hook of the `session-item` folder `folder`. The hook runs one
+    /// time, when `open_item_folder` got `EACCES` and has checked that the folder is a real folder of this user, before
+    /// it sets mode 0700 (a test replaces the folder there); it is then cleared.
+    pub fn set_before_chmod(folder: &Path, hook: Option<Hook>) {
+        let mut hooks = BEFORE_CHMOD.lock().unwrap_or_else(|e| e.into_inner());
+        match hook {
+            Some(h) => hooks.insert(folder.to_path_buf(), h),
+            None => hooks.remove(folder),
+        };
+    }
+
+    /// Runs the before-chmod hook of `folder`, if one is set, and clears it.
+    pub(crate) fn fire_before_chmod(folder: &Path) {
+        let hook = BEFORE_CHMOD.lock().unwrap_or_else(|e| e.into_inner()).remove(folder);
         if let Some(h) = hook {
             h();
         }
