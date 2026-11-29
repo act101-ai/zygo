@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ulid::Ulid;
+use zygo_core::file_lock::{FileLock, Mode as LockMode, NotLocked, TryLockError};
 use zygo_config::{sync_for, Config, LoadContext, SyncOff, SyncSettings};
 use zygo_work::repo::Flow;
 use zygo_workspace::mail::{names, store, Delivery, MailError, Message, MAIL_LOCK_WAIT};
@@ -201,7 +202,7 @@ fn sync_passes(env: &Env, ws_id: &str, mode: Mode, opts: &Opts, pass_deadline: D
             Err(_) if c.state_gone() => return forgotten(mode, report),
             Err(f) => return Err(c.stopped(f, false)),
         };
-        match c.recheck(&lock) {
+        match c.recheck(lock.file()) {
             Recheck::Same => {}
             Recheck::Forgotten => return forgotten(mode, report),
             Recheck::Unreadable => return Err(record_error()),
@@ -389,7 +390,7 @@ pub(crate) fn locked<T>(env: &Env, ws_id: &str, f: impl FnOnce(&Ctx) -> Result<T
     let c = gate(env, ws_id)?;
     env.seam.at("after_gate").map_err(|e| c.stopped(e.into(), false))?;
     let out = match take_lock(&c.sp, Mode::Cli, &*env.clock) {
-        Ok(Some(lock)) => match c.recheck(&lock) {
+        Ok(Some(lock)) => match c.recheck(lock.file()) {
             Recheck::Same => f(&c).map_err(|e| c.stopped(e, true)),
             Recheck::Forgotten => return Err(forgotten_error()),
             Recheck::Unreadable => return Err(record_error()),
@@ -409,7 +410,7 @@ pub(crate) fn locked<T>(env: &Env, ws_id: &str, f: impl FnOnce(&Ctx) -> Result<T
 /// file that is a link or not a regular file is never opened as the lock (no link followed, `O_NONBLOCK` so a FIFO
 /// does not wait, the handle checked), so no sync holds it and `zygo ws forget` goes on without it (S§7.6 step 1,
 /// FX-24 review R2 F4).
-fn take_lock(sp: &SyncPaths, mode: Mode, clock: &dyn Clock) -> Result<Option<File>, Fail> {
+fn take_lock(sp: &SyncPaths, mode: Mode, clock: &dyn Clock) -> Result<Option<FileLock>, Fail> {
     let fail = || stop("lock");
     for d in [&sp.mail, &sp.sync] {
         zygo_workspace::mail::ensure_mail_dir(d).map_err(|_| fail())?;
@@ -421,20 +422,21 @@ fn take_lock(sp: &SyncPaths, mode: Mode, clock: &dyn Clock) -> Result<Option<Fil
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
     }
-    let f = o.open(&sp.lock).map_err(|_| fail())?;
+    let mut f = o.open(&sp.lock).map_err(|_| fail())?;
     if !f.metadata().is_ok_and(|m| m.is_file()) {
         return Err(fail());
     }
     let start = clock.now();
     loop {
-        match fs4::FileExt::try_lock(&f) {
-            Ok(()) => return Ok(Some(f)),
-            Err(fs4::TryLockError::Error(_)) => return Err(fail()),
-            Err(fs4::TryLockError::WouldBlock) => {
+        match FileLock::try_lock(f, LockMode::Exclusive) {
+            Ok(l) => return Ok(Some(l)),
+            Err(NotLocked { error: TryLockError::Error(_), .. }) => return Err(fail()),
+            Err(NotLocked { file, error: TryLockError::WouldBlock }) => {
                 if mode == Mode::Child || clock.now() >= start + LOCK_WAIT {
                     return Ok(None);
                 }
                 std::thread::sleep(LOCK_POLL);
+                f = file;
             }
         }
     }
