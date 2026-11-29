@@ -353,13 +353,14 @@ fn workspace_mail_stop_block_bytes() {
 
 #[test]
 fn member_session_start_bytes_and_plain_text() {
-    // Review round 2 F1. 523402a0 `workspace.rs:767-773` (`session_start_with_sync`, Claude Code): the bytes of
-    // `HookOutput::Json(json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": output}}))
-    // .to_stdout()` are written to `out`, and `session_start::run_member` returns `HookOutput::None`; `:787` (OpenCode):
-    // `Ok(Some(output))`, which `run_member` returns as `HookOutput::Text(output)` (`session_start.rs:147-150`).
-    // `output` is the session text, then the M§7.2 delivery line (two messages in `new/`, no workspace state). Since
-    // phase 3 FX-33, OpenCode gets the delivery line from the plugin's `message` event, not in the session text, so
-    // its plain text is the session text alone.
+    // Review round 2 F1. Claude Code (523402a0 `workspace.rs:767-773`; now the `SessionText::StartHook` arm at the end of
+    // `workspace::session_start_with_sync`): the bytes of `HookOutput::Json(json!({"hookSpecificOutput":
+    // {"hookEventName": "SessionStart", "additionalContext": output}})).to_stdout()` are written to `out`, and
+    // `session_start::run_member` returns `HookOutput::None`; `output` is the session text, then the M§7.2 delivery
+    // line (two messages in `new/`, no workspace state). OpenCode (523402a0 `:787`; now the `SessionText::PerRequest`
+    // arm): `Ok(Some(output))`, which `run_member` returns as `HookOutput::Text(output)` (its last `match`). Since phase
+    // 3 FX-33 the OpenCode `output` holds no delivery line (the `line` of `session_start_with_sync` is `None` for
+    // `PerRequest`): the plugin's `message` event gives it, so the plain text is the session text alone.
     let w = member("claude-code");
     put_new(&w, 2);
     let text = format!("{}\n\nzygo: 2 new messages; read them with mail_read", session_text::build(&SessionView::load(&w.dir).unwrap()));
