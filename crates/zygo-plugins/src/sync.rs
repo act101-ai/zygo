@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context};
 use zygo_config::repo_file::kill_tree;
 use zygo_config::{Layer, Marketplace, Merged};
+use zygo_core::file_lock::FileLock;
 use zygo_core::paths::Paths;
 
 use crate::check::{check_dir_modes, git_modes_by, valid_name, Violation};
@@ -170,9 +171,9 @@ pub fn sync_one_with(cfg: &Merged, paths: &Paths, budget: Duration, opts: &SyncO
     engine(cfg, paths, budget, opts, Some(id))
 }
 
-/// Holds `<marketplaces_dir>/<name>.lock`; released on drop.
+/// Holds `<marketplaces_dir>/<name>.lock`; released on drop: unlocked, then closed (§4 C11).
 #[derive(Debug)]
-pub struct MarketplaceLock { _file: store::LockFile }
+pub struct MarketplaceLock { _file: FileLock }
 
 /// D7: the marketplace lock, tried until `deadline`; `None` when not obtained. N40 takes it for add/update.
 pub fn lock_marketplace(paths: &Paths, name: &str, deadline: Instant) -> anyhow::Result<Option<MarketplaceLock>> {
@@ -182,7 +183,7 @@ pub fn lock_marketplace(paths: &Paths, name: &str, deadline: Instant) -> anyhow:
     let p = dir.join(format!("{name}.lock"));
     let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&p)
         .with_context(|| p.display().to_string())?;
-    Ok(store::try_lock_until(&f, true, deadline).then_some(MarketplaceLock { _file: store::LockFile(f) }))
+    Ok(store::try_lock_until(f, true, deadline).map(|l| MarketplaceLock { _file: l }))
 }
 
 /// The git program and global config every sync git call uses.
