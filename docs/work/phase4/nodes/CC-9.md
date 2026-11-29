@@ -23,6 +23,8 @@ None.
 
 ## Plan
 
+Parent: 2881a85eb6c0a66d852a3a48dfc973f036716684
+
 Written when the node starts. Its first line is `Parent: <40-hex>`, the commit this node's layer starts from. Step 1 writes it; this file has no `Parent:` line until step 1.
 
 Planning base: `phase-4` at `a06b96b2` (2026-11-29; CC-8 merged). Every line number below is at `a06b96b2` unless another commit is named.
@@ -190,7 +192,7 @@ Interfaces (live at `a06b96b2`):
 
 Steps (TMPDIR and CARGO_TARGET_DIR for every cargo run: `TMPDIR=/home/kagemartin/.cache/zygo-phase4-tmp CARGO_TARGET_DIR=/home/kagemartin/.cache/zygo-phase4-target/CC-9`; a temp folder outside any git checkout, 2026-11-26 Log):
 
-- [ ] 1. **Parent line.** When the node starts, insert as the first line under `## Plan` the line `Parent: <40-hex>` = `git merge-base HEAD <layer base branch>`, where the layer base branch is the branch of the open layer directly below this one, or `origin/phase-4` when the stack below is empty (Workflows (2); CC-2 Definitions "Parent"). After every merge into the node branch, recompute the line and rewrite it in the merge commit. Check: `sed -n 's/^Parent: \([0-9a-f]\{40\}\)$/\1/p' docs/work/phase4/nodes/CC-9.md` prints exactly one hash, equal to `git merge-base HEAD <layer base branch>`. Commit `docs(work): CC-9 parent`.
+- [x] 1. **Parent line.** When the node starts, insert as the first line under `## Plan` the line `Parent: <40-hex>` = `git merge-base HEAD <layer base branch>`, where the layer base branch is the branch of the open layer directly below this one, or `origin/phase-4` when the stack below is empty (Workflows (2); CC-2 Definitions "Parent"). After every merge into the node branch, recompute the line and rewrite it in the merge commit. Check: `sed -n 's/^Parent: \([0-9a-f]\{40\}\)$/\1/p' docs/work/phase4/nodes/CC-9.md` prints exactly one hash, equal to `git merge-base HEAD <layer base branch>`. Commit `docs(work): CC-9 parent`.
 - [ ] 2. **Tests**: three new test files and the table tests of the new module (K-C7 does not check a file that is new in the node). No new test names an `Agent` variant by path: a client comes from its id or from `Agent::ALL`. Add `pub mod client;` to `crates/zygo-launch/src/lib.rs` and create `crates/zygo-launch/src/client/mod.rs` with only the test module below (step 6 adds the code above it). The texts, exactly:
   - `crates/zygo-launch/src/client/mod.rs` (fails first: `adapter_for`, `table_faults`, `ADAPTERS` do not exist):
     ```rust
