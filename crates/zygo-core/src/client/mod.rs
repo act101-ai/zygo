@@ -49,8 +49,8 @@ static IDS: [&str; Agent::COUNT] = {
 
 /// The facts of one client that do not need a behavior (K§6.1.2): concern 1 (identity and updates),
 /// concern 2 (hook input), concern 3 (hook output), concern 4 (session text delivery), concern 5 (MCP tool naming),
-/// concern 7 (argument grammar and session flags), concern 8 (workspace resume and turn events) and concern 9 (proxy,
-/// redaction, usage and work-join policy).
+/// concern 6 (plugin delivery form), concern 7 (argument grammar and session flags), concern 8 (workspace resume and
+/// turn events), concern 9 (proxy, redaction, usage and work-join policy) and concern 11 (environment rows).
 /// Each client's value is in its own file of this module.
 #[derive(Debug, Clone)]
 pub struct ClientSpec {
@@ -143,6 +143,20 @@ pub struct ClientSpec {
     /// What the client gives at the end of a main-loop turn, which decides how a member hears of new mail (M§7.1,
     /// M§7.3, concern 8).
     pub turn_end: TurnEnd,
+    /// How the launcher delivers the session's plugins to the client; the delivery itself is the adapter's
+    /// `deliver_plugins` (K§6.1.3, concern 6).
+    pub plugin_form: PluginForm,
+    /// The client's own installed-plugins file, as path parts under its config folder, which `zygo doctor` compares
+    /// with the plugin store (§15.3, §17); `None`: the client has none (concern 6).
+    pub installed_plugins: Option<&'static [&'static str]>,
+    /// The client's own denylist rows: removed from its own child, after the common rows of §8.4 (concern 11).
+    pub env_deny: &'static [&'static str],
+    /// The client's session markers: removed from every child (§8.4) and always from the environment of tmux and
+    /// `ws run` (AU64, concern 11).
+    pub env_markers: &'static [&'static str],
+    /// The names of the rows that the launcher sets for the client's child: removed from the environment of tmux and
+    /// `ws run` inside an agent (AU64, concern 11).
+    pub env_set: &'static [&'static str],
 }
 
 /// How zygo learns the session id of a member start (K§6.1.2 concern 8).
@@ -163,6 +177,16 @@ pub enum TurnEnd {
     /// A turn end with no block (ML-10 D1): the turn end schedules try 1 of the mail wake, which wakes the member
     /// while `new/` holds an id that this launch has not announced (M§7.3).
     Wake,
+}
+
+/// How the launcher delivers the session's plugins to a client (K§6.1.2 concern 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginForm {
+    /// The session snapshot (§15.3, D3): `<session>/plugins`, the embedded plugin first, given as a plugin folder.
+    Snapshot,
+    /// The approved store plugins, read under the shared store lock and converted by the adapter to the client's
+    /// own forms (§15.3).
+    Converted,
 }
 
 /// The environment variable that turns on a client's bare mode, and the client's own rule for its value (K§6.1.2

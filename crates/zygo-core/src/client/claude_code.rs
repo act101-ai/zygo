@@ -3,7 +3,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, ModelAlias, ResumeKind, SessionText, TurnEnd,
+    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, ModelAlias, PluginForm, ResumeKind, SessionText,
+    TurnEnd,
 };
 use crate::hook::HookReply;
 
@@ -58,6 +59,23 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     resume: ResumeKind::Preassign,
     config_dir_env: Some("CLAUDE_CONFIG_DIR"),
     turn_end: TurnEnd::StopBlock,
+    plugin_form: PluginForm::Snapshot,
+    installed_plugins: Some(&["plugins", "installed_plugins.json"]),
+    env_deny: &["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"],
+    env_markers: &["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_BRIDGE_SESSION_ID"],
+    env_set: &[
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+        "CLAUDE_CODE_SUBAGENT_MODEL",
+        "CLAUDE_CODE_GATEWAY_HINT_HEADERS",
+        "DISABLE_LOGIN_COMMAND",
+        "DISABLE_LOGOUT_COMMAND",
+    ],
 };
 
 /// fixtures/claude-code/help.txt, and every other root option of Claude Code 2.1.331 that takes a value or must be removed (fixtures/claude-code/options-2.1.331.txt, FIX-31). The table is complete for 2.1.331; a flag that is not here is kept as typed and takes no value (unlisted_takes_value).
