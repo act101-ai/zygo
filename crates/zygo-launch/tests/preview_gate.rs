@@ -11,7 +11,7 @@ use zygo_launch::client::adapter_for;
 use zygo_launch::env::Env;
 use zygo_launch::gate::preview_gate;
 use zygo_launch::launcher::LaunchOutcome;
-use zygo_launch::{AgentAdapter, LaunchOpts, Launcher};
+use zygo_launch::{LaunchOpts, Launcher};
 
 struct Run {
     outcome: LaunchOutcome,

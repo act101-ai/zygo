@@ -1,5 +1,6 @@
-//! The launch sequence (§8.2): config (with the team layer in serve mode), profile, repository and work item, proxy
-//! or team server and session, plugins, the agent's config, the child, and the cleanup at exit.
+//! The launch sequence (§8.2): the release gate (K§6.2.7), config (with the team layer in serve mode), profile,
+//! repository and work item, proxy or team server and session, plugins, the agent's config, the child, and the cleanup
+//! at exit.
 
 use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
@@ -17,6 +18,8 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
 use zygo_core::Agent;
+#[cfg(feature = "test-hooks")]
+use zygo_core::ClientSpec;
 use zygo_plugins::select::{known_plugins, selection};
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
@@ -174,6 +177,9 @@ pub struct LaunchOpts {
     /// `Some`: the git runner of the workspace-files read (R§8) in place of `SystemGit`.
     #[cfg(feature = "test-hooks")]
     pub definition_git: Option<Arc<dyn GitRunner + Send + Sync>>,
+    /// `Some`: the descriptor that the release gate (K§6.2.7) reads in place of the adapter's.
+    #[cfg(feature = "test-hooks")]
+    pub gate_spec: Option<ClientSpec>,
 }
 
 impl LaunchOpts {
@@ -207,6 +213,8 @@ impl LaunchOpts {
             top: None,
             #[cfg(feature = "test-hooks")]
             definition_git: None,
+            #[cfg(feature = "test-hooks")]
+            gate_spec: None,
         }
     }
 }
@@ -280,6 +288,14 @@ impl Launcher {
             #[cfg(feature = "test-hooks")]
             buf: opts.stderr.clone(),
         };
+        // K§6.2.7: the release gate, before the config, the serve client, the proxy and the session folder (exit 2).
+        let spec = adapter.agent().spec();
+        #[cfg(feature = "test-hooks")]
+        let spec = opts.gate_spec.as_ref().unwrap_or(spec);
+        if let Err(line) = crate::gate::launch_gate(spec, &opts.env) {
+            out.line(&line);
+            return 2;
+        }
         let search = opts.env.get("PATH").map(OsStr::to_os_string);
         let (top, common_dir) = launch_checkout(&opts);
         let cfg = match load_cfg(&opts, LoadContext { paths: opts.paths.clone(), repo: top.clone(), team: None }) {
