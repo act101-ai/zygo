@@ -24,7 +24,13 @@
               "reason": "Windows without Git Bash runs the apiKeyHelper command in PowerShell, which needs & before a quoted path; zygo writes the double-quoted path, and CI runs the command only in Git Bash (stub_launch.rs every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell)"
             }
           ],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-1.2",
+              "reason": "apiKeyHelper is zygo hook token, which prints the token file; outside passthrough the token is in no argument, environment row or other file; in passthrough the X-Zygo-Token header goes only to zygo's proxy, which strips x-zygo-* (base spec 12.3, 12.4)"
+            }
+          ]
         },
         "A-2": {
           "tier": "core",
@@ -64,7 +70,13 @@
           "value": 1.0,
           "url": "https://code.claude.com/docs/en/env-vars",
           "missing": [],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-10.2",
+              "reason": "Outside passthrough no environment row holds the token; in passthrough only ANTHROPIC_CUSTOM_HEADERS holds it, as X-Zygo-Token for zygo's proxy, which strips x-zygo-* before upstream (base spec 12.3, 12.4)"
+            }
+          ]
         },
         "A-13": {
           "tier": "core",
@@ -301,7 +313,17 @@
               "reason": "OpenCode has no key-helper command: it reads the session token through the {file:} reference in provider.zygo.options.apiKey (base spec 8.7, POC1), so no key-helper command runs in any shell; a core criterion cannot be n/a"
             }
           ],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-1.2",
+              "reason": "OpenCode has no key-helper command; its key mechanism is options.apiKey = {file:<session token file>}, read when OpenCode loads its config (base spec 8.7, POC1); the token is in no argument, environment row or other file"
+            },
+            {
+              "criterion": "A-1.3",
+              "reason": "enabled_providers [zygo] hides every other provider and login (POC2), model keys are zygo roles. Met as for the user's and project's config: later layers (console org, managed dir, MDM, plugin config hook) are admin or plugin policy; remote wellknown merges earlier (8.7)"
+            }
+          ]
         },
         "A-2": {
           "tier": "core",
@@ -317,7 +339,13 @@
           "value": 1.0,
           "url": "https://opencode.ai/docs/config/",
           "missing": [],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-5.1",
+              "reason": "The live OpenCode docs describe a newer plugin API than 1.18.16 and do not name OPENCODE_CONFIG_CONTENT or OPENCODE_CONFIG_DIR; the grade rests on the cited premise, the fixtures and fixtures/opencode/binary-names.txt"
+            }
+          ]
         },
         "A-6": {
           "tier": "core",
@@ -333,7 +361,13 @@
           "value": 1.0,
           "url": "https://opencode.ai/docs/plugins/",
           "missing": [],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-8.1",
+              "reason": "The live OpenCode docs describe a newer plugin API than 1.18.16 and do not name experimental.chat.system.transform; the grade rests on the cited premise, the fixtures and fixtures/opencode/binary-names.txt"
+            }
+          ]
         },
         "A-10": {
           "tier": "core",
@@ -341,7 +375,13 @@
           "value": 1.0,
           "url": "https://opencode.ai/docs/cli/",
           "missing": [],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-10.2",
+              "reason": "OPENCODE_CONFIG_CONTENT holds only the {file:} reference to the token file, and no environment row of the client holds the token (base spec 8.4, 8.7)"
+            }
+          ]
         },
         "A-13": {
           "tier": "core",
@@ -408,7 +448,13 @@
               "reason": "No capture shows OpenCode tool.execute.after for a bash call that exits non-zero (the plugin-hook fixtures and PO3 cover exit 0 only); the shaping tests put failing output into that exit-0 capture form, so no test shows what OpenCode sends for a failed call (O 7.12 states it with no capture)"
             }
           ],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-7.1",
+              "reason": "The live OpenCode docs describe a newer plugin API than 1.18.16 and do not name the tool.execute.after output assignment; the grade rests on the cited premise, the fixtures and fixtures/opencode/binary-names.txt"
+            }
+          ]
         },
         "A-11": {
           "tier": "standard",
@@ -579,7 +625,13 @@
           "value": 1.0,
           "url": "https://opencode.ai/docs/plugins/",
           "missing": [],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-18.1",
+              "reason": "The live OpenCode docs describe a newer plugin API than 1.18.16 and do not name experimental.session.compacting; the grade rests on the cited premise, the fixtures and fixtures/opencode/binary-names.txt"
+            }
+          ]
         }
       },
       "rollup": {
