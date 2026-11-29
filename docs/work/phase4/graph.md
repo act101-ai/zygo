@@ -94,7 +94,7 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | CC-14 | Opaque client kind `pub struct Agent(Kind)` and the `trybuild` compile-fail cases | CC-13 | TODO | judgment | — |
 | CC-15 | Boundary check `client_boundary` (K§6.1.4) with its exception list | CC-14 | TODO | judgment | — |
 | CC-16 | Base-spec notes: §8.1 (phase 3 features), §8.4 (`ZYGO_AGENT` ids, client denylist rows), §8.8 (superseded) | BS-1, CC-12, CC-15 | TODO | mechanical | — |
-| CC-17 | Conformance generator keeps the reason on a met grade | CC-3, CC-12 | PLANNED | implementation | CC-12 round 1 F2; plan Parent ac958b51 |
+| CC-17 | Conformance generator keeps the reason on a met grade | CC-3, CC-12 | IN-PROGRESS | implementation | checkout .worktrees/phase4/CC-17; CC-12 round 1 F2 |
 | CC-18 | Conformance data fix: remove or replace each evidence item that does not count (one-shot audit) | CC-12, CC-17 | TODO | implementation | found after CC-8 (stale FX-33 `test:` item unseen in CC-12) |
 | TF-1 | Tests: a child that exits before reading stdin does not fail the test (BrokenPipe) | — | DONE | mechanical | PR #193 merged 245bae26; acceptance exit 0 on merged tree (compact_cmd 6 passed, 19 ignored); CI run 45810685136 green on 1082c520 |
 | TF-2 | CI runs the premise test scripts | PC-13 | DONE | mechanical | PR #197 merged 80a4f52b; acceptance exit 0 on merged tree (lib tests ok (183), scrub 156, rescrub 172, check-premises ok P1 … PC19, ci.yml names 5 scripts); CI run 45888172612 green on d10d771a (test ubuntu/macos/windows, premises ubuntu/macos) |
