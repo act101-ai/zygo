@@ -300,8 +300,9 @@ fn shown(p: &Path) -> String {
 }
 
 /// `zygo ws run` (W§8.2): one pane of a workspace. The ids are checked first (AU84, exit 1); every other path ends in
-/// the shell of step 8. The release gate of the pane's client (K§6.2.7) runs after the id checks; the update check
-/// runs after it and before the environment cleaning; on an installed update `ws run` relaunches itself (D4).
+/// the shell of step 8. The state is read once, after the id checks: the release gate of the pane's client (K§6.2.7)
+/// and the launch read the same member record. The update check runs after the gate and before the environment
+/// cleaning; on an installed update `ws run` relaunches itself (D4), and the new process reads the state again.
 fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
     if !valid_ws_id(ws_id) {
         print_err(&format!("zygo: invalid workspace id {}\n", zygo_core::esc(ws_id)));
@@ -311,17 +312,17 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
         print_err(&format!("zygo: invalid pane key {}\n", zygo_core::esc(pane)));
         return 1;
     }
-    // K§6.2.7, K§6.8 flow 1: the release gate of the pane's saved client, before the update check, the program folder
-    // of a resume and the launch. A refusal prints its line; `ws run` then goes on to the shell of step 8, with no
-    // update check and no launch.
+    let store = Store::open(paths, ws_id);
+    let read = store.read();
+    // K§6.2.7, K§6.8 flow 1: the release gate of the member record that this `ws run` launches (the one read above),
+    // with the environment of the launch, before the update check, the program folder of a resume and the launch. A
+    // refused record takes the `ws run` failure path: no update check, no program folder; the launcher refuses it (its
+    // line, exit 2), the exit line of step 7, then the shell of step 8.
     let refused = !shell
-        && match pane_gate(&Store::open(paths, ws_id), pane, &Env::from_process()) {
-            Some(line) => {
-                print_err(&format!("{line}\n"));
-                true
-            }
-            None => false,
-        };
+        && read.as_ref().ok().and_then(Option::as_ref).and_then(|ws| ws.members.get(pane)).is_some_and(|rec| {
+            let env = Env(zygo_workspace::env::cleaned(std::env::vars_os().collect()));
+            zygo_launch::gate::launch_gate(rec.launch.kind.spec(), &env).is_err()
+        });
     // The update check (auto-update design; W§8.2 step 1a), before the environment cleaning (AU64), so it sees
     // `ZYGO_WORKSPACE`. A relaunched `ws run` (`ZYGO_RELAUNCHED` set) does not check again, also when the cache was
     // not written. The binary path is read first: after an install, `/proc/self/exe` names a deleted file. When the
@@ -344,8 +345,7 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
     // AU64: the environment of the pane; the process environment itself is not changed.
     let env = zygo_workspace::env::cleaned(std::env::vars_os().collect());
     let here = || std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    let store = Store::open(paths, ws_id);
-    let ws = match store.read() {
+    let ws = match read {
         Ok(Some(ws)) => ws,
         Ok(None) => {
             print_err(&format!("zygo: no workspace with id {ws_id}\n"));
@@ -393,27 +393,18 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
         print_err(&format!("zygo: pane {pane} has no member record; started a shell\n"));
         return exec_shell(env, ws_id, &cwd);
     };
-    if !refused {
-        launch_member(paths, store, ws_id, pane, &rec, &env, &cwd, &zygo);
-    }
+    launch_member(paths, store, ws_id, pane, &rec, &env, &cwd, &zygo, refused);
     exec_shell(env, ws_id, &cwd)
-}
-
-/// K§6.2.7 (`ws run`): the K§6.2.7 line when the saved member of `pane` is a client that fails the release gate
-/// (`zygo_launch::gate::launch_gate` with `env`). `None` when it passes, and when the state cannot be read or has no
-/// record for `pane`: `ws run` reports those paths with its own lines.
-fn pane_gate(store: &Store, pane: &str, env: &Env) -> Option<String> {
-    let ws = store.read().ok().flatten()?;
-    let rec = ws.members.get(pane)?;
-    zygo_launch::gate::launch_gate(rec.launch.kind.spec(), env).err()
 }
 
 /// W§8.2 steps 2-7: the saved launch of `rec` (AU45, AU32), the resume of its agent session (W§8.3, AU3, AU61, D8),
 /// the resume note inputs (W§9.4), then the member wrapper. `zygo` is the binary that the hooks and the plugin run.
+/// `refused`: the release gate refused `rec` (K§6.2.7); the resume makes no program folder, and the launcher's gate
+/// refuses the launch, so the wrapper prints the exit line of step 7.
 #[allow(clippy::too_many_arguments)]
 fn launch_member(
     paths: &Paths, store: Store, ws_id: &str, pane: &str, rec: &MemberRecord, env: &[(OsString, OsString)], cwd: &Path,
-    zygo: &Path,
+    zygo: &Path, refused: bool,
 ) {
     let kind = rec.launch.kind;
     let resumed = if zygo_workspace::args::has_session_arg(kind, &rec.launch.args) { None } else { rec.agent_session.clone() };
@@ -426,7 +417,7 @@ fn launch_member(
         }
     };
     let mut adapter = adapter_for(kind, zygo.to_path_buf());
-    if resumed.is_some() {
+    if resumed.is_some() && !refused {
         let mut r = ResumeCtx { env: &mut opts.env, cwd, config_dir: rec.config_dir.as_deref(), program: rec.program.as_deref() };
         match adapter.prepare_resume(&mut r) {
             Resumed::Keep => {}
