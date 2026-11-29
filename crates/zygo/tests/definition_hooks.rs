@@ -553,10 +553,7 @@ mod unix {
         if definition {
             let def = approve(&app, &h.paths.approvals_file, &LogGit(h.bin.join("git")));
             assert!(def.workspace.is_some() && def.profiles.contains_key("rust"), "{def:?}");
-            let _ = std::fs::remove_file(h.root().join("git.log"));
-            let _ = std::fs::remove_file(h.root().join("git.stdin"));
-            std::fs::remove_dir_all(h.root().join("git.out")).unwrap();
-            std::fs::create_dir(h.root().join("git.out")).unwrap();
+            clear_logs(h.root());
         }
         let trap = h.root().join("trap.log");
         let defs = def_oids(&app);
@@ -571,6 +568,14 @@ mod unix {
             #[cfg(target_os = "linux")]
             watch,
         }
+    }
+
+    /// Removes the `bin/git` logs and captures under `root`.
+    fn clear_logs(root: &Path) {
+        let _ = std::fs::remove_file(root.join("git.log"));
+        let _ = std::fs::remove_file(root.join("git.stdin"));
+        std::fs::remove_dir_all(root.join("git.out")).unwrap();
+        std::fs::create_dir(root.join("git.out")).unwrap();
     }
 
     /// The `bin/git` lines since the last call, each `cat-file --batch*` stdin line as `stdin: <line>`, and the
@@ -1001,6 +1006,65 @@ mod unix {
         wait_child(&mut c, &format!("bin/git {args:?}")).success()
     }
 
+    /// The file size limit of [`batch_call`] (`RLIMIT_FSIZE`, bytes): smaller than any `cat-file` reply.
+    const FSIZE: libc::rlim_t = 8;
+
+    /// `bin/git -C <app> cat-file --batch-command` with stdin and stdout piped, in its own process group, as zygo runs it
+    /// (`run_piped`, `crates/zygo-work/src/repo.rs`). With `fsize`, no process of the group can write a file past
+    /// `fsize` bytes (`RLIMIT_FSIZE`; SIGXFSZ ignored, so such a write fails with `EFBIG`).
+    fn batch_call(fx: &Fx, fsize: Option<libc::rlim_t>) -> std::process::Child {
+        use std::os::unix::process::CommandExt;
+        let mut c = std::process::Command::new(fx.h.bin.join("git"));
+        c.arg("-C").arg(&fx.app).args(["cat-file", "--batch-command"]);
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
+        if let Some(n) = fsize {
+            // SAFETY: the closure runs in the child between fork and exec and calls only `setrlimit` and `signal`,
+            // which are async-signal-safe.
+            unsafe {
+                c.pre_exec(move || {
+                    let lim = libc::rlimit { rlim_cur: n, rlim_max: n };
+                    if libc::setrlimit(libc::RLIMIT_FSIZE, &lim) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                    Ok(())
+                });
+            }
+        }
+        c.spawn().unwrap()
+    }
+
+    /// The stdout of the real git (no user or system config) for `-C <app> cat-file --batch-command` with `requests`
+    /// on stdin.
+    fn batch_reply(fx: &Fx, requests: &str) -> Vec<u8> {
+        let mut c = std::process::Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TEMPLATE_DIR", "")
+            .arg("-C")
+            .arg(&fx.app)
+            .args(["cat-file", "--batch-command"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write_stdin(c.stdin.take().unwrap(), requests.as_bytes());
+        let o = c.wait_with_output().unwrap();
+        assert!(o.status.success());
+        o.stdout
+    }
+
+    /// The stdout capture (`<name>.out`) of the one `bin/git` call in `git.out`.
+    fn only_capture(fx: &Fx) -> Vec<u8> {
+        let caps: Vec<PathBuf> = std::fs::read_dir(fx.h.root().join("git.out"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_none())
+            .collect();
+        assert_eq!(caps.len(), 1, "{caps:?}");
+        std::fs::read(caps[0].with_extension("out")).unwrap_or_default()
+    }
+
     #[test]
     fn h0_the_log_predicate_and_the_tripwire_see_a_definition_read() { // R§18 item 20: the control of h1-h4
         let fx = fx(true);
@@ -1102,6 +1166,41 @@ mod unix {
         // A listing of the folder is an open of it too.
         let _ = std::fs::read_dir(fx.app.join(".zygo")).unwrap().count();
         assert!(!take_events(&fx).is_empty());
+    }
+
+    #[test]
+    fn h6_the_capture_holds_each_reply_before_zygo_gets_it() { // R§18 item 20 check 2; CC-19: the control of the capture
+        use std::io::Read;
+        let fx = fx(true);
+        let root_tree = git(&fx.app, &["rev-parse", "HEAD^{tree}"]);
+        let requests = format!("contents {}\ncontents {root_tree}\n", fx.head);
+        let want = batch_reply(&fx, &requests);
+        // The last reply is the root tree: binary (NUL bytes), and a read of the definition.
+        assert!(want.contains(&0) && output_reads_definition(&want), "{want:?}");
+        // 1. No capture can grow past FSIZE bytes: `bin/git` passes on no byte that its capture does not hold.
+        let mut c = batch_call(&fx, Some(FSIZE));
+        write_stdin(c.stdin.take().unwrap(), requests.as_bytes());
+        let mut got = Vec::new();
+        c.stdout.take().unwrap().read_to_end(&mut got).unwrap();
+        wait_child(&mut c, "bin/git cat-file --batch-command");
+        let cap = only_capture(&fx);
+        assert!(cap.len() <= FSIZE as usize && cap.starts_with(&got), "passed on {} bytes, captured {cap:?}", got.len());
+        clear_logs(fx.h.root());
+        // 2. As zygo does (`Running::drop`): stdin stays open, and the group is killed as soon as the last reply is
+        //    read. The capture holds both replies byte for byte, and `take_log` sees the read of the last request.
+        let mut c = batch_call(&fx, None);
+        let mut stdin = c.stdin.take().unwrap();
+        write_stdin(&mut stdin, requests.as_bytes());
+        let mut got = vec![0; want.len()];
+        c.stdout.as_mut().unwrap().read_exact(&mut got).unwrap();
+        // SAFETY: plain integer arguments; the group id of `c` is its pid (`process_group(0)`).
+        assert_eq!(unsafe { libc::killpg(c.id() as libc::pid_t, libc::SIGKILL) }, 0);
+        wait_child(&mut c, "bin/git cat-file --batch-command");
+        drop(stdin);
+        assert_eq!(got, want);
+        assert_eq!(only_capture(&fx), want);
+        let lines = take_log(&fx);
+        assert!(lines.contains(&format!("{OUTPUT}-C <root>/app cat-file --batch-command")), "{lines:?}");
     }
 
     #[test]
