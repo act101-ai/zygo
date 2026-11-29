@@ -177,6 +177,146 @@ fn canonical_dir() -> (TempDir, PathBuf) {
     (t, p)
 }
 
+/// One remote and the machines that use it: the set-up that several tests of a file share.
+pub struct World {
+    pub remote: Remote,
+    pub machines: Vec<Machine>,
+}
+
+/// The template folders of this process, which [`remove_templates`] deletes when the process exits.
+static TEMPLATES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Deletes the template folders of [`TEMPLATES`]; called by `exit` (`atexit`), after every test thread has ended. A
+/// template is kept in a `static`, so no destructor removes its folders.
+extern "C" fn remove_templates() {
+    if let Ok(dirs) = TEMPLATES.try_lock() {
+        for d in dirs.iter() {
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+}
+
+/// A copy of the world that `build` makes. `build` runs once per process (the template, kept in `cell`); each call
+/// gives a new copy with its own folders, so a test gets the same state as from its own `build`, at the cost of a file
+/// copy and not of the git calls and syncs that made it.
+pub fn shared_world(cell: &'static OnceLock<World>, build: impl FnOnce() -> World) -> World {
+    cell.get_or_init(|| {
+        static AT_EXIT: std::sync::Once = std::sync::Once::new();
+        // SAFETY: `remove_templates` is an `extern "C" fn()` that does not unwind.
+        AT_EXIT.call_once(|| assert_eq!(unsafe { libc::atexit(remove_templates) }, 0));
+        let w = build();
+        let mut t = TEMPLATES.lock().unwrap();
+        t.push(w.remote.bare.parent().unwrap().to_path_buf());
+        t.extend(w.machines.iter().map(|m| m.root.parent().unwrap().to_path_buf()));
+        w
+    }).copy()
+}
+
+impl World {
+    /// A copy of this world in new temp folders (one for the remote, one for each machine). The absolute paths of the
+    /// old folders, which git and zygo write into config, `gitdir` and state files, are changed to the new ones in
+    /// every file outside the git object stores (whose files name no path); an old and a new temp folder path have the
+    /// same length, so no file changes its size. Modes and modification times are kept.
+    pub fn copy(&self) -> World {
+        let (rdir, rp) = canonical_dir();
+        let mut map = vec![(self.remote.bare.parent().unwrap().to_path_buf(), rp.clone())];
+        let mut dirs = Vec::new();
+        for m in &self.machines {
+            let (d, p) = canonical_dir();
+            map.push((m.root.parent().unwrap().to_path_buf(), p));
+            dirs.push(d);
+        }
+        let bytes: Vec<(Vec<u8>, Vec<u8>)> = map.iter().map(|(o, n)| {
+            let (o, n) = (o.as_os_str().as_encoded_bytes().to_vec(), n.as_os_str().as_encoded_bytes().to_vec());
+            assert_eq!(o.len(), n.len(), "a template folder and its copy differ in path length");
+            (o, n)
+        }).collect();
+        for (o, n) in &map {
+            copy_tree(o, n, &bytes, false);
+        }
+        let bare = rp.join("bare.git");
+        let remote = Remote { dir: rdir, url: format!("file://{}", bare.display()), bare };
+        let machines: Vec<Machine> = dirs.into_iter().zip(&map[1..]).map(|(dir, (_, p))| {
+            let paths = paths(p);
+            let wt = SyncPaths::new(&paths, WS_ID).unwrap().worktree;
+            Machine { dir, root: p.join("user"), wt, paths }
+        }).collect();
+        // The S§8.2 public-check cache names each remote URL by its SHA-256, which the path rewrite cannot change:
+        // each key of the template's remote URL becomes the key of the copy's URL, so a pass on the copy hits the
+        // cache as a pass on a world built fresh does.
+        let (old, new) = (public_key(&self.remote.url), public_key(&remote.url));
+        for m in &machines {
+            let sp = m.sp();
+            let Ok(meta) = fs::metadata(&sp.state) else { continue };
+            let mut st = zygo_mail_sync::state::load(&sp).unwrap();
+            let Some(c) = st.public.as_mut() else { continue };
+            for k in c.url_sha256.iter_mut().filter(|k| **k == old) {
+                k.clone_from(&new);
+            }
+            c.url_sha256.sort();
+            zygo_mail_sync::state::save(&sp, &st).unwrap();
+            fs::File::options().write(true).open(&sp.state).unwrap().set_modified(meta.modified().unwrap()).unwrap();
+            fs::set_permissions(&sp.state, meta.permissions()).unwrap();
+        }
+        World { remote, machines }
+    }
+}
+
+/// The key of `url` in the S§8.2 public-check cache (`public::check`): the SHA-256 hex of the URL without user info.
+fn public_key(url: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(zygo_config::display::scrub_userinfo(url).as_bytes()))
+}
+
+/// `bytes` with each `old` changed to its `new` (each pair of one length).
+fn rewrite(mut bytes: Vec<u8>, map: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+    for (old, new) in map {
+        let mut i = 0;
+        while i + old.len() <= bytes.len() {
+            if bytes[i..].starts_with(old) {
+                bytes[i..i + old.len()].copy_from_slice(new);
+                i += old.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    bytes
+}
+
+/// Copies the folder `from` into the existing folder `to`: folders, regular files (rewritten by `map` unless they are
+/// in a git object store, `in_objects`) and symbolic links (their targets rewritten); modes and modification times
+/// kept. Any other kind of file fails the test. A git object store must not name another repository
+/// (`objects/info/alternates`), as its files are not rewritten.
+fn copy_tree(from: &Path, to: &Path, map: &[(Vec<u8>, Vec<u8>)], in_objects: bool) {
+    use std::os::unix::ffi::OsStrExt;
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        let meta = fs::symlink_metadata(&src).unwrap();
+        let ft = meta.file_type();
+        if ft.is_dir() {
+            fs::create_dir(&dst).unwrap();
+            copy_tree(&src, &dst, map, in_objects || e.file_name() == "objects");
+            fs::File::open(&dst).unwrap().set_modified(meta.modified().unwrap()).unwrap();
+            fs::set_permissions(&dst, meta.permissions()).unwrap();
+        } else if ft.is_symlink() {
+            let target = rewrite(fs::read_link(&src).unwrap().as_os_str().as_bytes().to_vec(), map);
+            std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&target), &dst).unwrap();
+        } else if ft.is_file() {
+            assert!(!(in_objects && e.file_name() == "alternates"), "{}: the copy cannot rewrite it", src.display());
+            let bytes = fs::read(&src).unwrap();
+            let f = fs::File::create(&dst).unwrap();
+            (&f).write_all(&if in_objects { bytes } else { rewrite(bytes, map) }).unwrap();
+            f.set_modified(meta.modified().unwrap()).unwrap();
+            drop(f);
+            fs::set_permissions(&dst, meta.permissions()).unwrap();
+        } else {
+            panic!("{}: a world copy holds only folders, files and links", src.display());
+        }
+    }
+}
+
 /// The zygo paths of a test machine, under `p`.
 fn paths(p: &Path) -> Paths {
     Paths {

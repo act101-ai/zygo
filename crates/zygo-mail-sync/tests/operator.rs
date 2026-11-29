@@ -5,9 +5,10 @@ mod common;
 use std::collections::BTreeSet;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{blob, commit_tree, far, git, git_in, plain, tip_file, ForgetClock, Machine, Remote, ALICE, BOB, WS_ID};
+use common::{blob, commit_tree, far, git, git_in, plain, shared_world, tip_file, ForgetClock, Machine, Remote, World, ALICE, BOB, WS_ID};
 use serde_json::Value;
 use ulid::Ulid;
 use zygo_config::{LoadContext, MailConfig};
@@ -95,15 +96,21 @@ fn machine(r: &Remote, host: &str, members: &[(&str, &str)]) -> Machine {
     m
 }
 
-/// Machines `a` (host `a`, `alice`) and `b` (host `b`, `bob`); B, A, B sync.
+/// Machines `a` (host `a`, `alice`) and `b` (host `b`, `bob`); B, A, B sync. Made once per process; each test gets
+/// its own copy (`common::shared_world`).
 fn pair() -> (Remote, Machine, Machine) {
-    let r = Remote::new();
-    let a = machine(&r, "a", &[(ALICE, "alice")]);
-    let b = machine(&r, "b", &[(BOB, "bob")]);
-    sync(&b);
-    sync(&a);
-    sync(&b);
-    (r, a, b)
+    static PAIR: OnceLock<World> = OnceLock::new();
+    let w = shared_world(&PAIR, || {
+        let r = Remote::new();
+        let a = machine(&r, "a", &[(ALICE, "alice")]);
+        let b = machine(&r, "b", &[(BOB, "bob")]);
+        sync(&b);
+        sync(&a);
+        sync(&b);
+        World { remote: r, machines: vec![a, b] }
+    });
+    let [a, b] = <[Machine; 2]>::try_from(w.machines).unwrap_or_else(|_| unreachable!());
+    (w.remote, a, b)
 }
 
 /// The bytes of `path` at the remote tip; `None` when absent.
@@ -233,19 +240,25 @@ const TWIN: &str = "zygo: another workspace writes with this mail identity (copi
 
 /// S§19 #11 set-up: [`pair`], then machine C (host `a`, `alice`) with copies of A's `mail/sync/identity` and
 /// `state.json`; B sends to `alice@a`, C imports it and writes `ack/a.json`; A's next sync stops with the twin line.
+/// Made once per process; each test gets its own copy (`common::shared_world`).
 fn twin() -> (Remote, Machine, Machine, Machine) {
-    let (r, a, b) = pair();
-    let c = machine(&r, "a", &[(ALICE, "alice")]);
-    for d in [c.sp().mail, c.sp().sync] {
-        zygo_workspace::mail::ensure_mail_root(&d).unwrap();
-    }
-    fs::copy(a.sp().identity, c.sp().identity).unwrap();
-    fs::copy(a.sp().state, c.sp().state).unwrap();
-    send(&b, "bob", ("alice", "a"));
-    sync(&b);
-    assert_eq!(sync(&c).delivered, 1);
-    assert_eq!(stopped(run(&env(&a), WS_ID, Mode::Cli).unwrap_err()), (TWIN.to_string(), "twin"));
-    (r, a, b, c)
+    static TWIN_WORLD: OnceLock<World> = OnceLock::new();
+    let w = shared_world(&TWIN_WORLD, || {
+        let (r, a, b) = pair();
+        let c = machine(&r, "a", &[(ALICE, "alice")]);
+        for d in [c.sp().mail, c.sp().sync] {
+            zygo_workspace::mail::ensure_mail_root(&d).unwrap();
+        }
+        fs::copy(a.sp().identity, c.sp().identity).unwrap();
+        fs::copy(a.sp().state, c.sp().state).unwrap();
+        send(&b, "bob", ("alice", "a"));
+        sync(&b);
+        assert_eq!(sync(&c).delivered, 1);
+        assert_eq!(stopped(run(&env(&a), WS_ID, Mode::Cli).unwrap_err()), (TWIN.to_string(), "twin"));
+        World { remote: r, machines: vec![a, b, c] }
+    });
+    let [a, b, c] = <[Machine; 3]>::try_from(w.machines).unwrap_or_else(|_| unreachable!());
+    (w.remote, a, b, c)
 }
 
 #[test] // S§8.3 step 3 (MS-21 review F1): an operator command that waited for the lock of a forget writes nothing
@@ -607,13 +620,17 @@ fn drop_host_removes_folders_past_one_command_line() {
     git(a.dir.path(), &["clone", "-q", "--no-checkout", "--branch", BRANCH, &r.url, "scratch"]);
     git(&s, &["read-tree", "HEAD"]);
     let y = blob(&s, b"y");
-    // 2500 folder arguments of at least 10 command-line characters each: past the 16 000 of one call.
-    let info: String = (0..2500).map(|i| format!("100644 {y}\tm{i}@b/y\n")).collect();
+    // 600 folder arguments of 37 command-line characters each (a 32-letter name, the longest, then `@b`, and 3 for
+    // the argument): 22 200, past the 16 000 of one call (`branch::ARGV_BUDGET`). Each folder costs the drop one
+    // `ls-tree`, so the folders are few and long, not many and short.
+    let folders: Vec<String> = (0..600).map(|i| format!("m{i:031}@b")).collect();
+    assert!(folders.iter().all(|f| f.len() == 34) && folders.iter().map(|f| f.len() + 3).sum::<usize>() > 16_000);
+    let info: String = folders.iter().map(|f| format!("100644 {y}\t{f}/y\n")).collect();
     git_in(&s, &["update-index", "--add", "--index-info"], info.as_bytes());
     git(&s, &["commit", "-q", "-m", "t"]);
     git(&s, &["push", "-q", "origin", &format!("HEAD:refs/heads/{BRANCH}")]);
     let before = r.tip(BRANCH).unwrap();
-    assert_eq!(tip_paths(&r).iter().filter(|p| p.contains("@b/")).count(), 2500);
+    assert_eq!(tip_paths(&r).iter().filter(|p| p.contains("@b/")).count(), 600);
     assert_eq!(drop_host(&env(&a), WS_ID, "b", &mut |_| true), Ok(Some(0)));
     let after = r.tip(BRANCH).unwrap();
     assert_eq!(git(&r.bare, &["rev-parse", &format!("{after}^")]), before);

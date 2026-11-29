@@ -196,32 +196,26 @@ Session text (T, SX nodes):
 | OS-38 | Measure the latency budget on the operator's machine (operator, release build) | OS-37, OS-45, OS-47 | DONE | lookup | 5 passed, release, 01855abf · PR #239 |
 | WD-21 | PR1 live check: two pool members send two logins | WD-14, ML-19 | DONE | mechanical | PR1 6/6, PR2 8/8, two runs, claude 2.1.332 · PR #244 |
 | WD-22 | PR2 live check: per-session settings act the same on a pool directory | WD-14, WD-21 | DONE | mechanical | PR1 6/6, PR2 8/8, two runs, claude 2.1.332 · PR #244 |
-| WD-15 | `zygo workspace approve [--yes] [--digest <hex>]` | WD-14, DR-3, MS-21 | DONE | judgment | a923b915^..fe86a15d · acceptance pass (workspace_approve 28 passed) · PR #223 |
-| WD-16 | `config show/check`, `profile list/show`, `loadout list/show` show the repository files | WD-15, WD-24 | DONE | implementation | 4e0686e5^..b5991ee0 · acceptance pass (definition_surfaces 22 passed) · PR #225 |
-| WD-20 | User docs: workspace files, approval, members, pool, passthrough | WD-12, WD-15, WD-16, WD-17 | DONE | mechanical | cff91852^..b884b0b7 · acceptance pass (docs_readme_and_passthrough_md 1 passed, cli_surface 21 passed) · PR #228 |
-| SX-7 | Base-spec amendments §8.5, §8.6 item 7, §8.6 last paragraph, §8.7 N33, §10.6 (T§13) | SX-4, SX-5, SX-6, WD-16 | DONE | implementation | 1b49483c^..7b96c5b5 · acceptance pass (builtin 13, check-premises ok) · PR #227 |
-| OS-39 | Base spec text for output shaping and saving accounting | OS-8, OS-26, OS-34, SX-7 | DONE | mechanical | fc991ad1^..7018a2f3 · acceptance pass (builtin 13, check-premises ok) · PR #229 |
 | SX-10 | Record ST1-ST4: fixtures, premise rows, `check-premises.sh` ST arm, code change per result (T§12.1 items 1-5) | SX-7, SX-9, MS-25, OS-39 | DONE | judgment | check-premises ok ST1-ST4 verified; workspace 4131 passed · PR #254 |
 | FX-9 | OpenCode session text item 8 fixed at SessionStart, not rebuilt per request | ML-9, ML-10, MS-16, WD-18, SX-10 | DONE | judgment | 0715e396^..213355f7 · acceptance pass (session_text 70 passed; opencode 52 passed, end-to-end item 8 test) · PR #256 |
-| FX-24 | Mail sync deliveries and ws forget take the M§5 mail lock | FX-13, MS-21 | DONE | judgment | f1661e09^..f20d5502 · acceptance pass (import 32, sync_pass 57, admin 40) · PR #224 |
-| FX-25 | `zygo up` reads the definition at the current checkout; `find_checkout` keeps a failed or timed-out `git worktree list` (exit 1) | WD-15 | DONE | implementation | a8092a70^..3c511812 · acceptance pass (up_definition 42, up 82, workspace_approve 29) · PR #226 |
-| FX-26 | No-content walk covers the remaining S§19 scenarios | MS-22, FX-27 | DONE | judgment | ccb3aaec^..336d5654 · acceptance pass (mail_sync_no_content 5 passed) · PR #236 |
-| FX-27 | Acked link or gitlink entry keeps the old host's ack forever | MS-22, FX-24 | DONE | judgment | 343897e2^..a9b6f61c · acceptance pass (renamed_host_ack_goes_with_only_acked_link_and_gitlink_entries 1 passed) · PR #231 |
-| FX-28 | A remote send during `ws forget` is lost uncounted | FX-24, FX-26 | DONE | judgment | 6392c45c^..781e5ee6 · acceptance pass (remote_send_during_forget_is_never_lost_uncounted 1 passed; mail_sync_forget 13 passed) · PR #234 |
 | FX-29 | config check rejects default_loadout = "repository" that zygo up accepts | WD-20 | DONE | implementation | cf92636c^..2f28c271 · acceptance pass (config_check_default_loadout_repository_follows_zygo_up 1 passed, zygo-config all pass) · PR #237 |
 | FX-30 | A crash-recovered delivery gets no wake and no count | FX-26, FX-28 | DONE | judgment | 1f871269^..c0675e47 · acceptance pass (crash_recovery_wake 11 passed, mail_sync_no_content 5 passed) · PR #240 |
 | FX-31 | R§11 says a gone or withdrawn pin stops the member; the code stops only a repository-profile member | WD-20, FX-29 | DONE | judgment | 3279f092^..4bae96ba · acceptance pass (pin_gone_stops_exactly_the_r11_members 1 passed, workspace_definition 17 passed + 9 ignored passed) · PR #238 |
 | FX-32 | The P and Q arms of `check-premises.sh` refuse a dated note whose text holds `)` | SX-10 | DONE | mechanical | e6d86033^..ae1f7beb · acceptance pass (ver tests: ok (92), check-premises ok) · PR #255 |
 | FX-33 | OpenCode system text: the unread line and a foreign resume note break the prompt cache | FX-9, FX-34 | DONE | judgment | 828d282d^..c3a6939a · acceptance pass (workspace 31 passed; opencode 55 passed) · PR #260 |
 | FX-34 | Keep stub-agent small: the real-hook stub in its own binary | FX-9 | DONE | implementation | 7b1cde72^..c2853600 · acceptance pass (opencode 53 passed, zygo-launch 224 passed, stub.rs rg no match, scanners_find_a_planted_marker passed) · PR #259 |
-| FX-35 | Mail wake refused in the 10 s quiet window after a turn end (no retry); `message` marks mail seen before delivery; unbounded wake waits on the OpenCode stop hook | — | TODO | judgment | — |
-| FX-36 | `zygo mail read --name all` reads every member's mail; M§8 reads one member | — | TODO | implementation | — |
-| FX-37 | pre-compact flag and `overrides.json`: links followed, a FIFO blocks the hook, no flag when the work folder is unreadable | — | TODO | implementation | — |
-| FX-38 | `live-sp1.sh`: known_hosts restore breaks a symlink, a failed append is recorded as added, note 3.4 reads other workspaces | — | TODO | implementation | — |
-| FX-39 | Pin withdrawal check skipped without a common dir; pane-folder workspace id; uncapped `.zygo` listing | — | TODO | judgment | — |
+| FX-35 | Mail wake refused in the 10 s quiet window after a turn end (no retry); `message` marks mail seen before delivery; unbounded wake waits on the OpenCode stop hook | — | DONE | judgment | merge ac377f52 · acceptance pass (mail_wake 27, workspace 37, opencode 55 passed) · PR #263 |
+| FX-36 | `zygo mail read --name all` reads every member's mail; M§8 reads one member | — | DONE | implementation | merge ea36c5a8 · acceptance pass (read_refuses_a_name_that_is_not_one_member 1 passed; mail_cli 32 passed) · PR #269 |
+| FX-37 | pre-compact flag and `overrides.json`: links followed, a FIFO blocks the hook, no flag when the work folder is unreadable | — | DONE | implementation | merge 6aeb5c3c · acceptance pass (reinject 38 passed; subagent_text 17 passed; zygo-core 40 passed) · PR #268 |
+| FX-38 | `live-sp1.sh`: known_hosts restore breaks a symlink, a failed append is recorded as added, note 3.4 reads other workspaces | — | DONE | implementation | merge 3979c435 · acceptance pass (sp1_watch tests: ok (109); live selftest: ok (85)) · PR #270 |
+| FX-39 | Pin withdrawal check skipped without a common dir; pane-folder workspace id; uncapped `.zygo` listing | — | DONE | judgment | merge c18afb79 · acceptance pass (workspace_definition 24 passed; zygo-config 331 passed; loadout 15 passed) · PR #265 |
 | FX-40 | Mail sync checks only the first push URL; the 500-candidate cap is per attempt, not per pass | — | DONE | implementation | 83673e68^..977e4f75 · acceptance pass (public 1 passed; sync_pass 63 passed; branch 1 passed; zygo-mail-sync 414 passed) · PR #264 |
 | FX-41 | Decision gate: batch reads keep the spawn deadline, records read before the 64 KiB check, a `docs` link and an empty `ZYGO_SESSION_DIR` pass the verb guards | — | DONE | implementation | 345222eb^..ef5c561d · acceptance pass (decision_verdict 51 passed, decision_git 41 passed, decision_cli 19 passed) · PR #266 |
-| FX-42 | Shaping: CR overwrite deletes text a terminal shows, xargs `--max-chars`/`--eof`, missing wrappers, PO2 comment | — | TODO | implementation | — |
+| FX-42 | Shaping: CR overwrite deletes text a terminal shows, xargs `--max-chars`/`--eof`, missing wrappers, PO2 comment | — | DONE | implementation | merge 03479105 · CI green 3/3 OS · PR #267 |
+| FX-43 | Cap the `.zygo.toml` read at 64 KiB (§13.5; R§6.1 step 4) | FX-39 | DONE | implementation | merge bdb2f3ba · acceptance pass (zygo-config all pass, config_layers 94 passed; workspace_definition 24 passed) · PR #273 |
+| FX-44 | `store_item` works through one folder handle (§8.6 item 8; T-C1) | FX-37 | DONE | judgment | merge 89577dc0 · acceptance pass (session_text 76 passed; definition_hooks 11 passed) · PR #272 |
+| FX-45 | `stub-hook` test tolerates a closed stdin (BrokenPipe flake, found in CI) | — | DONE | implementation | merge 0a7a9955 · acceptance pass (opencode 56 passed) · PR #271 |
+| FX-46 | `git_bound_is_total` runs its child test (test defect, found in the FX-43 work) | — | DONE | mechanical | merge bdb2f3ba · acceptance pass (git_bound_is_total 1 passed; config_layers --ignored 17 passed) · PR #273 |
 
 ## Log
 
@@ -492,3 +486,10 @@ Session text (T, SX nodes):
 | 2026-11-28 | FX-41 DONE; the decision gate's `cat-file` reads no longer time out after merge-base/rev-list/log, a record over 64 KiB is malformed with no contents read, a `docs` link and an empty `ZYGO_SESSION_DIR` are refused by the operator verbs; MS-22 row archived · PR #266 |
 | 2026-11-28 | FX-41 review: F1 (info requests cut the 2,048 cap), F2 (per-read bounds broke D-C6), F3 (a non-tree `docs/decisions` read whole) and F4 (boundary tests) confirmed and fixed (ef5c561d) |
 | 2026-11-28 | FX-41 author's call: D-C6 kept: merge-base, rev-list and log run before the `--batch-command` process, which then has its own 2 s; only `contents` reads count toward 2,048 objects, `info` requests do not (D§9.4 rewritten) |
+| 2026-11-28 | Author's call: batched close; code PRs merge on green CI and one docs-only PR closes FX-35..FX-46. Reason: serial graph closes conflicted in graph.md/history.md, and each conflict cost a new 40–55 min CI run |
+| 2026-11-28 | Batched close: WD-15, FX-24, WD-16, FX-25, SX-7, WD-20, OS-39, FX-27, FX-28, FX-26 rows archived |
+| 2026-11-28 | Author's call: timing tests in FX-35, FX-37 and FX-44 are `#[ignore = "timing: …"]` per the operator's CI constraint (PR #15) |
+| 2026-11-28 | Author's call: FX-40 split push URLs are fixed with a `push_split` state flag, not documented as a limit |
+| 2026-11-28 | Author's call: FX-44 functions renamed `read_item_in`/`store_item_in` so the R-C8 source scan (definition_hooks.rs) does not match `read_at` |
+| 2026-11-28 | Refuted findings: FX-33 F2 (the title request sees the line); FX-36 F4 (a partial read is not a loss); FX-43 F5 (rows come in this batch close); FX-34 F1 (a size-guard test would be a new rule) |
+| 2026-11-28 | For operator: FX-35 F3, a retry for a non-live session does nothing; "no mail lost" is not verified for an idle OpenCode session. FX-38 kh restore not run live. FX-37/FX-44 Windows code checked by CI only. FX-44 repair chmod is by path (small race window) |
