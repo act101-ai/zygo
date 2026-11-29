@@ -151,32 +151,67 @@ fn the_verb_gate_in_a_workspace_pane_prints_one_line_and_writes_nothing() {
     assert_eq!(checked, Agent::COUNT);
 }
 
-// ---- F3: `zygo ws run` ----
+// ---- F3, review round 2 items 1-4: `zygo ws run` ----
 
-/// The member of pane KEY of a seeded workspace: `a`, resumable with agent session `ses_1`, its saved program a stub
-/// copy, `PATH` with no client program, so an OpenCode resume makes the program folder (AU61, D8). Returns the
-/// environment of the run, with the update check on.
-fn resumable_pane(h: &Harness, a: Agent) -> Vec<(&'static str, OsString)> {
-    let saved = h.root().join("saved");
-    std::fs::create_dir_all(&saved).unwrap();
-    std::fs::copy(common::stub_agent(), saved.join(a.spec().program)).unwrap();
-    ready_exe(&saved.join(a.spec().program));
+/// How the member of pane KEY starts.
+#[derive(Clone, Copy, Debug)]
+enum Start {
+    /// A new member: no agent session.
+    Fresh,
+    /// A resume of agent session `ses_1`, no saved program.
+    Resume,
+    /// A resume of `ses_1` whose saved program is a stub copy, so an OpenCode resume makes the program folder (AU61,
+    /// D8).
+    ResumeSaved,
+}
+
+/// The member record of client `a` for `start`.
+fn member_of(h: &Harness, a: Agent, start: Start) -> MemberRecord {
     let mut m = MemberRecord::new(a);
-    m.state = MemberState::Resumable;
-    m.agent_session = Some("ses_1".into());
-    m.program = Some(saved.join(a.spec().program));
+    if matches!(start, Start::Resume | Start::ResumeSaved) {
+        m.state = MemberState::Resumable;
+        m.agent_session = Some("ses_1".into());
+    }
+    if matches!(start, Start::ResumeSaved) {
+        let saved = h.root().join("saved");
+        std::fs::create_dir_all(&saved).unwrap();
+        std::fs::copy(common::stub_agent(), saved.join(a.spec().program)).unwrap();
+        ready_exe(&saved.join(a.spec().program));
+        m.program = Some(saved.join(a.spec().program));
+    }
+    m
+}
+
+/// Seeds the workspace with one pane KEY in `<root>/repo` whose member is `m`.
+fn seed_pane(h: &Harness, m: &MemberRecord) {
     let repo = h.repo();
     h.seed(WS_ID, &mut |w| {
-        w.panes = vec![Pane { key: KEY.into(), cwd: repo.clone(), kind: PaneKind::Agent(a), ..Default::default() }];
+        w.panes = vec![Pane { key: KEY.into(), cwd: repo.clone(), kind: PaneKind::Agent(m.launch.kind), ..Default::default() }];
         w.members.clear();
         w.members.insert(KEY.into(), m.clone());
         w.tmux_socket = None;
     });
+}
+
+/// `PATH` = an empty folder (no client program).
+fn empty_path(h: &Harness) -> (&'static str, OsString) {
     let empty = h.root().join("empty-path");
     std::fs::create_dir_all(&empty).unwrap();
+    ("PATH", empty.into())
+}
+
+/// The environment of a `ws run`: the update check on, no client program on `PATH`.
+fn ws_run_env(h: &Harness) -> Vec<(&'static str, OsString)> {
     let mut env = check_on();
-    env.push(("PATH", empty.into()));
+    env.push(empty_path(h));
     env
+}
+
+const WS_RUN: [&str; 6] = ["ws", "run", "--ws-id", WS_ID, "--pane", KEY];
+
+/// The W§8.2 step 7 line of a launch of `a` that ended before the agent started, with `code`.
+fn not_started(a: Agent, code: i32) -> String {
+    format!("zygo: the {} launch failed before the agent started (exit {code})\n", a.spec().verb)
 }
 
 /// `<workspace cache>/<WS_ID>/program/KEY` (AU61, D8).
@@ -184,23 +219,123 @@ fn program_dir(h: &Harness) -> PathBuf {
     h.root().join(".cache/zygo/workspaces").join(WS_ID).join("program").join(KEY)
 }
 
-#[test] // F3: `ws run` refuses a pane below the bar before the update check and the program folder; then its shell
-fn a_ws_run_resume_below_the_bar_runs_no_update_check_and_makes_no_program_folder() {
+#[test] // F3, round 2 items 2-4: a pane below the bar takes the `ws run` failure path before the update check and the
+// program folder: the K§6.2.7 line, the step 7 exit line (exit 2), the shell of step 8, and no write
+fn a_ws_run_pane_below_the_bar_takes_the_failure_path_before_the_update_check() {
+    let mut checked = 0;
+    for a in clients() {
+        for start in [Start::Fresh, Start::ResumeSaved] {
+            let h = Harness::no_tmux();
+            seed_pane(&h, &member_of(&h, a, start));
+            let mut env = ws_run_env(&h);
+            env.push((BELOW_BAR, a.spec().id.into()));
+            let state = h.store(WS_ID).dir().join("workspace.json");
+            let before = std::fs::read(&state).unwrap();
+            let o = run(&h, &WS_RUN, &env);
+            assert_eq!(text(&o.stderr), format!("{}{}", gate_line(a), not_started(a, 2)), "{a} {start:?}");
+            assert!(!program_dir(&h).exists(), "{a} {start:?}: the program folder was made");
+            assert!(!update_cache(&h).exists(), "{a} {start:?}: the update check ran");
+            assert_eq!(std::fs::read(&state).unwrap(), before, "{a} {start:?}: the state was written");
+            assert!(h.root().join("shell/cwd").exists(), "{a} {start:?}: the shell of step 8 ran");
+            checked += 1;
+        }
+        // Control (item 3): with ZYGO_PREVIEW_CLIENT=<its id> the resume pane gets past the gate and the update check
+        // runs; the launch stops at the program lookup (exit 13).
+        let h = Harness::no_tmux();
+        seed_pane(&h, &member_of(&h, a, Start::Resume));
+        let mut env = ws_run_env(&h);
+        env.extend([(BELOW_BAR, a.spec().id.into()), (PREVIEW, a.spec().id.into())]);
+        let o = run(&h, &WS_RUN, &env);
+        let err = text(&o.stderr);
+        assert!(!err.contains("conformance bar"), "{a} preview: {err}");
+        assert!(err.ends_with(&not_started(a, 13)), "{a} preview: {err}");
+        assert!(update_cache(&h).exists(), "{a} preview: the update check did not run");
+    }
+    assert_eq!(checked, Agent::COUNT * 2);
+}
+
+/// A hold point of the member gate (D9, `ZYGO_TEST_MEMBER_GATE`): `ws run` stops at `point` while the hold file exists.
+struct Hold(PathBuf);
+
+impl Hold {
+    fn new(dir: &Path, point: &str) -> Hold {
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join(format!("{point}.hold"));
+        std::fs::write(&p, "").unwrap();
+        Hold(p)
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[test] // round 2 item 1: `ws run` launches the record that its gate read; a write after that read does not reach it
+fn a_ws_run_launches_the_record_that_its_gate_read() {
+    let mut checked = 0;
+    for a in clients() {
+        let b = other(a);
+        let h = Harness::no_tmux();
+        seed_pane(&h, &member_of(&h, a, Start::Resume));
+        let gate = h.root().join("gate");
+        let hold = Hold::new(&gate, "update");
+        let mut env = ws_run_env(&h);
+        env.extend([(BELOW_BAR, b.spec().id.into()), ("ZYGO_TEST_MEMBER_GATE", gate.clone().into())]);
+        let child = Guarded::spawn(h.zygo(&WS_RUN, &pairs(&env)));
+        let t0 = Instant::now();
+        while !gate.join("update").exists() {
+            assert!(t0.elapsed() < Duration::from_secs(60), "{a}: ws run never reached the hold point");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // A writer between the gate's read and the launch: the record becomes `b`, below the bar, with a saved program.
+        let m = member_of(&h, b, Start::ResumeSaved);
+        h.store(WS_ID)
+            .update(Duration::from_secs(5), &mut |w| {
+                w.members.insert(KEY.into(), m.clone());
+                Ok(())
+            })
+            .unwrap();
+        drop(hold);
+        let o = child.output("ws run");
+        let err = text(&o.stderr);
+        assert!(!err.contains("conformance bar"), "{a}: the record of the write was launched: {err}");
+        assert!(!program_dir(&h).exists(), "{a}: the program folder of the written record was made");
+        assert!(err.ends_with(&not_started(a, 13)), "{a}: {err}");
+        checked += 1;
+    }
+    assert_eq!(checked, Agent::COUNT);
+}
+
+/// A dead session folder under the sessions folder of the harness, every entry changed 25 hours ago, no lock on its
+/// `pid`: the results sweep of the next `zygo` command (§10.1) deletes it.
+fn stale_session(h: &Harness) -> PathBuf {
+    let d = h.root().join(".cache/zygo/sessions/old-s");
+    std::fs::create_dir_all(d.join("results")).unwrap();
+    for f in ["results/f0", "token", "pid"] {
+        std::fs::write(d.join(f), "x").unwrap();
+    }
+    let t = std::time::SystemTime::now() - Duration::from_secs(25 * 3600);
+    for p in [d.join("results/f0"), d.join("token"), d.join("pid"), d.join("results"), d.clone()] {
+        std::fs::OpenOptions::new().read(true).open(&p).unwrap().set_modified(t).unwrap();
+    }
+    d
+}
+
+#[test] // round 2 item 5: a refused `zygo <verb>` runs no sweep
+fn a_refused_verb_sweeps_nothing() {
     let mut checked = 0;
     for a in clients() {
         let h = Harness::no_tmux();
-        let mut env = resumable_pane(&h, a);
-        env.push((BELOW_BAR, a.spec().id.into()));
-        let state = h.store(WS_ID).dir().join("workspace.json");
-        let before = std::fs::read(&state).unwrap();
-        let o = run(&h, &["ws", "run", "--ws-id", WS_ID, "--pane", KEY], &env);
-        let err = text(&o.stderr);
-        assert_eq!(err.matches(&gate_line(a)).count(), 1, "{a}: {err}");
-        assert!(!err.contains("launch failed"), "{a}: the launcher was reached: {err}");
-        assert!(!program_dir(&h).exists(), "{a}: the program folder was made");
-        assert!(!update_cache(&h).exists(), "{a}: the update check ran");
-        assert_eq!(std::fs::read(&state).unwrap(), before, "{a}: the state was written");
-        assert!(h.root().join("shell").exists(), "{a}: the shell of step 8 ran");
+        let old = stale_session(&h);
+        let o = run(&h, &[a.spec().verb], &[(BELOW_BAR, a.spec().id.into())]);
+        assert_eq!((o.status.code(), text(&o.stderr)), (Some(2), gate_line(a)), "{a}");
+        assert!(old.join("results/f0").exists(), "{a}: the refused launch swept the results");
+        // Control: a client that passes the gate sweeps, then stops at the program lookup (exit 13).
+        let o = run(&h, &[a.spec().verb], &[empty_path(&h), (BELOW_BAR, other(a).spec().id.into())]);
+        assert_eq!(o.status.code(), Some(13), "{a}: control: {}", text(&o.stderr));
+        assert!(!old.exists(), "{a}: control: no sweep");
         checked += 1;
     }
     assert_eq!(checked, Agent::COUNT);

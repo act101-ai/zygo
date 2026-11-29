@@ -331,6 +331,8 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
     // The zygo binary of every launch in this `ws run` (M5 round 3): the path read before the check, so hook commands
     // never name the deleted file after an install. Only when that read failed, the path of `current_exe`.
     let zygo = member::zygo_binary(&exe);
+    // D9 (feature `test-hooks` only): the hold point after the gate and before the update check.
+    member::gate("update");
     if !refused && std::env::var_os(zygo_workspace::env::RELAUNCHED).is_none() && super::start_check(&[]) == Some(0) {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         let e = match &exe {
