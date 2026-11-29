@@ -22,6 +22,43 @@ pub fn markdown_kept() {
     assert_eq!(md.replace(SUFFIX, ""), text("expected-conformance.md").replace("\r\n", "\n"));
 }
 
+const BETA_1: &str = "- A\\-1\\.1 met: `fixture:fixtures/beta/capture.json`";
+const BETA_2: &str = "- A\\-1\\.2 met: `premise:docs/live-checks.md#L1`";
+
+/// `render_input()` with the reasons `r1` on beta A-1.1 and `r2` on beta A-1.2 (both `met`, one capability).
+fn beta_reasons(r1: Option<&str>, r2: Option<&str>) -> String {
+    let mut x = render_input();
+    entry(&mut x.1[1], "A-1.1").reason = r1.map(String::from);
+    entry(&mut x.1[1], "A-1.2").reason = r2.map(String::from);
+    md_of(&x)
+}
+
+/// Review round 1 F1: in a capability with two `met` criteria, each reason is on the line of its own criterion.
+#[test]
+fn render_markdown_met_reason_on_its_own_line() {
+    let md = beta_reasons(None, Some("only two"));
+    assert!(md.lines().any(|l| l == BETA_1), "A-1.1 line changed in:\n{md}");
+    assert!(md.lines().any(|l| l == format!("{BETA_2} (reason: only two)")), "no A-1.2 reason in:\n{md}");
+    assert_eq!(md.matches(" (reason: ").count(), 1);
+    let md = beta_reasons(Some("first"), Some("second"));
+    assert!(md.lines().any(|l| l == format!("{BETA_1} (reason: first)")), "no A-1.1 reason in:\n{md}");
+    assert!(md.lines().any(|l| l == format!("{BETA_2} (reason: second)")), "no A-1.2 reason in:\n{md}");
+    assert_eq!(md.matches(" (reason: ").count(), 2);
+}
+
+/// Review round 1 F2 (author's call): a blank reason (`model::blank`) is no reason. No suffix, no `met_reasons`.
+#[test]
+fn render_met_reason_blank_is_no_reason() {
+    let mut x = render_input();
+    entry(&mut x.1[0], "A-3.1").reason = Some("  ".into());
+    assert!(derive::met_reasons(&x.0, &x.1[0], "A-3").is_empty());
+    assert_eq!(md_of(&x), text("expected-conformance.md").replace("\r\n", "\n"));
+    assert_eq!(jv(&json_of(&x)), jv(&text("expected-conformance.json")));
+    entry(&mut x.1[0], "A-3.1").reason = Some(String::new());
+    assert!(derive::met_reasons(&x.0, &x.1[0], "A-3").is_empty());
+    assert!(!json_of(&x).contains("\"met_reasons\""));
+}
+
 pub fn json_kept() {
     let json = json_of(&with_met_reason());
     let v = jv(&json);
