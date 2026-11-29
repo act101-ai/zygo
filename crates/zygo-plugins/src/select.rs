@@ -327,6 +327,9 @@ mod tests {
         let mut g = Reap { w: Some(w), r: Some(r), child: 0 };
         let (r_fd, w_fd) = (g.r.as_ref().unwrap().as_raw_fd(), g.w.as_ref().unwrap().as_raw_fd());
         let res = edit_user_config(&f, |_| {
+            // The lock is held here, before the fork; the probe's descriptor closes before the fork.
+            let held = std::fs::File::open(&lock_path).map_err(fs4::TryLockError::from).and_then(|l| fs4::FileExt::try_lock(&l));
+            assert!(matches!(held, Err(fs4::TryLockError::WouldBlock)), "edit_user_config must hold the lock in its closure: {held:?}");
             g.child = unsafe { libc::fork() };
             if g.child == 0 {
                 // The child: only async-signal-safe calls; it waits until the parent closes the write end.
@@ -339,13 +342,14 @@ mod tests {
             }
             Ok(())
         });
+        // A panic here releases and reaps the child through `g`.
+        assert!(res.is_ok(), "{res:?}");
         let lock = std::fs::File::open(&lock_path).unwrap();
         let free = fs4::FileExt::try_lock(&lock).is_ok();
         drop(lock);
         let child = g.child;
         drop(g);
         assert!(child > 0);
-        assert!(res.is_ok(), "{res:?}");
         assert!(free, "the user config lock is still held through the child's copy of the descriptor");
     }
 }

@@ -4,8 +4,10 @@
 //!
 //! The approvals file is a FIFO, so the test knows when `approve_in` holds the lock: the test's writer open of the
 //! FIFO ends only when `approve_in` opens it to read, after its lock. While the test holds that writer, `approve_in`
-//! waits in its read; the test forks the child, puts a regular empty file at the path (so the second read, in
-//! `is_approved_in`, waits for nothing) and closes the writer. No sleep, no timing, one FIFO open on each side.
+//! waits in its read; the test puts a regular empty file at the path (so the second read, in `is_approved_in`,
+//! waits for nothing), checks that the lock is held, forks the child and closes the writer. No sleep, no timing.
+//! The FIFO opens: the test's one writer and `approve_in`'s one reader; only when `approve_in` ends before its
+//! read, the worker opens one more reader (non-blocking), so that the test's writer open still ends.
 #![cfg(unix)]
 
 use std::fs::OpenOptions;
@@ -59,6 +61,12 @@ fn approve_in_frees_its_lock_while_a_forked_child_holds_the_descriptor() {
     // approve_in holds the lock and waits in its read until this writer closes.
     let writer = OpenOptions::new().write(true).open(&file).unwrap();
     let writer_fd = writer.as_raw_fd();
+    // The second read finds a regular file; from here a panic (which closes the writer) lets approve_in end.
+    std::fs::rename(&regular, &file).unwrap();
+    let lock_path = t.path().join("approvals.toml.lock");
+    // The lock is held before the fork; the probe's descriptor closes before the fork.
+    let held = OpenOptions::new().read(true).open(&lock_path).map_err(fs4::TryLockError::from).and_then(|l| fs4::FileExt::try_lock(&l));
+    assert!(matches!(held, Err(fs4::TryLockError::WouldBlock)), "approve_in must hold the lock in its read: {held:?}");
     let (r, w) = std::io::pipe().unwrap();
     let mut g = Reap { w: Some(w), r: Some(r), child: 0 };
     let (r_fd, w_fd) = (g.r.as_ref().unwrap().as_raw_fd(), g.w.as_ref().unwrap().as_raw_fd());
@@ -75,11 +83,12 @@ fn approve_in_frees_its_lock_while_a_forked_child_holds_the_descriptor() {
             libc::_exit(0);
         }
     }
-    std::fs::rename(&regular, &file).unwrap();
     // The read ends (EOF); approve_in reads the regular file, writes the approval and returns.
     drop(writer);
     let res = done_rx.recv().unwrap();
-    let lock = OpenOptions::new().read(true).open(t.path().join("approvals.toml.lock")).unwrap();
+    // A panic here releases and reaps the child through `g` and ends the worker through `release_tx`.
+    assert_eq!(res, Ok(()));
+    let lock = OpenOptions::new().read(true).open(&lock_path).unwrap();
     let free = fs4::FileExt::try_lock(&lock).is_ok();
     drop(lock);
     let child = g.child;
@@ -87,6 +96,5 @@ fn approve_in_frees_its_lock_while_a_forked_child_holds_the_descriptor() {
     drop(release_tx);
     worker.join().unwrap();
     assert!(child > 0);
-    assert_eq!(res, Ok(()));
     assert!(free, "the approvals lock is still held through the child's copy of the descriptor");
 }
