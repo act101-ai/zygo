@@ -660,7 +660,7 @@ mod unix {
         .unwrap();
         if member {
             let app = fx.app.clone();
-            let kind = if agent == Agent::OpenCode { PaneKind::OpenCode } else { PaneKind::ClaudeCode };
+            let kind = if agent == Agent::OpenCode { PaneKind::Agent(Agent::OpenCode) } else { PaneKind::Agent(Agent::ClaudeCode) };
             fx.h.seed(WS_ID, &mut |w| {
                 w.common_dir = app.join(".git");
                 w.main_root = app.clone();

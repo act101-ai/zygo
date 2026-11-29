@@ -43,7 +43,7 @@ fn full() -> Workspace {
     ws.snapshot_at = Some(1_700_000_050);
     ws.windows.push(Window { index: 0, name: Some("main".into()), layout: "b25d,200x50,0,0,0".into(), width: 200, height: 50,
         active: true, zoomed: false, ..Default::default() });
-    ws.panes.push(Pane { key: KEY.into(), window: 0, index: 0, active: true, cwd: "/srv/app".into(), kind: PaneKind::ClaudeCode,
+    ws.panes.push(Pane { key: KEY.into(), window: 0, index: 0, active: true, cwd: "/srv/app".into(), kind: PaneKind::Agent(Agent::ClaudeCode),
         ..Default::default() });
     let mut m = MemberRecord::new(Agent::ClaudeCode);
     m.zygo_session = Some("01JD0000000000000000000000".into());
@@ -114,7 +114,7 @@ fn enums_use_the_spec_words() {
     for (m, s) in [(MemberState::Running, "running"), (MemberState::Resumable, "resumable"), (MemberState::Ended, "ended")] {
         assert_eq!(serde_json::to_value(m).unwrap(), json!(s));
     }
-    for (k, s) in [(PaneKind::ClaudeCode, "claude-code"), (PaneKind::OpenCode, "opencode"), (PaneKind::Shell, "shell")] {
+    for (k, s) in [(PaneKind::Agent(Agent::ClaudeCode), "claude-code"), (PaneKind::Agent(Agent::OpenCode), "opencode"), (PaneKind::Shell, "shell")] {
         assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
     }
     assert_eq!(serde_json::to_value(CompactOverride::Cleared).unwrap(), json!("cleared"));
@@ -476,7 +476,7 @@ fn member_name_of_the_wrong_json_type_reads_as_none() {
         let ws = store.read().unwrap().unwrap();
         let (pane, m) = (&ws.panes[0], &ws.members[KEY]);
         assert_eq!((pane.name.as_deref(), pane.valid_name(), m.name.as_deref(), m.valid_name()), (None, None, None, None), "{bad}");
-        assert_eq!((pane.index, pane.kind, m.state), (2, PaneKind::ClaudeCode, MemberState::Running), "{bad}");
+        assert_eq!((pane.index, pane.kind, m.state), (2, PaneKind::Agent(Agent::ClaudeCode), MemberState::Running), "{bad}");
         assert_eq!(m.extra.get("badge"), Some(&json!([1])), "{bad}");
     }
 }
@@ -488,7 +488,7 @@ fn member_name_loadout_pane_entry_takes_the_name_of_an_agent_pane_only() {
         job: None, pool: false, definition: None };
     let entry = |p: &PlanPane| zygo_workspace::up::testing::loadout_pane(p);
     let agent = entry(&pp(PlanKind::Agent(Agent::ClaudeCode), Some("https://zygo.example")));
-    assert_eq!((agent.kind, agent.name.as_deref(), agent.valid_name()), (PaneKind::ClaudeCode, Some("lead"), Some("lead")));
+    assert_eq!((agent.kind, agent.name.as_deref(), agent.valid_name()), (PaneKind::Agent(Agent::ClaudeCode), Some("lead"), Some("lead")));
     let shell = entry(&pp(PlanKind::Shell, None));
     assert_eq!((shell.kind, shell.name), (PaneKind::Shell, None));
     let au98 = entry(&pp(PlanKind::Agent(Agent::OpenCode), Some("https://u:p@zygo.example")));

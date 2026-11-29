@@ -165,7 +165,7 @@ fn pane_setup() -> PaneSetup {
             ws.main_root = r.clone();
             ws.loadout = "solo".into();
             ws.phase = Phase::Down;
-            ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &r)];
+            ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &r)];
             ws.members.insert("kaaaaaaaa".into(), member_in(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"), "01P"));
             ws.members.insert("kbbbbbbbb".into(), member(Agent::ClaudeCode, MemberState::Resumable, Some("c-2")));
             Ok(())
@@ -866,7 +866,7 @@ fn lifecycle_up_reset_removes_the_dropped_maildirs() {
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &l.repo)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo)],
         vec![
             ("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"))),
             ("kbbbbbbbb", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-2"))),
@@ -899,7 +899,7 @@ fn lifecycle_up_on_a_running_session_prunes_an_orphan_maildir() {
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &l.repo)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo)],
         vec![("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1")))],
     );
     let (code, out, err) = run(&l.o);
@@ -928,7 +928,7 @@ fn lifecycle_restore_forget_removes_the_maildir_and_undo_keeps_it() {
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &l.repo), pane("kbbbbbbbb", 0, 1, PaneKind::ClaudeCode, &l.repo)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo), pane("kbbbbbbbb", 0, 1, PaneKind::Agent(Agent::ClaudeCode), &l.repo)],
         vec![("kaaaaaaaa", bare.clone()), ("kbbbbbbbb", pend.clone())],
     );
     let sock = l.srv.socket().to_path_buf();

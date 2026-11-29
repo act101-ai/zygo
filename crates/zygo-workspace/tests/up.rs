@@ -855,7 +855,7 @@ fn first_up_builds_the_loadout() {
     let ws = read(&l.store());
     assert_eq!((ws.phase, ws.down_all, ws.loadout.as_str()), (Phase::Up, false, "pair"));
     assert_eq!(ws.windows.iter().map(|w| w.name.clone()).collect::<Vec<_>>(), [Some("agents".to_string()), Some("logs".to_string())]);
-    assert_eq!(ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(), [PaneKind::ClaudeCode, PaneKind::Shell, PaneKind::Shell]);
+    assert_eq!(ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(), [PaneKind::Agent(Agent::ClaudeCode), PaneKind::Shell, PaneKind::Shell]);
     let m = &ws.members[&ws.panes[0].key];
     assert_eq!((ws.members.len(), m.state, m.agent_session.clone(), m.launch.kind), (1, MemberState::Running, None, Agent::ClaudeCode));
     let w0 = format!("=zygo-app:{}", ws.windows[0].index);
@@ -1017,7 +1017,7 @@ fn reset_and_running() {
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &l.repo)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo)],
         vec![
             ("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"))),
             ("kbbbbbbbb", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-2"))),
@@ -1162,7 +1162,7 @@ fn restore_first_window_name_resumes_and_reports() {
     let mut w1 = win(1, None, "tiled", 200, 50);
     w1.active = true;
     w1.zoomed = true;
-    let mut pd = pane("kdddddddd", 1, 1, PaneKind::OpenCode, &l.repo);
+    let mut pd = pane("kdddddddd", 1, 1, PaneKind::Agent(Agent::OpenCode), &l.repo);
     pd.active = true;
     let mut ma = member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"));
     ma.launch.args = vec!["--dangerously-skip-permissions".into()];
@@ -1173,8 +1173,8 @@ fn restore_first_window_name_resumes_and_reports() {
         &l.repo,
         vec![w0, w1],
         vec![
-            pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &l.repo),
-            pane("kbbbbbbbb", 0, 1, PaneKind::ClaudeCode, &l.repo),
+            pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo),
+            pane("kbbbbbbbb", 0, 1, PaneKind::Agent(Agent::ClaudeCode), &l.repo),
             pane("kcccccccc", 1, 0, PaneKind::Shell, &l.repo),
             pd,
         ],
@@ -1269,7 +1269,7 @@ fn splits_that_do_not_fit() {
             .enumerate()
             .map(|(i, k)| {
                 let agent = case == 'A' && (i == 1 || i == 2);
-                pane(k, 0, i as u32, if agent { PaneKind::ClaudeCode } else { PaneKind::Shell }, &l.repo)
+                pane(k, 0, i as u32, if agent { PaneKind::Agent(Agent::ClaudeCode) } else { PaneKind::Shell }, &l.repo)
             })
             .collect();
         if case == 'A' {
@@ -1748,7 +1748,7 @@ fn socket_only_tmux(dir: &Path, real: &Path) -> PathBuf {
 }
 
 fn agent_was_built(l: &Live, ws: &Workspace) {
-    assert_eq!(ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(), [PaneKind::ClaudeCode, PaneKind::Shell, PaneKind::Shell]);
+    assert_eq!(ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(), [PaneKind::Agent(Agent::ClaudeCode), PaneKind::Shell, PaneKind::Shell]);
     assert_eq!(ws.members[&ws.panes[0].key].state, MemberState::Running);
     let starts = start_commands(&l.srv);
     assert!(!starts[&ws.panes[0].key].ends_with("--shell"), "{starts:?}");
@@ -1907,7 +1907,7 @@ fn a_pane_restored_as_a_shell_loses_its_member_and_stays_a_shell() {
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &l.repo)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo)],
         vec![("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Running, None))],
     );
     let (code, _, err) = run(&l.o);
@@ -2200,8 +2200,8 @@ fn repair_deletes_only_fresh_members_without_an_id() {
         Some(Pending { zygo_session: "01DEAD".into(), agent_session: Some("p-1".into()), started_at: 1, ..Pending::default() });
     let older = member(Agent::ClaudeCode, MemberState::Resumable, None);
     let panes = vec![
-        pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &r),
-        pane("kbbbbbbbb", 0, 1, PaneKind::ClaudeCode, &r),
+        pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &r),
+        pane("kbbbbbbbb", 0, 1, PaneKind::Agent(Agent::ClaudeCode), &r),
         pane("kcccccccc", 0, 2, PaneKind::Shell, &r),
     ];
     saved(
@@ -2262,9 +2262,9 @@ fn restore_forgets_only_bare_members_and_undo_puts_them_back() {
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
         vec![
-            pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &l.repo),
-            pane("kbbbbbbbb", 0, 1, PaneKind::ClaudeCode, &l.repo),
-            pane("kcccccccc", 0, 2, PaneKind::ClaudeCode, &l.repo),
+            pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo),
+            pane("kbbbbbbbb", 0, 1, PaneKind::Agent(Agent::ClaudeCode), &l.repo),
+            pane("kcccccccc", 0, 2, PaneKind::Agent(Agent::ClaudeCode), &l.repo),
         ],
         vec![("kaaaaaaaa", bare.clone()), ("kbbbbbbbb", pend.clone()), ("kcccccccc", start.clone())],
     );
@@ -3108,14 +3108,14 @@ fn mail_down_does_not_wait_for_unread_mail() {
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane(key, 0, 0, PaneKind::ClaudeCode, &l.repo)],
+        vec![pane(key, 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo)],
         vec![(key, member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1")))],
     );
     let (code, _, err) = run(&l.o);
     assert_eq!(code, 0, "{err}");
     let ws = read(&store);
     assert_eq!(ws.phase, Phase::Up);
-    assert!(ws.members.contains_key(key) && ws.panes.iter().any(|p| p.key == key && p.kind == PaneKind::ClaudeCode), "{ws:?}");
+    assert!(ws.members.contains_key(key) && ws.panes.iter().any(|p| p.key == key && p.kind == PaneKind::Agent(Agent::ClaudeCode)), "{ws:?}");
     mail_to(&l.o.paths, &l.id, key, 2);
     let d = DownOpts {
         target: DownTarget::Name("app".into()),

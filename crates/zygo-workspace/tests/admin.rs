@@ -444,7 +444,7 @@ fn list_gives_each_state() {
     let id = |n: u8| format!("00000000000000{n:02x}");
     ws_state(&p, &id(1), "down", &r("down"), |ws| {
         let root = ws.main_root.clone();
-        ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &root), pane("kcccccccc", 0, 1, PaneKind::ClaudeCode, &root)];
+        ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &root), pane("kcccccccc", 0, 1, PaneKind::Agent(Agent::ClaudeCode), &root)];
         ws.members = [
             ("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"))),
             ("kcccccccc", member(Agent::ClaudeCode, MemberState::Ended, Some("c-3"))),
@@ -1131,7 +1131,7 @@ fn pane_setup() -> PaneSetup {
             ws.main_root = r.clone();
             ws.loadout = "solo".into();
             ws.phase = Phase::Down;
-            ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &r)];
+            ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &r)];
             ws.members.insert("kaaaaaaaa".into(), member_in(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"), "01P"));
             ws.members.insert("kbbbbbbbb".into(), member(Agent::ClaudeCode, MemberState::Resumable, Some("c-2")));
             Ok(())
@@ -1157,7 +1157,7 @@ fn forget_pane_cases() {
     );
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members.keys().collect::<Vec<_>>(), ["kaaaaaaaa"]);
-    assert_eq!((ws.panes[0].kind, ws.snapshot_seq), (PaneKind::ClaudeCode, seq0)); // no pane entry for kbbbbbbbb: panes[] unchanged
+    assert_eq!((ws.panes[0].kind, ws.snapshot_seq), (PaneKind::Agent(Agent::ClaudeCode), seq0)); // no pane entry for kbbbbbbbb: panes[] unchanged
     assert!(!cache(&p, &id).join("results/kbbbbbbbb").exists() && cache(&p, &id).join("results/kaaaaaaaa/r1").exists());
     assert!(!store.dir().join("snapshot.pending").exists()); // W§7.3 check ran
     let l = live_session(&p, "01P");
@@ -1812,7 +1812,7 @@ fn name_setup(t: &Path, id: &str, root: &Path) -> (Paths, PathBuf, Store) {
         b.name = Some("bob".into());
         ws.members.insert("kaaaaaaaa".into(), a);
         ws.members.insert("kbbbbbbbb".into(), b);
-        let mut pa = pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, root);
+        let mut pa = pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), root);
         pa.name = Some("old".into());
         pa.extra.insert("future".into(), json!(2));
         ws.panes = vec![pa, pane("kcccccccc", 0, 1, PaneKind::Shell, root)];

@@ -556,7 +556,7 @@ fn member_maximum_refuses_before_any_write() {
 fn saved_member(f: &Fx, pin: Pin) {
     let mut m = member(Agent::ClaudeCode, MemberState::Resumable, Some("s1"));
     m.launch.definition = Some(pin);
-    saved(&f.store, &f.c, vec![win(0, None, "tiled", 200, 50)], vec![pane("kaaaaaaaa", 0, 0, PaneKind::ClaudeCode, &f.c)], vec![("kaaaaaaaa", m)]);
+    saved(&f.store, &f.c, vec![win(0, None, "tiled", 200, 50)], vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &f.c)], vec![("kaaaaaaaa", m)]);
 }
 
 #[test] // R§10 restore row, AU10: a restore and `up --all` make no default-branch read

@@ -239,15 +239,85 @@ pub enum MemberState {
     Ended,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// What a pane runs: a client or a shell. Serialized as the client id or `shell`, the values of
+/// `zygo_config::LOADOUT_KINDS` (W§7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaneKind {
-    #[serde(rename = "claude-code")]
-    ClaudeCode,
-    #[serde(rename = "opencode")]
-    OpenCode,
+    Agent(zygo_core::Agent),
     #[default]
-    #[serde(rename = "shell")]
     Shell,
+}
+
+impl PaneKind {
+    /// The serialized name: the client id, or `shell`.
+    pub fn name(self) -> &'static str {
+        match self {
+            PaneKind::Agent(a) => a.spec().id,
+            PaneKind::Shell => "shell",
+        }
+    }
+
+    /// The position of `name()` in `zygo_config::LOADOUT_KINDS` (the variant index of the serde enum form).
+    fn index(self) -> u32 {
+        let name = self.name();
+        zygo_config::LOADOUT_KINDS.iter().position(|k| *k == name).expect("every pane kind is in LOADOUT_KINDS") as u32
+    }
+
+    /// The pane kind whose serialized name is `s`.
+    fn from_name(s: &str) -> Option<PaneKind> {
+        if s == "shell" {
+            return Some(PaneKind::Shell);
+        }
+        zygo_core::Agent::ALL.into_iter().find(|a| a.spec().id == s).map(PaneKind::Agent)
+    }
+}
+
+impl Serialize for PaneKind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_unit_variant("PaneKind", self.index(), self.name())
+    }
+}
+
+/// The serde enum form that `#[derive(Deserialize)]` gives, with `zygo_config::LOADOUT_KINDS` as the variant list.
+impl<'de> Deserialize<'de> for PaneKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{DeserializeSeed, EnumAccess, Error, VariantAccess, Visitor};
+        use std::fmt;
+
+        struct Kind;
+        impl<'de> Visitor<'de> for Kind {
+            type Value = PaneKind;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("enum PaneKind")
+            }
+            fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<PaneKind, A::Error> {
+                let (kind, variant) = data.variant_seed(Name)?;
+                variant.unit_variant()?;
+                Ok(kind)
+            }
+        }
+
+        struct Name;
+        impl<'de> DeserializeSeed<'de> for Name {
+            type Value = PaneKind;
+            fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<PaneKind, D::Error> {
+                d.deserialize_identifier(Ident)
+            }
+        }
+
+        struct Ident;
+        impl<'de> Visitor<'de> for Ident {
+            type Value = PaneKind;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("variant identifier")
+            }
+            fn visit_str<E: Error>(self, s: &str) -> Result<PaneKind, E> {
+                PaneKind::from_name(s).ok_or_else(|| E::unknown_variant(s, &zygo_config::LOADOUT_KINDS))
+            }
+        }
+
+        d.deserialize_enum("PaneKind", &zygo_config::LOADOUT_KINDS, Kind)
+    }
 }
 
 /// The member's compaction override as the text `set <w>` or `cleared` (W§7.2); `<w>` is the `--compact` text.

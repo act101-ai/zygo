@@ -259,10 +259,7 @@ fn valid_pane_id(s: &str) -> bool {
 /// The pane kind of AU53: the member's agent when its record is `running` or `resumable`, else `shell`.
 fn kind_of(ws: &Workspace, key: &str) -> PaneKind {
     match ws.members.get(key) {
-        Some(m) if matches!(m.state, MemberState::Running | MemberState::Resumable) => match m.launch.kind {
-            zygo_core::Agent::ClaudeCode => PaneKind::ClaudeCode,
-            zygo_core::Agent::OpenCode => PaneKind::OpenCode,
-        },
+        Some(m) if matches!(m.state, MemberState::Running | MemberState::Resumable) => PaneKind::Agent(m.launch.kind),
         _ => PaneKind::Shell,
     }
 }
