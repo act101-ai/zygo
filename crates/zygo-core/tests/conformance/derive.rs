@@ -97,14 +97,14 @@ pub fn cell(reg: &Registry, g: &GradeFile, capability: &str) -> Cell {
     }
 }
 
-/// The `met` criteria of `capability` whose grade has a reason, in registry order (K§6.2.6). Panics on an id not
-/// in `reg` (a caller bug).
+/// The `met` criteria of `capability` whose grade has a reason, in registry order (K§6.2.6). A blank reason
+/// (`blank`: absent or only white space) is no reason. Panics on an id not in `reg` (a caller bug).
 pub fn met_reasons(reg: &Registry, g: &GradeFile, capability: &str) -> Vec<MetReason> {
     capability_of(reg, capability)
         .criterion
         .iter()
         .filter_map(|c| {
-            let e = grade_of(g, &c.id).filter(|e| e.status == Status::Met)?;
+            let e = grade_of(g, &c.id).filter(|e| e.status == Status::Met && !blank(&e.reason))?;
             e.reason.clone().map(|reason| MetReason { criterion: c.id.clone(), reason })
         })
         .collect()
