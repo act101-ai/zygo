@@ -16,7 +16,7 @@ use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
 use zygo_launch::client::claude_code::{shell_quote, simple_mode, ClaudeCode};
 use zygo_launch::env::{child_env, Env};
-use zygo_launch::{AgentAdapter, LaunchCtx, LaunchOpts, Launcher, Plugins, Preflight};
+use zygo_launch::{AgentAdapter, LaunchCtx, LaunchOpts, Launcher, PluginValue, Preflight};
 use zygo_plugins::snapshot::{Snapshot, SnapshotPlugin};
 use zygo_proxy::session::SessionConfig;
 use zygo_proxy::Url;
@@ -139,7 +139,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
             files_hint: vec![],
             lookup_failed: None,
         }),
-        plugins: Plugins::Snapshot(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![] }),
+        plugins: PluginValue::new(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![] }),
         args: vec![],
         passthrough: false,
         yolo: false,
@@ -333,7 +333,7 @@ fn user_prompt_is_not_taken_by_mcp_config() {
 fn no_plugins_no_plugin_dir() {
     let fx = fx();
     let mut c = ctx(&fx, "");
-    c.plugins = Plugins::Snapshot(Snapshot::default());
+    c.plugins = PluginValue::new(Snapshot::default());
     c.args = strings(&["fix the bug"]);
     let spec = cc(&fx).build(&c).unwrap();
     let a = &spec.args;

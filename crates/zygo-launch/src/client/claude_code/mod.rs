@@ -7,11 +7,12 @@ use anyhow::{anyhow, Context};
 use serde_json::{json, Map, Value};
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
+use zygo_plugins::snapshot::Snapshot;
 use zygo_proxy::session::SessionConfig;
 use zygo_work::policy::Policy;
 use zygo_workspace::args::occurrences;
 
-use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Plugins, Preflight};
+use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight};
 
 const PT_MODEL: &str = "--passthrough sends model names to the vendor; use a vendor model id";
 const PT_BARE: &str = "--passthrough does not work with --bare: bare mode reads only API keys";
@@ -649,7 +650,7 @@ impl AgentAdapter for ClaudeCode {
             "--agents".into(),
             agents(ctx, self.user_agents(ctx).unwrap_or_default()).to_string(),
         ];
-        if let Plugins::Snapshot(s) = &ctx.plugins
+        if let Some(s) = ctx.plugins.get::<Snapshot>()
             && !s.plugin_dirs().is_empty()
         {
             args.extend(["--plugin-dir".into(), path(&sd.root.join("plugins"))]);

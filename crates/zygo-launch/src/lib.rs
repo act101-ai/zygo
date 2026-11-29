@@ -6,5 +6,5 @@ pub mod serve_client;
 pub mod session_dir;
 pub mod signals;
 
-pub use adapter::{AgentAdapter, ChildSpec, LaunchCtx, Plugins, Preflight};
+pub use adapter::{AgentAdapter, ChildSpec, LaunchCtx, PluginDelivery, PluginRequest, PluginValue, Preflight};
 pub use launcher::{LaunchOpts, Launcher};

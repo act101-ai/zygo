@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context};
 use serde_json::{json, Map, Value};
 use zygo_core::Agent;
-use zygo_plugins::snapshot::command_found;
+use zygo_plugins::snapshot::{command_found, Delivered};
 use zygo_plugins::{embedded, store};
 use zygo_proxy::client::WindowArg;
 
-use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Plugins, Preflight};
+use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight};
 
 /// OpenCode's built-in agents: name, the role it runs, and whether it is a primary agent.
 const BUILTIN: [(&str, &str, bool); 4] = [("build", "lead", true), ("plan", "plan", true), ("general", "code", false), ("explore", "read", false)];
@@ -86,7 +86,7 @@ fn agent_names(ctx: &LaunchCtx) -> AgentNames {
             n.edit_deny.insert(format!("zygo-{role}"));
         }
     }
-    if let Plugins::Delivered(Some(d)) = &ctx.plugins {
+    if let Some(d) = ctx.plugins.get::<Delivered>() {
         for p in &d.plugins {
             for rel in p.entry.files.keys() {
                 if let Some(a) = rel.strip_prefix("agents/").and_then(|f| f.strip_suffix(".md")).filter(|a| !a.contains('/')) {
@@ -294,10 +294,7 @@ fn homepage(files: &Files) -> Option<String> {
 /// forms of §15.3, written under `dir`; the first plugin to hold a key keeps it.
 fn deliver(ctx: &LaunchCtx, dir: &Path) -> anyhow::Result<Delivery> {
     let mut d = Delivery::default();
-    let delivered = match &ctx.plugins {
-        Plugins::Delivered(Some(x)) => Some(x),
-        _ => None,
-    };
+    let delivered = ctx.plugins.get::<Delivered>();
     let Some(x) = delivered else {
         d.partial = true;
         install_embedded(dir, &mut d)?;
@@ -479,7 +476,7 @@ impl AgentAdapter for OpenCode {
         let path = serde_json::to_string(zygo)?;
         let plugins = dir.join("plugins");
         write_file(&plugins, "zygo.js", PLUGIN.replacen("__ZYGO_PATH__", &path, 1).as_bytes(), false)?;
-        if matches!(ctx.plugins, Plugins::Snapshot(_)) {
+        if !ctx.plugins.is_none() && ctx.plugins.get::<Delivered>().is_none() {
             bail!("OpenCode takes delivered plugins, not a snapshot");
         }
         let mut d = deliver(ctx, &dir)?;

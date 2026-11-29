@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use anyhow::{anyhow, bail, Context};
 use serde_json::{Map, Value};
+use zygo_core::client::PluginForm;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 
@@ -261,8 +262,9 @@ fn write_plugin(paths: &Paths, p: &DeliveredPlugin, dest: &Path, search_path: Op
 /// delivered plugin. `Ok` whenever the embedded plugin was written.
 pub fn snapshot_in(paths: &Paths, session_dir: &Path, agent: Agent, sel: &Selection, search_path: Option<&OsStr>,
     deadline: Instant) -> anyhow::Result<Snapshot> {
-    if agent == Agent::OpenCode {
-        bail!("OpenCode delivery is made by the OpenCode adapter; use delivered_in");
+    if agent.spec().plugin_form != PluginForm::Snapshot {
+        let name = agent.spec().name;
+        bail!("{name} delivery is made by the {name} adapter; use delivered_in");
     }
     let mut snap = Snapshot::default();
     let root = session_dir.join("plugins");

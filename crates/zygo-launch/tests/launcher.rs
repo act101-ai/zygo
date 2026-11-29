@@ -15,7 +15,8 @@ use zygo_core::session_view::{SessionView, WorkItemView};
 use zygo_core::Agent;
 use zygo_launch::client::claude_code::ClaudeCode;
 use zygo_launch::env::{child_env_with, Env};
-use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Plugins, Preflight};
+use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Preflight};
+use zygo_plugins::snapshot::{Delivered, Snapshot};
 use zygo_proxy::client::{SessionClient, WindowArg};
 use zygo_redact::act_lite_store::{store_path, Lookup};
 
@@ -247,9 +248,10 @@ impl AgentAdapter for Stub {
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
         assert!(!self.panic_in_build, "stub: build panics");
-        let (plugin_ids, delivered) = match &ctx.plugins {
-            Plugins::Snapshot(s) => (s.plugins.iter().map(|p| format!("{}:{}", p.marketplace, p.name)).collect(), None),
-            Plugins::Delivered(d) => {
+        let (plugin_ids, delivered) = match ctx.plugins.get::<Snapshot>() {
+            Some(s) => (s.plugins.iter().map(|p| format!("{}:{}", p.marketplace, p.name)).collect(), None),
+            None => {
+                let d = ctx.plugins.get::<Delivered>();
                 let ids: Vec<String> = d.iter().flat_map(|d| &d.plugins).map(|p| p.id.to_string()).collect();
                 let has = ids.iter().any(|i| i == "act101:act-lite");
                 (ids, Some(has))
