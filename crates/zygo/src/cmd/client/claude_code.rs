@@ -49,7 +49,7 @@ pub(crate) struct Launch {
 pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::claude_code::ID, member_launch_opts, resume_flags };
 
 /// The client of this shim: the launch adapter's id read as a client of `Agent::ALL`.
-fn this_client() -> Agent {
+pub(crate) fn this_client() -> Agent {
     zygo_launch::client::claude_code::ID.parse().expect("the shim's ID is the id of a client of Agent::ALL")
 }
 

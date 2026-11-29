@@ -526,6 +526,17 @@ fn start_check(rest: &[String]) -> Option<i32> {
     }
 }
 
+/// `zygo <verb>` (K§6.8 flow 1): the release gate of K§6.2.7 directly after the CLI shim, before the update check and
+/// the shim's `run` (the `--name` grammar, the hand-start checks, any write). A refusal prints the K§6.2.7 line and
+/// exits 2, as the launcher's gate does.
+fn client_start(agent: Agent, rest: &[String], run: impl FnOnce() -> i32) -> i32 {
+    if let Err(line) = zygo_launch::gate::launch_gate(agent.spec(), &zygo_launch::env::Env::from_process()) {
+        print_err(&format!("{line}\n"));
+        return 2;
+    }
+    start_check(rest).unwrap_or_else(run)
+}
+
 /// The commands that run no results sweep and no mail sweep at their start: hooks and `zygo mcp` (time-bounded; C6),
 /// `zygo ws` (AU71) and the sync child `zygo mail sync --background` (AU71; mail sync design S§17 row `cmd/mod.rs`).
 fn skips_sweep(c: &Cmd) -> bool {
@@ -569,8 +580,8 @@ pub fn run() -> i32 {
         c => c,
     };
     let verb = match &command {
-        Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| client::claude_code::run(l)),
-        Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| client::opencode::run(a)),
+        Cmd::Claude(l) => return client_start(client::claude_code::this_client(), &l.rest, || client::claude_code::run(l)),
+        Cmd::Opencode(a) => return client_start(client::opencode::this_client(), &a.rest, || client::opencode::run(a)),
         Cmd::Serve { .. } => return serve::run(),
         Cmd::Doctor => return doctor::run(),
         Cmd::Plugin { sub: PluginCmd::Check { dir } } => return plugin::run(dir),
