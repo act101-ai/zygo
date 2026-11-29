@@ -389,7 +389,8 @@ fn agent_snapshot(paths: &Paths, ws: &Workspace, ws_id: &str) {
 
 /// The test gate (D9, feature `test-hooks` only): with `ZYGO_TEST_MEMBER_GATE=<dir>` and `<dir>/<point>.hold`, the
 /// wrapper writes `<dir>/<point>` and waits, polling every 10 ms, until the test removes `<point>.hold`. Points:
-/// `program` (`ws run`, before the OpenCode program folder), `launch`, `callback`, `returned`.
+/// `update` (`ws run`, after its first read and before the update check), `program` (`ws run`, before the OpenCode
+/// program folder), `launch`, `callback`, `returned`.
 #[cfg(feature = "test-hooks")]
 pub(crate) fn gate(point: &str) {
     let Some(dir) = std::env::var_os("ZYGO_TEST_MEMBER_GATE").map(PathBuf::from) else { return };
@@ -583,6 +584,11 @@ pub(crate) fn verb(kind: Agent) -> &'static str {
     kind.spec().verb
 }
 
+/// W§8.2 step 7: the line of a launch of `kind` that ended before the agent started, with exit `code` (no newline).
+pub(crate) fn not_started_line(kind: Agent, code: i32) -> String {
+    format!("zygo: the {} launch failed before the agent started (exit {code})", verb(kind))
+}
+
 /// The raw bytes of `s` as one shell word for a printed command (M2 review round 3 finding 3; C6). Bytes that are
 /// UTF-8 with no character that `zygo_core::esc` changes (control characters, bidi controls) give single quotes, a
 /// `'` written as `'\''`. Otherwise the word is `$'…'`: each such character and each byte that is not UTF-8 as
@@ -674,7 +680,7 @@ pub(crate) fn exit_lines(
     let k = verb(rec.launch.kind);
     let n = o.code;
     match exit {
-        Exit::NotStarted => vec![format!("zygo: the {k} launch failed before the agent started (exit {n})")],
+        Exit::NotStarted => vec![not_started_line(rec.launch.kind, n)],
         Exit::Resumable { failed_fast: true } => match resumed {
             Some(id) => {
                 let cmd = resume_command(rec, id, config_dir);

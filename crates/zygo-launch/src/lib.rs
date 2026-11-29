@@ -1,6 +1,7 @@
 pub mod adapter;
 pub mod client;
 pub mod env;
+pub mod gate;
 pub mod launcher;
 pub mod serve_client;
 pub mod session_dir;
