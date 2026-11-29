@@ -236,13 +236,36 @@ impl World {
         }
         let bare = rp.join("bare.git");
         let remote = Remote { dir: rdir, url: format!("file://{}", bare.display()), bare };
-        let machines = dirs.into_iter().zip(&map[1..]).map(|(dir, (_, p))| {
+        let machines: Vec<Machine> = dirs.into_iter().zip(&map[1..]).map(|(dir, (_, p))| {
             let paths = paths(p);
             let wt = SyncPaths::new(&paths, WS_ID).unwrap().worktree;
             Machine { dir, root: p.join("user"), wt, paths }
         }).collect();
+        // The S§8.2 public-check cache names each remote URL by its SHA-256, which the path rewrite cannot change:
+        // each key of the template's remote URL becomes the key of the copy's URL, so a pass on the copy hits the
+        // cache as a pass on a world built fresh does.
+        let (old, new) = (public_key(&self.remote.url), public_key(&remote.url));
+        for m in &machines {
+            let sp = m.sp();
+            let Ok(meta) = fs::metadata(&sp.state) else { continue };
+            let mut st = zygo_mail_sync::state::load(&sp).unwrap();
+            let Some(c) = st.public.as_mut() else { continue };
+            for k in c.url_sha256.iter_mut().filter(|k| **k == old) {
+                k.clone_from(&new);
+            }
+            c.url_sha256.sort();
+            zygo_mail_sync::state::save(&sp, &st).unwrap();
+            fs::File::options().write(true).open(&sp.state).unwrap().set_modified(meta.modified().unwrap()).unwrap();
+            fs::set_permissions(&sp.state, meta.permissions()).unwrap();
+        }
         World { remote, machines }
     }
+}
+
+/// The key of `url` in the S§8.2 public-check cache (`public::check`): the SHA-256 hex of the URL without user info.
+fn public_key(url: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(zygo_config::display::scrub_userinfo(url).as_bytes()))
 }
 
 /// `bytes` with each `old` changed to its `new` (each pair of one length).

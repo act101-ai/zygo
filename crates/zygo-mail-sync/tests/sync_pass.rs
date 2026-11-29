@@ -488,6 +488,35 @@ fn user_repository_is_untouched() {
     }
 }
 
+/// The S§8.2 cache key of `url`, as `public::check` computes it.
+fn url_key(url: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(zygo_config::display::scrub_userinfo(url).as_bytes()))
+}
+
+#[test] // test harness (review of TEST-COST, F1): a copy of the shared `pair` world holds the S§8.2 public-check cache
+        // of its own remote URL, so a pass on the copy hits that cache, as a pass on a world built fresh does
+fn copied_world_hits_the_public_check_cache_as_a_fresh_world() {
+    let _g = shared();
+    let (r, a, _b) = pair();
+    let fresh = {
+        let (fr, fa, fb) = machines();
+        sync(&fb);
+        sync(&fa);
+        sync(&fb);
+        (fr, fa, fb)
+    };
+    for (label, r, a) in [("copy", &r, &a), ("fresh", &fresh.0, &fresh.1)] {
+        let before = load(&a.sp()).unwrap().public.unwrap_or_else(|| panic!("{label}: no public cache"));
+        assert_eq!((before.url_sha256.clone(), before.verdict.as_str(), before.at), (vec![url_key(&r.url)], "local", T0), "{label}");
+        // Under 1 h later: a hit returns the cached verdict and writes nothing; a miss would save `at` = T0 + 60.
+        run(&env(a, Hook::none(), Clock::at(T0 + 60), Verdict::Local, StubWake::busy(), far_policy()), WS_ID, Mode::Cli)
+            .unwrap();
+        let after = load(&a.sp()).unwrap().public.unwrap();
+        assert_eq!((after.url_sha256, after.at), (before.url_sha256, T0), "{label}: the pass missed the public cache");
+    }
+}
+
 #[test] // S§19 #8a, S§6.4
 fn bootstrap_makes_the_branch() {
     let _g = shared();
