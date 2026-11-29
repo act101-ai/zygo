@@ -1,5 +1,7 @@
 name: ci
-# Docs-only and README-only changes run no CI. Branch pushes run CI through their pull request only.
+# A push to main runs no CI for docs-only and README-only changes. Every pull request starts the workflow; its scope job
+# selects the jobs the change needs (a docs-only change runs only the scope and scope-test jobs, plus the premises job
+# when it changes a file that job reads). Branch pushes run CI through their pull request only.
 on:
   push:
     branches: [main]
@@ -18,20 +20,6 @@ on:
       - 'docs/conformance.json'
       - 'docs/live-checks.md'
   pull_request:
-    paths:
-      - '**'
-      - '!docs/**'
-      - '!LICENSE'
-      - '!README.md'
-      # Read by the tests (cargo test), so they still run CI:
-      - 'docs/passthrough.md'
-      - 'docs/premises.md'
-      - 'docs/specs/2026-11-18-zygo-design.md'
-      - 'docs/specs/2026-11-20-workspaces-design.md'
-      - 'docs/conformance/**'
-      - 'docs/conformance.md'
-      - 'docs/conformance.json'
-      - 'docs/live-checks.md'
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -46,7 +34,6 @@ jobs:
     outputs:
       sel: ${{ steps.scope.outputs.sel }}
       args: ${{ steps.scope.outputs.args }}
-      scope_test: ${{ steps.scope.outputs.scope_test }}
       install: ${{ steps.scope.outputs.install }}
       premises: ${{ steps.scope.outputs.premises }}
     steps:
@@ -67,8 +54,6 @@ jobs:
             base="origin/$BASE_REF"
             sel=$(python3 scripts/ci/scope.py "$base")
             changed=$(git diff --name-only --no-renames "$base...HEAD")
-            scope_test=false
-            if grep -Eq '^(\.github/workflows/ci\.yml|scripts/ci/)' <<<"$changed"; then scope_test=true; fi
             install=false
             # scripts/test-install.* exercise scripts/install.*, so a change to either runs them.
             if grep -Eq '^scripts/(test-)?install\.(sh|ps1)$' <<<"$changed"; then install=true; fi
@@ -79,7 +64,6 @@ jobs:
             if grep -Eq '^(\.github/workflows/ci\.yml|scripts/(test-)?check-premises\.sh|scripts/premises/|fixtures/|docs/premises\.md|docs/specs/|docs/work/[^/]+/nodes/|docs/live-checks\.md|docs/conformance\.md)' <<<"$changed"; then premises=true; fi
           else
             sel=all
-            scope_test=true
             install=true
             premises=true
           fi
@@ -89,14 +73,14 @@ jobs:
           {
             echo "sel=$sel"
             echo "args=$args"
-            echo "scope_test=$scope_test"
             echo "install=$install"
             echo "premises=$premises"
           } >> "$GITHUB_OUTPUT"
-  # The scope-script tests run in their own job, so their failure does not stop the test matrix.
+  # The scope-script tests run in their own job, so their failure does not stop the test matrix. They run on every
+  # workflow start (a few seconds): test_table_covers_every_outside_read scans the crate sources, so a change in
+  # crates/ can make OUTSIDE_READS incomplete.
   scope-test:
     needs: scope
-    if: needs.scope.outputs.scope_test == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
