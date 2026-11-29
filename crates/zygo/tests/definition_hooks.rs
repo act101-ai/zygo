@@ -407,18 +407,22 @@ mod unix {
     }
 
     /// `bin/git`: appends each call (`$*`) to `<root>/git.log`, and the stdin of a `cat-file --batch*` call to
-    /// `<root>/git.stdin` (review F2; `tee` and `mktemp` by their full paths, since a run's `PATH` is `bin`). Each stdin
-    /// line is appended to `git.stdin` before it is passed on to git: `zygo` kills the process group of its
-    /// `--batch-command` process when it drops it (`crates/zygo-work/src/repo.rs`, `Piped`), and `tee` writes its
-    /// stdout before its file, so a line that `tee` passed on and git answered could be killed before it was logged. Then
+    /// `<root>/git.stdin` (review F2; `dd`, `cat` and `mktemp` by their full paths, since a run's `PATH` is `bin`). Then
     /// runs the real git with no user or system config and no templates (as `workspace_definition.rs:578`). Each call
-    /// has its capture `<root>/git.out/<name>` (review round 2 F1, F2): the file holds the arguments, `.out` and
-    /// `.err` the stdout and stderr of the real git (each passed on as it comes, so a `cat-file --batch` exchange
-    /// still works), `.st` its exit code, which the script returns.
+    /// has its capture `<root>/git.out/<name>` (review round 2 F1, F2): the file holds the arguments, `.out` and `.err`
+    /// the stdout and stderr of the real git, `.st` its exit code, which the script returns. `zygo` kills the process
+    /// group of its `--batch-command` process when it drops it (`crates/zygo-work/src/repo.rs`, `Piped`), so each record
+    /// is written before the data goes on, and a kill after zygo has the data cannot lose its record (`tee` writes its
+    /// stdout before its file, so it is not used): each stdin line is appended to `git.stdin` before it is passed on to
+    /// git, and `relay` copies git's stdout and stderr one `dd` read at a time, byte for byte (so a `cat-file --batch`
+    /// exchange still works), appending each chunk to the capture before it passes the chunk on, and stopping at the
+    /// first write that fails (R§18 item 20 check 2; CC-19). The chunk is kept in `<capture>.part`, which has an
+    /// extension, so [`take_log`] skips it.
     fn fake_git(h: &Harness) {
         use std::os::unix::fs::PermissionsExt;
         let real = which::which("git").unwrap();
-        let tee = which::which("tee").unwrap();
+        let dd = which::which("dd").unwrap();
+        let cat = which::which("cat").unwrap();
         let mktemp = which::which("mktemp").unwrap();
         let env = "GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=";
         let out = h.root().join("git.out");
@@ -428,8 +432,10 @@ mod unix {
              echo \"$*\" >> '{log}'\n\
              cap=$('{mktemp}' '{out}/XXXXXXXXXX') || exit 125\n\
              echo \"$*\" > \"$cap\"\n\
+             relay() {{ while '{dd}' bs=65536 count=1 of=\"$1.part\" 2>/dev/null && [ -s \"$1.part\" ] \
+             && '{cat}' \"$1.part\" >> \"$1\" && '{cat}' \"$1.part\"; do :; done; }}\n\
              run() {{ {{ {{ {env} '{real}' \"$@\" 3>&-; echo $? > \"$cap.st\"; }} 2>&1 1>&3 3>&- \
-             | '{tee}' \"$cap.err\" 1>&2; }} 3>&1 | '{tee}' \"$cap.out\"; }}\n\
+             | relay \"$cap.err\" 1>&2; }} 3>&1 | relay \"$cap.out\"; }}\n\
              record_in() {{ while IFS= read -r l; do printf '%s\\n' \"$l\" >> '{stdin}'; printf '%s\\n' \"$l\"; done; \
              if [ -n \"$l\" ]; then printf '%s' \"$l\" >> '{stdin}'; printf '%s' \"$l\"; fi; }}\n\
              case \" $* \" in\n  *\" cat-file \"*--batch*) record_in | run \"$@\" ;;\n  *) run \"$@\" ;;\nesac\n\
@@ -440,7 +446,8 @@ mod unix {
             out = out.display(),
             mktemp = mktemp.display(),
             real = real.display(),
-            tee = tee.display(),
+            dd = dd.display(),
+            cat = cat.display(),
         );
         let p = h.bin.join("git");
         std::fs::write(&p, body).unwrap();
