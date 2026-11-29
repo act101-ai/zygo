@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -173,7 +172,7 @@ pub fn sync_one_with(cfg: &Merged, paths: &Paths, budget: Duration, opts: &SyncO
 
 /// Holds `<marketplaces_dir>/<name>.lock`; released on drop.
 #[derive(Debug)]
-pub struct MarketplaceLock { _file: File }
+pub struct MarketplaceLock { _file: store::LockFile }
 
 /// D7: the marketplace lock, tried until `deadline`; `None` when not obtained. N40 takes it for add/update.
 pub fn lock_marketplace(paths: &Paths, name: &str, deadline: Instant) -> anyhow::Result<Option<MarketplaceLock>> {
@@ -183,7 +182,7 @@ pub fn lock_marketplace(paths: &Paths, name: &str, deadline: Instant) -> anyhow:
     let p = dir.join(format!("{name}.lock"));
     let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&p)
         .with_context(|| p.display().to_string())?;
-    Ok(store::try_lock_until(&f, true, deadline).then_some(MarketplaceLock { _file: f }))
+    Ok(store::try_lock_until(&f, true, deadline).then_some(MarketplaceLock { _file: store::LockFile(f) }))
 }
 
 /// The git program and global config every sync git call uses.
