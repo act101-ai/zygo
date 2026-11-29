@@ -343,6 +343,15 @@ pub fn finish(root: &Path, swapped: Vec<Swapped>, old: &Manifest, new: &Manifest
 #[derive(Debug)]
 pub struct StoreLock { _file: File }
 
+impl Drop for StoreLock {
+    /// Unlocks before the close. The `flock` lock belongs to the open file description, and a child spawned by any
+    /// thread holds a copy of the descriptor until its `exec` (close-on-exec does not stop that copy), so the close
+    /// alone can leave the lock held.
+    fn drop(&mut self) {
+        let _ = fs4::FileExt::unlock(&self._file);
+    }
+}
+
 /// Takes `<root>/.lock` shared or exclusive, trying until `deadline`; `None` when not obtained.
 pub fn lock_until(root: &Path, exclusive: bool, deadline: Instant) -> anyhow::Result<Option<StoreLock>> {
     std::fs::create_dir_all(root).with_context(|| root.display().to_string())?;
