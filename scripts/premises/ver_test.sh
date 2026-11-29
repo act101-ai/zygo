@@ -379,8 +379,14 @@ kplant "K24 failed SP6 names a spec change whose change-log line names SP6" "$(s
   "check-premises: ok"
 kplant "K25 failed SP6 names a spec section whose change-log lines do not name SP6" \
   "$(sp6failed 'see S§8.3 and S§1.')" '' 1 "$NOANS"
-# CR line ends (a file saved with CRLF) never give a header value: the file is refused (phase-4 rule).
-kplant "K26 header lines with CRLF ends" 's/^\(Claude Code\|OpenCode\|act-lite\|tmux\|git\): \(.*\)$/\1: \2\r/' '' 1 \
+# CR line ends (a file saved with CRLF) never give a header value: the file is refused (phase-4 rule). The sed
+# script is POSIX (no GNU `\|` or `\r`): one command per header name, and the CR byte is made with printf.
+KCR=$(printf '\r')
+K26SED=""
+for h in 'Claude Code' OpenCode act-lite tmux git; do
+  K26SED="${K26SED:+$K26SED;}s/^\\($h: .*\\)\$/\\1$KCR/"
+done
+kplant "K26 header lines with CRLF ends" "$K26SED" '' 1 \
   "check-premises: docs/premises.md has CRLF line endings"
 
 # --- K (node SX-10): ST rows and the ST arm (session text design T§12.1 item 4, T§17 check 13) -----------
