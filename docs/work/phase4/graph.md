@@ -87,7 +87,7 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | CC-5 | MCP tool naming and `compact` tool listing (concern 5) read the descriptor | CC-4 | DONE | implementation | PR #274 merged 68c61b49, head 3f0903dd; acceptance: cargo test --workspace 4603 passed 0 failed; zygo-proxy 670 passed; K-C7 gate ok (281 units); CI green 5/5 on 3f0903dd |
 | CC-6 | Hook output and session text delivery (concerns 3, 4) read the descriptor | CC-5 | DONE | implementation | PR #275 merged 4c189602, head 8ca92834; acceptance exit 0; zygo-core/hooks/work 989 passed 0 failed; zygo mail_sync_no_content 5 passed; K-C7 gate ok (285 units); CI green 5/5 on 8ca92834; 3 review rounds |
 | CC-7 | Argument grammar and session flags (concern 7) read the descriptor | CC-6 | DONE | implementation | PR #277 merged 401a2b28, head faedf5ce; acceptance exit 0; zygo-core/workspace/launch 857 passed, 0 failed; K-C7 gate ok (289 units); CI green 5/5 on faedf5ce; 3 review rounds |
-| CC-8 | Pane kind, resume kind, turn events, workspace definition kinds (concern 8); `PaneKind` = `Agent(Agent)` or `Shell` | CC-7, TF-1, TF-6 | TODO | judgment | — |
+| CC-8 | Pane kind, resume kind, turn events, workspace definition kinds (concern 8); `PaneKind` = `Agent(Agent)` or `Shell` | CC-7, TF-1, TF-6 | IN-PROGRESS | judgment | checkout .worktrees/phase4/CC-8 |
 | CC-9 | Launch layer: `adapter_for` registry, adapters under `client/`, plugin delivery and env rows (concerns 6, 11), `Plugins` removed | CC-8 | TODO | judgment | — |
 | CC-10 | CLI shims under `cmd/client/`; binary-crate client sites read the registry (concern 10) | CC-9 | TODO | implementation | — |
 | CC-11 | Preview gate at launch for every entry point, loadout check, hidden help and doctor (K§6.2.7) | CC-10 | TODO | judgment | — |
@@ -259,3 +259,4 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | 2026-11-28 | Phase-3 coordination: the plan is posted on PR #272. Each phase-3 head merges into phase-4 as its own P3-sync layer. Layer 1 is PR #276 (phase-3 bdb2f3ba). The phase-3 lead posts its final head on PR #241. |
 | 2026-11-28 | Known limit, from phase-3: scripts/premises/ver_test.sh K28 and K36 use GNU-only sed. CI does not run ver_test.sh. Reported to the phase-3 lead on PR #272. |
 | 2026-11-28 | Process note: the P3-sync agent piped one lookup through tail and cut, and the CC-7 planner piped one through sed, against the session rule. No result was affected. |
+| 2026-11-28 | CC-8 planned: ClientSpec resume, config_dir_env, turn_end; pane-kind id = client id; PaneKind serde by hand (base form kept); config kind texts from the registry; wake reads turn_end; 4 new test files, 43 test identifier edits; 10 steps; no spec edit. |
