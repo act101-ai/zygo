@@ -16,6 +16,11 @@ IDS="P1 P2 P3 P4 P5 P6a P6b Q1 Q2 Q3 Q4 Q5 Q6 Q7"
 WSPEC=docs/specs/2026-11-20-workspaces-design.md
 WIDS="PW6 PW11 PW15 PW1 PW2 PW3 PW4 PW5 PW7 PW9 PW10 PW16"
 WSKIP=""
+MSPEC=docs/specs/2026-11-24-mail-sync-design.md
+MIDS="SP1 SP2 SP3 SP4 SP5 SP6"
+# Session text design T§12.1 item 4 (node SX-10): ST rows; a failed one needs its P3-15 note in this spec.
+SSPEC=docs/specs/2026-11-24-session-text-design.md
+SIDS="ST1 ST2 ST3 ST4"
 
 fail() { printf '%s\n' "check-premises: $*"; exit 1; }
 
@@ -59,6 +64,13 @@ tool_check() {
   fail "$_tc_t error (${_tc_l#*|}, exit ${_tc_l%%|*}): $(command sed -n 1p "$W/err.$_tc_t" 2>/dev/null | command cut -c1-160)"
 }
 
+# A dated note of a failed P, Q, ST or PW row (node FX-32, review F1-F3, F5): NDATE is a real date shape (spec
+# §19 and §19a: Note YYYY-MM-DD); NTEXT is the note text up to its own closing ")*". The text may hold ")", and
+# anything inside a `code span`; outside a code span it holds no "*" (no start of another note, no italic span)
+# and no ")*", so an unclosed note is not closed by a later ")*" on its line.
+NDATE='[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])'
+NTEXT='([^)*`]|`[^`]*`|\)+[^)*`]|\)+`[^`]*`)*\)+\*'
+
 # nontrivial <path>: a regular file (not a symlink) of more than 2 bytes that is not {} or [] (the rule
 # of K§6.3.7, docs/specs/2026-11-25-client-model-design.md, "fixture:<path>"; a file of only NULs or
 # only blanks passes, as it did before TF-3). NUL bytes are deleted with the blanks, as the shell did
@@ -84,6 +96,7 @@ in_repo() {
 [ -s "$P" ] || fail "$P is missing or empty"
 ! grep -q "$(printf '\r')" "$P" || fail "$P has CRLF line endings"
 [ -s "$SPEC" ] || fail "$SPEC is missing"
+[ -s "$MSPEC" ] || fail "$MSPEC is missing"   # node MS-25 Produces: SP rows are checked against it
 grep -q '^## ' "$P" || fail "$P has no '## ' line (the header lines end at the first one)"
 
 # HDR: one "name<TAB>value<TAB>line" line per "<Name>: <value>" header line before the first "## ",
@@ -169,7 +182,38 @@ S19=$(awk '/^## 19\. /{f=1;next} /^## 19a\. /{f=0} f' "$SPEC" | tr -d '\000')
 S19A=$(awk '/^## 19a\. /{f=1;next} /^## 20\. /{f=0} f' "$SPEC" | tr -d '\000')
 S105=$(awk '/^### 10\.5 /{f=1;next} /^### 10\.6 /{f=0} f' "$SPEC" | tr -d '\000')
 
-for id in $IDS $WIDS; do
+# Mail-sync spec S§20: from "## 20." to the next "## " heading.
+S20M=$(awk '/^## 20\. /{f=1;next} /^## /{f=0} f' "$MSPEC" | tr -d '\000')
+# Mail-sync change log: one entry per line ("- <date> · <sections> · <who> · <text>", continuation lines joined).
+MLOG=$(awk '/^## Change log/{f=1;next} /^## /{f=0} f' "$MSPEC" | tr -d '\000' |
+  awk '/^- /{if(e!="")print e; e=$0; next} /^  /{sub(/^ +/," "); e=e $0; next} END{if(e!="")print e}')
+
+# sp_answered <id> <evidence>: 0 when the evidence names, as a whole id, a work node that has a node file
+# docs/work/<phase>/nodes/<node>.md, or an S§ section that a change-log entry of the mail-sync spec lists in its
+# sections field and whose text names <id> (node MS-25 Acceptance). The awk prints a line for a match and exits 0,
+# as every text tool here must (tool(): any other exit is a tool failure).
+sp_answered() {
+  for t in $(printf '%s\n' "$2" | tr -c 'A-Za-z0-9-' '\n' | grep -E '^[A-Z]+-[0-9]+$' | sort -u); do
+    [ -z "$(find docs/work -type f -path "docs/work/*/nodes/$t.md" 2>/dev/null)" ] || return 0
+  done
+  for s in $(printf '%s\n' "$2" | grep -oE 'S§[0-9]+[0-9a-z.]*' | sed 's/\.*$//' | sort -u); do
+    hit=$(printf '%s\n' "$MLOG" | awk -F' · ' -v s="$s" -v id="$1" '
+      function whole(str, tok,   i, b, c) {
+        while ((i = index(str, tok)) > 0) {
+          b = (i > 1) ? substr(str, i - 1, 1) : ""; c = substr(str, i + length(tok), 1)
+          if (b !~ /[A-Za-z0-9]/ && c !~ /[0-9.a-z]/) return 1
+          str = substr(str, i + length(tok))
+        }
+        return 0
+      }
+      whole($2, s) && $0 ~ ("(^|[^A-Za-z0-9])" id "([^0-9]|$)") { ok = 1 }
+      END { if (ok) print "ok" }')
+    [ -z "$hit" ] || return 0
+  done
+  return 1
+}
+
+for id in $IDS $WIDS $MIDS $SIDS; do
   n=$(rows_of "$id")
   [ "$n" -eq 1 ] || fail "$id: expected exactly one row, found $n"
 done
@@ -216,6 +260,8 @@ for e in $(printf '%s\n' "$ROWS" | tr '\t' ':'); do
     case "$a" in
       'act-lite') [ "$v" = "$want" ] || fail "$id: version '$v' differs from the header's '$want' for $a" ;;
       'tmux') ver_ge "${v%[a-z]}" "$want" || fail "$id: version '$v' is below the header's '$want' for tmux, or not a dotted number with at most one letter after it" ;;
+      # The git header is the version that the build pins, a minimum (mail-sync S§18 and its change-log line
+      # 2026-11-27 · S§18; node MS-25 Produces: SP rows checked against the git: header): the rule below.
       *) ver_ge "$v" "$want" || fail "$id: version '$v' is below the header's '$want' for $a, or not a dotted number" ;;
     esac
     i=$((i + 1))
@@ -236,9 +282,26 @@ for e in $(printf '%s\n' "$ROWS" | tr '\t' ':'); do
 $paths
 EOF_PATHS
 
+  # Node MS-25 Produces: SP1-SP6 are checked against the mail-sync spec (its S§20 items).
+  case "$id" in SP*)
+    [ "$(printf '%s\n' "$S20M" | grep -c "^- \*\*$id\*\* ")" -gt 0 ] || fail "$id: the mail-sync spec S§20 has no item **$id**" ;;
+  esac
+  if [ "$result" = failed ]; then
+    case "$id" in
+      # Node MS-25 Acceptance: "a failed SP row names the spec change or work node that answers it".
+      SP*) sp_answered "$id" "$evidence" ||
+        fail "$id: failed, but the evidence names no work node (docs/work/<phase>/nodes/<id>.md) and no spec change (an S§ section whose mail-sync change-log line names $id)" ;;
+      # Session text design T§12.1 items 3 and 4 (node SX-10 Acceptance, review F5): the dated P3-15 note in T§12.1
+      # of $SSPEC (from "### 12.1 " to "### 12.2 "), with a real date shape; its text may hold ")" (NTEXT, node FX-32).
+      # A missing $SSPEC gives no note (command awk: its error is not a tool failure).
+      ST*) [ "$( (command awk '/^### 12\.1 /{f=1;next} /^### 12\.2 /{f=0} f' "$SSPEC" 2>/dev/null || true) | tr -d '\000' |
+        grep -Ec "\*\(Note $NDATE, P3-15, $id: $NTEXT")" -gt 0 ] ||
+        fail "$id: failed, but the session-text spec has no dated note *(Note YYYY-MM-DD, P3-15, $id: …)*" ;;
+    esac
+  fi
   case " $IDS " in *" $id "*)
   if [ "$result" = failed ]; then
-    pat="\*\(Note [0-9]{4}-[0-9]{2}-[0-9]{2}, N2, $id: [^)]*\)\*"
+    pat="\*\(Note $NDATE, N2, $id: $NTEXT"   # node FX-32: NDATE and NTEXT above
     case "$id" in
       P*) [ "$(printf '%s\n' "$S19" | grep -Ec "$pat")" -gt 0 ] || fail "$id: failed, but spec §19 has no dated note *(Note YYYY-MM-DD, N2, $id: …)*" ;;
       Q*) [ "$(printf '%s\n' "$S19A" | grep -Ec "$pat")" -gt 0 ] || fail "$id: failed, but spec §19a has no dated note *(Note YYYY-MM-DD, N2, $id: …)*" ;;
@@ -253,7 +316,9 @@ EOF_PATHS
   case " $WIDS " in *" $id "*)
     if [ -s "$WSPEC" ]; then
       grep -Eq "^\| $id \|.*Result $date: $result([ .;,]|\$)" "$WSPEC" || fail "$id: the W§17 row has no 'Result $date: $result'"
-      [ "$result" != failed ] || grep -Eq "\*\(Note $date, [A-Z0-9-]+, $id: [^)]*\)\*" "$WSPEC" ||
+      # Node FX-32 (review F5): the note is dated with the row's date, a real date shape, and its text is NTEXT.
+      [ "$result" != failed ] || { printf '%s\n' "$date" | grep -Eq "^$NDATE\$" &&
+        grep -Eq "\*\(Note $date, [A-Z0-9-]+, $id: $NTEXT" "$WSPEC"; } ||
         fail "$id: failed, but the workspaces spec has no dated note *(Note $date, <node>, $id: …)*"
     else
       WSKIP=1

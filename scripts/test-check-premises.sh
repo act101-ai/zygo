@@ -43,7 +43,14 @@ mk() {
     for f in docs/premises.md docs/live-checks.md docs/conformance.md; do
         [ -e "$ROOT/$f" ] && cp "$ROOT/$f" "$d/$f"
     done
-    cp "$ROOT/docs/specs/2026-11-18-zygo-design.md" "$ROOT/docs/specs/2026-11-20-workspaces-design.md" "$d/docs/specs/"
+    cp "$ROOT/docs/specs/2026-11-18-zygo-design.md" "$ROOT/docs/specs/2026-11-20-workspaces-design.md" \
+        "$ROOT/docs/specs/2026-11-24-mail-sync-design.md" "$ROOT/docs/specs/2026-11-24-session-text-design.md" "$d/docs/specs/"
+    # The SP and ST rows cite node files under docs/work (check-premises.sh checks each evidence path):
+    # the files that table lines of docs/premises.md cite are copied.
+    for f in $(grep -E '^ ? ? ?\|' "$ROOT/docs/premises.md" | grep -oE '`docs/work/[^` ]+`' | tr -d '`' | sort -u); do
+        [ -f "$ROOT/$f" ] || continue
+        mkdir -p "$d/$(dirname "$f")" && cp "$ROOT/$f" "$d/$f"
+    done
     mkdir -p "$d/fixtures/codex"
     tick mk
     echo "$d"

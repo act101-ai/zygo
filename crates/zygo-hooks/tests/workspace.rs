@@ -155,6 +155,11 @@ fn oc_start() -> HookInput {
     hook(Agent::OpenCode, &json!({"input": {"model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}))
 }
 
+/// `oc_start` for the OpenCode session `id` (`input.sessionID`, as OpenCode 1.19.6 sends it on each main request).
+fn oc_start_id(id: &str) -> HookInput {
+    hook(Agent::OpenCode, &json!({"input": {"sessionID": id, "model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}))
+}
+
 fn context(v: &Value) -> String {
     v["hookSpecificOutput"]["additionalContext"].as_str().expect("no additionalContext").to_string()
 }
@@ -1235,7 +1240,7 @@ fn opencode_note_belongs_to_one_agent_session() {
     assert_eq!(view_note(&f), Some(note_iu()));
     ws_with(&f, &missing, "session", oc("ses_A")).unwrap();
     assert_eq!(view_note(&f), Some(bound(note_iu(), "ses_A")));
-    assert_eq!(ss_text(&f, &oc_start(), &missing), format!("{}\n\n{I1}\n{U12}", base(&f)));
+    assert_eq!(ss_text(&f, &oc_start_id("ses_A"), &missing), format!("{}\n\n{I1}\n{U12}", base(&f)));
     ws_with(&f, &missing, "session", oc("ses_A")).unwrap();
     assert_eq!(view_note(&f), Some(bound(note_iu(), "ses_A")));
     ws_with(&f, &missing, "session", oc("ses_B")).unwrap();
@@ -2090,25 +2095,809 @@ fn mail_session_start_line_follows_the_resume_note() {
     assert_eq!(ss_text(&g, &ss(AS1), &missing), format!("{}\n\n{item}\n\n{I1}\n{U12}", base(&g)));
 }
 
-#[test] // M§7.2, AU104; ML-10 D5
-fn mail_opencode_request_text_holds_the_line_while_new_is_not_empty() {
+#[test] // M§7.2, §10.4, T§11, AU104; FX-33 acceptance 1
+fn opencode_system_text_is_byte_equal_while_the_unread_count_changes() {
     let _s = serial();
     let f = fx(Agent::OpenCode);
     mail_on(&f);
+    ws_state(&f, Phase::Up, rec_pending());
     let missing = f.t.path().join("missing");
-    let new = put_new(&f, 2);
-    for _ in 0..2 {
-        assert_eq!(ss_text(&f, &oc_start(), &missing), format!("{}\n\n{L2}", base(&f)));
+    let none = ss_text(&f, &oc_start_id("ses_A"), &missing);
+    put_new(&f, 2);
+    let two = ss_text(&f, &oc_start_id("ses_A"), &missing);
+    put_new(&f, 3);
+    let three = ss_text(&f, &oc_start_id("ses_A"), &missing);
+    assert_eq!(none, two);
+    assert_eq!(two, three);
+    assert!(!three.contains("new messages"), "{three}");
+    assert!(three.starts_with(&base(&f)), "{three}");
+}
+
+/// An OpenCode member record whose recorded main session is `id` (AU104: the plugin's `session` call writes it).
+fn rec_main(id: &str) -> MemberRecord {
+    MemberRecord { agent_session: Some(id.into()), ..MemberRecord::new(Agent::OpenCode) }
+}
+
+/// The member keys of each turn-end wake that a hook asked for (M§7.3; FX-33 review F1), and the outcome that each
+/// gets (`Woken` unless a test sets another); and the session folders of each wake that a `stop` scheduled (FX-35 F4).
+#[derive(Clone)]
+struct Wakes(std::sync::Arc<Mutex<(Vec<Vec<String>>, zygo_workspace::mail::wake::Outcome, Vec<PathBuf>)>>);
+
+impl Default for Wakes {
+    fn default() -> Self {
+        Wakes(std::sync::Arc::new(Mutex::new((Vec::new(), zygo_workspace::mail::wake::Outcome::Woken, Vec::new()))))
     }
+}
+
+impl workspace::TurnWake for Wakes {
+    fn wake(
+        &self, _: &Paths, _: &zygo_workspace::state::Workspace, key: &str, _: &zygo_config::MailConfig,
+        _: std::time::SystemTime, try_no: u8,
+    ) -> zygo_workspace::mail::wake::Outcome {
+        // The wake that a turn end schedules is try 1 (M§7.3; FX-35).
+        assert_eq!(try_no, 1);
+        let mut g = self.0.lock().unwrap();
+        g.0.push(vec![key.to_string()]);
+        g.1.clone()
+    }
+
+    fn schedule(&self, _: &zygo_workspace::state::Workspace, session_dir: &Path) -> anyhow::Result<()> {
+        self.0.lock().unwrap().2.push(session_dir.to_path_buf());
+        Ok(())
+    }
+}
+
+impl Wakes {
+    fn taken(&self) -> Vec<Vec<String>> {
+        std::mem::take(&mut self.0.lock().unwrap().0)
+    }
+    fn answer(&self, o: zygo_workspace::mail::wake::Outcome) {
+        self.0.lock().unwrap().1 = o;
+    }
+    fn scheduled(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.0.lock().unwrap().2)
+    }
+}
+
+/// The end of an OpenCode turn (FX-35 F4): the `stop` call, which only schedules the wake with tmux, then the
+/// `mail-wake` job of try 1 that tmux runs when one was scheduled.
+fn turn_end(f: &Fx, w: &Wakes) {
+    assert_eq!(ws_wake(f, w, "stop", oc("ses_A")).unwrap(), None);
+    let s = w.scheduled();
+    assert!(s.len() <= 1, "{s:?}");
+    if !s.is_empty() {
+        assert_eq!(s[0], f.dir.root);
+        assert_eq!(ws_wake(f, w, "mail-wake", json!({"try": 1})).unwrap(), None);
+    }
+}
+
+/// `ws` with the mail sync seams of the production hook but the system clock and a spawner and a probe that the hook
+/// does not use here (no `[mail.workspace.*]` table), and the recording turn-end wake `w`.
+fn ws_wake(f: &Fx, w: &Wakes, event: &str, payload: Value) -> anyhow::Result<Option<String>> {
+    let env = zygo_mail_sync::env::Env {
+        paths: f.paths.clone(),
+        clock: Box::new(zygo_mail_sync::env::SystemClock),
+        probe: Box::new(zygo_mail_sync::public::LsRemote),
+        seam: Box::new(zygo_mail_sync::env::NoSeam),
+        spawner: Box::new(zygo_mail_sync::spawn::ChildSpawner { zygo: f.zygo.clone() }),
+        wake: Box::new(zygo_mail_sync::env::TmuxWake { tmux: "/dev/null/tmux".into() }),
+        secret_policy: Default::default(),
+    };
+    let sd = f.dir.root.clone().into_os_string();
+    workspace::run_with_wake(
+        event,
+        &serde_json::to_vec(&payload).unwrap(),
+        &f.paths,
+        &|k| if k == "ZYGO_SESSION_DIR" { Some(sd.clone()) } else { None },
+        &f.zygo,
+        None,
+        &env,
+        w,
+    )
+}
+
+#[test] // M§7.3 (OpenCode turn end), M§7.2; FX-33 review F1 follow-up: a wake that is not sent announces nothing
+fn opencode_turn_end_wake_that_is_not_sent_keeps_the_mail_unannounced() {
+    use zygo_workspace::mail::wake::Outcome;
+    let _s = serial();
+    for (case, first) in [("gap", Outcome::Gap), ("busy", Outcome::Busy), ("no pane", Outcome::NoPane), ("failed", Outcome::Failed("x".into()))] {
+        let w = Wakes::default();
+        let o = fx(Agent::OpenCode);
+        mail_on(&o);
+        let _pid = live(&o);
+        ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+        ws_wake(&o, &w, "prompt", oc("ses_A")).unwrap();
+        put_new(&o, 2); // mail comes after the turn's message
+        // The turn ends within `wake_gap` of an earlier wake (or the member is not idle yet, ...): no wake is sent.
+        w.answer(first);
+        turn_end(&o, &w);
+        assert_eq!(w.taken(), vec![vec![KEY.to_string()]], "{case}");
+        // The ids stay unannounced: the next turn end asks again, and this one wakes.
+        w.answer(Outcome::Woken);
+        ws_wake(&o, &w, "prompt", oc("ses_A")).unwrap();
+        turn_end(&o, &w);
+        assert_eq!(w.taken(), vec![vec![KEY.to_string()]], "{case}");
+        // Once woken, the same mail gives no more wake.
+        turn_end(&o, &w);
+        assert!(w.taken().is_empty(), "{case}");
+    }
+}
+
+#[test] // M§7.2, M§8; FX-33 acceptance 2 (the hook part of the OpenCode `chat.message` path); FX-33 review (child order)
+fn mail_opencode_message_event_gives_the_line() {
+    let _s = serial();
+    let o = fx(Agent::OpenCode);
+    mail_on(&o);
+    ws_state(&o, Phase::Up, rec_main("ses_A"));
+    assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), None); // no mail
+    put_new(&o, 2);
+    set_act(&o, false, 0);
+    // Another session id (a child whose `session.created` the plugin has not seen yet): no line.
+    assert_eq!(ws(&o, "message", oc("ses_CHILD")).unwrap(), None);
+    assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), Some(L2.to_string()));
+    assert_eq!(bt(&o), (false, 0)); // no turn change
+    assert_eq!(ws(&o, "message", with(oc("ses_A"), "agent_id", json!("a1"))).unwrap(), None); // not the main loop
+    // No recorded main session, or no `workspace.json`: no line.
+    let n = fx(Agent::OpenCode);
+    mail_on(&n);
+    put_new(&n, 2);
+    assert_eq!(ws(&n, "message", oc("ses_A")).unwrap(), None);
+    ws_state(&n, Phase::Up, MemberRecord::new(Agent::OpenCode));
+    assert_eq!(ws(&n, "message", oc("ses_A")).unwrap(), None);
+    // `[features] mail` off: no line.
+    let g = fx(Agent::OpenCode);
+    ws_state(&g, Phase::Up, rec_main("ses_A"));
+    put_new(&g, 2);
+    assert_eq!(ws(&g, "message", oc("ses_A")).unwrap(), None);
+}
+
+#[test] // M§7.3 (OpenCode turn end), M§7.2; FX-33 review F1
+fn opencode_turn_end_wakes_once_for_mail_that_came_during_the_turn() {
+    let _s = serial();
+    let w = Wakes::default();
+    let o = fx(Agent::OpenCode);
+    mail_on(&o);
+    let _pid = live(&o);
+    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    // The turn starts with no mail; the message call announces nothing.
+    assert_eq!(ws_wake(&o, &w, "message", oc("ses_A")).unwrap(), None);
+    ws_wake(&o, &w, "prompt", oc("ses_A")).unwrap();
+    put_new(&o, 2); // mail comes while the member is busy
+    turn_end(&o, &w);
+    assert_eq!(bt(&o), (false, 0)); // the stop clears first, so the wake sees an idle member
+    assert_eq!(w.taken(), vec![vec![KEY.to_string()]]);
+    // Exactly once: the next turn end with the same mail does not wake again.
+    ws_wake(&o, &w, "prompt", oc("ses_A")).unwrap();
+    turn_end(&o, &w);
+    assert!(w.taken().is_empty());
+    // One more message during a later turn: one more wake.
+    ws_wake(&o, &w, "prompt", oc("ses_A")).unwrap();
+    let new = put_new(&o, 3);
+    turn_end(&o, &w);
+    assert_eq!(w.taken(), vec![vec![KEY.to_string()]]);
+    // All mail read during the turn (moved out of `new/`): no wake.
     for e in entries(&new) {
         fs::remove_file(new.join(e)).unwrap();
     }
-    assert_eq!(ss_text(&f, &oc_start(), &missing), base(&f));
+    turn_end(&o, &w);
+    assert!(w.taken().is_empty());
+}
+
+#[test] // M§7.3, M§7.2, M§9; FX-33 review F1
+fn opencode_turn_end_does_not_wake_without_new_mail() {
+    let _s = serial();
+    let w = Wakes::default();
+    // No mail at all.
+    let o = fx(Agent::OpenCode);
+    mail_on(&o);
+    let _pid = live(&o);
+    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    turn_end(&o, &w);
+    assert!(w.taken().is_empty());
+    // Mail that the turn's message already announced: the line reached the plugin, which then sent `message-seen`.
+    put_new(&o, 2);
+    assert_eq!(ws_wake(&o, &w, "message", oc("ses_A")).unwrap(), Some(L2.to_string()));
+    assert_eq!(ws_wake(&o, &w, "message-seen", oc("ses_A")).unwrap(), None);
+    turn_end(&o, &w);
+    assert!(w.taken().is_empty());
+    // `draining` or `stopping`: no wake, so `down` does not wait for mail (M§9).
+    for phase in [Phase::Draining, Phase::Stopping] {
+        let d = fx(Agent::OpenCode);
+        mail_on(&d);
+        ws_state(&d, phase, rec_main("ses_A"));
+        put_new(&d, 2);
+        turn_end(&d, &w);
+        assert!(w.taken().is_empty(), "{phase:?}");
+        assert_eq!(bt(&d), (false, 0), "{phase:?}");
+    }
+    // `[features] mail` off.
+    let g = fx(Agent::OpenCode);
+    ws_state(&g, Phase::Up, rec_main("ses_A"));
+    put_new(&g, 2);
+    turn_end(&g, &w);
+    assert!(w.taken().is_empty());
+    // Claude Code: M§7.1 delivers at its Stop; a stop that does not block does not wake.
+    let c = fx(Agent::ClaudeCode);
+    mail_on(&c);
+    ws_state(&c, Phase::Up, MemberRecord::new(Agent::ClaudeCode));
+    put_new(&c, 2);
+    ws_wake(&c, &w, "stop", with(fixture("Stop-main"), "stop_hook_active", json!(true))).unwrap();
+    assert!(w.taken().is_empty());
+}
+
+// ---- FX-35: the turn-end wake with the real AU26 rule, the `mail-wake` retry, the acknowledged line, the bounds ----
+
+/// 2023-11-14T22:13:20Z: the end of the member's last model request in the FX-35 tests.
+const T: u64 = 1_700_000_000;
+
+fn at(s: u64) -> std::time::SystemTime { std::time::UNIX_EPOCH + Duration::from_secs(s) }
+
+/// A proxy status with no request in flight and the last request ended at `end` (RFC 3339, as the proxy reports it).
+fn ended_at(end: u64) -> zygo_proxy::client::SessionStatus {
+    use time::format_description::well_known::Rfc3339;
+    let text = time::OffsetDateTime::from(at(end)).format(&Rfc3339).unwrap();
+    zygo_proxy::client::SessionStatus { requests_in_flight: Some(0), last_request_end: Some(text), ..Default::default() }
+}
+
+/// A loopback proxy for the session folder of a fixture: it writes the folder's `url` file and answers each
+/// `GET …/status` with the status that `set` gave last, or, for `None`, accepts the call and never answers.
+struct StatusServer {
+    reply: std::sync::Arc<Mutex<Option<String>>>,
+}
+
+impl StatusServer {
+    fn start(f: &Fx, status: Option<zygo_proxy::client::SessionStatus>) -> StatusServer {
+        StatusServer::start_in(&f.dir, status)
+    }
+
+    /// `start` for the session folder `dir`.
+    fn start_in(dir: &SessionDir, status: Option<zygo_proxy::client::SessionStatus>) -> StatusServer {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        fs::write(dir.url(), format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port())).unwrap();
+        let reply = std::sync::Arc::new(Mutex::new(status.map(|s| serde_json::to_string(&s).unwrap())));
+        let r = reply.clone();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let _ = stream.set_read_timeout(Some(S5));
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                    head.push(byte[0]);
+                }
+                let Some(body) = r.lock().unwrap().clone() else {
+                    held.push(stream);
+                    continue;
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        StatusServer { reply }
+    }
+
+    fn set(&self, status: Option<zygo_proxy::client::SessionStatus>) {
+        *self.reply.lock().unwrap() = status.map(|s| serde_json::to_string(&s).unwrap());
+    }
+}
+
+/// Makes the session folder of `f` a live launcher's (AU74: `token` and a held `pid` lock), as long as the returned
+/// file lives.
+fn live(f: &Fx) -> fs::File {
+    use std::os::fd::AsRawFd;
+    fs::write(f.dir.token(), "t").unwrap();
+    let pid = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(f.dir.root.join("pid")).unwrap();
+    // SAFETY: `flock` on a descriptor that `pid` owns.
+    assert_eq!(unsafe { libc::flock(pid.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    pid
+}
+
+/// A member record of the live session `SID` of `agent`; an OpenCode one with the recorded main session `ses_A`.
+fn rec_live(agent: Agent) -> MemberRecord {
+    let mut m = MemberRecord::new(agent);
+    m.zygo_session = Some(SID.into());
+    if matches!(agent, Agent::OpenCode) {
+        m.agent_session = Some("ses_A".into());
+    }
+    m
+}
+
+/// A stub multiplexer for the wake of the member `KEY` in pane `%3`: it answers the M§7.3 step 1 checks and records
+/// each send.
+#[derive(Default)]
+struct PaneMux {
+    sends: Mutex<Vec<String>>,
+}
+
+impl PaneMux {
+    fn taken(&self) -> Vec<String> { std::mem::take(&mut self.sends.lock().unwrap()) }
+}
+
+impl zygo_workspace::mux::Multiplexer for PaneMux {
+    fn socket(&self) -> Option<&Path> { panic!("not used by wake") }
+    fn version(&self) -> Result<(u32, u32), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn socket_path(&self, _: &str) -> Result<PathBuf, zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn session_exists(&self, _: &str) -> zygo_workspace::mux::SessionAnswer { panic!("not used by wake") }
+    fn new_session(&self, _: &zygo_workspace::mux::NewSession<'_>) -> Result<u32, zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn hide_env(&self, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn show_session_option(&self, _: &str, _: &str) -> Result<Option<String>, zygo_workspace::mux::MuxError> {
+        Ok(Some(ID.into()))
+    }
+    fn set_hook(
+        &self, _: &str, _: zygo_workspace::mux::HookScope, _: &str, _: &str,
+    ) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn new_window(&self, _: &zygo_workspace::mux::NewWindow<'_>) -> Result<u32, zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn split_window(&self, _: &zygo_workspace::mux::Split<'_>) -> Result<String, zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn select_window(&self, _: &str, _: u32) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn select_pane(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn zoom(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn list_panes(&self, _: &str) -> Result<Vec<String>, zygo_workspace::mux::MuxError> {
+        Ok(vec![format!("0|w|1|l|80|24|1|0|%3|0|1|{KEY}|/srv/app")])
+    }
+    fn show_pane_option(&self, _: &str, _: &str) -> Result<Option<String>, zygo_workspace::mux::MuxError> {
+        Ok(Some(KEY.into()))
+    }
+    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn display(&self, _: &str, _: &str) -> Result<String, zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn kill_session(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn attach(&self, _: &str) -> Result<i32, zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn switch_client(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn send_keys_literal(&self, pane: &str, text: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        self.sends.lock().unwrap().push(format!("send_keys_literal {pane} {text}"));
+        Ok(())
+    }
+    fn send_enter(&self, pane: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        self.sends.lock().unwrap().push(format!("send_enter {pane}"));
+        Ok(())
+    }
+}
+
+/// A recording deferral: each one as (session folder, delay, try).
+#[derive(Default)]
+struct Defers(Mutex<Vec<(PathBuf, Duration, u8)>>);
+
+impl zygo_workspace::mail::wake::Defer for Defers {
+    fn defer(
+        &self, _: &zygo_workspace::state::Workspace, session_dir: &Path, after: Duration, try_no: u8,
+    ) -> anyhow::Result<()> {
+        self.0.lock().unwrap().push((session_dir.to_path_buf(), after, try_no));
+        Ok(())
+    }
+}
+
+impl Defers {
+    fn taken(&self) -> Vec<(PathBuf, Duration, u8)> { std::mem::take(&mut self.0.lock().unwrap()) }
+}
+
+/// The production turn-end wake (`turn_wake_with`: the real AU26 rule, the hook bounds, `settle`) with the stub
+/// multiplexer and the recording deferral.
+#[derive(Default)]
+struct RealWake {
+    mux: PaneMux,
+    defers: Defers,
+}
+
+impl workspace::TurnWake for RealWake {
+    fn wake(
+        &self, paths: &Paths, ws: &zygo_workspace::state::Workspace, key: &str, cfg: &zygo_config::MailConfig,
+        now: std::time::SystemTime, try_no: u8,
+    ) -> zygo_workspace::mail::wake::Outcome {
+        workspace::turn_wake_with(paths, ws, key, cfg, now, &self.mux, &self.defers, try_no)
+    }
+
+    /// The `stop` hook's scheduling as `TmuxTurnWake` does it: try 1 with no delay, through the same deferral.
+    fn schedule(&self, ws: &zygo_workspace::state::Workspace, session_dir: &Path) -> anyhow::Result<()> {
+        zygo_workspace::mail::wake::Defer::defer(&self.defers, ws, session_dir, Duration::ZERO, 1)
+    }
+}
+
+/// The clock of the hook's mail sync seams, fixed at `.0`.
+struct Fixed(std::time::SystemTime);
+
+impl zygo_mail_sync::env::Clock for Fixed {
+    fn now(&self) -> std::time::SystemTime { self.0 }
+}
+
+/// `ws_wake` with the clock fixed at `now` and the turn-end wake `w`.
+fn ws_at(f: &Fx, w: &dyn workspace::TurnWake, event: &str, payload: Value, now: std::time::SystemTime) -> anyhow::Result<Option<String>> {
+    let env = zygo_mail_sync::env::Env {
+        paths: f.paths.clone(),
+        clock: Box::new(Fixed(now)),
+        probe: Box::new(zygo_mail_sync::public::LsRemote),
+        seam: Box::new(zygo_mail_sync::env::NoSeam),
+        spawner: Box::new(zygo_mail_sync::spawn::ChildSpawner { zygo: f.zygo.clone() }),
+        wake: Box::new(zygo_mail_sync::env::TmuxWake { tmux: "/dev/null/tmux".into() }),
+        secret_policy: Default::default(),
+    };
+    let sd = f.dir.root.clone().into_os_string();
+    workspace::run_with_wake(
+        event,
+        &serde_json::to_vec(&payload).unwrap(),
+        &f.paths,
+        &|k| if k == "ZYGO_SESSION_DIR" { Some(sd.clone()) } else { None },
+        &f.zygo,
+        None,
+        &env,
+        w,
+    )
+}
+
+/// The announced ids of `mail-seen.json`; `None` when the file is missing.
+fn mail_seen(f: &Fx) -> Option<Vec<String>> {
+    fs::read(f.dir.root.join("mail-seen.json")).ok().map(|b| serde_json::from_slice(&b).unwrap())
+}
+
+/// The ids in `new/` of the member `KEY`, oldest first.
+fn new_ids(f: &Fx) -> Vec<String> {
+    zygo_workspace::mail::store::unread_ids(&mail_dir(&f.paths, ID), KEY).unwrap()
+}
+
+const WAKE_SENDS: [&str; 2] = ["send_keys_literal %3 zygo: you have mail; read it with mail_read", "send_enter %3"];
+
+#[test] // FX-35 acceptance: M-F1 (a), M§7.3 (OpenCode turn end, quiet window, `mail-wake`)
+fn opencode_turn_end_wake_with_the_real_idle_rule_reaches_the_member_once() {
+    let _s = serial();
+    let o = fx(Agent::OpenCode);
+    mail_on(&o);
+    let _pid = live(&o);
+    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    let w = RealWake::default();
+    ws_at(&o, &w, "prompt", oc("ses_A"), at(T - 30)).unwrap();
+    put_new(&o, 2); // mail comes while the member is busy
+    // The last model request of the turn ended at T, and the plugin's `stop` call runs at T.
+    let _srv = StatusServer::start(&o, Some(ended_at(T)));
+    // The stop only schedules try 1 with tmux, with no delay and no tmux call of the wake (FX-35 F4).
+    assert_eq!(ws_at(&o, &w, "stop", oc("ses_A"), at(T)).unwrap(), None);
+    assert_eq!(bt(&o), (false, 0));
+    assert!(w.mux.taken().is_empty());
+    assert_eq!(mail_seen(&o), None);
+    assert_eq!(w.defers.taken(), vec![(o.dir.root.clone(), Duration::ZERO, 1)]);
+    // Try 1, which tmux runs at once: the quiet window, so try 2 after 11 s.
+    assert_eq!(ws_at(&o, &w, "mail-wake", json!({"try": 1}), at(T)).unwrap(), None);
+    assert!(w.mux.taken().is_empty());
+    assert_eq!(mail_seen(&o), None);
+    assert_eq!(w.defers.taken(), vec![(o.dir.root.clone(), Duration::from_secs(11), 2)]);
+    // The retry that tmux runs 11 s later: the window has passed, the member is woken, the ids count as announced.
+    assert_eq!(ws_at(&o, &w, "mail-wake", json!({"try": 2}), at(T + 11)).unwrap(), None);
+    assert_eq!(w.mux.taken(), WAKE_SENDS);
+    assert_eq!(mail_seen(&o), Some(new_ids(&o)));
+    assert_eq!(new_ids(&o).len(), 2);
+    // A second retry after the wake that typed the text: the ids are announced, no keys and no deferral.
+    assert_eq!(ws_at(&o, &w, "mail-wake", json!({"try": 3}), at(T + 12)).unwrap(), None);
+    assert!(w.mux.taken().is_empty());
+    assert!(w.defers.taken().is_empty());
+    assert!(errors(&o).is_empty(), "{:?}", errors(&o));
+}
+
+#[test] // FX-35 acceptance: M-F2, M§7.2 (the line counts as announced only after it reached the plugin)
+fn opencode_message_line_not_delivered_leaves_the_mail_unannounced() {
+    let _s = serial();
+    let o = fx(Agent::OpenCode);
+    mail_on(&o);
+    let _pid = live(&o);
+    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    put_new(&o, 2);
+    let offered = o.dir.root.join("mail-offered.json");
+    // The plugin's timer ends the call, or the hook exits non-zero: no `message-seen` follows.
+    assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), Some(L2.to_string()));
+    assert_eq!(mail_seen(&o), None);
+    assert_eq!(fs::metadata(&offered).unwrap().permissions().mode() & 0o777, 0o600);
+    // The turn end still finds the ids unannounced.
+    let w = Wakes::default();
+    turn_end(&o, &w);
+    assert_eq!(w.taken(), vec![vec![KEY.to_string()]]);
+    fs::remove_file(o.dir.root.join("mail-seen.json")).unwrap(); // the recording wake said `Woken`
+    // The next user message gets the line again.
+    assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), Some(L2.to_string()));
+    // `message-seen` of another session changes nothing.
+    assert_eq!(ws(&o, "message-seen", oc("ses_CHILD")).unwrap(), None);
+    assert_eq!(mail_seen(&o), None);
+    assert!(offered.exists());
+    // The plugin added the line and sent `message-seen`: the offered ids that are still in `new/` are announced.
+    assert_eq!(ws(&o, "message-seen", oc("ses_A")).unwrap(), None);
+    assert_eq!(mail_seen(&o), Some(new_ids(&o)));
+    assert!(!offered.exists());
+    turn_end(&o, &w);
+    assert!(w.taken().is_empty());
+    // A `message-seen` with no offered file changes nothing.
+    assert_eq!(ws(&o, "message-seen", oc("ses_A")).unwrap(), None);
+    assert_eq!(mail_seen(&o), Some(new_ids(&o)));
+    // An offered id that was read before the `message-seen` is not recorded.
+    let new = put_new(&o, 3);
+    assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), Some("zygo: 3 new messages; read them with mail_read".into()));
+    let first = entries(&new).remove(0);
+    fs::remove_file(new.join(first)).unwrap();
+    assert_eq!(ws(&o, "message-seen", oc("ses_A")).unwrap(), None);
+    assert_eq!(mail_seen(&o), Some(new_ids(&o)));
+    assert_eq!(new_ids(&o).len(), 2);
+}
+
+/// Child half of `opencode_stop_hook_waits_within_the_bounds`: holds `flock` on the file `ZYGO_FX35_LOCK`, prints
+/// `HELD`, and keeps it until its stdin ends. In a normal run it returns at once.
+#[test]
+fn wake_lock_holder_child() {
+    use std::io::{Read as _, Write as _};
+    use std::os::fd::AsRawFd;
+    let Some(path) = std::env::var_os("ZYGO_FX35_LOCK") else { return };
+    let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).unwrap();
+    // SAFETY: `flock` on a descriptor that `f` owns.
+    assert_eq!(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) }, 0);
+    println!("HELD");
+    std::io::stdout().flush().unwrap();
+    let _ = std::io::stdin().read_to_end(&mut Vec::new());
+}
+
+/// A child process that holds `wake.lock` of the member `KEY` until it is dropped; its stdout is read to the end at
+/// the drop, so its last lines never meet a closed pipe.
+struct LockHolder(std::process::Child, std::io::BufReader<std::process::ChildStdout>);
+
+impl LockHolder {
+    fn start(f: &Fx) -> LockHolder {
+        use std::io::BufRead as _;
+        let md = mail_dir(&f.paths, ID).join(KEY);
+        let mut c = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "wake_lock_holder_child", "--nocapture", "--test-threads=1"])
+            .env("ZYGO_FX35_LOCK", md.join("wake.lock"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut out = std::io::BufReader::new(c.stdout.take().unwrap());
+        let mut line = String::new();
+        while out.read_line(&mut line).unwrap() > 0 {
+            if line.contains("HELD") {
+                return LockHolder(c, out);
+            }
+            line.clear();
+        }
+        panic!("the lock holder did not take the lock");
+    }
+}
+
+impl Drop for LockHolder {
+    fn drop(&mut self) {
+        use std::io::Read as _;
+        drop(self.0.stdin.take());
+        let _ = self.1.read_to_end(&mut Vec::new());
+        let _ = self.0.wait();
+    }
+}
+
+/// The hook `event` with `payload` of `o` at `now` with the production hook wake, in a thread: the elapsed time, the
+/// sends and the deferrals, or a panic when it has not returned after `guard` (a wait with no bound).
+fn timed_event(
+    o: &Fx, event: &str, payload: Value, now: std::time::SystemTime, guard: Duration,
+) -> (Duration, Vec<String>, Vec<(PathBuf, Duration, u8)>) {
+    std::thread::scope(|s| {
+        let (tx, rx) = mpsc::channel();
+        s.spawn(move || {
+            let w = RealWake::default();
+            let start = Instant::now();
+            ws_at(o, &w, event, payload, now).unwrap();
+            let _ = tx.send((start.elapsed(), w.mux.taken(), w.defers.taken()));
+        });
+        rx.recv_timeout(guard).unwrap_or_else(|_| panic!("the {event} hook waited with no bound"))
+    })
+}
+
+/// The OpenCode member fixture of the bound tests: live, mail on, 2 unread ids, `wake.lock` held by a child process
+/// and a proxy status that does not answer.
+fn bound_fixture() -> (Fx, fs::File, LockHolder, StatusServer) {
+    let o = fx(Agent::OpenCode);
+    mail_on(&o);
+    let pid = live(&o);
+    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    put_new(&o, 2);
+    let lock = LockHolder::start(&o);
+    let srv = StatusServer::start(&o, None);
+    (o, pid, lock, srv)
+}
+
+#[test] // FX-35: M-F3, F4, M§7.3 "Waits" with no clock: the stop only schedules; the job's bounds are finite
+fn opencode_stop_hook_uses_finite_bounds() {
+    let _s = serial();
+    // The job's status and lock bound is the AU56 lock bound, 1 s (M§7.3 "Waits").
+    assert_eq!(zygo_workspace::mail::wake::HOOK_BOUND, activity::LOCK_BOUND);
+    assert_eq!(zygo_workspace::mail::wake::HOOK_BOUND, Duration::from_secs(1));
+    let (o, _pid, _lock, srv) = bound_fixture();
+    // The stop: with the lock held and the status hung, it neither reads the status nor takes the lock nor calls tmux
+    // for the wake; it schedules try 1. The guards below only report a hang and measure nothing.
+    let (_, sends, defers) = timed_event(&o, "stop", oc("ses_A"), at(T), Duration::from_secs(60));
+    assert!(sends.is_empty());
+    assert_eq!(defers, vec![(o.dir.root.clone(), Duration::ZERO, 1)]);
+    // Try 1 with a status that never answers: the read ends at its bound, the member counts as busy.
+    let try1 = || json!({"try": 1});
+    let (_, sends, defers) = timed_event(&o, "mail-wake", try1(), at(T), Duration::from_secs(60));
+    assert!(sends.is_empty() && defers.is_empty());
+    assert_eq!(mail_seen(&o), None);
+    assert!(errors(&o).is_empty(), "{:?}", errors(&o));
+    // An idle status and a lock held by another process: the lock wait ends at its bound with the failed-wake line;
+    // a lock wait with no bound (the sender's `Duration::MAX`) never returns.
+    srv.set(Some(ended_at(T - 100)));
+    let (_, sends, defers) = timed_event(&o, "mail-wake", try1(), at(T), Duration::from_secs(60));
+    assert!(sends.is_empty() && defers.is_empty());
+    assert_eq!(mail_seen(&o), None);
+    let e = errors(&o);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(e[0].ends_with("mail wake kaaaaaaaa: wake.lock not taken"), "{e:?}");
+}
+
+#[test] // FX-35 acceptance: M-F3, F4, M§7.3 "Waits", module contract of the hook
+#[ignore = "timing: stop hook wait bounds"]
+fn opencode_stop_hook_waits_within_the_bounds() {
+    let _s = serial();
+    // `wake.lock` held by another process and a proxy status that does not answer.
+    let (o, _pid, _lock, srv) = bound_fixture();
+    // The stop itself: one tmux call at most (here the recording deferral), far under the plugin's 10 s timer.
+    let (took, sends, _) = timed_event(&o, "stop", oc("ses_A"), at(T), Duration::from_secs(10));
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    assert!(sends.is_empty());
+    // The job of try 1: the status read ends at 1 s.
+    let (took, sends, defers) = timed_event(&o, "mail-wake", json!({"try": 1}), at(T), Duration::from_secs(10));
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert!(sends.is_empty() && defers.is_empty());
+    assert_eq!(mail_seen(&o), None);
+    assert!(errors(&o).is_empty(), "{:?}", errors(&o)); // a status that cannot be read is busy (AU26)
+    // The status answers idle, the lock stays held: the wake fails after the 1 s lock bound with one line.
+    srv.set(Some(ended_at(T - 100)));
+    let (took, sends, defers) = timed_event(&o, "mail-wake", json!({"try": 1}), at(T), Duration::from_secs(10));
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert!(sends.is_empty() && defers.is_empty());
+    assert_eq!(mail_seen(&o), None);
+    let e = errors(&o);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(e[0].ends_with("mail wake kaaaaaaaa: wake.lock not taken"), "{e:?}");
+}
+
+#[test] // FX-35: M§7.3 `mail-wake` for a Claude Code member, M§9, the try check, F1 (a retry after a sent wake)
+fn claude_code_mail_wake_wakes_only_with_unread_mail() {
+    let _s = serial();
+    let c = fx(Agent::ClaudeCode);
+    mail_on(&c);
+    let _pid = live(&c);
+    let store = ws_state(&c, Phase::Up, rec_live(Agent::ClaudeCode));
+    set_act(&c, false, 0);
+    let _srv = StatusServer::start(&c, Some(ended_at(T - 100)));
+    let w = RealWake::default();
+    // An empty `new/`: no wake.
+    let new = mail_dir(&c.paths, ID).join(KEY).join("new");
+    fs::create_dir_all(&new).unwrap();
+    assert_eq!(ws_at(&c, &w, "mail-wake", json!({"try": 2}), at(T)).unwrap(), None);
+    assert!(w.mux.taken().is_empty());
+    // One message: one wake.
+    put_new(&c, 1);
+    assert_eq!(ws_at(&c, &w, "mail-wake", json!({"try": 2}), at(T)).unwrap(), None);
+    assert_eq!(w.mux.taken(), WAKE_SENDS);
+    assert_eq!(bt(&c), (false, 0)); // no change in `activity.json`
+    // F1: a retry inside the gap of that wake defers to its end (T + 30 + 1 s) ...
+    assert_eq!(ws_at(&c, &w, "mail-wake", json!({"try": 3}), at(T + 5)).unwrap(), None);
+    assert!(w.mux.taken().is_empty());
+    assert_eq!(w.defers.taken(), vec![(c.dir.root.clone(), Duration::from_secs(26), 4)]);
+    // ... where the member's turn has read the mail: no text again, no deferral.
+    for e in entries(&new) {
+        fs::remove_file(new.join(e)).unwrap();
+    }
+    assert_eq!(ws_at(&c, &w, "mail-wake", json!({"try": 4}), at(T + 31)).unwrap(), None);
+    assert!(w.mux.taken().is_empty());
+    assert!(w.defers.taken().is_empty());
+    put_new(&c, 1);
+    // Phase `draining`, `stopping` or `down`: no wake (after `wake_gap`, so only the phase stops it).
+    for phase in [Phase::Draining, Phase::Stopping, Phase::Down] {
+        set_phase(&store, phase);
+        assert_eq!(ws_at(&c, &w, "mail-wake", json!({"try": 3}), at(T + 100)).unwrap(), None);
+        assert!(w.mux.taken().is_empty(), "{phase:?}");
+    }
+    set_phase(&store, Phase::Up);
+    // A try that is not 1 to 4: nothing, and one session-log line.
+    let before = slog(&c).len();
+    assert_eq!(ws_at(&c, &w, "mail-wake", json!({"try": 7}), at(T + 100)).unwrap(), None);
+    assert!(w.mux.taken().is_empty());
+    let lines = slog(&c);
+    assert_eq!(lines.len(), before + 1, "{lines:?}");
+    assert!(lines[before].contains("workspace hook mail-wake: "), "{lines:?}");
+    assert!(w.defers.taken().is_empty());
+    assert!(errors(&c).is_empty(), "{:?}", errors(&c));
+}
+
+#[test] // FX-35 F3: a queued retry wakes only the launch it was queued for, and never after the workspace is gone
+fn mail_wake_for_a_launch_that_is_not_live_does_nothing() {
+    let _s = serial();
+    let o = fx(Agent::OpenCode);
+    mail_on(&o);
+    let pid = live(&o);
+    let store = ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    put_new(&o, 2);
+    let _srv = StatusServer::start(&o, Some(ended_at(T - 100)));
+    let w = RealWake::default();
+    // The member was started again in the window: its record names another live session folder.
+    let other = SessionDir::new(o.paths.sessions_dir.join(OTHER));
+    other.create().unwrap();
+    fs::write(other.token(), "t").unwrap();
+    // The new launch is idle, so a retry that woke the live launch would type the text.
+    let _other_srv = StatusServer::start_in(&other, Some(ended_at(T - 100)));
+    let other_pid =
+        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(other.root.join("pid")).unwrap();
+    // SAFETY: `flock` on a descriptor that `other_pid` owns.
+    assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&other_pid), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    drop(pid); // the old launcher ended
+    store
+        .update(S5, &mut |ws| {
+            ws.members.get_mut(KEY).unwrap().zygo_session = Some(OTHER.into());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(ws_at(&o, &w, "mail-wake", json!({"try": 2}), at(T)).unwrap(), None);
+    assert!(w.mux.taken().is_empty() && w.defers.taken().is_empty());
+    assert_eq!(mail_seen(&o), None);
+    // The record names the queued launch again, and it is live; then the workspace state is removed: nothing.
+    let _pid = live(&o);
+    store
+        .update(S5, &mut |ws| {
+            ws.members.get_mut(KEY).unwrap().zygo_session = Some(SID.into());
+            Ok(())
+        })
+        .unwrap();
+    fs::remove_file(o.paths.workspaces_dir().join(ID).join("workspace.json")).unwrap();
+    assert_eq!(ws_at(&o, &w, "mail-wake", json!({"try": 2}), at(T)).unwrap(), None);
+    assert!(w.mux.taken().is_empty() && w.defers.taken().is_empty());
+    assert_eq!(mail_seen(&o), None);
+    assert!(errors(&o).is_empty(), "{:?}", errors(&o));
+}
+
+#[test] // W§9.4, AU72, AU104; FX-33 acceptance 3
+fn opencode_note_bound_to_another_session_never_shows() {
+    let _s = serial();
+    let f = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(bound(note_iu(), "ses_A")))));
+    let missing = f.t.path().join("missing");
+    assert_eq!(ss_text(&f, &oc_start_id("ses_B"), &missing), base(&f));
+    assert_eq!(ss_text(&f, &oc_start(), &missing), base(&f)); // no session id: not the bound session
+    assert_eq!(ss_text(&f, &oc_start_id("ses_A"), &missing), format!("{}\n\n{I1}\n{U12}", base(&f)));
+    assert_eq!(ss_text(&f, &oc_start_id("ses_B"), &missing), base(&f));
+    assert_eq!(view_note(&f), Some(bound(note_iu(), "ses_A"))); // the request text removes nothing
+    // Inputs not bound yet show to any session.
+    let g = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let missing = g.t.path().join("missing");
+    assert_eq!(ss_text(&g, &oc_start_id("ses_B"), &missing), format!("{}\n\n{I1}\n{U12}", base(&g)));
 }
 
 /// Child half of `mail_unreadable_folder_changes_no_decision`: one hook call as the binary runs it, so its stderr line
-/// can be read. `ZYGO_ML10_CHILD` is the fixture's temp root and `ZYGO_ML10_EVENT` the event (`stop`, `prompt` or
-/// `session-start`); an `Err` fails the child. It prints `OUT=<JSON string of the output text>` (`""` for none). In a
+/// can be read. `ZYGO_ML10_CHILD` is the fixture's temp root and `ZYGO_ML10_EVENT` the event (`stop`, `prompt`,
+/// `message` or `session-start`); an `Err` fails the child. It prints `OUT=<JSON string of the output text>` (`""` for none). In a
 /// normal run it returns at once.
 #[test]
 fn mail_hook_child() {
@@ -2121,8 +2910,12 @@ fn mail_hook_child() {
     let sd = dir.root.clone().into_os_string();
     let env = |k: &str| if k == "ZYGO_SESSION_DIR" { Some(sd.clone()) } else { None };
     let out = match event.as_str() {
-        "stop" | "prompt" => {
-            let payload = if event == "stop" { fixture("Stop-main") } else { ups("hello") };
+        "stop" | "prompt" | "message" => {
+            let payload = match event.as_str() {
+                "stop" => fixture("Stop-main"),
+                "prompt" => ups("hello"),
+                _ => oc("ses_A"),
+            };
             workspace::run(&event, &serde_json::to_vec(&payload).unwrap(), &paths, &env, &zygo).unwrap().unwrap_or_default()
         }
         "session-start" => {
@@ -2197,13 +2990,17 @@ fn mail_unreadable_folder_changes_no_decision() {
     assert_eq!((prompt.0.as_str(), prompt.1.len()), ("", 1), "{prompt:?}");
     assert_eq!(prompt_bt, (true, 0));
     assert_eq!((start.0, start.1.len()), (base(&f), 1), "{:?}", start.1);
-    // OpenCode
+    // OpenCode: the request text does not read `mail/` (M§7.2); the `message` call does.
     let o = fx(Agent::OpenCode);
     mail_on(&o);
+    ws_state(&o, Phase::Up, rec_main("ses_A"));
     let m = lock_mail(&o);
     let start = child(&o, "session-start");
+    let message = child(&o, "message");
     fs::set_permissions(&m, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!((start.0, start.1.len()), (base(&o), 1), "{:?}", start.1);
+    assert_eq!(start.1.len(), 0, "{:?}", start.1);
+    assert!(start.0.starts_with(&base(&o)) && !start.0.contains("new messages"), "{}", start.0);
+    assert_eq!((message.0.as_str(), message.1.len()), ("", 1), "{message:?}");
 }
 
 #[test] // M§7.2 last sentence, M-C2
@@ -2255,11 +3052,12 @@ fn mail_off_reads_no_mail() {
     assert_eq!(ws(&f, "prompt", ups("hello")).unwrap(), None);
     assert_eq!(bt(&f), (true, 0));
     assert_eq!(ss_text(&f, &ss(AS1), &missing), base(&f));
-    // OpenCode: no per-request line.
+    // OpenCode: no line in the request text or from the `message` call.
     let o = fx(Agent::OpenCode);
     let missing = o.t.path().join("missing");
     put_new(&o, 2);
     assert_eq!(ss_text(&o, &oc_start(), &missing), base(&o));
+    assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), None);
     // `mail/` is not read at all: an unreadable `mail/` writes no stderr line. Root reads it, so that part is skipped.
     // SAFETY: `geteuid` takes no argument and cannot fail.
     if unsafe { libc::geteuid() } == 0 {
