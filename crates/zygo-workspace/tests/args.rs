@@ -1,6 +1,6 @@
 use std::path::Path;
 use zygo_core::Agent;
-use zygo_workspace::args::{bypass_flags, events_off, filter, filter_from, flags, has_session_arg, has_user_info, is_flag, occurrences, opencode_subcommand, removable, removed_labels, session_flags, Filtered};
+use zygo_workspace::args::{bypass_flags, events_off, filter, filter_from, flags, has_session_arg, has_user_info, is_flag, occurrences, subcommand, removable, removed_labels, session_flags, Filtered};
 
 const UUID: &str = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 const INLINE: &str = r#"{"mcpServers":{}}"#;
@@ -628,7 +628,7 @@ fn removed_labels_are_empty_only_when_nothing_is_removed() {
     }
 }
 
-#[test] // FIX-24 D2, W§7.2 member.launch.events_off: Claude Code by the walk of `filter`, OpenCode by `opencode_subcommand`; a flag value and a token after `--` count as nothing
+#[test] // FIX-24 D2, W§7.2 member.launch.events_off: Claude Code by the walk of `filter`, OpenCode by its subcommand rule; a flag value and a token after `--` count as nothing
 fn events_off_follows_the_walk_of_filter() {
     let on: &[(Agent, &[&str])] = &[
         (Agent::OpenCode, &["--pure"]),
@@ -693,20 +693,20 @@ fn opencode_subcommand_follows_the_opencode_1_19_6_parser() {
     // Rows "F S": F takes no value, so S stays the subcommand. Rows "F X S": X is the subcommand, not S.
     for f in ["--print-logs", "--no-replay", "--no-zz", "--pure"] {
         for sub in ["attach", "run"] {
-            assert_eq!(opencode_subcommand(&s(&[f, sub])), Some((1, sub)), "{f} {sub}");
-            assert_eq!(opencode_subcommand(&s(&[f, "X", sub])), Some((1, "X")), "{f} X {sub}");
+            assert_eq!(subcommand(Agent::OpenCode, &s(&[f, sub])), Some((1, sub)), "{f} {sub}");
+            assert_eq!(subcommand(Agent::OpenCode, &s(&[f, "X", sub])), Some((1, "X")), "{f} X {sub}");
         }
     }
     // Rows "F X S": F takes X, so S is the subcommand. Rows "F S": F takes S, so there is no subcommand.
     for f in ["--mini", "--mdns", "--auto", "--zzunknown", "-x"] {
         for sub in ["attach", "run"] {
-            assert_eq!(opencode_subcommand(&s(&[f, "X", sub])), Some((2, sub)), "{f} X {sub}");
-            assert_eq!(opencode_subcommand(&s(&[f, sub])), None, "{f} {sub}");
+            assert_eq!(subcommand(Agent::OpenCode, &s(&[f, "X", sub])), Some((2, sub)), "{f} X {sub}");
+            assert_eq!(subcommand(Agent::OpenCode, &s(&[f, sub])), None, "{f} {sub}");
         }
     }
     for f in ["-c", "--continue", "--fork", "-xy"] {
-        assert_eq!(opencode_subcommand(&s(&[f, "X", "attach"])), Some((2, "attach")), "{f} X attach");
-        assert_eq!(opencode_subcommand(&s(&[f, "attach"])), None, "{f} attach");
+        assert_eq!(subcommand(Agent::OpenCode, &s(&[f, "X", "attach"])), Some((2, "attach")), "{f} X attach");
+        assert_eq!(subcommand(Agent::OpenCode, &s(&[f, "attach"])), None, "{f} attach");
     }
     type Row<'a> = (&'a [&'a str], Option<(usize, &'a str)>);
     let rows: &[Row] = &[
@@ -742,7 +742,7 @@ fn opencode_subcommand_follows_the_opencode_1_19_6_parser() {
         (&["--", "attach"], None),
     ];
     for (a, want) in rows {
-        assert_eq!(opencode_subcommand(&s(a)), *want, "{a:?}");
+        assert_eq!(subcommand(Agent::OpenCode, &s(a)), *want, "{a:?}");
     }
 }
 
@@ -833,14 +833,14 @@ fn filter_and_opencode_subcommand_share_one_value_rule() {
         for x in ["X", "true", "false"] {
             assert_eq!(
                 removable(Agent::OpenCode, &s(&[f, x])).is_empty(),
-                opencode_subcommand(&s(&[f, x, "attach"])) == Some((2, "attach")),
+                subcommand(Agent::OpenCode, &s(&[f, x, "attach"])) == Some((2, "attach")),
                 "{f} {x}"
             );
         }
     }
     for f in ["--mini", "--mdns", "--auto", "--thinking"] {
         assert_eq!(removable(Agent::OpenCode, &s(&[f, "X"])), s(&["X"]), "{f} X: a command boolean takes no value in the filter");
-        assert_eq!(opencode_subcommand(&s(&[f, "X", "attach"])), Some((2, "attach")), "{f} X attach: not a global boolean");
+        assert_eq!(subcommand(Agent::OpenCode, &s(&[f, "X", "attach"])), Some((2, "attach")), "{f} X attach: not a global boolean");
     }
 }
 
