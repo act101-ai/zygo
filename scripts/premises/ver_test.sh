@@ -1,7 +1,9 @@
 #!/bin/sh
 # Tests of ver_ge (scripts/premises/ver.sh), the agent version rule of pinned_agents
 # (scripts/premises/live.sh) and the agent row rule of scripts/check-premises.sh (node PRB-2:
-# a pinned agent version is a minimum; act-lite stays exact).
+# a pinned agent version is a minimum; act-lite stays exact), and its SP rows and `git:` header
+# (node MS-25), and its ST rows and failed-ST-row note rule (node SX-10), and its failed P, Q, ST and PW
+# row note text and date shape (node FX-32).
 # Usage: sh scripts/premises/ver_test.sh   ->  "ver tests: ok (<n>)", exit 0
 # No agent, no network; not run by CI. Stub claude and opencode programs print fixed text.
 set -u
@@ -201,7 +203,11 @@ kcopy() {
 # ksetup <source root> <dest>: kcopy the paths that <source root>/docs/premises.md cites; a failed
 # copy sets kmiss to kcopy's message, so K1-K6 fail with it (K14 tests this).
 ksetup() { kcopy "$1/docs/premises.md" "$1" "$2" 2>"$T/kcopy.err" || kmiss="K setup: $(cat "$T/kcopy.err")"; }
-for f in scripts/check-premises.sh scripts/premises/ver.sh docs/specs/2026-11-18-zygo-design.md docs/conformance.md; do
+MS=docs/specs/2026-11-24-mail-sync-design.md
+TS=docs/specs/2026-11-24-session-text-design.md   # node SX-10: the ST arm reads failed-row notes from it
+WS=docs/specs/2026-11-20-workspaces-design.md   # node FX-32 (review F5): the PW arm reads failed-row notes from it
+for f in scripts/check-premises.sh scripts/premises/ver.sh docs/specs/2026-11-18-zygo-design.md docs/conformance.md \
+  "$MS" "$TS" "$WS"; do
   [ -f "$REPO/$f" ] || { kmiss="$f missing"; break; }
 done
 [ -n "$kmiss" ] || [ -d "$REPO/fixtures" ] || kmiss="fixtures missing"
@@ -209,7 +215,7 @@ if [ -z "$kmiss" ]; then
   mkdir -p "$K/scripts/premises" "$K/docs/specs"
   cp "$REPO/scripts/check-premises.sh" "$K/scripts/"
   cp "$REPO/scripts/premises/ver.sh" "$K/scripts/premises/"
-  cp "$REPO/docs/specs/2026-11-18-zygo-design.md" "$K/docs/specs/"
+  cp "$REPO/docs/specs/2026-11-18-zygo-design.md" "$REPO/$MS" "$REPO/$TS" "$REPO/$WS" "$K/docs/specs/"
   cp "$REPO/docs/conformance.md" "$K/docs/"
   cp -R "$REPO/fixtures" "$K/"
   ksetup "$REPO" "$K"
@@ -323,6 +329,145 @@ else
     *) no "$name" "K1 printed: $(printf '%s' "$out" | tr '\n' '|')" ;;
   esac
 fi
+
+# Node MS-25 (mail-sync S§18): git rows at or above the `git:` header, the pinned version, a minimum.
+kcase K15 SP2 git '2\.50\.1' 2.50.0 1 "SP2: version '2.50.0' is below the header's '2.50.1' for git"
+kcase K16 SP3 git '2\.50\.1' 2.60.0 0 "check-premises: ok"
+
+# --- K (node MS-25): the git header, SP rows, S§20 items, the failed-SP-row rule ------------------
+# kplant_in <spec> <case> <premises.md sed, or ''> <spec sed, or ''> <want rc> <fixed text>: plants in
+# docs/premises.md and in <spec> (a path under the repository) of the K tree, runs the script, restores <spec>.
+kplant_in() {
+  s=$1; shift
+  name="$1 -> exit $4"
+  if [ -n "$kmiss" ]; then no "$name" "$kmiss"; return; fi
+  cp "$REPO/docs/premises.md" "$K/docs/premises.md"
+  if [ -n "$2" ]; then
+    sed "$2" "$REPO/docs/premises.md" >"$K/docs/premises.md"
+    if cmp -s "$K/docs/premises.md" "$REPO/docs/premises.md"; then no "$name" "the premises plant changed nothing"; return; fi
+  fi
+  cp "$REPO/$s" "$K/$s"
+  if [ -n "$3" ]; then
+    sed "$3" "$REPO/$s" >"$K/$s"
+    if cmp -s "$K/$s" "$REPO/$s"; then no "$name" "the spec plant changed nothing"; return; fi
+  fi
+  sh "$K/scripts/check-premises.sh" >"$T/k.out" 2>&1
+  rc=$?
+  cp "$REPO/$s" "$K/$s"
+  if [ "$rc" -ne "$4" ]; then no "$name" "exit $rc: $(head -n 3 "$T/k.out" | tr '\n' '|')"; return; fi
+  grep -qF -- "$5" "$T/k.out" || { no "$name" "output lacks: $5; has: $(head -n 3 "$T/k.out" | tr '\n' '|')"; return; }
+  ok "$name"
+}
+# kplant <case> <premises.md sed> <mail-sync spec sed, or ''> <want rc> <fixed text>
+kplant() { kplant_in "$MS" "$@"; }
+# ksplant <case> <premises.md sed, or ''> <session-text spec sed, or ''> <want rc> <fixed text> (node SX-10)
+ksplant() { kplant_in "$TS" "$@"; }
+# sp6failed <evidence text>: a sed that makes the SP6 row failed, with one evidence path and the text.
+sp6failed() { printf 's/^| SP6 | .*$/| SP6 | planted | git | 2.50.1 | 2026-11-27 | failed | `fixtures\\/mail-sync\\/sp1.txt`: %s |/' "$1"; }
+NOANS="check-premises: SP6: failed, but the evidence names no work node"
+kplant "K17 git header missing" '/^git: /d' '' 1 \
+  "check-premises: SP1: agent 'git' has no header line 'git: <version>' before the first '## ' of docs/premises.md"
+kplant "K18 SP1 row missing" '/^| SP1 |/d' '' 1 "check-premises: SP1: expected exactly one row, found 0"
+kplant "K19 SP4 result pending" 's/^\(| SP4 | .*| 2026-11-27 | \)verified |/\1pending |/' '' 1 \
+  "check-premises: SP4: result 'pending' is not verified or failed"
+kplant "K20 SP3 without its S§20 item" 's/^\(| SP3 | .*\) |$/\1 Planted. |/' 's/^- \*\*SP3\*\* /- SP3 /' 1 \
+  "check-premises: SP3: the mail-sync spec S§20 has no item **SP3**"
+kplant "K21 failed SP6 names a real work node" "$(sp6failed 'answered by node MS-13.')" '' 0 "check-premises: ok"
+kplant "K22 failed SP6 names node ids only as substrings" "$(sp6failed 'see XMS-13, MS-130 and MS-13x.')" '' 1 "$NOANS"
+kplant "K23 failed SP6 names no node and no spec change" "$(sp6failed 'no answer yet.')" '' 1 "$NOANS"
+kplant "K24 failed SP6 names a spec change whose change-log line names SP6" "$(sp6failed 'answered by S§18.')" '' 0 \
+  "check-premises: ok"
+kplant "K25 failed SP6 names a spec section whose change-log lines do not name SP6" \
+  "$(sp6failed 'see S§8.3 and S§1.')" '' 1 "$NOANS"
+# CR line ends (a file saved with CRLF) never give a header value: the file is refused (phase-4 rule). The sed
+# script is POSIX (no GNU `\|` or `\r`): one command per header name, and the CR byte is made with printf.
+KCR=$(printf '\r')
+K26SED=""
+for h in 'Claude Code' OpenCode act-lite tmux git; do
+  K26SED="${K26SED:+$K26SED;}s/^\\($h: .*\\)\$/\\1$KCR/"
+done
+kplant "K26 header lines with CRLF ends" "$K26SED" '' 1 \
+  "check-premises: docs/premises.md has CRLF line endings"
+
+# --- K (node SX-10): ST rows and the ST arm (session text design T§12.1 item 4, T§17 check 13) -----------
+kcase K27 ST1 'Claude Code' '2\.1\.332' 2.1.327 1 "ST1: version '2.1.327' is below the header's '2.1.328' for Claude Code"
+kcase K28 ST3 OpenCode '1\.18\.16' 1.18.20 0 "check-premises: ok"
+ksplant "K29 the ST rows as recorded" '' '' 0 "SP6 ST1 ST2 ST3 ST4)"
+ksplant "K30 ST2 row missing" '/^| ST2 |/d' '' 1 "check-premises: ST2: expected exactly one row, found 0"
+ksplant "K31 ST3 result pending" 's/^\(| ST3 | .*| 2026-11-25 | \)verified |/\1pending |/' '' 1 \
+  "check-premises: ST3: result 'pending' is not verified or failed"
+ST4F='s/^\(| ST4 | .*| 2026-11-25 | \)verified |/\1failed |/'
+# stnote <note>: a sed that puts <note> at the end of the T§12.1 line "Checked by hand (T§12.2), one result per id:".
+stnote() { printf 's/^\\(Checked by hand (T.*one result per id:\\)$/\\1 %s/' "$1"; }
+NONOTE="check-premises: ST4: failed, but the session-text spec has no dated note *(Note YYYY-MM-DD, P3-15, ST4: …)*"
+ksplant "K32 failed ST4 with no note" "$ST4F" '' 1 "$NONOTE"
+ksplant "K33 failed ST4 with its P3-15 note in T§12.1" "$ST4F" "$(stnote '*(Note 2026-11-25, P3-15, ST4: failed)*')" 0 \
+  "check-premises: ok"
+ksplant "K34 failed ST4 with a note for ST3 only" "$ST4F" "$(stnote '*(Note 2026-11-25, P3-15, ST3: failed)*')" 1 "$NONOTE"
+ksplant "K35 failed ST4 with an N2 note" "$ST4F" "$(stnote '*(Note 2026-11-25, N2, ST4: failed)*')" 1 "$NONOTE"
+# SX-10 review F5: the note counts only in T§12.1 (T§12.1 item 3), with a real date; its text may hold ")".
+ksplant "K36 failed ST4 with its note only in the change log" "$ST4F" \
+  '/^## Change log$/a *(Note 2026-11-25, P3-15, ST4: failed)*' 1 "$NONOTE"
+ksplant "K37 failed ST4 with its note only in a T§12.2 code block" "$ST4F" \
+  '/^### 12\.2 /,/^```sh$/{/^```sh$/a # *(Note 2026-11-25, P3-15, ST4: failed)*
+}' 1 "$NONOTE"
+ksplant "K38 failed ST4 with a note dated 0000-99-99" "$ST4F" "$(stnote '*(Note 0000-99-99, P3-15, ST4: failed)*')" 1 "$NONOTE"
+ksplant "K39 failed ST4 with a T§12.1 note whose text holds )" "$ST4F" \
+  "$(stnote '*(Note 2026-11-25, P3-15, ST4: failed (see SX-9))*')" 0 "check-premises: ok"
+
+# --- K (node FX-32): a failed P or Q row's dated N2 note may hold ")" (spec §19, §19a; P6a also §10.5) -------
+ZS=docs/specs/2026-11-18-zygo-design.md
+# kzplant <case> <premises.md sed, or ''> <zygo spec sed, or ''> <want rc> <fixed text>
+kzplant() { kplant_in "$ZS" "$@"; }
+P2F='s/^\(| P2 | .*| 2026-11-18 | \)verified |/\1failed |/'
+Q3F='s/^\(| Q3 | .*| 2026-11-18 | \)verified |/\1failed |/'
+P2Q3F="$P2F;$Q3F"
+# znotes <P2 note> <Q3 note>: a sed that puts the P2 note on a line of its own in §19 (after the line that
+# names PW1-PW17) and the Q3 note on a line of its own in §19a (after the Q1 note).
+znotes() { printf '/^The workspace premises PW1-PW17/a %s\n/^\\*(Note 2026-11-18, N2, Q1:/a %s\n' "$1" "$2"; }
+kzplant "K40 failed P2 and Q3 with §19 and §19a notes whose text holds )" "$P2Q3F" \
+  "$(znotes '*(Note 2026-11-28, N2, P2: failed (see FX-32))*' '*(Note 2026-11-28, N2, Q3: failed (see FX-32))*')" 0 \
+  "check-premises: ok"
+kzplant "K41 failed P6a with §19 and §10.5 notes whose text holds )" '' 's/(Note 2026-11-18, N2, P6a: /&(see P6) /' 0 \
+  "check-premises: ok"
+kzplant "K42 failed P6a with only its §10.5 note holding )" '' \
+  '/^- \*\*Source file\*\*/s/(Note 2026-11-18, N2, P6a: /&(see P6) /' 0 "check-premises: ok"
+kzplant "K43 failed P2 with a note that holds ) but has no closing )*" "$P2Q3F" \
+  "$(znotes '*(Note 2026-11-28, N2, P2: failed (see FX-32)' '*(Note 2026-11-28, N2, Q3: failed (see FX-32))*')" 1 \
+  "check-premises: P2: failed, but spec §19 has no dated note *(Note YYYY-MM-DD, N2, P2: …)*"
+kzplant "K44 failed Q3 with a note that holds ) but has no closing )*" "$P2Q3F" \
+  "$(znotes '*(Note 2026-11-28, N2, P2: failed (see FX-32))*' '*(Note 2026-11-28, N2, Q3: failed (see FX-32)')" 1 \
+  "check-premises: Q3: failed, but spec §19a has no dated note *(Note YYYY-MM-DD, N2, Q3: …)*"
+kzplant "K45 failed Q3 alone with a §19a note whose text holds )" "$Q3F" \
+  '/^\*(Note 2026-11-18, N2, Q1:/a *(Note 2026-11-28, N2, Q3: failed (see FX-32))*' 0 "check-premises: ok"
+# FX-32 review F1/F2: the text runs to its own ")*"; outside a code span it holds no "*" (no start of another note,
+# no italic span) and no ")*". An unclosed note is not closed by a later ")*" on its line.
+P2MSG="check-premises: P2: failed, but spec §19 has no dated note *(Note YYYY-MM-DD, N2, P2: …)*"
+Q3MSG="check-premises: Q3: failed, but spec §19a has no dated note *(Note YYYY-MM-DD, N2, Q3: …)*"
+P2OK='*(Note 2026-11-28, N2, P2: failed (see FX-32))*'
+Q3OK='*(Note 2026-11-28, N2, Q3: failed (see FX-32))*'
+kzplant "K46 failed P2 with an unclosed note, then a closed P1 note on its line" "$P2Q3F" \
+  "$(znotes '*(Note 2026-11-28, N2, P2: fallback not written (see FX-32); *(Note 2026-11-18, N2, P1: x)*' "$Q3OK")" 1 \
+  "$P2MSG"
+kzplant "K47 failed Q3 with an unclosed note, then a closed Q1 note on its line" "$P2Q3F" \
+  "$(znotes "$P2OK" '*(Note 2026-11-28, N2, Q3: fallback not written (see FX-32); *(Note 2026-11-18, N2, Q1: x)*')" 1 \
+  "$Q3MSG"
+ksplant "K48 failed ST4 with an unclosed T§12.1 note, then a closed ST3 note on its line" "$ST4F" \
+  "$(stnote '*(Note 2026-11-25, P3-15, ST4: failed (see SX-9); *(Note 2026-11-25, P3-15, ST3: x)*')" 1 "$NONOTE"
+kzplant "K49 failed P2 with an unclosed note whose line ends in *§7.6)*" "$P2Q3F" \
+  "$(znotes '*(Note 2026-11-28, N2, P2: fallback not written, see *§7.6)*' "$Q3OK")" 1 "$P2MSG"
+# FX-32 review F3: a real date shape, as in the ST arm (spec §19 and §19a: Note YYYY-MM-DD).
+kzplant "K50 failed P2 with a note dated 0000-99-99" "$P2Q3F" \
+  "$(znotes '*(Note 0000-99-99, N2, P2: failed)*' "$Q3OK")" 1 "$P2MSG"
+kzplant "K51 failed Q3 with a note dated 0000-99-99" "$P2Q3F" \
+  "$(znotes "$P2OK" '*(Note 0000-99-99, N2, Q3: failed)*')" 1 "$Q3MSG"
+# FX-32 review F5: the PW arm (workspaces spec W§17 notes) has the same note text rule.
+kwplant() { kplant_in "$WS" "$@"; }
+PW6MSG="check-premises: PW6: failed, but the workspaces spec has no dated note *(Note 2026-11-22, <node>, PW6: …)*"
+kwplant "K52 failed PW6 with a W§17 note whose text holds )" '' \
+  's/^\(\*(Note 2026-11-22, P1, PW6: failed on tmux 3\.2a\):/\1 (see W§17):/' 0 "check-premises: ok"
+kwplant "K53 failed PW6 with an unclosed note, then a closed PW15 note on its line" '' \
+  's/^\(\*(Note 2026-11-22, P1, PW6: .*\)\.)\*$/\1 (see W§17); *(Note 2026-11-22, P1, PW15: x)*/' 1 "$PW6MSG"
 
 # --- L (node PRB-1): a LIVE line names the agent version that pinned_agents found, never the pin ----
 # The fallback of each LIVE_VER site in the live scripts is LIVE_CC_VER or LIVE_OC_VER (both set by

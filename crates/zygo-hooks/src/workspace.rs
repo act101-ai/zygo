@@ -9,8 +9,11 @@
 //! writes one line, to the session log for the session folder's files and to `errors.log` for the state folder's,
 //! and the hook exits 0 (AU56, D14). The `session` event never changes `activity.json`: an open turn stays busy until
 //! its stop, the agent exit, the drain timeout or `down --now` (D5). `session` (main loop), `prompt`, `stop` and
-//! `tool-end` start the rate-limited mail sync child (mail sync design S§8.1, S§8.4, S-C1). No wait here is longer than the 1 s lock bounds
-//! of AU56 and W§7.3, and nothing here ends or removes a session, pane, member, turn or file (D19).
+//! `tool-end` start the rate-limited mail sync child (mail sync design S§8.1, S§8.4, S-C1). Each lock wait here, and
+//! the proxy status read of the mail wake, is at most 1 s (AU56, W§7.3, M§7.3 "Waits"; the wake's
+//! `mail_wake::HOOK_BOUND`), and each tmux call of the mail wake is at most `mux::BOUND` (2 s). The OpenCode `stop`
+//! only schedules its mail wake with one tmux call, so the wake's waits run in the `mail-wake` job that tmux starts
+//! (FX-35 F4). Nothing here ends or removes a session, pane, member, turn or file (D19).
 
 use std::ffi::OsString;
 use std::fs;
@@ -21,9 +24,10 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
-use serde_json::{json, Value};
+use serde_json::Value;
 use zygo_core::esc;
-use zygo_core::hook::{error_line, slash_dispatch, HookOutput, SlashDispatch};
+use zygo_core::client::SessionText;
+use zygo_core::hook::{error_line, slash_dispatch, HookOutput, HookReply, SlashDispatch};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{ResumeNote, SessionView};
@@ -33,13 +37,30 @@ use zygo_mail_sync::public::LsRemote;
 use zygo_mail_sync::spawn::ChildSpawner;
 use zygo_workspace::activity::{self, Activity};
 use zygo_workspace::identity::{valid_pane_key, valid_ws_id};
+use std::time::SystemTime;
+use zygo_config::MailConfig;
+use zygo_workspace::mail::wake::{self as mail_wake, Defer, Outcome, Probe, Ready, TmuxDefer};
 use zygo_workspace::mail::{mail_dir, store};
+use zygo_workspace::mux::tmux::Tmux;
+use zygo_workspace::mux::Multiplexer;
+use zygo_workspace::state::Workspace;
 use zygo_workspace::snapshot;
 use zygo_workspace::state::{MemberRecord, MemberState, Phase, StateError, Store};
 
 /// The `--event` values of `zygo hook workspace`.
-pub const EVENTS: [&str; 8] =
-    ["session", "prompt", "stop", "pre-tool", "tool-end", "session-end", "subagent-start", "subagent-stop"];
+pub const EVENTS: [&str; 11] = [
+    "session",
+    "prompt",
+    "stop",
+    "pre-tool",
+    "tool-end",
+    "session-end",
+    "subagent-start",
+    "subagent-stop",
+    "message",
+    "message-seen",
+    "mail-wake",
+];
 
 /// The deny reason of an `Agent` call while `down` drains (W§9.2).
 pub const DRAINING: &str = "zygo: workspace is draining for down; finish your turn";
@@ -242,16 +263,244 @@ pub fn mark_busy(paths: &Paths, env: &dyn Fn(&str) -> Option<OsString>, bound: D
 /// ML-10 D4). A member with `[features] mail` off (`view.mail`) has no mail tools: 0, and `mail/` is not read (M§7.1,
 /// M§7.2, M§8; ML-10 review R1).
 fn unread_mail(c: &Ctx) -> usize {
+    unread_ids(c).len()
+}
+
+/// The ids of the unread messages of the member, oldest first, by the rules of `unread_mail` (an error or mail off:
+/// none).
+fn unread_ids(c: &Ctx) -> Vec<String> {
     if !c.view.mail {
-        return 0;
+        return Vec::new();
     }
-    match store::unread(&mail_dir(c.paths, &c.ws_id), &c.pane) {
-        Ok(n) => n,
+    match store::unread_ids(&mail_dir(c.paths, &c.ws_id), &c.pane) {
+        Ok(ids) => ids,
         Err(e) => {
             error_line(&format!("workspace hook {}: {e}", c.event));
-            0
+            Vec::new()
         }
     }
+}
+
+/// The file of the session folder that holds the ids of the unread messages that this launch announced to the
+/// OpenCode member: by the `message` line or by a turn-end wake (M§7.2, M§7.3; FX-33 review F1). A JSON array of ids.
+const MAIL_SEEN: &str = "mail-seen.json";
+
+/// The file of the session folder that holds the ids that the last `message` line named, until the plugin's
+/// `message-seen` call says that the line reached it (M§7.2; FX-35). A JSON array of ids.
+const MAIL_OFFERED: &str = "mail-offered.json";
+
+/// The ids of the id file `name` of the session folder; a missing file, or one that cannot be read or parsed, holds
+/// none (the next turn end then wakes at most once more, C6). A read error writes one session-log line.
+fn id_file(c: &Ctx, name: &str) -> Vec<String> {
+    match read_session_file(&c.dir.root.join(name)) {
+        Ok(Some(b)) => serde_json::from_slice(&b).unwrap_or_default(),
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            slog(c.dir, c.event, &format!("{e:#}"));
+            Vec::new()
+        }
+    }
+}
+
+/// Writes `ids` to the id file `name` of the session folder (temporary file, then rename; `0600`); a failure writes
+/// one session-log line.
+fn set_id_file(c: &Ctx, name: &str, ids: &[String]) {
+    let written = serde_json::to_vec(ids)
+        .map_err(anyhow::Error::from)
+        .and_then(|b| zygo_core::session_dir::write_atomic(&c.dir.root.join(name), &b));
+    if let Err(e) = written {
+        slog(c.dir, c.event, &format!("{name} not written: {e:#}"));
+    }
+}
+
+/// The announced ids of `MAIL_SEEN`.
+fn mail_seen(c: &Ctx) -> Vec<String> {
+    id_file(c, MAIL_SEEN)
+}
+
+/// Writes `ids` as the announced ids.
+fn set_mail_seen(c: &Ctx, ids: &[String]) {
+    set_id_file(c, MAIL_SEEN, ids);
+}
+
+/// The plugin's `message-seen` call (M§7.2; FX-35): the line of the last `message` call reached the plugin, so the
+/// offered ids that are still in `new/` join the announced ones (`MAIL_SEEN` := (announced ∪ offered) ∩ `new/`), and
+/// `MAIL_OFFERED` is removed. No offered file: nothing changes.
+fn ack_offered(c: &Ctx) {
+    let path = c.dir.root.join(MAIL_OFFERED);
+    if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+        return;
+    }
+    let offered = id_file(c, MAIL_OFFERED);
+    let mut seen = mail_seen(c);
+    seen.extend(offered);
+    let ids: Vec<String> = unread_ids(c).into_iter().filter(|i| seen.contains(i)).collect();
+    set_mail_seen(c, &ids);
+    if let Err(e) = fs::remove_file(&path) {
+        slog(c.dir, c.event, &format!("{MAIL_OFFERED} not removed: {e}"));
+    }
+}
+
+/// True when `id` is the OpenCode main session that the plugin's `session` call recorded for the member
+/// (`member.agent_session`, AU104). A child session is never recorded (AU27), so a child's user message gets no line
+/// whatever the order in which the plugin saw its events (FX-33 review). No `workspace.json` or no record: false.
+fn main_session(c: &Ctx, id: Option<&str>) -> bool {
+    let Some(id) = id else { return false };
+    matches!(c.store.read(), Ok(Some(ws)) if ws.members.get(&c.pane).and_then(|m| m.agent_session.as_deref()) == Some(id))
+}
+
+/// True in phase `draining`, `stopping` or `down`, when no wake is sent (M§9; FX-35 F3: a queued job can run after
+/// `zygo down`).
+fn wake_stopped(c: &Ctx) -> bool {
+    matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping | Phase::Down))
+}
+
+/// Try `try_no` of the wake of the member's own pane (M§7.3) through `turn_wake`, with the `[mail]` config of the user
+/// config (the default when it does not load) and the clock of `sync`. No `workspace.json`: `None`.
+fn own_wake(c: &Ctx, sync: &Env, turn_wake: &dyn TurnWake, try_no: u8) -> Option<Outcome> {
+    let Ok(Some(ws)) = c.store.read() else { return None };
+    let cfg = zygo_config::load(&zygo_config::LoadContext { paths: c.paths.clone(), repo: None, team: None })
+        .map(|m| m.config.mail)
+        .unwrap_or_default();
+    Some(turn_wake.wake(c.paths, &ws, &c.pane, &cfg, sync.clock.now(), try_no))
+}
+
+/// True when `new/` holds an id that this launch has not announced (`MAIL_SEEN`); also the unread ids.
+fn unannounced(c: &Ctx) -> Option<Vec<String>> {
+    let ids = unread_ids(c);
+    let seen = mail_seen(c);
+    ids.iter().any(|i| !seen.contains(i)).then_some(ids)
+}
+
+/// The end of an OpenCode turn (the plugin's `stop` call, AU27; FX-33 review F1, FX-35 F4): when the phase allows a
+/// wake and `new/` holds an id that this launch has not announced, the hook only schedules try 1 of the wake with
+/// tmux (one `run-shell -b`, no delay), so the wake's status read, lock wait and tmux calls run in the tmux job and
+/// not under the plugin's 10 s timer. A schedule that fails writes one `errors.log` line.
+fn schedule_after_turn(c: &Ctx, turn_wake: &dyn TurnWake) {
+    if wake_stopped(c) || unannounced(c).is_none() {
+        return;
+    }
+    let Ok(Some(ws)) = c.store.read() else { return };
+    if let Err(e) = turn_wake.schedule(&ws, &c.dir.root) {
+        elog(c, &format!("mail wake not scheduled: {e:#}"));
+    }
+}
+
+/// M§7.3 for an OpenCode member, try `try_no` of a `mail-wake` job (try 1 from the turn end, 2 to 4 from a retry;
+/// FX-35). A member that was busy when mail came was not woken (M§7.3) and OpenCode has no Stop block (ML-10 D1), so
+/// when `new/` holds an id that this launch has not announced, the hook wakes the member's own pane by the M§7.3
+/// steps (idle rule with the quiet-window and gap deferral, `wake_gap`, pane checks) and, when the wake typed its
+/// text, records the ids as announced, so one arrival gives at most one wake. The wake text is fixed (M-C5); its
+/// prompt then gets the `message` line.
+fn wake_after_turn(c: &Ctx, sync: &Env, turn_wake: &dyn TurnWake, try_no: u8) {
+    let Some(ids) = unannounced(c) else { return };
+    // Only a sent wake announces: after `Deferred`, `Quiet`, `Gap`, `Busy`, `NoPane`, `Mismatch`, `NotLive` or `Failed`
+    // no prompt was typed, so the ids stay unannounced and a retry or a later turn end tries again (FX-33 review).
+    if own_wake(c, sync, turn_wake, try_no) == Some(Outcome::Woken) {
+        set_mail_seen(c, &ids);
+    }
+}
+
+/// The `mail-wake` event (M§7.3; FX-35): the job that a turn end scheduled (try 1) or a deferred wake queued (tries 2
+/// to `MAX_TRIES`) with tmux. The payload's `try` must be 1 to `MAX_TRIES`, else one session-log line and nothing.
+/// Nothing in phase `draining`, `stopping` or `down`, with no `workspace.json` (`zygo down` cannot cancel a queued job,
+/// and `zygo ws forget` removes the state), or when the session folder of the job is not the member's live one: the
+/// member started again, and that start's M§7.2 line delivers the mail (FX-35 F3). An OpenCode member: the wake of
+/// `wake_after_turn` with that try; a Claude Code member: a wake of that try only when `new/` is not empty.
+fn mail_wake_event(c: &Ctx, payload: &Value, sync: &Env, turn_wake: &dyn TurnWake) {
+    let try_no = match payload.get("try").and_then(Value::as_u64) {
+        Some(n) if (1..=u64::from(mail_wake::MAX_TRIES)).contains(&n) => n as u8,
+        _ => {
+            let shown = payload.get("try").map_or_else(|| "none".to_string(), |v| esc(&v.to_string()));
+            slog(c.dir, c.event, &format!("try {shown} is not 1 to {}; no wake", mail_wake::MAX_TRIES));
+            return;
+        }
+    };
+    if wake_stopped(c) {
+        return;
+    }
+    let Ok(Some(ws)) = c.store.read() else { return };
+    let live = ws.members.get(&c.pane).and_then(|m| c.store.live_session(m));
+    if live.as_deref() != Some(c.dir.root.as_path()) {
+        return;
+    }
+    // K§6.1.2 concern 4: the session text mode decides the mail delivery. A per-request (plugin) client has no Stop
+    // block and gets the turn-end wake; a start-hook client is woken only while `new/` holds mail.
+    match c.view.agent.spec().session_text {
+        SessionText::PerRequest => wake_after_turn(c, sync, turn_wake, try_no),
+        SessionText::StartHook => {
+            if unread_mail(c) > 0 {
+                own_wake(c, sync, turn_wake, try_no);
+            }
+        }
+    }
+}
+
+/// The wake of one member's own pane from a hook (M§7.3; FX-33 review, FX-35): try `try_no` at the time `now`; its
+/// [`Outcome`] says whether the text was typed. Tests replace it.
+pub trait TurnWake {
+    fn wake(&self, paths: &Paths, ws: &Workspace, key: &str, cfg: &MailConfig, now: SystemTime, try_no: u8) -> Outcome;
+    /// Queues try 1 of the wake of the member of the live session folder `session_dir` with no delay, so the wake's
+    /// waits and tmux calls run outside the calling hook (FX-35 F4).
+    fn schedule(&self, ws: &Workspace, session_dir: &Path) -> anyhow::Result<()>;
+}
+
+/// The production hook wake: [`turn_wake_with`] through the tmux program `tmux`, with [`TmuxDefer`] for the zygo
+/// program `zygo`.
+pub struct TmuxTurnWake {
+    pub tmux: PathBuf,
+    pub zygo: PathBuf,
+}
+
+impl TmuxTurnWake {
+    fn defer(&self) -> TmuxDefer {
+        TmuxDefer { tmux: self.tmux.clone(), zygo: self.zygo.clone() }
+    }
+}
+
+impl TurnWake for TmuxTurnWake {
+    fn wake(&self, paths: &Paths, ws: &Workspace, key: &str, cfg: &MailConfig, now: SystemTime, try_no: u8) -> Outcome {
+        let mux = Tmux::new(self.tmux.clone(), ws.tmux_socket.clone());
+        turn_wake_with(paths, ws, key, cfg, now, &mux, &self.defer(), try_no)
+    }
+
+    /// One `run-shell -b` of try 1 with `sleep 0` on the workspace's tmux server: one tmux call, at most `mux::BOUND`.
+    fn schedule(&self, ws: &Workspace, session_dir: &Path) -> anyhow::Result<()> {
+        self.defer().defer(ws, session_dir, Duration::ZERO, 1)
+    }
+}
+
+/// The AU26 rule of a hook wake ([`mail_wake::ready_at`] with the status bound [`mail_wake::HOOK_BOUND`]) at the
+/// fixed clock `.0`.
+struct HookProbe(SystemTime);
+
+impl Probe for HookProbe {
+    fn idle(&self, session_dir: &Path) -> bool { self.ready(session_dir, self.0) == Ready::Idle }
+    fn now(&self) -> SystemTime { self.0 }
+    fn ready(&self, session_dir: &Path, now: SystemTime) -> Ready {
+        mail_wake::ready_at(session_dir, now, mail_wake::HOOK_BOUND)
+    }
+}
+
+/// Try `try_no` of the wake of the member `key` from a hook at `now` (M§7.3; FX-35): [`mail_wake::wake`] through
+/// `mux` with the AU26 rule at `now`, the status read and the wake lock each bounded by [`mail_wake::HOOK_BOUND`]
+/// (M§7.3 "Waits"), then [`mail_wake::settle`] with `defer`, so a wake in the quiet window queues the next try. A
+/// `wake_gap` that does not parse is 30 s, with one `errors.log` line, as the wake after a send (A7).
+#[allow(clippy::too_many_arguments)]
+pub fn turn_wake_with(
+    paths: &Paths, ws: &Workspace, key: &str, cfg: &MailConfig, now: SystemTime, mux: &dyn Multiplexer,
+    defer: &dyn Defer, try_no: u8,
+) -> Outcome {
+    let store = Store::open(paths, &ws.id);
+    let gap = zygo_config::parse_duration(&cfg.wake_gap).unwrap_or_else(|| {
+        store.log_error(&format!(
+            "mail wake: [mail] wake_gap \"{}\" is not <n>s, <n>m, <n>h or <n>d; using 30s",
+            esc(&cfg.wake_gap)
+        ));
+        Duration::from_secs(30)
+    });
+    let out = mail_wake::wake(&store, ws, mux, key, gap, &HookProbe(now), mail_wake::HOOK_BOUND);
+    mail_wake::settle(&store, ws, key, out, defer, try_no, gap, now)
 }
 
 /// The main loop: the input object has no `agent_id` key (W§9.1, the test of W§8.3; D5).
@@ -262,8 +511,9 @@ fn main_loop(p: &Value) -> bool {
 /// `zygo hook workspace --event <event>` (W§9.1, D4, D5). It checks the event, then reads `ZYGO_SESSION_DIR`
 /// through `env` (none or empty: nothing), then parses the input; a prompt line that `zygo hook prompt` consumes ends
 /// here (D4, R1); then the session folder, the view and the marker. `pre-tool` can give the deny JSON of W§9.2, a
-/// Claude Code `prompt` the block JSON of AU86 or the mail delivery line (M§7.2), and a Claude Code `stop` the mail
-/// block JSON of M§7.1; every other call gives `None`. `session` (main loop), `prompt`, `stop` and `tool-end` start the
+/// Claude Code `prompt` the block JSON of AU86 or the mail delivery line (M§7.2), a Claude Code `stop` the mail
+/// block JSON of M§7.1, and a main-loop `message` (the OpenCode plugin's `chat.message` call, M§7.2; FX-33) the
+/// delivery line as plain text while `new/` holds mail; every other call gives `None`. `session` (main loop), `prompt`, `stop` and `tool-end` start the
 /// mail sync child when sync is on and the gap has passed; a child that does not start changes no output (S§8.1,
 /// S§8.4, S-C1). The dispatcher is the one that the `zygo` binary registers (`slash_dispatch`).
 pub fn run(
@@ -284,6 +534,24 @@ pub fn run_with(
 pub fn run_with_sync(
     event: &str, stdin: &[u8], paths: &Paths, env: &dyn Fn(&str) -> Option<OsString>, zygo: &Path,
     dispatch: Option<SlashDispatch>, sync: &Env,
+) -> anyhow::Result<Option<String>> {
+    run_with_wake(
+        event,
+        stdin,
+        paths,
+        env,
+        zygo,
+        dispatch,
+        sync,
+        &TmuxTurnWake { tmux: tmux_program(), zygo: zygo.to_path_buf() },
+    )
+}
+
+/// `run_with_sync` with the OpenCode turn-end wake `turn_wake` (M§7.3; FX-33 review).
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_wake(
+    event: &str, stdin: &[u8], paths: &Paths, env: &dyn Fn(&str) -> Option<OsString>, zygo: &Path,
+    dispatch: Option<SlashDispatch>, sync: &Env, turn_wake: &dyn TurnWake,
 ) -> anyhow::Result<Option<String>> {
     if !EVENTS.contains(&event) {
         bail!("workspace: unknown event \"{}\"", esc(event));
@@ -312,7 +580,7 @@ pub fn run_with_sync(
             if payload.get("tool_name").and_then(Value::as_str) == Some("Agent")
                 && let Some(reason) = deny_reason(&c)
             {
-                return Ok(Some(deny_json(reason)));
+                return Ok(Some(deny_json(c.view.agent, reason)));
             }
             if main {
                 change(&c, &mut |a| a.tools_running = a.tools_running.saturating_add(1));
@@ -322,25 +590,27 @@ pub fn run_with_sync(
         "prompt" => {
             // AU86, D4: a Claude Code prompt while `down` holds `op.lock` in `stopping` is blocked and changes
             // nothing; an OpenCode prompt is never blocked, and `draining` blocks no prompt.
-            if matches!(c.view.agent, Agent::ClaudeCode)
+            if c.view.agent.spec().blocks_prompt_while_stopping
                 && c.store.phase_unlocked() == Some(Phase::Stopping)
                 && !c.store.op_lock_free()
             {
-                return Ok(Some(json!({"decision": "block", "reason": STOPPING}).to_string()));
+                let block = HookReply::Block { reason: STOPPING, suppress_prompt: false };
+                return Ok(Some((c.view.agent.spec().hook_output)(&block).to_string()));
             }
             if main {
                 change(&c, &mut start_turn);
                 // M§7.2, ML-10 D3: a Claude Code prompt adds the delivery line; the OpenCode plugin drops this output
-                // and gets the line from the per-request session text.
-                if matches!(c.view.agent, Agent::ClaudeCode) {
-                    let n = unread_mail(&c);
-                    if n > 0 {
-                        let line = crate::mail::delivery_line(n);
-                        return Ok(Some(
-                            json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": line}})
-                                .to_string(),
-                        ));
+                // and gets the line from its `chat.message` call (the `message` event, FX-33).
+                match c.view.agent.spec().session_text {
+                    SessionText::StartHook => {
+                        let n = unread_mail(&c);
+                        if n > 0 {
+                            let line = crate::mail::delivery_line(n);
+                            let reply = HookReply::Context { event: "UserPromptSubmit", text: &line };
+                            return Ok(Some((c.view.agent.spec().hook_output)(&reply).to_string()));
+                        }
                     }
+                    SessionText::PerRequest => {}
                 }
             }
         }
@@ -353,14 +623,43 @@ pub fn run_with_sync(
             {
                 let n = unread_mail(&c);
                 if n > 0 && !matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) {
-                    return Ok(Some(crate::mail::stop_block(n)));
+                    return Ok(Some(crate::mail::stop_block_for(c.view.agent.spec(), n)));
                 }
             }
             change(&c, &mut |a| {
                 a.busy = false;
                 a.tools_running = 0;
-            })
+            });
+            // M§7.3 (FX-33 review F1, FX-35 F4): after the clear, so the wake sees an idle member; the turn end
+            // schedules try 1 with tmux and does not wake here.
+            match c.view.agent.spec().session_text {
+                SessionText::PerRequest => schedule_after_turn(&c, turn_wake),
+                SessionText::StartHook => {}
+            }
         }
+        // M§7.2 (FX-33, FX-35): the OpenCode plugin's `chat.message` call for a user message. Only for the recorded
+        // main session (`main_session`), it gives the delivery line, which the plugin adds to that message, so the
+        // per-request session text holds no mail line, and records the ids as offered (`MAIL_OFFERED`); they count as
+        // announced only at the plugin's `message-seen` call. It changes nothing in `activity.json` and starts no
+        // sync child (the turn's `prompt` does). A mail read error is ML-10 D4.
+        "message" if main => {
+            if main_session(&c, payload_id(&payload, "sessionID")) {
+                let ids = unread_ids(&c);
+                if !ids.is_empty() {
+                    set_id_file(&c, MAIL_OFFERED, &ids);
+                    return Ok(Some(crate::mail::delivery_line(ids.len())));
+                }
+            }
+        }
+        // M§7.2 (FX-35): the plugin added the `message` line to the user message; only for the recorded main session.
+        "message-seen" if main => {
+            if main_session(&c, payload_id(&payload, "sessionID")) {
+                ack_offered(&c);
+            }
+        }
+        // M§7.3 (FX-35): the retry of a deferred wake, run by tmux. It changes nothing in `activity.json` and starts
+        // no sync child.
+        "mail-wake" if main => mail_wake_event(&c, &payload, sync, turn_wake),
         // W§9.1 names no `busy` change for `SessionEnd`.
         "session-end" if main => change(&c, &mut |a| a.tools_running = 0),
         // D5, D8-D10: `session` changes nothing in `activity.json`; it commits and records (one write), then applies
@@ -456,9 +755,9 @@ fn deny_reason(c: &Ctx) -> Option<&'static str> {
     }
 }
 
-fn deny_json(reason: &str) -> String {
-    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
-        .to_string()
+/// The `PreToolUse` refusal with `reason`, rendered for `agent`.
+fn deny_json(agent: Agent, reason: &str) -> String {
+    (agent.spec().hook_output)(&HookReply::Deny { reason }).to_string()
 }
 
 /// The id at `key` of a payload (an agent session id, C8, D9, or a subagent id, D7): a non-empty string; a missing
@@ -725,14 +1024,21 @@ fn bind_note(c: &Ctx, id: &str) {
 /// The member part of `SessionStart` (W§9.1, W§9.4, AU60, AU92, AU104; D11) for the main loop of a member view;
 /// `text` is the session text. The output is the session text, an empty line, item 8 when `view.mail` is on (with the
 /// S§10.4 clause when sync is on and the member cache is not empty), the
-/// state reads and holds a record for the pane, then the note, then the mail delivery line when `view.mail` is on and
-/// `new/` holds mail (M§7.2); empty parts are left out. Claude Code: the whole hook
+/// state reads and holds a record for the pane, then the note, then, for Claude Code only, the mail delivery line
+/// when `view.mail` is on and `new/` holds mail (M§7.2); empty parts are left out. OpenCode gets the delivery line in
+/// the user turn through the `message` event, so its per-request text does not change with the unread count and
+/// stays in the cached prefix (base design §10.4, session text design T§11; FX-33). The OpenCode note is shown only
+/// while its inputs are not bound to an agent session or are bound to the payload `input.sessionID` (W§9.4, AU72,
+/// AU104; FX-33): until the plugin's `session` call removes inputs of another session (D10), they are not shown to
+/// this one, and a payload with no id shows bound inputs to no session. Claude Code: the whole hook
 /// output is written to `out` and flushed first (a write error returns `Err` with nothing written to any file), then
 /// the member record is written (D8, D9), then the note inputs are removed from the view when it held them; the result
 /// is `None`; for the main loop the mail sync child then starts by the gap, and a child that does not start changes no
 /// output (S§8.1 row 2, S§8.4, S-C1). OpenCode adds the session text to every model request, so the result is
-/// `Some(output)` and nothing is written: the plugin's `session` call owns the record, the note rule (D10) and the
-/// sync start.
+/// `Some(output)` and nothing is written but the item 8 store: the plugin's `session` call owns the record, the note
+/// rule (D10) and the sync start. For OpenCode with a payload `input.sessionID`, item 8 comes from
+/// `session_start::fixed_item`: built at the first request of that session id and reused as it is by its later
+/// requests (M§8a item 1, FX-9); a payload with no id builds it at each request.
 pub fn session_start(
     payload: &Value, dir: &SessionDir, view: &SessionView, paths: &Paths, zygo: &Path, out: &mut dyn Write, text: &str,
 ) -> anyhow::Result<Option<String>> {
@@ -746,29 +1052,54 @@ pub fn session_start_with_sync(
     sync: &Env,
 ) -> anyhow::Result<Option<String>> {
     // The OpenCode call runs per model request: a marker that fails its check writes no line there (D6).
-    let log = matches!(view.agent, Agent::ClaudeCode);
+    let log = match view.agent.spec().session_text {
+        SessionText::StartHook => true,
+        SessionText::PerRequest => false,
+    };
     let Some(c) = ctx_of("session-start", dir, view.clone(), paths, log) else { return Ok(Some(text.to_string())) };
     let inputs = view.workspace.as_ref().and_then(|w| w.resume_note.as_ref());
     // M§8a item 1: item 8 after the mechanics text, before the resume note, from `workspace.json` read at this start,
     // with the S§10.4 clause when sync is on and the member cache is not empty.
     // A read error or no state gives no item and no line of its own (record_session's read writes the one line, C6).
-    let item = if view.mail { c.store.read().ok().flatten().and_then(|ws| crate::mail::session_item_with(&ws, &c.pane, &crate::mail::remote_addresses(c.paths, &c.ws_id, &ws.name))) } else { None };
-    // M§7.2, ML-10 D5: the mail delivery line comes after the resume note while `new/` holds mail.
-    let line = match unread_mail(&c) {
-        0 => None,
-        n => Some(crate::mail::delivery_line(n)),
+    let mut built = || c.store.read().ok().flatten().and_then(|ws| crate::mail::session_item_with(&ws, &c.pane, &crate::mail::remote_addresses(c.paths, &c.ws_id, &ws.name)));
+    // FX-9: OpenCode calls this per model request; the main-loop SessionStart of M§8a item 1 is the first request of
+    // an OpenCode session id, and later requests of that id reuse its stored item 8.
+    let mode = view.agent.spec().session_text;
+    let item = match (view.mail, mode, payload.pointer("/input/sessionID").and_then(Value::as_str)) {
+        (false, ..) => None,
+        // A store that cannot be used builds item 8 and writes no line (D6).
+        (true, SessionText::PerRequest, Some(id)) => crate::session_start::fixed_item(dir, id, &mut built),
+        (true, ..) => built(),
     };
-    let output = [Some(text.to_string()), item, inputs.and_then(note), line]
+    // M§7.2, ML-10 D5: the Claude Code mail delivery line comes after the resume note while `new/` holds mail. OpenCode
+    // gets it from the `message` event and does not read `mail/` here (FX-33).
+    let line = match mode {
+        SessionText::StartHook => match unread_mail(&c) {
+            0 => None,
+            n => Some(crate::mail::delivery_line(n)),
+        },
+        SessionText::PerRequest => None,
+    };
+    // W§9.4, AU104 (FX-33): OpenCode shows the note only to the agent session its inputs are bound to.
+    let shown = inputs.filter(|n| match mode {
+        SessionText::StartHook => true,
+        SessionText::PerRequest => match n.agent_session.as_deref() {
+            None => true,
+            Some(owner) => payload.pointer("/input/sessionID").and_then(Value::as_str) == Some(owner),
+        },
+    });
+    let output = [Some(text.to_string()), item, shown.and_then(note), line]
         .into_iter()
         .flatten()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    match view.agent {
-        Agent::ClaudeCode => {
-            let rendered = HookOutput::Json(
-                json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": output}}),
-            )
+    match view.agent.spec().session_text {
+        SessionText::StartHook => {
+            let rendered = HookOutput::Json((view.agent.spec().hook_output)(&HookReply::Context {
+                event: "SessionStart",
+                text: &output,
+            }))
             .to_stdout();
             out.write_all(rendered.as_bytes())?;
             out.flush()?;
@@ -783,6 +1114,6 @@ pub fn session_start_with_sync(
             }
             Ok(None)
         }
-        Agent::OpenCode => Ok(Some(output)),
+        SessionText::PerRequest => Ok(Some(output)),
     }
 }
