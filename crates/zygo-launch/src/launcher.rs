@@ -854,7 +854,7 @@ struct Finish<'a> {
     paths: &'a Paths,
     /// The lock on `pid` (U3): dropped after `drop` ran `finish`, so `zygo usage --sync` skips the session until its
     /// rows are fetched.
-    _pid: std::fs::File,
+    _pid: Option<zygo_core::file_lock::FileLock>,
 }
 
 impl Drop for Finish<'_> {

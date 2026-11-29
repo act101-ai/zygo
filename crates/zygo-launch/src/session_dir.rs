@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
+use zygo_core::file_lock::{FileLock, Mode, NotLocked};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_proxy::Url;
@@ -23,9 +24,9 @@ impl std::fmt::Display for Taken {
 impl std::error::Error for Taken {}
 
 /// Creates `<sessions>/<session>` (0700; refused with [`Taken`] when it exists), then `pid` (this process id) with its
-/// lock taken (U3), then `token` (0600) and `url`. The session is live while the returned file is open; Rust opens it
-/// close-on-exec, so the agent does not inherit the lock.
-pub(crate) fn open(paths: &Paths, session: &str, token: &str, url: &Url) -> anyhow::Result<(SessionDir, File)> {
+/// lock taken (U3), then `token` (0600) and `url`. The session is live while the returned lock is held; its drop
+/// unlocks before the close (§4 C11). `None` when the lock failed with an error other than held (V3).
+pub(crate) fn open(paths: &Paths, session: &str, token: &str, url: &Url) -> anyhow::Result<(SessionDir, Option<FileLock>)> {
     SessionDir::new(paths.sessions_dir.clone()).create()?; // the parents, each new one 0700 (N-1)
     let sd = SessionDir::new(paths.sessions_dir.join(session));
     #[cfg(unix)]
@@ -39,9 +40,20 @@ pub(crate) fn open(paths: &Paths, session: &str, token: &str, url: &Url) -> anyh
     // Not recursive: an existing directory (or one that differs only in case) is another session's (B-1).
     b.create(&sd.root).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { anyhow::Error::new(Taken) } else { e.into() })?;
     sd.create()?; // exists now; sets 0700 against the umask
-    let mut pid = File::create(sd.root.join(crate::serve_client::PID_FILE))?;
-    lock_or_log(&sd, fs4::FileExt::try_lock(&pid))?;
-    write!(pid, "{}", std::process::id())?;
+    let pid = File::create(sd.root.join(crate::serve_client::PID_FILE))?;
+    let pid = match FileLock::try_lock(pid, Mode::Exclusive) {
+        Ok(l) => {
+            let mut f = l.file();
+            write!(f, "{}", std::process::id())?;
+            Some(l)
+        }
+        Err(NotLocked { mut file, error }) => {
+            // A `WouldBlock` stops the launch; another error is logged and the launch goes on (V3).
+            lock_or_log(&sd, Err(error))?;
+            write!(file, "{}", std::process::id())?;
+            None
+        }
+    };
     sd.write_token(token)?;
     std::fs::write(sd.url(), url.as_str())?;
     Ok((sd, pid))
