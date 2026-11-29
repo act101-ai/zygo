@@ -274,7 +274,7 @@ impl Drop for Hold {
 }
 
 /// Starts `ws run` with `env` and the member gate (D9, `ZYGO_TEST_MEMBER_GATE`) held at `point`; returns once `ws run`
-/// is there.
+/// is there. When `ws run` exits before it gets there, the test fails at once with its exit status and stderr.
 fn held_ws_run(h: &Harness, point: &str, env: &[(&'static str, OsString)]) -> (Guarded, Hold) {
     let gate = h.root().join("gate");
     let hold = Hold::new(&gate, point);
@@ -283,6 +283,10 @@ fn held_ws_run(h: &Harness, point: &str, env: &[(&'static str, OsString)]) -> (G
     let child = Guarded::spawn(h.zygo(&WS_RUN, &pairs(&env)));
     let t0 = Instant::now();
     while !gate.join(point).exists() {
+        if child.has_exited("ws run") {
+            let o = child.output("ws run");
+            panic!("ws run exited before the hold point {point} ({}): {}", o.status, text(&o.stderr));
+        }
         assert!(t0.elapsed() < Duration::from_secs(60), "ws run never reached the hold point {point}");
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -448,6 +452,29 @@ fn an_opencode_resume_makes_the_program_folder_only_past_the_gate() {
     assert!(program_dir(&h).join(a.spec().program).exists(), "the pane past the gate made no program folder");
     drop(child);
     drop(hold);
+}
+
+#[test] // PR #286 review round 1 F1, W§8.2 step 1a, K§6.2.7: `ws run --shell` starts no client, so a pane whose saved
+// client is below the bar runs the update check and opens the shell of step 8 in its cwd, with no gate text
+fn ws_run_shell_on_a_pane_below_the_bar_runs_the_update_check_and_opens_the_shell() {
+    let mut checked = 0;
+    for a in clients() {
+        let h = Harness::no_tmux();
+        seed_pane(&h, &member_of(&h, a, Start::Resume));
+        let mut env = ws_run_env(&h);
+        env.push((BELOW_BAR, a.spec().id.into()));
+        let mut args = WS_RUN.to_vec();
+        args.push("--shell");
+        let o = run(&h, &args, &env);
+        let err = text(&o.stderr);
+        assert!(!err.contains("conformance bar"), "{a}: {err}");
+        assert!(!err.contains("launch failed before the agent started"), "{a}: {err}");
+        assert!(update_cache(&h).exists(), "{a}: the update check did not run");
+        let cwd = std::fs::read_to_string(h.root().join("shell/cwd")).unwrap();
+        assert_eq!(cwd.trim_end(), h.repo().to_str().unwrap(), "{a}: the shell of step 8");
+        checked += 1;
+    }
+    assert_eq!(checked, Agent::COUNT);
 }
 
 /// A dead session folder under the sessions folder of the harness, every entry changed 25 hours ago, no lock on its

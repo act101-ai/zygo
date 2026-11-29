@@ -134,6 +134,11 @@ impl Guarded {
         self.0.as_ref().expect("the child is reaped")
     }
 
+    /// Whether the child has exited, read without reaping it (so its group can still be killed).
+    pub fn has_exited(&self, what: &str) -> bool {
+        exited(self.child(), what)
+    }
+
     /// The stdin pipe of the child, when it was spawned with one.
     pub fn stdin(&mut self) -> Option<std::process::ChildStdin> {
         self.0.as_mut().and_then(|c| c.stdin.take())
