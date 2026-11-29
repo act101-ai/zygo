@@ -65,6 +65,12 @@ pub trait AgentAdapter {
             PluginForm::Converted => converted_delivery(req),
         }
     }
+    /// The client's child environment (§8.4): the parent rows without the common denylist and the descriptor's
+    /// denylist rows and without the names of `set`, then `set`; the second value is the removed names that are not
+    /// in `set`.
+    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
+        crate::env::child_env(parent, cfg, self.agent().spec(), set)
+    }
 }
 
 /// The delivered plugins of one launch, as the adapter's own type (`Snapshot`, `Delivered`), carried type-erased in

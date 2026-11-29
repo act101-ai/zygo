@@ -64,7 +64,7 @@ pub fn simple_mode(value: Option<&std::ffi::OsStr>) -> bool {
 /// (`crate::env::child_env`); zygo sets no `CLAUDE_CODE_SIMPLE` itself. The variable name and the rule are the
 /// descriptor's (`ClientSpec::bare_env`). Gives the variable name when bare mode is on.
 fn bare_env(ctx: &LaunchCtx) -> Option<&'static str> {
-    bare_rule().filter(|b| simple_mode(crate::env::child_env(&ctx.env, &ctx.cfg, &[]).0.get(b.name))).map(|b| b.name)
+    bare_rule().filter(|b| simple_mode(crate::env::child_env(&ctx.env, &ctx.cfg, this_client().spec(), &[]).0.get(b.name))).map(|b| b.name)
 }
 
 /// FIX-24 diff review round 3, finding 4: [PT_BARE] when the cause is the bare-mode variable `name`
@@ -149,7 +149,7 @@ fn alias(cfg: &SessionConfig, role: &str) -> String {
     [role, "lead", "code", "read"].into_iter().find(|r| cfg.roles.contains_key(*r)).unwrap_or(cfg.main_role.as_str()).to_string()
 }
 
-fn env_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
+fn set_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
     let c = &ctx.config;
     let mut headers = vec![format!("X-Zygo-Session: {}", ctx.session)];
     if !ctx.agent_version.is_empty() {
@@ -627,7 +627,7 @@ impl AgentAdapter for ClaudeCode {
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the zygo binary"))?;
         ctx.session_dir.root.to_str().ok_or_else(|| anyhow!("cannot use the session directory path: it is not valid UTF-8"))?;
         let sd = &ctx.session_dir;
-        let env = env_rows(ctx);
+        let env = set_rows(ctx);
         let settings = sd.settings_json();
         // FIX-21 rounds 2 and 3: user `--settings` values zygo can read are merged into its file; no user value is
         // passed on, so the agent gets only zygo's file.

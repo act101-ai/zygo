@@ -3,6 +3,7 @@
 use std::ffi::{OsStr, OsString};
 
 use zygo_config::{KeyRef, Merged};
+use zygo_core::{Agent, ClientSpec};
 
 /// Name and value rows. No `Debug`: values may be secrets.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -20,17 +21,8 @@ impl Env {
 }
 
 const PREFIXES: [&str; 3] = ["ANTHROPIC_", "OPENAI_", "OPENROUTER_"];
-const EXACT: [&str; 9] = [
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "ZYGO_TEAM_TOKEN",
-    "CLAUDECODE",
-    "CLAUDE_CODE_CHILD_SESSION",
-    "CLAUDE_CODE_SESSION_ID",
-    "CLAUDE_CODE_BRIDGE_SESSION_ID",
-];
+/// The team token's variable; the client rows are in the descriptors (K§6.1.2 concern 11).
+const EXACT: [&str; 1] = ["ZYGO_TEAM_TOKEN"];
 /// Set by a member launch (§8.4 "Set"); removed from every other child (workspaces design AU58).
 const MEMBER: [&str; 2] = ["ZYGO_WORKSPACE", "ZYGO_PANE"];
 
@@ -43,18 +35,20 @@ fn same(name: &OsStr, other: &str, fold: bool) -> bool {
 }
 
 /// The parent rows without the denied names and without the names of `set`, then `set`; the second value is the
-/// denied names that are not in `set`, sorted (names only, for the session log).
-pub fn child_env(parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
-    filter(parent, cfg, set, cfg!(windows))
+/// denied names that are not in `set`, sorted (names only, for the session log). The denied names are the common
+/// rows, the client's own rows (`ClientSpec::env_deny`) and every client's session markers (`env_markers`).
+pub fn child_env(parent: &Env, cfg: &Merged, spec: &ClientSpec, set: &[(String, String)]) -> (Env, Vec<String>) {
+    filter(parent, cfg, spec, set, cfg!(windows))
 }
 
-/// [`child_env`] with the case rule given (`true` = Windows).
+/// [`child_env`] with the case rule given (`true` = Windows), with the default client's rows, which hold every row of
+/// the base list.
 #[cfg(feature = "test-hooks")]
 pub fn child_env_with(parent: &Env, cfg: &Merged, set: &[(String, String)], fold_case: bool) -> (Env, Vec<String>) {
-    filter(parent, cfg, set, fold_case)
+    filter(parent, cfg, Agent::DEFAULT.spec(), set, fold_case)
 }
 
-fn filter(parent: &Env, cfg: &Merged, set: &[(String, String)], fold: bool) -> (Env, Vec<String>) {
+fn filter(parent: &Env, cfg: &Merged, spec: &ClientSpec, set: &[(String, String)], fold: bool) -> (Env, Vec<String>) {
     // Provider keys and the team token's variable (§8.4, R3).
     let providers: Vec<&str> = cfg
         .config
@@ -73,7 +67,13 @@ fn filter(parent: &Env, cfg: &Merged, set: &[(String, String)], fold: bool) -> (
         let Some(n) = k.to_str() else { return false };
         let up = if fold { n.to_ascii_uppercase() } else { n.to_string() };
         PREFIXES.iter().any(|p| up.starts_with(p))
-            || EXACT.iter().chain(&MEMBER).chain(&providers).any(|e| same(k, e, fold))
+            || EXACT
+                .iter()
+                .chain(&MEMBER)
+                .chain(&providers)
+                .chain(spec.env_deny)
+                .chain(Agent::ALL.iter().flat_map(|a| a.spec().env_markers))
+                .any(|e| same(k, e, fold))
     };
     let mut out = Vec::with_capacity(parent.0.len() + set.len());
     let mut removed = Vec::new();

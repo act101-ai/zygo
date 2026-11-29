@@ -31,7 +31,7 @@ use zygo_work::WorkItem;
 use zygo_workspace::identity::workspace_id;
 
 use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
-use crate::env::{child_env, Env};
+use crate::env::Env;
 use crate::serve_client::{self, end_rows, write_team, Bounds, Heartbeat, Refused, ServeClient, HEARTBEAT_EVERY};
 use crate::{session_dir, signals};
 
@@ -337,7 +337,7 @@ impl Launcher {
             out.line(adapter.install_hint());
             return 13;
         };
-        let probe_env = child_env(&opts.env, &cfg, &[]).0;
+        let probe_env = adapter.env_rows(&opts.env, &cfg, &[]).0;
         let agent_version = agent_version(&program, &probe_env, &opts.cwd);
 
         let repo = repository_id(&opts.cwd);
@@ -622,7 +622,7 @@ impl Session<'_> {
         }
         let navigation = delivery.navigation;
         if navigation && let Ok(p) = which::which_in("act-lite", self.search.as_ref(), &opts.cwd) {
-            let env = child_env(&opts.env, &self.cfg, &[]).0;
+            let env = adapter.env_rows(&opts.env, &self.cfg, &[]).0;
             let compiled = compiled_act_lite();
             if let Some(v) = version_within_bound(&p, &env, &opts.cwd)
                 && v != compiled
@@ -753,7 +753,7 @@ impl Session<'_> {
             set.push(("ZYGO_WORKSPACE".into(), m.ws_id.clone()));
             set.push(("ZYGO_PANE".into(), m.pane.clone()));
         }
-        let (env, removed) = child_env(&opts.env, &self.cfg, &set);
+        let (env, removed) = adapter.env_rows(&opts.env, &self.cfg, &set);
         if !removed.is_empty() {
             sd.append_log(&format!("env: removed {}", removed.join(", ")));
         }

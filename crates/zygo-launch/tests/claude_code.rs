@@ -1285,7 +1285,7 @@ fn gh_token_reaches_the_child_env() {
     let fx = fx();
     let c = ctx(&fx, "");
     let spec = cc(&fx).build(&c).unwrap();
-    assert_eq!(child_env(&c.env, &c.cfg, &spec.env).0.get("GH_TOKEN"), Some(OsStr::new("gh-n32")));
+    assert_eq!(child_env(&c.env, &c.cfg, c.agent.spec(), &spec.env).0.get("GH_TOKEN"), Some(OsStr::new("gh-n32")));
 }
 
 const PT_MODEL: &str = "--passthrough sends model names to the vendor; use a vendor model id";
