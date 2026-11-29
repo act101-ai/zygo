@@ -213,7 +213,7 @@ Session text (T, SX nodes):
 | FX-41 | Decision gate: batch reads keep the spawn deadline, records read before the 64 KiB check, a `docs` link and an empty `ZYGO_SESSION_DIR` pass the verb guards | — | DONE | implementation | 345222eb^..ef5c561d · acceptance pass (decision_verdict 51 passed, decision_git 41 passed, decision_cli 19 passed) · PR #266 |
 | FX-42 | Shaping: CR overwrite deletes text a terminal shows, xargs `--max-chars`/`--eof`, missing wrappers, PO2 comment | — | DONE | implementation | merge 03479105 · CI green 3/3 OS · PR #267 |
 | FX-43 | Cap the `.zygo.toml` read at 64 KiB (§13.5; R§6.1 step 4) | FX-39 | DONE | implementation | merge bdb2f3ba · acceptance pass (zygo-config all pass, config_layers 94 passed; workspace_definition 24 passed) · PR #273 |
-| FX-44 | `store_item` works through one folder handle (§8.6 item 8; T-C1) | FX-37 | DONE | judgment | head 125e0ada · acceptance pass (session_text 76 passed; definition_hooks 11 passed) · PR #272 |
+| FX-44 | `store_item` works through one folder handle (§8.6 item 8; T-C1) | FX-37 | DONE | judgment | merge 89577dc0 · acceptance pass (session_text 76 passed; definition_hooks 11 passed) · PR #272 |
 | FX-45 | `stub-hook` test tolerates a closed stdin (BrokenPipe flake, found in CI) | — | DONE | implementation | merge 0a7a9955 · acceptance pass (opencode 56 passed) · PR #271 |
 | FX-46 | `git_bound_is_total` runs its child test (test defect, found in the FX-43 work) | — | DONE | mechanical | merge bdb2f3ba · acceptance pass (git_bound_is_total 1 passed; config_layers --ignored 17 passed) · PR #273 |
 
