@@ -77,6 +77,16 @@ class Select(unittest.TestCase):
         self.assertEqual(self.sel(["fixtures/solo/a/b.json"]), "-p solo")
         self.assertEqual(self.sel(["fixtures/solo-other/x"]), "none")
 
+    def test_alone_reads_add_the_crate_without_its_dependents(self):
+        alone = (("crates/app", ("core",)), ("docs/only.md", ("core",)))
+        self.assertEqual(scope.render(scope.select(["crates/app/src/main.rs"], self.members, TABLE, alone)),
+                         "-p app -p core")
+        self.assertEqual(scope.render(scope.select(["docs/only.md"], self.members, TABLE, alone)), "-p core")
+        # An alone read matches the changed path, not a crate selected through dependents (app here).
+        self.assertEqual(scope.render(scope.select(["crates/mid/src/lib.rs"], self.members, TABLE, alone)),
+                         "-p app -p mid")
+        self.assertEqual(scope.render(scope.select(["crates/solo/x.rs"], self.members, TABLE, alone)), "-p solo")
+
     def test_windows_separators(self):
         self.assertEqual(self.sel(["crates\\app\\src\\main.rs"]), "-p app")
 
@@ -97,14 +107,14 @@ class ConformanceReads(unittest.TestCase):
             self.write(root, "b.toml", '[[cell]]\nevidence = ["test:crates/x/tests/sub/u.rs::h"]\n'
                                        'note = "crates/x/tests/common/mod.rs"\n')
             self.write(root, "notes.md", "test:crates/w/tests/u.rs::f\n")
-            # A `test:` citation under crates/<c>/tests/ gives the whole folder; other cited paths stay exact.
+            # A `test:` citation in crates/<c>/ gives the whole crate folder; other cited paths stay exact.
             self.assertEqual(scope.conformance_reads(root), (
-                ("crates/x/tests", ("zygo-core",)),
-                ("crates/y/src/lib.rs", ("zygo-core",)),
+                ("crates/x", ("zygo-core",)),
+                ("crates/y", ("zygo-core",)),
                 ("crates/z/src/m.rs", ("zygo-core",)),
             ))
 
-    def test_note_under_tests_without_a_test_citation_stays_exact(self):
+    def test_cited_path_without_a_test_citation_stays_exact(self):
         with tempfile.TemporaryDirectory() as root:
             self.write(root, "a.toml", 'note = "crates/x/tests/t.rs"\n')
             self.assertEqual(scope.conformance_reads(root), (("crates/x/tests/t.rs", ("zygo-core",)),))
@@ -124,13 +134,17 @@ class ConformanceReads(unittest.TestCase):
         cited = run("crates/zygo-hooks/tests/hooks_basic.rs")
         self.assertIn("zygo-core", cited)
         self.assertIn("zygo-hooks", cited)
-        # zygo-hooks has a `test:crates/zygo-hooks/tests/...` citation, so every file under its tests/ selects
-        # zygo-core: an uncited test file and an uncited helper module that cited tests may reach by `mod`.
-        for f in ["crates/zygo-hooks/tests/shaping_off.rs", "crates/zygo-hooks/tests/common/shaping.rs"]:
+        # zygo-hooks and zygo have `test:` citations, so every file of those crates selects zygo-core: an uncited
+        # test file, a helper module, the manifest (conformance_tree reads it) and a src module file (the `mod`
+        # tree that reaches a cited test).
+        for f in ["crates/zygo-hooks/tests/shaping_off.rs", "crates/zygo-hooks/tests/common/shaping.rs",
+                  "crates/zygo-hooks/Cargo.toml", "crates/zygo/src/cmd/mod.rs"]:
             self.assertIn("zygo-core", run(f), f)
-        uncited_src = run("crates/zygo-hooks/src/token.rs")
-        self.assertIn("zygo-hooks", uncited_src)
-        self.assertNotIn("zygo-core", uncited_src)
+        # The conformance read selects zygo-core alone, not its dependents: zygo-proxy and zygo-workspace depend on
+        # zygo-core but not on zygo-hooks.
+        self.assertEqual(run("crates/zygo-hooks/src/token.rs"), ["zygo", "zygo-core", "zygo-hooks", "zygo-launch"])
+        # zygo-results has no `test:` citation.
+        self.assertNotIn("zygo-core", run("crates/zygo-results/src/lib.rs"))
 
 
 # ---- The outside-read table against the real crate sources ----

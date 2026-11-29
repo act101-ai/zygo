@@ -10,9 +10,10 @@ Prints one line on stdout:
   -p <crate> ...        test these crates
 
 A crate is selected when a changed file is under its manifest directory, or when it reads a changed file from
-outside its directory (OUTSIDE_READS, plus the `crates/...` paths that docs/conformance/*.toml cites as evidence,
-which zygo-core's conformance test reads; see conformance_reads). Then every workspace crate that depends on a
-selected crate (normal, dev or build dependency, transitively) is selected too. A change to a file in ALL_FILES or under ALL_PREFIXES selects
+outside its directory (OUTSIDE_READS). Then every workspace crate that depends on a selected crate (normal, dev or
+build dependency, transitively) is selected too. Last, zygo-core alone (not its dependents) is selected when a
+changed file is in a crate that docs/conformance/*.toml cites as `test:` evidence, or is another cited
+`crates/...` path: only zygo-core's conformance test reads these (conformance_reads). A change to a file in ALL_FILES or under ALL_PREFIXES selects
 `all`. Any other file selects nothing.
 """
 
@@ -35,8 +36,9 @@ ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 # listed per file, because then every change selects zygo.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
 # docs/conformance.json, the docs/premises.md and docs/live-checks.md headers and fixtures/<client>/; these are listed.
-# The `crates/<crate>/...` paths that their evidence cites (the whole crates/<crate>/tests/ folder for a cited test
-# there) are read from docs/conformance/*.toml at run time (conformance_reads), so that list does not go stale.
+# The `crates/<crate>/...` paths that their evidence cites (the whole crates/<crate>/ folder for a cited test there)
+# are read from docs/conformance/*.toml at run time (conformance_reads), so that list does not go stale; they select
+# zygo-core alone, without its dependents.
 OUTSIDE_READS = (
     (".gitattributes", ("zygo-hooks",)),
     ("crates/zygo-hooks/src/mail.rs", ("zygo-mail-sync",)),
@@ -69,16 +71,16 @@ CONFORMANCE_CRATE = "zygo-core"
 
 
 def conformance_reads(root):
-    """OUTSIDE_READS entries of zygo-core for the `crates/...` paths that docs/conformance/*.toml cites.
+    """(path, ("zygo-core",)) entries for the `crates/...` paths that docs/conformance/*.toml cites.
 
     zygo-core's conformance test (tests/conformance, conformance_tree) checks each `test:crates/<crate>/<file>.rs::<fn>`
-    evidence item: the file exists, the fn is a test, it is not ignored and a CI target compiles it. A change to a
-    cited file can fail that test, so it selects zygo-core. A `test:` item gives its path before `::<fn>`; any other
-    string value that starts with `crates/` is taken as a path (up to `::`, if any).
-    A `test:` item under `crates/<crate>/tests/` gives the whole folder `crates/<crate>/tests`: the test target roots
-    and the helper modules that reach a cited file by `mod` (its compile unit, its cfg and ignore attributes) are under
-    it. Other cited paths match the file only; a change in src/ that stops a cited test from compiling is caught by
-    that crate's own tests, which the change selects.
+    evidence item: the file exists, the fn is a test, it is not ignored and a CI target compiles it. To decide that,
+    it reads the crate's Cargo.toml (crate_manifest), the test target roots under tests/ and the `mod` tree of
+    src/lib.rs or src/main.rs that reaches the file (reach), with their cfg and ignore attributes. So a `test:` item in
+    `crates/<crate>/` gives the whole crate folder `crates/<crate>`. Any other string value that starts with
+    `crates/` is taken as a path (up to `::`, if any) and matches that file only.
+    select() takes these as `alone_reads`: they select zygo-core alone, not its dependents, because only zygo-core's
+    conformance test reads them.
     """
     folder = os.path.join(root, CONFORMANCE_DIR)
     if not os.path.isdir(folder):
@@ -98,8 +100,8 @@ def conformance_reads(root):
                 return
             path = s.split("::", 1)[0]
             parts = path.split("/")
-            if v.startswith("test:") and len(parts) > 3 and parts[2] == "tests":
-                prefixes.add("/".join(parts[:3]))
+            if v.startswith("test:") and len(parts) > 2:
+                prefixes.add("/".join(parts[:2]))
             else:
                 paths.add(path)
 
@@ -165,9 +167,11 @@ def dependents_closure(selected, members):
     return out
 
 
-def select(files, members, outside_reads=OUTSIDE_READS):
-    """"all", or the set of member names to test (empty for none)."""
-    selected = set()
+def select(files, members, outside_reads=OUTSIDE_READS, alone_reads=()):
+    """"all", or the set of member names to test (empty for none). A file under an `outside_reads` entry selects its
+    crates and their dependents; a file under an `alone_reads` entry selects its crates only, added after the
+    dependents closure."""
+    selected, alone = set(), set()
     for f in files:
         f = f.replace("\\", "/")
         if is_all_trigger(f):
@@ -178,7 +182,10 @@ def select(files, members, outside_reads=OUTSIDE_READS):
         for entry, crates in outside_reads:
             if under(f, entry):
                 selected.update(c for c in crates if c in members)
-    return dependents_closure(selected, members)
+        for entry, crates in alone_reads:
+            if under(f, entry):
+                alone.update(c for c in crates if c in members)
+    return dependents_closure(selected, members) | alone
 
 
 def render(selection):
@@ -206,7 +213,7 @@ def main(argv):
     else:
         files = run(["git", "diff", "--name-only", "--no-renames", args.base + "...HEAD"], root).splitlines()
     meta = json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps"], root))
-    print(render(select(files, members_from_metadata(meta), OUTSIDE_READS + conformance_reads(root))))
+    print(render(select(files, members_from_metadata(meta), OUTSIDE_READS, conformance_reads(root))))
 
 
 if __name__ == "__main__":
