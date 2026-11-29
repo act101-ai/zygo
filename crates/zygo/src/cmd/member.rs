@@ -389,7 +389,8 @@ fn agent_snapshot(paths: &Paths, ws: &Workspace, ws_id: &str) {
 
 /// The test gate (D9, feature `test-hooks` only): with `ZYGO_TEST_MEMBER_GATE=<dir>` and `<dir>/<point>.hold`, the
 /// wrapper writes `<dir>/<point>` and waits, polling every 10 ms, until the test removes `<point>.hold`. Points:
-/// `program` (`ws run`, before the OpenCode program folder), `launch`, `callback`, `returned`.
+/// `update` (`ws run`, after the release gate and before the update check), `program` (`ws run`, before the OpenCode
+/// program folder), `launch`, `callback`, `returned`.
 #[cfg(feature = "test-hooks")]
 pub(crate) fn gate(point: &str) {
     let Some(dir) = std::env::var_os("ZYGO_TEST_MEMBER_GATE").map(PathBuf::from) else { return };
