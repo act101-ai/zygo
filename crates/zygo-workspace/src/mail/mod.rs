@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use zygo_core::file_lock::FileLock;
 use zygo_core::paths::Paths;
 
 use crate::identity::valid_pane_key;
@@ -164,7 +165,7 @@ pub fn ensure_mail_dir(dir: &std::path::Path) -> std::io::Result<()> {
 pub struct Delivery {
     mail_dir: PathBuf,
     ws: Workspace,
-    _lock: fs::File,
+    _lock: FileLock,
 }
 
 impl fmt::Debug for Delivery {
@@ -211,7 +212,7 @@ impl Delivery {
         crate::up::fire(store.dir(), "mail_delivery_after_lock").map_err(|e| std::io::Error::other(e.to_string()))?;
         // FX-24 review R2 F3: a forget renamed the state folder (with the file this delivery locked) while it waited;
         // the state at the path, if any, is another workspace's, and its `mail/lock` is not held.
-        if !lock_is_at(&lock, &mail.join("lock")) {
+        if !lock_is_at(lock.file(), &mail.join("lock")) {
             return Err(MailError::NoWorkspace);
         }
         let ws = match store.read() {
@@ -275,13 +276,13 @@ fn checked_mail(store: &Store) -> std::io::Result<Option<PathBuf>> {
 /// Takes `mail/lock` exclusive (at most `bound`) and reads the state under it; `Ok(None)` when the state is gone, or
 /// when the locked file is no longer the file at `mail/lock` (a forget renamed the state folder while this waited;
 /// FX-24 review R2 F3). A lock held for the whole bound is `WouldBlock`.
-fn removal_lock(store: &Store, mail: &Path, bound: Duration) -> std::io::Result<Option<(fs::File, Workspace)>> {
+fn removal_lock(store: &Store, mail: &Path, bound: Duration) -> std::io::Result<Option<(FileLock, Workspace)>> {
     let Some(lock) = lock_file_as(&mail.join("lock"), bound, false)? else {
         let text = format!("{}/lock is held by another process", mail.display());
         return Err(std::io::Error::new(ErrorKind::WouldBlock, text));
     };
     crate::up::fire(store.dir(), "mail_removal_after_lock").map_err(|e| std::io::Error::other(e.to_string()))?;
-    if !lock_is_at(&lock, &mail.join("lock")) {
+    if !lock_is_at(lock.file(), &mail.join("lock")) {
         return Ok(None);
     }
     match store.read() {

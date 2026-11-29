@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::{self, SessionDir, write_atomic};
 
@@ -694,7 +695,7 @@ impl Store {
             return true;
         }
         match open_regular(fs::OpenOptions::new().read(true), &self.dir.join(OP_LOCK_FILE)) {
-            Ok(f) => !matches!(fs4::FileExt::try_lock(&f), Err(fs4::TryLockError::WouldBlock)),
+            Ok(f) => !matches!(FileLock::try_lock(f, Mode::Exclusive), Err(NotLocked { error: TryLockError::WouldBlock, .. })),
             Err(_) => true,
         }
     }
@@ -866,10 +867,10 @@ pub(crate) fn read_state_capped(path: &Path) -> std::io::Result<StateBytes> {
     Ok(if bytes.len() as u64 > STATE_FILE_MAX { StateBytes::TooLarge } else { StateBytes::Bytes(bytes) })
 }
 
-/// `op.lock` held by this process; the lock ends when the value is dropped.
+/// `op.lock` held by this process; the lock ends when the value is dropped: unlocked, then closed (§4 C11).
 #[derive(Debug)]
 pub struct OpLock {
-    _file: File,
+    _file: FileLock,
 }
 
 /// Open options for a file that only its owner can read: mode 0600 on unix. Windows has no file mode: the file
@@ -905,9 +906,10 @@ pub(crate) fn sweep_tmp(dir: &Path) {
 }
 
 /// Opens (and creates) the lock file `path` and takes its lock: tries each 5 ms until `bound` ends. `Ok(None)` when
-/// another holder kept the lock for the whole bound. The lock ends when the file is dropped. A link at `path` is not
-/// followed and an entry that is not a regular file is refused ([`open_regular`], FIX-17 Round 2 F3).
-pub(crate) fn lock_file(path: &Path, bound: Duration) -> std::io::Result<Option<File>> {
+/// another holder kept the lock for the whole bound. The lock ends when the value is dropped: unlocked, then closed
+/// (§4 C11). A link at `path` is not followed and an entry that is not a regular file is refused ([`open_regular`],
+/// FIX-17 Round 2 F3).
+pub(crate) fn lock_file(path: &Path, bound: Duration) -> std::io::Result<Option<FileLock>> {
     lock_file_as(path, bound, false)
 }
 
@@ -935,15 +937,15 @@ pub fn lock_is_at(lock: &File, path: &Path) -> bool {
 
 /// [`lock_file`] with the kind of lock chosen: shared when `shared` (holders of a shared lock do not wait for each
 /// other), else exclusive (M§5 `mail/lock`, FX-13).
-pub(crate) fn lock_file_as(path: &Path, bound: Duration, shared: bool) -> std::io::Result<Option<File>> {
+pub(crate) fn lock_file_as(path: &Path, bound: Duration, shared: bool) -> std::io::Result<Option<FileLock>> {
     let f = open_regular(private().read(true).write(true).create(true).truncate(false), path)?;
     lock_open(f, bound, shared)
 }
 
 /// What [`take_lock`] found at the lock file.
 pub(crate) enum Taken {
-    /// The lock is held; it ends when the file is dropped.
-    Held(File),
+    /// The lock is held; it ends when the value is dropped: unlocked, then closed (§4 C11).
+    Held(FileLock),
     /// Another holder kept the lock for the whole bound.
     Busy,
     /// The lock file is a link or not a regular file (a folder, a FIFO, a socket, a device). No taker of the lock can
@@ -971,19 +973,21 @@ pub(crate) fn take_lock(path: &Path, bound: Duration, shared: bool) -> std::io::
 
 /// Takes the lock of the open file `f`: tries each 5 ms until `bound` ends; `Ok(None)` when another holder kept it
 /// for the whole bound.
-fn lock_open(f: File, bound: Duration, shared: bool) -> std::io::Result<Option<File>> {
+fn lock_open(f: File, bound: Duration, shared: bool) -> std::io::Result<Option<FileLock>> {
     // `None`: the bound is past the end of the clock, so no deadline exists.
     let deadline = Instant::now().checked_add(bound);
+    let mode = if shared { Mode::Shared } else { Mode::Exclusive };
+    let mut f = f;
     loop {
-        let r = if shared { fs4::FileExt::try_lock_shared(&f) } else { fs4::FileExt::try_lock(&f) };
-        match r {
-            Ok(()) => return Ok(Some(f)),
-            Err(fs4::TryLockError::Error(e)) => return Err(e),
-            Err(fs4::TryLockError::WouldBlock) => {
+        match FileLock::try_lock(f, mode) {
+            Ok(l) => return Ok(Some(l)),
+            Err(NotLocked { error: TryLockError::Error(e), .. }) => return Err(e),
+            Err(NotLocked { file, error: TryLockError::WouldBlock }) => {
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     return Ok(None);
                 }
                 std::thread::sleep(LOCK_POLL);
+                f = file;
             }
         }
     }
