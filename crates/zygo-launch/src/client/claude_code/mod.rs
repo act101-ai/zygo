@@ -90,12 +90,12 @@ pub struct ClaudeCode {
     pub program: String,
     pub managed_settings: PathBuf,
     pub zygo: PathBuf,
-    /// FIX-26 D12, §8.5 Subagents: the `--print` `--agents` files read in this launch, by path, so a pipe such as `<(gen)` is read once: `refusal` reads and stores, `build` uses the stored value. It holds values for one launch: one adapter serves one launch (`crates/zygo/src/cmd/claude.rs:21` makes one `ClaudeCode::default()` per `zygo claude` process).
+    /// FIX-26 D12, §8.5 Subagents: the `--print` `--agents` files read in this launch, by path, so a pipe such as `<(gen)` is read once: `refusal` reads and stores, `build` uses the stored value. It holds values for one launch: one adapter serves one launch (`run` in `crates/zygo/src/cmd/client/claude_code.rs` makes one through `adapter_for` per `zygo claude` process).
     agents_files: std::sync::Mutex<std::collections::HashMap<PathBuf, Option<Map<String, Value>>>>,
 }
 
 impl ClaudeCode {
-    /// A Claude Code adapter for one launch, with an empty `--agents` file memo (FIX-26 D12). Make a new one for each launch, as `crates/zygo/src/cmd/claude.rs:21` does.
+    /// A Claude Code adapter for one launch, with an empty `--agents` file memo (FIX-26 D12). Make a new one for each launch, as `run` in `crates/zygo/src/cmd/client/claude_code.rs` does through `adapter_for`.
     pub fn new(program: impl Into<String>, managed_settings: PathBuf, zygo: PathBuf) -> ClaudeCode {
         ClaudeCode { program: program.into(), managed_settings, zygo, agents_files: Default::default() }
     }

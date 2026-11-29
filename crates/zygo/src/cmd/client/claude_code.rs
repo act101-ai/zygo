@@ -1,15 +1,60 @@
+//! The Claude Code CLI shim (K§6.1.1): the `zygo claude` flags, their conversion to launch options, and the shim row.
+
 use std::path::{Path, PathBuf};
 
+use clap::Args;
 use zygo_core::paths::Paths;
+use zygo_core::Agent;
 use zygo_launch::client::adapter_for;
 use zygo_launch::env::Env;
 use zygo_launch::LaunchOpts;
+use zygo_workspace::state::MemberRecord;
 
-use super::compact::{parse_window, Change};
-use super::{bad_compact, member, print_err, Launch};
+use super::super::compact::{parse_window, Change};
+use super::super::{bad_compact, member, print_err};
+use super::{ResumeFlags, Shim};
+
+#[derive(Args)]
+pub(crate) struct Launch {
+    /// Model profile
+    #[arg(long)]
+    pub(crate) profile: Option<String>,
+    /// Use the passthrough credential
+    #[arg(long, hide = false)]
+    pub(crate) passthrough: bool,
+    /// Server URL
+    #[arg(long)]
+    pub(crate) server: Option<String>,
+    /// Compaction window in tokens, or off
+    #[arg(long)]
+    pub(crate) compact: Option<String>,
+    /// Skip permission prompts
+    #[arg(long)]
+    pub(crate) yolo: bool,
+    /// Claude Code config directory (sets CLAUDE_CONFIG_DIR)
+    #[arg(long)]
+    pub(crate) config_dir: Option<String>,
+    /// Member name in a workspace pane (M§6)
+    #[arg(long)]
+    pub(crate) name: Option<String>,
+    /// R§7.4: the saved pin of a `ws run` start; never a flag.
+    #[arg(skip)]
+    pub(crate) definition: Option<zygo_config::repo_def::Pin>,
+    /// Arguments passed to the agent
+    #[arg(last = true)]
+    pub(crate) rest: Vec<String>,
+}
+
+/// The Claude Code row of the shim table (K§6.1.1).
+pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::claude_code::ID, member_launch_opts, resume_flags };
+
+/// The client of this shim: the launch adapter's id read as a client of `Agent::ALL`.
+fn this_client() -> Agent {
+    zygo_launch::client::claude_code::ID.parse().expect("the shim's ID is the id of a client of Agent::ALL")
+}
 
 /// `zygo claude`: launches Claude Code (§8.2); returns the process exit code.
-pub(super) fn run(l: &Launch) -> i32 {
+pub(crate) fn run(l: &Launch) -> i32 {
     let cwd = match std::env::current_dir() {
         Ok(c) => c,
         Err(e) => {
@@ -35,7 +80,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
         None => None,
         Some(v) => match parse_window(v) {
             Some(Change::Set(w)) => Some(w),
-            _ => return Err(bad_compact("claude", v)),
+            _ => return Err(bad_compact(this_client().spec().verb, v)),
         },
     };
     if let Some(d) = l.config_dir.as_deref() {
@@ -62,8 +107,53 @@ fn saved_launch(l: &Launch) -> zygo_workspace::state::Launch {
         yolo: l.yolo,
         config_dir: l.config_dir.clone(),
         args: l.rest.clone(),
-        ..zygo_workspace::state::Launch::new(zygo_core::Agent::ClaudeCode)
+        ..zygo_workspace::state::Launch::new(this_client())
     }
+}
+
+/// The `zygo claude` flags of a saved member launch (AU45): the saved fields, the AU32 compaction, at a resume no
+/// `--config-dir` (AU61: `ws run` sets the saved `CLAUDE_CONFIG_DIR` itself), and the saved pin (R§7.4).
+pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
+    let l = &rec.launch;
+    Launch {
+        profile: l.profile.clone(),
+        passthrough: l.passthrough,
+        server: l.server.clone(),
+        compact: super::super::ws::effective_compact(rec),
+        yolo: l.yolo,
+        config_dir: if resumed { None } else { l.config_dir.clone() },
+        name: None,
+        definition: l.definition.clone(),
+        rest: l.args.clone(),
+    }
+}
+
+/// W§8.2 step 2: the launch options of the saved launch of `rec` ([`launch_of`] mapped by [`launch_opts`]).
+fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
+    launch_opts(&launch_of(rec, resumed), env, cwd, paths)
+}
+
+/// D7: the `zygo claude` flags of the resume command of `rec`, from [`launch_of`] at a resume: `--profile`,
+/// `--passthrough`, `--server`, `--compact`, `--yolo` in that order, each when set; then the saved agent arguments.
+fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
+    let l = launch_of(rec, true);
+    let mut named = Vec::new();
+    if let Some(p) = l.profile {
+        named.push(("profile", Some(p)));
+    }
+    if l.passthrough {
+        named.push(("passthrough", None));
+    }
+    if let Some(s) = l.server {
+        named.push(("server", Some(s)));
+    }
+    if let Some(c) = l.compact {
+        named.push(("compact", Some(c)));
+    }
+    if l.yolo {
+        named.push(("yolo", None));
+    }
+    (named, l.rest)
 }
 
 /// `--config-dir`: expands a leading `~`, makes a relative path absolute against `cwd` (not canonicalized), checks for a directory, and

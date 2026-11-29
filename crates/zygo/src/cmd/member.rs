@@ -12,9 +12,10 @@ use zygo_core::ids::valid_member_name;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::{write_atomic, SessionDir};
 use zygo_core::session_view::Member;
+use zygo_core::client::ResumeKind;
 use zygo_core::Agent;
 use zygo_launch::env::Env;
-use zygo_launch::client::{adapter_for, claude_code::simple_mode};
+use zygo_launch::client::adapter_for;
 use zygo_launch::launcher::{resume_argv, AgentSession, LaunchOutcome, NotMember, StopLaunch};
 use zygo_launch::{AgentAdapter, LaunchOpts, Launcher};
 use zygo_proxy::client::{SessionClient, SessionSettings};
@@ -25,6 +26,7 @@ use zygo_workspace::{repair, snapshot, up};
 use zygo_workspace::identity::{valid_name, valid_ws_id};
 use zygo_workspace::state::{valid_session_id, MemberRecord, MemberState, Pending, Phase, StateError, Store, Workspace};
 
+use super::client::shim_for;
 use super::{print_err, tmux_program};
 
 /// A resume that fails with a non-zero code in less than this time from the agent's spawn failed fast (W§8.2 step 7).
@@ -95,7 +97,7 @@ pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberC
     // worktree of its workspace. A state read that fails, or a record with no main worktree, leaves it none: a launch
     // with a pin then stops with the not-read line.
     opts.definition_root = m.store.read().ok().flatten().map(|w| w.main_root).filter(|r| !r.as_os_str().is_empty());
-    if opts.agent_session.is_none() && kind == Agent::ClaudeCode && !adapter.has_session_arg(&opts.args) {
+    if opts.agent_session.is_none() && kind.spec().resume == ResumeKind::Preassign && !adapter.has_session_arg(&opts.args) {
         opts.agent_session = Some(AgentSession::Preassign(new_session_uuid()));
     }
     let pre = match &opts.agent_session {
@@ -106,10 +108,7 @@ pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberC
         Some(AgentSession::Resume(id)) => Some(id.clone()),
         _ => None,
     };
-    let config_dir = match kind {
-        Agent::ClaudeCode => effective_config_dir(&opts.env, &opts.cwd),
-        Agent::OpenCode => None,
-    };
+    let config_dir = effective_config_dir(kind, &opts.env, &opts.cwd);
     // The config dir of the printed resume command (AU61, PW16).
     let shown_dir = config_dir.clone();
     // The zygo session of this start, set only when the callback's record write gave a state (D3, D5).
@@ -235,8 +234,8 @@ impl Callback {
         // FIX-24 diff review round 3, finding 3: bare mode from the environment that the agent gets. `env` is the launch
         // environment after the §8.4 deny list of crates/zygo-launch/src/env.rs (`child_env`), as the launcher passes it
         // to the session callback; the launcher sets no CLAUDE_CODE_SIMPLE itself (crates/zygo-launch/src/launcher.rs, the
-        // `set` list). The rule is Claude Code's own (`zygo_launch::client::claude_code::simple_mode`, round 3, finding 1).
-        let bare_env = self.launch.kind == Agent::ClaudeCode && simple_mode(env.get("CLAUDE_CODE_SIMPLE"));
+        // `set` list). The variable and its rule are the client's own (`ClientSpec::bare_env`, round 3, finding 1).
+        let bare_env = self.launch.kind.spec().bare_env.is_some_and(|b| (b.is_on)(env.get(b.name).and_then(|v| v.to_str())));
         // D8: the saved path, not the link of the OpenCode program folder.
         let folder = self.paths.workspace_cache_dir().join(&self.ws_id).join("program");
         let recorded =
@@ -469,8 +468,8 @@ pub(crate) struct Start {
     pub started_at: u64,
     pub config_dir: Option<PathBuf>,
     pub program: PathBuf,
-    /// A Claude Code start whose agent gets CLAUDE_CODE_SIMPLE with a value that turns bare mode on by Claude Code's rule
-    /// (`zygo_launch::client::claude_code::simple_mode`), so no member hook runs (FIX-24, AU26).
+    /// A start whose agent gets the client's bare-mode variable with a value that turns bare mode on by the client's
+    /// rule (`ClientSpec::bare_env`), so no member hook runs (FIX-24, AU26).
     pub bare_env: bool,
 }
 
@@ -570,20 +569,18 @@ pub(crate) fn record_exit(rec: &mut MemberRecord, zygo_session: &str, exit: Exit
     true
 }
 
-/// The effective `CLAUDE_CONFIG_DIR` of a launch environment (AU61): the non-empty value, joined to `cwd` when it is
-/// relative; else none.
-pub(crate) fn effective_config_dir(env: &Env, cwd: &Path) -> Option<PathBuf> {
-    let v = env.get("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty())?;
+/// The effective config dir of a launch environment of `kind` (AU61): the non-empty value of the client's config-folder
+/// variable (`ClientSpec::config_dir_env`), joined to `cwd` when it is relative; else, and for a client with no such
+/// variable, none.
+pub(crate) fn effective_config_dir(kind: Agent, env: &Env, cwd: &Path) -> Option<PathBuf> {
+    let v = env.get(kind.spec().config_dir_env?).filter(|v| !v.is_empty())?;
     let p = PathBuf::from(v);
     Some(if p.is_absolute() { p } else { cwd.join(p) })
 }
 
 /// The `zygo` subcommand of an agent: `claude` or `opencode` (D7).
 pub(crate) fn verb(kind: Agent) -> &'static str {
-    match kind {
-        Agent::ClaudeCode => "claude",
-        Agent::OpenCode => "opencode",
-    }
+    kind.spec().verb
 }
 
 /// The raw bytes of `s` as one shell word for a printed command (M2 review round 3 finding 3; C6). Bytes that are
@@ -630,57 +627,25 @@ pub(crate) fn quoted(p: &Path) -> String {
 }
 
 /// The command that resumes the agent session `id` of the member `rec` (D7, AU3, AU61, PW16): the `zygo` launch that
-/// reproduces the `ws run` resume of `rec`. Its flags are those of `ws::launch_of` (Claude Code) or
-/// `ws::launch_open_code_of` (OpenCode), the functions that `ws run` gives `launch_opts`: `--profile`,
-/// `--passthrough`, `--server` (the saved value), `--compact` (the effective compaction of AU32; none when cleared),
-/// `--yolo`. After `--` come the agent arguments of [`resume_argv`]: the saved `launch.args` with the resume tokens of
-/// the adapter where the launcher puts them. Each value is one shell word ([`shell_word`] of the raw bytes); a resume
-/// token is `<flag>=<id word>`. For Claude Code the command starts with `CLAUDE_CONFIG_DIR=<dir>` when the member has
-/// a config dir, else `env -u CLAUDE_CONFIG_DIR`, as `ws run` sets the variable at a resume (AU61).
+/// reproduces the `ws run` resume of `rec`. Its flags are the `resume_flags` of the client's shim
+/// (`client::shim_for`, K§6.1.1), from the flags that `ws run` gives `launch_opts`: `--profile`, `--passthrough`,
+/// `--server` (the saved value), `--compact` (the effective compaction of AU32; none when cleared), `--yolo`, each
+/// that the shim has. After `--` come the agent arguments of [`resume_argv`]: the saved `launch.args` with the resume
+/// tokens of the adapter where the launcher puts them. Each value is one shell word ([`shell_word`] of the raw bytes);
+/// a resume token is `<flag>=<id word>`. For a client with a config-folder variable (`ClientSpec::config_dir_env`) the
+/// command starts with `<var>=<dir>` when the member has a config dir, else `env -u <var>`, as `ws run` sets the
+/// variable at a resume (AU61).
 pub(crate) fn resume_command(rec: &MemberRecord, id: &str, config_dir: Option<&Path>) -> String {
     let word = |v: &str| shell_word(OsStr::new(v));
+    let (named, rest) = (shim_for(rec.launch.kind).resume_flags)(rec);
     let mut flags = String::new();
-    let mut flag = |name: &str, value: Option<&str>| match value {
-        Some(v) => flags.push_str(&format!(" --{name} {}", word(v))),
-        None => flags.push_str(&format!(" --{name}")),
-    };
-    let (args, inserted) = match rec.launch.kind {
-        Agent::ClaudeCode => {
-            let l = super::ws::launch_of(rec, true);
-            if let Some(p) = &l.profile {
-                flag("profile", Some(p));
-            }
-            if l.passthrough {
-                flag("passthrough", None);
-            }
-            if let Some(s) = &l.server {
-                flag("server", Some(s));
-            }
-            if let Some(c) = &l.compact {
-                flag("compact", Some(c));
-            }
-            if l.yolo {
-                flag("yolo", None);
-            }
-            resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &l.rest, id)
+    for (name, value) in &named {
+        match value {
+            Some(v) => flags.push_str(&format!(" --{name} {}", word(v))),
+            None => flags.push_str(&format!(" --{name}")),
         }
-        Agent::OpenCode => {
-            let l = super::ws::launch_open_code_of(rec);
-            if let Some(p) = &l.profile {
-                flag("profile", Some(p));
-            }
-            if let Some(s) = &l.server {
-                flag("server", Some(s));
-            }
-            if let Some(c) = &l.compact {
-                flag("compact", Some(c));
-            }
-            if l.yolo {
-                flag("yolo", None);
-            }
-            resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &l.rest, id)
-        }
-    };
+    }
+    let (args, inserted) = resume_argv(adapter_for(rec.launch.kind, PathBuf::new()).as_ref(), &rest, id);
     let words: Vec<String> = args
         .iter()
         .enumerate()
@@ -690,10 +655,12 @@ pub(crate) fn resume_command(rec: &MemberRecord, id: &str, config_dir: Option<&P
         })
         .collect();
     let tail = format!("{flags} -- {}", words.join(" "));
-    match (rec.launch.kind, config_dir) {
-        (Agent::ClaudeCode, Some(d)) => format!("CLAUDE_CONFIG_DIR={} zygo claude{tail}", quoted(d)),
-        (Agent::ClaudeCode, None) => format!("env -u CLAUDE_CONFIG_DIR zygo claude{tail}"),
-        (Agent::OpenCode, _) => format!("zygo opencode{tail}"),
+    let spec = rec.launch.kind.spec();
+    let verb = spec.verb;
+    match (spec.config_dir_env, config_dir) {
+        (Some(var), Some(d)) => format!("{var}={} zygo {verb}{tail}", quoted(d)),
+        (Some(var), None) => format!("env -u {var} zygo {verb}{tail}"),
+        (None, _) => format!("zygo {verb}{tail}"),
     }
 }
 
@@ -758,10 +725,7 @@ pub(crate) fn workspace_of(display: &str, zygo_workspace: &OsStr) -> Option<(Str
 /// `--session`/`-s`, by AU30's walk (a flag value or a token after `--` is not a flag); only a flag with exactly one
 /// value names a session, so `--resume` with no id (the picker) gives none.
 pub(crate) fn own_session(kind: Agent, args: &[String]) -> Option<String> {
-    let names: &[&str] = match kind {
-        Agent::ClaudeCode => &["--resume", "--session-id"],
-        Agent::OpenCode => &["--session"],
-    };
+    let names = kind.spec().session_id_flags;
     args::occurrences(kind, args)
         .into_iter()
         .find(|o| names.contains(&o.name) && o.values.len() == 1)
@@ -1309,10 +1273,10 @@ mod tests {
     fn effective_config_dir_is_absolute_or_none() {
         let e = |v: &str| Env(vec![("CLAUDE_CONFIG_DIR".into(), v.into())]);
         let w = Path::new("/w");
-        assert_eq!(effective_config_dir(&e("/a/b"), w), Some(PathBuf::from("/a/b")));
-        assert_eq!(effective_config_dir(&e("rel"), w), Some(PathBuf::from("/w/rel")));
-        assert_eq!(effective_config_dir(&e(""), w), None);
-        assert_eq!(effective_config_dir(&Env::default(), w), None);
+        assert_eq!(effective_config_dir(Agent::ClaudeCode, &e("/a/b"), w), Some(PathBuf::from("/a/b")));
+        assert_eq!(effective_config_dir(Agent::ClaudeCode, &e("rel"), w), Some(PathBuf::from("/w/rel")));
+        assert_eq!(effective_config_dir(Agent::ClaudeCode, &e(""), w), None);
+        assert_eq!(effective_config_dir(Agent::ClaudeCode, &Env::default(), w), None);
     }
 
     #[test]

@@ -327,7 +327,7 @@ pub(crate) fn hide_secrets(l: &mut Loadout, base: &PaneBase) {
     for w in &mut l.window {
         for p in &mut w.pane {
             let dir = base.of(p);
-            let agent = p.kind.parse::<Agent>().unwrap_or(Agent::ClaudeCode);
+            let agent = p.kind.parse::<Agent>().unwrap_or(Agent::DEFAULT);
             p.args = shown_args(agent, &p.args, &dir);
             if p.server.as_deref().is_some_and(has_user_info) {
                 p.server = Some(USER_INFO_REMOVED.to_string());

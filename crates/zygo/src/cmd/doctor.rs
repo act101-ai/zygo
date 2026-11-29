@@ -24,7 +24,6 @@ use zygo_plugins::select::selection;
 use zygo_plugins::snapshot::missing_commands;
 use zygo_plugins::store::{state, ManifestState};
 use zygo_work::policy::Policy;
-use zygo_workspace::args::has_user_info;
 use zygo_workspace::loadout::builtin_solo;
 use zygo_workspace::mux::tmux::Tmux;
 use zygo_workspace::mux::{Multiplexer, MuxError, MIN_VERSION};
@@ -198,7 +197,8 @@ fn spawn_not_found(message: &str) -> bool {
 
 pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
     let mut out = Vec::new();
-    for (agent, program) in [(Agent::ClaudeCode, "claude"), (Agent::OpenCode, "opencode")] {
+    for agent in Agent::ALL {
+        let program = agent.spec().program;
         let min = zygo_config::builtin::min_agent_version(agent);
         let name = agent.as_str();
         let probe = (env.probe)(program);
@@ -349,9 +349,7 @@ pub fn definition_lines(cwd: &Path, merged: &Merged, approvals: &Path, cache: &P
             seen.extend(name.clone());
             (i, p, name)
         })
-        .filter(|(_, p, _)| {
-            p.pool && p.kind == "claude-code" && !p.server.as_deref().is_some_and(has_user_info)
-        })
+        .filter(|(_, p, _)| zygo_workspace::up::pool_member(p.pool, p.kind.parse::<Agent>().ok(), p.server.as_deref()))
         .collect();
     let names: Vec<Option<String>> = members.iter().map(|(_, _, n)| n.clone()).collect();
     let dir_of: Vec<(String, PathBuf)> = members

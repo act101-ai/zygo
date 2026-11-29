@@ -50,7 +50,8 @@ static IDS: [&str; Agent::COUNT] = {
 /// The facts of one client that do not need a behavior (K§6.1.2): concern 1 (identity and updates),
 /// concern 2 (hook input), concern 3 (hook output), concern 4 (session text delivery), concern 5 (MCP tool naming),
 /// concern 6 (plugin delivery form), concern 7 (argument grammar and session flags), concern 8 (workspace resume and
-/// turn events), concern 9 (proxy, redaction, usage and work-join policy) and concern 11 (environment rows).
+/// turn events), concern 9 (proxy, redaction, usage and work-join policy), concern 10 (compaction) and concern 11
+/// (environment rows).
 /// Each client's value is in its own file of this module.
 #[derive(Debug, Clone)]
 pub struct ClientSpec {
@@ -157,6 +158,9 @@ pub struct ClientSpec {
     /// The names of the rows that the launcher sets for the client's child: removed from the environment of tmux and
     /// `ws run` inside an agent (AU64, concern 11).
     pub env_set: &'static [&'static str],
+    /// Whether `zygo compact` changes the window of a live session of the client (§10.2.4), or the text it refuses with
+    /// instead (a usage error, exit 2; concern 10).
+    pub live_window: LiveWindow,
 }
 
 /// How zygo learns the session id of a member start (K§6.1.2 concern 8).
@@ -187,6 +191,15 @@ pub enum PluginForm {
     /// The approved store plugins, read under the shared store lock and converted by the adapter to the client's
     /// own forms (§15.3).
     Converted,
+}
+
+/// Whether the compaction window of a live session can change (K§6.1.2 concern 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveWindow {
+    /// `zygo compact` changes it through the session API (§10.2.4).
+    Changes,
+    /// The client reads its window at start; `zygo compact` refuses with this text.
+    Refused(&'static str),
 }
 
 /// The environment variable that turns on a client's bare mode, and the client's own rule for its value (K§6.1.2

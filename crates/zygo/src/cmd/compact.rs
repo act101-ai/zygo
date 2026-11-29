@@ -5,6 +5,7 @@
 use std::str::FromStr;
 use std::time::Duration;
 
+use zygo_core::client::LiveWindow;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
 use zygo_plugins::check::esc;
@@ -58,8 +59,8 @@ pub fn client_timeout(slash: bool) -> Duration {
 }
 
 pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>, agent: Option<Agent>) -> anyhow::Result<String> {
-    if agent == Some(Agent::OpenCode) {
-        return Err(UsageError("OpenCode reads its window at start; relaunch with zygo opencode --compact <n>".into()).into());
+    if let Some(LiveWindow::Refused(text)) = agent.map(|a| a.spec().live_window) {
+        return Err(UsageError(text.into()).into());
     }
     if ctx.save {
         return Err(UsageError("compact failed: compact has no --save; it lasts for this session".into()).into());

@@ -1032,8 +1032,8 @@ struct Wrapped {
 
 /// Seeds `m` as the member of pane KEY in `app`, then runs `zygo::cmd::member::run_wrapped` (the `ws run` path,
 /// W§8.2 steps 2-7) in process with the stub adapter. The launch options come from the saved launch of `m` by the
-/// real mapping of `ws run` and a restore (`zygo::cmd::ws::member_launch_opts`: `ws::launch_of`, then
-/// `claude::launch_opts`), so its profile, pin, passthrough and server are those of the record; its agent session
+/// real mapping of `ws run` and a restore (`zygo::cmd::ws::member_launch_opts`: `client::claude_code::launch_of`, then
+/// `client::claude_code::launch_opts`), so its profile, pin, passthrough and server are those of the record; its agent session
 /// is resumed; `env` is added to the launch environment; the store of `h` takes the real AU92 start write; `Rec`
 /// records each git call of the definition read. The stub's preflight refuses after `build`, so a launch that
 /// reaches the agent exits 2 and no child starts.
