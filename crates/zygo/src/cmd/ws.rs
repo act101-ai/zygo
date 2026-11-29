@@ -300,8 +300,8 @@ fn shown(p: &Path) -> String {
 }
 
 /// `zygo ws run` (W§8.2): one pane of a workspace. The ids are checked first (AU84, exit 1); every other path ends in
-/// the shell of step 8. The update check runs after the id checks and before the environment cleaning; on an
-/// installed update `ws run` relaunches itself (D4).
+/// the shell of step 8. The release gate of the pane's client (K§6.2.7) runs after the id checks; the update check
+/// runs after it and before the environment cleaning; on an installed update `ws run` relaunches itself (D4).
 fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
     if !valid_ws_id(ws_id) {
         print_err(&format!("zygo: invalid workspace id {}\n", zygo_core::esc(ws_id)));
@@ -311,6 +311,17 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
         print_err(&format!("zygo: invalid pane key {}\n", zygo_core::esc(pane)));
         return 1;
     }
+    // K§6.2.7, K§6.8 flow 1: the release gate of the pane's saved client, before the update check, the program folder
+    // of a resume and the launch. A refusal prints its line; `ws run` then goes on to the shell of step 8, with no
+    // update check and no launch.
+    let refused = !shell
+        && match pane_gate(&Store::open(paths, ws_id), pane, &Env::from_process()) {
+            Some(line) => {
+                print_err(&format!("{line}\n"));
+                true
+            }
+            None => false,
+        };
     // The update check (auto-update design; W§8.2 step 1a), before the environment cleaning (AU64), so it sees
     // `ZYGO_WORKSPACE`. A relaunched `ws run` (`ZYGO_RELAUNCHED` set) does not check again, also when the cache was
     // not written. The binary path is read first: after an install, `/proc/self/exe` names a deleted file. When the
@@ -320,7 +331,7 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
     // The zygo binary of every launch in this `ws run` (M5 round 3): the path read before the check, so hook commands
     // never name the deleted file after an install. Only when that read failed, the path of `current_exe`.
     let zygo = member::zygo_binary(&exe);
-    if std::env::var_os(zygo_workspace::env::RELAUNCHED).is_none() && super::start_check(&[]) == Some(0) {
+    if !refused && std::env::var_os(zygo_workspace::env::RELAUNCHED).is_none() && super::start_check(&[]) == Some(0) {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         let e = match &exe {
             Ok(p) => relaunch(p, &args),
@@ -380,8 +391,19 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
         print_err(&format!("zygo: pane {pane} has no member record; started a shell\n"));
         return exec_shell(env, ws_id, &cwd);
     };
-    launch_member(paths, store, ws_id, pane, &rec, &env, &cwd, &zygo);
+    if !refused {
+        launch_member(paths, store, ws_id, pane, &rec, &env, &cwd, &zygo);
+    }
     exec_shell(env, ws_id, &cwd)
+}
+
+/// K§6.2.7 (`ws run`): the K§6.2.7 line when the saved member of `pane` is a client that fails the release gate
+/// (`zygo_launch::gate::launch_gate` with `env`). `None` when it passes, and when the state cannot be read or has no
+/// record for `pane`: `ws run` reports those paths with its own lines.
+fn pane_gate(store: &Store, pane: &str, env: &Env) -> Option<String> {
+    let ws = store.read().ok().flatten()?;
+    let rec = ws.members.get(pane)?;
+    zygo_launch::gate::launch_gate(rec.launch.kind.spec(), env).err()
 }
 
 /// W§8.2 steps 2-7: the saved launch of `rec` (AU45, AU32), the resume of its agent session (W§8.3, AU3, AU61, D8),
