@@ -513,7 +513,7 @@ fn write_shape() {
     );
     assert_eq!(
         ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(),
-        [PaneKind::ClaudeCode, PaneKind::OpenCode, PaneKind::Shell, PaneKind::Shell]
+        [PaneKind::Agent(Agent::ClaudeCode), PaneKind::Agent(Agent::OpenCode), PaneKind::Shell, PaneKind::Shell]
     );
     assert_eq!(ws.panes[1].cwd, PathBuf::from("/a|b:c"));
     let k4 = ws.panes[3].key.clone();

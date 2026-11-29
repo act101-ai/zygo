@@ -1083,7 +1083,7 @@ mod workspace_check {
     /// stays. `exe` is a `setup()` copy for each answer that can install.
     fn ws_run_member(h: &Harness, exe: &Path, base: &OsStr, check: bool, answer: &[u8], extra: &[(&str, &OsStr)]) -> Run {
         h.seed(WS_ID, &mut |w| {
-            w.panes = vec![Pane { key: KEY.into(), cwd: h.repo(), kind: PaneKind::ClaudeCode, ..Default::default() }];
+            w.panes = vec![Pane { key: KEY.into(), cwd: h.repo(), kind: PaneKind::Agent(Agent::ClaudeCode), ..Default::default() }];
             w.members.clear();
             w.members.insert(KEY.into(), loadout_member());
         });

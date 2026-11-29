@@ -907,7 +907,7 @@ fn fresh_member(agent: zygo_core::Agent, pp: &PlanPane) -> MemberRecord {
 /// info (AU98) start a shell and get no record.
 fn plan_pane(pp: &PlanPane) -> (PaneKind, Option<MemberRecord>) {
     match pp.kind {
-        PlanKind::Agent(a) if !pp.server.as_deref().is_some_and(has_user_info) => (agent_kind(a), Some(fresh_member(a, pp))),
+        PlanKind::Agent(a) if !pp.server.as_deref().is_some_and(has_user_info) => (PaneKind::Agent(a), Some(fresh_member(a, pp))),
         _ => (PaneKind::Shell, None),
     }
 }
@@ -924,13 +924,6 @@ fn new_pane(b: &BuildPane, window: u32, index: u32, kind: PaneKind, fresh: Optio
         kind,
         name: fresh.and_then(|m| m.name.clone()),
         ..Pane::default()
-    }
-}
-
-fn agent_kind(agent: zygo_core::Agent) -> PaneKind {
-    match agent {
-        zygo_core::Agent::ClaudeCode => PaneKind::ClaudeCode,
-        zygo_core::Agent::OpenCode => PaneKind::OpenCode,
     }
 }
 
@@ -1009,10 +1002,11 @@ fn check_jobs(cfg: &Config, name: &str) -> Result<(), Exit> {
     }
 }
 
-/// R§9.5: true when a pane takes a pool directory and runs in passthrough at a fresh build: `pool = true` on a
-/// claude-code pane whose server holds no user info. The rule of `apply_pool`, also used by the approve summary.
-pub fn pool_member(pool: bool, claude_code: bool, server: Option<&str>) -> bool {
-    pool && claude_code && !server.is_some_and(has_user_info)
+/// R§9.5: true when a pane takes a pool directory and runs in passthrough at a fresh build: `pool = true` on a pane
+/// whose client takes a pool (`zygo_config::takes_pool`) and whose server holds no user info. The rule of `apply_pool`,
+/// also used by the approve summary.
+pub fn pool_member(pool: bool, agent: Option<zygo_core::Agent>, server: Option<&str>) -> bool {
+    pool && agent.is_some_and(|a| zygo_config::takes_pool(a.spec())) && !server.is_some_and(has_user_info)
 }
 
 /// R§9.5 "Local mode only": the reason `zygo up` refuses a pool with at least one member, or `None` when it does not.
@@ -1026,9 +1020,10 @@ pub fn pool_unexpanded(text: &str, why: &str) -> String {
     format!("pool {}: {}", esc(text), esc(why))
 }
 
-/// R§9.5 at a fresh build: the pool members (`pool = true` on a claude-code pane that gets a member record) take the
-/// directories of `[workspace] pool` in turn and run in passthrough. Checks the pool before any write; `Some` is the
-/// line for the operator. No pool member, or no pool: the pool is not read.
+/// R§9.5 at a fresh build: the pool members (`pool = true` on a pane whose client takes a pool
+/// (`zygo_config::takes_pool`) and that gets a member record) take the directories of `[workspace] pool` in turn and
+/// run in passthrough. Checks the pool before any write; `Some` is the line for the operator. No pool member, or no
+/// pool: the pool is not read.
 fn apply_pool(opts: &UpOpts, plan: &mut loadout::Plan) -> Result<Option<String>, Exit> {
     let mut members: Vec<(usize, &mut PlanPane)> = plan
         .windows
@@ -1036,7 +1031,7 @@ fn apply_pool(opts: &UpOpts, plan: &mut loadout::Plan) -> Result<Option<String>,
         .flat_map(|w| w.panes.iter_mut())
         .enumerate()
         .filter(|(_, pp)| {
-            pool_member(pp.pool, pp.kind == PlanKind::Agent(zygo_core::Agent::ClaudeCode), pp.server.as_deref())
+            pool_member(pp.pool, match pp.kind { PlanKind::Agent(a) => Some(a), PlanKind::Shell => None }, pp.server.as_deref())
         })
         .collect();
     let Some(text) = opts.config.workspace.pool.as_deref().filter(|_| !members.is_empty()) else { return Ok(None) };
@@ -1248,7 +1243,7 @@ fn restore_plan(store: &Store, cur: &Workspace, report: &mut Report) -> Plan {
                         report.au30.push(format!("zygo: pane {}: {} had an inline value; not restored", p.key, esc(f)));
                     }
                     out.resumed.push(p.key.clone());
-                    out.kinds.insert(p.key.clone(), agent_kind(m.launch.kind));
+                    out.kinds.insert(p.key.clone(), PaneKind::Agent(m.launch.kind));
                 }
                 _ => {
                     out.kinds.insert(p.key.clone(), PaneKind::Shell);

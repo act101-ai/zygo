@@ -6,7 +6,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use zygo_core::Agent;
+use zygo_core::{Agent, ClientSpec};
 
 use crate::features::Features;
 
@@ -793,15 +793,57 @@ pub fn sync_for(cfg: &Config, ws_name: &str) -> Result<SyncSettings, SyncOff> {
     })
 }
 
-/// The loadout that needs no config (workspaces design W§11, AU45): one `claude-code` pane in the main worktree.
+/// The loadout that needs no config (workspaces design W§11, AU45): one pane of the default client (`Agent::DEFAULT`)
+/// in the main worktree.
 pub const BUILTIN_LOADOUT: &str = "solo";
 
 /// The name of the loadout that the workspace definition gives (R§9.1). `config check` decides
 /// `default_loadout = "repository"` by this name (R§10, FX-29) and does not depend on the definition read.
 pub const REPOSITORY_LOADOUT: &str = "repository";
 
-/// The values of `loadout.<name>.window.pane.kind` (W§11); `config check` refuses any other value.
-pub const LOADOUT_KINDS: [&str; 3] = ["claude-code", "opencode", "shell"];
+/// The values of `loadout.<name>.window.pane.kind` (W§11) and of `panes[].kind` (W§7.2): the id of each client of
+/// `Agent::ALL`, in that order, then `shell`; `config check` refuses any other value.
+pub const LOADOUT_KINDS: [&str; Agent::COUNT + 1] = {
+    let mut kinds = ["shell"; Agent::COUNT + 1];
+    let mut i = 0;
+    while i < Agent::COUNT {
+        kinds[i] = Agent::ALL[i].spec().id;
+        i += 1;
+    }
+    kinds
+};
+
+/// Joins `items` as the config texts do: `""` for none, the item for one, else `a, b or c`.
+pub fn or_list<S: AsRef<str>>(items: &[S]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.as_ref().to_string(),
+        [head @ .., last] => {
+            let head: Vec<&str> = head.iter().map(AsRef::as_ref).collect();
+            format!("{} or {}", head.join(", "), last.as_ref())
+        }
+    }
+}
+
+/// The id of each client of `Agent::ALL` whose descriptor passes `f`, in that order (K§6.1.2 concern 8).
+pub fn kinds_where(f: fn(&ClientSpec) -> bool) -> Vec<&'static str> {
+    Agent::ALL.iter().map(|a| a.spec()).filter(|s| f(s)).map(|s| s.id).collect()
+}
+
+/// A pane of the client may set `passthrough`: the client has a passthrough credential type (§12.2, concern 9).
+pub fn takes_passthrough(spec: &ClientSpec) -> bool {
+    spec.passthrough_credential.is_some()
+}
+
+/// A pane of the client may set `config_dir`: zygo saves the client's config folder (AU61, concern 8).
+pub fn takes_config_dir(spec: &ClientSpec) -> bool {
+    spec.config_dir_env.is_some()
+}
+
+/// A pane of the client may set `pool`: a pool member gets a config folder and runs in passthrough (R§9.5).
+pub fn takes_pool(spec: &ClientSpec) -> bool {
+    takes_passthrough(spec) && takes_config_dir(spec)
+}
 
 /// The values of `loadout.<name>.window.pane.job` (workspace definition design R§9.3); `config check` refuses any other
 /// value.
@@ -871,16 +913,16 @@ pub struct LoadoutPane {
     pub profile: Option<String>,
     pub args: Vec<String>,
     pub yolo: bool,
-    /// Only with `kind = "claude-code"`.
+    /// Only with a kind that [`takes_passthrough`].
     pub passthrough: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
-    /// Only with `kind = "claude-code"`.
+    /// Only with a kind that [`takes_config_dir`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
-    /// The config directory from `[workspace] pool` (R§9.5). Only with `kind = "claude-code"`; not with `config_dir`.
+    /// The config directory from `[workspace] pool` (R§9.5). Only with a kind that [`takes_pool`]; not with `config_dir`.
     pub pool: bool,
     /// Absolute, relative to the main worktree, or `branch:<name>` for the worktree that has that branch checked out.
     #[serde(skip_serializing_if = "Option::is_none")]

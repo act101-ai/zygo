@@ -49,7 +49,8 @@ static IDS: [&str; Agent::COUNT] = {
 
 /// The facts of one client that do not need a behavior (K§6.1.2): concern 1 (identity and updates),
 /// concern 2 (hook input), concern 3 (hook output), concern 4 (session text delivery), concern 5 (MCP tool naming),
-/// concern 7 (argument grammar and session flags) and concern 9 (proxy, redaction, usage and work-join policy).
+/// concern 7 (argument grammar and session flags), concern 8 (workspace resume and turn events) and concern 9 (proxy,
+/// redaction, usage and work-join policy).
 /// Each client's value is in its own file of this module.
 #[derive(Debug, Clone)]
 pub struct ClientSpec {
@@ -134,6 +135,34 @@ pub struct ClientSpec {
     /// The environment variable that can turn on the client's bare mode (no member events) and the client's rule for its
     /// value; `None`: none (concern 7).
     pub bare_env: Option<BareEnv>,
+    /// How zygo learns the session id of a member start (W§8.2, concern 8).
+    pub resume: ResumeKind,
+    /// The environment variable that names the client's config folder: zygo saves the folder of each member start and
+    /// gives it again at a resume (AU61, PW16); `None`: no config folder is saved (concern 8).
+    pub config_dir_env: Option<&'static str>,
+    /// What the client gives at the end of a main-loop turn, which decides how a member hears of new mail (M§7.1,
+    /// M§7.3, concern 8).
+    pub turn_end: TurnEnd,
+}
+
+/// How zygo learns the session id of a member start (K§6.1.2 concern 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeKind {
+    /// zygo gives a new session id at the start when the arguments hold no session argument (W§8.2).
+    Preassign,
+    /// The client reports its session id after the start, through its member hook (the `session` event).
+    Capture,
+}
+
+/// What a client gives at the end of a main-loop turn (K§6.1.2 concern 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnEnd {
+    /// A Stop hook that can block the stop: the stop blocks once while `new/` holds mail (M§7.1), and a `mail-wake`
+    /// job wakes the member only while `new/` holds mail (M§7.3).
+    StopBlock,
+    /// A turn end with no block (ML-10 D1): the turn end schedules try 1 of the mail wake, which wakes the member
+    /// while `new/` holds an id that this launch has not announced (M§7.3).
+    Wake,
 }
 
 /// The environment variable that turns on a client's bare mode, and the client's own rule for its value (K§6.1.2

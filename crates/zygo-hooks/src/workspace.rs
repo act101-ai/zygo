@@ -26,7 +26,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail};
 use serde_json::Value;
 use zygo_core::esc;
-use zygo_core::client::SessionText;
+use zygo_core::client::{SessionText, TurnEnd};
 use zygo_core::hook::{error_line, slash_dispatch, HookOutput, HookReply, SlashDispatch};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -405,8 +405,9 @@ fn wake_after_turn(c: &Ctx, sync: &Env, turn_wake: &dyn TurnWake, try_no: u8) {
 /// to `MAX_TRIES`) with tmux. The payload's `try` must be 1 to `MAX_TRIES`, else one session-log line and nothing.
 /// Nothing in phase `draining`, `stopping` or `down`, with no `workspace.json` (`zygo down` cannot cancel a queued job,
 /// and `zygo ws forget` removes the state), or when the session folder of the job is not the member's live one: the
-/// member started again, and that start's M§7.2 line delivers the mail (FX-35 F3). An OpenCode member: the wake of
-/// `wake_after_turn` with that try; a Claude Code member: a wake of that try only when `new/` is not empty.
+/// member started again, and that start's M§7.2 line delivers the mail (FX-35 F3). A member whose client has no Stop
+/// block (`TurnEnd::Wake`): the wake of `wake_after_turn` with that try; one with a Stop block: a wake of that try only
+/// when `new/` is not empty.
 fn mail_wake_event(c: &Ctx, payload: &Value, sync: &Env, turn_wake: &dyn TurnWake) {
     let try_no = match payload.get("try").and_then(Value::as_u64) {
         Some(n) if (1..=u64::from(mail_wake::MAX_TRIES)).contains(&n) => n as u8,
@@ -424,11 +425,11 @@ fn mail_wake_event(c: &Ctx, payload: &Value, sync: &Env, turn_wake: &dyn TurnWak
     if live.as_deref() != Some(c.dir.root.as_path()) {
         return;
     }
-    // K§6.1.2 concern 4: the session text mode decides the mail delivery. A per-request (plugin) client has no Stop
-    // block and gets the turn-end wake; a start-hook client is woken only while `new/` holds mail.
-    match c.view.agent.spec().session_text {
-        SessionText::PerRequest => wake_after_turn(c, sync, turn_wake, try_no),
-        SessionText::StartHook => {
+    // K§6.1.2 concern 8: the client's turn end decides the wake. A client with no Stop block gets the turn-end wake; a
+    // client with a Stop block is woken only while `new/` holds mail.
+    match c.view.agent.spec().turn_end {
+        TurnEnd::Wake => wake_after_turn(c, sync, turn_wake, try_no),
+        TurnEnd::StopBlock => {
             if unread_mail(c) > 0 {
                 own_wake(c, sync, turn_wake, try_no);
             }
@@ -632,9 +633,9 @@ pub fn run_with_wake(
             });
             // M§7.3 (FX-33 review F1, FX-35 F4): after the clear, so the wake sees an idle member; the turn end
             // schedules try 1 with tmux and does not wake here.
-            match c.view.agent.spec().session_text {
-                SessionText::PerRequest => schedule_after_turn(&c, turn_wake),
-                SessionText::StartHook => {}
+            match c.view.agent.spec().turn_end {
+                TurnEnd::Wake => schedule_after_turn(&c, turn_wake),
+                TurnEnd::StopBlock => {}
             }
         }
         // M§7.2 (FX-33, FX-35): the OpenCode plugin's `chat.message` call for a user message. Only for the recorded

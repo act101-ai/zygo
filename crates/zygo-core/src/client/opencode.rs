@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, SessionText};
+use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, ResumeKind, SessionText, TurnEnd};
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
     id: "opencode",
@@ -49,6 +49,9 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     session_id_flags: &["--session"],
     events_off,
     bare_env: None,
+    resume: ResumeKind::Capture,
+    config_dir_env: None,
+    turn_end: TurnEnd::Wake,
 };
 
 /// fixtures/opencode/help.txt, and the subcommand options whose value can hold a secret, a URL, user text or a path. A flag that is not here is kept as typed, with the value that unlisted_takes_value gives it.

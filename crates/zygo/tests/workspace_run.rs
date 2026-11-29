@@ -140,8 +140,8 @@ fn resumable(kind: Agent, id: &str) -> MemberRecord {
 /// panes[] = one pane KEY in `cwd` (kind from `m`, else shell); members[KEY] = m.
 fn one_pane(h: &Harness, cwd: &Path, m: Option<MemberRecord>) {
     let kind = match m.as_ref().map(|m| m.launch.kind) {
-        Some(Agent::ClaudeCode) => PaneKind::ClaudeCode,
-        Some(Agent::OpenCode) => PaneKind::OpenCode,
+        Some(Agent::ClaudeCode) => PaneKind::Agent(Agent::ClaudeCode),
+        Some(Agent::OpenCode) => PaneKind::Agent(Agent::OpenCode),
         None => PaneKind::Shell,
     };
     h.seed(WS_ID, &mut |w| {
@@ -1530,7 +1530,7 @@ fn w74_an_agent_pane_killed_by_hand_is_recorded_at_agent_exit() {
     h.seed(WS_ID, &mut |w| {
         w.panes = vec![
             Pane { key: KEY2.into(), cwd: h.repo(), kind: PaneKind::Shell, ..Default::default() },
-            Pane { key: KEY.into(), index: 1, cwd: h.repo(), kind: PaneKind::OpenCode, ..Default::default() },
+            Pane { key: KEY.into(), index: 1, cwd: h.repo(), kind: PaneKind::Agent(Agent::OpenCode), ..Default::default() },
         ];
         w.members.insert(KEY.into(), fresh(Agent::OpenCode, &[]));
     });

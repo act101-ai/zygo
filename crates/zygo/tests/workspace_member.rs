@@ -165,8 +165,8 @@ fn up_state(h: &Harness, members: &[(&str, MemberRecord)], f: &mut dyn FnMut(&mu
         w.members.clear();
         for (i, (k, m)) in members.iter().enumerate() {
             let kind = match m.launch.kind {
-                Agent::ClaudeCode => PaneKind::ClaudeCode,
-                Agent::OpenCode => PaneKind::OpenCode,
+                Agent::ClaudeCode => PaneKind::Agent(Agent::ClaudeCode),
+                Agent::OpenCode => PaneKind::Agent(Agent::OpenCode),
             };
             w.panes.push(Pane { key: (*k).into(), index: i as u32 + 1, cwd: repo.clone(), kind, ..Default::default() });
             w.members.insert((*k).into(), m.clone());
@@ -417,7 +417,7 @@ fn au9_au79_a_hand_start_in_a_new_split_gets_a_key_and_one_record_write() {
     assert!(started(&c));
     // The start snapshot runs after the callback gate and before the agent starts (AU53).
     let ws = h.store(WS_ID).read().unwrap().unwrap();
-    assert!(ws.panes.iter().any(|q| q.key == key && q.kind == PaneKind::ClaudeCode), "{:?}", ws.panes);
+    assert!(ws.panes.iter().any(|q| q.key == key && q.kind == PaneKind::Agent(Agent::ClaudeCode)), "{:?}", ws.panes);
     let e = stub_env(&out);
     let id = json_file(&out.join("session-arg.json"))["id"].as_str().unwrap().to_string();
     assert_eq!(Some(id.clone()), p.agent_session);
