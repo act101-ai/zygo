@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use toml_edit::{DocumentMut, Item, Value};
+use zygo_core::file_lock::{FileLock, Mode};
 
 use super::record::{parse_record, read_bytes, Record, Status};
 
@@ -143,19 +144,11 @@ pub fn lock_path(common_dir: &Path) -> PathBuf {
     common_dir.join("zygo-decisions.lock")
 }
 
-/// The held lock of [`lock`]. Drop unlocks before the close: a close releases a `flock` only with the last descriptor
-/// of the open file, and a child process spawned by another thread holds a copy until its exec.
-struct Held(fs::File);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
 /// Opens or creates `path` (no link followed, a FIFO does not block, never truncated; its parent is not created) and
-/// locks it exclusively. A failure is `Io` with `zygo decision: cannot write <path>: <error>`.
-fn lock(path: &Path) -> Result<Held, EditError> {
+/// locks it exclusively. A failure is `Io` with `zygo decision: cannot write <path>: <error>`. The drop of the returned
+/// lock unlocks before the close (§4 C11): a close releases a `flock` only with the last descriptor of the open file,
+/// and a child process spawned by another thread holds a copy until its exec.
+fn lock(path: &Path) -> Result<FileLock, EditError> {
     let fail = |e: std::io::Error| EditError::Io(format!("zygo decision: cannot write {}: {e}", path.display()));
     let mut o = fs::OpenOptions::new();
     o.read(true).write(true).create(true).truncate(false);
@@ -170,8 +163,7 @@ fn lock(path: &Path) -> Result<Held, EditError> {
         o.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
     }
     let f = o.open(path).map_err(fail)?;
-    f.lock().map_err(fail)?;
-    Ok(Held(f))
+    FileLock::lock(f, Mode::Exclusive).map_err(fail)
 }
 
 /// [`apply`] with test seams: `before_read` called after the lock is taken and before the re-read, `before_rename`
