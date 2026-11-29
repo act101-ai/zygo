@@ -9,10 +9,11 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{advance, blob, commit_tree, git, live, plain, tip_file, tree_literally, ForgetClock, Machine, Remote, ALICE, BOB, WS_ID};
+use common::{advance, blob, commit_tree, git, git_in, live, plain, shared_world, tip_file, tree_literally, ForgetClock, Machine,
+    Remote, World, ALICE, BOB, WS_ID};
 use serde_json::{json, Value};
 use ulid::Ulid;
 use zygo_config::{Config, LoadContext, MailConfig, SyncOff};
@@ -231,16 +232,24 @@ fn machines() -> (Remote, Machine, Machine) {
     (r, a, b)
 }
 
-/// [`machines`], then B, A and B sync, so each member cache knows the other host.
+/// [`machines`], then B, A and B sync, so each member cache knows the other host. Made once per process; each test
+/// gets its own copy (`common::shared_world`).
 fn pair() -> (Remote, Machine, Machine) {
-    let (r, a, b) = machines();
-    sync(&b);
-    sync(&a);
-    sync(&b);
-    (r, a, b)
+    static PAIR: OnceLock<World> = OnceLock::new();
+    let w = shared_world(&PAIR, || {
+        let (r, a, b) = machines();
+        sync(&b);
+        sync(&a);
+        sync(&b);
+        World { remote: r, machines: vec![a, b] }
+    });
+    let [a, b] = <[Machine; 2]>::try_from(w.machines).unwrap_or_else(|_| unreachable!());
+    (w.remote, a, b)
 }
 
-/// A new commit on the bare tip: `adds` (path, bytes) put in and `removes` taken out of the tip's tree.
+/// A new commit on the bare tip: `adds` (path, bytes) put in and `removes` taken out of the tip's tree. The blobs of
+/// `adds` are written by one `git hash-object -w --stdin-paths`, and their index entries by one `update-index
+/// --index-info`.
 fn edit_tip(r: &Remote, adds: &[(&str, &[u8])], removes: &[&str]) {
     let tip = r.tip(BRANCH).unwrap();
     let idx = r.dir.path().join("edit-index");
@@ -251,9 +260,22 @@ fn edit_tip(r: &Remote, adds: &[(&str, &[u8])], removes: &[&str]) {
         String::from_utf8(o.stdout).unwrap().trim_end().to_string()
     };
     g(&["read-tree", &tip]);
-    for (path, bytes) in adds {
-        let b = blob(&r.bare, bytes);
-        g(&["update-index", "--add", "--cacheinfo", &format!("100644,{b},{path}")]);
+    if !adds.is_empty() {
+        let files = tempfile::TempDir::new().unwrap();
+        let mut list = String::new();
+        for (i, (_, bytes)) in adds.iter().enumerate() {
+            let p = files.path().join(i.to_string());
+            fs::write(&p, bytes).unwrap();
+            list.push_str(&format!("{}\n", p.display()));
+        }
+        let ids = git_in(&r.bare, &["hash-object", "-w", "--stdin-paths"], list.as_bytes());
+        let ids: Vec<&str> = ids.lines().collect();
+        assert_eq!(ids.len(), adds.len());
+        let info: String = adds.iter().zip(&ids).map(|((path, _), b)| format!("100644 {b}\t{path}\n")).collect();
+        let mut ch = plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--add", "--index-info"])
+            .stdin(std::process::Stdio::piped()).spawn().unwrap();
+        ch.stdin.take().unwrap().write_all(info.as_bytes()).unwrap();
+        assert!(ch.wait().unwrap().success());
     }
     if !removes.is_empty() {
         // Mode 0 removes the entry; `--force-remove` needs a work tree, which a bare repository has not.
@@ -463,6 +485,35 @@ fn user_repository_is_untouched() {
         assert_eq!(blocks.len(), 1, "{added}");
         assert!(blocks[0].starts_with(&format!("worktree {}\n", m.wt.display())), "{added}");
         assert!(blocks[0].lines().any(|l| l == "detached"), "{added}");
+    }
+}
+
+/// The S§8.2 cache key of `url`, as `public::check` computes it.
+fn url_key(url: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(zygo_config::display::scrub_userinfo(url).as_bytes()))
+}
+
+#[test] // test harness (review of TEST-COST, F1): a copy of the shared `pair` world holds the S§8.2 public-check cache
+        // of its own remote URL, so a pass on the copy hits that cache, as a pass on a world built fresh does
+fn copied_world_hits_the_public_check_cache_as_a_fresh_world() {
+    let _g = shared();
+    let (r, a, _b) = pair();
+    let fresh = {
+        let (fr, fa, fb) = machines();
+        sync(&fb);
+        sync(&fa);
+        sync(&fb);
+        (fr, fa, fb)
+    };
+    for (label, r, a) in [("copy", &r, &a), ("fresh", &fresh.0, &fresh.1)] {
+        let before = load(&a.sp()).unwrap().public.unwrap_or_else(|| panic!("{label}: no public cache"));
+        assert_eq!((before.url_sha256.clone(), before.verdict.as_str(), before.at), (vec![url_key(&r.url)], "local", T0), "{label}");
+        // Under 1 h later: a hit returns the cached verdict and writes nothing; a miss would save `at` = T0 + 60.
+        run(&env(a, Hook::none(), Clock::at(T0 + 60), Verdict::Local, StubWake::busy(), far_policy()), WS_ID, Mode::Cli)
+            .unwrap();
+        let after = load(&a.sp()).unwrap().public.unwrap();
+        assert_eq!((after.url_sha256, after.at), (before.url_sha256, T0), "{label}: the pass missed the public cache");
     }
 }
 
@@ -717,14 +768,24 @@ fn path_already_at_the_tip_leaves_the_outbox() {
     assert!(tip_file(&r, BRANCH, &format!("bob@b/{id}.json")).is_some());
 }
 
-#[test] // S§8.3 step 11
+#[test] // S§8.3 step 11. One message goes through the send path (MS-9); the other 1000 outbox files are its bytes with
+        // another ULID (in the name and in `id`), written as the send writes them, so the test pays one secret check
+        // per file at the pass and not a second one at the send.
 fn outbox_cap_is_1000_per_pass() {
     let _g = shared();
     let (_r, a, _b) = pair();
     let cfg = config(&a);
-    for i in 0..1001 {
-        send_with(&a, &cfg, "alice", ("bob", "b"), "n", T0 + 10_000 + i);
+    let id = send_with(&a, &cfg, "alice", ("bob", "b"), "n", T0 + 10_000);
+    let outbox = a.sp().outbox;
+    let bytes = fs::read_to_string(outbox.join(format!("{id}.json"))).unwrap();
+    assert_eq!(bytes.matches(&id.to_string()).count(), 1);
+    for i in 1..=1000u64 {
+        let u = Ulid::from_parts((T0 + 10_000 + i) * 1000, u128::from(i));
+        let p = outbox.join(format!("{u}.json"));
+        fs::write(&p, bytes.replace(&id.to_string(), &u.to_string())).unwrap();
+        fs::set_permissions(&p, fs::metadata(outbox.join(format!("{id}.json"))).unwrap().permissions()).unwrap();
     }
+    assert_eq!(zygo_mail_sync::outbox::count(&a.sp()).unwrap(), 1001);
     assert_eq!(sync(&a).pushed, 1000);
     assert_eq!(zygo_mail_sync::outbox::count(&a.sp()).unwrap(), 1);
     assert_eq!(sync(&a).pushed, 1);
@@ -923,12 +984,21 @@ fn bob_messages_on_tip(r: &Remote, secs: u64, from: u128, n: u128) -> Vec<Ulid> 
     ids
 }
 
-#[test] // FX-40 (S-F2), S§8.5, S§19 #13: the 500 candidates are counted over every push attempt of the pass
+#[test] // FX-40 (S-F2), S§8.5: the 500 candidates are counted over every push attempt of the pass. The first 490 of the
+        // 600 late messages are in B's imported log before the pass (delivered before, their files gone from `new/`): each
+        // is a candidate that is acknowledged and not delivered again (S§8.5), so the first attempt takes 500 candidates
+        // and delivers 10. S§19 #13 (one pass delivers 500 of 1200) is walked in `crates/zygo/tests/mail_sync_no_content.rs`.
 fn one_pass_reads_at_most_500_candidates_across_moved_attempts() {
     let _g = shared();
     let (r, _a, b) = pair();
     b.config(Some("b\"\nmax_unread = 5000\n#"), "");
     let late = bob_messages_on_tip(&r, T0 + 5000, 0, 600);
+    let sp = b.sp();
+    zygo_mail_sync::state::imported_append(&sp, late[0]).unwrap();
+    let rest: String = late[1..490].iter().map(|u| format!("{u}\n")).collect();
+    fs::OpenOptions::new().append(true).open(&sp.imported).unwrap().write_all(rest.as_bytes()).unwrap();
+    let logged = zygo_mail_sync::state::imported_load(&sp).unwrap();
+    assert_eq!((logged.len(), late[..490].iter().all(|u| logged.contains(u))), (490, true));
     let counts = Arc::new(Mutex::new(BTreeMap::new()));
     let r = Arc::new(r);
     let r2 = r.clone();
@@ -942,17 +1012,16 @@ fn one_pass_reads_at_most_500_candidates_across_moved_attempts() {
     });
     let rep = run(&hook_env(&b, h), WS_ID, Mode::Cli).unwrap();
     assert_eq!(counts.lock().unwrap()["before_push"], 2);
-    assert_eq!(rep.delivered, 500);
+    assert_eq!(rep.delivered, 10);
     let got: BTreeSet<String> = new_messages(&b, BOB).iter().map(|v| v["id"].as_str().unwrap().to_string()).collect();
-    assert_eq!(got.len(), 500);
+    assert_eq!(got, late[490..500].iter().map(|u| u.to_string()).collect());
     let first: BTreeSet<String> = late[..500].iter().map(|u| u.to_string()).collect();
-    assert_eq!(got, first);
     assert_eq!(imported(&r, "ack/b.json"), first);
     let rep = sync(&b);
     assert_eq!(rep.delivered, 110);
     let got: Vec<String> = new_messages(&b, BOB).iter().map(|v| v["id"].as_str().unwrap().to_string()).collect();
-    let all: BTreeSet<String> = late.iter().chain(early.lock().unwrap().iter()).map(|u| u.to_string()).collect();
-    assert_eq!(got.len(), 610);
+    let all: BTreeSet<String> = late[490..].iter().chain(early.lock().unwrap().iter()).map(|u| u.to_string()).collect();
+    assert_eq!(got.len(), 120);
     assert_eq!(got.into_iter().collect::<BTreeSet<_>>(), all);
 }
 
