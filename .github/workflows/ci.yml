@@ -48,16 +48,59 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # Selects the crates the change touches plus their dependents (scripts/ci/scope.py). A push to main tests all.
+      - name: Scope
+        id: scope
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # windows-latest has `python` on PATH; `python3` there can be a Store stub.
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          if [ "$EVENT" = pull_request ]; then
+            base="origin/$BASE_REF"
+            sel=$("$py" scripts/ci/scope.py "$base")
+            changed=$(git diff --name-only --no-renames "$base...HEAD")
+            scope_test=false
+            if grep -Eq '^(\.github/workflows/ci\.yml|scripts/ci/)' <<<"$changed"; then scope_test=true; fi
+            install=false
+            # scripts/test-install.* exercise scripts/install.*, so a change to either runs them.
+            if grep -Eq '^scripts/(test-)?install\.(sh|ps1)$' <<<"$changed"; then install=true; fi
+          else
+            sel=all
+            scope_test=true
+            install=true
+          fi
+          case " $sel " in " all "|*" -p zygo "*) install=true ;; esac
+          if [ "$sel" = all ]; then args=--workspace; else args=$sel; fi
+          echo "selection: $sel"
+          {
+            echo "sel=$sel"
+            echo "args=$args"
+            echo "scope_test=$scope_test"
+            echo "install=$install"
+          } >> "$GITHUB_OUTPUT"
+      - name: Scope script tests
+        if: matrix.os == 'ubuntu-latest' && steps.scope.outputs.scope_test == 'true'
+        run: python3 scripts/ci/scope_test.py
       - name: Install libdbus (keyring Secret Service)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && steps.scope.outputs.sel != 'none'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Test
-        run: cargo test --workspace --locked --no-fail-fast
+        if: steps.scope.outputs.sel != 'none'
+        shell: bash
+        env:
+          ARGS: ${{ steps.scope.outputs.args }}
+        # ARGS is unquoted on purpose: it holds several `-p <crate>` words.
+        run: cargo test --locked --no-fail-fast $ARGS
       - name: Install script (sh)
-        if: matrix.os != 'windows-latest'
+        if: matrix.os != 'windows-latest' && steps.scope.outputs.install == 'true'
         run: sh scripts/test-install.sh
       - name: Install script (PowerShell)
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && steps.scope.outputs.install == 'true'
         run: pwsh scripts/test-install.ps1
   # The premise test scripts (TF-2): POSIX sh, python3, cc; unix only, so no Windows. They use stubs
   # and 127.0.0.1 only; no real agent runs. No case passes or fails by wall-clock time; the job
