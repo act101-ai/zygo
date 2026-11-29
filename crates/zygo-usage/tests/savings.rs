@@ -133,7 +133,7 @@ fn savings_opencode_trim_counts_first_row_only() {
     let t = Tmp::new();
     let st = open(&t);
     for (ts, cr, cw) in [(10, 100, 1_000), (20, 1_100, 2_000), (30, 3_100, 4_000), (40, 7_100, 8_000)] {
-        st.insert_request(&RequestRow { agent: Agent::OpenCode.as_str().into(), ..row("O", ts, None, None, "m1", cr, cw) })
+        st.insert_request(&RequestRow { agent: "opencode".parse::<Agent>().unwrap().as_str().into(), ..row("O", ts, None, None, "m1", cr, cw) })
             .unwrap();
     }
     st.insert_trim(&trim("O", 5, None, 4_000_000, None)).unwrap();

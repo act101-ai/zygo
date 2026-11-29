@@ -35,8 +35,8 @@ fn sent(h: &Harness) -> (Value, Vec<u8>) {
 /// every other value is the unmarked body's; two markers, not more (review focus 12).
 #[test]
 fn anthropic_upstream_markers_when_on() {
-    let (off, _) = sent(&Harness::start(A, Agent::ClaudeCode, ""));
-    let (on, raw) = sent(&Harness::start(A, Agent::ClaudeCode, ON));
+    let (off, _) = sent(&Harness::start(A, "claude-code".parse::<Agent>().unwrap(), ""));
+    let (on, raw) = sent(&Harness::start(A, "claude-code".parse::<Agent>().unwrap(), ON));
     let mark = json!({"type":"ephemeral","ttl":"1h"});
     let mut want = off.clone();
     want["system"] = json!([{"type":"text","text": off["system"].as_str().expect("first-turn has developer text"),
@@ -50,14 +50,14 @@ fn anthropic_upstream_markers_when_on() {
 /// Off (Claude Code's default) → no marker.
 #[test]
 fn anthropic_upstream_no_markers_when_off() {
-    let (_, raw) = sent(&Harness::start(A, Agent::ClaudeCode, ""));
+    let (_, raw) = sent(&Harness::start(A, "claude-code".parse::<Agent>().unwrap(), ""));
     assert_eq!(count(&raw, b"cache_control"), 0);
 }
 
 /// The key is read per client: OpenCode's default `true` marks.
 #[test]
 fn opencode_default_marks_anthropic_upstream() {
-    let (on, raw) = sent(&Harness::start(A, Agent::OpenCode, ""));
+    let (on, raw) = sent(&Harness::start(A, "opencode".parse::<Agent>().unwrap(), ""));
     assert_eq!(on["system"][0]["cache_control"], json!({"type":"ephemeral","ttl":"1h"}));
     assert_eq!(count(&raw, b"\"cache_control\""), 2);
 }
@@ -65,7 +65,7 @@ fn opencode_default_marks_anthropic_upstream() {
 /// A chat upstream gets none, even with the key on (OpenCode's default).
 #[test]
 fn chat_upstream_no_markers() {
-    let (_, raw) = sent(&Harness::start(C, Agent::OpenCode, ""));
+    let (_, raw) = sent(&Harness::start(C, "opencode".parse::<Agent>().unwrap(), ""));
     assert_eq!(count(&raw, b"cache_control"), 0);
 }
 
@@ -77,7 +77,7 @@ fn fallback_to_anthropic_gets_markers() {
         "[[model.provider]]\nname = \"p-rs-a\"\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"anthropic\"]\n\
          upstream_model = \"{UPSTREAM_MODEL}\"\nkey = \"keychain:k-rs\"\n\n{ON}"
     );
-    let h = Harness::start(O, Agent::ClaudeCode, &second);
+    let h = Harness::start(O, "claude-code".parse::<Agent>().unwrap(), &second);
     h.reply_seq(vec![(500, JSON, br#"{"error":{"type":"server_error","message":"busy"}}"#.to_vec())]);
     h.post(R, &codex_request("first-turn"));
     assert_eq!(h.upstream_paths(), ["/v1/responses", "/v1/messages"]);
@@ -90,7 +90,7 @@ fn fallback_to_anthropic_gets_markers() {
 /// Round 1 review F2 (b): a streamed request answered 200 with Messages events gets the markers upstream.
 #[test]
 fn streamed_request_gets_markers() {
-    let h = Harness::start(A, Agent::ClaudeCode, ON);
+    let h = Harness::start(A, "claude-code".parse::<Agent>().unwrap(), ON);
     let evs = [
         json!({"type":"message_start","message":{"id":"msg_up","type":"message","role":"assistant","model":UPSTREAM_MODEL,
             "content":[],"usage":{"input_tokens":10,"output_tokens":1}}}),
@@ -122,7 +122,7 @@ fn prompted_schema_inside_marked_system_block() {
          [[model.provider]]\nname = \"p-none\"\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"anthropic\"]\n\
          upstream_model = \"up-none\"\nkey = \"keychain:k-rs\"\n\n{ON}"
     );
-    let h = Harness::start(A, Agent::ClaudeCode, &extra);
+    let h = Harness::start(A, "claude-code".parse::<Agent>().unwrap(), &extra);
     let schema = json!({"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false});
     let mut req = codex_request("first-turn");
     req["model"] = json!("gpt-none");

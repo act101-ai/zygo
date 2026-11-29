@@ -21,7 +21,7 @@ const SSE: &str = "text/event-stream";
 const JSON: &str = "application/json";
 
 fn start(d: zygo_config::Dialect) -> Harness {
-    Harness::start(d, Agent::ClaudeCode, "")
+    Harness::start(d, "claude-code".parse::<Agent>().unwrap(), "")
 }
 
 // ---- helpers (no logic under test) ----

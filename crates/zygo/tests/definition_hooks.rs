@@ -679,7 +679,7 @@ mod unix {
         .unwrap();
         if member {
             let app = fx.app.clone();
-            let kind = if agent == Agent::OpenCode { PaneKind::Agent(Agent::OpenCode) } else { PaneKind::Agent(Agent::ClaudeCode) };
+            let kind = if agent == "opencode".parse::<Agent>().unwrap() { PaneKind::Agent("opencode".parse::<Agent>().unwrap()) } else { PaneKind::Agent("claude-code".parse::<Agent>().unwrap()) };
             fx.h.seed(WS_ID, &mut |w| {
                 w.common_dir = app.join(".git");
                 w.main_root = app.clone();
@@ -1202,7 +1202,7 @@ mod unix {
             assert!(!lines.iter().any(|l| l.starts_with(OUTPUT)), "{args}: {lines:?}");
         }
         // The tripwire: `zygo doctor` reads the definition (`cmd/doctor.rs:472`) in a child, through `bin/git`.
-        let sd = session(&fx, "d", Agent::ClaudeCode, false);
+        let sd = session(&fx, "d", "claude-code".parse::<Agent>().unwrap(), false);
         let o = run_raw(&fx, &sd, &["doctor"], b"");
         for entry in ["repo_def:check_default", "repo_def:read_default", "repo_def:SystemGit::git"] {
             assert!(o.trap.iter().any(|l| l == entry), "{entry}: {:?}\n{}", o.trap, o.stderr);
@@ -1331,7 +1331,7 @@ mod unix {
     #[test]
     fn h1_claude_code_hooks_and_slash_verbs_of_a_main_session_read_no_definition() { // R-C8; R§10 row; R§18 item 20; review focus 38, F3
         let ran = compare(&|fx| {
-            let sd = session(fx, "s", Agent::ClaudeCode, false);
+            let sd = session(fx, "s", "claude-code".parse::<Agent>().unwrap(), false);
             let mut rows = cc_main(fx);
             rows.extend(verb_rows(fx));
             rows.extend(approve_rows(fx));
@@ -1371,7 +1371,7 @@ mod unix {
     #[test]
     fn h2_claude_code_hooks_of_a_member_read_no_definition() { // R-C8; R§10 row; R§18 item 20; review focus 38
         let ran = compare(&|fx| {
-            let sd = session(fx, "m", Agent::ClaudeCode, true);
+            let sd = session(fx, "m", "claude-code".parse::<Agent>().unwrap(), true);
             let mut rows = cc_main(fx);
             rows.extend(cc_member(fx));
             let ran = run_rows(fx, &sd, rows);
@@ -1386,7 +1386,7 @@ mod unix {
     #[test]
     fn h3_opencode_plugin_calls_read_no_definition() { // R-C8; R§10 row; R§18 item 20; review focus 38, F6
         let ran = compare(&|fx| {
-            let sd = session(fx, "o", Agent::OpenCode, true);
+            let sd = session(fx, "o", "opencode".parse::<Agent>().unwrap(), true);
             let ran = run_rows(fx, &sd, oc_member());
             assert!(sd.activity_json().is_file());
             ran
@@ -1429,7 +1429,7 @@ mod unix {
         let ran = compare(&|fx| {
             let mut out = Vec::new();
             for (name, agent, member) in [("s", "claude-code", false), ("m", "claude-code", true), ("o", "opencode", true)] {
-                let kind = if agent == "opencode" { Agent::OpenCode } else { Agent::ClaudeCode };
+                let kind = if agent == "opencode" { "opencode".parse::<Agent>().unwrap() } else { "claude-code".parse::<Agent>().unwrap() };
                 let sd = session(fx, name, kind, member);
                 let stored = zygo_results::Store::put(&sd.results(), "Bash", None, RESULT.as_bytes()).unwrap();
                 let args = ["mcp", "--agent", agent];

@@ -352,7 +352,7 @@ fn default_set_members_hold_job_and_pin() {
     assert_eq!(names, ["orchestrator", "worker-1", "worker-2", "worker-3", "worker-4"]);
     for p in &ws.panes {
         let m = &ws.members[&p.key];
-        assert_eq!(m.launch.kind, Agent::ClaudeCode);
+        assert_eq!(m.launch.kind, "claude-code".parse::<Agent>().unwrap());
         let job = if p.name.as_deref() == Some("orchestrator") { "orchestrator" } else { "worker" };
         assert_eq!(m.launch.job.as_deref(), Some(job));
         assert_eq!(m.launch.definition, Some(Pin::new(f.head(MAIN), pin.digest.clone())));
@@ -554,9 +554,9 @@ fn member_maximum_refuses_before_any_write() {
 
 /// The saved state of C12: one claude-code pane `kaaaaaaaa` whose member holds `pin`.
 fn saved_member(f: &Fx, pin: Pin) {
-    let mut m = member(Agent::ClaudeCode, MemberState::Resumable, Some("s1"));
+    let mut m = member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("s1"));
     m.launch.definition = Some(pin);
-    saved(&f.store, &f.c, vec![win(0, None, "tiled", 200, 50)], vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &f.c)], vec![("kaaaaaaaa", m)]);
+    saved(&f.store, &f.c, vec![win(0, None, "tiled", 200, 50)], vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &f.c)], vec![("kaaaaaaaa", m)]);
 }
 
 #[test] // R§10 restore row, AU10: a restore and `up --all` make no default-branch read

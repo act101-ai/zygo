@@ -485,7 +485,7 @@ fn up_all_skip_lines() {
     ws_state(&p, "a000000000000002", "l87", &t.join("r/l87"), |ws| {
         ws.phase = Phase::Up;
         restorable(ws);
-        let mut m = member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"));
+        let mut m = member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"));
         m.zygo_session = Some("01L".into());
         ws.members.insert("kaaaaaaaa".into(), m);
     });

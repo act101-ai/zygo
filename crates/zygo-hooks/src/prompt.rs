@@ -167,7 +167,7 @@ mod tests {
                 v.as_object_mut().unwrap().remove("prompt");
             }
         }
-        HookInput::parse(Agent::ClaudeCode, v.to_string().as_bytes()).unwrap()
+        HookInput::parse("claude-code".parse::<Agent>().unwrap(), v.to_string().as_bytes()).unwrap()
     }
 
     fn block(text: &str) -> Value {
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(format!("{err:#}"), "prompt: verb `status` ended without a reply");
         let bytes = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "/zygo:status" }).to_string();
         let out = guarded(
-            &|b| run_with(&HookInput::parse(Agent::ClaudeCode, b)?, Some(d), NO_DEADLINE),
+            &|b| run_with(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, Some(d), NO_DEADLINE),
             bytes.as_bytes(),
         );
         assert_eq!(out, (String::new(), 0));

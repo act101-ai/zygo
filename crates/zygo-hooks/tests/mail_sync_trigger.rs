@@ -240,7 +240,7 @@ fn block_last_start(f: &Fx) {
 
 #[test] // S§19 #22, S§8.1 the `tool-end` reason
 fn ten_tool_end_events_start_one_child() {
-    let f = fx(Agent::ClaudeCode, ON);
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
     let s = spawns(&f, false);
     for _ in 0..10 {
         assert!(hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap().is_none());
@@ -258,7 +258,7 @@ fn ten_tool_end_events_start_one_child() {
 #[test] // S§8.1 rows 1 and 2, S§8.4
 fn session_prompt_and_stop_start_a_child_by_the_same_gap() {
     for (event, payload, agent) in
-        [("session", session(), Agent::OpenCode), ("prompt", prompt(), Agent::ClaudeCode), ("stop", stop(), Agent::ClaudeCode)]
+        [("session", session(), "opencode".parse::<Agent>().unwrap()), ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap()), ("stop", stop(), "claude-code".parse::<Agent>().unwrap())]
     {
         let f = fx(agent, ON);
         let s = spawns(&f, false);
@@ -274,7 +274,7 @@ fn session_prompt_and_stop_start_a_child_by_the_same_gap() {
 
 #[test] // S§8.1 row 1: `session` (main loop)
 fn session_outside_the_main_loop_starts_no_child() {
-    let f = fx(Agent::OpenCode, ON);
+    let f = fx("opencode".parse::<Agent>().unwrap(), ON);
     let s = spawns(&f, false);
     hook(&f, "session", &sub_session(), &env_at(&f, T, &s)).unwrap();
     assert_eq!(s.count(), 0);
@@ -283,7 +283,7 @@ fn session_outside_the_main_loop_starts_no_child() {
 
 #[test] // S§8.1 row 2, S§10.2 item 2, W§9.1: Claude Code `SessionStart` is the member `session` event (review F1)
 fn claude_code_session_start_starts_a_child_by_the_gap() {
-    let f = fx(Agent::ClaudeCode, ON);
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
     let s = spawns(&f, false);
     let (r, out) = session_start(&f, &session(), &env_at(&f, T, &s));
     assert_eq!(r, None);
@@ -299,7 +299,7 @@ fn claude_code_session_start_starts_a_child_by_the_gap() {
 
 #[test] // S§8.1 row 1: `session` (main loop) (review F1)
 fn a_subagent_session_start_starts_no_child() {
-    let f = fx(Agent::ClaudeCode, ON);
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
     let s = spawns(&f, false);
     session_start(&f, &sub_session(), &env_at(&f, T, &s));
     assert_eq!(s.count(), 0);
@@ -308,7 +308,7 @@ fn a_subagent_session_start_starts_no_child() {
 
 #[test] // S§8.1, lead decision 5: only `session` is limited to the main loop (review F8)
 fn a_subagent_tool_end_starts_a_child_by_the_gap() {
-    let f = fx(Agent::ClaudeCode, ON);
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
     let s = spawns(&f, false);
     let sub = json!({"agent_id": "a1"});
     for (secs, n) in [(T, 1), (T + 59, 1), (T + 60, 2)] {
@@ -319,7 +319,7 @@ fn a_subagent_tool_end_starts_a_child_by_the_gap() {
 
 #[test] // S§8.4: a `last_start` later than now (a clock set back, or a corrupt file) does not stop hook starts (review F2)
 fn a_last_start_later_than_now_does_not_stop_the_start() {
-    let f = fx(Agent::ClaudeCode, ON);
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
     write_last_start(&sp(&f), 99_999_999_999).unwrap();
     let s = spawns(&f, false);
     hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap();
@@ -329,7 +329,7 @@ fn a_last_start_later_than_now_does_not_stop_the_start() {
 
 #[test] // S§8.4, S§11 `sync_gap`
 fn the_gap_comes_from_mail_sync_gap() {
-    let f = fx(Agent::ClaudeCode, &ON.replacen("[mail]\n", "[mail]\nsync_gap = \"5m\"\n", 1));
+    let f = fx("claude-code".parse::<Agent>().unwrap(), &ON.replacen("[mail]\n", "[mail]\nsync_gap = \"5m\"\n", 1));
     let s = spawns(&f, false);
     for (secs, n) in [(T, 1), (T + 60, 1), (T + 299, 1), (T + 300, 2)] {
         hook(&f, "tool-end", &tool_end(), &env_at(&f, secs, &s)).unwrap();
@@ -339,7 +339,7 @@ fn the_gap_comes_from_mail_sync_gap() {
 
 #[test] // S§8.4: `last_start` is written before the spawn
 fn last_start_is_written_before_the_spawn() {
-    let f = fx(Agent::ClaudeCode, ON);
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
     let s = spawns(&f, false);
     hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap();
     assert_eq!(s.seen(), vec![Some(T)]);
@@ -349,7 +349,7 @@ fn last_start_is_written_before_the_spawn() {
 
 #[test] // S§8.1 row 3, S§15: the hook path is the only writer of `last_start`
 fn a_send_starts_a_child_with_no_gap() {
-    let f = fx(Agent::ClaudeCode, ON);
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
     let s = spawns(&f, false);
     let logged = Cell::new(0);
     for _ in 0..3 {
@@ -367,10 +367,10 @@ fn sync_off_starts_no_child() {
     let bad = ON.replace("zygo/mail", "main");
     for config in [OFF, "", other.as_str(), bad.as_str()] {
         for (event, payload, agent) in [
-            ("tool-end", tool_end(), Agent::ClaudeCode),
-            ("prompt", prompt(), Agent::ClaudeCode),
-            ("stop", stop(), Agent::ClaudeCode),
-            ("session", session(), Agent::OpenCode),
+            ("tool-end", tool_end(), "claude-code".parse::<Agent>().unwrap()),
+            ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap()),
+            ("stop", stop(), "claude-code".parse::<Agent>().unwrap()),
+            ("session", session(), "opencode".parse::<Agent>().unwrap()),
         ] {
             let f = fx(agent, config);
             if config.is_empty() {
@@ -390,10 +390,10 @@ fn sync_off_starts_no_child() {
 #[test] // S-C1, S§14 "Sync child does not start"
 fn a_failed_spawn_changes_nothing_but_one_error_line() {
     for (event, payload, agent, mail) in [
-        ("tool-end", tool_end(), Agent::ClaudeCode, 0),
-        ("prompt", prompt(), Agent::ClaudeCode, 2),
-        ("stop", stop(), Agent::ClaudeCode, 2),
-        ("session", session(), Agent::OpenCode, 0),
+        ("tool-end", tool_end(), "claude-code".parse::<Agent>().unwrap(), 0),
+        ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap(), 2),
+        ("stop", stop(), "claude-code".parse::<Agent>().unwrap(), 2),
+        ("session", session(), "opencode".parse::<Agent>().unwrap(), 0),
     ] {
         let a = fx(agent, OFF);
         let b = fx(agent, ON);
@@ -423,7 +423,7 @@ fn a_failed_spawn_changes_nothing_but_one_error_line() {
 
 #[test] // S-C1, S§8.4: the write comes before the spawn, so a failed write starts no child
 fn an_unwritable_last_start_gives_one_line_and_no_child() {
-    let f = fx(Agent::ClaudeCode, ON);
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
     let mail = mail_dir(&f.paths, ID);
     fs::DirBuilder::new().recursive(true).mode(0o700).create(&mail).unwrap();
     fs::write(mail.join("sync"), "").unwrap();
@@ -438,8 +438,8 @@ fn an_unwritable_last_start_gives_one_line_and_no_child() {
 #[test] // S-C1: a failed `last_start` write under the ML-10 `stop_block` and the prompt delivery line (review F8)
 fn a_failed_last_start_write_changes_no_mail_output() {
     for (event, payload) in [("prompt", prompt()), ("stop", stop())] {
-        let a = fx(Agent::ClaudeCode, OFF);
-        let b = fx(Agent::ClaudeCode, ON);
+        let a = fx("claude-code".parse::<Agent>().unwrap(), OFF);
+        let b = fx("claude-code".parse::<Agent>().unwrap(), ON);
         block_last_start(&b);
         for f in [&a, &b] {
             mail_on(f);
@@ -465,8 +465,8 @@ fn a_failed_last_start_write_changes_no_mail_output() {
 
 #[test] // S-C1 for the Claude Code session start: stdout, result and the resume note do not change (review F1)
 fn a_failed_spawn_at_session_start_changes_nothing_but_one_error_line() {
-    let a = fx(Agent::ClaudeCode, OFF);
-    let b = fx(Agent::ClaudeCode, ON);
+    let a = fx("claude-code".parse::<Agent>().unwrap(), OFF);
+    let b = fx("claude-code".parse::<Agent>().unwrap(), ON);
     for f in [&a, &b] {
         note_on(f);
         mail_on(f);

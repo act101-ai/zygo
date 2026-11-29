@@ -28,7 +28,7 @@ fn json_of(b: &[u8]) -> Value {
 }
 
 fn start(extra_toml: &str) -> Harness {
-    Harness::start(Dialect::Anthropic, Agent::ClaudeCode, extra_toml)
+    Harness::start(Dialect::Anthropic, "claude-code".parse::<Agent>().unwrap(), extra_toml)
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn models_with_profile_match_the_anthropic_list() {
         )]),
         ..Default::default()
     };
-    let h = Harness::start_with_profile(Dialect::Anthropic, Agent::ClaudeCode, "", Some(p));
+    let h = Harness::start_with_profile(Dialect::Anthropic, "claude-code".parse::<Agent>().unwrap(), "", Some(p));
     let (s, _, b) = h.get(M);
     assert_eq!(s, 200);
     let oai = json_of(&b)["models"].as_array().unwrap().clone();

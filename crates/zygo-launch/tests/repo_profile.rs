@@ -144,7 +144,7 @@ struct Stub {
 
 impl AgentAdapter for Stub {
     fn agent(&self) -> Agent {
-        Agent::ClaudeCode
+        "claude-code".parse::<Agent>().unwrap()
     }
     fn program(&self) -> &str {
         &self.program

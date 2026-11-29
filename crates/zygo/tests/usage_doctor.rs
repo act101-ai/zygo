@@ -412,7 +412,7 @@ fn has(l: &[String], t: &str) -> bool { l.iter().any(|x| x == t) }
 fn doctor_agents_versions() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let (c, o) = (mn(Agent::ClaudeCode), mn(Agent::OpenCode));
+    let (c, o) = (mn("claude-code".parse::<Agent>().unwrap()), mn("opencode".parse::<Agent>().unwrap()));
     let act = compiled_act_lite_version();
     let l = lines(&p, &|prog| match prog {
         "claude" => found(&format!("{c} (Claude Code)")),
@@ -433,7 +433,7 @@ fn doctor_agents_versions() {
 fn doctor_agents_below_minimum_missing_unreadable() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let (c, o) = (mn(Agent::ClaudeCode), mn(Agent::OpenCode));
+    let (c, o) = (mn("claude-code".parse::<Agent>().unwrap()), mn("opencode".parse::<Agent>().unwrap()));
     let l = lines(&p, &|prog| if prog == "claude" { found("0.0.1 (Claude Code)") } else { Probe::NotFound });
     assert!(has(&l, &format!("agent claude-code: 0.0.1 (minimum {c}; below minimum)")), "{l:?}");
     assert!(has(&l, "agent opencode: not found"), "{l:?}");
@@ -460,7 +460,7 @@ fn doctor_agents_act_lite_versions() {
 fn doctor_agents_hostile_version_output() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let c = mn(Agent::ClaudeCode);
+    let c = mn("claude-code".parse::<Agent>().unwrap());
     let l = lines(&p, &|prog| if prog == "claude" { found("\u{1b}[2J\nagent claude-code: 99.0.0") } else { Probe::NotFound });
     assert!(has(&l, &format!("agent claude-code: unknown (minimum {c})")), "{l:?}");
     assert!(!l.iter().any(|x| x.starts_with("agent claude-code: 99.0.0")), "{l:?}");

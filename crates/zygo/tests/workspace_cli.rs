@@ -361,7 +361,7 @@ fn w18_64_zygo_claude_outside_a_workspace_is_a_v1_launch() {
     std::fs::copy(common::stub_agent(), bin.join(format!("claude{EXE_SUFFIX}"))).unwrap();
     let out = h.path().join("out");
     std::fs::create_dir_all(&out).unwrap();
-    let version = zygo_config::builtin::min_agent_version(zygo_core::Agent::ClaudeCode).to_string();
+    let version = zygo_config::builtin::min_agent_version("claude-code".parse::<zygo_core::Agent>().unwrap()).to_string();
     let o = zygo_in(
         h.path(),
         common::NO_MARKETPLACE,

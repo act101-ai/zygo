@@ -148,16 +148,16 @@ fn hook(agent: Agent, v: &Value) -> HookInput {
 }
 
 fn ss(id: &str) -> HookInput {
-    hook(Agent::ClaudeCode, &with(fixture("SessionStart-main"), "session_id", json!(id)))
+    hook("claude-code".parse::<Agent>().unwrap(), &with(fixture("SessionStart-main"), "session_id", json!(id)))
 }
 
 fn oc_start() -> HookInput {
-    hook(Agent::OpenCode, &json!({"input": {"model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}))
+    hook("opencode".parse::<Agent>().unwrap(), &json!({"input": {"model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}))
 }
 
 /// `oc_start` for the OpenCode session `id` (`input.sessionID`, as OpenCode 1.19.6 sends it on each main request).
 fn oc_start_id(id: &str) -> HookInput {
-    hook(Agent::OpenCode, &json!({"input": {"sessionID": id, "model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}))
+    hook("opencode".parse::<Agent>().unwrap(), &json!({"input": {"sessionID": id, "model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}))
 }
 
 fn context(v: &Value) -> String {
@@ -246,7 +246,7 @@ fn set_act(f: &Fx, busy: bool, tools: u32) {
 }
 
 fn rec_pending() -> MemberRecord {
-    let mut m = MemberRecord::new(Agent::ClaudeCode);
+    let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     m.state = MemberState::Resumable;
     m.zygo_session = Some(OLD.into());
     m.agent_session = Some("old-id".into());
@@ -463,7 +463,7 @@ fn serial() -> MutexGuard<'static, ()> {
 #[test] // W§9.1 table, AU43, AU57, D4, D5
 fn claude_code_events_change_busy_and_the_tool_count() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     for (ev, name, n) in [
         ("pre-tool", "PreToolUse-Bash-main", 1),
         ("pre-tool", "PreToolUse-Read-main", 2),
@@ -506,7 +506,7 @@ fn claude_code_events_change_busy_and_the_tool_count() {
 #[test] // W§18 #86, AU27, AU104, D5
 fn opencode_turn_signals() {
     let _s = serial();
-    let f = fx(Agent::OpenCode);
+    let f = fx("opencode".parse::<Agent>().unwrap());
     assert_eq!(ws(&f, "prompt", oc("ses_A")).unwrap(), None);
     assert_eq!(bt(&f), (true, 0));
     set_act(&f, true, 2);
@@ -531,10 +531,10 @@ fn opencode_turn_signals() {
 #[test] // W§9.1 `UserPromptSubmit`, W§9.2, AU83, AU86, D4
 fn claude_code_prompt_entry_sets_busy_and_blocks_while_stopping() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     assert_eq!(ws(&f, "prompt", ups("hello")).unwrap(), None);
     assert_eq!(bt(&f), (true, 0));
-    let store = ws_state(&f, Phase::Stopping, MemberRecord::new(Agent::ClaudeCode));
+    let store = ws_state(&f, Phase::Stopping, MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
     set_act(&f, false, 0);
     let op = store.op_lock().unwrap();
     let Some(t) = ws(&f, "prompt", ups("hello")).unwrap() else { panic!("no block") };
@@ -548,8 +548,8 @@ fn claude_code_prompt_entry_sets_busy_and_blocks_while_stopping() {
     let _op = store.op_lock().unwrap();
     assert_eq!(ws(&f, "prompt", ups("hello")).unwrap(), None);
     assert_eq!(bt(&f), (true, 0)); // draining blocks no prompt
-    let o = fx(Agent::OpenCode);
-    let st = ws_state(&o, Phase::Stopping, MemberRecord::new(Agent::OpenCode));
+    let o = fx("opencode".parse::<Agent>().unwrap());
+    let st = ws_state(&o, Phase::Stopping, MemberRecord::new("opencode".parse::<Agent>().unwrap()));
     let _op2 = st.op_lock().unwrap();
     assert_eq!(ws(&o, "prompt", oc("ses_A")).unwrap(), None); // AU86: an OpenCode prompt is never blocked
     assert_eq!(bt(&o), (true, 0));
@@ -570,7 +570,7 @@ fn slash_line_sets_busy_unless_the_dispatcher_consumes_it() {
     }
     // A line that `zygo hook prompt` consumes runs as a verb (a verb of `VERB_SPECS`, or `help` for an unknown name):
     // no change, so a verb line from a member does not mark that member busy.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     set_act(&f, false, 2);
     for p in ["/zygo:status", "/zygo:usage", "/zygo:units on\n", "/zygo:frob"] {
         assert_eq!(ws_d(&f, "prompt", ups(p), d).unwrap(), None, "{p:?}");
@@ -583,7 +583,7 @@ fn slash_line_sets_busy_unless_the_dispatcher_consumes_it() {
     assert_eq!(ws(&f, "prompt", ups("/zygo:usage")).unwrap(), None);
     assert_eq!(bt(&f), (true, 0));
     // A consumed line reads no view; one that passes reads it like any prompt.
-    let s = fx(Agent::ClaudeCode);
+    let s = fx("claude-code".parse::<Agent>().unwrap());
     fs::remove_file(s.dir.view_json()).unwrap();
     mkfifo(&s.dir.view_json());
     assert_eq!(ws_bg_d(&s, "prompt", ups("/zygo:status"), d).unwrap(), None);
@@ -623,9 +623,9 @@ fn view_and_marker_lines_once_per_turn() {
     ];
     for bad in [Bad::NotJson, Bad::Empty, Bad::PaneInt, Bad::WsIdNull, Bad::Fifo, Bad::Link, Bad::WsId, Bad::PaneKey] {
         let f = match bad {
-            Bad::WsId => fx_with(Agent::ClaudeCode, Some(marker("../x", KEY, None))),
-            Bad::PaneKey => fx_with(Agent::ClaudeCode, Some(marker(ID, "k$(x)", None))),
-            _ => fx(Agent::ClaudeCode),
+            Bad::WsId => fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker("../x", KEY, None))),
+            Bad::PaneKey => fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker(ID, "k$(x)", None))),
+            _ => fx("claude-code".parse::<Agent>().unwrap()),
         };
         let view = f.dir.view_json().display().to_string();
         match bad {
@@ -739,7 +739,7 @@ fn session_start_read_errors_member_and_not() {
     assert!(is_fifo(&f.dir.view_json()));
     // A launch that is not a member: the output or the error of `run_in`, and no line.
     for linked in [false, true] {
-        let g = fx_with(Agent::ClaudeCode, None);
+        let g = fx_with("claude-code".parse::<Agent>().unwrap(), None);
         if linked {
             link_view(&g);
         } else {
@@ -756,8 +756,8 @@ fn session_start_read_errors_member_and_not() {
         assert!(out.is_empty() && !g.dir.log().exists(), "linked {linked}");
     }
     // The OpenCode per-request call (no flag) on a member view that is a link: the output of a regular view, no line.
-    let f = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(note_iu()))));
-    let g = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let f = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
+    let g = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     link_view(&f);
     let (missing, gm) = (f.t.path().join("missing"), g.t.path().join("missing"));
     assert_eq!(ss_text(&f, &oc_start(), &missing), ss_text(&g, &oc_start(), &gm));
@@ -769,8 +769,8 @@ fn session_start_read_errors_member_and_not() {
 #[ignore = "timing: waits at most 5 s for the hook on a helper thread"]
 fn agent_dispatch_blocks_only_while_down_holds_the_lock() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
-    let store = ws_state(&f, Phase::Draining, MemberRecord::new(Agent::ClaudeCode));
+    let f = fx("claude-code".parse::<Agent>().unwrap());
+    let store = ws_state(&f, Phase::Draining, MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
     let agent = fixture("PreToolUse-Agent-main");
     let op = store.op_lock().unwrap();
     assert_eq!(parsed(ws(&f, "pre-tool", agent.clone())), deny(workspace::DRAINING));
@@ -828,8 +828,8 @@ fn op_lock_holder() {
 #[ignore = "timing: waits at most 5 s for the child test process to take the lock"]
 fn killed_down_releases_the_block_at_once() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
-    let store = ws_state(&f, Phase::Draining, MemberRecord::new(Agent::ClaudeCode));
+    let f = fx("claude-code".parse::<Agent>().unwrap());
+    let store = ws_state(&f, Phase::Draining, MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "op_lock_holder", "--nocapture", "--test-threads=1"])
         .env("ZYGO_H1_HOLDER", f.t.path())
@@ -873,7 +873,7 @@ fn view_rewrites_keep_unknown_fields() {
         (v["workspace"]["resume_note"]["future_n"].clone(), v["workspace"]["resume_note"]["interrupted"][0]["future_s"].clone())
     };
     // Claude Code SessionStart: the note is cleared (clear_note).
-    let f = fx_with(Agent::ClaudeCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let f = fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     ws_state(&f, Phase::Up, rec_pending());
     add_field(&f);
     let missing = f.t.path().join("missing");
@@ -881,7 +881,7 @@ fn view_rewrites_keep_unknown_fields() {
     assert_eq!(view_note(&f), None);
     assert_eq!(field(&f), json!({"kept": [1, 2]}));
     // OpenCode session: the note is bound (bind_note), then removed for another id.
-    let g = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let g = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     add_field(&g);
     let gm = g.t.path().join("missing");
     ws_with(&g, &gm, "session", oc("ses_A")).unwrap();
@@ -902,7 +902,7 @@ fn view_rewrites_keep_unknown_fields() {
 #[ignore = "timing: waits at most 5 s for the detached snapshot child to start"]
 fn session_start_prints_then_commits_and_clears_once() {
     let _s = serial();
-    let f = fx_with(Agent::ClaudeCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let f = fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     let store = ws_state(&f, Phase::Up, rec_pending());
     let base_text = base(&f);
     let mut out = Vec::new();
@@ -942,12 +942,12 @@ fn session_start_prints_then_commits_and_clears_once() {
     reap(pid);
     // A start with no session_id keeps the stored id.
     let before = raw(&f);
-    assert_eq!(ss_text(&f, &hook(Agent::ClaudeCode, &without(fixture("SessionStart-main"), "session_id")), &missing), base_text);
+    assert_eq!(ss_text(&f, &hook("claude-code".parse::<Agent>().unwrap(), &without(fixture("SessionStart-main"), "session_id")), &missing), base_text);
     assert_eq!(raw(&f), before);
     assert_eq!(member(&f).agent_session.as_deref(), Some(AS2));
     // A subagent start changes nothing.
     assert!(matches!(
-        session_start::run_member(&hook(Agent::ClaudeCode, &fixture("SessionStart-sub")), &f.dir, &f.paths, &missing, &mut Vec::new()).unwrap(),
+        session_start::run_member(&hook("claude-code".parse::<Agent>().unwrap(), &fixture("SessionStart-sub")), &f.dir, &f.paths, &missing, &mut Vec::new()).unwrap(),
         HookOutput::None
     ));
     assert_eq!(raw(&f), before);
@@ -969,7 +969,7 @@ fn session_start_prints_then_commits_and_clears_once() {
 }
 
 fn fx_note() -> Fx {
-    fx_with(Agent::ClaudeCode, Some(marker(ID, KEY, Some(note_iu()))))
+    fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))))
 }
 
 /// Part of `session_start_prints_then_commits_and_clears_once` (D10; controller decision 6): a first start with no id
@@ -983,7 +983,7 @@ fn first_start_without_an_id_keeps_the_stored_id() {
             None => without(fixture("SessionStart-main"), "session_id"),
             Some(v) => with(fixture("SessionStart-main"), "session_id", v.clone()),
         };
-        assert_eq!(ss_text(&g, &hook(Agent::ClaudeCode, &payload), &missing), format!("{}\n\n{I1}\n{U12}", base(&g)), "{id:?}");
+        assert_eq!(ss_text(&g, &hook("claude-code".parse::<Agent>().unwrap(), &payload), &missing), format!("{}\n\n{I1}\n{U12}", base(&g)), "{id:?}");
         let m = member(&g);
         assert_eq!((m.pending.clone(), m.zygo_session.as_deref(), m.agent_session.as_deref(), m.state), (None, Some(SID), Some("old-id"), MemberState::Running), "{id:?}");
         assert!(errors(&g).is_empty(), "{id:?}");
@@ -1026,7 +1026,7 @@ fn session_start_refusals() {
     assert_eq!(member(&g), rec_pending());
     assert_eq!(view_note(&g), Some(note_iu()));
     // A view with no marker: today's output, and nothing else.
-    let g = fx_with(Agent::ClaudeCode, None);
+    let g = fx_with("claude-code".parse::<Agent>().unwrap(), None);
     let mut out = Vec::new();
     let got = session_start::run_member(&ss(AS1), &g.dir, &g.paths, &g.zygo, &mut out).unwrap();
     assert_eq!(got.to_stdout(), session_start::run_in(&ss(AS1), &g.dir).unwrap().to_stdout());
@@ -1040,13 +1040,14 @@ fn session_start_refusals() {
 fn commit_by_hook(f: &Fx, agent: Agent) {
     let missing = f.t.path().join("missing");
     match agent {
-        Agent::ClaudeCode => {
-            let input = hook(Agent::ClaudeCode, &without(fixture("SessionStart-main"), "session_id"));
+        k if k == "claude-code".parse::<Agent>().unwrap() => {
+            let input = hook("claude-code".parse::<Agent>().unwrap(), &without(fixture("SessionStart-main"), "session_id"));
             session_start::run_member(&input, &f.dir, &f.paths, &missing, &mut Vec::new()).unwrap();
         }
-        Agent::OpenCode => {
+        k if k == "opencode".parse::<Agent>().unwrap() => {
             ws_with(f, &missing, "session", json!({"cwd": "/repo"})).unwrap();
         }
+        k => panic!("unknown client {k:?}"),
     }
 }
 
@@ -1058,7 +1059,7 @@ fn member_json(f: &Fx) -> Value {
 #[test] // T§3.2 (W AU92 addition), T§5 "Fresh member", T§7 item 4
 fn first_started_at_is_set_by_the_hook_commit_of_each_agent() {
     let _s = serial();
-    for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let f = fx(agent);
         ws_state(&f, Phase::Up, rec_pending()); // pending SID, started_at 7; no first_started_at
         commit_by_hook(&f, agent);
@@ -1072,7 +1073,7 @@ fn first_started_at_is_set_by_the_hook_commit_of_each_agent() {
 #[test] // T§3.2 "never changed after it is set", T§5 "`zygo down`, then `zygo up`", T§7 item 4
 fn first_started_at_is_kept_by_a_later_hook_commit() {
     let _s = serial();
-    for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let f = fx(agent);
         ws_state(&f, Phase::Up, MemberRecord { first_started_at: Some(3), ..rec_pending() }); // pending started_at 7
         commit_by_hook(&f, agent);
@@ -1085,7 +1086,7 @@ fn first_started_at_is_kept_by_a_later_hook_commit() {
 fn first_started_at_stays_absent_for_a_zero_start_until_a_later_nonzero_hook_commit() {
     let _s = serial();
     let zero = |at| MemberRecord { pending: Some(Pending { zygo_session: SID.into(), agent_session: None, started_at: at, ..Default::default() }), ..rec_pending() };
-    for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let f = fx(agent);
         let store = ws_state(&f, Phase::Up, zero(0));
         commit_by_hook(&f, agent);
@@ -1123,13 +1124,13 @@ fn resume_note_texts_and_agents() {
         Some("zygo stopped this session while subagents T\\n a\\u{1b}[2J were running; their results were lost; dispatch them again if still needed.\nUnits u\\u{07} were closed when zygo stopped this session; call work_begin to open them again if work continues.")
     );
     // The no-note case.
-    let f = fx_with(Agent::ClaudeCode, Some(marker(ID, KEY, Some(rn(true, vec![], &[])))));
+    let f = fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(rn(true, vec![], &[])))));
     let missing = f.t.path().join("missing");
     ws_state(&f, Phase::Up, rec_pending());
     assert_eq!(ss_text(&f, &ss(AS1), &missing), base(&f));
     assert_eq!(view_note(&f), None);
     // The crash case.
-    let f = fx_with(Agent::ClaudeCode, Some(marker(ID, KEY, Some(rn(false, vec![], &[])))));
+    let f = fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(rn(false, vec![], &[])))));
     let missing = f.t.path().join("missing");
     ws_state(&f, Phase::Up, rec_pending());
     assert_eq!(ss_text(&f, &ss(AS1), &missing), format!("{}\n\n{CRASH}", base(&f)));
@@ -1140,7 +1141,7 @@ fn resume_note_texts_and_agents() {
     assert_eq!(ss_text(&f, &ss(AS1), &missing), format!("{}\n\n{I1}\n{U12}", base(&f)));
     assert_eq!(ss_text(&f, &ss(AS1), &missing), base(&f));
     // OpenCode: the note is in every request; the `session` call owns the record.
-    let f = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let f = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     let missing = f.t.path().join("missing");
     let store = ws_state(&f, Phase::Up, rec_pending());
     assert_eq!(ss_text(&f, &oc_start(), &missing), format!("{}\n\n{I1}\n{U12}", base(&f)));
@@ -1156,7 +1157,7 @@ fn resume_note_texts_and_agents() {
 fn opencode_session_commits_and_records() {
     let _s = serial();
     // H1: a call with no id commits and clears old values; H10: no activity change
-    let f = fx(Agent::OpenCode);
+    let f = fx("opencode".parse::<Agent>().unwrap());
     let missing = f.t.path().join("missing");
     let store = ws_state(&f, Phase::Up, MemberRecord { saved_for: Some(OLD.into()), ..rec_pending() });
     set_act(&f, true, 2);
@@ -1171,7 +1172,7 @@ fn opencode_session_commits_and_records() {
     ws_with(&f, &missing, "session", json!({"cwd": "/repo"})).unwrap();
     assert_eq!(raw(&f), before);
     // H2: down --now saved values for this session before the commit; H4: then an id
-    let g = fx(Agent::OpenCode);
+    let g = fx("opencode".parse::<Agent>().unwrap());
     let gs = ws_state(&g, Phase::Up, MemberRecord { saved_for: Some(SID.into()), ..rec_pending() });
     ws_with(&g, &g.t.path().join("missing"), "session", json!({"cwd": "/repo"})).unwrap();
     let kept = (vec!["u-1".to_string()], 1, true, Some(SID.to_string()), false);
@@ -1185,7 +1186,7 @@ fn opencode_session_commits_and_records() {
     reap(pid);
     assert!(!gs.dir().join("snapshot.pending").exists());
     // H5: commit and record in one call
-    let h = fx(Agent::OpenCode);
+    let h = fx("opencode".parse::<Agent>().unwrap());
     ws_state(&h, Phase::Up, MemberRecord { saved_for: Some(OLD.into()), ..rec_pending() });
     ws(&h, "session", oc("ses_A")).unwrap();
     let m = member(&h);
@@ -1193,13 +1194,13 @@ fn opencode_session_commits_and_records() {
     assert_eq!(saved(&m), (vec![], 0, false, None, false));
     reap(started(h.t.path()));
     // the pending start's own id is committed when the payload has none
-    let p = fx(Agent::OpenCode);
+    let p = fx("opencode".parse::<Agent>().unwrap());
     ws_state(&p, Phase::Up, MemberRecord { pending: Some(Pending { zygo_session: SID.into(), agent_session: Some("ses_P".into()), started_at: 7, ..Default::default() }), ..rec_pending() });
     ws(&p, "session", json!({"cwd": "/repo"})).unwrap();
     assert_eq!(member(&p).agent_session.as_deref(), Some("ses_P"));
     reap(started(p.t.path()));
     // H6: another start's pending: nothing changes, one line
-    let q = fx(Agent::OpenCode);
+    let q = fx("opencode".parse::<Agent>().unwrap());
     ws_state(&q, Phase::Up, MemberRecord { pending: Some(Pending { zygo_session: OTHER.into(), agent_session: None, started_at: 7, ..Default::default() }), ..rec_pending() });
     let before = raw(&q);
     ws_with(&q, &q.t.path().join("missing"), "session", json!({"cwd": "/repo"})).unwrap();
@@ -1233,7 +1234,7 @@ fn opencode_session_commits_and_records() {
 fn opencode_note_belongs_to_one_agent_session() {
     let _s = serial();
     // H8: a fresh start; the commit keeps the inputs, the first id binds them, another id removes them
-    let f = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let f = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     let missing = f.t.path().join("missing");
     ws_state(&f, Phase::Up, rec_pending());
     ws_with(&f, &missing, "session", json!({"cwd": "/repo"})).unwrap();
@@ -1247,7 +1248,7 @@ fn opencode_note_belongs_to_one_agent_session() {
     assert_eq!(view_note(&f), None);
     assert_eq!(ss_text(&f, &oc_start(), &missing), base(&f));
     // H9: a resume of ses_X: the inputs are bound to it already
-    let g = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(bound(note_iu(), "ses_X")))));
+    let g = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(bound(note_iu(), "ses_X")))));
     let gm = g.t.path().join("missing");
     ws_state(&g, Phase::Up, MemberRecord { agent_session: Some("ses_X".into()), pending: Some(Pending { zygo_session: SID.into(), agent_session: Some("ses_X".into()), started_at: 7, ..Default::default() }), ..rec_pending() });
     ws_with(&g, &gm, "session", json!({"cwd": "/repo"})).unwrap();
@@ -1256,11 +1257,11 @@ fn opencode_note_belongs_to_one_agent_session() {
     ws_with(&g, &gm, "session", oc("ses_Y")).unwrap();
     assert_eq!(view_note(&g), None);
     // D17: the rule runs when the record part does not write (no state, a held lock)
-    let h = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let h = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     ws_with(&h, &h.t.path().join("missing"), "session", oc("ses_A")).unwrap();
     assert_eq!(view_note(&h), Some(bound(note_iu(), "ses_A")));
     assert!(!h.paths.state_dir().exists());
-    let k = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let k = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     let ks = ws_state(&k, Phase::Up, rec_pending());
     { let _h = hold_state(&ks); ws_with(&k, &k.t.path().join("missing"), "session", oc("ses_A")).unwrap(); }
     assert_eq!(view_note(&k), Some(bound(note_iu(), "ses_A")));
@@ -1271,7 +1272,7 @@ fn opencode_note_belongs_to_one_agent_session() {
 #[ignore = "timing: waits at most 5 s for the detached snapshot child to start"]
 fn pending_snapshot_runs_in_a_detached_child() {
     let _s = serial();
-    let f = fx(Agent::OpenCode);
+    let f = fx("opencode".parse::<Agent>().unwrap());
     let store = ws_state(&f, Phase::Up, rec_pending());
     snapshot::queue_pending(&f.paths, ID, true).unwrap();
     ws(&f, "session", oc("ses_A")).unwrap(); // one write, an id change and a force file: one child
@@ -1308,7 +1309,7 @@ fn pending_snapshot_runs_in_a_detached_child() {
 #[test] // W§7.3, D13; controller decision 11
 fn snapshot_child_that_cannot_start_or_fails_is_queued_again() {
     let _s = serial();
-    let f = fx(Agent::OpenCode);
+    let f = fx("opencode".parse::<Agent>().unwrap());
     let store = ws_state(&f, Phase::Up, rec_pending());
     let missing = f.t.path().join("missing");
     let pending = store.dir().join("snapshot.pending");
@@ -1343,7 +1344,7 @@ fn snapshot_child_that_cannot_start_or_fails_is_queued_again() {
 #[ignore = "timing: waits at most 5 s for a helper thread to take the contended lock"]
 fn lock_bounds_write_one_line_and_change_nothing() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     set_act(&f, true, 2);
     let lock_line = |ev: &str| format!("workspace hook {ev}: {}: lock not taken within 1000 ms", f.dir.activity_lock().display());
     // A missed lock is a one-off failure (round 3 S2, S4): every event where it happens writes its line.
@@ -1363,7 +1364,7 @@ fn lock_bounds_write_one_line_and_change_nothing() {
         lines.push(lock_line(ev));
         assert_eq!(slog(&f), lines, "{ev}");
     }
-    let store = ws_state(&f, Phase::Draining, MemberRecord::new(Agent::ClaudeCode));
+    let store = ws_state(&f, Phase::Draining, MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
     let op = store.op_lock().unwrap();
     {
         let _h = hold_activity(&f.dir);
@@ -1371,7 +1372,7 @@ fn lock_bounds_write_one_line_and_change_nothing() {
     }
     assert_eq!(slog(&f), lines); // a deny needs no activity change
     drop(op);
-    let g = fx(Agent::OpenCode);
+    let g = fx("opencode".parse::<Agent>().unwrap());
     let store = ws_state(&g, Phase::Up, rec_pending());
     set_act(&g, true, 0);
     {
@@ -1383,7 +1384,7 @@ fn lock_bounds_write_one_line_and_change_nothing() {
     assert_eq!(errors(&g), ["workspace hook session: workspace state is locked"]);
     assert!(!g.t.path().join("child.pid").exists() && !store.dir().join("snapshot.pending").exists()); // no write, no pending check
     // Claude Code: the note is printed and cleared from the view; the record keeps `pending`.
-    let h = fx_with(Agent::ClaudeCode, Some(marker(ID, KEY, Some(rn(true, vec![], &["u-1"])))));
+    let h = fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(rn(true, vec![], &["u-1"])))));
     let store = ws_state(&h, Phase::Up, rec_pending());
     {
         let _h = hold_state(&store);
@@ -1410,20 +1411,20 @@ fn hostile_inputs_change_nothing() {
         workspace::run(event, stdin, &f.paths, &|k| if k == "ZYGO_SESSION_DIR" { sd.clone() } else { None }, &f.zygo)
     };
     // The event, then the session folder variable, then the input.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     assert_eq!(format!("{:#}", ws(&f, "frob", json!({})).unwrap_err()), "workspace: unknown event \"frob\"");
     assert_eq!(format!("{:#}", ws_env(&f, "frob", json!({}), &f.zygo, None).unwrap_err()), "workspace: unknown event \"frob\"");
     assert!(run_raw(&f, "stop", b"{").is_err());
     assert_eq!(format!("{:#}", run_raw(&f, "stop", b"[]").unwrap_err()), "hook input is not a JSON object");
     assert!(!f.dir.activity_json().exists());
     // No or an empty ZYGO_SESSION_DIR: nothing; a relative one: refused.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     assert_eq!(ws_env(&f, "stop", json!({}), &f.zygo, None).unwrap(), None);
     assert_eq!(ws_env(&f, "stop", json!({}), &f.zygo, Some(OsString::new())).unwrap(), None);
     assert!(!f.dir.activity_json().exists() && !f.dir.log().exists());
     assert_eq!(format!("{:#}", ws_env(&f, "stop", json!({}), &f.zygo, Some("s".into())).unwrap_err()), "ZYGO_SESSION_DIR is not an absolute path: s");
     // A session folder that is a link or not a folder.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let t = f.t.path();
     std::os::unix::fs::symlink(&f.dir.root, t.join("link")).unwrap();
     fs::write(t.join("file"), "").unwrap();
@@ -1438,7 +1439,7 @@ fn hostile_inputs_change_nothing() {
     assert!(!f.dir.activity_json().exists());
     assert!(slog(&f).is_empty());
     // A view.json that is a FIFO, a link, or not JSON: `stop` writes no line, `prompt` writes one (R2-2).
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let view = f.dir.view_json().display().to_string();
     fs::remove_file(f.dir.view_json()).unwrap();
     mkfifo(&f.dir.view_json());
@@ -1447,7 +1448,7 @@ fn hostile_inputs_change_nothing() {
     assert_eq!(ws_bg(&f, "prompt", oc("ses_A")).unwrap(), None);
     assert_eq!(slog(&f), [format!("workspace hook prompt: {view}: is not a regular file; not read")]);
     assert!(!f.dir.activity_json().exists());
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let view = f.dir.view_json().display().to_string();
     fs::rename(f.dir.view_json(), f.t.path().join("v.json")).unwrap();
     std::os::unix::fs::symlink(f.t.path().join("v.json"), f.dir.view_json()).unwrap();
@@ -1456,7 +1457,7 @@ fn hostile_inputs_change_nothing() {
     assert_eq!(ws(&f, "prompt", oc("ses_A")).unwrap(), None);
     assert_eq!(slog(&f), [format!("workspace hook prompt: {view}: is a link; not read")]);
     assert!(!f.dir.activity_json().exists());
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let view = f.dir.view_json().display().to_string();
     fs::write(f.dir.view_json(), "{").unwrap();
     assert_eq!(ws(&f, "stop", fixture("Stop-main")).unwrap(), None);
@@ -1464,20 +1465,20 @@ fn hostile_inputs_change_nothing() {
     assert_eq!(ws(&f, "prompt", oc("ses_A")).unwrap(), None);
     assert_eq!(slog(&f), [format!("workspace hook prompt: {view}: EOF while parsing an object at line 1 column 1")]);
     // No cap: a member view of more than 2 MiB is read.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     pad_view(&f);
     set_act(&f, true, 1);
     assert_eq!(ws(&f, "stop", fixture("Stop-main")).unwrap(), None);
     assert_eq!(bt(&f), (false, 0));
     // A launch that is not a member keeps today's behaviour, any size.
-    let f = fx_with(Agent::ClaudeCode, None);
+    let f = fx_with("claude-code".parse::<Agent>().unwrap(), None);
     pad_view(&f);
     let text = ss_text(&f, &ss(AS1), &f.zygo);
     assert_eq!(text, context(&serde_json::from_str(&session_start::run_in(&ss(AS1), &f.dir).unwrap().to_stdout()).unwrap()));
     assert_eq!(text, base(&f));
     assert!(!f.dir.activity_json().exists() && !f.dir.log().exists() && !f.paths.state_dir().exists());
     // A non-member view.json that is a link: today's `session-start` read follows it.
-    let f = fx_with(Agent::ClaudeCode, None);
+    let f = fx_with("claude-code".parse::<Agent>().unwrap(), None);
     fs::rename(f.dir.view_json(), f.t.path().join("v.json")).unwrap();
     std::os::unix::fs::symlink(f.t.path().join("v.json"), f.dir.view_json()).unwrap();
     assert_eq!(ss_text(&f, &ss(AS1), &f.zygo), context(&serde_json::from_str(&session_start::run_in(&ss(AS1), &f.dir).unwrap().to_stdout()).unwrap()));
@@ -1485,7 +1486,7 @@ fn hostile_inputs_change_nothing() {
     // An activity.json that is a link, a FIFO, both it and session.log FIFOs, or of a newer zygo. A link and a FIFO
     // are persistent file conditions (round 3 S2, S4): `pre-tool`, `tool-end` and `stop` write no line, a `prompt`
     // writes one.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let act_path = f.dir.activity_json().display().to_string();
     fs::write(f.t.path().join("outside.json"), "{}").unwrap();
     std::os::unix::fs::symlink(f.t.path().join("outside.json"), f.dir.activity_json()).unwrap();
@@ -1496,7 +1497,7 @@ fn hostile_inputs_change_nothing() {
     assert_eq!(ws(&f, "prompt", ups("hello")).unwrap(), None);
     assert_eq!(fs::read_to_string(f.t.path().join("outside.json")).unwrap(), "{}");
     assert_eq!(slog(&f), [format!("workspace hook prompt: {act_path}: is a link")]);
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let act_path = f.dir.activity_json().display().to_string();
     mkfifo(&f.dir.activity_json());
     assert_eq!(ws_bg(&f, "pre-tool", fixture("PreToolUse-Bash-main")).unwrap(), None);
@@ -1506,14 +1507,14 @@ fn hostile_inputs_change_nothing() {
     assert_eq!(ws_bg(&f, "prompt", ups("hello")).unwrap(), None);
     assert!(is_fifo(&f.dir.activity_json()));
     assert_eq!(slog(&f), [format!("workspace hook prompt: {act_path}: is not a regular file")]);
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     mkfifo(&f.dir.activity_json());
     mkfifo(&f.dir.log());
     assert_eq!(ws_bg(&f, "stop", fixture("Stop-main")).unwrap(), None);
     assert!(is_fifo(&f.dir.activity_json()) && is_fifo(&f.dir.log()));
     // A file of a newer zygo is a persistent condition (round 4 T3): `pre-tool`, `tool-end` and `stop` write no line,
     // a `prompt` writes one; the file is kept.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let act_path = f.dir.activity_json().display().to_string();
     fs::write(f.dir.activity_json(), r#"{"version": 2, "busy": true}"#).unwrap();
     assert_eq!(ws(&f, "pre-tool", fixture("PreToolUse-Bash-main")).unwrap(), None);
@@ -1524,7 +1525,7 @@ fn hostile_inputs_change_nothing() {
     assert_eq!(fs::read_to_string(f.dir.activity_json()).unwrap(), r#"{"version": 2, "busy": true}"#);
     assert_eq!(slog(&f), [format!("workspace hook prompt: {act_path}: written by a newer zygo (version 2)")]);
     // An activity.lock that is a link is a persistent condition (round 4 T3): the same; the target is not changed.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let lock_path = f.dir.activity_lock().display().to_string();
     fs::write(f.t.path().join("outside.lock"), "x").unwrap();
     std::os::unix::fs::symlink(f.t.path().join("outside.lock"), f.dir.activity_lock()).unwrap();
@@ -1545,7 +1546,7 @@ fn hostile_inputs_change_nothing() {
     if unsafe { libc::geteuid() } == 0 {
         eprintln!("skipped the read-only session folder case: the test runs as root");
     } else {
-        let f = fx(Agent::ClaudeCode);
+        let f = fx("claude-code".parse::<Agent>().unwrap());
         set_act(&f, true, 1);
         let before = fs::read(f.dir.activity_json()).unwrap();
         fs::write(f.dir.log(), "").unwrap();
@@ -1565,7 +1566,7 @@ fn hostile_inputs_change_nothing() {
     // nothing is written, and the turn stays busy through the next tool events. The refused result is a one-off
     // failure (round 3 S2, S4; round 4 T3): each `subagent-start` writes one line; the next tool events succeed and
     // write none.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     set_act(&f, true, 0);
     let before = fs::read(f.dir.activity_json()).unwrap();
     let mut big = fixture("SubagentStart-sub");
@@ -1594,7 +1595,7 @@ fn hostile_inputs_change_nothing() {
     // a write from the default would end the open turn. The update error writes one line per turn (R3): the tool
     // events write none, a `prompt` writes one.
     for (i, text) in [{ let mut b = br#"{"version":1,"busy":true,"running":{},"updated_at":1}"#.to_vec(); b.resize(2 << 20, b' '); b }, b"{not json".to_vec()].into_iter().enumerate() {
-        let f = fx(Agent::ClaudeCode);
+        let f = fx("claude-code".parse::<Agent>().unwrap());
         fs::write(f.dir.activity_json(), &text).unwrap();
         assert_eq!(ws(&f, "pre-tool", fixture("PreToolUse-Bash-main")).unwrap(), None);
         assert_eq!(ws(&f, "tool-end", fixture("PostToolUse-Bash-main")).unwrap(), None);
@@ -1620,7 +1621,7 @@ fn hostile_inputs_change_nothing() {
         ("subagent-start", fixture("SubagentStart-sub")),
         ("subagent-stop", fixture("SubagentStop-sub")),
     ];
-    let f = fx_with(Agent::ClaudeCode, Some(marker("../x", KEY, None)));
+    let f = fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker("../x", KEY, None)));
     for (ev, v) in &quiet {
         assert_eq!(ws(&f, ev, v.clone()).unwrap(), None, "{ev}");
     }
@@ -1628,7 +1629,7 @@ fn hostile_inputs_change_nothing() {
     assert_eq!(ws(&f, "prompt", oc("ses_A")).unwrap(), None);
     assert_eq!(slog(&f), ["workspace hook prompt: invalid workspace id \"../x\" in the session view"]);
     assert!(!f.dir.activity_json().exists() && !f.paths.state_dir().exists());
-    let f = fx_with(Agent::ClaudeCode, Some(marker(ID, "k$(x)", None)));
+    let f = fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker(ID, "k$(x)", None)));
     for (ev, v) in &quiet {
         assert_eq!(ws(&f, ev, v.clone()).unwrap(), None, "{ev}");
     }
@@ -1645,7 +1646,7 @@ fn hostile_inputs_change_nothing() {
     // A marker value of the wrong JSON type: `view.json` does not deserialize, and the read error follows the same
     // log flag as the marker checks: the per-tool events write no line, `prompt` writes one (H1 review round 2 R2-2).
     for (key, val) in [("pane", json!(5)), ("ws_id", Value::Null)] {
-        let f = fx(Agent::ClaudeCode);
+        let f = fx("claude-code".parse::<Agent>().unwrap());
         let mut v: Value = serde_json::from_slice(&fs::read(f.dir.view_json()).unwrap()).unwrap();
         v["workspace"]["member"][key] = val;
         fs::write(f.dir.view_json(), serde_json::to_vec(&v).unwrap()).unwrap();
@@ -1659,11 +1660,11 @@ fn hostile_inputs_change_nothing() {
         assert!(!f.dir.activity_json().exists(), "{key}");
     }
     // The OpenCode per-request `session-start` writes none.
-    let f = fx_with(Agent::OpenCode, Some(marker(ID, "k$(x)", None)));
+    let f = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, "k$(x)", None)));
     assert_eq!(ss_text(&f, &oc_start(), &f.zygo), base(&f));
     assert!(errors(&f).is_empty());
     // A state folder that is a link.
-    let f = fx(Agent::OpenCode);
+    let f = fx("opencode".parse::<Agent>().unwrap());
     let t = f.t.path();
     fs::create_dir(t.join("elsewhere")).unwrap();
     fs::create_dir_all(f.paths.workspaces_dir()).unwrap();
@@ -1673,11 +1674,11 @@ fn hostile_inputs_change_nothing() {
     assert_eq!(slog(&f), [format!("workspace hook session: {}: state folder is a link", f.paths.workspaces_dir().join(ID).display())]);
     assert_eq!(fs::read_dir(t.join("elsewhere")).unwrap().count(), 0);
     // A subagent id that is not a string.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     ws(&f, "subagent-start", json!({"agent_id": 7, "agent_type": "x", "hook_event_name": "SubagentStart"})).unwrap();
     assert!(act(&f).running.is_empty());
     // An empty subagent id is no id, as a missing one: no change, so no write of activity.json (F5).
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     ws(&f, "subagent-start", json!({"agent_id": "", "agent_type": "x", "hook_event_name": "SubagentStart"})).unwrap();
     assert!(act(&f).running.is_empty());
     ws(&f, "subagent-stop", json!({"agent_id": "", "hook_event_name": "SubagentStop"})).unwrap();
@@ -1693,7 +1694,7 @@ fn hostile_inputs_change_nothing() {
 fn a_link_or_fifo_activity_file_is_refused_before_the_lock() {
     let _s = serial();
     for case in ["link", "fifo"] {
-        let f = fx(Agent::ClaudeCode);
+        let f = fx("claude-code".parse::<Agent>().unwrap());
         let act_path = f.dir.activity_json().display().to_string();
         let outside = f.t.path().join("outside.json");
         fs::write(&outside, "{}").unwrap();
@@ -1728,7 +1729,7 @@ fn a_link_or_fifo_activity_file_is_refused_before_the_lock() {
 fn non_member_session_start_is_unchanged() {
     let _s = serial();
     for case in ["plain", "padded", "link", "empty", "not JSON", "mode 0"] {
-        let g = fx_with(Agent::ClaudeCode, None);
+        let g = fx_with("claude-code".parse::<Agent>().unwrap(), None);
         match case {
             "padded" => pad_view(&g),
             "link" => link_view(&g),
@@ -1752,7 +1753,7 @@ fn non_member_session_start_is_unchanged() {
         assert!(!g.paths.state_dir().exists(), "{case}");
     }
     // A FIFO view.json (FIX-22, controller 2026-11-23): the read does not wait; run_member gives run_in's error and writes nothing.
-    let g = fx_with(Agent::ClaudeCode, None);
+    let g = fx_with("claude-code".parse::<Agent>().unwrap(), None);
     fs::remove_file(g.dir.view_json()).unwrap();
     mkfifo(&g.dir.view_json());
     let (dir, paths, zygo) = (g.dir.clone(), g.paths.clone(), g.zygo.clone());
@@ -1795,7 +1796,7 @@ fn replying(_: &str, _: &str) -> anyhow::Result<String> {
 fn prompt_hook(f: &Fx, p: &str, d: SlashDispatch, env: &dyn Fn(&str) -> Option<OsString>) -> (String, i32) {
     let bytes = serde_json::to_vec(&ups(p)).unwrap();
     guarded(
-        &|b| prompt::run_in_env(&HookInput::parse(Agent::ClaudeCode, b)?, Some(d), NO_DEADLINE, &f.paths, env),
+        &|b| prompt::run_in_env(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, Some(d), NO_DEADLINE, &f.paths, env),
         &bytes,
     )
 }
@@ -1806,7 +1807,7 @@ fn panicking_verb_lets_the_line_pass_and_marks_only_a_member_busy() {
     let text = "prompt: verb `status` ended without a reply";
     // A member (`ZYGO_WORKSPACE` set, member view): one stderr line (the error of C6), no block, and the turn of the
     // line that reaches the model is busy, as the `workspace --event prompt` entry would make it.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let sd = f.dir.root.clone().into_os_string();
     let env = |k: &str| match k {
         "ZYGO_SESSION_DIR" => Some(sd.clone()),
@@ -1814,7 +1815,7 @@ fn panicking_verb_lets_the_line_pass_and_marks_only_a_member_busy() {
         _ => None,
     };
     set_act(&f, false, 2);
-    let input = hook(Agent::ClaudeCode, &ups("/zygo:status"));
+    let input = hook("claude-code".parse::<Agent>().unwrap(), &ups("/zygo:status"));
     let Err(e) = prompt::run_in_env(&input, Some(panicking), NO_DEADLINE, &f.paths, &env) else {
         panic!("not an error")
     };
@@ -1832,7 +1833,7 @@ fn panicking_verb_lets_the_line_pass_and_marks_only_a_member_busy() {
     assert_eq!(bt(&f), (false, 2));
     // The mark follows the logging rules of the `prompt` event: a persistent condition of `activity.json` writes one
     // session-log line and changes nothing.
-    let g = fx(Agent::ClaudeCode);
+    let g = fx("claude-code".parse::<Agent>().unwrap());
     let gsd = g.dir.root.clone().into_os_string();
     let genv = |k: &str| match k {
         "ZYGO_SESSION_DIR" => Some(gsd.clone()),
@@ -1849,7 +1850,7 @@ fn panicking_verb_lets_the_line_pass_and_marks_only_a_member_busy() {
     // and no read or write in the session folder; the hook asks the environment for nothing else. A member view in
     // the folder does not change that.
     for (case, ws) in [("no marker, unset", None), ("marker, unset", None), ("marker, empty", Some(OsString::new()))] {
-        let h = if case.starts_with("no marker") { fx_with(Agent::ClaudeCode, None) } else { fx(Agent::ClaudeCode) };
+        let h = if case.starts_with("no marker") { fx_with("claude-code".parse::<Agent>().unwrap(), None) } else { fx("claude-code".parse::<Agent>().unwrap()) };
         let hsd = h.dir.root.clone().into_os_string();
         let asked = Mutex::new(Vec::new());
         let henv = |k: &str| {
@@ -1892,7 +1893,7 @@ fn late_panic(_: &str, _: &str) -> anyhow::Result<String> {
 #[ignore = "timing: a 550 ms sleep races a 600 ms deadline and the elapsed time is asserted"]
 fn busy_mark_after_a_late_panic_keeps_the_hook_bound() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let sd = f.dir.root.clone().into_os_string();
     let env = |k: &str| match k {
         "ZYGO_SESSION_DIR" => Some(sd.clone()),
@@ -1900,7 +1901,7 @@ fn busy_mark_after_a_late_panic_keeps_the_hook_bound() {
         _ => None,
     };
     set_act(&f, false, 2);
-    let input = hook(Agent::ClaudeCode, &ups("/zygo:status"));
+    let input = hook("claude-code".parse::<Agent>().unwrap(), &ups("/zygo:status"));
     let held = hold_activity(&f.dir);
     let start = Instant::now();
     let r = prompt::run_in_env(&input, Some(late_panic), F1_DEADLINE, &f.paths, &env);
@@ -1937,7 +1938,7 @@ fn busy_mark_after_a_late_panic_keeps_the_hook_bound() {
 fn busy_mark_needs_the_view_marker_and_keeps_one_stderr_line() {
     let _s = serial();
     // `ZYGO_WORKSPACE` set, but the view has no marker: no write, no `activity.json`, no session-log line.
-    let f = fx_with(Agent::ClaudeCode, None);
+    let f = fx_with("claude-code".parse::<Agent>().unwrap(), None);
     let sd = f.dir.root.clone().into_os_string();
     let env = |k: &str| match k {
         "ZYGO_SESSION_DIR" => Some(sd.clone()),
@@ -1945,7 +1946,7 @@ fn busy_mark_needs_the_view_marker_and_keeps_one_stderr_line() {
         _ => None,
     };
     let before = entries(&f.dir.root);
-    let input = hook(Agent::ClaudeCode, &ups("/zygo:status"));
+    let input = hook("claude-code".parse::<Agent>().unwrap(), &ups("/zygo:status"));
     let Err(e) = prompt::run_in_env(&input, Some(panicking), NO_DEADLINE, &f.paths, &env) else {
         panic!("not an error")
     };
@@ -1982,7 +1983,7 @@ fn prompt_hook_child() {
     let bytes = serde_json::to_vec(&ups("/zygo:status")).unwrap();
     let env = |k: &str| std::env::var_os(k);
     let out = guarded(
-        &|b| prompt::run_in_env(&HookInput::parse(Agent::ClaudeCode, b)?, Some(panicking), NO_DEADLINE, &paths, &env),
+        &|b| prompt::run_in_env(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, Some(panicking), NO_DEADLINE, &paths, &env),
         &bytes,
     );
     assert_eq!(out, (String::new(), 0));
@@ -2014,7 +2015,7 @@ fn mail_lines_name_the_count_and_the_tool() {
 #[test] // M§7.1, AU43; ML-10 D1, D2
 fn mail_stop_blocks_once_and_keeps_busy() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     mail_on(&f);
     put_new(&f, 2);
     set_act(&f, true, 2);
@@ -2027,7 +2028,7 @@ fn mail_stop_blocks_once_and_keeps_busy() {
 #[test] // M§7.1, M§13 #4, AU43; ML-10 D1, D2
 fn mail_stop_without_a_block_clears_busy() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     mail_on(&f);
     set_act(&f, true, 1);
     assert_eq!(ws(&f, "stop", fixture("Stop-main")).unwrap(), None); // no mail/ at all
@@ -2043,7 +2044,7 @@ fn mail_stop_without_a_block_clears_busy() {
     set_act(&f, true, 1);
     assert_eq!(ws(&f, "stop", with(fixture("Stop-main"), "agent_id", json!("a1"))).unwrap(), None);
     assert_eq!(bt(&f), (true, 1)); // not the main loop (AU43)
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     put_new(&o, 2);
     set_act(&o, true, 0);
@@ -2055,7 +2056,7 @@ fn mail_stop_without_a_block_clears_busy() {
 #[test] // M§7.2, AU86; ML-10 D3
 fn mail_prompt_adds_the_line_and_the_stopping_block_wins() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     mail_on(&f);
     assert_eq!(ws(&f, "prompt", ups("hello")).unwrap(), None); // no mail
     put_new(&f, 2);
@@ -2065,12 +2066,12 @@ fn mail_prompt_adds_the_line_and_the_stopping_block_wins() {
         json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": L2}})
     );
     assert_eq!(bt(&f), (true, 0));
-    let store = ws_state(&f, Phase::Stopping, MemberRecord::new(Agent::ClaudeCode));
+    let store = ws_state(&f, Phase::Stopping, MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
     set_act(&f, false, 0);
     let _op = store.op_lock().unwrap();
     assert_eq!(parsed(ws(&f, "prompt", ups("hello"))), json!({"decision": "block", "reason": "zygo: workspace is stopping"}));
     assert_eq!(bt(&f), (false, 0));
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     put_new(&o, 2);
     assert_eq!(ws(&o, "prompt", oc("ses_A")).unwrap(), None); // D3
@@ -2098,7 +2099,7 @@ fn mail_session_start_line_follows_the_resume_note() {
 #[test] // M§7.2, §10.4, T§11, AU104; FX-33 acceptance 1
 fn opencode_system_text_is_byte_equal_while_the_unread_count_changes() {
     let _s = serial();
-    let f = fx(Agent::OpenCode);
+    let f = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&f);
     ws_state(&f, Phase::Up, rec_pending());
     let missing = f.t.path().join("missing");
@@ -2115,7 +2116,7 @@ fn opencode_system_text_is_byte_equal_while_the_unread_count_changes() {
 
 /// An OpenCode member record whose recorded main session is `id` (AU104: the plugin's `session` call writes it).
 fn rec_main(id: &str) -> MemberRecord {
-    MemberRecord { agent_session: Some(id.into()), ..MemberRecord::new(Agent::OpenCode) }
+    MemberRecord { agent_session: Some(id.into()), ..MemberRecord::new("opencode".parse::<Agent>().unwrap()) }
 }
 
 /// The member keys of each turn-end wake that a hook asked for (M§7.3; FX-33 review F1), and the outcome that each
@@ -2202,10 +2203,10 @@ fn opencode_turn_end_wake_that_is_not_sent_keeps_the_mail_unannounced() {
     let _s = serial();
     for (case, first) in [("gap", Outcome::Gap), ("busy", Outcome::Busy), ("no pane", Outcome::NoPane), ("failed", Outcome::Failed("x".into()))] {
         let w = Wakes::default();
-        let o = fx(Agent::OpenCode);
+        let o = fx("opencode".parse::<Agent>().unwrap());
         mail_on(&o);
         let _pid = live(&o);
-        ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+        ws_state(&o, Phase::Up, rec_live("opencode".parse::<Agent>().unwrap()));
         ws_wake(&o, &w, "prompt", oc("ses_A")).unwrap();
         put_new(&o, 2); // mail comes after the turn's message
         // The turn ends within `wake_gap` of an earlier wake (or the member is not idle yet, ...): no wake is sent.
@@ -2226,7 +2227,7 @@ fn opencode_turn_end_wake_that_is_not_sent_keeps_the_mail_unannounced() {
 #[test] // M§7.2, M§8; FX-33 acceptance 2 (the hook part of the OpenCode `chat.message` path); FX-33 review (child order)
 fn mail_opencode_message_event_gives_the_line() {
     let _s = serial();
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     ws_state(&o, Phase::Up, rec_main("ses_A"));
     assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), None); // no mail
@@ -2238,14 +2239,14 @@ fn mail_opencode_message_event_gives_the_line() {
     assert_eq!(bt(&o), (false, 0)); // no turn change
     assert_eq!(ws(&o, "message", with(oc("ses_A"), "agent_id", json!("a1"))).unwrap(), None); // not the main loop
     // No recorded main session, or no `workspace.json`: no line.
-    let n = fx(Agent::OpenCode);
+    let n = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&n);
     put_new(&n, 2);
     assert_eq!(ws(&n, "message", oc("ses_A")).unwrap(), None);
-    ws_state(&n, Phase::Up, MemberRecord::new(Agent::OpenCode));
+    ws_state(&n, Phase::Up, MemberRecord::new("opencode".parse::<Agent>().unwrap()));
     assert_eq!(ws(&n, "message", oc("ses_A")).unwrap(), None);
     // `[features] mail` off: no line.
-    let g = fx(Agent::OpenCode);
+    let g = fx("opencode".parse::<Agent>().unwrap());
     ws_state(&g, Phase::Up, rec_main("ses_A"));
     put_new(&g, 2);
     assert_eq!(ws(&g, "message", oc("ses_A")).unwrap(), None);
@@ -2255,10 +2256,10 @@ fn mail_opencode_message_event_gives_the_line() {
 fn opencode_turn_end_wakes_once_for_mail_that_came_during_the_turn() {
     let _s = serial();
     let w = Wakes::default();
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     let _pid = live(&o);
-    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    ws_state(&o, Phase::Up, rec_live("opencode".parse::<Agent>().unwrap()));
     // The turn starts with no mail; the message call announces nothing.
     assert_eq!(ws_wake(&o, &w, "message", oc("ses_A")).unwrap(), None);
     ws_wake(&o, &w, "prompt", oc("ses_A")).unwrap();
@@ -2288,10 +2289,10 @@ fn opencode_turn_end_does_not_wake_without_new_mail() {
     let _s = serial();
     let w = Wakes::default();
     // No mail at all.
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     let _pid = live(&o);
-    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    ws_state(&o, Phase::Up, rec_live("opencode".parse::<Agent>().unwrap()));
     turn_end(&o, &w);
     assert!(w.taken().is_empty());
     // Mail that the turn's message already announced: the line reached the plugin, which then sent `message-seen`.
@@ -2302,7 +2303,7 @@ fn opencode_turn_end_does_not_wake_without_new_mail() {
     assert!(w.taken().is_empty());
     // `draining` or `stopping`: no wake, so `down` does not wait for mail (M§9).
     for phase in [Phase::Draining, Phase::Stopping] {
-        let d = fx(Agent::OpenCode);
+        let d = fx("opencode".parse::<Agent>().unwrap());
         mail_on(&d);
         ws_state(&d, phase, rec_main("ses_A"));
         put_new(&d, 2);
@@ -2311,15 +2312,15 @@ fn opencode_turn_end_does_not_wake_without_new_mail() {
         assert_eq!(bt(&d), (false, 0), "{phase:?}");
     }
     // `[features] mail` off.
-    let g = fx(Agent::OpenCode);
+    let g = fx("opencode".parse::<Agent>().unwrap());
     ws_state(&g, Phase::Up, rec_main("ses_A"));
     put_new(&g, 2);
     turn_end(&g, &w);
     assert!(w.taken().is_empty());
     // Claude Code: M§7.1 delivers at its Stop; a stop that does not block does not wake.
-    let c = fx(Agent::ClaudeCode);
+    let c = fx("claude-code".parse::<Agent>().unwrap());
     mail_on(&c);
-    ws_state(&c, Phase::Up, MemberRecord::new(Agent::ClaudeCode));
+    ws_state(&c, Phase::Up, MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
     put_new(&c, 2);
     ws_wake(&c, &w, "stop", with(fixture("Stop-main"), "stop_hook_active", json!(true))).unwrap();
     assert!(w.taken().is_empty());
@@ -2401,7 +2402,7 @@ fn live(f: &Fx) -> fs::File {
 fn rec_live(agent: Agent) -> MemberRecord {
     let mut m = MemberRecord::new(agent);
     m.zygo_session = Some(SID.into());
-    if matches!(agent, Agent::OpenCode) {
+    if agent == "opencode".parse::<Agent>().unwrap() {
         m.agent_session = Some("ses_A".into());
     }
     m
@@ -2571,10 +2572,10 @@ const WAKE_SENDS: [&str; 2] = ["send_keys_literal %3 zygo: you have mail; read i
 #[test] // FX-35 acceptance: M-F1 (a), M§7.3 (OpenCode turn end, quiet window, `mail-wake`)
 fn opencode_turn_end_wake_with_the_real_idle_rule_reaches_the_member_once() {
     let _s = serial();
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     let _pid = live(&o);
-    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    ws_state(&o, Phase::Up, rec_live("opencode".parse::<Agent>().unwrap()));
     let w = RealWake::default();
     ws_at(&o, &w, "prompt", oc("ses_A"), at(T - 30)).unwrap();
     put_new(&o, 2); // mail comes while the member is busy
@@ -2606,10 +2607,10 @@ fn opencode_turn_end_wake_with_the_real_idle_rule_reaches_the_member_once() {
 #[test] // FX-35 acceptance: M-F2, M§7.2 (the line counts as announced only after it reached the plugin)
 fn opencode_message_line_not_delivered_leaves_the_mail_unannounced() {
     let _s = serial();
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     let _pid = live(&o);
-    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    ws_state(&o, Phase::Up, rec_live("opencode".parse::<Agent>().unwrap()));
     put_new(&o, 2);
     let offered = o.dir.root.join("mail-offered.json");
     // The plugin's timer ends the call, or the hook exits non-zero: no `message-seen` follows.
@@ -2718,10 +2719,10 @@ fn timed_event(
 /// The OpenCode member fixture of the bound tests: live, mail on, 2 unread ids, `wake.lock` held by a child process
 /// and a proxy status that does not answer.
 fn bound_fixture() -> (Fx, fs::File, LockHolder, StatusServer) {
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     let pid = live(&o);
-    ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    ws_state(&o, Phase::Up, rec_live("opencode".parse::<Agent>().unwrap()));
     put_new(&o, 2);
     let lock = LockHolder::start(&o);
     let srv = StatusServer::start(&o, None);
@@ -2787,10 +2788,10 @@ fn opencode_stop_hook_waits_within_the_bounds() {
 #[test] // FX-35: M§7.3 `mail-wake` for a Claude Code member, M§9, the try check, F1 (a retry after a sent wake)
 fn claude_code_mail_wake_wakes_only_with_unread_mail() {
     let _s = serial();
-    let c = fx(Agent::ClaudeCode);
+    let c = fx("claude-code".parse::<Agent>().unwrap());
     mail_on(&c);
     let _pid = live(&c);
-    let store = ws_state(&c, Phase::Up, rec_live(Agent::ClaudeCode));
+    let store = ws_state(&c, Phase::Up, rec_live("claude-code".parse::<Agent>().unwrap()));
     set_act(&c, false, 0);
     let _srv = StatusServer::start(&c, Some(ended_at(T - 100)));
     let w = RealWake::default();
@@ -2837,10 +2838,10 @@ fn claude_code_mail_wake_wakes_only_with_unread_mail() {
 #[test] // FX-35 F3: a queued retry wakes only the launch it was queued for, and never after the workspace is gone
 fn mail_wake_for_a_launch_that_is_not_live_does_nothing() {
     let _s = serial();
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     let pid = live(&o);
-    let store = ws_state(&o, Phase::Up, rec_live(Agent::OpenCode));
+    let store = ws_state(&o, Phase::Up, rec_live("opencode".parse::<Agent>().unwrap()));
     put_new(&o, 2);
     let _srv = StatusServer::start(&o, Some(ended_at(T - 100)));
     let w = RealWake::default();
@@ -2882,7 +2883,7 @@ fn mail_wake_for_a_launch_that_is_not_live_does_nothing() {
 #[test] // W§9.4, AU72, AU104; FX-33 acceptance 3
 fn opencode_note_bound_to_another_session_never_shows() {
     let _s = serial();
-    let f = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(bound(note_iu(), "ses_A")))));
+    let f = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(bound(note_iu(), "ses_A")))));
     let missing = f.t.path().join("missing");
     assert_eq!(ss_text(&f, &oc_start_id("ses_B"), &missing), base(&f));
     assert_eq!(ss_text(&f, &oc_start(), &missing), base(&f)); // no session id: not the bound session
@@ -2890,7 +2891,7 @@ fn opencode_note_bound_to_another_session_never_shows() {
     assert_eq!(ss_text(&f, &oc_start_id("ses_B"), &missing), base(&f));
     assert_eq!(view_note(&f), Some(bound(note_iu(), "ses_A"))); // the request text removes nothing
     // Inputs not bound yet show to any session.
-    let g = fx_with(Agent::OpenCode, Some(marker(ID, KEY, Some(note_iu()))));
+    let g = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     let missing = g.t.path().join("missing");
     assert_eq!(ss_text(&g, &oc_start_id("ses_B"), &missing), format!("{}\n\n{I1}\n{U12}", base(&g)));
 }
@@ -2920,8 +2921,9 @@ fn mail_hook_child() {
         }
         "session-start" => {
             let input = match SessionView::load(&dir).unwrap().agent {
-                Agent::ClaudeCode => ss(AS1),
-                Agent::OpenCode => oc_start(),
+                k if k == "claude-code".parse::<Agent>().unwrap() => ss(AS1),
+                k if k == "opencode".parse::<Agent>().unwrap() => oc_start(),
+                k => panic!("unknown client {k:?}"),
             };
             let mut printed = Vec::new();
             match session_start::run_member(&input, &dir, &paths, &zygo, &mut printed).unwrap() {
@@ -2974,7 +2976,7 @@ fn mail_unreadable_folder_changes_no_decision() {
         return;
     }
     // Claude Code
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     mail_on(&f);
     let m = lock_mail(&f);
     set_act(&f, true, 1);
@@ -2991,7 +2993,7 @@ fn mail_unreadable_folder_changes_no_decision() {
     assert_eq!(prompt_bt, (true, 0));
     assert_eq!((start.0, start.1.len()), (base(&f), 1), "{:?}", start.1);
     // OpenCode: the request text does not read `mail/` (M§7.2); the `message` call does.
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&o);
     ws_state(&o, Phase::Up, rec_main("ses_A"));
     let m = lock_mail(&o);
@@ -3043,7 +3045,7 @@ fn mail_no_hook_opens_a_message_file() {
 fn mail_off_reads_no_mail() {
     let _s = serial();
     // Claude Code: no block, `busy` cleared, no prompt line, no SessionStart line.
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     let missing = f.t.path().join("missing");
     put_new(&f, 2);
     set_act(&f, true, 1);
@@ -3053,7 +3055,7 @@ fn mail_off_reads_no_mail() {
     assert_eq!(bt(&f), (true, 0));
     assert_eq!(ss_text(&f, &ss(AS1), &missing), base(&f));
     // OpenCode: no line in the request text or from the `message` call.
-    let o = fx(Agent::OpenCode);
+    let o = fx("opencode".parse::<Agent>().unwrap());
     let missing = o.t.path().join("missing");
     put_new(&o, 2);
     assert_eq!(ss_text(&o, &oc_start(), &missing), base(&o));
@@ -3064,7 +3066,7 @@ fn mail_off_reads_no_mail() {
         eprintln!("skipped the unreadable mail folder part: the test runs as root");
         return;
     }
-    let g = fx(Agent::ClaudeCode);
+    let g = fx("claude-code".parse::<Agent>().unwrap());
     let m = lock_mail(&g);
     set_act(&g, true, 1);
     let stop = child(&g, "stop");
@@ -3081,9 +3083,9 @@ fn mail_off_reads_no_mail() {
 /// A Claude Code `stop` with 2 unread in phase `phase`: no block, and `busy` is cleared (M§9: `down` does not wait for
 /// unread mail).
 fn stop_in_phase_clears(phase: Phase) {
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     mail_on(&f);
-    ws_state(&f, phase, MemberRecord::new(Agent::ClaudeCode));
+    ws_state(&f, phase, MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
     put_new(&f, 2);
     set_act(&f, true, 1);
     let stop = fixture("Stop-main");
@@ -3107,7 +3109,7 @@ fn mail_stop_does_not_block_while_draining() {
 #[test] // M§7.1; ML-10 review R6
 fn mail_stop_without_the_active_key_does_not_block() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     mail_on(&f);
     put_new(&f, 2);
     set_act(&f, true, 1);
@@ -3118,7 +3120,7 @@ fn mail_stop_without_the_active_key_does_not_block() {
 #[test] // M-C1, M§10, C6; ML-10 review R6
 fn mail_new_that_is_a_file_changes_no_decision() {
     let _s = serial();
-    let f = fx(Agent::ClaudeCode);
+    let f = fx("claude-code".parse::<Agent>().unwrap());
     mail_on(&f);
     let key = mail_dir(&f.paths, ID).join(KEY);
     fs::create_dir_all(&key).unwrap();

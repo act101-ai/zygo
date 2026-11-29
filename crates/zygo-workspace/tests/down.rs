@@ -137,7 +137,7 @@ fn perm_tmux(dir: &Path) -> PathBuf {
 }
 
 fn member(sid: Option<&str>) -> MemberRecord {
-    let mut m = MemberRecord::new(Agent::ClaudeCode);
+    let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     m.state = MemberState::Running;
     m.zygo_session = sid.map(String::from);
     m
@@ -2493,13 +2493,13 @@ fn hooks_off_member_whose_launcher_is_gone_is_idle() {
 }
 
 /// The events-off cases: `--pure`, the saved form of `attach <url>` (no args) and Claude Code `--bare`.
-const EVENTS_OFF_CASES: [(Agent, &[&str]); 3] = [(Agent::OpenCode, &["--pure"]), (Agent::OpenCode, &[]), (Agent::ClaudeCode, &["--bare"])];
+fn events_off_cases() -> [(Agent, &'static [&'static str]); 3] { [("opencode".parse::<Agent>().unwrap(), &["--pure"]), ("opencode".parse::<Agent>().unwrap(), &[]), ("claude-code".parse::<Agent>().unwrap(), &["--bare"])] }
 
 #[test] // FIX-24, AU26 events off, W§9.3 step 6: busy at every poll, reported with its reason at the timeout
 #[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
 fn events_off_member_is_busy_until_the_drain_timeout() {
     let _s = serial();
-    for (kind, args) in EVENTS_OFF_CASES {
+    for (kind, args) in events_off_cases() {
         let t = TempDir::new().unwrap();
         let t = t.path();
         let (mut o, store, mut l) = one_member_with(t, off_member(kind, Some(SID), args));
@@ -2512,7 +2512,7 @@ fn events_off_member_is_busy_until_the_drain_timeout() {
 #[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
 fn events_off_member_stops_with_now() {
     let _s = serial();
-    for (kind, args) in EVENTS_OFF_CASES {
+    for (kind, args) in events_off_cases() {
         let t = TempDir::new().unwrap();
         let t = t.path();
         let (mut o, store, mut l) = one_member_with(t, off_member(kind, Some(SID), args));
@@ -2525,7 +2525,7 @@ fn events_off_member_stops_with_now() {
 fn events_off_member_whose_launcher_is_gone_is_idle() {
     let _s = serial();
     let t = TempDir::new().unwrap();
-    assert_gone_is_idle(t.path(), off_member(Agent::OpenCode, Some(SID), &["--pure"]), false);
+    assert_gone_is_idle(t.path(), off_member("opencode".parse::<Agent>().unwrap(), Some(SID), &["--pure"]), false);
 }
 
 #[test] // FIX-24 diff review round 2, finding 3: the events-off override keeps the rule-skipped line of AU26
@@ -2534,7 +2534,7 @@ fn events_off_member_keeps_the_rule_skipped_line() {
     let _s = serial();
     let t = TempDir::new().unwrap();
     let t = t.path();
-    let (mut o, _store, mut l) = one_member_with(t, off_member(Agent::OpenCode, Some(SID), &["--pure"]));
+    let (mut o, _store, mut l) = one_member_with(t, off_member("opencode".parse::<Agent>().unwrap(), Some(SID), &["--pure"]));
     o.timeout = Some(Duration::from_secs(120));
     let mut h = hooks();
     // No `requests_in_flight`: a skip case of rule 3.

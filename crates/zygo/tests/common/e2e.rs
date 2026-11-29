@@ -181,10 +181,7 @@ pub fn mock_upstream() -> (u16, Arc<Mutex<Vec<String>>>) {
 /// `prelude = "trap '' TERM"` gives a stub that ignores SIGTERM.
 pub fn per_pane_agent(h: &Harness, kind: Agent, prelude: &str) {
     use std::os::unix::fs::PermissionsExt;
-    let name = match kind {
-        Agent::ClaudeCode => "claude",
-        Agent::OpenCode => "opencode",
-    };
+    let name = kind.spec().program;
     let root = h.root().display().to_string();
     let body = format!(
         "#!/bin/sh\n\
@@ -209,7 +206,7 @@ pub fn per_pane_agent(h: &Harness, kind: Agent, prelude: &str) {
 
 /// [`per_pane_agent`] for Claude Code.
 pub fn per_pane_claude(h: &Harness, prelude: &str) {
-    per_pane_agent(h, Agent::ClaudeCode, prelude)
+    per_pane_agent(h, "claude-code".parse::<Agent>().unwrap(), prelude)
 }
 
 /// The stub output folder of the pane `key`.
@@ -608,7 +605,7 @@ use zygo_workspace::state::Phase;
 /// E2 E-1: [`per_pane_agent`] for OpenCode: `bin/opencode` in the form of [`per_pane_claude`] (A-1: E1's
 /// `per_pane_agent` already writes both kinds, so this one names the kind and adds no body).
 pub fn per_pane_opencode(h: &Harness, prelude: &str) {
-    per_pane_agent(h, Agent::OpenCode, prelude)
+    per_pane_agent(h, "opencode".parse::<Agent>().unwrap(), prelude)
 }
 
 /// The absolute path of `node`. A prerequisite of the OpenCode plugin test, not a skip (E2 decision 12).

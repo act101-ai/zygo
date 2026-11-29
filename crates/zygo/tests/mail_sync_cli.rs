@@ -79,7 +79,7 @@ fn machine(r: &Remote, host: &str, members: &[(&str, &str)]) -> Harness {
     config(&h, Some(host), "");
     h.seed(WS_ID, &mut |w| {
         for (k, n) in members {
-            w.members.insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new(Agent::ClaudeCode) });
+            w.members.insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
         }
     });
     h

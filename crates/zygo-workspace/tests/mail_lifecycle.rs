@@ -165,9 +165,9 @@ fn pane_setup() -> PaneSetup {
             ws.main_root = r.clone();
             ws.loadout = "solo".into();
             ws.phase = Phase::Down;
-            ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &r)];
-            ws.members.insert("kaaaaaaaa".into(), member_in(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"), "01P"));
-            ws.members.insert("kbbbbbbbb".into(), member(Agent::ClaudeCode, MemberState::Resumable, Some("c-2")));
+            ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &r)];
+            ws.members.insert("kaaaaaaaa".into(), member_in("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"), "01P"));
+            ws.members.insert("kbbbbbbbb".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-2")));
             Ok(())
         })
         .unwrap();
@@ -189,7 +189,7 @@ fn stored(p: &Paths, id: &str, members: &[(&str, Option<&str>)]) -> Store {
             ws.phase = Phase::Up;
             ws.members.clear();
             for (k, n) in members {
-                let mut m = MemberRecord::new(Agent::ClaudeCode);
+                let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
                 m.name = n.map(String::from);
                 ws.members.insert(k.to_string(), m);
             }
@@ -290,7 +290,7 @@ fn lifecycle_send_report_carries_the_read_under_the_lock() {
     let stale = read(&store);
     store
         .update(S5, &mut |ws| {
-            let mut m = MemberRecord::new(Agent::ClaudeCode);
+            let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
             m.name = Some("carol".into());
             ws.members.insert("kcccccccc".into(), m);
             Ok(())
@@ -848,7 +848,7 @@ fn send_to_fresh(p: &Paths, store: &Store, kept: &Mutex<Option<(String, usize)>>
     let key = ws
         .fresh_members
         .iter()
-        .find(|k| ws.members.get(*k).is_some_and(|m| m.launch.kind == Agent::ClaudeCode))
+        .find(|k| ws.members.get(*k).is_some_and(|m| m.launch.kind == "claude-code".parse::<Agent>().unwrap()))
         .cloned()
         .expect("a fresh claude-code record");
     let r = send(p, &ws, None, &key, "s", "b", &MailConfig::default(), SystemTime::now()).unwrap();
@@ -866,11 +866,11 @@ fn lifecycle_up_reset_removes_the_dropped_maildirs() {
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo)],
         vec![
-            ("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"))),
-            ("kbbbbbbbb", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-2"))),
-            ("kcccccccc", member(Agent::ClaudeCode, MemberState::Ended, Some("c-3"))),
+            ("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"))),
+            ("kbbbbbbbb", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-2"))),
+            ("kcccccccc", member("claude-code".parse::<Agent>().unwrap(), MemberState::Ended, Some("c-3"))),
         ],
     );
     for k in ["kaaaaaaaa", "kbbbbbbbb", "kcccccccc"] {
@@ -899,8 +899,8 @@ fn lifecycle_up_on_a_running_session_prunes_an_orphan_maildir() {
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo)],
-        vec![("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1")))],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo)],
+        vec![("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")))],
     );
     let (code, out, err) = run(&l.o);
     assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
@@ -919,16 +919,16 @@ fn lifecycle_restore_forget_removes_the_maildir_and_undo_keeps_it() {
     let Some(real) = require_tmux() else { return };
     let l = live("0");
     let store = l.store();
-    let mut pend = member(Agent::ClaudeCode, MemberState::Running, None);
+    let mut pend = member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None);
     pend.pending =
         Some(Pending { zygo_session: "01DEAD".into(), agent_session: Some("p-1".into()), started_at: 1, ..Pending::default() });
-    let mut bare = member(Agent::ClaudeCode, MemberState::Running, None);
+    let mut bare = member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None);
     bare.launch.profile = Some("fast".into());
     saved(
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &l.repo), pane("kbbbbbbbb", 0, 1, PaneKind::Agent(Agent::ClaudeCode), &l.repo)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo), pane("kbbbbbbbb", 0, 1, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo)],
         vec![("kaaaaaaaa", bare.clone()), ("kbbbbbbbb", pend.clone())],
     );
     let sock = l.srv.socket().to_path_buf();

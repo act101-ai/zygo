@@ -828,7 +828,7 @@ use zygo_core::Agent;
 use zygo_mcp::{McpCtx, Tool, ToolError};
 
 fn ctx(root: Option<&Path>) -> McpCtx {
-    McpCtx { agent: Agent::ClaudeCode, features: Features::default(), session_dir: root.map(|r| SessionDir::new(r.to_path_buf())) }
+    McpCtx { agent: "claude-code".parse::<Agent>().unwrap(), features: Features::default(), session_dir: root.map(|r| SessionDir::new(r.to_path_buf())) }
 }
 fn by_name<'a>(t: &'a [Box<dyn Tool>], n: &str) -> &'a dyn Tool { t.iter().find(|x| x.def().name == n).unwrap().as_ref() }
 fn call(t: &dyn Tool, args: serde_json::Value) -> Result<String, ToolError> {

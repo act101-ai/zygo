@@ -444,12 +444,12 @@ fn list_gives_each_state() {
     let id = |n: u8| format!("00000000000000{n:02x}");
     ws_state(&p, &id(1), "down", &r("down"), |ws| {
         let root = ws.main_root.clone();
-        ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &root), pane("kcccccccc", 0, 1, PaneKind::Agent(Agent::ClaudeCode), &root)];
+        ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root), pane("kcccccccc", 0, 1, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root)];
         ws.members = [
-            ("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"))),
-            ("kcccccccc", member(Agent::ClaudeCode, MemberState::Ended, Some("c-3"))),
-            ("kbbbbbbbb", member(Agent::ClaudeCode, MemberState::Resumable, Some("c-2"))),
-            ("kdddddddd", member(Agent::ClaudeCode, MemberState::Running, None)),
+            ("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"))),
+            ("kcccccccc", member("claude-code".parse::<Agent>().unwrap(), MemberState::Ended, Some("c-3"))),
+            ("kbbbbbbbb", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-2"))),
+            ("kdddddddd", member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None)),
         ]
         .into_iter()
         .map(|(k, m)| (k.to_string(), m))
@@ -462,7 +462,7 @@ fn list_gives_each_state() {
     };
     ws_state(&p, &id(3), "up", &r("up"), |ws| {
         up_sock(ws);
-        ws.members.insert("kaaaaaaaa".into(), member_in(Agent::ClaudeCode, MemberState::Running, Some("c-9"), "01LIVE"));
+        ws.members.insert("kaaaaaaaa".into(), member_in("claude-code".parse::<Agent>().unwrap(), MemberState::Running, Some("c-9"), "01LIVE"));
     });
     fs::write(t.join("exists-zygo-up"), "").unwrap();
     fs::write(t.join("ws-zygo-up"), id(3)).unwrap();
@@ -470,7 +470,7 @@ fn list_gives_each_state() {
     ws_state(&p, &id(4), "stopped", &r("stopped"), up_sock);
     ws_state(&p, &id(5), "live-gone", &r("live-gone"), |ws| {
         up_sock(ws);
-        ws.members.insert("kaaaaaaaa".into(), member_in(Agent::ClaudeCode, MemberState::Running, Some("c-5"), "01LIVE"));
+        ws.members.insert("kaaaaaaaa".into(), member_in("claude-code".parse::<Agent>().unwrap(), MemberState::Running, Some("c-5"), "01LIVE"));
     });
     ws_state(&p, &id(6), "foreign", &r("foreign"), up_sock);
     fs::write(t.join("exists-zygo-foreign"), "").unwrap();
@@ -707,9 +707,9 @@ fn status_texts() {
     let app = ws_state(&p, ID, "app", &t.join("r/app"), |ws| {
         ws.phase = Phase::Up;
         ws.members = [
-            ("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Running, Some("c-1"))),
-            ("kbbbbbbbb", member(Agent::OpenCode, MemberState::Resumable, None)),
-            ("kcccccccc", member(Agent::ClaudeCode, MemberState::Ended, Some("c\n3"))),
+            ("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, Some("c-1"))),
+            ("kbbbbbbbb", member("opencode".parse::<Agent>().unwrap(), MemberState::Resumable, None)),
+            ("kcccccccc", member("claude-code".parse::<Agent>().unwrap(), MemberState::Ended, Some("c\n3"))),
         ]
         .into_iter()
         .map(|(k, m)| (k.to_string(), m))
@@ -769,7 +769,7 @@ fn forget_refusals() {
     ws_state(&p, ID, "app", &t.join("r/app"), |ws| {
         ws.phase = Phase::Up;
         ws.tmux_socket = Some(sock.clone());
-        ws.members.insert("kaaaaaaaa".into(), member_in(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"), "01S"));
+        ws.members.insert("kaaaaaaaa".into(), member_in("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"), "01S"));
     });
     let res = result(&p, ID, "kaaaaaaaa");
     let bytes = state_bytes(&p, ID);
@@ -941,7 +941,7 @@ fn forget_invalid_state() {
     );
 
     let mut v = invalid_doc("e400000000000004", json!("cee"), Some(&sock));
-    let m = member_in(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"), "01S");
+    let m = member_in("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"), "01S");
     v["members"] = json!({"kaaaaaaaa": serde_json::to_value(&m).unwrap()});
     put("e400000000000004", v);
     let _l = live_session(&p, "01S");
@@ -989,7 +989,7 @@ fn forget_matches_an_id_first() {
     assert!(!p.workspaces_dir().join(OTHER).exists());
 
     let with_member = |ws: &mut Workspace| {
-        ws.members.insert("kaaaaaaaa".into(), member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1")));
+        ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
     };
     ws_state(&p, ID, "app", &t.join("r/y2"), with_member);
     let x2 = ws_state(&p, OTHER, ID, &t.join("r/x2"), with_member);
@@ -1131,9 +1131,9 @@ fn pane_setup() -> PaneSetup {
             ws.main_root = r.clone();
             ws.loadout = "solo".into();
             ws.phase = Phase::Down;
-            ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), &r)];
-            ws.members.insert("kaaaaaaaa".into(), member_in(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"), "01P"));
-            ws.members.insert("kbbbbbbbb".into(), member(Agent::ClaudeCode, MemberState::Resumable, Some("c-2")));
+            ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &r)];
+            ws.members.insert("kaaaaaaaa".into(), member_in("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"), "01P"));
+            ws.members.insert("kbbbbbbbb".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-2")));
             Ok(())
         })
         .unwrap();
@@ -1157,7 +1157,7 @@ fn forget_pane_cases() {
     );
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members.keys().collect::<Vec<_>>(), ["kaaaaaaaa"]);
-    assert_eq!((ws.panes[0].kind, ws.snapshot_seq), (PaneKind::Agent(Agent::ClaudeCode), seq0)); // no pane entry for kbbbbbbbb: panes[] unchanged
+    assert_eq!((ws.panes[0].kind, ws.snapshot_seq), (PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), seq0)); // no pane entry for kbbbbbbbb: panes[] unchanged
     assert!(!cache(&p, &id).join("results/kbbbbbbbb").exists() && cache(&p, &id).join("results/kaaaaaaaa/r1").exists());
     assert!(!store.dir().join("snapshot.pending").exists()); // W§7.3 check ran
     let l = live_session(&p, "01P");
@@ -1279,7 +1279,7 @@ fn snapshot_tree(dir: &Path) -> Vec<(PathBuf, u32, Vec<u8>)> {
 fn state_target(t: &Path, target: &Path, id: &str, name: &str) {
     let scratch = paths(&t.join("scratch"));
     let store = ws_state(&scratch, id, name, &t.join("r").join(name), |ws| {
-        ws.members.insert("kaaaaaaaa".into(), member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1")));
+        ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
     });
     fs::create_dir_all(target).unwrap();
     fs::copy(store.dir().join("workspace.json"), target.join("workspace.json")).unwrap();
@@ -1623,7 +1623,7 @@ fn a_state_file_over_1_mib_is_invalid() {
     let plain = t.join("plain");
     fs::create_dir_all(&plain).unwrap();
     let store = ws_state(&p, ID, "big", &t.join("r/big"), |ws| {
-        ws.members.insert("kaaaaaaaa".into(), member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1")));
+        ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
     });
     let file = store.dir().join("workspace.json");
     let mut v: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -1805,14 +1805,14 @@ fn name_setup(t: &Path, id: &str, root: &Path) -> (Paths, PathBuf, Store) {
     let p = paths(t);
     let tmux = answer_tmux(t);
     let store = ws_state(&p, id, "app", root, |ws| {
-        let mut a = member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1"));
+        let mut a = member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"));
         a.name = Some("old".into());
         a.extra.insert("future".into(), json!(1));
-        let mut b = member(Agent::ClaudeCode, MemberState::Resumable, Some("c-2"));
+        let mut b = member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-2"));
         b.name = Some("bob".into());
         ws.members.insert("kaaaaaaaa".into(), a);
         ws.members.insert("kbbbbbbbb".into(), b);
-        let mut pa = pane("kaaaaaaaa", 0, 0, PaneKind::Agent(Agent::ClaudeCode), root);
+        let mut pa = pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), root);
         pa.name = Some("old".into());
         pa.extra.insert("future".into(), json!(2));
         ws.panes = vec![pa, pane("kcccccccc", 0, 1, PaneKind::Shell, root)];
@@ -1939,7 +1939,7 @@ fn rename_member_leaves_a_shell_pane_unnamed() {
     let (p, tmux, store) = name_setup(td.path(), ID, &td.path().join("r/app"));
     store
         .update(S5, &mut |ws| {
-            ws.members.insert("kcccccccc".into(), member(Agent::ClaudeCode, MemberState::Ended, None));
+            ws.members.insert("kcccccccc".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Ended, None));
             Ok(())
         })
         .unwrap();
@@ -2001,9 +2001,9 @@ fn mail_status_shows_the_unread_count_per_member() {
     ws_state(&p, ID, "app", &t.join("r/app"), |ws| {
         ws.phase = Phase::Up;
         ws.members = [
-            ("kaaaaaaaa", member(Agent::ClaudeCode, MemberState::Running, Some("c-1"))),
-            ("kbbbbbbbb", member(Agent::OpenCode, MemberState::Resumable, None)),
-            ("kcccccccc", member(Agent::ClaudeCode, MemberState::Ended, Some("c-3"))),
+            ("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, Some("c-1"))),
+            ("kbbbbbbbb", member("opencode".parse::<Agent>().unwrap(), MemberState::Resumable, None)),
+            ("kcccccccc", member("claude-code".parse::<Agent>().unwrap(), MemberState::Ended, Some("c-3"))),
         ]
         .into_iter()
         .map(|(k, m)| (k.to_string(), m))
@@ -2025,8 +2025,8 @@ fn mail_list_rows_show_the_workspace_unread_total() {
     let t = td.path();
     let p = paths(t);
     let two = |ws: &mut Workspace| {
-        ws.members.insert("kaaaaaaaa".into(), member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1")));
-        ws.members.insert("kbbbbbbbb".into(), member(Agent::OpenCode, MemberState::Resumable, Some("o-2")));
+        ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
+        ws.members.insert("kbbbbbbbb".into(), member("opencode".parse::<Agent>().unwrap(), MemberState::Resumable, Some("o-2")));
     };
     ws_state(&p, ID, "app", &t.join("r/app"), two);
     ws_state(&p, OTHER, "other", &t.join("r/other"), two);
@@ -2055,7 +2055,7 @@ fn mail_forget_leaves_no_mail_folder() {
     let t = td.path();
     let p = paths(t);
     let one = |ws: &mut Workspace| {
-        ws.members.insert("kaaaaaaaa".into(), member(Agent::ClaudeCode, MemberState::Resumable, Some("c-1")));
+        ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
     };
     ws_state(&p, ID, "app", &t.join("r/app"), one);
     ws_state(&p, OTHER, "other", &t.join("r/other"), one);
@@ -2350,7 +2350,7 @@ fn deliver_to_bob(store: Store) -> impl FnOnce() -> Result<(), MailError> + Send
 /// A readable state `app` of workspace `ID` with the record of `kbbbbbbbb`.
 fn ws_with_bob(p: &Paths, t: &Path) -> Store {
     ws_state(p, ID, "app", &t.join("r/app"), |ws| {
-        ws.members.insert("kbbbbbbbb".into(), MemberRecord::new(Agent::ClaudeCode));
+        ws.members.insert("kbbbbbbbb".into(), MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
     })
 }
 

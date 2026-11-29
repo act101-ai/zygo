@@ -17,7 +17,7 @@ const R: &str = "openai/v1/responses";
 const FIXTURES: [&str; 4] = ["first-turn", "after-function-call-output", "after-custom-tool-call-output", "turn-with-reasoning"];
 
 fn start(d: zygo_config::Dialect) -> Harness {
-    Harness::start(d, Agent::ClaudeCode, "")
+    Harness::start(d, "claude-code".parse::<Agent>().unwrap(), "")
 }
 
 /// An OpenAI error body: an object with `error` and no top-level `type`; returns `error`.
@@ -211,7 +211,7 @@ fn over_long_prompt_chat_pc14() {
 
 #[test]
 fn redaction_acts_on_input() {
-    let h = Harness::start(A, Agent::ClaudeCode, "[redaction.content]\ndeny = [\"plimsoq\"]\n");
+    let h = Harness::start(A, "claude-code".parse::<Agent>().unwrap(), "[redaction.content]\ndeny = [\"plimsoq\"]\n");
     // Built at run time (no credential-shaped literal).
     let k = ["sk-", "ant-api03-", &"Ab1_".repeat(24)].concat();
     let mut body = codex_request("first-turn");

@@ -18,7 +18,7 @@ fn session(home: &Path) -> SessionDir {
     sd.create().unwrap();
     SessionView {
         session: "S1".into(),
-        agent: Agent::ClaudeCode,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         main_role: "lead".into(),
         effective_role: None,
         role_prompt: Some("ROLE".into()),

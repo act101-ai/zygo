@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn saved_launch_keeps_the_flags_as_typed() {
         let s = saved_launch(&args(Some("600k")));
-        assert_eq!(s.kind, zygo_core::Agent::OpenCode);
+        assert_eq!(s.kind, "opencode".parse::<zygo_core::Agent>().unwrap());
         assert_eq!((s.profile.as_deref(), s.server.as_deref(), s.compact.as_deref()), (Some("p1"), Some("https://example.invalid"), Some("600k")));
         assert_eq!((s.yolo, s.passthrough, s.config_dir.as_deref()), (true, false, None));
         assert_eq!(s.args, ["run", "x"]);

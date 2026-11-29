@@ -1671,7 +1671,7 @@ fn moved_name(w: &Store, key: &str, renamed: &str, new_key: &str, name: &str) {
         let m = ws.members.get_mut(key).unwrap();
         m.name = Some(renamed.into());
         m.zygo_session = Some(format!("s{renamed}"));
-        let mut n = zygo_workspace::state::MemberRecord::new(zygo_core::Agent::ClaudeCode);
+        let mut n = zygo_workspace::state::MemberRecord::new("claude-code".parse::<zygo_core::Agent>().unwrap());
         n.name = Some(name.into());
         n.zygo_session = Some(format!("s{name}"));
         ws.members.insert(new_key.into(), n);

@@ -58,7 +58,7 @@ fn hook_input_claude_code_post_tool_use() {
     assert_eq!(v["tool_input"]["command"], "cargo test -q");
     assert_eq!(v["tool_response"]["stdout"], "out\n");
     assert_eq!(v["tool_response"]["stderr"], "err\n");
-    let h = HookInput::parse(Agent::ClaudeCode, &serde_json::to_vec(&v).unwrap()).unwrap();
+    let h = HookInput::parse("claude-code".parse::<Agent>().unwrap(), &serde_json::to_vec(&v).unwrap()).unwrap();
     assert_eq!(h.event.as_deref(), Some("PostToolUse"));
     assert_eq!(h.tool_name.as_deref(), Some("Bash"));
 }
@@ -83,7 +83,7 @@ fn hook_input_opencode() {
     assert_eq!(v["input"]["args"]["command"], "cargo test -q");
     assert_eq!(v["output"]["output"], "out\nerr\n");
     assert_eq!(v["output"]["metadata"]["exit"], 1);
-    let h = HookInput::parse(Agent::OpenCode, &serde_json::to_vec(&v).unwrap()).unwrap();
+    let h = HookInput::parse("opencode".parse::<Agent>().unwrap(), &serde_json::to_vec(&v).unwrap()).unwrap();
     assert_eq!(h.event.as_deref(), Some("PostToolUse"));
     assert_eq!(h.raw["tool_response"]["stdout"], "out\nerr\n");
 }

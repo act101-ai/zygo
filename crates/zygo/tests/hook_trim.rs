@@ -7,7 +7,7 @@ use zygo_core::{session_dir::SessionDir, session_view::SessionView, Agent};
 
 fn session(d: &Path) -> SessionDir {
     let sd = SessionDir::new(d.join("s")); sd.create().unwrap();
-    SessionView { session: "s".into(), agent: Agent::ClaudeCode, main_role: "lead".into(), effective_role: None,
+    SessionView { session: "s".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: None,
         role_prompt: None, user_prompt: None, profile: None, profile_prompt: None, work_item: None, legend: vec![],
         disabled_roles: vec![], work_units: true, results: true, compact_tool: true, navigation: false,
         trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }.save(&sd).unwrap();

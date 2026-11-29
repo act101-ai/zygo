@@ -67,7 +67,7 @@ fn other_machines_is_none_for_no_address() {
 fn session_item_with_puts_the_clause_after_the_member_list() {
     let mut ws = Workspace::new(ID);
     ws.name = "app".into();
-    ws.members.insert(KEY.into(), MemberRecord { name: Some("elena".into()), ..MemberRecord::new(Agent::ClaudeCode) });
+    ws.members.insert(KEY.into(), MemberRecord { name: Some("elena".into()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
     assert_eq!(mail::session_item_with(&ws, KEY, &["bob@b".to_string()]), Some(item(Some(ONE))));
     assert_eq!(mail::session_item_with(&ws, KEY, &[]), Some(item(None)));
     assert_eq!(mail::session_item_with(&ws, KEY, &[]), mail::session_item(&ws, KEY));
@@ -198,7 +198,7 @@ mod at_session_start {
         let r = workspace::session_start_with_sync(&json!({}), &f.dir, &view, &f.paths, &f.zygo, &mut out, "TEXT", &env(f))
             .unwrap();
         match f.agent {
-            Agent::ClaudeCode => {
+            k if k == "claude-code".parse::<Agent>().unwrap() => {
                 let v: Value = serde_json::from_slice(&out).unwrap();
                 v["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
             }
@@ -208,7 +208,7 @@ mod at_session_start {
 
     #[test] // S§19 #27, S§10.4: sync on and `b`'s registry with `bob` in the cache
     fn item_8_names_bob_at_b_after_the_member_list() {
-        for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+        for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
             let f = fx(agent, ON);
             cache(&f, &[("b", &["bob"])]);
             assert_eq!(text(&f), format!("TEXT\n\n{}", item(Some(ONE))), "{agent:?}");
@@ -217,7 +217,7 @@ mod at_session_start {
 
     #[test] // S§10.4: 64 addresses, then `and 1 more; mail_list lists all`
     fn item_8_holds_64_of_65_addresses() {
-        let f = fx(Agent::ClaudeCode, ON);
+        let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
         let names: Vec<String> = (0..65).map(|i| format!("m{i}")).collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         cache(&f, &[("b", &refs)]);
@@ -230,40 +230,40 @@ mod at_session_start {
 
     #[test] // S§10.4: sync off, no cache or an empty cache add nothing
     fn no_clause_with_sync_off_or_an_empty_cache() {
-        let off = fx(Agent::ClaudeCode, OFF);
+        let off = fx("claude-code".parse::<Agent>().unwrap(), OFF);
         cache(&off, &[("b", &["bob"])]);
         assert_eq!(text(&off), format!("TEXT\n\n{}", item(None)));
-        let none = fx(Agent::ClaudeCode, ON);
+        let none = fx("claude-code".parse::<Agent>().unwrap(), ON);
         assert_eq!(text(&none), format!("TEXT\n\n{}", item(None)));
-        let empty = fx(Agent::ClaudeCode, ON);
+        let empty = fx("claude-code".parse::<Agent>().unwrap(), ON);
         cache(&empty, &[]);
         assert_eq!(text(&empty), format!("TEXT\n\n{}", item(None)));
     }
 
     #[test] // S§10.4: a registry with `bob` twice for `b` gives `bob@b` once
     fn item_8_names_a_duplicate_address_once() {
-        let f = fx(Agent::ClaudeCode, ON);
+        let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
         cache(&f, &[("b", &["bob", "bob"])]);
         assert_eq!(text(&f), format!("TEXT\n\n{}", item(Some(ONE))));
     }
 
     #[test] // M§8a: a config that does not load gives no clause and no extra line
     fn no_clause_with_a_config_that_does_not_load() {
-        let f = fx(Agent::ClaudeCode, "[mail\nhost = ");
+        let f = fx("claude-code".parse::<Agent>().unwrap(), "[mail\nhost = ");
         cache(&f, &[("b", &["bob"])]);
         assert_eq!(text(&f), format!("TEXT\n\n{}", item(None)));
     }
 
     #[test] // M§8a, S§11: sync on for another workspace gives no clause in `app`
     fn no_clause_with_sync_on_for_another_workspace() {
-        let f = fx(Agent::ClaudeCode, "[mail]\nhost = \"studio\"\n\n[mail.workspace.other]\nsync = \"zygo/mail\"\n");
+        let f = fx("claude-code".parse::<Agent>().unwrap(), "[mail]\nhost = \"studio\"\n\n[mail.workspace.other]\nsync = \"zygo/mail\"\n");
         cache(&f, &[("b", &["bob"])]);
         assert_eq!(text(&f), format!("TEXT\n\n{}", item(None)));
     }
 
     #[test] // S§10.4, M§8a, M-C2: addresses only, no message text
     fn the_clause_holds_addresses_only() {
-        let f = fx(Agent::ClaudeCode, ON);
+        let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
         cache(&f, &[("b", &["bob"])]);
         let new = mail_dir(&f.paths, ID).join(KEY).join("new");
         fs::create_dir_all(&new).unwrap();

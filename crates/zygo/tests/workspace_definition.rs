@@ -163,7 +163,7 @@ struct Stub {
 
 impl AgentAdapter for Stub {
     fn agent(&self) -> Agent {
-        Agent::ClaudeCode
+        "claude-code".parse::<Agent>().unwrap()
     }
     fn program(&self) -> &str {
         &self.program
@@ -532,7 +532,7 @@ fn l14_a_serve_grant_that_refuses_the_profile_gives_no_pin() { // R§7.4 bullet 
     .unwrap();
     let g = proxy
         .create_session(zygo_proxy::session::SessionRequest {
-            agent: Agent::ClaudeCode,
+            agent: "claude-code".parse::<Agent>().unwrap(),
             agent_version: String::new(),
             profile: None,
             passthrough: false,
@@ -599,7 +599,7 @@ fn seed_member_at(h: &Harness, app: &Path, cwd: &Path, m: &MemberRecord) {
     h.seed(WS_ID, &mut |w| {
         w.common_dir = app.join(".git");
         w.main_root = app.to_path_buf();
-        w.panes = vec![Pane { key: KEY.into(), cwd: cwd.to_path_buf(), kind: PaneKind::Agent(Agent::ClaudeCode), ..Default::default() }];
+        w.panes = vec![Pane { key: KEY.into(), cwd: cwd.to_path_buf(), kind: PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), ..Default::default() }];
         w.members.clear();
         w.members.insert(KEY.into(), m.clone());
     });
@@ -608,7 +608,7 @@ fn seed_member_at(h: &Harness, app: &Path, cwd: &Path, m: &MemberRecord) {
 /// The record `up` writes for a repository member with profile `rust` and job `worker` (`up.rs:681-701`), after a
 /// stop: resumable.
 fn pinned(pin: Option<&Pin>) -> MemberRecord {
-    let mut m = MemberRecord::new(Agent::ClaudeCode);
+    let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     m.state = MemberState::Resumable;
     m.agent_session = Some("abc".into());
     m.zygo_session = Some(OLD_ZS.into());
@@ -659,7 +659,7 @@ fn b1_ws_run_resumes_with_the_pinned_profile_and_keeps_job_and_pin() { // R§7.4
         }
         seed_member(&h, &app, &pinned(Some(&pin0)));
         fake_git(&h, false);
-        let (out, env) = h.stub(Agent::ClaudeCode, "a");
+        let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
         let o = ws_run(&h, &env);
         no_marketplace_line(&text(&o.stderr), "ws run");
         let v = view(&out);
@@ -682,7 +682,7 @@ fn b2_a_failing_pinned_listing_stops_ws_run_and_keeps_the_record() { // R§7.4 b
     seed_member(&h, &app, &pinned(Some(&pin)));
     fake_git(&h, true);
     let before = state_bytes(&h);
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
     let err = text(&ws_run(&h, &env).stderr);
     assert_eq!(count(&err, &pin_line(&pin, "were not read (git ls-tree: failed)")), 1, "{err}");
     assert_eq!(count(&err, "zygo: the claude launch failed before the agent started (exit 1)"), 1, "{err}");
@@ -701,7 +701,7 @@ fn b3_a_pruned_pin_stops_ws_run_and_keeps_the_record() { // R§7.4 bullet 4; R§
     seed_member(&h, &app, &pinned(Some(&pin)));
     fake_git(&h, false);
     let before = state_bytes(&h);
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
     let err = text(&ws_run(&h, &env).stderr);
     assert_eq!(count(&err, &pin_line(&pin, NO_LONGER)), 1, "{err}");
     assert!(!out.join("argv.json").exists(), "the agent started");
@@ -724,7 +724,7 @@ fn b4_a_pool_member_with_a_gone_pin_starts_with_no_pinned_read() { // R§7.4 bul
     m.config_dir = Some(pool.clone());
     seed_member(&h, &app, &m);
     fake_git(&h, false);
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
     let err = text(&ws_run(&h, &env).stderr);
     assert!(out.join("argv.json").exists(), "the agent did not start: {err}");
     assert_eq!(count(&err, "zygo: profile rust does not apply in passthrough"), 1, "{err}");
@@ -740,11 +740,11 @@ fn b5_a_first_start_saves_the_pin_of_its_read_and_keeps_it() { // R§7.4 bullet 
     config(&h, "");
     let app = repo_at(h.root(), &[(".zygo/profiles/rust.toml", RUST)]);
     let pin0 = approve(&app, &h.paths.approvals_file);
-    let mut m = MemberRecord::new(Agent::ClaudeCode);
+    let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     m.launch.profile = Some("rust".into()); // a user-loadout member: no pin
     seed_member(&h, &app, &m);
     fake_git(&h, false);
-    let (out, env) = h.stub(Agent::ClaudeCode, "a");
+    let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
     let o = ws_run(&h, &env);
     assert_eq!(view(&out)["disabled_roles"], json!(["design"]), "{}", text(&o.stderr));
     assert_eq!(member_of(&h).launch.definition.as_ref(), Some(&pin0));
