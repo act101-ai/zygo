@@ -10,7 +10,8 @@ Prints one line on stdout:
   -p <crate> ...        test these crates
 
 A crate is selected when a changed file is under its manifest directory, or when it reads a changed file from
-outside its directory (OUTSIDE_READS). Then every workspace crate that depends on a selected crate (normal, dev or
+outside its directory (OUTSIDE_READS, plus the `crates/...` files that docs/conformance/*.toml cites as evidence,
+which zygo-core's conformance test reads; see conformance_reads). Then every workspace crate that depends on a selected crate (normal, dev or
 build dependency, transitively) is selected too. A change to a file in ALL_FILES or under ALL_PREFIXES selects
 `all`. Any other file selects nothing.
 """
@@ -20,9 +21,11 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 
 # A change to one of these files, or to a file under one of these folders, can change every crate.
-ALL_FILES = ("Cargo.lock", "Cargo.toml")
+# .github/workflows/ci.yml is here so that a change to the workflow runs the test jobs it changes.
+ALL_FILES = ("Cargo.lock", "Cargo.toml", ".github/workflows/ci.yml")
 ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 
 # The files (or folders) outside a crate's own directory that the crate reads at build or test time:
@@ -32,7 +35,8 @@ ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 # listed per file, because then every change selects zygo.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
 # docs/conformance.json, the docs/premises.md and docs/live-checks.md headers and fixtures/<client>/; these are listed.
-# Their `test:crates/<crate>/...` evidence also reads test files of other crates; that read is not listed.
+# The `crates/<crate>/...` files that their evidence cites are read from docs/conformance/*.toml at run time
+# (conformance_reads), so that list does not go stale.
 OUTSIDE_READS = (
     (".gitattributes", ("zygo-hooks",)),
     ("crates/zygo-hooks/src/mail.rs", ("zygo-mail-sync",)),
@@ -58,6 +62,42 @@ OUTSIDE_READS = (
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
     ("tests/forbidden_content.rs", ("zygo",)),
 )
+
+
+CONFORMANCE_DIR = "docs/conformance"
+CONFORMANCE_CRATE = "zygo-core"
+
+
+def conformance_reads(root):
+    """OUTSIDE_READS entries for each `crates/...` file that a string in docs/conformance/*.toml cites.
+
+    zygo-core's conformance test (tests/conformance, conformance_tree) checks each `test:crates/<crate>/<file>.rs::<fn>`
+    evidence item: the file exists, the fn is a test, it is not ignored and a CI target compiles it. A change to a
+    cited file can fail that test, so the file selects zygo-core. A `test:` item gives its path before `::<fn>`; any
+    other string value that starts with `crates/` is taken as a path (up to `::`, if any).
+    """
+    folder = os.path.join(root, CONFORMANCE_DIR)
+    if not os.path.isdir(folder):
+        return ()
+    paths = set()
+
+    def walk(v):
+        if isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif isinstance(v, str):
+            s = v[len("test:"):] if v.startswith("test:") else v
+            if s.startswith("crates/"):
+                paths.add(s.split("::", 1)[0])
+
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".toml"):
+            with open(os.path.join(folder, name), "rb") as fh:
+                walk(tomllib.load(fh))
+    return tuple((p, (CONFORMANCE_CRATE,)) for p in sorted(paths))
 
 
 def under(path, entry):
@@ -155,7 +195,7 @@ def main(argv):
     else:
         files = run(["git", "diff", "--name-only", "--no-renames", args.base + "...HEAD"], root).splitlines()
     meta = json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps"], root))
-    print(render(select(files, members_from_metadata(meta))))
+    print(render(select(files, members_from_metadata(meta), OUTSIDE_READS + conformance_reads(root))))
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -64,8 +65,12 @@ class Select(unittest.TestCase):
             self.assertEqual(self.sel([f]), "all", f)
 
     def test_docs_only_selects_none(self):
-        self.assertEqual(self.sel(["docs/other.md", "README.md", "LICENSE", ".github/workflows/ci.yml", "scripts/x.sh"]), "none")
+        self.assertEqual(self.sel(["docs/other.md", "README.md", "LICENSE", "scripts/x.sh"]), "none")
         self.assertEqual(self.sel([]), "none")
+
+    def test_ci_workflow_selects_all(self):
+        self.assertEqual(self.sel([".github/workflows/ci.yml"]), "all")
+        self.assertEqual(self.sel([".github/workflows/other.yml"]), "none")
 
     def test_docs_file_read_by_a_crate_selects_it(self):
         self.assertEqual(self.sel(["docs/shared.md"]), "-p app -p mid")
@@ -74,6 +79,47 @@ class Select(unittest.TestCase):
 
     def test_windows_separators(self):
         self.assertEqual(self.sel(["crates\\app\\src\\main.rs"]), "-p app")
+
+
+class ConformanceReads(unittest.TestCase):
+    """zygo-core's conformance test reads each file that docs/conformance/*.toml cites as evidence."""
+
+    def write(self, root, name, text):
+        os.makedirs(os.path.join(root, "docs", "conformance"), exist_ok=True)
+        with open(os.path.join(root, "docs", "conformance", name), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def test_reads_the_crates_paths_that_evidence_cites(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "a.toml", 'client = "a"\n[[cell]]\nevidence = ["test:crates/x/tests/t.rs::f", '
+                                       '"fixture:fixtures/a/b.json", "premise:docs/premises.md#Q1"]\n'
+                                       '[[cell]]\nevidence = ["test:crates/y/src/lib.rs::g"]\nnote = "crates/z/src/m.rs"\n')
+            self.write(root, "b.toml", '[[cell]]\nevidence = ["test:crates/x/tests/t.rs::h"]\n')
+            self.write(root, "notes.md", "test:crates/w/tests/u.rs::f\n")
+            self.assertEqual(scope.conformance_reads(root), (
+                ("crates/x/tests/t.rs", ("zygo-core",)),
+                ("crates/y/src/lib.rs", ("zygo-core",)),
+                ("crates/z/src/m.rs", ("zygo-core",)),
+            ))
+
+    def test_no_conformance_folder_reads_nothing(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(scope.conformance_reads(root), ())
+
+    def test_cited_test_file_of_another_crate_selects_zygo_core(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scope.py")
+
+        def run(f):
+            out = subprocess.run([sys.executable, script, "--files", f], cwd=repo_root(), check=True,
+                                 capture_output=True, text=True).stdout.split()
+            return [out[i + 1] for i in range(0, len(out) - 1, 2) if out[i] == "-p"]
+
+        cited = run("crates/zygo-hooks/tests/hooks_basic.rs")
+        self.assertIn("zygo-core", cited)
+        self.assertIn("zygo-hooks", cited)
+        uncited = run("crates/zygo-hooks/tests/shaping_off.rs")
+        self.assertIn("zygo-hooks", uncited)
+        self.assertNotIn("zygo-core", uncited)
 
 
 # ---- The outside-read table against the real crate sources ----
