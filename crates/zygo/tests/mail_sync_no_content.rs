@@ -722,10 +722,23 @@ fn new_count(h: &Harness, key: &str) -> usize { store::unread(&mail_dir(&h.paths
 /// One finding `"<what> holds <marker>"` per marker of `markers` that occurs in `bytes` (not per occurrence), in
 /// `markers` order; empty when clean.
 fn text_findings(what: &str, bytes: &[u8], markers: &[&str]) -> Vec<String> {
+    let text = searchable(bytes);
     markers.iter()
-        .filter(|m| bytes.windows(m.len()).any(|w| w == m.as_bytes()))
+        .filter(|m| has_marker(&text, m))
         .map(|m| format!("{what} holds {m}"))
         .collect()
+}
+
+/// `bytes` as text for [`has_marker`]: the bytes themselves when they are UTF-8, else each invalid sequence replaced
+/// by U+FFFD. An ASCII byte is never part of an invalid sequence, so an ASCII marker is in the text exactly when it
+/// is in the bytes. The search then runs in the standard library's `str::contains`, which is built optimized, so a
+/// scan of a home with two 9 MB stub agents takes milliseconds in a test build, not seconds.
+fn searchable(bytes: &[u8]) -> std::borrow::Cow<'_, str> { String::from_utf8_lossy(bytes) }
+
+/// Whether the ASCII marker `m` is in `text` (made by [`searchable`]).
+fn has_marker(text: &str, m: &str) -> bool {
+    assert!(m.is_ascii(), "{m:?}: a marker is ASCII");
+    text.contains(m)
 }
 
 /// `workspace.json` at `path`: each `members.*.name` and `panes[].name` whose value is in `own` is the record's own
@@ -777,21 +790,19 @@ fn commit_findings(repo: &Path, test_made: &BTreeSet<String>) -> (usize, Vec<Str
     let all = git(repo, &["cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)"]);
     let (mut checked, mut found) = (0, Vec::new());
     // MS-22 review F3: a tag object (zygo writes none) is scanned whole for every marker.
-    for id in all.lines().filter_map(|l| l.strip_prefix("tag ")) {
-        let o = git_cmd().args(["cat-file", "tag", id]).current_dir(repo).output().unwrap();
-        assert!(o.status.success(), "cat-file tag {id}: {}", err_of(&o));
-        found.extend(text_findings(&format!("{} tag {id}", repo.display()), &o.stdout, &MARKERS));
+    let tags: Vec<&str> = all.lines().filter_map(|l| l.strip_prefix("tag ")).collect();
+    for (id, bytes) in tags.iter().zip(cat_objects(repo, "tag", &tags)) {
+        found.extend(text_findings(&format!("{} tag {id}", repo.display()), &bytes, &MARKERS));
     }
-    for id in all.lines().filter_map(|l| l.strip_prefix("commit ")) {
-        let o = git_cmd().args(["cat-file", "commit", id]).current_dir(repo).output().unwrap();
-        assert!(o.status.success(), "cat-file commit {id}: {}", err_of(&o));
+    let commits: Vec<&str> = all.lines().filter_map(|l| l.strip_prefix("commit ")).collect();
+    for (id, bytes) in commits.iter().copied().zip(cat_objects(repo, "commit", &commits)) {
         let what = format!("{} commit {id}", repo.display());
-        found.extend(text_findings(&what, &o.stdout, &MARKERS));
+        found.extend(text_findings(&what, &bytes, &MARKERS));
         if test_made.contains(id) {
             continue;
         }
         checked += 1;
-        let text = String::from_utf8_lossy(&o.stdout).into_owned();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         let (header, message) = text.split_once("\n\n").unwrap_or((&text, ""));
         if message != MESSAGE {
             found.push(format!("{what} has the message {message:?}, not {MESSAGE:?}"));
@@ -804,6 +815,38 @@ fn commit_findings(repo: &Path, test_made: &BTreeSet<String>) -> (usize, Vec<Str
         }
     }
     (checked, found)
+}
+
+/// The bytes of each object of `ids` (each of type `kind`) of `repo`, in order, from one `git cat-file --batch` (one
+/// process for the whole scan, not one per object). An object that is missing or of another type fails the scan.
+fn cat_objects(repo: &Path, kind: &str, ids: &[&str]) -> Vec<Vec<u8>> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let mut ch = git_cmd().args(["cat-file", "--batch"]).current_dir(repo)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let input: String = ids.iter().map(|id| format!("{id}\n")).collect();
+    let stdin = ch.stdin.take().unwrap();
+    // The input is written on its own thread: git writes the objects while it reads, and a full stdout pipe would
+    // stop it before it reads the rest.
+    let writer = std::thread::spawn(move || write_stdin(stdin, input.as_bytes()));
+    let o = ch.wait_with_output().unwrap();
+    writer.join().unwrap();
+    assert!(o.status.success(), "cat-file --batch: {}", err_of(&o));
+    let (mut rest, mut out) = (&o.stdout[..], Vec::new());
+    for id in ids {
+        let nl = rest.iter().position(|b| *b == b'\n').unwrap_or_else(|| panic!("cat-file --batch: no header for {id}"));
+        let header = std::str::from_utf8(&rest[..nl]).unwrap();
+        let size: usize = match header.split(' ').collect::<Vec<_>>()[..] {
+            [h, t, n] if h == *id && t == kind => n.parse().unwrap(),
+            _ => panic!("cat-file --batch: {header:?} for the {kind} {id}"),
+        };
+        out.push(rest[nl + 1..nl + 1 + size].to_vec());
+        assert_eq!(rest[nl + 1 + size], b'\n', "cat-file --batch: {id}");
+        rest = &rest[nl + 2 + size..];
+    }
+    assert!(rest.is_empty(), "cat-file --batch: more output than objects");
+    out
 }
 
 /// `mail/sync/imported`, `identity`, `last_start` and `incoming/` of `h` (MS-22 review F3).
@@ -1078,7 +1121,8 @@ fn scan(remotes: &[&Remote], made: &BTreeSet<String>, ms: &[Scanned]) -> Vec<Str
 
 /// The markers that occur in `bytes`.
 fn markers_in(bytes: &[u8]) -> Vec<&'static str> {
-    MARKERS.iter().copied().filter(|m| bytes.windows(m.len()).any(|w| w == m.as_bytes())).collect()
+    let text = searchable(bytes);
+    MARKERS.iter().copied().filter(|m| has_marker(&text, m)).collect()
 }
 
 /// The markers that occur in the file `path`. FX-26 re-plan review round 1 F6: a file that cannot be read fails the

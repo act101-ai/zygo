@@ -8,10 +8,10 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{live, Machine, Remote, ALICE, BOB, WS_ID};
+use common::{live, shared_world, Machine, Remote, World, ALICE, BOB, WS_ID};
 use ulid::Ulid;
 use zygo_config::{LoadContext, MailConfig};
 use zygo_core::paths::Paths;
@@ -174,19 +174,24 @@ fn send(a: &Machine, secs: u64) -> Ulid {
 }
 
 /// A remote, machine `a` (host `a`, member `alice`) and machine `b` (host `b`, member `bob`); B, A and B sync, so
-/// each member cache knows the other host.
+/// each member cache knows the other host. Made once per process; each test gets its own copy (`common::shared_world`).
 fn pair() -> (Remote, Machine, Machine) {
-    let r = Remote::new();
-    let a = Machine::new(&r);
-    a.config(Some("a"), "");
-    a.workspace(&[(ALICE, "alice")]);
-    let b = Machine::new(&r);
-    b.config(Some("b"), "");
-    b.workspace(&[(BOB, "bob")]);
-    sync(&b);
-    sync(&a);
-    sync(&b);
-    (r, a, b)
+    static PAIR: OnceLock<World> = OnceLock::new();
+    let w = shared_world(&PAIR, || {
+        let r = Remote::new();
+        let a = Machine::new(&r);
+        a.config(Some("a"), "");
+        a.workspace(&[(ALICE, "alice")]);
+        let b = Machine::new(&r);
+        b.config(Some("b"), "");
+        b.workspace(&[(BOB, "bob")]);
+        sync(&b);
+        sync(&a);
+        sync(&b);
+        World { remote: r, machines: vec![a, b] }
+    });
+    let [a, b] = <[Machine; 2]>::try_from(w.machines).unwrap_or_else(|_| unreachable!());
+    (w.remote, a, b)
 }
 
 /// How many times the file of `id` is in `mail/<BOB>/new/`.
