@@ -38,6 +38,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | PC-11 | Scrub: platformOs, login shell and macOS writable roots in Codex captures; namespace tool descriptions; re-scrub committed Codex fixtures | PC-3, PC-4, PC-5, PC-6, PC-12 | DONE | implementation | PR #186 merged 6fb78bc7; acceptance exit 0 on merged tree (rescrub --check 288 files, scrub 100, lib 157, check-premises ok, fixture grep empty); CI run 45796466819 green on 738aaa3f |
 | TF-1 | Tests: a child that exits before reading stdin does not fail the test (BrokenPipe) | — | DONE | mechanical | PR #193 merged 245bae26; acceptance exit 0 on merged tree (compact_cmd 6 passed, 19 ignored); CI run 45810685136 green on 1082c520 |
 | PC-13 | Claude Code and OpenCode fixtures: shell name and other host details scrubbed | PC-11 | DONE | implementation | PR #192 merged e4fb2e37; acceptance exit 0 on merged tree (scrub 158, test-check-premises 173, check-premises ok, fixture grep empty, rescrub --check claude-code 248, opencode 51, codex 288); CI run 45828771000 green on 2681ccd5 |
+| PC-7 | `docs/premises.md` and `docs/live-checks.md`: `Codex` headers, rows PC1-PC16, LC-CX1, Codex method lines | PC-1, PC-3, PC-4, PC-5, PC-6, OC-1, PC-11, PC-13 | DONE | mechanical | PR #199 merged 7d143eaf; acceptance exit 0 on merged tree (check-premises ok; PC1-PC16 rows 16; Codex headers in premises and live-checks; LC-CX1 row; minimum_agent_versions_match_premises ok); CI run 45845601705 green on aea80371 |
 
 ## Log
 
