@@ -295,4 +295,57 @@ mod tests {
         assert!(e.starts_with("user config ") && e.contains(": TOML parse error at line 2, column "), "{e}");
         assert!(!e.contains(&value) && !e.contains("sk-ant"), "{e}");
     }
+
+    /// The user config lock is free when `edit_user_config` returns, also while a child forked during the edit
+    /// holds a copy of the lock descriptor (to its exit here; to its exec for a spawned program). A close frees a
+    /// `flock` lock only with the last descriptor of the open file; an unlock frees it.
+    #[cfg(unix)]
+    #[test]
+    fn edit_user_config_frees_its_lock_while_a_forked_child_holds_the_descriptor() {
+        /// The forked child and its pipe. On drop (also in a panic) it closes the write end, which lets the child
+        /// exit, reaps the child only if the fork made one, and closes the read end.
+        struct Reap {
+            w: Option<std::io::PipeWriter>,
+            r: Option<std::io::PipeReader>,
+            child: libc::pid_t,
+        }
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                drop(self.w.take());
+                if self.child > 0 {
+                    unsafe { libc::waitpid(self.child, std::ptr::null_mut(), 0) };
+                }
+                drop(self.r.take());
+            }
+        }
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("config.toml");
+        std::fs::write(&f, "[user]\n").unwrap();
+        let lock_path = std::fs::canonicalize(&f).unwrap().with_file_name("config.toml.lock");
+        let (r, w) = std::io::pipe().unwrap();
+        let mut g = Reap { w: Some(w), r: Some(r), child: 0 };
+        let (r_fd, w_fd) = (g.r.as_ref().unwrap().as_raw_fd(), g.w.as_ref().unwrap().as_raw_fd());
+        let res = edit_user_config(&f, |_| {
+            g.child = unsafe { libc::fork() };
+            if g.child == 0 {
+                // The child: only async-signal-safe calls; it waits until the parent closes the write end.
+                let mut b = 0u8;
+                unsafe {
+                    libc::close(w_fd);
+                    libc::read(r_fd, (&mut b as *mut u8).cast(), 1);
+                    libc::_exit(0);
+                }
+            }
+            Ok(())
+        });
+        let lock = std::fs::File::open(&lock_path).unwrap();
+        let free = fs4::FileExt::try_lock(&lock).is_ok();
+        drop(lock);
+        let child = g.child;
+        drop(g);
+        assert!(child > 0);
+        assert!(res.is_ok(), "{res:?}");
+        assert!(free, "the user config lock is still held through the child's copy of the descriptor");
+    }
 }
