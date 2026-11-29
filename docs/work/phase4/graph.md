@@ -92,8 +92,8 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | CC-15 | Boundary check `client_boundary` (K§6.1.4) with its exception list | CC-14 | TODO | judgment | — |
 | CC-16 | Base-spec notes: §8.1 (phase 3 features), §8.4 (`ZYGO_AGENT` ids, client denylist rows), §8.8 (superseded) | BS-1, CC-12, CC-15 | TODO | mechanical | — |
 | CC-17 | Conformance generator keeps the reason on a met grade | CC-3, CC-12 | DONE | implementation | PR #283 merged 3909fc25, head 50fe51a8; acceptance: conformance 125 passed at e84425a3; 4 lock tests passed at 010b1373; after the phase-4 merge conformance 125, zygo-plugins 247, plugin_delivery_store 5, definition_hooks 11; CI run 46263099276 green 7/7 on 50fe51a8; lock fix 3 review rounds |
-| CC-18 | Conformance data fix: remove or replace each evidence item that does not count (one-shot audit) | CC-12, CC-17 | PLANNED | implementation | found after CC-8 (stale FX-33 `test:` item unseen in CC-12); plan Parent 7fcdd112 |
-| CC-19 | definition_hooks: the fake git writes its byte-exact output capture before it forwards each part (R§18 item 20) | — | PLANNED | implementation | found in CC-17; plan Parent e9aafdc4 |
+| CC-18 | Conformance data fix: remove or replace each evidence item that does not count (one-shot audit) | CC-12, CC-17 | IN-PROGRESS | implementation | checkout .worktrees/phase4/CC-18 |
+| CC-19 | definition_hooks: the fake git writes its byte-exact output capture before it forwards each part (R§18 item 20) | — | IN-PROGRESS | implementation | checkout .worktrees/phase4/CC-19 |
 | CC-20 | File locks released by unlock before close through one zygo-core guard (base §4 C11) | CC-11 | TODO | judgment | found in CC-17 |
 | TF-1 | Tests: a child that exits before reading stdin does not fail the test (BrokenPipe) | — | DONE | mechanical | PR #193 merged 245bae26; acceptance exit 0 on merged tree (compact_cmd 6 passed, 19 ignored); CI run 45810685136 green on 1082c520 |
 | TF-2 | CI runs the premise test scripts | PC-13 | DONE | mechanical | PR #197 merged 80a4f52b; acceptance exit 0 on merged tree (lib tests ok (183), scrub 156, rescrub 172, check-premises ok P1 … PC19, ci.yml names 5 scripts); CI run 45888172612 green on d10d771a (test ubuntu/macos/windows, premises ubuntu/macos) |
@@ -292,3 +292,5 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | 2026-11-29 | Author's call: CC-20 depends on CC-11, because both change crates/zygo-launch/src/launcher.rs (CC-20: the type of the launcher pid lock at :841). |
 | 2026-11-29 | CC-19 planned at e9aafdc4: bin/git relay (POSIX dd+cat) writes each chunk to the capture before it goes on; control h6 (RLIMIT_FSIZE, fails 10/10 at parent; kill after last reply); K-C7 entry proven (312 units); 7 steps; no spec edit. |
 | 2026-11-29 | CC-18 planned: audit via model::resolve in an untracked test; at e9aafdc4 0 of 312 items fail K§6.2.3 (FX-33 fixed in CC-12; live-checks items all pass). Not dropped (author's call): parent moves. Replace-or-remove rule, no status change, no new check; 8 steps; no spec edit. |
+| 2026-11-29 | CC-19 started: checkout .worktrees/phase4/CC-19, branch phase-4--CC-19 from 7e3192df (CC-18 plan commit). |
+| 2026-11-29 | CC-18 started: checkout .worktrees/phase4/CC-18, branch phase-4--CC-18 from 7e3192df (CC-18 plan commit). |
