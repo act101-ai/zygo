@@ -6,6 +6,8 @@ mod model;
 mod derive;
 #[path = "conformance/render.rs"]
 mod render;
+#[path = "conformance/met_reason.rs"]
+mod met_reason;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -1975,4 +1977,14 @@ fn conformance_tree() {
     if let Err(f) = render::compare_or_write(&root, &md, &json) {
         panic!("item {}: {}", f.item, f.text);
     }
+}
+
+#[test]
+fn render_markdown_met_reason_kept() {
+    met_reason::markdown_kept();
+}
+
+#[test]
+fn render_json_met_reason_kept() {
+    met_reason::json_kept();
 }
