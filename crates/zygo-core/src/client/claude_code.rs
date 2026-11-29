@@ -213,9 +213,12 @@ fn events_off(_args: &[String], flags: &dyn Fn() -> Vec<&'static str>) -> bool {
     flags().contains(&"--bare")
 }
 
-/// Claude Code's own rule for `CLAUDE_CODE_SIMPLE` (FIX-24 diff review round 3, finding 1): the installed 2.1.331
-/// binary turns bare mode on with `De(process.env.CLAUDE_CODE_SIMPLE)`, where `De` lowers the case, trims, and accepts
-/// one of `1`, `true`, `yes`, `on`. An unset variable (`None`) is not bare mode.
+/// Claude Code's rule for `CLAUDE_CODE_SIMPLE` (FIX-24 diff review round 3, finding 1), with one known difference: the
+/// installed 2.1.331 binary turns bare mode on with `De(process.env.CLAUDE_CODE_SIMPLE)`, where `De` lowers the case,
+/// trims, and accepts one of `1`, `true`, `yes`, `on`. This function trims Rust Unicode `White_Space`, not the
+/// whitespace of JavaScript `String.prototype.trim`; the two differ on rare characters (U+FEFF is trimmed only by
+/// JavaScript, U+0085 only by Rust). A known limit, the same as before CC-7 (K§6.1.2 row 7). An unset variable
+/// (`None`) is not bare mode.
 fn simple_mode(value: Option<&str>) -> bool {
     value.is_some_and(|v| ["1", "true", "yes", "on"].contains(&v.to_lowercase().trim()))
 }
