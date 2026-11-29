@@ -20,7 +20,7 @@ const BUILTIN: [(&str, &str, bool); 4] = [("build", "lead", true), ("plan", "pla
 const DEFAULT_WINDOW: u64 = 200_000;
 
 /// The generated plugin; `__ZYGO_PATH__` is replaced by the zygo path as a JSON string.
-const PLUGIN: &str = include_str!("../assets/opencode-plugin.js");
+const PLUGIN: &str = include_str!("opencode-plugin.js");
 
 pub struct OpenCode {
     pub zygo: PathBuf,

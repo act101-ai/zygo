@@ -1,3 +1,13 @@
+pub mod claude_code;
+pub mod opencode;
+
+use std::path::{Path, PathBuf};
+
+use zygo_core::Agent;
+
+use crate::adapter::AgentAdapter;
+use crate::env::Env;
+
 #[cfg(test)]
 mod tests {
     use super::*;

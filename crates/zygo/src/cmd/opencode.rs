@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use zygo_core::paths::Paths;
 use zygo_launch::env::Env;
-use zygo_launch::opencode::OpenCode;
+use zygo_launch::client::opencode::OpenCode;
 use zygo_launch::{AgentAdapter, LaunchOpts};
 
 use super::compact::{parse_window, Change};

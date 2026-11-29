@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use zygo_core::paths::Paths;
-use zygo_launch::claude_code::ClaudeCode;
+use zygo_launch::client::claude_code::ClaudeCode;
 use zygo_launch::env::Env;
 use zygo_launch::{AgentAdapter, LaunchOpts};
 

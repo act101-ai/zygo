@@ -14,7 +14,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
-use zygo_launch::claude_code::{shell_quote, simple_mode, ClaudeCode};
+use zygo_launch::client::claude_code::{shell_quote, simple_mode, ClaudeCode};
 use zygo_launch::env::{child_env, Env};
 use zygo_launch::{AgentAdapter, LaunchCtx, LaunchOpts, Launcher, Plugins, Preflight};
 use zygo_plugins::snapshot::{Snapshot, SnapshotPlugin};
@@ -1878,7 +1878,7 @@ fn flags_after_double_dash_are_prompt_words() {
 
 #[test] // AU59, AU102: the cmd layer uses the launcher's rule
 fn user_settings_rule_is_public_and_stops_at_double_dash() {
-    use zygo_launch::claude_code::has_user_settings;
+    use zygo_launch::client::claude_code::has_user_settings;
     assert!(has_user_settings(&strings(&["--settings", "f"])));
     assert!(has_user_settings(&strings(&["--model", "opus", "--settings=f"])));
     assert!(!has_user_settings(&strings(&["--", "--settings", "f"])));

@@ -13,7 +13,7 @@ use zygo_config::{load_with_builtin, LoadContext, Merged};
 use zygo_core::paths::Paths;
 use zygo_core::session_view::{SessionView, WorkItemView};
 use zygo_core::Agent;
-use zygo_launch::claude_code::ClaudeCode;
+use zygo_launch::client::claude_code::ClaudeCode;
 use zygo_launch::env::{child_env_with, Env};
 use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Plugins, Preflight};
 use zygo_proxy::client::{SessionClient, WindowArg};

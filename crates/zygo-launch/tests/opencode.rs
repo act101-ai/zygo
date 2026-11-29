@@ -14,7 +14,7 @@ use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
 use zygo_launch::env::Env;
-use zygo_launch::opencode::OpenCode;
+use zygo_launch::client::opencode::OpenCode;
 use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, Plugins};
 use zygo_proxy::client::WindowArg;
 use zygo_proxy::session::SessionConfig;
@@ -727,7 +727,7 @@ fn inline_config_validates_against_the_pinned_schema() {
 
 // ---- Task 3: the plugin file ----
 
-const TEMPLATE: &str = include_str!("../assets/opencode-plugin.js");
+const TEMPLATE: &str = include_str!("../src/client/opencode/opencode-plugin.js");
 
 fn plugin_js(c: &LaunchCtx, zygo: &Path) -> String {
     OpenCode { zygo: zygo.to_path_buf() }.build(c).unwrap();
