@@ -141,6 +141,7 @@ fn criteria_block(reg: &Registry, c: &Client, g: &GradeFile, res: &Resolved) -> 
     let mut lines = vec![format!("### {}", md_text(&c.name)), String::new()];
     for (cap, _) in ordered(reg) {
         let cell = derive::cell(reg, g, &cap.id);
+        let met = derive::met_reasons(reg, g, &cap.id);
         for cr in &cap.criterion {
             let line = if let Some(u) = cell.missing.iter().find(|u| u.criterion == cr.id) {
                 format!("- {} not met: {}", md_text(&cr.id), md_text(reason(u)))
@@ -158,7 +159,11 @@ fn criteria_block(reg: &Registry, c: &Client, g: &GradeFile, res: &Resolved) -> 
                     })
                     .collect();
                 let text = if items.is_empty() { "no evidence that counts".to_string() } else { items.join(", ") };
-                format!("- {} met: {text}", md_text(&cr.id))
+                let mut line = format!("- {} met: {text}", md_text(&cr.id));
+                if let Some(m) = met.iter().find(|m| m.criterion == cr.id) {
+                    line.push_str(&format!(" (reason: {})", md_text(&m.reason)));
+                }
+                line
             };
             lines.push(line);
         }
@@ -241,6 +246,14 @@ struct JCell<'a> {
     url: &'a str,
     missing: Vec<JUnmet>,
     na: Vec<JUnmet>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    met_reasons: Vec<JMetReason>,
+}
+
+#[derive(Serialize)]
+struct JMetReason {
+    criterion: String,
+    reason: String,
 }
 
 #[derive(Serialize)]
@@ -319,7 +332,8 @@ pub fn json(reg: &Registry, grades: &[GradeFile], clients: &[Client], _res: &Res
                 .iter()
                 .map(|(cap, tier)| {
                     let cell = derive::cell(reg, g, &cap.id);
-                    let jc = JCell { tier, grade: grade_word(cell.grade), value: cell.value, url: url_of(g, &cap.id), missing: j_unmet(cell.missing), na: j_unmet(cell.na) };
+                    let met_reasons = derive::met_reasons(reg, g, &cap.id).into_iter().map(|m| JMetReason { criterion: m.criterion, reason: m.reason }).collect();
+                    let jc = JCell { tier, grade: grade_word(cell.grade), value: cell.value, url: url_of(g, &cap.id), missing: j_unmet(cell.missing), na: j_unmet(cell.na), met_reasons };
                     (cap.id.as_str(), jc)
                 })
                 .collect();
