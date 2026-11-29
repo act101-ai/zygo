@@ -261,7 +261,7 @@ mod unix {
     use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind};
 
     use crate::common::write_stdin;
-    use crate::common::workspace::{ready_exe, wait_child, Guarded, Harness, WS_ID};
+    use crate::common::workspace::{ready_exe, wait_child, Guarded, Harness, CHILD_BOUND, WS_ID};
 
     const RUST: &str = "overrides = { code = \"claude-haiku-5-5\" }\ndisabled = [\"design\"]\n";
     /// The user config body: the `workspace_down` MCP tool on (review F6; `crates/zygo-mcp/src/tools/workspace_down.rs:39`).
@@ -407,18 +407,24 @@ mod unix {
     }
 
     /// `bin/git`: appends each call (`$*`) to `<root>/git.log`, and the stdin of a `cat-file --batch*` call to
-    /// `<root>/git.stdin` (review F2; `tee` and `mktemp` by their full paths, since a run's `PATH` is `bin`). Each stdin
-    /// line is appended to `git.stdin` before it is passed on to git: `zygo` kills the process group of its
-    /// `--batch-command` process when it drops it (`crates/zygo-work/src/repo.rs`, `Piped`), and `tee` writes its
-    /// stdout before its file, so a line that `tee` passed on and git answered could be killed before it was logged. Then
+    /// `<root>/git.stdin` (review F2; `dd`, `cat` and `mktemp` by their full paths, since a run's `PATH` is `bin`). Then
     /// runs the real git with no user or system config and no templates (as `workspace_definition.rs:578`). Each call
-    /// has its capture `<root>/git.out/<name>` (review round 2 F1, F2): the file holds the arguments, `.out` and
-    /// `.err` the stdout and stderr of the real git (each passed on as it comes, so a `cat-file --batch` exchange
-    /// still works), `.st` its exit code, which the script returns.
+    /// has its capture `<root>/git.out/<name>` (review round 2 F1, F2): the file holds the arguments, `.out` and `.err`
+    /// the stdout and stderr of the real git, `.st` its exit code, which the script returns. `zygo` kills the process
+    /// group of its `--batch-command` process when it drops it (`crates/zygo-work/src/repo.rs`, `Piped`), so each record
+    /// is written before the data goes on, and a kill after zygo has the data cannot lose its record (`tee` writes its
+    /// stdout before its file, so it is not used): each stdin line is appended to `git.stdin` before it is passed on to
+    /// git, and `relay` copies git's stdout and stderr one `dd` read at a time, byte for byte (so a `cat-file --batch`
+    /// exchange still works), appending each chunk to the capture before it passes the chunk on, and stopping at the
+    /// first write that fails (R§18 item 20 check 2; CC-19). The chunk is kept in `<capture>.part`, which has an
+    /// extension, so [`take_log`] does not judge it as a call; it removes it with the capture. The append is in a group
+    /// whose stderr is `/dev/null`: when the shell cannot open the capture, its report goes there too, not into the
+    /// stderr that zygo gets (a `2>/dev/null` after `>>` is not yet in effect when `>>` fails).
     fn fake_git(h: &Harness) {
         use std::os::unix::fs::PermissionsExt;
         let real = which::which("git").unwrap();
-        let tee = which::which("tee").unwrap();
+        let dd = which::which("dd").unwrap();
+        let cat = which::which("cat").unwrap();
         let mktemp = which::which("mktemp").unwrap();
         let env = "GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=";
         let out = h.root().join("git.out");
@@ -428,8 +434,10 @@ mod unix {
              echo \"$*\" >> '{log}'\n\
              cap=$('{mktemp}' '{out}/XXXXXXXXXX') || exit 125\n\
              echo \"$*\" > \"$cap\"\n\
+             relay() {{ while '{dd}' bs=65536 count=1 of=\"$1.part\" 2>/dev/null && [ -s \"$1.part\" ] \
+             && {{ '{cat}' \"$1.part\" >> \"$1\"; }} 2>/dev/null && '{cat}' \"$1.part\"; do :; done; }}\n\
              run() {{ {{ {{ {env} '{real}' \"$@\" 3>&-; echo $? > \"$cap.st\"; }} 2>&1 1>&3 3>&- \
-             | '{tee}' \"$cap.err\" 1>&2; }} 3>&1 | '{tee}' \"$cap.out\"; }}\n\
+             | relay \"$cap.err\" 1>&2; }} 3>&1 | relay \"$cap.out\"; }}\n\
              record_in() {{ while IFS= read -r l; do printf '%s\\n' \"$l\" >> '{stdin}'; printf '%s\\n' \"$l\"; done; \
              if [ -n \"$l\" ]; then printf '%s' \"$l\" >> '{stdin}'; printf '%s' \"$l\"; fi; }}\n\
              case \" $* \" in\n  *\" cat-file \"*--batch*) record_in | run \"$@\" ;;\n  *) run \"$@\" ;;\nesac\n\
@@ -440,7 +448,8 @@ mod unix {
             out = out.display(),
             mktemp = mktemp.display(),
             real = real.display(),
-            tee = tee.display(),
+            dd = dd.display(),
+            cat = cat.display(),
         );
         let p = h.bin.join("git");
         std::fs::write(&p, body).unwrap();
@@ -553,10 +562,7 @@ mod unix {
         if definition {
             let def = approve(&app, &h.paths.approvals_file, &LogGit(h.bin.join("git")));
             assert!(def.workspace.is_some() && def.profiles.contains_key("rust"), "{def:?}");
-            let _ = std::fs::remove_file(h.root().join("git.log"));
-            let _ = std::fs::remove_file(h.root().join("git.stdin"));
-            std::fs::remove_dir_all(h.root().join("git.out")).unwrap();
-            std::fs::create_dir(h.root().join("git.out")).unwrap();
+            clear_logs(h.root());
         }
         let trap = h.root().join("trap.log");
         let defs = def_oids(&app);
@@ -573,10 +579,18 @@ mod unix {
         }
     }
 
+    /// Removes the `bin/git` logs and captures under `root`.
+    fn clear_logs(root: &Path) {
+        let _ = std::fs::remove_file(root.join("git.log"));
+        let _ = std::fs::remove_file(root.join("git.stdin"));
+        std::fs::remove_dir_all(root.join("git.out")).unwrap();
+        std::fs::create_dir(root.join("git.out")).unwrap();
+    }
+
     /// The `bin/git` lines since the last call, each `cat-file --batch*` stdin line as `stdin: <line>`, and the
     /// arguments of each call whose stdout or stderr [`output_reads_definition`] as `output: <args>`, with the harness
     /// root as `<root>` and HEAD of `app` as `<head>`, sorted; the logs and the captures of the calls that ended are
-    /// removed (a capture with no `.st` yet is judged again by the next call).
+    /// removed, with their `.part` files (a capture with no `.st` yet is judged again by the next call).
     fn take_log(fx: &Fx) -> Vec<String> {
         let take = |name: &str| {
             let p = fx.h.root().join(name);
@@ -599,7 +613,7 @@ mod unix {
                 outputs.push(format!("{OUTPUT}{}", std::fs::read_to_string(&cap).unwrap_or_default().trim_end()));
             }
             if with("st").is_file() {
-                for p in [cap.clone(), with("out"), with("err"), with("st")] {
+                for p in [cap.clone(), with("out"), with("err"), with("st"), with("out.part"), with("err.part")] {
                     let _ = std::fs::remove_file(p);
                 }
             }
@@ -1001,6 +1015,114 @@ mod unix {
         wait_child(&mut c, &format!("bin/git {args:?}")).success()
     }
 
+    /// `bin/git -C <app> cat-file --batch-command`: [`group_call`].
+    fn batch_call(fx: &Fx) -> std::process::Child {
+        group_call(fx, &["cat-file", "--batch-command"])
+    }
+
+    /// `bin/git -C <app> <args>` with stdin, stdout and stderr piped, in its own process group, as zygo runs it
+    /// (`run_piped`, `crates/zygo-work/src/repo.rs`).
+    fn group_call(fx: &Fx, args: &[&str]) -> std::process::Child {
+        use std::os::unix::process::CommandExt;
+        let mut c = std::process::Command::new(fx.h.bin.join("git"));
+        c.arg("-C").arg(&fx.app).args(args);
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+        c.spawn().unwrap()
+    }
+
+    /// The stdout of the real git (no user or system config) for `-C <app> cat-file --batch-command` with `requests`
+    /// on stdin.
+    fn batch_reply(fx: &Fx, requests: &str) -> Vec<u8> {
+        let mut c = std::process::Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TEMPLATE_DIR", "")
+            .arg("-C")
+            .arg(&fx.app)
+            .args(["cat-file", "--batch-command"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write_stdin(c.stdin.take().unwrap(), requests.as_bytes());
+        let o = c.wait_with_output().unwrap();
+        assert!(o.status.success());
+        o.stdout
+    }
+
+    /// The path of the capture `<name>.<ext>` (`out`: stdout, `err`: stderr) of the one `bin/git` call in `git.out`.
+    fn capture_path(fx: &Fx, ext: &str) -> PathBuf {
+        let caps: Vec<PathBuf> = std::fs::read_dir(fx.h.root().join("git.out"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_none())
+            .collect();
+        assert_eq!(caps.len(), 1, "{caps:?}");
+        caps[0].with_extension(ext)
+    }
+
+    /// The capture `<name>.<ext>` of the one `bin/git` call in `git.out` ([`capture_path`]).
+    fn only_capture(fx: &Fx, ext: &str) -> Vec<u8> {
+        std::fs::read(capture_path(fx, ext)).unwrap_or_default()
+    }
+
+    /// The fault of part 1b of h6 and h7: makes the capture `<name>.<ext>` of the one `bin/git` call read-only, so each
+    /// later append to it fails at its open (`relay` opens the capture once per chunk), and only that append: the
+    /// `.part` staging file and the passed-on output are untouched. A file size limit (`RLIMIT_FSIZE`) is not used:
+    /// macOS checks it against the offset of the descriptor, which is 0 for each new `>>` open, not against the file
+    /// size (XNU `vn_write`, `bsd/vfs/vfs_vnops.c`), so there it does not stop the append (CC-19, macOS CI fault).
+    /// First it asserts that the capture holds `got`, the bytes passed on so far. Returns whether the capture refuses an
+    /// append. File modes do not bind root: as root it does not, one line says why, and the caller skips the assertion
+    /// of its fault (as `still_readable` of `mail_sync_no_content.rs` does; [`fault_ran`]).
+    fn refuse_capture(fx: &Fx, ext: &str, got: &[u8]) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        let cap = only_capture(fx, ext);
+        assert!(cap == got, "before the fault: passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        let p = capture_path(fx, ext);
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let refused = std::fs::OpenOptions::new().append(true).open(&p).is_err();
+        if !refused {
+            println!("{}: still writable after its mode change (the tests run as root), so the fault assertion is skipped", p.display());
+        }
+        refused
+    }
+
+    /// In CI (the variable `CI` set; read only) the fault of part 1b ran (`refused`, [`refuse_capture`]), as
+    /// `PERMISSION_CASES_RUN` of `mail_sync_no_content.rs`: a CI that runs as root cannot pass without this coverage.
+    fn fault_ran(refused: bool) {
+        if std::env::var_os("CI").is_some() {
+            assert!(refused, "CI is set and the fault of part 1b was skipped (the tests run as root), so the capture order has no coverage");
+        }
+    }
+
+    /// [`take_log`], then asserts that `git.out` is empty: each `bin/git` call ended, and `take_log` removed its
+    /// capture files, `.part` files among them (review round 2 F2).
+    fn take_all(fx: &Fx) {
+        let _ = take_log(fx);
+        let left: Vec<PathBuf> = std::fs::read_dir(fx.h.root().join("git.out")).unwrap().map(|e| e.unwrap().path()).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Reads `n` bytes (else to the end) from `r` on a helper thread, and returns `r` and the bytes. The read is bound by
+    /// [`CHILD_BOUND`], as a child wait is: a `bin/git` that holds back its output fails the test, it does not hang it
+    /// (review round 2 F3).
+    fn bounded_read<R: std::io::Read + Send + 'static>(mut r: R, n: Option<usize>, what: &str) -> (R, Vec<u8>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut b = vec![0; n.unwrap_or(0)];
+            let res = match n {
+                Some(_) => r.read_exact(&mut b),
+                None => r.read_to_end(&mut b).map(|_| ()),
+            };
+            let _ = tx.send(res.map(|()| (r, b)));
+        });
+        match rx.recv_timeout(CHILD_BOUND) {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => panic!("{what}: read: {e}"),
+            Err(e) => panic!("{what}: no output within {}s: {e}", CHILD_BOUND.as_secs()),
+        }
+    }
+
     #[test]
     fn h0_the_log_predicate_and_the_tripwire_see_a_definition_read() { // R§18 item 20: the control of h1-h4
         let fx = fx(true);
@@ -1102,6 +1224,108 @@ mod unix {
         // A listing of the folder is an open of it too.
         let _ = std::fs::read_dir(fx.app.join(".zygo")).unwrap().count();
         assert!(!take_events(&fx).is_empty());
+    }
+
+    #[test]
+    fn h6_the_capture_holds_each_reply_before_zygo_gets_it() { // R§18 item 20 check 2; CC-19: the control of the capture
+        let fx = fx(true);
+        let root_tree = git(&fx.app, &["rev-parse", "HEAD^{tree}"]);
+        let (first, second) = (format!("contents {}\n", fx.head), format!("contents {root_tree}\n"));
+        let requests = format!("{first}{second}");
+        let want = batch_reply(&fx, &requests);
+        let n1 = batch_reply(&fx, &first).len();
+        // The last reply is the root tree: binary (NUL bytes), and a read of the definition.
+        assert!(want.contains(&0) && output_reads_definition(&want[n1..]), "{want:?}");
+        // `bin/git` with the two requests one at a time (the second after the whole first reply is read, so each output
+        // chunk holds bytes of one reply only), then stdin closed: (exit status, bytes passed on, the stdout capture,
+        // whether the fault took); with `fault`, the capture refuses each append after the first reply
+        // ([`refuse_capture`]; not as root). The logs and captures are taken after the call.
+        let what = "bin/git cat-file --batch-command";
+        let staged = |fault: bool| {
+            let mut c = batch_call(&fx);
+            let (mut stdin, out) = (c.stdin.take().unwrap(), c.stdout.take().unwrap());
+            write_stdin(&mut stdin, first.as_bytes());
+            let (out, mut got) = bounded_read(out, Some(n1), what);
+            let refused = fault && refuse_capture(&fx, "out", &got);
+            write_stdin(&mut stdin, second.as_bytes());
+            drop(stdin);
+            got.extend(bounded_read(out, None, what).1);
+            let st = wait_child(&mut c, what);
+            let cap = only_capture(&fx, "out");
+            take_all(&fx);
+            (st, got, cap, refused)
+        };
+        // 1a. With no fault, `bin/git` passes on both replies, and the capture holds them byte for byte.
+        let (st, got, cap, _) = staged(false);
+        assert!(st.success(), "{st:?}");
+        assert!(!got.is_empty() && got == want && cap == want, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        // 1b. After the first reply the capture refuses each append; `<capture>.part` and stdout are untouched. `bin/git`
+        //     passes on no byte that its capture does not hold: the first reply, and nothing of the second. As root the
+        //     fault does not take, and this assertion is skipped ([`fault_ran`] at the end).
+        let (_, got, cap, refused) = staged(true);
+        if refused {
+            assert!(got == want[..n1] && cap == got, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        }
+        // 2. As zygo does (`Running::drop`): stdin stays open, and the group is killed as soon as the last reply is
+        //    read. The capture holds both replies byte for byte, and `take_log` sees the read of the last request.
+        let mut c = batch_call(&fx);
+        let mut stdin = c.stdin.take().unwrap();
+        write_stdin(&mut stdin, requests.as_bytes());
+        let (_out, got) = bounded_read(c.stdout.take().unwrap(), Some(want.len()), what);
+        // SAFETY: plain integer arguments; the group id of `c` is its pid (`process_group(0)`).
+        assert_eq!(unsafe { libc::killpg(c.id() as libc::pid_t, libc::SIGKILL) }, 0);
+        wait_child(&mut c, "bin/git cat-file --batch-command");
+        drop(stdin);
+        assert_eq!(got, want);
+        assert_eq!(only_capture(&fx, "out"), want);
+        let lines = take_log(&fx);
+        assert!(lines.contains(&format!("{OUTPUT}-C <root>/app cat-file --batch-command")), "{lines:?}");
+        fault_ran(refused);
+    }
+
+    /// The git alias of [`h7_the_capture_holds_each_stderr_part_before_zygo_gets_it`]: for each of two stdin lines, the
+    /// real git's shell writes one line of 601 bytes to stderr: `1`, then `2`, each zero-padded to 600 digits.
+    const ERR_ALIAS: &str = "alias.cc19err=!read a; printf '%0600d\\n' 1 >&2; read b; printf '%0600d\\n' 2 >&2";
+
+    #[test]
+    fn h7_the_capture_holds_each_stderr_part_before_zygo_gets_it() { // R§18 item 20 check 2; CC-19 review round 2 F1
+        let fx = fx(false);
+        clear_logs(fx.h.root());
+        let what = "bin/git -c <alias> cc19err";
+        let parts = [format!("{:0600}\n", 1), format!("{:0600}\n", 2)];
+        let n1 = parts[0].len();
+        assert_eq!(n1, parts[1].len());
+        // `bin/git` with one stdin line, then (after the whole first stderr part is read, so each stderr chunk holds
+        // bytes of one part only) a second line and stdin closed: (exit status, stderr passed on, the stderr capture,
+        // whether the fault took); with `fault`, the capture refuses each append after the first part
+        // ([`refuse_capture`]; not as root). The logs and captures are taken after the call.
+        let staged = |fault: bool| {
+            let mut c = group_call(&fx, &["-c", ERR_ALIAS, "cc19err"]);
+            let (mut stdin, err) = (c.stdin.take().unwrap(), c.stderr.take().unwrap());
+            write_stdin(&mut stdin, b"1\n");
+            let (err, mut got) = bounded_read(err, Some(n1), what);
+            let refused = fault && refuse_capture(&fx, "err", &got);
+            write_stdin(&mut stdin, b"2\n");
+            drop(stdin);
+            got.extend(bounded_read(err, None, what).1);
+            let st = wait_child(&mut c, what);
+            let cap = only_capture(&fx, "err");
+            take_all(&fx);
+            (st, got, cap, refused)
+        };
+        // 1a. With no fault, `bin/git` passes on both parts, and the capture holds them byte for byte.
+        let (st, got, cap, _) = staged(false);
+        assert!(st.success(), "{st:?}");
+        let want = parts.concat().into_bytes();
+        assert!(got == want && cap == want, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        // 1b. After the first part the capture refuses each append; `<capture>.part` and stderr are untouched. `bin/git`
+        //     passes on no stderr byte that its capture does not hold, and no byte of its own (the shell's report of the
+        //     refused append). As root the fault does not take, and this assertion is skipped ([`fault_ran`]).
+        let (_, got, cap, refused) = staged(true);
+        if refused {
+            assert!(got == parts[0].as_bytes() && cap == got, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        }
+        fault_ran(refused);
     }
 
     #[test]
