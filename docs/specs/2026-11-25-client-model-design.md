@@ -275,7 +275,7 @@ status = "not-met"
 reason = "PowerShell needs & before a quoted path; zygo writes the double-quoted form"
 ```
 
-A bar exception is a registry entry, never a grade-file entry **(lead)**. A registry change already stops for the operator.
+A bar exception is a registry entry, never a grade-file entry **(lead)**. A registry change is shown in its node PR, which merges on a green review gate and green CI, and the operator reviews it at PR #241 (`phase-4` → `main`) (operator, 2026-11-28).
 
 ```toml
 # docs/conformance/capabilities.toml
@@ -647,7 +647,7 @@ The status surface is a descriptor fact (concern 1); A-9 and A-22 grade it.
 
 | State | Owner | Created | Removed |
 |---|---|---|---|
-| Capability registry | the registry file; changed by PR; standard or tier change stops for the operator | P4-2 | never |
+| Capability registry | the registry file; changed by PR; a standard or tier change is shown in its node PR, which merges on a green review gate and green CI, and the operator reviews it at PR #241 (`phase-4` → `main`) (operator, 2026-11-28) | P4-2 | never |
 | Grade file per client | the client's PRs | with the client's `Agent` variant | with the variant |
 | `docs/conformance.md`, `docs/conformance.json` | the conformance test (generator) | `ZYGO_WRITE_CONFORMANCE=1` run | never by hand |
 | Per-session `CODEX_HOME` | the Codex adapter | at launch, in the session folder | with the session folder, by the §10.1 sweep |
@@ -1051,4 +1051,4 @@ P4-11 (client updates):
 - 2026-11-28: K§6.1.2 concerns 3 and 4 (rows 3 and 4); author's call (CC-6 plan): the premise drifted. The base row 3 named two of the 13 hook-output render sites and three reply kinds; the hooks also render a prompt block that suppresses the prompt (`prompt.rs`) and a replaced tool output (`trim.rs`), so row 3 lists both. The session text at start is rendered or plain by the row 4 mode, not by row 3. Both rows cite the sites at `68c61b49` (the base lines moved in phase 3).
 - 2026-11-28: K§6.1.1 (the types of the pure functions) and K§6.1.2 concern 7 (row 7); author's call (CC-7 plan): the premise drifted in part. Row 7 cited branches that its content did not name: the short-cluster value rule (`args.rs:397-417`) and the value rule of a flag the table does not hold (`:652-656`) are the client's parser, so the row names them; "session-flag names" stood for two lists (the session class of the table, AU30, and the session-id flags of `member.rs:759-760`, AU94), so the row names both; the bare rule has an environment part (`member.rs:236`). The Claude Code clause of `args.rs:507` changes no result (a letter that takes a value and is the last of its cluster ends the walk of the cluster anyway), so it is removed, not moved. Sites cited at `4c189602`. K§6.1.1: a pure function also takes the descriptor's own types (`HookReply` since CC-6, `Arity` in CC-7), which add no dependency.
 - 2026-11-28: K§6.1.1 (the types of the pure functions and of the descriptor fields) and K§6.1.2 concern 7 (row 7, the bare rule); author's call (CC-7 review R1 F2, R2 F1 and F2, R3 F1, F3 and F5): the "bare" rule takes AU30's walk as a `&dyn Fn() -> Vec<&'static str>`, because the OpenCode rule reads only the arguments and the parent did not run the walk for it; the bare-mode environment variable and the client's rule for its value are one descriptor value (`BareEnv`), because the rule (lower case, trim, one of `1`, `true`, `yes`, `on`) was in the Claude Code adapter (`crates/zygo-launch/src/claude_code.rs:43-50`) with its own copies of the name (also `:20`, `:652`, the refusal and log texts, which now take the name from the descriptor). K§6.1.1 names the callback, `usize` and `bool` among the types of the pure functions, and `BareEnv` as a descriptor field type; row 7 names the value rule and the adapter sites. Row 7 also records a known limit, kept from the parent because CC-7 changes no behavior: the value rule trims Rust Unicode `White_Space`, while Claude Code trims with JavaScript `String.prototype.trim` (they differ on rare characters such as U+FEFF and U+0085).
-- 2026-11-28: K§6.2.1, K-D53; operator: only PR #241 (phase-4 → main) waits for the operator; node PRs merge on a green review gate and green CI; new standard text, tiers and boundary exceptions are reviewed at PR #241.
+- 2026-11-28: K§6.1.4, K§6.2.1, K§6.2.3, K§6.6, K-D53; operator: only PR #241 (phase-4 → main) waits for the operator; node PRs merge on a green review gate and green CI; new standard text, tiers and boundary exceptions are reviewed at PR #241.
