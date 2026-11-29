@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `OpenCode` found for struct `Agent` in the current scope
+ --> tests/ui/variant_path.rs:5:20
+  |
+5 |     let _ = Agent::OpenCode;
+  |                    ^^^^^^^^ associated function or constant not found in `Agent`

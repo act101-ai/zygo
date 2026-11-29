@@ -14,19 +14,26 @@ use crate::hook::HookReply;
 mod claude_code;
 mod opencode;
 
-/// Declares `enum Agent`, `Agent::ALL` and `Agent::COUNT` from one list, so `ALL` holds each variant once.
+/// A client (K§6.1.1). Its kind is private to this module: no code outside it can name a client, so a branch on a
+/// specific client does not compile there. A client comes from `Agent::ALL`, from its id (`FromStr`, serde) or from
+/// a value that holds one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Agent(Kind);
+
+/// Declares the private `enum Kind`, `Agent::ALL` and `Agent::COUNT` from one list, so `ALL` holds each kind once.
 macro_rules! agents {
     ($($(#[$m:meta])* $v:ident),+ $(,)?) => {
+        /// The client kinds. Private: the only matches on it are in this file (K§6.1.1).
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum Agent {
+        enum Kind {
             $($(#[$m])* $v,)+
         }
 
         impl Agent {
-            /// The number of variants.
+            /// The number of clients.
             pub const COUNT: usize = [$(stringify!($v)),+].len();
             /// Every client, in id order.
-            pub const ALL: [Agent; Agent::COUNT] = [$(Agent::$v),+];
+            pub const ALL: [Agent; Agent::COUNT] = [$(Agent(Kind::$v)),+];
         }
     };
 }
@@ -285,21 +292,21 @@ pub enum AliasRole {
 
 impl Agent {
     /// The client that a value with no client names (a session view, a hook, a loadout).
-    pub const DEFAULT: Agent = Agent::ClaudeCode;
+    pub const DEFAULT: Agent = Agent(Kind::ClaudeCode);
 
     /// This client's descriptor.
     pub const fn spec(self) -> &'static ClientSpec {
-        match self {
-            Agent::ClaudeCode => &claude_code::SPEC,
-            Agent::OpenCode => &opencode::SPEC,
+        match self.0 {
+            Kind::ClaudeCode => &claude_code::SPEC,
+            Kind::OpenCode => &opencode::SPEC,
         }
     }
 
     /// The position of this client in `ALL`; the exhaustive match makes a new variant name its place.
     pub(crate) const fn index(self) -> usize {
-        match self {
-            Agent::ClaudeCode => 0,
-            Agent::OpenCode => 1,
+        match self.0 {
+            Kind::ClaudeCode => 0,
+            Kind::OpenCode => 1,
         }
     }
 
@@ -322,6 +329,13 @@ const _: () = {
         i += 1;
     }
 };
+
+/// The kind's name (`ClaudeCode`, `OpenCode`), as the derive of the public enum printed it (K-D3).
+impl fmt::Debug for Agent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
 
 impl fmt::Display for Agent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

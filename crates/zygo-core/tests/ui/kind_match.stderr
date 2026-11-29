@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `ClaudeCode` found for struct `Agent` in the current scope
+ --> tests/ui/kind_match.rs:6:16
+  |
+6 |         Agent::ClaudeCode => true,
+  |                ^^^^^^^^^^ associated function or constant not found in `Agent`
