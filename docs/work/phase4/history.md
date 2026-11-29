@@ -32,6 +32,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | RS-5 | Responses → Responses passthrough, `ResponseCtx.lines`, the tee's `response.completed` usage parse | RS-4 | DONE | judgment | PR #174 merged 8c7e3290; acceptance exit 0 on merged tree (responses_passthrough 21; zygo-proxy 553 passed, 0 failed); CI run 45767013776 green on 64c09d1d (ubuntu, macos, windows) |
 | RS-6 | Cache markers at forward time on the Anthropic upstream body of a Responses client | RS-5 | DONE | judgment | PR #176 merged 4483a9cc; acceptance exit 0 on merged tree (responses_cache 7; zygo-proxy 566 passed, 0 failed); CI run 45771123475 green on 06b8e7d6 (ubuntu, macos, windows) |
 | RS-13 | Streamed JSON answer: message_events sends a tool_use input in input_json_delta pieces of at most 64 KiB, so it stays within HOLD_MAX (K§6.4.3 stream obligation 8) | RS-10, RS-11 | DONE | implementation | PR #175 merged 3c018348; acceptance exit 0 on merged tree (responses_forward 26, streamed_json_answer_keeps_large_tool_input listed; zygo-proxy 576 passed, 0 failed); CI run 45772464785 green on 25debc24; DDR-01M8BACPSY0WNJ0DK83YN82PAC |
+| RS-7 | Window rewrite for a Responses client, Anthropic and Responses upstreams | RS-5, RS-6 | DONE | judgment | PR #180 merged c741eb0a; acceptance exit 0 on merged tree (responses_window 10 listed; zygo-proxy 586 passed, 0 failed); CI run 45777056187 green on 34ddb959 |
 
 ## Log
 
