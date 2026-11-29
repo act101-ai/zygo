@@ -1,4 +1,4 @@
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::SystemTime;
 use zygo_core::exit::ExitCode;
@@ -6,6 +6,7 @@ use zygo_core::hook::set_slash_dispatch;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
+use zygo_core::ClientSpec;
 use zygo_proxy::client::ClientError;
 
 pub mod attach;
@@ -207,6 +208,17 @@ pub(crate) fn finish(r: anyhow::Result<String>) -> i32 {
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
+}
+
+/// The `zygo` command, with the subcommand of each client that is not `client::listed` hidden (K§6.2.7).
+pub fn cli_command() -> clap::Command {
+    hide_unlisted(Cli::command(), &Agent::ALL.map(Agent::spec))
+}
+
+/// `cmd` with the subcommand `spec.verb` of each of `specs` hidden when the client is not `client::listed`, and
+/// shown when it is.
+pub fn hide_unlisted(cmd: clap::Command, specs: &[&ClientSpec]) -> clap::Command {
+    specs.iter().fold(cmd, |cmd, spec| cmd.mut_subcommand(spec.verb, |s| s.hide(!client::listed(spec))))
 }
 
 /// Trailing words and `--save` for a verb; the handler gets the raw argv.
@@ -527,7 +539,7 @@ fn skips_sweep(c: &Cmd) -> bool {
 /// Entry point of the binary; returns the process exit code.
 pub fn run() -> i32 {
     set_slash_dispatch(slash);
-    let cli = match Cli::try_parse() {
+    let cli = match cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map_err(|e| e.format(&mut cli_command()))) {
         Ok(cli) => cli,
         Err(e) => {
             use clap::error::ErrorKind;
