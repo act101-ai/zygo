@@ -299,26 +299,32 @@ fn hostile_names_never_reach_a_path() { // review focus 8
     }
 }
 
-#[test]
-fn the_cap_gives_500_per_run_and_all_once_after_three() { // S§19 #13
+#[test] // S§19 #13 at the import: a run stops at CANDIDATE_CAP; the next runs take the rest, each once, in ULID order.
+        // A run here starts with CANDIDATE_CAP - 5 ULIDs of other folders taken (as an earlier attempt of its pass
+        // leaves them, FX-40), so the cap is met after 5 candidates and not after 500 deliveries. The counts of S§19
+        // #13 itself (1200 messages: 500, 500, 200 at the real cap, through the sync) are walked in
+        // `crates/zygo/tests/mail_sync_no_content.rs` (#13) and `sync_pass.rs`
+        // `one_pass_reads_at_most_500_candidates_across_moved_attempts`.
+fn the_cap_gives_cap_per_run_and_all_once_after_three() {
     let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
-    let ids: Vec<Ulid> = (1..=1200).map(u).collect();
-    let bs = blobs(&m, &ids.iter().map(|id| msg(*id, "bob@b")).collect::<Vec<_>>());
-    let fs_: Vec<String> = ids.iter().map(|id| file(*id)).collect();
-    let e: Vec<(&str, &[u8], &str)> = fs_.iter().zip(&bs).map(|(n, b)| ("100644", n.as_bytes(), b.as_str())).collect();
-    let t = tip(&m, &[("bob@b", tree_literally(&m.root, &e))]);
+    let ids: Vec<Ulid> = (1..=12).map(u).collect();
+    let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &ids))]);
+    let others: BTreeSet<Ulid> = (5001..=5000 + CANDIDATE_CAP as u64 - 5).map(u).collect();
     let mut ack = BTreeSet::new();
     let mut got = Vec::new();
-    for (want, left) in [(500, 1), (500, 1), (200, 0)] {
-        let (res, lines) = go(&m, &sp, &t, &["b"], &ack, 5000, &NoSeam);
-        let res = res.unwrap();
+    for (want, left) in [(5, 1), (5, 1), (2, 0)] {
+        let mut taken = others.clone();
+        let mut lines = Vec::new();
+        let res = run(&sp, &Store::open(&m.paths, WS_ID), &m.wt, &t, &["b".into()], &bob(), &ack, &mut taken, 5000,
+            far(), &NoSeam, &mut |l| lines.push(l.to_string())).unwrap();
         assert_eq!((res.delivered.len(), res.acked.len(), res.left), (want, want, left));
-        assert!(lines.is_empty());
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(taken.len(), others.len() + want);
         got.extend(res.delivered.iter().map(|(_, id)| *id));
         ack.extend(res.acked);
     }
     assert_eq!(got, ids); // each once, in ULID order
-    assert_eq!(names(&new_dir(&sp)).len(), 1200);
+    assert_eq!(names(&new_dir(&sp)).len(), 12);
 }
 
 #[test] // FX-40 (S-F2), S§8.5: the ULIDs taken are one set for the pass; a later call of the same pass reads no ULID of
