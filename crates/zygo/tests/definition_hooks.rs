@@ -417,7 +417,9 @@ mod unix {
     /// git, and `relay` copies git's stdout and stderr one `dd` read at a time, byte for byte (so a `cat-file --batch`
     /// exchange still works), appending each chunk to the capture before it passes the chunk on, and stopping at the
     /// first write that fails (R§18 item 20 check 2; CC-19). The chunk is kept in `<capture>.part`, which has an
-    /// extension, so [`take_log`] does not judge it as a call; it removes it with the capture.
+    /// extension, so [`take_log`] does not judge it as a call; it removes it with the capture. The append is in a group
+    /// whose stderr is `/dev/null`: when the shell cannot open the capture, its report goes there too, not into the
+    /// stderr that zygo gets (a `2>/dev/null` after `>>` is not yet in effect when `>>` fails).
     fn fake_git(h: &Harness) {
         use std::os::unix::fs::PermissionsExt;
         let real = which::which("git").unwrap();
@@ -433,7 +435,7 @@ mod unix {
              cap=$('{mktemp}' '{out}/XXXXXXXXXX') || exit 125\n\
              echo \"$*\" > \"$cap\"\n\
              relay() {{ while '{dd}' bs=65536 count=1 of=\"$1.part\" 2>/dev/null && [ -s \"$1.part\" ] \
-             && '{cat}' \"$1.part\" >> \"$1\" 2>/dev/null && '{cat}' \"$1.part\"; do :; done; }}\n\
+             && {{ '{cat}' \"$1.part\" >> \"$1\"; }} 2>/dev/null && '{cat}' \"$1.part\"; do :; done; }}\n\
              run() {{ {{ {{ {env} '{real}' \"$@\" 3>&-; echo $? > \"$cap.st\"; }} 2>&1 1>&3 3>&- \
              | relay \"$cap.err\" 1>&2; }} 3>&1 | relay \"$cap.out\"; }}\n\
              record_in() {{ while IFS= read -r l; do printf '%s\\n' \"$l\" >> '{stdin}'; printf '%s\\n' \"$l\"; done; \
@@ -1014,32 +1016,17 @@ mod unix {
     }
 
     /// `bin/git -C <app> cat-file --batch-command`: [`group_call`].
-    fn batch_call(fx: &Fx, fsize: Option<libc::rlim_t>) -> std::process::Child {
-        group_call(fx, &["cat-file", "--batch-command"], fsize)
+    fn batch_call(fx: &Fx) -> std::process::Child {
+        group_call(fx, &["cat-file", "--batch-command"])
     }
 
     /// `bin/git -C <app> <args>` with stdin, stdout and stderr piped, in its own process group, as zygo runs it
-    /// (`run_piped`, `crates/zygo-work/src/repo.rs`). With `fsize`, no process of the group can write a file past
-    /// `fsize` bytes (`RLIMIT_FSIZE`; SIGXFSZ ignored, so such a write fails with `EFBIG`).
-    fn group_call(fx: &Fx, args: &[&str], fsize: Option<libc::rlim_t>) -> std::process::Child {
+    /// (`run_piped`, `crates/zygo-work/src/repo.rs`).
+    fn group_call(fx: &Fx, args: &[&str]) -> std::process::Child {
         use std::os::unix::process::CommandExt;
         let mut c = std::process::Command::new(fx.h.bin.join("git"));
         c.arg("-C").arg(&fx.app).args(args);
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
-        if let Some(n) = fsize {
-            // SAFETY: the closure runs in the child between fork and exec and calls only `setrlimit` and `signal`,
-            // which are async-signal-safe.
-            unsafe {
-                c.pre_exec(move || {
-                    let lim = libc::rlimit { rlim_cur: n, rlim_max: n };
-                    if libc::setrlimit(libc::RLIMIT_FSIZE, &lim) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
-                    Ok(())
-                });
-            }
-        }
         c.spawn().unwrap()
     }
 
@@ -1063,15 +1050,37 @@ mod unix {
         o.stdout
     }
 
-    /// The capture `<name>.<ext>` (`out`: stdout, `err`: stderr) of the one `bin/git` call in `git.out`.
-    fn only_capture(fx: &Fx, ext: &str) -> Vec<u8> {
+    /// The path of the capture `<name>.<ext>` (`out`: stdout, `err`: stderr) of the one `bin/git` call in `git.out`.
+    fn capture_path(fx: &Fx, ext: &str) -> PathBuf {
         let caps: Vec<PathBuf> = std::fs::read_dir(fx.h.root().join("git.out"))
             .unwrap()
             .map(|e| e.unwrap().path())
             .filter(|p| p.extension().is_none())
             .collect();
         assert_eq!(caps.len(), 1, "{caps:?}");
-        std::fs::read(caps[0].with_extension(ext)).unwrap_or_default()
+        caps[0].with_extension(ext)
+    }
+
+    /// The capture `<name>.<ext>` of the one `bin/git` call in `git.out` ([`capture_path`]).
+    fn only_capture(fx: &Fx, ext: &str) -> Vec<u8> {
+        std::fs::read(capture_path(fx, ext)).unwrap_or_default()
+    }
+
+    /// The fault of part 1b of h6 and h7: makes the capture `<name>.<ext>` of the one `bin/git` call read-only, so each
+    /// later append to it fails at its open (`relay` opens the capture once per chunk), and only that append: the
+    /// `.part` staging file and the passed-on output are untouched. A file size limit (`RLIMIT_FSIZE`) is not used:
+    /// macOS checks it against the offset of the descriptor, which is 0 for each new `>>` open, not against the file
+    /// size (XNU `vn_write`, `bsd/vfs/vfs_vnops.c`), so there it does not stop the append (CC-19, macOS CI fault).
+    /// First it asserts that the capture holds `got`, the bytes passed on so far. File modes do not bind root, so the
+    /// fault asserts that the capture refuses an append.
+    fn refuse_capture(fx: &Fx, ext: &str, got: &[u8]) {
+        use std::os::unix::fs::PermissionsExt;
+        let cap = only_capture(fx, ext);
+        assert!(cap == got, "before the fault: passed on {} bytes, captured {} bytes", got.len(), cap.len());
+        let p = capture_path(fx, ext);
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let open = std::fs::OpenOptions::new().append(true).open(&p);
+        assert!(open.is_err(), "{}: the fault needs a user that file modes bind (not root)", p.display());
     }
 
     /// [`take_log`], then asserts that `git.out` is empty: each `bin/git` call ended, and `take_log` removed its
@@ -1213,19 +1222,21 @@ mod unix {
         let requests = format!("{first}{second}");
         let want = batch_reply(&fx, &requests);
         let n1 = batch_reply(&fx, &first).len();
-        // The last reply is the root tree: binary (NUL bytes), and a read of the definition. The first reply (the
-        // commit) is not shorter, so each output chunk fits a file of `n1` bytes.
+        // The last reply is the root tree: binary (NUL bytes), and a read of the definition.
         assert!(want.contains(&0) && output_reads_definition(&want[n1..]), "{want:?}");
-        assert!(n1 >= want.len() - n1, "{n1} of {}", want.len());
         // `bin/git` with the two requests one at a time (the second after the whole first reply is read, so each output
         // chunk holds bytes of one reply only), then stdin closed: (exit status, bytes passed on, the stdout capture);
-        // the logs and captures are taken after the call.
+        // with `fault`, the capture refuses each append after the first reply ([`refuse_capture`]). The logs and
+        // captures are taken after the call.
         let what = "bin/git cat-file --batch-command";
-        let staged = |fsize: Option<libc::rlim_t>| {
-            let mut c = batch_call(&fx, fsize);
+        let staged = |fault: bool| {
+            let mut c = batch_call(&fx);
             let (mut stdin, out) = (c.stdin.take().unwrap(), c.stdout.take().unwrap());
             write_stdin(&mut stdin, first.as_bytes());
             let (out, mut got) = bounded_read(out, Some(n1), what);
+            if fault {
+                refuse_capture(&fx, "out", &got);
+            }
             write_stdin(&mut stdin, second.as_bytes());
             drop(stdin);
             got.extend(bounded_read(out, None, what).1);
@@ -1235,17 +1246,16 @@ mod unix {
             (st, got, cap)
         };
         // 1a. With no fault, `bin/git` passes on both replies, and the capture holds them byte for byte.
-        let (st, got, cap) = staged(None);
+        let (st, got, cap) = staged(false);
         assert!(st.success(), "{st:?}");
         assert!(!got.is_empty() && got == want && cap == want, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
-        // 1b. No file can grow past `n1` bytes: each chunk fits `<capture>.part` (`dd` truncates it; a chunk holds bytes
-        //     of one reply only), but the capture, which holds the first reply, cannot take one more byte. `bin/git`
+        // 1b. After the first reply the capture refuses each append; `<capture>.part` and stdout are untouched. `bin/git`
         //     passes on no byte that its capture does not hold: the first reply, and nothing of the second.
-        let (_, got, cap) = staged(Some(n1 as libc::rlim_t));
+        let (_, got, cap) = staged(true);
         assert!(got == want[..n1] && cap == got, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
         // 2. As zygo does (`Running::drop`): stdin stays open, and the group is killed as soon as the last reply is
         //    read. The capture holds both replies byte for byte, and `take_log` sees the read of the last request.
-        let mut c = batch_call(&fx, None);
+        let mut c = batch_call(&fx);
         let mut stdin = c.stdin.take().unwrap();
         write_stdin(&mut stdin, requests.as_bytes());
         let (_out, got) = bounded_read(c.stdout.take().unwrap(), Some(want.len()), what);
@@ -1271,18 +1281,18 @@ mod unix {
         let parts = [format!("{:0600}\n", 1), format!("{:0600}\n", 2)];
         let n1 = parts[0].len();
         assert_eq!(n1, parts[1].len());
-        // `bin/git` writes its own records (`$*` to `git.log` and to the capture) under the same file size limit; each is
-        // shorter than a part, so only the capture of the second part can fail.
-        let args = format!("-C {} -c {ERR_ALIAS} cc19err\n", fx.app.display());
-        assert!(args.len() < n1, "{args}");
         // `bin/git` with one stdin line, then (after the whole first stderr part is read, so each stderr chunk holds
         // bytes of one part only) a second line and stdin closed: (exit status, stderr passed on, the stderr capture);
-        // the logs and captures are taken after the call.
-        let staged = |fsize: Option<libc::rlim_t>| {
-            let mut c = group_call(&fx, &["-c", ERR_ALIAS, "cc19err"], fsize);
+        // with `fault`, the capture refuses each append after the first part ([`refuse_capture`]). The logs and
+        // captures are taken after the call.
+        let staged = |fault: bool| {
+            let mut c = group_call(&fx, &["-c", ERR_ALIAS, "cc19err"]);
             let (mut stdin, err) = (c.stdin.take().unwrap(), c.stderr.take().unwrap());
             write_stdin(&mut stdin, b"1\n");
             let (err, mut got) = bounded_read(err, Some(n1), what);
+            if fault {
+                refuse_capture(&fx, "err", &got);
+            }
             write_stdin(&mut stdin, b"2\n");
             drop(stdin);
             got.extend(bounded_read(err, None, what).1);
@@ -1292,13 +1302,14 @@ mod unix {
             (st, got, cap)
         };
         // 1a. With no fault, `bin/git` passes on both parts, and the capture holds them byte for byte.
-        let (st, got, cap) = staged(None);
+        let (st, got, cap) = staged(false);
         assert!(st.success(), "{st:?}");
         let want = parts.concat().into_bytes();
         assert!(got == want && cap == want, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
-        // 1b. No file can grow past `n1` bytes: each chunk fits `<capture>.part`, but the capture, which holds the first
-        //     part, cannot take one more byte. `bin/git` passes on no stderr byte that its capture does not hold.
-        let (_, got, cap) = staged(Some(n1 as libc::rlim_t));
+        // 1b. After the first part the capture refuses each append; `<capture>.part` and stderr are untouched. `bin/git`
+        //     passes on no stderr byte that its capture does not hold, and no byte of its own (the shell's report of the
+        //     refused append).
+        let (_, got, cap) = staged(true);
         assert!(got == parts[0].as_bytes() && cap == got, "passed on {} bytes, captured {} bytes", got.len(), cap.len());
     }
 
