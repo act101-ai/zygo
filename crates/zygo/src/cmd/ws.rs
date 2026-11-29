@@ -12,11 +12,10 @@ use zygo_core::paths::Paths;
 use zygo_core::session_view::{ResumeNote, SubagentRef};
 use zygo_hooks::workspace::snapshot_child;
 use zygo_core::Agent;
-use zygo_launch::claude_code::ClaudeCode;
+use zygo_launch::client::adapter_for;
 use zygo_launch::env::Env;
 use zygo_launch::launcher::AgentSession;
-use zygo_launch::opencode::OpenCode;
-use zygo_launch::{AgentAdapter, LaunchOpts};
+use zygo_launch::{LaunchOpts, ResumeCtx, Resumed};
 use zygo_mail_sync::branch::remove_worktree;
 use zygo_mail_sync::outbox;
 use zygo_mail_sync::state::SyncPaths;
@@ -402,22 +401,13 @@ fn launch_member(
             return;
         }
     };
-    let adapter: Box<dyn AgentAdapter> = match kind {
-        Agent::ClaudeCode => {
-            let d = ClaudeCode::for_zygo(zygo.to_path_buf());
-            if resumed.is_some() {
-                saved_config_dir(&mut opts.env, rec.config_dir.as_deref());
-            }
-            let saved = if resumed.is_some() { saved_program(&opts.env, &d.program, rec.program.as_deref(), cwd) } else { None };
-            match saved.as_deref().and_then(Path::to_str) {
-                Some(p) => Box::new(ClaudeCode::new(p, d.managed_settings, d.zygo)),
-                None => Box::new(d),
-            }
-        }
-        Agent::OpenCode => {
-            let d = OpenCode::new(zygo.to_path_buf());
-            let saved = if resumed.is_some() { saved_program(&opts.env, d.program(), rec.program.as_deref(), cwd) } else { None };
-            if let Some(saved) = saved {
+    let mut adapter = adapter_for(kind, zygo.to_path_buf());
+    if resumed.is_some() {
+        let mut r = ResumeCtx { env: &mut opts.env, cwd, config_dir: rec.config_dir.as_deref(), program: rec.program.as_deref() };
+        match adapter.prepare_resume(&mut r) {
+            Resumed::Keep => {}
+            Resumed::Adapter(a) => adapter = a,
+            Resumed::ProgramFolder(saved) => {
                 member::gate("program");
                 match program_folder_on_path(&mut opts.env, paths, ws_id, pane, &saved) {
                     Ok(()) => {
@@ -434,9 +424,8 @@ fn launch_member(
                     Err(e) => print_err(&format!("zygo: {}\n", zygo_core::esc(&e.to_string()))),
                 }
             }
-            Box::new(d)
         }
-    };
+    }
     opts.agent_session = resumed.clone().map(AgentSession::Resume);
     opts.resume_note = resume_note(rec, resumed.as_deref());
     // D1: `ws run` writes only a record that exists (no hand join).
@@ -645,25 +634,6 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
     }
 }
 
-/// AU61, PW16 (D8; Claude Code members, at a resume): removes `CLAUDE_CONFIG_DIR` from `env`, then sets it to `saved`
-/// when there is one.
-pub(crate) fn saved_config_dir(env: &mut Env, saved: Option<&Path>) {
-    const VAR: &str = "CLAUDE_CONFIG_DIR";
-    let same = |n: &OsStr| if cfg!(windows) { n.to_str().is_some_and(|n| n.eq_ignore_ascii_case(VAR)) } else { n == VAR };
-    env.0.retain(|(k, _)| !same(k));
-    if let Some(s) = saved {
-        env.0.push((VAR.into(), s.as_os_str().to_os_string()));
-    }
-}
-
-/// AU61 (D8, at a resume): `None` when the launch `PATH` has `program`; else `saved` when it is an existing file.
-pub(crate) fn saved_program(env: &Env, program: &str, saved: Option<&Path>, cwd: &Path) -> Option<PathBuf> {
-    if which::which_in(program, env.get("PATH"), cwd).is_ok() {
-        return None;
-    }
-    saved.filter(|p| p.is_file()).map(Path::to_path_buf)
-}
-
 /// AU61 (D8, OpenCode): the folder `<workspace cache>/<ws_id>/program/<pane>` that holds only the link `opencode` to
 /// `saved`; an old entry of that name is replaced. `admin::pane_cache_create` makes or opens each part with mode 0700
 /// and follows no link (the rule of `ws forget-pane`); a refusal makes and deletes nothing.
@@ -683,6 +653,7 @@ pub(crate) fn program_folder(paths: &Paths, ws_id: &str, pane: &str, saved: &Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zygo_launch::client::{claude_code::saved_config_dir, saved_program};
     use std::ffi::{OsStr, OsString};
     use std::path::{Path, PathBuf};
     use zygo_core::Agent;

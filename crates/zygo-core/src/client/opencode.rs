@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, ResumeKind, SessionText, TurnEnd};
+use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, PluginForm, ResumeKind, SessionText, TurnEnd};
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
     id: "opencode",
@@ -52,6 +52,12 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     resume: ResumeKind::Capture,
     config_dir_env: None,
     turn_end: TurnEnd::Wake,
+    plugin_form: PluginForm::Converted,
+    installed_plugins: None,
+    // The base applied these rows to every child; K-D3, K-D27.
+    env_deny: &["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"],
+    env_markers: &[],
+    env_set: &["OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR"],
 };
 
 /// fixtures/opencode/help.txt, and the subcommand options whose value can hold a secret, a URL, user text or a path. A flag that is not here is kept as typed, with the value that unlisted_takes_value gives it.

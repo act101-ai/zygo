@@ -14,9 +14,9 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
-use zygo_launch::claude_code::{shell_quote, simple_mode, ClaudeCode};
+use zygo_launch::client::claude_code::{shell_quote, simple_mode, ClaudeCode};
 use zygo_launch::env::{child_env, Env};
-use zygo_launch::{AgentAdapter, LaunchCtx, LaunchOpts, Launcher, Plugins, Preflight};
+use zygo_launch::{AgentAdapter, LaunchCtx, LaunchOpts, Launcher, PluginValue, Preflight};
 use zygo_plugins::snapshot::{Snapshot, SnapshotPlugin};
 use zygo_proxy::session::SessionConfig;
 use zygo_proxy::Url;
@@ -139,7 +139,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
             files_hint: vec![],
             lookup_failed: None,
         }),
-        plugins: Plugins::Snapshot(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![] }),
+        plugins: PluginValue::new(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![] }),
         args: vec![],
         passthrough: false,
         yolo: false,
@@ -333,7 +333,7 @@ fn user_prompt_is_not_taken_by_mcp_config() {
 fn no_plugins_no_plugin_dir() {
     let fx = fx();
     let mut c = ctx(&fx, "");
-    c.plugins = Plugins::Snapshot(Snapshot::default());
+    c.plugins = PluginValue::new(Snapshot::default());
     c.args = strings(&["fix the bug"]);
     let spec = cc(&fx).build(&c).unwrap();
     let a = &spec.args;
@@ -1285,7 +1285,7 @@ fn gh_token_reaches_the_child_env() {
     let fx = fx();
     let c = ctx(&fx, "");
     let spec = cc(&fx).build(&c).unwrap();
-    assert_eq!(child_env(&c.env, &c.cfg, &spec.env).0.get("GH_TOKEN"), Some(OsStr::new("gh-n32")));
+    assert_eq!(child_env(&c.env, &c.cfg, c.agent.spec(), &spec.env).0.get("GH_TOKEN"), Some(OsStr::new("gh-n32")));
 }
 
 const PT_MODEL: &str = "--passthrough sends model names to the vendor; use a vendor model id";
@@ -1878,7 +1878,7 @@ fn flags_after_double_dash_are_prompt_words() {
 
 #[test] // AU59, AU102: the cmd layer uses the launcher's rule
 fn user_settings_rule_is_public_and_stops_at_double_dash() {
-    use zygo_launch::claude_code::has_user_settings;
+    use zygo_launch::client::claude_code::has_user_settings;
     assert!(has_user_settings(&strings(&["--settings", "f"])));
     assert!(has_user_settings(&strings(&["--model", "opus", "--settings=f"])));
     assert!(!has_user_settings(&strings(&["--", "--settings", "f"])));
