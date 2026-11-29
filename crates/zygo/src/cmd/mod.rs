@@ -10,6 +10,7 @@ use zygo_proxy::client::ClientError;
 
 pub mod attach;
 pub mod claude;
+pub mod client;
 pub mod compact;
 pub mod compact_tool;
 pub mod config;
