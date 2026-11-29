@@ -30,21 +30,29 @@ ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 # scope_test.py scans the crate sources and fails when a crate reads a path that this table does not cover.
 # Known exception: tests/forbidden_content.rs (crate zygo) reads every tracked file with `git ls-files`; it is not
 # listed per file, because then every change selects zygo.
+# zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
+# docs/conformance.json, the docs/premises.md and docs/live-checks.md headers and fixtures/<client>/; these are listed.
+# Their `test:crates/<crate>/...` evidence also reads test files of other crates; that read is not listed.
 OUTSIDE_READS = (
     (".gitattributes", ("zygo-hooks",)),
     ("crates/zygo-hooks/src/mail.rs", ("zygo-mail-sync",)),
+    ("docs/conformance", ("zygo-core",)),
+    ("docs/conformance.json", ("zygo-core",)),
+    ("docs/conformance.md", ("zygo-core",)),
     ("docs/decisions/README.md", ("zygo-work",)),
+    ("docs/live-checks.md", ("zygo-core",)),
     ("docs/passthrough.md", ("zygo-proxy",)),
-    ("docs/premises.md", ("zygo-config", "zygo-hooks")),
+    ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks")),
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
-    ("fixtures", ("zygo", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace")),
+    ("fixtures", ("zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/act-lite", ("zygo-launch", "zygo-plugins", "zygo-work")),
     ("fixtures/act101-marketplace", ("zygo-plugins",)),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),
     ("fixtures/claude-code/requests", ("zygo-proxy",)),
     ("fixtures/claude-code/sse", ("zygo-proxy",)),
+    ("fixtures/codex", ("zygo-proxy",)),
     ("fixtures/shaping", ("zygo-results",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
