@@ -53,7 +53,8 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             base="origin/$BASE_REF"
             sel=$(python3 scripts/ci/scope.py "$base")
-            changed=$(git diff --name-only --no-renames "$base...HEAD")
+            # core.quotePath=false: a non-ASCII name is printed as it is, not C-quoted, so the greps below match it.
+            changed=$(git -c core.quotePath=false diff --name-only --no-renames "$base...HEAD")
             install=false
             # scripts/test-install.* exercise scripts/install.*, so a change to either runs them.
             if grep -Eq '^scripts/(test-)?install\.(sh|ps1)$' <<<"$changed"; then install=true; fi
@@ -77,10 +78,10 @@ jobs:
             echo "premises=$premises"
           } >> "$GITHUB_OUTPUT"
   # The scope-script tests run in their own job, so their failure does not stop the test matrix. They run on every
-  # workflow start (a few seconds): test_table_covers_every_outside_read scans the crate sources, so a change in
-  # crates/ can make OUTSIDE_READS incomplete.
+  # workflow start (a few seconds), with no `needs`, so they run also when the scope job fails:
+  # test_table_covers_every_outside_read scans the crate sources, so a change in crates/ can make OUTSIDE_READS
+  # incomplete.
   scope-test:
-    needs: scope
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

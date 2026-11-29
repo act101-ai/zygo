@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Selects the workspace crates that CI tests for a change.
 
-Usage: scope.py <base-ref>          (changed files from `git diff --name-only --no-renames <base>...HEAD`)
+Usage: scope.py <base-ref>          (changed files from `git -c core.quotePath=false diff -z --name-only --no-renames
+                                     <base>...HEAD`, split on NUL, so a non-ASCII name is not C-quoted)
        scope.py --files <path>...   (changed files given on the command line)
 
 Prints one line on stdout:
@@ -9,12 +10,15 @@ Prints one line on stdout:
   none                  test no crate
   -p <crate> ...        test these crates
 
-A crate is selected when a changed file is under its manifest directory, or when it reads a changed file from
-outside its directory (OUTSIDE_READS). Then every workspace crate that depends on a selected crate (normal, dev or
-build dependency, transitively) is selected too. Last, zygo-core alone (not its dependents) is selected when a
-changed file is in a crate that docs/conformance/*.toml cites as `test:` evidence, or is another cited
-`crates/...` path: only zygo-core's conformance test reads these (conformance_reads). A change to a file in ALL_FILES or under ALL_PREFIXES selects
-`all`. Any other file selects nothing.
+A change to a file in ALL_FILES or under ALL_PREFIXES selects `all`. Else a crate is selected when a changed file is
+under its manifest directory, or when it reads a changed file from outside its directory (OUTSIDE_READS). Then every
+workspace crate that depends on a selected crate (normal, dev or build dependency, transitively) is selected too.
+Last, two crates are added alone (not their dependents), because only one of their tests reads these files:
+  - zygo-core, when a changed file is in a crate that docs/conformance/*.toml cites as `test:` evidence, or is another
+    cited `crates/...` path (its conformance test; conformance_reads);
+  - zygo (SCAN_CRATE), when a changed file is outside crates/ and outside docs/ (tests/forbidden_content.rs scans
+    every tracked file).
+A file under docs/ that no table names selects nothing.
 """
 
 import argparse
@@ -33,7 +37,8 @@ ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 # include_str!/include_bytes!, CARGO_MANIFEST_DIR joins, repository-root helpers and Cargo target paths.
 # scope_test.py scans the crate sources and fails when a crate reads a path that this table does not cover.
 # Known exception: tests/forbidden_content.rs (crate zygo) reads every tracked file with `git ls-files`; it is not
-# listed per file, because then every change selects zygo.
+# listed per file. select() adds zygo alone (SCAN_CRATE) for a changed file outside crates/ and docs/; a change in
+# crates/ runs the owner's tests, and a docs-only change runs no test, as before.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
 # docs/conformance.json, the docs/premises.md and docs/live-checks.md headers and fixtures/<client>/; these are listed.
 # The `crates/<crate>/...` paths that their evidence cites (the whole crates/<crate>/ folder for a cited test there)
@@ -60,6 +65,9 @@ OUTSIDE_READS = (
     ("fixtures/claude-code/sse", ("zygo-proxy",)),
     ("fixtures/codex", ("zygo-proxy",)),
     ("fixtures/shaping", ("zygo-results",)),
+    # `#[path = "../../zygo/tests/common/mod.rs"]` (stub_member.rs) and `…/dead_port/mod.rs` (serve_client.rs).
+    ("crates/zygo/tests/common", ("zygo-launch",)),
+    ("crates/zygo/tests/dead_port", ("zygo-launch",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
     ("tests/forbidden_content.rs", ("zygo",)),
@@ -167,15 +175,20 @@ def dependents_closure(selected, members):
     return out
 
 
-def select(files, members, outside_reads=OUTSIDE_READS, alone_reads=()):
+SCAN_CRATE = "zygo"
+
+
+def select(files, members, outside_reads=OUTSIDE_READS, alone_reads=(), scan_crate=SCAN_CRATE):
     """"all", or the set of member names to test (empty for none). A file under an `outside_reads` entry selects its
     crates and their dependents; a file under an `alone_reads` entry selects its crates only, added after the
-    dependents closure."""
+    dependents closure. A file outside crates/ and docs/ adds `scan_crate` alone, when it is a member."""
     selected, alone = set(), set()
     for f in files:
         f = f.replace("\\", "/")
         if is_all_trigger(f):
             return "all"
+        if not under(f, "crates") and not under(f, "docs") and scan_crate in members:
+            alone.add(scan_crate)
         o = owner(f, members)
         if o:
             selected.add(o)
@@ -200,6 +213,18 @@ def run(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
+def split_z(data):
+    """The names in NUL-separated `git … -z` output (bytes), decoded as UTF-8."""
+    return [n for n in data.decode("utf-8", "surrogateescape").split("\0") if n]
+
+
+def changed_files(base, root):
+    """The files changed in `<base>...HEAD`, as git stores their names (no C-quoting)."""
+    out = subprocess.run(["git", "-c", "core.quotePath=false", "diff", "-z", "--name-only", "--no-renames",
+                          base + "...HEAD"], cwd=root, check=True, capture_output=True).stdout
+    return split_z(out)
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description="Select the crates that CI tests for a change.")
     ap.add_argument("base", nargs="?", help="the base ref; the changed files are <base>...HEAD")
@@ -211,7 +236,7 @@ def main(argv):
     if args.files is not None:
         files = args.files
     else:
-        files = run(["git", "diff", "--name-only", "--no-renames", args.base + "...HEAD"], root).splitlines()
+        files = changed_files(args.base, root)
     meta = json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps"], root))
     print(render(select(files, members_from_metadata(meta), OUTSIDE_READS, conformance_reads(root))))
 

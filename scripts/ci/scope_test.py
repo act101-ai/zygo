@@ -65,8 +65,20 @@ class Select(unittest.TestCase):
             self.assertEqual(self.sel([f]), "all", f)
 
     def test_docs_only_selects_none(self):
-        self.assertEqual(self.sel(["docs/other.md", "README.md", "LICENSE", "scripts/x.sh"]), "none")
+        self.assertEqual(self.sel(["docs/other.md", "docs/a/b.md"]), "none")
         self.assertEqual(self.sel([]), "none")
+        self.assertEqual(scope.render(scope.select(["docs/other.md"], self.members, TABLE, (), "solo")), "none")
+
+    def test_file_outside_crates_and_docs_selects_the_scan_crate_alone(self):
+        # tests/forbidden_content.rs (crate zygo) scans every tracked file; "solo" stands in for zygo here.
+        for f in ["README.md", "LICENSE", "scripts/x.sh", ".gitignore", "deny.toml", ".config/nextest.toml",
+                  ".github/workflows/other.yml"]:
+            self.assertEqual(scope.render(scope.select([f], self.members, TABLE, (), "solo")), "-p solo", f)
+        # Added after the closure: a scan crate with dependents does not select them.
+        self.assertEqual(scope.render(scope.select(["scripts/x.sh"], self.members, TABLE, (), "core")), "-p core")
+        # A file under crates/ outside every member, and a scan crate that is not a member, select nothing.
+        self.assertEqual(scope.render(scope.select(["crates/README.md"], self.members, TABLE, (), "solo")), "none")
+        self.assertEqual(scope.render(scope.select(["scripts/x.sh"], self.members, TABLE, (), "nope")), "none")
 
     def test_ci_workflow_selects_all(self):
         self.assertEqual(self.sel([".github/workflows/ci.yml"]), "all")
@@ -89,6 +101,27 @@ class Select(unittest.TestCase):
 
     def test_windows_separators(self):
         self.assertEqual(self.sel(["crates\\app\\src\\main.rs"]), "-p app")
+
+
+class GitNames(unittest.TestCase):
+    def test_nul_separated_names_with_non_ascii_bytes(self):
+        data = "docs/ünï.md\0crates/zygo/src/naïve.rs\0a b.txt\0".encode("utf-8")
+        self.assertEqual(scope.split_z(data), ["docs/ünï.md", "crates/zygo/src/naïve.rs", "a b.txt"])
+        self.assertEqual(scope.split_z(b""), [])
+
+    def test_changed_files_reads_a_non_ascii_name_unquoted(self):
+        with tempfile.TemporaryDirectory() as d:
+            def git(*a):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=d, check=True,
+                               capture_output=True)
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "base")
+            os.makedirs(os.path.join(d, "crates", "zygo"))
+            with open(os.path.join(d, "crates", "zygo", "ünï.rs"), "w", encoding="utf-8") as fh:
+                fh.write("x\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "change")
+            self.assertEqual(scope.changed_files("HEAD~1", d), ["crates/zygo/ünï.rs"])
 
 
 class ConformanceReads(unittest.TestCase):
@@ -146,6 +179,17 @@ class ConformanceReads(unittest.TestCase):
         # zygo-results has no `test:` citation.
         self.assertNotIn("zygo-core", run("crates/zygo-results/src/lib.rs"))
 
+    def test_file_outside_crates_and_docs_selects_zygo_alone(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scope.py")
+
+        def run(f):
+            return subprocess.run([sys.executable, script, "--files", f], cwd=repo_root(), check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        self.assertEqual(run("scripts/install.sh"), "-p zygo")
+        self.assertEqual(run(".gitignore"), "-p zygo")
+        self.assertEqual(run("docs/x.md"), "none")
+
 
 # ---- The outside-read table against the real crate sources ----
 
@@ -153,6 +197,7 @@ INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
 LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 HELPER = re.compile(r'(?<![.\w])(?:\w+::)?(?:repo|root|repo_root|ws_root)\(\)')
 TARGET_PATH = re.compile(r'^\s*path\s*=\s*"([^"]+)"')
+PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 
 
 def repo_root():
@@ -187,6 +232,11 @@ def outside_reads(root, members):
             for i, line in enumerate(lines):
                 for lit in INCLUDE.findall(line):
                     reads.add(os.path.join(os.path.dirname(f), lit))
+                # A file-level `#[path = "…"]` is relative to the file's folder. A `…/mod.rs` target loads its
+                # submodules from its folder, so the folder is read.
+                for lit in PATH_ATTR.findall(line):
+                    p = os.path.join(os.path.dirname(f), lit)
+                    reads.add(os.path.dirname(p) if os.path.basename(p) == "mod.rs" else p)
                 if "CARGO_MANIFEST_DIR" in line:
                     for nxt in lines[i:i + 3]:
                         for lit in LITERAL.findall(nxt):
@@ -226,6 +276,11 @@ class OutsideReads(unittest.TestCase):
         cls.members = scope.members_from_metadata(json.loads(meta))
         cls.tracked = subprocess.run(["git", "ls-files"], cwd=cls.root, check=True, capture_output=True,
                                      text=True).stdout.splitlines()
+
+    def test_scan_finds_path_attributes_that_leave_the_crate(self):
+        reads = outside_reads(self.root, self.members)
+        self.assertIn(("zygo-launch", "crates/zygo/tests/common"), reads)
+        self.assertIn(("zygo-launch", "crates/zygo/tests/dead_port"), reads)
 
     def test_table_covers_every_outside_read(self):
         reads = outside_reads(self.root, self.members)
