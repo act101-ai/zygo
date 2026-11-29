@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use zygo_core::ids::{reserved_member_name, valid_member_name};
+use zygo_core::ClientSpec;
 
 use crate::layers::{join, seg};
 use crate::profile::valid_name;
@@ -57,6 +58,39 @@ pub enum RepositoryLoadout {
 /// The warning for `default_loadout = "repository"` when no workspace files were read (FX-29 author's call).
 const REPOSITORY_NOT_READ: &str =
     "no workspace files were read here; zygo up uses \"repository\" only from approved files that hold .zygo/workspace.toml";
+
+/// The variable that lets a client below the conformance bar run (K§6.2.7): its value is one client id.
+pub const PREVIEW_CLIENT: &str = "ZYGO_PREVIEW_CLIENT";
+
+/// K§6.2.7: the release gate, a pure function of the descriptor. `Ok` when `spec.supported`, or when `preview` (the
+/// value of `ZYGO_PREVIEW_CLIENT`) is `spec.id`; else the text `zygo: <name> is below the conformance bar; see
+/// docs/conformance.md`, `<name>` being `spec.name`.
+pub fn preview_gate(spec: &ClientSpec, preview: Option<&str>) -> Result<(), String> {
+    if spec.supported || preview == Some(spec.id) {
+        Ok(())
+    } else {
+        Err(format!("zygo: {} is below the conformance bar; see docs/conformance.md", spec.name))
+    }
+}
+
+/// K§6.2.7: the loadout check of the release gate (`zygo config check`): each loadout pane whose kind is the `id` of a
+/// descriptor of `specs` that fails [`preview_gate`] is an error at `loadout.<name>.window[<i>].pane[<j>].kind` (the
+/// path form of `loadout_violations`), with the gate's text.
+pub fn release_violations(cfg: &Config, preview: Option<&str>, specs: &[&ClientSpec]) -> Vec<Violation> {
+    let mut v = Vec::new();
+    for (name, l) in &cfg.loadout {
+        let lp = join(&["loadout", name.as_str()]);
+        for (wi, w) in l.window.iter().enumerate() {
+            for (pi, p) in w.pane.iter().enumerate() {
+                let Some(spec) = specs.iter().find(|s| s.id == p.kind) else { continue };
+                if let Err(message) = preview_gate(spec, preview) {
+                    v.push(Violation { severity: Severity::Error, path: format!("{lp}.window[{wi}].pane[{pi}].kind"), message });
+                }
+            }
+        }
+    }
+    v
+}
 
 /// `zygo config check` (§6.3, §7.5, §7.6, §16; prices: H§6.1 AU32), for a caller that makes no read of the workspace
 /// files: [`check_with`] and [`RepositoryLoadout::NotAdded`].
