@@ -119,19 +119,16 @@ fn mark_error(line: &str, failed: &BTreeMap<String, String>) -> String {
     line.to_string()
 }
 
-/// The loadout checks that need the compact parser, AU30 or AU98 (W§11, AU103; FIX-27 D9), per `claude-code` and
-/// `opencode` pane in loadout order: a `compact` that the launch refuses (`on` included) and a `server` with user info
+/// The loadout checks that need the compact parser, AU30 or AU98 (W§11, AU103; FIX-27 D9), per agent pane in loadout
+/// order: a `compact` that the launch refuses (`on` included) and a `server` with user info
 /// are errors; arguments that AU30 removes, taken against the pane's folder, give one warning that names them.
 fn loadout_checks(cfg: &Config, base: &PaneBase) -> Vec<Violation> {
     let mut out = Vec::new();
     for (name, l) in &cfg.loadout {
         for (wi, w) in l.window.iter().enumerate() {
             for (pi, p) in w.pane.iter().enumerate() {
-                let (agent, word) = match p.kind.parse::<Agent>() {
-                    Ok(Agent::ClaudeCode) => (Agent::ClaudeCode, "claude"),
-                    Ok(Agent::OpenCode) => (Agent::OpenCode, "opencode"),
-                    Err(_) => continue,
-                };
+                let Ok(agent) = p.kind.parse::<Agent>() else { continue };
+                let word = agent.spec().verb;
                 let path = format!("loadout.{}.window[{wi}].pane[{pi}]", seg(name));
                 if let Some(v) = p.compact.as_deref()
                     && !matches!(parse_window(v), Some(Change::Set(_)))

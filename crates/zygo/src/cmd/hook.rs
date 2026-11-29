@@ -103,7 +103,7 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         None => std::env::var("ZYGO_AGENT")
             .ok()
             .and_then(|a| Agent::from_str(&a).ok())
-            .unwrap_or(Agent::ClaudeCode),
+            .unwrap_or(Agent::DEFAULT),
     };
     let Some(hook) = TABLE.iter().find(|h| h.name == name) else {
         error_line(&format!("unknown hook `{name}`"));

@@ -11,7 +11,6 @@ use zygo_core::esc;
 use zygo_core::paths::Paths;
 use zygo_core::session_view::{ResumeNote, SubagentRef};
 use zygo_hooks::workspace::snapshot_child;
-use zygo_core::Agent;
 use zygo_launch::client::adapter_for;
 use zygo_launch::env::Env;
 use zygo_launch::launcher::AgentSession;
@@ -26,7 +25,8 @@ use zygo_workspace::snapshot::{self, SkipReason, SnapshotOutcome, HOOK_WAIT, OP_
 use zygo_workspace::state::{CompactOverride, MemberRecord, Store, Workspace};
 
 use super::member::{self, MemberCtx};
-use super::{cwd_or_exit, op5_exit, print_err, tmux_program, Launch, LaunchOpenCode};
+use super::client::shim_for;
+use super::{cwd_or_exit, op5_exit, print_err, tmux_program};
 
 #[derive(clap::Args)]
 pub struct WsArgs {
@@ -409,14 +409,14 @@ fn launch_member(
             Resumed::Adapter(a) => adapter = a,
             Resumed::ProgramFolder(saved) => {
                 member::gate("program");
-                match program_folder_on_path(&mut opts.env, paths, ws_id, pane, &saved) {
+                match program_folder_on_path(&mut opts.env, paths, ws_id, pane, kind.spec().program, &saved) {
                     Ok(()) => {
                         // W§12 (M2 review round 3 finding 4): a `ws forget` or `ws forget-pane` that ran after the
                         // read of step 1 may have removed the cache before the folder was made. The state is read
                         // again; when the state or the record is gone, the folder made here goes, and `ws run` ends
                         // as at step 1, with the shell and no launch.
                         if let Some((line, state_gone)) = forgotten(&store, ws_id, pane) {
-                            remove_program_folder(paths, ws_id, pane, state_gone);
+                            remove_program_folder(paths, ws_id, pane, kind.spec().program, state_gone);
                             print_err(&line);
                             return;
                         }
@@ -447,17 +447,17 @@ fn forgotten(store: &Store, ws_id: &str, pane: &str) -> Option<(String, bool)> {
     }
 }
 
-/// W§12: removes the program folder of `pane` that this `ws run` made: its link `opencode`, then the folder; when the
-/// state is gone, also `program` and `<ws_id>` when they are empty (they were made for it). A link is removed as a
-/// link and never followed; an error other than a missing entry is one line.
-fn remove_program_folder(paths: &Paths, ws_id: &str, pane: &str, state_gone: bool) {
+/// W§12: removes the program folder of `pane` that this `ws run` made: the link named for the client's program
+/// (`program`), then the folder; when the state is gone, also `program` and `<ws_id>` when they are empty (they were
+/// made for it). A link is removed as a link and never followed; an error other than a missing entry is one line.
+fn remove_program_folder(paths: &Paths, ws_id: &str, pane: &str, program: &str, state_gone: bool) {
     let top = paths.workspace_cache_dir().join(ws_id);
     let dir = top.join("program").join(pane);
     let report = |p: &Path, r: std::io::Result<()>| match r {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => print_err(&format!("zygo: {}: {}\n", shown(p), zygo_core::esc(&e.to_string()))),
         _ => {}
     };
-    report(&dir.join("opencode"), std::fs::remove_file(dir.join("opencode")));
+    report(&dir.join(program), std::fs::remove_file(dir.join(program)));
     report(&dir, std::fs::remove_dir(&dir));
     if state_gone {
         let _ = std::fs::remove_dir(top.join("program"));
@@ -465,10 +465,11 @@ fn remove_program_folder(paths: &Paths, ws_id: &str, pane: &str, state_gone: boo
     }
 }
 
-/// D8 (OpenCode): the program folder of `saved` at the end of the launch `PATH`.
+/// D8 (OpenCode): the program folder of `saved`, its link named for the client's program, at the end of the launch
+/// `PATH`.
 #[cfg(unix)]
-fn program_folder_on_path(env: &mut Env, paths: &Paths, ws_id: &str, pane: &str, saved: &Path) -> std::io::Result<()> {
-    let dir = program_folder(paths, ws_id, pane, saved)?;
+fn program_folder_on_path(env: &mut Env, paths: &Paths, ws_id: &str, pane: &str, program: &str, saved: &Path) -> std::io::Result<()> {
+    let dir = program_folder(paths, ws_id, pane, program, saved)?;
     let old = env.get("PATH").map(OsStr::to_os_string).unwrap_or_default();
     let joined = std::env::join_paths(std::env::split_paths(&old).chain([dir])).map_err(std::io::Error::other)?;
     env.0.retain(|(k, _)| k != OsStr::new("PATH"));
@@ -478,7 +479,9 @@ fn program_folder_on_path(env: &mut Env, paths: &Paths, ws_id: &str, pane: &str,
 
 /// D11: the program folder is unix only.
 #[cfg(not(unix))]
-fn program_folder_on_path(_env: &mut Env, _paths: &Paths, _ws_id: &str, _pane: &str, _saved: &Path) -> std::io::Result<()> {
+fn program_folder_on_path(
+    _env: &mut Env, _paths: &Paths, _ws_id: &str, _pane: &str, _program: &str, _saved: &Path,
+) -> std::io::Result<()> {
     Err(std::io::Error::other("needs unix"))
 }
 
@@ -593,54 +596,21 @@ pub(crate) fn resume_note(rec: &MemberRecord, resumed: Option<&str>) -> Option<R
     })
 }
 
-/// W§8.2 step 2: the launch options of the saved launch of `rec`, as `ws run` and a restore build them: the flags of
-/// [`launch_of`] (Claude Code) or [`launch_open_code_of`] (OpenCode), mapped by that agent's `launch_opts`. `resumed`:
-/// the launch resumes the member's agent session.
+/// W§8.2 step 2: the launch options of the saved launch of `rec`, as `ws run` and a restore build them: the
+/// `member_launch_opts` of the client's row of the shim table (`client::shim_for`, K§6.1.1). `resumed`: the launch
+/// resumes the member's agent session.
 pub fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
-    match rec.launch.kind {
-        Agent::ClaudeCode => super::claude::launch_opts(&launch_of(rec, resumed), env, cwd, paths),
-        Agent::OpenCode => super::opencode::launch_opts(&launch_open_code_of(rec), env, cwd, paths),
-    }
+    (shim_for(rec.launch.kind).member_launch_opts)(rec, resumed, env, cwd, paths)
 }
 
-/// The `zygo claude` flags of a saved member launch (AU45): the saved fields, the AU32 compaction, at a resume no
-/// `--config-dir` (AU61: `ws run` sets the saved `CLAUDE_CONFIG_DIR` itself), and the saved pin (R§7.4).
-pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
-    let l = &rec.launch;
-    Launch {
-        profile: l.profile.clone(),
-        passthrough: l.passthrough,
-        server: l.server.clone(),
-        compact: effective_compact(rec),
-        yolo: l.yolo,
-        config_dir: if resumed { None } else { l.config_dir.clone() },
-        name: None,
-        definition: l.definition.clone(),
-        rest: l.args.clone(),
-    }
-}
-
-/// The `zygo opencode` flags of a saved member launch (AU45, AU32), and the saved pin (R§7.4).
-pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
-    let l = &rec.launch;
-    LaunchOpenCode {
-        profile: l.profile.clone(),
-        server: l.server.clone(),
-        compact: effective_compact(rec),
-        yolo: l.yolo,
-        name: None,
-        definition: l.definition.clone(),
-        rest: l.args.clone(),
-    }
-}
-
-/// AU61 (D8, OpenCode): the folder `<workspace cache>/<ws_id>/program/<pane>` that holds only the link `opencode` to
-/// `saved`; an old entry of that name is replaced. `admin::pane_cache_create` makes or opens each part with mode 0700
-/// and follows no link (the rule of `ws forget-pane`); a refusal makes and deletes nothing.
+/// AU61 (D8, OpenCode): the folder `<workspace cache>/<ws_id>/program/<pane>` that holds only the link named for the
+/// client's program (`program`) to `saved`; an old entry of that name is replaced. `admin::pane_cache_create` makes or
+/// opens each part with mode 0700 and follows no link (the rule of `ws forget-pane`); a refusal makes and deletes
+/// nothing.
 #[cfg(unix)]
-pub(crate) fn program_folder(paths: &Paths, ws_id: &str, pane: &str, saved: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn program_folder(paths: &Paths, ws_id: &str, pane: &str, program: &str, saved: &Path) -> std::io::Result<PathBuf> {
     let dir = admin::pane_cache_create(paths, ws_id, "program", pane).map_err(std::io::Error::other)?;
-    let link = dir.join("opencode");
+    let link = dir.join(program);
     match std::fs::remove_file(&link) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -653,6 +623,8 @@ pub(crate) fn program_folder(paths: &Paths, ws_id: &str, pane: &str, saved: &Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::client::claude_code::launch_of;
+    use super::super::client::opencode::launch_open_code_of;
     use zygo_launch::client::{claude_code::saved_config_dir, saved_program};
     use std::ffi::{OsStr, OsString};
     use std::path::{Path, PathBuf};
@@ -696,9 +668,9 @@ mod tests {
             let mut r = MemberRecord::new(Agent::ClaudeCode);
             r.launch.compact = Some("300000".into());
             r.compact = o.clone();
-            let c = super::super::claude::launch_opts(&launch_of(&r, false), Env::default(), PathBuf::from("w"), paths()).unwrap();
+            let c = super::super::client::claude_code::launch_opts(&launch_of(&r, false), Env::default(), PathBuf::from("w"), paths()).unwrap();
             assert_eq!(c.compact, want, "{o:?}");
-            let c = super::super::opencode::launch_opts(&launch_open_code_of(&r), Env::default(), PathBuf::from("w"), paths()).unwrap();
+            let c = super::super::client::opencode::launch_opts(&launch_open_code_of(&r), Env::default(), PathBuf::from("w"), paths()).unwrap();
             assert_eq!(c.compact, want, "{o:?}");
         }
     }
@@ -785,12 +757,12 @@ mod tests {
         std::fs::write(&saved, "").unwrap();
         let mut p = paths();
         p.cache_dir = t.path().join("cache");
-        let dir = program_folder(&p, "0123456789abcdef", "kaaaaaaaa", &saved).unwrap();
+        let dir = program_folder(&p, "0123456789abcdef", "kaaaaaaaa", Agent::OpenCode.spec().program, &saved).unwrap();
         assert_eq!(dir, p.workspace_cache_dir().join("0123456789abcdef/program/kaaaaaaaa"));
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, [OsString::from("opencode")]);
         assert_eq!(std::fs::read_link(dir.join("opencode")).unwrap(), saved);
-        assert_eq!(program_folder(&p, "0123456789abcdef", "kaaaaaaaa", &saved).unwrap(), dir); // again: the link is replaced
+        assert_eq!(program_folder(&p, "0123456789abcdef", "kaaaaaaaa", Agent::OpenCode.spec().program, &saved).unwrap(), dir); // again: the link is replaced
     }
 
     /// D4: the exec failure path. `relaunch` sets `ZYGO_RELAUNCHED`, so std points the process-wide `environ` at a
@@ -850,8 +822,8 @@ mod tests {
         assert_eq!(launch_of(&r, false).definition.as_ref(), Some(&pin));
         assert_eq!(launch_of(&r, true).definition.as_ref(), Some(&pin));
         assert_eq!(launch_open_code_of(&r).definition.as_ref(), Some(&pin));
-        let c = super::super::claude::launch_opts(&launch_of(&r, true), Env::default(), PathBuf::from("w"), paths()).unwrap();
-        let o = super::super::opencode::launch_opts(&launch_open_code_of(&r), Env::default(), PathBuf::from("w"), paths()).unwrap();
+        let c = super::super::client::claude_code::launch_opts(&launch_of(&r, true), Env::default(), PathBuf::from("w"), paths()).unwrap();
+        let o = super::super::client::opencode::launch_opts(&launch_open_code_of(&r), Env::default(), PathBuf::from("w"), paths()).unwrap();
         assert_eq!((c.definition.as_ref(), o.definition.as_ref()), (Some(&pin), Some(&pin)));
         assert!(c.definition_out.is_none() && o.definition_out.is_none());
     }

@@ -3,8 +3,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, ModelAlias, PluginForm, ResumeKind, SessionText,
-    TurnEnd,
+    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, LiveWindow, ModelAlias, PluginForm, ResumeKind,
+    SessionText, TurnEnd,
 };
 use crate::hook::HookReply;
 
@@ -76,6 +76,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
         "DISABLE_LOGIN_COMMAND",
         "DISABLE_LOGOUT_COMMAND",
     ],
+    live_window: LiveWindow::Changes,
 };
 
 /// fixtures/claude-code/help.txt, and every other root option of Claude Code 2.1.331 that takes a value or must be removed (fixtures/claude-code/options-2.1.331.txt, FIX-31). The table is complete for 2.1.331; a flag that is not here is kept as typed and takes no value (unlisted_takes_value).
