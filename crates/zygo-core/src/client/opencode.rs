@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{ClientSpec, Dialect, SessionText};
+use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, SessionText};
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
     id: "opencode",
@@ -41,7 +41,170 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     session_text: SessionText::PerRequest,
     model_aliases: &[],
     blocks_prompt_while_stopping: false,
+    arg_flags: ARG_FLAGS,
+    cluster_value,
+    unlisted_takes_value,
+    subcommand,
+    session_args_after: Some("run"),
+    session_id_flags: &["--session"],
+    events_off,
+    bare_env: None,
 };
+
+/// fixtures/opencode/help.txt, and the subcommand options whose value can hold a secret, a URL, user text or a path. A flag that is not here is kept as typed, with the value that unlisted_takes_value gives it.
+const ARG_FLAGS: &[ArgFlag] = &[
+    // removed: session and prompt-text arguments
+    flag(&["-c", "--continue"], Arity::None, ArgClass::Session),
+    flag(&["-s", "--session"], Arity::Required, ArgClass::Session),
+    flag(&["--fork"], Arity::None, ArgClass::Session),
+    flag(&["--prompt"], Arity::Required, ArgClass::Remove),
+    // removed: the options of the subcommands whose value can hold a secret, a URL, user text or a path (W-C7, FIX-31 D3)
+    flag(&["-p", "--password"], Arity::Required, ArgClass::Remove), // secret: basic-auth password
+    flag(&["-u", "--username"], Arity::Required, ArgClass::Remove), // credential: basic-auth user name
+    flag(&["--attach"], Arity::Required, ArgClass::Remove), // URL of a server; can hold user info
+    flag(&["--token"], Arity::Required, ArgClass::Remove), // secret: GitHub token
+    flag(&["--url"], Arity::Required, ArgClass::Remove), // URL; can hold user info
+    flag(&["--env"], Arity::Variadic, ArgClass::Remove), // secret: KEY=VALUE environment of an MCP server
+    flag(&["--header"], Arity::Variadic, ArgClass::Remove), // secret: KEY=VALUE HTTP header, often a token
+    flag(&["-f", "--file"], Arity::Variadic, ArgClass::Remove), // path to user content attached to the message
+    flag(&["--title"], Arity::Required, ArgClass::Remove), // user text: session title, else the truncated prompt
+    flag(&["--dir"], Arity::Required, ArgClass::Remove), // path; on attach, a remote path of one launch (in doubt)
+    flag(&["--description"], Arity::Required, ArgClass::Remove), // user text: what the agent should do
+    flag(&["--path"], Arity::Required, ArgClass::Remove), // path for the agent file (in doubt)
+    flag(&["--query"], Arity::Required, ArgClass::Remove), // user text: a file query
+    flag(&["--params"], Arity::Required, ArgClass::Remove), // content: tool params as JSON
+    flag(&["--event"], Arity::Required, ArgClass::Remove), // GitHub mock event of one run (in doubt)
+    flag(&["--cwd"], Arity::Required, ArgClass::Remove), // path: working directory (in doubt)
+    // kept, required value
+    flag(&["--log-level"], Arity::Required, ArgClass::Keep),
+    flag(&["--port"], Arity::Required, ArgClass::Keep),
+    flag(&["--hostname"], Arity::Required, ArgClass::Keep),
+    flag(&["--mdns-domain"], Arity::Required, ArgClass::Keep),
+    flag(&["-m", "--model"], Arity::Required, ArgClass::Keep),
+    flag(&["--agent"], Arity::Required, ArgClass::Keep),
+    flag(&["--replay-limit"], Arity::Required, ArgClass::Keep),
+    // kept, variadic value
+    flag(&["--cors"], Arity::Variadic, ArgClass::Keep),
+];
+
+/// The global boolean options of OpenCode 1.19.6 (`fixtures/opencode/help.txt`, the first block of `Options:`, which
+/// also opens `attach --help` and `run --help`). Each takes no value, but a next token `true` or `false` is its value.
+const GLOBAL_BOOLEANS: &[&str] = &["-h", "--help", "-v", "--version", "--print-logs", "--pure"];
+
+/// The boolean options of every OpenCode 1.19.6 command that the OpenCode table does not hold (the `[boolean]` rows of
+/// `fixtures/opencode/help.txt` and the boolean options of each subcommand builder in the binary). In the restored
+/// default command these take no value; a boolean of another command, which the default command does not know, loses
+/// only a value that it ignores (AU30, FIX-31). `--no-<x>` is not listed ([`takes_value`] gives it no value),
+/// and `-f` is not (the `-f`/`--file` row decides it).
+const COMMAND_BOOLEANS: &[&str] = &[
+    "-h", "--help", "-v", "--version", "--print-logs", "--pure", "--mdns", "--auto", "--mini", "--replay", "--share", "--thinking", "-i",
+    "--interactive", "--yolo", "--dangerously-skip-permissions", "--demo", "--major", "--keep-config", "--keep-data", "--dry-run",
+    "--force", "--verbose", "--refresh", "--sanitize", "-g", "--global",
+];
+
+/// Whether `s` is a number by the yargs-parser pattern `^-?\d+(\.\d*)?(e-?\d+)?$` (ASCII digits only, as in a
+/// JavaScript pattern without the `u` flag).
+fn yargs_number(s: &str) -> bool {
+    let digits = |t: &str| t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len());
+    let s = s.strip_prefix('-').unwrap_or(s);
+    let int = digits(s);
+    if int == 0 {
+        return false;
+    }
+    let mut r = &s[int..];
+    if let Some(f) = r.strip_prefix('.') {
+        r = &f[digits(f)..];
+    }
+    match r.strip_prefix('e') {
+        Some(e) => {
+            let e = e.strip_prefix('-').unwrap_or(e);
+            !e.is_empty() && digits(e) == e.len()
+        }
+        None => r.is_empty(),
+    }
+}
+
+/// Whether the OpenCode 1.19.6 flag `token` takes `after`, the next token, as its value (FIX-24 matrix; FIX-31): `=` or
+/// a `--no-` prefix: never; the name is the token for a long flag and `-<last letter>` for a short token, because the
+/// value goes to the last letter; a name in `booleans` takes only `true` or `false`; any other name takes the next token
+/// unless it starts with `-`. The one value rule of [`subcommand`] and of the AU30 walk.
+fn takes_value(token: &str, after: Option<&str>, booleans: &[&str]) -> bool {
+    if token.contains('=') || token.starts_with("--no-") {
+        return false;
+    }
+    let last;
+    let name = if token.starts_with("--") {
+        token
+    } else {
+        last = token.chars().last().map(|c| format!("-{c}")).unwrap_or_default();
+        last.as_str()
+    };
+    if booleans.contains(&name) {
+        matches!(after, Some("true" | "false"))
+    } else {
+        after.is_some_and(|t| !t.starts_with('-'))
+    }
+}
+
+/// The OpenCode subcommand in `args` and its index, as OpenCode 1.19.6 reads the tokens before its subcommand (W§7.2;
+/// FIX-24 diff review round 3, findings 2 and 5): the first token that does not start with `-` (or is `-`) and is not
+/// the value of a flag. Whether a flag (long or short, listed in the table or not) takes the next token is
+/// [`takes_value`] with the global booleans of [`GLOBAL_BOOLEANS`], the value rule that AU30's
+/// filter also uses (FIX-31). `--` ends the flags and there is no subcommand after it. `events_off` and the launcher
+/// (session arguments after `run`) use this one walk.
+fn subcommand(args: &[String]) -> Option<(usize, &str)> {
+    let mut next = 0;
+    while next < args.len() {
+        let token = args[next].as_str();
+        next += 1;
+        if token == "--" {
+            return None;
+        }
+        if token == "-" || !token.starts_with('-') {
+            return Some((next - 1, token));
+        }
+        if takes_value(token, args.get(next).map(String::as_str), GLOBAL_BOOLEANS) {
+            next += 1;
+        }
+    }
+    None
+}
+
+/// By the yargs-parser short-flag loop of OpenCode 1.19.6 (binary offset 125729461, quoted in
+/// `docs/work/phase2/nodes/FIX-32.md`), for a listed or an unlisted letter alike. The loop sees the next character
+/// only when it is not the last one of the token. In this order: the next character is `=`: the text after it;
+/// `rest` is `-`: `-`; an ASCII letter and a `rest` that is a number ([`yargs_number`]): that number; the next
+/// character is not a word character (`[A-Za-z0-9_]`): all of `rest`, that character included; else nothing. (yargs
+/// also refuses the number when it is the name of a boolean option; no OpenCode option name is a number.)
+fn cluster_value(_arity: Option<Arity>, letter: char, rest: &str) -> Option<(&'static str, &str)> {
+    let mut chars = rest.chars();
+    let next = chars.next()?;
+    let seen = chars.next().is_some();
+    if seen && next == '=' {
+        return Some(("=", &rest[1..]));
+    }
+    let word = next.is_ascii_alphanumeric() || next == '_';
+    (rest == "-" || (letter.is_ascii_alphabetic() && yargs_number(rest)) || (seen && !word)).then_some(("", rest))
+}
+
+/// [`takes_value`] with [`COMMAND_BOOLEANS`].
+fn unlisted_takes_value(token: &str, after: Option<&str>) -> bool {
+    takes_value(token, after, COMMAND_BOOLEANS)
+}
+
+/// A flag `--pure` or `--attach` is a token before `--` with that name before any `=` (a value never starts with `-`,
+/// so such a token is always a flag); the subcommand comes from [`subcommand`]. Events are off with `--pure`, the
+/// subcommand `attach`, or the subcommand `run` with `--attach`. The rule reads only `args`: it never runs the walk.
+fn events_off(args: &[String], _flags: &dyn Fn() -> Vec<&'static str>) -> bool {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let has = |n: &str| args[..end].iter().any(|t| t.starts_with('-') && t.split('=').next() == Some(n));
+    has("--pure")
+        || match subcommand(args).map(|(_, s)| s) {
+            Some("attach") => true,
+            Some("run") => has("--attach"),
+            _ => false,
+        }
+}
 
 /// The server of `name` when it is the MCP tool `tool` in OpenCode's form `<server>_<tool>`.
 pub(super) fn mcp_server<'a>(name: &'a str, tool: &str) -> Option<&'a str> {

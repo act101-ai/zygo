@@ -801,14 +801,11 @@ pub fn resume_argv(adapter: &dyn AgentAdapter, args: &[String], id: &str) -> (Ve
 }
 
 /// Inserts the agent session arguments `extra` into `args` (W§8.3, AU3) and gives the range of the inserted tokens.
-/// They go before the user's arguments, so before any `--`. For OpenCode, when the subcommand is `run`, they go right
-/// after it; the subcommand comes from `zygo_workspace::args::opencode_subcommand`, the walk that `events_off` uses
-/// (FIX-24 diff review round 3, finding 5).
+/// They go at the client's insertion point (`zygo_workspace::args::session_args_at`): right after the descriptor's
+/// subcommand (`run` for OpenCode) when it is the subcommand of `args`, by the walk that `events_off` uses (FIX-24 diff
+/// review round 3, finding 5); else before the user's arguments, so before any `--`.
 fn insert_session_args(agent: Agent, args: &mut Vec<String>, extra: Vec<String>) -> std::ops::Range<usize> {
-    let at = match agent {
-        Agent::ClaudeCode => 0,
-        Agent::OpenCode => zygo_workspace::args::opencode_subcommand(args).filter(|(_, s)| *s == "run").map_or(0, |(i, _)| i + 1),
-    };
+    let at = zygo_workspace::args::session_args_at(agent, args);
     let n = extra.len();
     args.splice(at..at, extra);
     at..at + n
