@@ -407,7 +407,10 @@ mod unix {
     }
 
     /// `bin/git`: appends each call (`$*`) to `<root>/git.log`, and the stdin of a `cat-file --batch*` call to
-    /// `<root>/git.stdin` (review F2; `tee` and `mktemp` by their full paths, since a run's `PATH` is `bin`), then
+    /// `<root>/git.stdin` (review F2; `tee` and `mktemp` by their full paths, since a run's `PATH` is `bin`). Each stdin
+    /// line is appended to `git.stdin` before it is passed on to git: `zygo` kills the process group of its
+    /// `--batch-command` process when it drops it (`crates/zygo-work/src/repo.rs`, `Piped`), and `tee` writes its
+    /// stdout before its file, so a line that `tee` passed on and git answered could be killed before it was logged. Then
     /// runs the real git with no user or system config and no templates (as `workspace_definition.rs:578`). Each call
     /// has its capture `<root>/git.out/<name>` (review round 2 F1, F2): the file holds the arguments, `.out` and
     /// `.err` the stdout and stderr of the real git (each passed on as it comes, so a `cat-file --batch` exchange
@@ -427,7 +430,9 @@ mod unix {
              echo \"$*\" > \"$cap\"\n\
              run() {{ {{ {{ {env} '{real}' \"$@\" 3>&-; echo $? > \"$cap.st\"; }} 2>&1 1>&3 3>&- \
              | '{tee}' \"$cap.err\" 1>&2; }} 3>&1 | '{tee}' \"$cap.out\"; }}\n\
-             case \" $* \" in\n  *\" cat-file \"*--batch*) '{tee}' -a '{stdin}' | run \"$@\" ;;\n  *) run \"$@\" ;;\nesac\n\
+             record_in() {{ while IFS= read -r l; do printf '%s\\n' \"$l\" >> '{stdin}'; printf '%s\\n' \"$l\"; done; \
+             if [ -n \"$l\" ]; then printf '%s' \"$l\" >> '{stdin}'; printf '%s' \"$l\"; fi; }}\n\
+             case \" $* \" in\n  *\" cat-file \"*--batch*) record_in | run \"$@\" ;;\n  *) run \"$@\" ;;\nesac\n\
              read st < \"$cap.st\"\n\
              exit \"${{st:-1}}\"\n",
             log = h.root().join("git.log").display(),

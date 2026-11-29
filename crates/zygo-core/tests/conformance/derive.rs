@@ -19,6 +19,13 @@ pub struct Unmet {
     pub reason: Option<String>,
 }
 
+/// A `met` criterion whose grade has a reason: the keys of a K§6.2.6 JSON `met_reasons` entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MetReason {
+    pub criterion: String,
+    pub reason: String,
+}
+
 /// One cell of the matrix: a client's grade for one capability.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
@@ -88,6 +95,19 @@ pub fn cell(reg: &Registry, g: &GradeFile, capability: &str) -> Cell {
         missing: cap.criterion.iter().filter(|c| !matches!(status(c), Some(Status::Met | Status::Na))).map(unmet).collect(),
         na: cap.criterion.iter().filter(|c| status(c) == Some(Status::Na)).map(unmet).collect(),
     }
+}
+
+/// The `met` criteria of `capability` whose grade has a reason, in registry order (K§6.2.6). A blank reason
+/// (`blank`: absent or only white space) is no reason. Panics on an id not in `reg` (a caller bug).
+pub fn met_reasons(reg: &Registry, g: &GradeFile, capability: &str) -> Vec<MetReason> {
+    capability_of(reg, capability)
+        .criterion
+        .iter()
+        .filter_map(|c| {
+            let e = grade_of(g, &c.id).filter(|e| e.status == Status::Met && !blank(&e.reason))?;
+            e.reason.clone().map(|reason| MetReason { criterion: c.id.clone(), reason })
+        })
+        .collect()
 }
 
 fn capability_of<'a>(reg: &'a Registry, id: &str) -> &'a Capability {
