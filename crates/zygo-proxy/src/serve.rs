@@ -14,11 +14,11 @@ use std::time::Duration;
 use anyhow::Context as _;
 use axum_server::tls_rustls::RustlsAcceptor;
 use axum_server::AddrListener;
-use fs4::TryLockError;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zygo_config::check::{check_with, RepositoryLoadout};
 use zygo_config::{Merged, Severity};
+use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 use zygo_usage::Store;
 
 use crate::routes;
@@ -96,7 +96,7 @@ pub struct ServeHandle {
     load: Arc<dyn Fn() -> anyhow::Result<Merged> + Send + Sync>,
     report: Arc<dyn Fn(&str) + Send + Sync>,
     /// The locked pid file, held for the server's life (D6).
-    pid: Option<(PathBuf, File)>,
+    pid: Option<(PathBuf, FileLock)>,
     /// Reloads tried (done or failed).
     reloads: (Mutex<u64>, Condvar),
 }
@@ -328,7 +328,7 @@ fn install_signals(rt: &tokio::runtime::Runtime, tx: &mpsc::Sender<ServeEvent>) 
 
 /// D6: opens `p` (create, no truncate; unix: no symlink followed), refuses anything but a regular file, takes its
 /// lock or refuses with `AlreadyRunning` (the file untouched), then writes `"{pid}\n"`.
-fn lock_pid(p: &Path) -> anyhow::Result<File> {
+fn lock_pid(p: &Path) -> anyhow::Result<FileLock> {
     if let Some(d) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d).with_context(|| d.display().to_string())?;
     }
@@ -336,17 +336,18 @@ fn lock_pid(p: &Path) -> anyhow::Result<File> {
     o.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW);
-    let mut f = o.open(p).with_context(|| format!("pid file {}", p.display()))?;
+    let f = o.open(p).with_context(|| format!("pid file {}", p.display()))?;
     if !f.metadata().with_context(|| p.display().to_string())?.is_file() {
         anyhow::bail!("pid file {}: not a regular file", p.display());
     }
-    match fs4::FileExt::try_lock(&f) {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Err(AlreadyRunning.into()),
-        Err(TryLockError::Error(e)) => return Err(e).with_context(|| p.display().to_string()),
-    }
+    let l = match FileLock::try_lock(f, Mode::Exclusive) {
+        Ok(l) => l,
+        Err(NotLocked { error: TryLockError::WouldBlock, .. }) => return Err(AlreadyRunning.into()),
+        Err(NotLocked { error: TryLockError::Error(e), .. }) => return Err(e).with_context(|| p.display().to_string()),
+    };
+    let mut f = l.file();
     f.set_len(0).and_then(|()| f.write_all(format!("{}\n", std::process::id()).as_bytes())).with_context(|| p.display().to_string())?;
-    Ok(f)
+    Ok(l)
 }
 
 impl ServeHandle {
@@ -397,12 +398,14 @@ impl ServeHandle {
         let _ = self.stop.send(());
         let _ = self.thread.join();
         self.app.usage.close();
-        if let Some((p, mut f)) = self.pid {
+        if let Some((p, l)) = self.pid {
+            let mut f = l.file();
             let mut s = String::new();
             if f.rewind().and_then(|()| f.read_to_string(&mut s)).is_ok() && s == format!("{}\n", std::process::id()) {
                 let _ = std::fs::remove_file(&p);
             }
-            drop(f);
+            // Unlocks, then closes (§4 C11).
+            drop(l);
         }
     }
 
@@ -431,21 +434,21 @@ pub fn run(opts: ServeOpts) -> anyhow::Result<()> {
 
 /// `zygo serve reload`: signals the server only when one holds the pid-file lock (D6); else `NoServer`.
 pub fn reload_running(pid_file: &Path) -> anyhow::Result<u32> {
-    let mut f = match File::open(pid_file) {
+    let f = match File::open(pid_file) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(NoServer.into()),
         Err(e) => return Err(e).with_context(|| pid_file.display().to_string()),
     };
-    match fs4::FileExt::try_lock(&f) {
-        // Dropping `f` unlocks.
-        Ok(()) => Err(NoServer.into()),
-        Err(TryLockError::WouldBlock) => {
+    match FileLock::try_lock(f, Mode::Exclusive) {
+        // Dropping the lock unlocks, then closes.
+        Ok(_held) => Err(NoServer.into()),
+        Err(NotLocked { mut file, error: TryLockError::WouldBlock }) => {
             // Windows: the locked file cannot be read, and `signal_reload` refuses anyway.
-            let pid = if cfg!(unix) { read_pid(&mut f).with_context(|| pid_file.display().to_string())? } else { 0 };
+            let pid = if cfg!(unix) { read_pid(&mut file).with_context(|| pid_file.display().to_string())? } else { 0 };
             signal_reload(pid)?;
             Ok(pid)
         }
-        Err(TryLockError::Error(e)) => Err(e).with_context(|| pid_file.display().to_string()),
+        Err(NotLocked { error: TryLockError::Error(e), .. }) => Err(e).with_context(|| pid_file.display().to_string()),
     }
 }
 
