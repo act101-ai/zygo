@@ -9,9 +9,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - One crate: `cargo test -p zygo-proxy`
 - One test: `cargo test -p zygo-proxy --test passthrough <test_name>`
 - Install scripts: `sh scripts/test-install.sh` (macOS, Linux), `pwsh scripts/test-install.ps1` (Windows)
-- Docs checks, by hand: `sh scripts/check-premises.sh`, `sh scripts/check-conformance.sh`
+- Docs checks, by hand: `sh scripts/check-premises.sh`, `cargo test -p zygo-core --test conformance`. Write `docs/conformance.md` and `docs/conformance.json` again: `ZYGO_WRITE_CONFORMANCE=1 cargo test -p zygo-core --test conformance conformance_tree`
 
-CI (`.github/workflows/ci.yml`) runs the tests and the install-script test on ubuntu-latest, macos-latest and windows-latest (Ubuntu first installs `libdbus-1-dev` and `pkg-config`). A branch gets CI through its pull request only. Changes to `docs/**`, `README.md`, `CLAUDE.md` or `LICENSE` alone start no CI, except three docs files that the tests read: `docs/passthrough.md`, `docs/premises.md`, `docs/specs/2026-11-18-zygo-design.md`.
+CI (`.github/workflows/ci.yml`) runs the tests and the install-script test on ubuntu-latest, macos-latest and windows-latest (Ubuntu first installs `libdbus-1-dev` and `pkg-config`). A branch gets CI through its pull request only. Changes to `docs/**`, `README.md`, `CLAUDE.md` or `LICENSE` alone start no CI, except the docs files that the tests read: `docs/passthrough.md`, `docs/premises.md`, `docs/live-checks.md`, `docs/conformance.md`, `docs/conformance.json`, `docs/conformance/**`, `docs/specs/2026-11-18-zygo-design.md`, `docs/specs/2026-11-20-workspaces-design.md`.
 
 ## Architecture
 
