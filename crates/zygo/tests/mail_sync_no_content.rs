@@ -1452,7 +1452,7 @@ fn sweep_remote(r: &Remote) -> Vec<String> {
 
 /// FX-26 re-plan review round 2 F7: whether `p` (a file or a folder that a planted case just made unreadable) can still
 /// be read. As root it can; then that case's assertion is skipped, and one line says why. CI
-/// (`.github/workflows/ci.yml`) runs on GitHub-hosted runners (`ubuntu-latest`, `macos-latest`), whose user is not root
+/// (`.github/workflows/ci.yml`) runs this test on a GitHub-hosted runner (`ubuntu-latest` only), whose user is not root
 /// (the workflow calls `sudo apt-get`), so there every case runs. FX-26 re-plan 2 review round 1 F7: when the variable
 /// `CI` is set and every case was skipped, `scanners_find_a_planted_marker` fails ([`PERMISSION_CASES_RUN`]), so a CI
 /// that runs as root cannot pass it without this coverage.

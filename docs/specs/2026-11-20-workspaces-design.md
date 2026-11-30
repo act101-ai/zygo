@@ -817,7 +817,7 @@ Each item is a test or a command whose output decides it. "Private server": a tm
 **Config and platform**
 62. `[loadout.x]` in `.zygo.toml` on the default branch is ignored with the existing warning; in the team layer it is dropped with the AU22 warning.
 63. `zygo config check` reports a pane with `kind = "vim"` and `passthrough = true` on an OpenCode pane, and does not report a pane with `args = ["--settings", "x"]` (AU59).
-64. On Windows (CI job), `zygo up`, `down`, `ls`, `attach` exit 2 with `workspaces need tmux; run zygo in WSL`; `zygo claude` with the stub passes the v1 launch test.
+64. On Windows (run by hand; CI runs cargo tests on Linux only), `zygo up`, `down`, `ls`, `attach` exit 2 with `workspaces need tmux; run zygo in WSL`; `zygo claude` with the stub passes the v1 launch test.
 65. With a stub `tmux` that prints `tmux 3.1`, `up` exits 2 naming the version.
 
 **Slash commands, saved overrides, OpenCode, membership path**
@@ -1101,3 +1101,4 @@ None. The operator decided OP11 (slash commands), OP12 (saved overrides) and OP1
 | 2026-11-27 | W§11 (`zygo config check`) | author's call (node FX-29) | `default_loadout = "repository"` was an error unless the user config had `[loadout.repository]`, also when `zygo up` used the approved files' loadout; it now follows the read of the workspace files (workspace definition design R§10, `zygo config check` row), as `zygo up` does. |
 | 2026-11-29 | W§8.2 step 1a | author's call (node CC-11 re-plan) | K§6.2.7: a pane whose client is below the conformance bar runs no update check; the release gate refuses it on the record that step 1 reads after step 1a, so the step 1 order is unchanged for a supported client. |
 | 2026-11-29 | W§8.2 step 1a | author's call (node CC-11, PR #286 review round 1 F1) | The skip of the update check does not apply with `--shell`: `ws run --shell` runs the check as before the CC-11 change. |
+| 2026-11-30 | W§18 item 64 | author's call | CI runs cargo tests on Linux only since pull request #312. |
