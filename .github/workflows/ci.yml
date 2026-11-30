@@ -37,8 +37,11 @@ on:
       - 'docs/conformance.md'
       - 'docs/conformance.json'
       - 'docs/live-checks.md'
+# A pull request has one group, by its number: a new commit cancels the run of the old one. A push has one group for
+# each commit: a push is scoped by its diff from the commit before it, so no push run can be cancelled or replaced by
+# a later one.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
