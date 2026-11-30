@@ -167,6 +167,86 @@ class Prune(unittest.TestCase):
             self.assertNotIn(word, script.lower())
         compile(script, "ci-prune.yml", "exec")
 
+    def test_old_ref_is_deleted_and_new_ref_stays(self):
+        self.put({ref("ubuntu", "zygo-core"): self.old, ref("macos", "zygo-core"): self.new})
+        code, out = self.prune()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.refs(), {ref("macos", "zygo-core")})
+        fetch = self.calls("fetch")
+        self.assertEqual(len(fetch), 1)
+        self.assertIn("--filter=tree:0", fetch[0]["argv"])
+        self.assertIn("+refs/ci/pass/*:refs/ci/pass/*", fetch[0]["argv"])
+        self.assertEqual([a for a in fetch[0]["argv"] if a.startswith("--depth")], [])
+        self.assertEqual(self.calls("ls-remote"), [])
+        push = self.calls("push")
+        self.assertEqual(len(push), 1)
+        self.assertIn("--delete", push[0]["argv"])
+        self.assertIn(ref("ubuntu", "zygo-core"), push[0]["argv"])
+
+    def test_days_sets_the_limit(self):
+        self.put({ref("ubuntu", "a"): self.commit(5), ref("ubuntu", "b"): self.new})
+        code, out = self.prune(days="3")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.refs(), {ref("ubuntu", "b")})
+
+    def test_probe_prefix_keeps_pass_refs(self):
+        self.put({ref("ubuntu", "a"): self.old, PROBE + "old/" + HASH: self.old, PROBE + "new/" + HASH: self.new})
+        code, out = self.prune(prefix=PROBE)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.refs(), {ref("ubuntu", "a"), PROBE + "new/" + HASH})
+        self.assertIn("refs found: 2", out)
+        for call in self.calls():
+            for arg in call["argv"]:
+                self.assertNotIn("refs/ci/pass", arg)
+
+    def test_501_refs_are_two_batches(self):
+        self.put({ref("ubuntu", "u%03d" % i): self.old for i in range(501)})
+        code, out = self.prune()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.refs(), set())
+        sizes = [len([a for a in c["argv"] if a.startswith(PASS)]) for c in self.calls("push")]
+        self.assertEqual(sizes, [500, 1])
+        self.assertIn("refs deleted: 501", out)
+
+    def test_missing_ref_is_success(self):
+        for mode in ("", "after"):  # git accepts the deletion of a missing ref; a server that answers with an error
+            with self.subTest(mode=mode):
+                self.put({ref("ubuntu", "a"): self.old, ref("ubuntu", "b"): self.old, ref("ubuntu", "c"): self.new})
+                gone = os.path.join(self.tmp, "gone")
+                with open(gone, "w") as f:
+                    f.write(ref("ubuntu", "a") + "\n")
+                code, out = self.prune(SHIM_GONE=gone, SHIM_PUSH=mode)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("::error::", out)
+                self.assertEqual(self.refs(), {ref("ubuntu", "c")})
+                self.assertIn("refs deleted: 2", out)
+                self.rgit("update-ref", "-d", ref("ubuntu", "c"))
+
+    def test_failed_push_keeps_the_refs_and_fails(self):
+        self.put({ref("ubuntu", "a"): self.old, ref("ubuntu", "b"): self.new})
+        code, out = self.prune(SHIM_PUSH="skip")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.refs(), {ref("ubuntu", "a"), ref("ubuntu", "b")})
+        self.assertIn("refs deleted: 0", out)
+        self.assertIn("refs kept: 2", out)
+        code, out = self.prune(PRUNE_REMOTE=os.path.join(self.tmp, "none.git"))  # the list fails
+        self.assertEqual(code, 1, out)
+        self.assertEqual(len(self.calls("push")), 1)  # the one push of the first run
+
+    def test_counts_are_printed(self):
+        self.put({ref("ubuntu", "a"): self.old, ref("macos", "a"): self.old, ref("windows", "a"): self.new})
+        code, out = self.prune()
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        for line in ("refs found: 3", "refs deleted: 2", "refs kept: 1"):
+            self.assertIn(line, lines)
+        self.rgit("update-ref", "-d", ref("windows", "a"))
+        code, out = self.prune()  # no ref below the prefix is not an error
+        self.assertEqual(code, 0, out)
+        for line in ("refs found: 0", "refs deleted: 0", "refs kept: 0"):
+            self.assertIn(line, out.splitlines())
+        self.assertEqual(len(self.calls("push")), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

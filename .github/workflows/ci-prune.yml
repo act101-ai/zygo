@@ -64,3 +64,80 @@ jobs:
           if not remote:
               stop("the address of the remote is empty")
           days = int(days_text)
+
+          import shutil
+          import subprocess
+          import tempfile
+          import time
+
+          work = tempfile.mkdtemp()
+          env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+          refspec = "+" + prefix + "*:" + prefix + "*"
+
+
+          def git(*args):
+              return subprocess.run(["git", "-C", work, *args], env=env, capture_output=True, text=True)
+
+
+          def show(result):
+              if result.stderr.strip():
+                  print(result.stderr.strip(), flush=True)
+
+
+          def listed():
+              """The refs below the prefix in the work repository: a list of (name, committer date or None)."""
+              result = git("for-each-ref", "--format=%(refname) %(committerdate:unix)", prefix)
+              if result.returncode != 0:
+                  return None
+              rows = []
+              for line in result.stdout.splitlines():
+                  name, _, date = line.partition(" ")
+                  rows.append((name, int(date) if date.isascii() and date.isdigit() else None))
+              return rows
+
+
+          try:
+              # The list: an empty repository, then one fetch of the prefix. The filter gives commits without files.
+              rows = None
+              for args in (("init", "--quiet", "--bare", "."), ("remote", "add", "origin", remote),
+                           ("fetch", "--filter=tree:0", "--no-tags", "--quiet", "origin", refspec)):
+                  result = git(*args)
+                  if result.returncode != 0:
+                      show(result)
+                      break
+              else:
+                  rows = listed()
+              if rows is None:
+                  stop("the list failed; no ref is deleted")
+              found = len(rows)
+              limit = time.time() - days * 86400
+              old = [name for name, date in rows if name.startswith(prefix) and date is not None and date < limit]
+
+              # The deletion: one push for each batch of names. A ref that is gone already is success for that ref.
+              deleted = 0
+              failed = 0
+              for at in range(0, len(old), BATCH):
+                  batch = old[at:at + BATCH]
+                  result = git("push", "--porcelain", "origin", "--delete", *batch)
+                  if result.returncode == 0:
+                      deleted += len(batch)
+                      continue
+                  show(result)
+                  again = git("fetch", "--filter=tree:0", "--no-tags", "--quiet", "--prune", "origin", refspec)
+                  now = listed() if again.returncode == 0 else None
+                  if now is None:
+                      show(again)
+                      failed += len(batch)
+                      continue
+                  there = {name for name, _ in now}
+                  still = len([name for name in batch if name in there])
+                  failed += still
+                  deleted += len(batch) - still
+
+              print("refs found: %d" % found)
+              print("refs deleted: %d" % deleted)
+              print("refs kept: %d" % (found - deleted), flush=True)
+              if failed:
+                  stop("%d refs are not deleted; the next run deletes them" % failed)
+          finally:
+              shutil.rmtree(work, ignore_errors=True)

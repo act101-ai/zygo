@@ -281,7 +281,7 @@ jobs:
 - [x] **Step 1.6** Commit the two files: `ci: the prune workflow, its inputs and the stop on a bad prefix`.
 
 ### Task 2: the list, the deletion in batches and the counts
-- [ ] **Step 2.1** Add these seven tests to the class.
+- [x] **Step 2.1** Add these seven tests to the class.
 
 ```python
     def test_old_ref_is_deleted_and_new_ref_stays(self):
@@ -366,16 +366,16 @@ jobs:
 
 ```
 
-- [ ] **Step 2.2** Run `python3 scripts/ci/prune_test.py`. Pass condition for this step: exit status 1, `Ran 9 tests`, the two tests of Task 1 are `ok`, and each of the seven new tests is `FAIL` or `ERROR`.
-- [ ] **Step 2.3** Complete the script in `ci-prune.yml`, after the validation. Each `git` call is `subprocess.run(["git", "-C", <work>, ...], env=<env>, capture_output=True, text=True)`, where `<work>` is a new directory from `tempfile.mkdtemp()` that a `finally` removes, and `<env>` is a copy of the environment with `GIT_TERMINAL_PROMPT=0`. The calls, in this order:
+- [x] **Step 2.2** Run `python3 scripts/ci/prune_test.py`. Pass condition for this step: exit status 1, `Ran 9 tests`, the two tests of Task 1 are `ok`, and each of the seven new tests is `FAIL` or `ERROR`.
+- [x] **Step 2.3** Complete the script in `ci-prune.yml`, after the validation. Each `git` call is `subprocess.run(["git", "-C", <work>, ...], env=<env>, capture_output=True, text=True)`, where `<work>` is a new directory from `tempfile.mkdtemp()` that a `finally` removes, and `<env>` is a copy of the environment with `GIT_TERMINAL_PROMPT=0`. The calls, in this order:
   1. `init --quiet --bare .`, then `remote add origin <PRUNE_REMOTE>`.
   2. The list: `fetch --filter=tree:0 --no-tags --quiet origin +<prefix>*:<prefix>*`. No `--depth`. If one of the calls 1 and 2 has an exit status that is not 0: print its stderr, then `stop("the list failed; no ref is deleted")`.
   3. `for-each-ref "--format=%(refname) %(committerdate:unix)" <prefix>`. `found` is the number of lines. A ref is old when its name starts with the prefix, its date is digits, and the date is less than `time.time() - days * 86400`.
   4. For each batch of 500 old names, in the order of the list: one `push --porcelain origin --delete <name> <name> ...`. Exit status 0: each name of the batch is deleted. Other exit status: print the stderr of the push; run the fetch of call 2 again with `--prune` added; a name of the batch that `for-each-ref` does not show now is deleted, and a name that it shows is failed (if this second fetch fails, each name of the batch is failed). Continue with the next batch.
   5. Print three lines: `refs found: <found>`, `refs deleted: <deleted>`, `refs kept: <found - deleted>`. Then, if a name failed: `stop("<n> refs are not deleted; the next run deletes them")`.
   The script does not use `git ls-remote` and makes no GraphQL request (C§6.5; C-C8).
-- [ ] **Step 2.4** Run `python3 scripts/ci/prune_test.py`. Pass condition: exit status 0, `Ran 9 tests`, `OK`.
-- [ ] **Step 2.5** Commit the two files: `ci: the prune job lists the old records and deletes them in batches of 500`.
+- [x] **Step 2.4** Run `python3 scripts/ci/prune_test.py`. Pass condition: exit status 0, `Ran 9 tests`, `OK`.
+- [x] **Step 2.5** Commit the two files: `ci: the prune job lists the old records and deletes them in batches of 500`.
 
 ### Task 3: the token
 - [ ] **Step 3.1** Add this test to the class. Keep the variable name `word` (author's call 8).
