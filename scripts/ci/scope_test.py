@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Tests for scope.py. Run: python3 scripts/ci/scope_test.py"""
 
+import base64
+import contextlib
+import hashlib
+import io
 import json
 import os
 import re
@@ -347,6 +351,8 @@ class OutsideReads(unittest.TestCase):
                     continue
                 if any(crate in cs and scope.under(t, e) for e, cs in scope.OUTSIDE_READS):
                     continue
+                if crate in scope.WHOLE_TREE:  # its input is the whole tree
+                    continue
                 missing.append(f"{crate} reads {path} ({t}); add it to OUTSIDE_READS")
                 break
         self.assertEqual(missing, [])
@@ -356,6 +362,414 @@ class OutsideReads(unittest.TestCase):
             self.assertTrue(any(scope.under(t, entry) for t in self.tracked), entry)
             for c in crates:
                 self.assertIn(c, self.members, entry)
+
+
+# ---- The plan mode: unit hashes, the record read and the plan (spec C§11.1) ----
+
+# The fixture graph with one more crate: `zygo` holds the input file of `install` and a path that `core` reads alone.
+C11_FIXTURE = dict(FIXTURE, workspace_members=FIXTURE["workspace_members"] + ["zygo 0.1.0"],
+                   packages=FIXTURE["packages"] + [pkg("zygo")])
+ALONE = (("crates/zygo", ("core",)),)
+UPDATE_RS = "crates/zygo/src/cmd/update.rs"
+
+
+def fixture_ids(**changed):
+    """A fixture table of object ids: {path: id}. `.cargo` is not in it: that path is absent."""
+    ids = {"crates/" + n: "dir-" + n for n in ("core", "mid", "app", "tool", "solo", "zygo")}
+    ids.update({"docs/shared.md": "o1", "fixtures/solo": "o2", ".github/workflows/ci.yml": "m1", "scripts/ci": "m2",
+                "Cargo.toml": "b1", "Cargo.lock": "b2", "rust-toolchain.toml": "b3", ".gitattributes": "b4",
+                "docs/work/prog/nodes": "p0"})
+    for i, path in enumerate(scope.INSTALL_INPUTS + scope.PREMISES_INPUTS):
+        ids[path] = "f%d" % i
+    ids.update(changed)
+    return ids
+
+
+def make_remote(folder, records=(), branch="main"):
+    """A repository on the disk that stands in for GitHub: one commit, the branch and one ref for each record name.
+    Returns (URL, commit)."""
+    def git(*a):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=folder, check=True,
+                              capture_output=True, text=True).stdout.strip()
+    git("init", "-q", "-b", "trunk")
+    git("commit", "-q", "--allow-empty", "-m", "evidence")
+    commit = git("rev-parse", "HEAD")
+    if branch:
+        git("update-ref", "refs/heads/" + branch, commit)
+    for system, unit, digest in records:
+        git("update-ref", "refs/ci/pass/%s/%s/%s/r" % (system, unit, digest), commit)
+    return "file://" + folder.replace(os.sep, "/"), commit
+
+
+class Spy:
+    """Runs the real git and keeps each call. `edit` can change the arguments; `result` can replace the result."""
+
+    def __init__(self, edit=None, result=None):
+        self.calls, self.edit, self.result = [], edit, result
+
+    def __call__(self, args, cwd, env):
+        self.calls.append((list(args), dict(env)))
+        if self.result is not None and args[0] == "fetch":
+            return self.result
+        return scope.git_call(self.edit(args) if self.edit else args, cwd, env)
+
+    def fetches(self):
+        return [args for args, _ in self.calls if args[0] == "fetch"]
+
+
+def quiet(fn, *args, **kwargs):
+    """(result, printed text) of one call."""
+    text = io.StringIO()
+    with contextlib.redirect_stdout(text):
+        result = fn(*args, **kwargs)
+    return result, text.getvalue()
+
+
+class C11(unittest.TestCase):
+    def setUp(self):
+        self.members = scope.members_from_metadata(C11_FIXTURE)
+        self.crates = set(self.members)
+
+    def hashes(self, ids=None, root="t1", members=None, table=TABLE, alone=ALONE, whole=()):
+        members = self.members if members is None else members
+        inputs = scope.unit_inputs(members, ("rust-toolchain.toml",), ("prog",), table, alone)
+        return scope.unit_hashes(members, inputs, fixture_ids() if ids is None else ids, root, whole)
+
+    def changed(self, **kwargs):
+        base, new = self.hashes(), self.hashes(**kwargs)
+        self.assertEqual(set(base), self.crates | {"install", "premises"})
+        return {u for u in base if base[u] != new[u]}
+
+    def names(self):
+        return scope.record_names(self.hashes())
+
+    def all_units(self, plan):
+        self.assertEqual(list(plan), ["ubuntu-latest", "macos-latest", "windows-latest"])
+        hashes = self.hashes()
+        self.assertEqual(plan["ubuntu-latest"]["crates"], [{"name": n, "hash": hashes[n]} for n in sorted(self.crates)])
+        for value, system, premises in (("ubuntu-latest", "ubuntu", True), ("macos-latest", "macos", True),
+                                        ("windows-latest", "windows", False)):
+            self.assertEqual(plan[value]["system"], system)
+            self.assertEqual(plan[value]["install"], hashes["install"])
+            self.assertEqual(plan[value]["premises"], hashes["premises"] if premises else None)
+        # The crate units run on Linux only.
+        self.assertEqual(plan["macos-latest"]["crates"], [])
+        self.assertEqual(plan["windows-latest"]["crates"], [])
+        self.assertEqual(scope.plan_lists(plan), (["ubuntu-latest", "macos-latest", "windows-latest"],
+                                                  ["ubuntu-latest", "macos-latest"]))
+
+    def test_item_01(self):
+        for digest in self.hashes().values():
+            self.assertRegex(digest, "^[0-9a-f]{64}$")
+        self.assertEqual(self.changed(ids=fixture_ids(**{"crates/core": "x"})), {"core", "mid", "app", "tool"})
+        self.assertEqual(self.changed(ids=fixture_ids(**{"crates/mid": "x"})), {"mid", "app"})
+        self.assertEqual(self.changed(ids=fixture_ids(**{"crates/solo": "x"})), {"solo"})
+        # The two exceptions: `core` has an alone input below crates/zygo, and the changed file is the input of install.
+        self.assertEqual(self.changed(ids=fixture_ids(**{"crates/zygo": "x"})), {"zygo", "core"})
+        self.assertEqual(self.changed(ids=fixture_ids(**{"crates/zygo": "x", UPDATE_RS: "x"})),
+                         {"zygo", "core", "install"})
+
+    def test_item_02(self):
+        self.assertEqual(self.changed(ids=fixture_ids(**{"docs/shared.md": "x"})), {"mid", "app"})
+        self.assertEqual(self.changed(ids=fixture_ids(**{"fixtures/solo": "x"})), {"solo"})
+
+    def test_item_03(self):
+        for path in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".gitattributes", ".cargo"):
+            self.assertEqual(self.changed(ids=fixture_ids(**{path: "x"})), self.crates, path)
+        for path in (".github/workflows/ci.yml", "scripts/ci"):
+            self.assertEqual(self.changed(ids=fixture_ids(**{path: "x"})), self.crates | {"install", "premises"}, path)
+        inputs = scope.unit_inputs(self.members, (), ("prog",), TABLE, ALONE)
+        base = scope.unit_hashes(self.members, inputs, fixture_ids(), "t1", ())
+        new = scope.unit_hashes(self.members, inputs, fixture_ids(), "t1", (), schema=scope.SCHEMA + 1)
+        self.assertEqual({u for u in base if base[u] != new[u]}, set(base))
+        # The inputs of install and of premises change that unit only.
+        self.assertEqual(self.changed(ids=fixture_ids(**{"scripts/install.sh": "x"})), {"install"})
+        self.assertEqual(self.changed(ids=fixture_ids(**{"fixtures": "x"})), {"premises"})
+        self.assertEqual(self.changed(ids=fixture_ids(**{"docs/work/prog/nodes": "x"})), {"premises"})
+
+    def test_item_04(self):
+        alone = (("docs/only.md", ("core",)),)
+        base = self.hashes(ids=fixture_ids(**{"docs/only.md": "a"}), alone=alone)
+        new = self.hashes(ids=fixture_ids(**{"docs/only.md": "b"}), alone=alone)
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"core"})
+
+    def test_item_05(self):
+        self.assertEqual(self.hashes(), self.hashes())
+        self.assertEqual(self.changed(), set())
+        self.assertEqual(self.names(), self.names())
+
+    def test_item_06(self):
+        cycle = scope.members_from_metadata({
+            "workspace_root": ROOT, "workspace_members": ["a 0.1.0", "b 0.1.0", "c 0.1.0"],
+            "packages": [pkg("a", deps=["b"]), pkg("b", dev=["a"]), pkg("c")]})
+        ids = {"crates/a": "1", "crates/b": "2", "crates/c": "3"}
+        base = self.hashes(ids=ids, members=cycle)
+        self.assertEqual(set(base), {"a", "b", "c", "install", "premises"})
+        # `a` and `b` have the same closure, thus the same inputs and the same hash. A record name holds the unit.
+        self.assertEqual(base["a"], base["b"])
+        self.assertNotEqual(base["a"], base["c"])
+        new = self.hashes(ids=dict(ids, **{"crates/b": "x"}), members=cycle)
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"a", "b"})
+
+    def test_item_07(self):
+        self.assertEqual(self.changed(root="t2"), set())
+        base, new = self.hashes(whole=("solo",)), self.hashes(root="t2", whole=("solo",))
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"solo"})
+        # The hash of a whole-tree crate holds the root tree id and SCHEMA, and no other input.
+        self.assertEqual(self.hashes(ids={}, whole=("solo",))["solo"], base["solo"])
+        self.assertEqual(scope.WHOLE_TREE, ("zygo-scan",))
+
+    def test_item_08(self):
+        self.assertEqual(scope.labelled({"a": "1"}, ["a", "b"]), {"a": "1", "b": "absent"})
+        # `.cargo` is not in the fixture table. The hash is the hash of the table that gives it the id `absent`.
+        self.assertEqual(self.changed(ids=fixture_ids(**{".cargo": "absent"})), set())
+        self.assertEqual(self.changed(ids=fixture_ids(**{".cargo": "x"})), self.crates)
+        ids = fixture_ids()
+        del ids["scripts/install.ps1"]
+        self.assertEqual(self.changed(ids=ids), {"install"})
+        self.assertEqual(self.changed(ids=dict(ids, **{"scripts/install.ps1": "absent"})), {"install"})
+
+    def test_item_09(self):
+        names = self.names()
+        hashes = self.hashes()
+        # Each crate on ubuntu only; install on the three systems; premises on ubuntu and macos.
+        self.assertEqual(sorted(names), sorted(
+            [("ubuntu", n, hashes[n]) for n in self.crates]
+            + [(s, "install", hashes["install"]) for s in ("ubuntu", "macos", "windows")]
+            + [(s, "premises", hashes["premises"]) for s in ("ubuntu", "macos")]))
+        with tempfile.TemporaryDirectory() as folder:
+            remote, _ = make_remote(folder)
+            spy = Spy()
+            records, text = quiet(scope.read_records, remote, names, "main", wait=0, git=spy)
+            # A good read with the sentinel and no record ref: one fetch, no record, no warning.
+            self.assertEqual(records, {})
+            self.assertNotIn("::warning::", text)
+            self.assertEqual(text.count("record read request"), 1)
+            self.assertIn("git fetch", text)
+            self.assertEqual(len(spy.fetches()), 1)
+            fetch = spy.fetches()[0]
+            self.assertEqual(fetch[:5], ["fetch", "--depth=1", "--filter=tree:0", "--no-tags", remote])
+            self.assertEqual(fetch[5:], ["refs/ci/pass/%s/%s/%s/*:refs/got/%d/*" % (s, u, h, n)
+                                         for n, (s, u, h) in enumerate(names)]
+                             + ["refs/heads/main:refs/got/sentinel"])
+            self.assertEqual(len(fetch[5:]), len(self.crates) + 3 + 2 + 1)
+            self.assertNotIn("ls-remote", [args[0] for args, _ in spy.calls])
+            self.all_units(scope.make_plan(names, records))
+        with tempfile.TemporaryDirectory() as folder:
+            # No refspec matches (the fetch here has no sentinel refspec): the real git exits with status 1 and
+            # prints no message.
+            remote, _ = make_remote(folder)
+            spy = Spy(edit=lambda args: [a for a in args if not a.endswith(":refs/got/sentinel")])
+            first = spy(scope.fetch_args(remote, names, "main"), folder, dict(os.environ))
+            self.assertEqual((first.returncode, first.stdout, first.stderr), (1, "", ""))
+            del spy.calls[:]
+            waits = []
+            records, text = quiet(scope.read_records, remote, names, "main", wait=7, git=spy, sleep=waits.append)
+            self.assertIsNone(records)
+            self.assertEqual(len(spy.fetches()), 3)
+            self.assertEqual(waits, [7, 7])
+            self.assertEqual(text.count("record read request"), 3)
+            plan, text = quiet(scope.plan_from_read, names, records)
+            self.assertEqual(text.count("::warning::"), 1)
+            self.all_units(plan)
+        with tempfile.TemporaryDirectory() as folder:
+            # The default branch does not exist on the remote: the fetch stops with an error. A failed read.
+            remote, _ = make_remote(folder, records=names, branch=None)
+            spy = Spy()
+            records, text = quiet(scope.read_records, remote, names, "main", wait=0, git=spy)
+            self.assertIsNone(records)
+            self.assertEqual(len(spy.fetches()), 3)
+            self.all_units(quiet(scope.plan_from_read, names, records)[0])
+        # With no remote the read is a failed read, and no git process starts.
+        spy = Spy()
+        records, text = quiet(scope.read_records, "", names, "main", wait=0, git=spy)
+        self.assertIsNone(records)
+        self.assertEqual(spy.calls, [])
+
+    def test_missing_sentinel_is_a_failed_read(self):
+        names = self.names()
+        with tempfile.TemporaryDirectory() as folder:
+            remote, _ = make_remote(folder, records=names)
+            # The fetch without the sentinel refspec: exit status 0, each record ref, no sentinel ref.
+            spy = Spy(edit=lambda args: [a for a in args if not a.endswith(":refs/got/sentinel")])
+            records, text = quiet(scope.read_records, remote, names, "main", wait=0, git=spy)
+            self.assertEqual(len(spy.fetches()), 3)
+            self.assertIsNone(records)
+            self.assertEqual(text.count("exit status 0 of the fetch, no sentinel ref"), 3)
+            plan, text = quiet(scope.plan_from_read, names, records)
+            self.assertEqual(text.count("::warning::"), 1)
+            self.all_units(plan)
+
+    def test_all_recorded_gives_empty_lists(self):
+        names = self.names()
+        with tempfile.TemporaryDirectory() as folder:
+            remote, commit = make_remote(folder, records=names)
+            records, text = quiet(scope.read_records, remote, names, "main", wait=0)
+            self.assertEqual(records, {name: commit for name in names})
+            plan, text = quiet(scope.plan_from_read, names, records)
+            self.assertNotIn("::warning::", text)
+            for value in ("ubuntu-latest", "macos-latest", "windows-latest"):
+                self.assertEqual(plan[value]["crates"], [])
+                self.assertIsNone(plan[value]["install"])
+                self.assertIsNone(plan[value]["premises"])
+            self.assertEqual(scope.plan_lists(plan), ([], []))
+            self.assertEqual(json.dumps(scope.plan_lists(plan)[0]), "[]")
+            table = scope.table(names, records)
+            self.assertEqual(table.count("recorded at " + commit), len(names))
+            self.assertNotIn("| run |", table)
+
+    def test_some_recorded_gives_the_other_units(self):
+        names = self.names()
+        hashes = self.hashes()
+        there = [n for n in names if n[1] in ("core", "premises") or n[:2] == ("macos", "install")]
+        # A record of a different hash and a record of a different system do not count.
+        other = [("ubuntu", "mid", "0" * 64), ("windows", "mid", hashes["mid"])]
+        with tempfile.TemporaryDirectory() as folder:
+            remote, commit = make_remote(folder, records=there + other)
+            records, _ = quiet(scope.read_records, remote, names, "main", wait=0)
+            self.assertEqual(records, {name: commit for name in there})
+            plan = scope.make_plan(names, records)
+            self.assertEqual([c["name"] for c in plan["ubuntu-latest"]["crates"]], sorted(self.crates - {"core"}))
+            self.assertEqual([plan[v]["install"] for v in plan], [hashes["install"], None, hashes["install"]])
+            self.assertEqual([plan[v]["premises"] for v in plan], [None, None, None])
+            self.assertEqual(scope.plan_lists(plan), (["ubuntu-latest", "windows-latest"], []))
+
+    def test_labels_keep_input_sets_apart(self):
+        # The same object id at two different paths.
+        a = self.hashes(ids=fixture_ids(**{"docs/a.md": "same"}), table=(("docs/a.md", ("mid",)),))
+        b = self.hashes(ids=fixture_ids(**{"docs/b.md": "same"}), table=(("docs/b.md", ("mid",)),))
+        self.assertNotEqual(a["mid"], b["mid"])
+        self.assertEqual(a["solo"], b["solo"])
+        # A path whose name is a crate name: `tool` reads the path `solo`, or `tool` needs the crate `solo`.
+        ids = fixture_ids(solo="dir-solo")
+        path = self.hashes(ids=ids, table=(("solo", ("tool",)),))
+        meta = dict(C11_FIXTURE, packages=[pkg("tool", deps=["solo"], dev=["core"]) if p["name"] == "tool" else p
+                                           for p in C11_FIXTURE["packages"]])
+        crate = self.hashes(ids=ids, table=(), members=scope.members_from_metadata(meta))
+        self.assertNotEqual(path["tool"], crate["tool"])
+        # The same paths and ids give install and premises different hashes: the unit name is in the text.
+        self.assertNotEqual(scope.digest({"unit": "install", "inputs": {}}), scope.digest({"unit": "premises", "inputs": {}}))
+        self.assertEqual(scope.digest({"b": 1, "a": "ü"}), hashlib.sha256('{"a":"ü","b":1}'.encode("utf-8")).hexdigest())
+
+    def test_token_is_not_in_a_url_or_the_output(self):
+        names = self.names()
+        word = "word-" + "q" * 24
+        basic = base64.b64encode(("x-access-token:" + word).encode()).decode()
+        old = os.environ.get("GH_TOKEN")
+        os.environ["GH_TOKEN"] = word
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                remote, _ = make_remote(folder)
+                spy = Spy()
+                records, text = quiet(scope.read_records, remote, names, "main", word, wait=0, git=spy)
+                self.assertEqual(records, {})
+                # A failed fetch whose message holds the token and its header form.
+                bad = subprocess.CompletedProcess([], 128, "", "fatal: %s and %s in https://%s@host/x" % (word, basic, word))
+                fail = Spy(result=bad)
+                records, more = quiet(scope.read_records, remote, names, "main", word, wait=0, git=fail)
+                self.assertIsNone(records)
+                self.assertIn("fatal: *** and *** in https://***@host/x", more)
+        finally:
+            if old is None:
+                del os.environ["GH_TOKEN"]
+            else:
+                os.environ["GH_TOKEN"] = old
+        self.assertEqual(len(spy.calls), 3)
+        for args, env in spy.calls + fail.calls:
+            for arg in args:
+                self.assertNotIn(word, arg)
+                self.assertNotIn(basic, arg)
+            self.assertNotIn("GH_TOKEN", env)
+            self.assertEqual(env["GIT_CONFIG_COUNT"], "1")
+            self.assertEqual(env["GIT_CONFIG_KEY_0"], "http.extraheader")
+            self.assertEqual(env["GIT_CONFIG_VALUE_0"], "AUTHORIZATION: basic " + basic)
+        for out in (text, more):
+            self.assertNotIn(word, out)
+            self.assertNotIn(basic, out)
+        # An empty token sets no header.
+        with tempfile.TemporaryDirectory() as folder:
+            remote, _ = make_remote(folder)
+            spy = Spy()
+            quiet(scope.read_records, remote, names, "main", "", wait=0, git=spy)
+            for _, env in spy.calls:
+                self.assertEqual(env.get("GIT_CONFIG_VALUE_0"), os.environ.get("GIT_CONFIG_VALUE_0"))
+
+    def test_item_10(self):
+        for name in ("install", "premises", "Upper", "under_score", "a/b", "a b", ""):
+            members = dict(self.members, **{name: {"dir": "crates/x", "deps": set()}})
+            with self.assertRaises(SystemExit, msg=name) as caught:
+                scope.check_names(members)
+            self.assertNotIn(caught.exception.code, (0, None), name)
+        scope.check_names(self.members)
+        scope.check_names({"a-1": {}, "zygo-scan": {}})
+
+    def test_item_11(self):
+        root = repo_root()
+        paths = scope.unit_inputs({}, (), scope.programs(root), (), ())["premises"]
+        with open(os.path.join(root, "docs", "premises.md"), encoding="utf-8") as fh:
+            text = fh.read()
+        cited = premises_cited(text)
+        self.assertTrue(cited, "docs/premises.md cites no path")
+        self.assertEqual([p for p in cited if not any(scope.under(p, e) for e in paths)], [])
+        fixture = ("| P1 | evidence `fixtures/a/b.json`, `docs/premises.md`, `scripts/other/x.sh` and `crates/x/y.rs` |\n"
+                   "Text outside a table: `docs/not/read.md`\n")
+        self.assertEqual(premises_cited(fixture), ["docs/premises.md", "fixtures/a/b.json", "scripts/other/x.sh"])
+        self.assertEqual([p for p in premises_cited(fixture) if not any(scope.under(p, e) for e in paths)],
+                         ["scripts/other/x.sh"])
+
+    def test_real_tree_gives_a_hash_for_each_unit(self):
+        root = repo_root()
+        members = scope.members_from_metadata(json.loads(subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=root, check=True, capture_output=True,
+            text=True).stdout))
+        calls = []
+
+        def run(cmd, cwd):
+            calls.append(cmd[:2])
+            return scope.run(cmd, cwd)
+
+        hashes = scope.real_hashes(root, members, run)
+        # The number of git processes is constant.
+        self.assertEqual(calls, [["git", "rev-parse"], ["git", "ls-tree"]])
+        self.assertEqual(set(hashes), set(members) | {"install", "premises"})
+        self.assertEqual(len(scope.record_names(hashes)), len(members) + 3 + 2)
+        self.assertGreater(len(set(hashes.values())), len(members) // 2)
+
+    def test_plan_command_with_no_repository_plans_each_unit(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scope.py")
+        with tempfile.TemporaryDirectory() as folder:
+            env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_REPOSITORY")}
+            env["GITHUB_OUTPUT"] = os.path.join(folder, "output")
+            env["GITHUB_STEP_SUMMARY"] = os.path.join(folder, "summary")
+            done = subprocess.run([sys.executable, script, "plan"], cwd=repo_root(), env=env, capture_output=True,
+                                  text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stdout.count("::warning::"), 1)
+            self.assertNotIn("record read request", done.stdout)
+            rows = [line for line in done.stdout.splitlines() if line.startswith("| ") and line.endswith("| run |")]
+            with open(env["GITHUB_OUTPUT"], encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            self.assertEqual([line.split("=", 1)[0] for line in lines], ["plan", "test_os", "premises_os"])
+            out = {line.split("=", 1)[0]: json.loads(line.split("=", 1)[1]) for line in lines}
+            crates = out["plan"]["ubuntu-latest"]["crates"]
+            self.assertEqual(len(rows), len(crates) + 3 + 2)
+            self.assertIn("zygo-scan", [c["name"] for c in crates])
+            self.assertEqual(out["test_os"], ["ubuntu-latest", "macos-latest", "windows-latest"])
+            self.assertEqual(out["premises_os"], ["ubuntu-latest", "macos-latest"])
+            with open(env["GITHUB_STEP_SUMMARY"], encoding="utf-8") as fh:
+                summary = fh.read()
+            for row in rows:
+                self.assertIn(row, summary)
+
+
+PREMISES_CITED = re.compile(r"`((?:fixtures|docs|scripts)/[^` ]+)`")
+
+
+def premises_cited(text):
+    """The paths that the table rows of the text cite in backticks, with the pattern of scripts/check-premises.sh.
+    That script opens the paths of the evidence cell of each row of a table, and of no other text."""
+    rows = [line for line in text.splitlines() if line.startswith("|")]
+    return sorted(set(PREMISES_CITED.findall("\n".join(rows))))
 
 
 if __name__ == "__main__":

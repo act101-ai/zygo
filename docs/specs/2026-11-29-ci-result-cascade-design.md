@@ -116,13 +116,15 @@ It replaces the diff-base logic of the `scope` job (`ci.yml:71-106`: `BASE_REF`,
 
 | Unit | What runs | Systems |
 |---|---|---|
-| One for each workspace member (16 after C§6.4) | `cargo test --locked --no-fail-fast -p <crate>`, one call for each crate | ubuntu, macos, windows |
+| One for each workspace member (16 after C§6.4) | `cargo test --locked --no-fail-fast -p <crate>`, one call for each crate | ubuntu |
 | `install` | `scripts/test-install.sh` (ubuntu, macos), `scripts/test-install.ps1` (windows) (`ci.yml:154-159`) | ubuntu, macos, windows |
 | `premises` | The steps of the `premises` job (`ci.yml:177-192`). Each system keeps its steps: `Premise check tests` runs on Ubuntu only (`ci.yml:181-183`). | ubuntu, macos |
 
 The name of a crate unit is the package name. `install` and `premises` are reserved names. `scope.py` stops with an error if a member has a reserved name or a name that does not match `^[a-z0-9-]+$`.
 
-There are 53 (unit, system) pairs: 16 x 3 + 3 + 2.
+The crate units run on Linux only **(operator)**: the unit tests of the workspace members do not run on macOS and Windows. `install` and `premises` keep their systems.
+
+There are 21 (unit, system) pairs: 16 + 3 + 2.
 
 `scope-test` stays a job that always runs (`ci.yml:120-127`, about 2 seconds for 21 tests). It has no record.
 
@@ -175,12 +177,12 @@ The change:
 - The `[[test]]` entry leaves `crates/zygo/Cargo.toml`. The other dependencies of `zygo` stay: other tests of `zygo` use `walkdir` (`crates/zygo/tests/decision_gate.rs:300`).
 - The input of the unit is the whole tree: the root tree id. `scope.py` gets a table of whole-tree crates with one entry, `zygo-scan`. The hash of `zygo-scan` is SHA-256 of `SCHEMA` and the root tree id. The root tree id holds each file of the tree, so it also holds the inputs of `zygo-config` and of its closure, as the closure rule of C§6.3 requires.
 - `SCAN_CRATE`, its branch in `select()` and the `OUTSIDE_READS` line `scope.py:73` go away.
-- The scan keeps its three systems.
+- The scan runs on ubuntu, as each crate unit does (C§6.2).
 
 Effects:
 
 - A change outside `crates/` runs the scan (seconds of test time, after the build of `zygo-config` and `zygo-core`), not all tests of `zygo`.
-- Each change to a tracked file changes the root tree id, so the scan runs for each new tree, on three systems. Each system thus has a test leg for each new tree. A leg with the scan only does a checkout, a cache restore, the build of `zygo-config` and `zygo-core` (from the cache when they did not change) and one test binary. This is much less than all tests of `zygo`.
+- Each change to a tracked file changes the root tree id, so the scan runs for each new tree, on ubuntu. The Ubuntu test leg thus runs for each new tree. A leg with the scan only does a checkout, a cache restore, the build of `zygo-config` and `zygo-core` (from the cache when they did not change) and one test binary. This is much less than all tests of `zygo`.
 - The scan covers `docs/` in the run of the docs change (C§6.7, D11). Today a docs-only change never starts the scan (`scope.py:41`).
 
 The command to run the scan becomes `cargo test -p zygo-scan`. No document, spec or conformance file cites `cargo test -p zygo --test forbidden_content` (`git grep` finds none). The references to the file are `CLAUDE.md:36`, `scripts/check-premises.sh:344`, `tools/test-edits/src/main.rs:2420` and `scripts/ci/scope.py:19,39,73`, `scripts/ci/scope_test.py:73`. If the file stays at `tests/forbidden_content.rs`, only `CLAUDE.md:36` and the two `scripts/ci/` files change.
@@ -212,7 +214,7 @@ The cost of the store: each `git push` to the repository, from a developer or fr
 
 **D7 (author).**
 
-**`scope` job** (read token, Ubuntu). It computes all unit hashes first. This gives at most 53 record names. Then it reads those records and writes the plan.
+**`scope` job** (read token, Ubuntu). It computes all unit hashes first. This gives at most 21 record names. Then it reads those records and writes the plan.
 
 The read is one `git fetch` in an empty scratch repository, with one refspec for each name and one sentinel refspec:
 
@@ -237,7 +239,7 @@ Outputs:
 | Output | Content |
 |---|---|
 | `plan` | JSON. For each matrix value (`ubuntu-latest`, `macos-latest`, `windows-latest`): `system`; `crates` (the crate units with no record, each with its hash, sorted by name); `install` (the hash, or null); `premises` (the hash, or null). |
-| `test_os` | JSON list of the matrix values with a non-empty `crates` or with `install`. |
+| `test_os` | JSON list of the matrix values with a non-empty `crates` or with `install`. The `crates` of `macos-latest` and of `windows-latest` are always empty (C§6.2), so those two values are in the list only when `install` is in their plan. |
 | `premises_os` | JSON list of the matrix values with `premises`. |
 
 The job prints a table, also to the job summary: unit, system, hash, and `recorded at <commit>` or `run`.
@@ -262,7 +264,7 @@ The leg fails when a step failed. Thus a failed unit makes the leg and the run r
 - `continue-on-error: true` on the job, and the script exits 0 in each case. `record` never makes a run red and never stops a release. Each problem is a warning annotation.
 - Input. The plan, the results of `scope` and `scope-test`, and the evidence commit come in through `env`. The result lists come in as files (`actions/download-artifact`, pattern `ci-result-*`). No expression is put into the text of the script.
 - It writes nothing unless `scope` and `scope-test` have the result `success`. A failed `scope-test` means that the input table can be incomplete (`ci.yml:116-119`), so a hash from that tree proves nothing.
-- Validation. A line is used only when it has three fields, the system is one of `ubuntu`, `macos`, `windows`, the unit matches `^[a-z0-9-]+$`, the hash matches `^[0-9a-f]{64}$`, and the plan holds the same unit with the same hash for that system. The evidence commit must match `^[0-9a-f]{40}$`. All other input is dropped with a warning. More than 53 lines after validation: the job writes nothing.
+- Validation. A line is used only when it has three fields, the system is one of `ubuntu`, `macos`, `windows`, the unit matches `^[a-z0-9-]+$`, the hash matches `^[0-9a-f]{64}$`, and the plan holds the same unit with the same hash for that system. The evidence commit must match `^[0-9a-f]{40}$`. All other input is dropped with a warning. More than 21 lines after validation: the job writes nothing.
 - A record is written only for a line of a result list. `record` reads no job conclusion and no job name. A planned unit that is in no list gets no record, if it failed or not: a skipped step, a wrong key in the plan, a lost artifact.
 - Write. The job makes an empty repository and fetches the evidence commit with `--depth=1 --filter=tree:0` (one commit, no files). One `git push --porcelain` then holds one refspec `<evidence commit>:refs/ci/pass/<system>/<unit>/<hash>/r` for each record. The push is not atomic, so a ref that the server rejects does not stop the others. The script reads the status of each ref from the porcelain output: a new ref is written; a ref that exists already at the same commit is success (present); a ref that the server rejects is a warning (refused): if that record does not exist, the next run tests that unit again. A failed fetch or a failed push is a warning. Cost: the push gets the full ref list from the server (C-C8, C§6.5); the server has the commit already, so the push sends no file. The measurement of C§11.3 item 4 gives this cost.
 - Token. The write token comes in through the environment and goes to git as an `http.extraheader` in the environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0`). It is not in a remote URL, because git prints the URL, and the script never prints it.
@@ -296,10 +298,10 @@ Reason: with the filters, a docs-only merge leaves a tree on `main` that no run 
 The hash now decides the cost of a docs change:
 
 - `scope`, `scope-test` and `record`: seconds.
-- The scan unit on three systems, because the tree is new.
+- The scan unit on ubuntu, because the tree is new.
 - Only the units that read the changed file. `README.md`: `zygo-proxy` and its dependents. A file in `docs/specs/` or a work node file: `premises`. A file that no table names: no other unit.
 
-What the operator sees: a docs-only pull request now has a CI run with three short test legs. `CLAUDE.md:14` says that such a change starts no CI; the build corrects it.
+What the operator sees: a docs-only pull request now has a CI run with one short test leg. `CLAUDE.md:14` says that such a change starts no CI; the build corrects it.
 
 **D9 (author).** The expected release flow:
 
@@ -318,7 +320,7 @@ One full test run in place of three.
 
 **D10 (operator).** Deletion is part of this design. A scheduled workflow deletes each record whose evidence commit has a committer date older than 14 days.
 
-The failure that it prevents: a ref count with no limit. A run writes up to 53 refs, and nothing else removes them. The cost of each ref is real and it is not in the record read: each `git push` of each developer gets the full ref list (C§6.5), and so does each operation that lists refs (`git ls-remote`, a mirror clone).
+The failure that it prevents: a ref count with no limit. A run writes up to 21 refs, and nothing else removes them. The cost of each ref is real and it is not in the record read: each `git push` of each developer gets the full ref list (C§6.5), and so does each operation that lists refs (`git ls-remote`, a mirror clone).
 
 The workflow, `.github/workflows/ci-prune.yml`:
 
@@ -349,7 +351,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 **7.1 Normal pull request.** `scope` hashes the merge tree. The scan unit and each unit with a changed hash have no record. Each leg runs its crates one by one and uploads its result list. `record` checks each line against the plan and creates one ref for each line.
 
-**7.2 Docs-only pull request.** The workflow starts (D11). The plan holds the scan unit on three systems, and the units that read the changed file, if any. Three short legs run. `record` writes the scan records. After the merge with `main` not moved, the push run finds each record and runs no leg.
+**7.2 Docs-only pull request.** The workflow starts (D11). The plan holds the scan unit on ubuntu, and the units that read the changed file, if any. One short leg runs. `record` writes the scan records. After the merge with `main` not moved, the push run finds each record and runs no leg.
 
 **7.3 Second run on the same commit.** All hashes have records. `scope`, `scope-test` and `record` run. No artifact exists, or only lists of an earlier attempt whose lines are not in the new plan. `record` writes nothing and passes.
 
@@ -385,7 +387,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 **7.19 `scope` fails.** No plan exists. The legs are skipped and the run is red. `record` writes nothing.
 
-**7.20 A change to `scripts/ci/` or to `ci.yml`.** These are mechanism inputs. Each hash changes, so no old record matches. A change to the mechanism cannot use old records to pass. The run is a full run of all 53 pairs.
+**7.20 A change to `scripts/ci/` or to `ci.yml`.** These are mechanism inputs. Each hash changes, so no old record matches. A change to the mechanism cannot use old records to pass. The run is a full run of all 21 pairs.
 
 **7.21 A docs change that is an input of a unit.** The change starts its own run (D11), and that run tests the unit. Example: this document is in `docs/specs/`, an input of `premises`. With this design, the pull request of such a document runs `premises` itself.
 
@@ -417,8 +419,8 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 | One `cargo test` call for all planned crates | The features of a crate then depend on the other crates of the plan, and the call gives no result for each crate. |
 | One `git ls-remote` for the record read | Its pattern does not filter on the server (C-C8). The cost grows with each ref of the repository. |
 | GraphQL for the read (`ref(qualifiedName:)`) and for the write (`createRef`) | The first design. GitHub GraphQL does not accept and does not return a ref below `refs/ci/` (run 46388848188). |
-| One REST request for each name in the record read | It works (run 46388848188), but it is 53 requests in each `scope` run against the limit of 1,000 requests an hour of the workflow token, and a failed read makes a full run. It is the fallback of P2. |
-| One REST call for each ref in `record` | Up to 53 write requests in one run. One push is one call. |
+| One REST request for each name in the record read | It works (run 46388848188), but it is 21 requests in each `scope` run against the limit of 1,000 requests an hour of the workflow token, and a failed read makes a full run. It is the fallback of P2. |
+| One REST call for each ref in `record` | Up to 21 write requests in one run. One push is one call. |
 | A red run when a record write fails | A missing record costs one test. A red `record` job can stop a release for a fault that is not in the code. |
 | No deletion of records | About 3,000 new refs a day at the assumed rate (C§6.8), with no limit. |
 | Deletion by the age of the record, not of the evidence commit | A ref has no creation date. The date would need a second store or an object for each record. |
@@ -480,11 +482,11 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 "The record exists" means, with refs: `gh api repos/R/git/ref/ci/pass/<system>/<unit>/<hash>/r` exits 0. With the artifact store: `gh api 'repos/R/actions/artifacts?name=pass.<system>.<unit>.<hash>&per_page=100' --jq .total_count` prints 1 or more.
 
 1. Second run. After a green run, `gh run rerun <id>`. In the new attempt, the jobs with the conclusion `success` are `scope`, `scope-test` and `record`, and no other job has a step that ran. The latest `completedAt` minus the earliest `startedAt` of the jobs of that attempt is less than 120 seconds.
-2. One crate. A change to one file in `tools/test-edits/`: each system has one test leg, and the log of its `Test` step shows exactly two cargo calls, `-p zygo-scan` and `-p zygo-test-edits`.
-3. Docs. A change to one docs file that no table names: each leg runs `-p zygo-scan` only, and no premises leg runs. A change to `README.md`: the legs also run `zygo-proxy` and each crate that depends on it.
-4. Failed crate. A commit that makes one test of one crate fail on one system: for that system, the record of the failed crate does not exist and the record of each other planned crate exists. The records of the other two systems exist. The run is red.
+2. One crate. A change to one file in `tools/test-edits/`: the run has one test leg, on Ubuntu, and the log of its `Test` step shows exactly two cargo calls, `-p zygo-scan` and `-p zygo-test-edits`.
+3. Docs. A change to one docs file that no table names: the Ubuntu test leg runs `-p zygo-scan` only, no other test leg runs, and no premises leg runs. A change to `README.md`: the leg also runs `zygo-proxy` and each crate that depends on it.
+4. Failed crate. A commit that makes one test of one crate fail: the record of the failed crate does not exist and the record of each other planned crate exists. The records of the planned `install` and `premises` units of the other systems exist. The run is red.
 5. Bad list. A commit whose test leg adds three lines to its result list (a unit name with `/`, a hash of 10 digits, a unit that is not in the plan): the log of `record` has three "dropped" warnings, the job is green, and `git ls-remote origin 'refs/ci/*'` shows no ref from those lines. The builder removes the commit.
-6. Read method. The log of `scope` shows one `git fetch` for the record read (P2 yes), or at most 53 REST requests (P2 no). It shows no `git ls-remote`.
+6. Read method. The log of `scope` shows one `git fetch` for the record read (P2 yes), or at most 21 REST requests (P2 no). It shows no `git ls-remote`.
 7. Write method. The log of `record` shows one `git push` (P1 yes), or uploads (artifact store). No log of the run shows the token.
 8. Called workflow, with nothing published. The build pull request holds a temporary file `.github/workflows/ci-call-probe.yml`: trigger `pull_request`; job `ci` with `uses: ./.github/workflows/ci.yml` and `permissions: contents: write`; job `after` with `needs: ci` and one `echo` step. Check: in an attempt where each unit has a record, the jobs of the called workflow are `scope`, `scope-test` and `record`, and `after` has the conclusion `success`. This decides P3; if P3 is no, `after` passes with the `if` of P3. The builder removes the file in a later commit of the same pull request, before the merge.
 9. Fork. A pull request from a fork: `record` has the conclusion `skipped`.
@@ -514,12 +516,12 @@ The builder checked P1 cases 1 and 2 and the first form of P2 first, before all 
 **The artifact store** (the fallback of P1 and P5). All other decisions hold.
 
 - Write: `record` uploads one artifact for each record, name `pass.<system>.<unit>.<hash>`, retention 14 days. It needs no write token.
-- Read: `scope` asks `GET /repos/{owner}/{repo}/actions/artifacts?name=<name>&per_page=100` for each name, at most 53 requests. It takes an artifact only when it is not expired and the head repository of its run is this repository, because a fork run can upload an artifact too.
+- Read: `scope` asks `GET /repos/{owner}/{repo}/actions/artifacts?name=<name>&per_page=100` for each name, at most 21 requests. It takes an artifact only when it is not expired and the head repository of its run is this repository, because a fork run can upload an artifact too.
 - `ci-prune.yml` is not built. `release.yml` gives the call no write permission.
 
 | Premise | If yes | If no |
 |---|---|---|
-| **P2** The fetch read of C§6.6 works on a runner, with the default read token and the git of the runner: exit status 0, the sentinel ref, and one ref for each name that has a record. The probe of 2026-11-30 was from a developer machine. The first full run of the build checks it (C§11.2 item 6). | D7 as written. | `scope` reads with `GET /repos/{owner}/{repo}/git/ref/ci/pass/<system>/<unit>/<hash>/r` for each name: at most 53 requests, not paged, HTTP 404 means no record. Run 46388848188 confirmed this REST read on a runner, for the name without `/r`. If this read does not work too: the plan holds all units in each run (safe direction), and the store moves to artifacts. |
+| **P2** The fetch read of C§6.6 works on a runner, with the default read token and the git of the runner: exit status 0, the sentinel ref, and one ref for each name that has a record. The probe of 2026-11-30 was from a developer machine. The first full run of the build checks it (C§11.2 item 6). | D7 as written. | `scope` reads with `GET /repos/{owner}/{repo}/git/ref/ci/pass/<system>/<unit>/<hash>/r` for each name: at most 21 requests, not paged, HTTP 404 means no record. Run 46388848188 confirmed this REST read on a runner, for the name without `/r`. If this read does not work too: the plan holds all units in each run (safe direction), and the store moves to artifacts. |
 | **P3** When jobs inside a called workflow are skipped and no job failed, the calling job has the result `success`, and a job with `needs: ci` runs. Checked by C§11.2 item 8. | D8 as written. | `build` gets `if: ${{ !failure() && !cancelled() }}`. |
 | **P4** A scheduled workflow with `contents: write` can delete a ref under `refs/ci/` with `git push --delete`. Checked after the merge by C§11.3 item 2, on the probe prefix. | D10 as written. | The job deletes with `DELETE /repos/{owner}/{repo}/git/refs/<ref>`, one request for each ref, and stops a run at 500 deletions; the next run continues. |
 | **P5** After 7 days of measurement (C§11.3 item 4), the steady count is 20,000 record refs or less and the ref list of the repository is 2 MB or less. At about 140 bytes a record, 2 MB is about 14,000 records. | D10 as written: 14 days. | The limit becomes 7 days (the default of `days`). The builder measures 7 more days. If one of the two values is still above its limit: the store moves to artifacts, and the builder deletes all refs below `refs/ci/pass/`. |
@@ -532,3 +534,4 @@ None.
 
 - 2026-11-30, C§6.4: the dependencies of `zygo-scan`. The first text gave `regex`, `sha2` and `walkdir` and no dependency on a member. `tests/forbidden_content.rs` also uses `hex`, `tempfile` and `zygo_config::builtin_patterns()`. Decided by the audit of the work graph (pull request #302, decision G1); it is the author's call until the operator approves it. Reason: the scan must keep each check that it has today.
 - 2026-11-30, C§6.1, C§6.5, C§6.6, C§6.8, C§7 (first paragraph, 7.13, 7.15, 7.24), C§8, C§10, C§11.1 item 9, C§11.2 (the record command; items 6 and 7), C§12 (first paragraph, P1, P2): the read is one `git fetch` with a sentinel refspec, the write is one `git push`, and a record name ends with `/r`. GraphQL is not used. Decided by the controller of the work graph after the results of node CI-1 (run 46388848188: GitHub GraphQL does not accept and does not return a ref below `refs/ci/`) and a probe of the fetch from the controller session; it is the author's call until the operator approves it. Reason: the REST read, which the probe confirmed, is 53 requests in each `scope` run against 1,000 requests an hour, and a failed read makes a full run; the fetch is one call with no API limit, and its cost does not grow with the stored records. The sentence that the write "sends no git object and reads no ref list" was false for a push and is corrected: a push gets the full ref list.
+- 2026-11-30, C§6.2, C§6.4, C§6.6, C§6.7 (D11), C§6.8, C§7 (7.2, 7.20), C§8, C§11.2 (items 2, 3, 4, 6), C§12 (the artifact store, P2): the crate units run on ubuntu only, and there are 21 (unit, system) pairs (16 + 3 + 2) where the text gave 53. `install` and `premises` keep their systems. Decided by the operator. Reason: CI cost; unit tests on Linux only.

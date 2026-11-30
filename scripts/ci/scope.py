@@ -19,13 +19,39 @@ Last, two crates are added alone (not their dependents), because only one of the
   - zygo-scan (SCAN_CRATE), when a changed file is outside crates/ and outside docs/, and with each selection that has
     one crate or more (tests/forbidden_content.rs scans every tracked file).
 A file under docs/ that no table names selects nothing.
+
+Usage: scope.py plan                (the plan mode; docs/specs/2026-11-29-ci-result-cascade-design.md, C§6.2 to C§6.6)
+
+The plan mode computes one input hash for each unit from git object ids of HEAD, reads the pass records of these
+hashes with one `git fetch`, and gives the units that have no record. The units and their systems:
+  - one for each workspace member (the package name), on ubuntu only;
+  - install, on ubuntu, macos and windows;
+  - premises, on ubuntu and macos.
+Environment: GH_TOKEN (the token of the read; it can be empty), GITHUB_REPOSITORY (<owner>/<repo>; with none the read
+is a failed read), GITHUB_SERVER_URL (default https://github.com), CI_DEFAULT_BRANCH (default main), GITHUB_OUTPUT and
+GITHUB_STEP_SUMMARY (files to append to, when set).
+Output: a table on stdout and in GITHUB_STEP_SUMMARY (unit, system, hash, `recorded at <commit>` or `run`); one line
+`record read request: git fetch, <n> refspecs` on stdout for each fetch; three lines in GITHUB_OUTPUT:
+  plan=<JSON>          {"ubuntu-latest": {"system": "ubuntu", "crates": [{"name": ..., "hash": ...}], "install": <hash
+                       or null>, "premises": <hash or null>}, "macos-latest": {...}, "windows-latest": {...}}
+  test_os=<JSON>       the matrix values with a crate or with install in the plan
+  premises_os=<JSON>   the matrix values with premises in the plan
+A failed read (three failed tries) gives the plan with each unit for each system and one `::warning::` line.
+Exit status: 0 after a good read and after a failed read; 1 when a member has a reserved name or a name outside
+^[a-z0-9-]+$.
 """
 
 import argparse
+import base64
+import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import tomllib
 
 # A change to one of these files, or to a file under one of these folders, can change every crate.
@@ -37,9 +63,10 @@ ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 # include_str!/include_bytes!, CARGO_MANIFEST_DIR joins, repository-root helpers and Cargo target paths.
 # scope_test.py scans the crate sources and fails when a crate reads a path that this table does not cover.
 # Known exception: tests/forbidden_content.rs (crate zygo-scan) reads every tracked file with `git ls-files`; it is not
-# listed per file. select() adds zygo-scan alone (SCAN_CRATE) for a changed file outside crates/ and docs/, and to
-# each selection that has one crate or more. Thus the scan runs for each change that runs a test. A change that selects
-# no crate (a file under docs/ that no table names, a file under crates/ outside every member) runs no scan, as before.
+# listed per file, and zygo-scan is in WHOLE_TREE. In the diff mode, select() adds zygo-scan alone (SCAN_CRATE) for a
+# changed file outside crates/ and docs/, and to each selection that has one crate or more. Thus the scan runs for each
+# change that runs a test. A change that selects no crate (a file under docs/ that no table names, a file under crates/
+# outside every member) runs no scan in the diff mode. In the plan mode the scan runs for each new tree.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
 # docs/conformance.json, the docs/premises.md and docs/live-checks.md headers and fixtures/<client>/; these are listed.
 # The `crates/<crate>/...` paths that their evidence cites (the whole crates/<crate>/ folder for a cited test there)
@@ -75,8 +102,10 @@ OUTSIDE_READS = (
     ("crates/zygo-scan", ("zygo",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
-    ("tests/forbidden_content.rs", ("zygo-scan",)),
 )
+
+# The whole-tree crates: the input of each is the root tree id (C§6.4).
+WHOLE_TREE = ("zygo-scan",)
 
 
 CONFORMANCE_DIR = "docs/conformance"
@@ -234,7 +263,250 @@ def changed_files(base, root):
     return split_z(out)
 
 
+# ---- The plan mode (spec C§6.2 to C§6.6) ----
+
+# The operator increases SCHEMA by one to make each record invalid.
+SCHEMA = 1
+# The record store: `refs` (a record is a git ref) or `artifacts`.
+STORE = "refs"
+
+SYSTEMS = ("ubuntu", "macos", "windows")
+# The units that are not crates, with their systems. Their names are reserved. A crate unit runs on CRATE_SYSTEMS.
+RESERVED = {"install": ("ubuntu", "macos", "windows"), "premises": ("ubuntu", "macos")}
+CRATE_SYSTEMS = ("ubuntu",)
+UNIT_NAME = re.compile(r"[a-z0-9-]+")
+
+# The inputs of each unit, and the inputs of each crate unit but a whole-tree crate. A root entry whose name starts
+# with `rust-toolchain` is a build input too.
+MECHANISM_INPUTS = (".github/workflows/ci.yml", "scripts/ci")
+BUILD_INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo", ".gitattributes")
+INSTALL_INPUTS = ("scripts/install.sh", "scripts/install.ps1", "scripts/test-install.sh", "scripts/test-install.ps1",
+                  "crates/zygo/src/cmd/update.rs")
+# The paths that the premises job reads. docs/work/<program>/nodes of each program is an input too.
+# scope_test.py fails when docs/premises.md cites a path outside this list.
+PREMISES_INPUTS = ("scripts/check-premises.sh", "scripts/test-check-premises.sh", "scripts/premises", "fixtures",
+                   "docs/premises.md", "docs/specs", "docs/live-checks.md", "docs/conformance.md")
+WORK_DIR = "docs/work"
+
+RECORD_PREFIX = "refs/ci/pass/"
+SENTINEL = "refs/got/sentinel"
+
+
+def check_names(members):
+    """Stops with an error when a member has a reserved name or a name that cannot be part of a record name."""
+    for name in sorted(members):
+        if name in RESERVED or not UNIT_NAME.fullmatch(name):
+            sys.exit("scope.py: the member name '%s' is reserved or does not match ^[a-z0-9-]+$" % name)
+
+
+def closure(name, members):
+    """`name` and each member that it reaches through its dependencies. A cycle ends."""
+    out, todo = set(), [name]
+    while todo:
+        n = todo.pop()
+        if n not in out:
+            out.add(n)
+            todo += members[n]["deps"]
+    return out
+
+
+def programs(root):
+    """The names of the folders in docs/work/ of the work tree."""
+    folder = os.path.join(root, WORK_DIR)
+    if not os.path.isdir(folder):
+        return ()
+    return tuple(sorted(n for n in os.listdir(folder) if os.path.isdir(os.path.join(folder, n))))
+
+
+def unit_inputs(members, toolchain, work_programs, outside_reads, alone_reads):
+    """The input paths: {"mechanism", "build", "install", "premises": lists; "own", "alone": {crate: list}}."""
+    own = {name: [m["dir"]] + [e for e, crates in outside_reads if name in crates] for name, m in members.items()}
+    alone = {name: [e for e, crates in alone_reads if name in crates] for name in members}
+    return {
+        "mechanism": list(MECHANISM_INPUTS),
+        "build": list(BUILD_INPUTS) + list(toolchain),
+        "install": list(INSTALL_INPUTS),
+        "premises": list(PREMISES_INPUTS) + [WORK_DIR + "/" + p + "/nodes" for p in work_programs],
+        "own": own,
+        "alone": alone,
+    }
+
+
+def labelled(ids, paths):
+    """{path: object id}; a path with no object is `absent`."""
+    return {p: ids.get(p, "absent") for p in paths}
+
+
+def digest(value):
+    """SHA-256 of the JSON text of `value`: sorted keys, no optional space, UTF-8."""
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def unit_hashes(members, inputs, ids, root_tree, whole_tree=WHOLE_TREE, schema=SCHEMA):
+    """{unit: input hash} for each member, `install` and `premises`. `ids` is {path: object id} of HEAD."""
+    mechanism = labelled(ids, inputs["mechanism"])
+    hashes = {}
+    for name in members:
+        if name in whole_tree:
+            hashes[name] = digest({"unit": "whole-tree", "schema": schema, "tree": root_tree})
+            continue
+        # A member in the root folder has the root tree as its directory.
+        crates = {n: labelled(dict(ids, **{"": root_tree}), inputs["own"][n]) for n in closure(name, members)}
+        propagating = digest({"unit": "crate", "schema": schema, "mechanism": mechanism,
+                              "build": labelled(ids, inputs["build"]), "crates": crates})
+        hashes[name] = digest({"unit": "test", "propagating": propagating,
+                               "alone": labelled(ids, inputs["alone"][name])})
+    for unit in RESERVED:
+        hashes[unit] = digest({"unit": unit, "schema": schema, "mechanism": mechanism,
+                               "inputs": labelled(ids, inputs[unit])})
+    return hashes
+
+
+def real_hashes(root, members, run_cmd=None):
+    """The unit hashes of the checked-out HEAD, with two git processes."""
+    run_cmd = run_cmd or run
+    toolchain = sorted(n for n in os.listdir(root) if n.startswith("rust-toolchain"))
+    inputs = unit_inputs(members, toolchain, programs(root), OUTSIDE_READS, conformance_reads(root))
+    paths = set(inputs["mechanism"] + inputs["build"] + inputs["install"] + inputs["premises"])
+    for group in ("own", "alone"):
+        for entries in inputs[group].values():
+            paths.update(entries)
+    root_tree = run_cmd(["git", "rev-parse", "HEAD^{tree}"], root).strip()
+    listed = run_cmd(["git", "ls-tree", "-z", "HEAD", "--"] + sorted(p for p in paths if p), root)
+    ids = {}
+    for line in listed.split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            ids[path] = meta.split()[2]
+    return unit_hashes(members, inputs, ids, root_tree)
+
+
+def record_names(hashes):
+    """The (system, unit, hash) of each (unit, system) pair, sorted. A record name is
+    refs/ci/pass/<system>/<unit>/<hash>/r."""
+    return sorted((system, unit, h) for unit, h in hashes.items() for system in RESERVED.get(unit, CRATE_SYSTEMS))
+
+
+def fetch_args(remote, names, branch):
+    """The one fetch of the record read: one pattern refspec for each name, and the sentinel refspec."""
+    specs = ["%s%s/%s/%s/*:refs/got/%d/*" % (RECORD_PREFIX, s, u, h, n) for n, (s, u, h) in enumerate(names)]
+    return ["fetch", "--depth=1", "--filter=tree:0", "--no-tags", remote] + specs + ["refs/heads/%s:%s" % (branch, SENTINEL)]
+
+
+def git_call(args, cwd, env):
+    return subprocess.run(["git"] + list(args), cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def read_records(remote, names, branch, secret="", tries=3, wait=5, git=git_call, sleep=time.sleep):
+    """{name: evidence commit} for each name that has a record, or None after a failed read.
+
+    A good read is: the fetch has exit status 0, and the sentinel ref exists. Each other result is a failed try (a
+    fetch with no ref that matches has exit status 1 and no message). The token goes to git as a header in the
+    environment. It is in no argument and no URL, and it is not printed."""
+    if not remote:
+        print("scope: no repository is given (GITHUB_REPOSITORY), so no record is read", flush=True)
+        return None
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    env.pop("GH_TOKEN", None)
+    hidden = []
+    if secret:
+        basic = base64.b64encode(("x-access-token:" + secret).encode()).decode()
+        hidden = [secret, basic]
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "http.extraheader"
+        env["GIT_CONFIG_VALUE_0"] = "AUTHORIZATION: basic " + basic
+    args = fetch_args(remote, names, branch)
+    for n in range(tries):
+        if n:
+            sleep(wait)
+        work = tempfile.mkdtemp()
+        try:
+            git(["init", "--quiet", "--bare", "."], work, env)
+            print("record read request: git fetch, %d refspecs" % (len(names) + 1), flush=True)
+            result = git(args, work, env)
+            refs = {}
+            if result.returncode == 0:
+                listed = git(["for-each-ref", "--format=%(refname) %(objectname)", "refs/got"], work, env)
+                refs = dict(line.split(" ", 1) for line in listed.stdout.splitlines())
+            if SENTINEL in refs:
+                return {name: refs["refs/got/%d/r" % i] for i, name in enumerate(names) if "refs/got/%d/r" % i in refs}
+            text = result.stderr.strip()
+            for word in hidden:
+                text = text.replace(word, "***")
+            if text:
+                print(text)
+            print("scope: record read try %d failed: exit status %d of the fetch%s" % (
+                n + 1, result.returncode, "" if result.returncode else ", no sentinel ref"), flush=True)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    return None
+
+
+def make_plan(names, records):
+    """The plan: for each matrix value, the units with no record. `records` None (a failed read) gives each unit."""
+    plan = {s + "-latest": {"system": s, "crates": [], "install": None, "premises": None} for s in SYSTEMS}
+    for name in names:
+        system, unit, h = name
+        if records is not None and name in records:
+            continue
+        if unit in RESERVED:
+            plan[system + "-latest"][unit] = h
+        else:
+            plan[system + "-latest"]["crates"].append({"name": unit, "hash": h})
+    for leg in plan.values():
+        leg["crates"].sort(key=lambda c: c["name"])
+    return plan
+
+
+def plan_from_read(names, records):
+    """The plan, with the warning annotation after a failed read."""
+    if records is None:
+        print("::warning::scope: the record read failed; the plan holds each unit for each system", flush=True)
+    return make_plan(names, records)
+
+
+def plan_lists(plan):
+    """(test_os, premises_os): the matrix values with a crate or with install, and those with premises."""
+    return ([v for v, leg in plan.items() if leg["crates"] or leg["install"]],
+            [v for v, leg in plan.items() if leg["premises"]])
+
+
+def table(names, records):
+    rows = ["| unit | system | hash | state |", "|---|---|---|---|"]
+    for name in sorted(names, key=lambda n: (n[1], SYSTEMS.index(n[0]))):
+        system, unit, h = name
+        state = "recorded at " + records[name] if records is not None and name in records else "run"
+        rows.append("| %s | %s | %s | %s |" % (unit, system, h, state))
+    return "\n".join(rows) + "\n"
+
+
+def append(path, text):
+    if path:
+        with open(path, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+
+def plan_main():
+    root = run(["git", "rev-parse", "--show-toplevel"], os.getcwd()).strip()
+    members = members_from_metadata(json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps"], root)))
+    check_names(members)
+    names = record_names(real_hashes(root, members))
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    remote = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/") + "/" + repo if repo else ""
+    records = read_records(remote, names, os.environ.get("CI_DEFAULT_BRANCH") or "main", os.environ.get("GH_TOKEN", ""))
+    plan = plan_from_read(names, records)
+    test_os, premises_os = plan_lists(plan)
+    text = table(names, records)
+    print(text, end="", flush=True)
+    append(os.environ.get("GITHUB_STEP_SUMMARY"), text)
+    append(os.environ.get("GITHUB_OUTPUT"), "".join("%s=%s\n" % (key, json.dumps(value, separators=(",", ":"))) for key, value in (
+        ("plan", plan), ("test_os", test_os), ("premises_os", premises_os))))
+
+
 def main(argv):
+    if argv[:1] == ["plan"]:
+        return plan_main()
     ap = argparse.ArgumentParser(description="Select the crates that CI tests for a change.")
     ap.add_argument("base", nargs="?", help="the base ref; the changed files are <base>...HEAD")
     ap.add_argument("--files", nargs="*", help="the changed files, in place of a git diff")
