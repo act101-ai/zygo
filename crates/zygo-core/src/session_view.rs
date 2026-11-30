@@ -46,6 +46,12 @@ pub struct SessionView {
     /// `[features] mail` of the launch (M§8, M§8a): item 8 of the session text; `false` for a `view.json` without the field.
     #[serde(default)]
     pub mail: bool,
+    /// `[limits] lead_edit_lines` of the launch (lead quick-edit design L§6.7); 40 for a `view.json` without the field.
+    #[serde(default = "default_lead_edit_lines")]
+    pub lead_edit_lines: u32,
+    /// `[limits] lead_edit_files` of the launch (L§6.7); 5 for a `view.json` without the field.
+    #[serde(default = "default_lead_edit_files")]
+    pub lead_edit_files: u32,
     /// The top-level fields of `view.json` that this zygo does not know; a save puts them back, so a read, change and
     /// save of the view (the member hooks, H1) keeps the fields of a newer zygo (the AU78 pattern of `workspace.json`).
     /// `workspace`, its `member`, its `resume_note` and each `interrupted` entry keep theirs the same way (R5).
@@ -80,6 +86,8 @@ impl Default for SessionView {
             workspace: None,
             repo_root: None,
             mail: false,
+            lead_edit_lines: default_lead_edit_lines(),
+            lead_edit_files: default_lead_edit_files(),
             extra: UnknownFields::default(),
         }
     }
@@ -123,6 +131,19 @@ fn default_tail_lines() -> u32 {
 
 fn default_statusline_style() -> String {
     "compact".into()
+}
+
+/// The highest `[limits] lead_edit_lines` (lead quick-edit design L§6.7).
+pub const LEAD_EDIT_LINES_MAX: u32 = 1000;
+/// The highest `[limits] lead_edit_files` (L§6.7).
+pub const LEAD_EDIT_FILES_MAX: u32 = 50;
+
+fn default_lead_edit_lines() -> u32 {
+    40
+}
+
+fn default_lead_edit_files() -> u32 {
+    5
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -189,6 +210,20 @@ pub struct ViewWorkspace {
 }
 
 impl SessionView {
+    /// Lead quick-edit design L§6.8: quick edit is on for this view when the client has the rule, the effective role
+    /// is the main role, and the two limits are not 0.
+    pub fn lead_quick_edit(&self) -> bool {
+        self.agent.spec().lead_quick_edit && self.effective_role.as_deref() == Some(self.main_role.as_str()) && !self.lead_edit_limit().contains(&0)
+    }
+
+    /// The lead edit limit that the hook and the session text use: `[lead_edit_lines, lead_edit_files]`, with a value
+    /// above its range (L§6.7: 1000 lines, 50 files) read as 0. The launcher writes values of a checked config, so a
+    /// value above the range is not the launcher's, and 0 refuses each lead edit.
+    pub fn lead_edit_limit(&self) -> [u32; 2] {
+        let in_range = |value: u32, max: u32| if value > max { 0 } else { value };
+        [in_range(self.lead_edit_lines, LEAD_EDIT_LINES_MAX), in_range(self.lead_edit_files, LEAD_EDIT_FILES_MAX)]
+    }
+
     /// Reads `view.json`. A FIFO does not make the read wait: on unix the open is `O_NONBLOCK`, and a FIFO is the
     /// error `<path>: is a FIFO`; every other entry gives the result of a plain read (`O_NONBLOCK` is cleared before
     /// it). A link is followed. The whole file is read; there is no size cap (FIX-22). Because of the `O_NONBLOCK`

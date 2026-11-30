@@ -22,6 +22,7 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(c.max_version, None);
     assert!(c.supported);
     assert!(c.status_line);
+    assert!(c.lead_quick_edit);
     let o = "opencode".parse::<Agent>().unwrap().spec();
     assert_eq!(o.id, "opencode");
     assert_eq!(o.name, "OpenCode");
@@ -33,6 +34,8 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(o.max_version, Some("2.0.0"));
     assert!(o.supported);
     assert!(!o.status_line);
+    // Lead quick-edit design L§6.9: OpenCode gets the rule with its V2 plugin (P5-35).
+    assert!(!o.lead_quick_edit);
 }
 
 #[test]

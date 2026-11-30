@@ -60,12 +60,13 @@ pub(crate) fn run_bounded_err(cmd: Command, deadline: Instant) -> Result<Vec<u8>
 
 /// The end of a bounded run that exited: exit success, stdout (at most the cut), whether stdout passed the cut,
 /// and up to 64 KiB of stderr (read only on a non-zero exit, else empty). In the unix cut mode, a child that the kernel
-/// reaped (SIGCHLD ignored) has an unknown status, and `ok` is true.
-struct Ran {
-    ok: bool,
-    out: Vec<u8>,
-    cut: bool,
-    err: Vec<u8>,
+/// reaped (SIGCHLD ignored) has an unknown status, and `ok` is true. `code` is the exit code when the status has one.
+pub(crate) struct Ran {
+    pub(crate) ok: bool,
+    pub(crate) out: Vec<u8>,
+    pub(crate) cut: bool,
+    pub(crate) err: Vec<u8>,
+    pub(crate) code: Option<i32>,
 }
 
 /// The end of a [`run_whole`] that exited: exit success, the whole stdout, and up to 64 KiB of stderr on a
@@ -237,7 +238,7 @@ pub fn run_stream(cmd: Command, deadline: Instant, each: &mut dyn FnMut(&[u8]) -
 /// `Some(n)`: stdout keeps `n` bytes (the rest is drained) and `Ran.cut` tells whether there were more. The child is
 /// also killed with its descendants: on unix it runs in its own process group, and the group is killed at the deadline
 /// and once the child has exited, before it is reaped. On Windows the process tree is killed at the deadline.
-fn run_bounded_out(cmd: Command, deadline: Instant, cut: Option<u64>) -> Result<Ran, RunError> {
+pub(crate) fn run_bounded_out(cmd: Command, deadline: Instant, cut: Option<u64>) -> Result<Ran, RunError> {
     let group = cut.is_some();
     let (mut child, mut out, err) = spawn_piped(cmd, deadline, group, Stdio::null())?;
     let (tx, rx) = mpsc::channel();
@@ -262,7 +263,7 @@ fn run_bounded_out(cmd: Command, deadline: Instant, cut: Option<u64>) -> Result<
     // An unknown status counts as success: the caller's checks of the output decide.
     let ok = status.is_none_or(|s| s.success());
     let err = if ok { Vec::new() } else { erx.recv_timeout(left()).unwrap_or_default() };
-    Ok(Ran { ok, out, cut: over, err })
+    Ok(Ran { ok, out, cut: over, err, code: status.and_then(|s| s.code()) })
 }
 
 /// Spawns `cmd` with the given stdin and stdout and stderr piped, in its own process group on unix when `group`.

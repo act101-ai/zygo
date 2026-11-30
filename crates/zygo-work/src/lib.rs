@@ -5,6 +5,7 @@ pub mod gate;
 pub mod guards;
 pub mod hooks;
 pub mod join;
+pub mod lead_edit;
 pub mod log;
 pub mod policy;
 pub mod repo;
