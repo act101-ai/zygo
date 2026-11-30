@@ -511,9 +511,9 @@ fn claude_code_events_change_busy_and_the_tool_count() {
         assert_eq!(bt(&f), (true, 1), "{ev}");
     }
     ws(&f, "subagent-start", fixture("SubagentStart-sub")).unwrap();
-    assert_eq!(act(&f).running, BTreeMap::from([("a1a80dd100f197242".to_string(), "claude".to_string())]));
+    assert_eq!(act(&f).running, BTreeMap::from([("a590dc80aeb0c1e6b".to_string(), "claude".to_string())]));
     assert_eq!(bt(&f), (true, 1));
-    ws(&f, "subagent-stop", fixture("SubagentStop-internal-sub")).unwrap(); // a47a5756291c7f553, never started (PW7 7.5)
+    ws(&f, "subagent-stop", fixture("SubagentStop-internal-sub")).unwrap(); // a9314f29c01ff9e99, never started (PW7 7.5)
     assert_eq!(act(&f).running.len(), 1);
     ws(&f, "subagent-stop", fixture("SubagentStop-sub")).unwrap();
     assert!(act(&f).running.is_empty());

@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use zygo_core::{session_dir::SessionDir, session_view::SessionView, Agent};
 use zygo_usage::{Filter, Store};
 
-const ZSUB: &str = "acfd66ba917fc3494";
+const ZSUB: &str = "a9dd8e7caa16a9e70";
 
 fn fixture(name: &str) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/hooks").join(name);

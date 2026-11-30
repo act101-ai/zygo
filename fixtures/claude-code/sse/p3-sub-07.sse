@@ -5,7 +5,7 @@ event: content_block_start
 data: {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_p3_sub_07_webfetch", "name": "WebFetch", "input": {}}}
 
 event: content_block_delta
-data: {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{\"url\": \"https://127.0.0.1:52941/page.html\", \"prompt\": \"Give the heading.\"}"}}
+data: {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{\"url\": \"https://127.0.0.1:34969/page.html\", \"prompt\": \"Give the heading.\"}"}}
 
 event: content_block_stop
 data: {"type": "content_block_stop", "index": 0}

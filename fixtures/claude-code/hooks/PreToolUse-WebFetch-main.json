@@ -10,7 +10,7 @@
   "hook_event_name": "PreToolUse",
   "tool_name": "WebFetch",
   "tool_input": {
-    "url": "https://127.0.0.1:52941/page.html",
+    "url": "https://127.0.0.1:34969/page.html",
     "prompt": "Give the heading."
   },
   "tool_use_id": "toolu_p3_main_07_webfetch"

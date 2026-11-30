@@ -309,16 +309,17 @@ fn bad_hooks_line(value: &Value) -> String {
     format!("zygo: your --settings disableAllHooks value is {kind}, not true or false; it was removed")
 }
 
-/// FIX-21 round 2 F1, §8.5 Flags: zygo's settings `zygo` with the user's settings `user` merged in. `attribution` and
-/// `includeCoAuthoredBy` stay zygo's (a user boolean `disableAllHooks` is an ordinary key and wins; `user_settings` has already removed a non-boolean one). `hooks`: per event, the user's entries, then zygo's; a user `hooks` value or event
+/// FIX-21 round 2 F1, §8.5 Flags: zygo's settings `zygo` with the user's settings `user` merged in. `attribution`,
+/// `includeCoAuthoredBy` and `autoMemoryEnabled` stay zygo's (a user boolean `disableAllHooks` is an ordinary key and wins; `user_settings` has already removed a non-boolean one). `hooks`: per event, the user's entries, then zygo's; a user `hooks` value or event
 /// that is not an object or a list leaves zygo's in place. `env`: per name, a user name wins; a user `env` that is not an
-/// object leaves zygo's in place. Every other user key is kept and wins over zygo's key of the same name, as a user
+/// object leaves zygo's in place. `permissions`: per key, a user key wins, except `denyInsteadOfPrompting`, which stays
+/// zygo's; a user `permissions` that is not an object leaves zygo's in place. Every other user key is kept and wins over zygo's key of the same name, as a user
 /// `--agents` key does (§8.5 Subagents).
 fn merge_settings(mut zygo: Value, user: Map<String, Value>) -> Value {
     let z = zygo.as_object_mut().expect("zygo's settings are a JSON object");
     for (k, v) in user {
         match k.as_str() {
-            "attribution" | "includeCoAuthoredBy" => {}
+            "attribution" | "includeCoAuthoredBy" | "autoMemoryEnabled" => {}
             "hooks" => {
                 let (Value::Object(events), Some(Value::Object(zh))) = (v, z.get_mut("hooks")) else { continue };
                 for (event, entries) in events {
@@ -339,6 +340,11 @@ fn merge_settings(mut zygo: Value, user: Map<String, Value>) -> Value {
             "env" => {
                 if let (Value::Object(names), Some(Value::Object(ze))) = (v, z.get_mut("env")) {
                     ze.extend(names);
+                }
+            }
+            "permissions" => {
+                if let (Value::Object(keys), Some(Value::Object(zp))) = (v, z.get_mut("permissions")) {
+                    zp.extend(keys.into_iter().filter(|(k, _)| k != "denyInsteadOfPrompting"));
                 }
             }
             _ => {
@@ -561,7 +567,8 @@ impl ClaudeCode {
         Value::Object(h)
     }
 
-    /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22).
+    /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false and
+    /// `permissions.denyInsteadOfPrompting` true in every mode (operator, 2026-11-30).
     fn settings(&self, ctx: &LaunchCtx, env: &[(String, String)]) -> Value {
         let z = shell_quote(&self.zygo);
         let env: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
@@ -569,6 +576,8 @@ impl ClaudeCode {
             "disableAllHooks": false,
             "attribution": { "commit": "", "pr": "", "sessionUrl": false },
             "includeCoAuthoredBy": false,
+            "autoMemoryEnabled": false,
+            "permissions": { "denyInsteadOfPrompting": true },
             "statusLine": { "type": "command", "command": format!("{z} hook statusline"), "refreshInterval": refresh_interval(ctx) },
             "hooks": self.hooks(ctx),
             "env": env,

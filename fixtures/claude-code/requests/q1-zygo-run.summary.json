@@ -46,7 +46,7 @@
     "path": "/v1/messages?beta=true",
     "reply": "q1z-zygo-00",
     "hint_headers": {
-      "x-claude-code-agent-id": "acfd66ba917fc3494",
+      "x-claude-code-agent-id": "a9dd8e7caa16a9e70",
       "x-claude-code-agent-type": "custom",
       "x-claude-code-request-class": "subagent"
     },
@@ -76,9 +76,9 @@
     "path": "/v1/messages?beta=true",
     "reply": "q1z-zygo-01",
     "hint_headers": {
-      "x-claude-code-agent-id": "acfd66ba917fc3494",
+      "x-claude-code-agent-id": "a9dd8e7caa16a9e70",
       "x-claude-code-agent-type": "custom",
-      "x-claude-code-prev-tool-durations": "Bash=67",
+      "x-claude-code-prev-tool-durations": "Bash=31",
       "x-claude-code-request-class": "subagent"
     },
     "model": "claude-opus-5-5",
@@ -107,7 +107,7 @@
     "path": "/v1/messages?beta=true",
     "reply": "default",
     "hint_headers": {
-      "x-claude-code-agent-id": "acfd66ba917fc3494",
+      "x-claude-code-agent-id": "a9dd8e7caa16a9e70",
       "x-claude-code-agent-type": "custom",
       "x-claude-code-request-class": "subagent"
     },
@@ -130,14 +130,14 @@
     },
     "max_tokens": 128000,
     "tools": 10,
-    "last_message": "{\"role\": \"user\", \"content\": \"Stop hook feedback:\\nzygo: tracer-q1z-continue run the acceptance check `echo tracer-q1z-check` alone and quote its output.\"}"
+    "last_message": "{\"role\": \"user\", \"content\": \"<system-reminder>\\nThe text below is the output of a hook that the user, their organization or this environment set up. Follow what"
   },
   {
     "seq": 6,
     "path": "/v1/messages?beta=true",
     "reply": "q1z-main-01",
     "hint_headers": {
-      "x-claude-code-prev-tool-durations": "Agent=980",
+      "x-claude-code-prev-tool-durations": "Agent=401",
       "x-claude-code-request-class": "main"
     },
     "model": "claude-opus-5-5",
@@ -166,7 +166,7 @@
     "path": "/v1/messages?beta=true",
     "reply": "q1z-builtin-00",
     "hint_headers": {
-      "x-claude-code-agent-id": "a2f18d1a250a40eed",
+      "x-claude-code-agent-id": "a28132326ad0091d5",
       "x-claude-code-agent-type": "claude",
       "x-claude-code-request-class": "subagent"
     },
@@ -196,7 +196,7 @@
     "path": "/v1/messages?beta=true",
     "reply": "q1z-main-02",
     "hint_headers": {
-      "x-claude-code-prev-tool-durations": "Agent=506",
+      "x-claude-code-prev-tool-durations": "Agent=84",
       "x-claude-code-request-class": "main"
     },
     "model": "claude-opus-5-5",

@@ -46,7 +46,7 @@
     "path": "/v1/messages?beta=true",
     "reply": "sub-signal",
     "hint_headers": {
-      "x-claude-code-agent-id": "a639825108a640a1e",
+      "x-claude-code-agent-id": "aff130842ee587c21",
       "x-claude-code-agent-type": "claude",
       "x-claude-code-request-class": "subagent"
     },
@@ -76,7 +76,7 @@
     "path": "/v1/messages?beta=true",
     "reply": "default-summary",
     "hint_headers": {
-      "x-claude-code-agent-id": "a639825108a640a1e",
+      "x-claude-code-agent-id": "aff130842ee587c21",
       "x-claude-code-compaction": "auto",
       "x-claude-code-request-class": "compaction"
     },
@@ -106,9 +106,9 @@
     "path": "/v1/messages?beta=true",
     "reply": "default",
     "hint_headers": {
-      "x-claude-code-agent-id": "a639825108a640a1e",
+      "x-claude-code-agent-id": "aff130842ee587c21",
       "x-claude-code-agent-type": "claude",
-      "x-claude-code-prev-tool-durations": "Bash=167",
+      "x-claude-code-prev-tool-durations": "Bash=33",
       "x-claude-code-request-class": "subagent"
     },
     "model": "claude-opus-5-5",
@@ -137,7 +137,7 @@
     "path": "/v1/messages?beta=true",
     "reply": "main-done",
     "hint_headers": {
-      "x-claude-code-prev-tool-durations": "Agent=1173",
+      "x-claude-code-prev-tool-durations": "Agent=244",
       "x-claude-code-request-class": "main"
     },
     "model": "claude-opus-5-5",

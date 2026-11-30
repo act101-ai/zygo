@@ -444,7 +444,7 @@ const NO_ATTRIBUTION: &str = "Never add Claude attribution to commits, pull requ
 
 /// A user `--settings` value that tries to turn attribution back on, with its own hooks and keys (FIX-21 round 2 F1).
 const USER_SETTINGS: &str = r#"{"attribution": {"commit": "Co-Authored-By: Claude", "pr": "Generated", "sessionUrl": true},
-    "includeCoAuthoredBy": true, "model": "user-model", "permissions": {"allow": ["Bash"]}, "env": {"USER_VAR": "1"},
+    "includeCoAuthoredBy": true, "autoMemoryEnabled": true, "model": "user-model", "permissions": {"allow": ["Bash"], "denyInsteadOfPrompting": false}, "env": {"USER_VAR": "1"},
     "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "user-pre"}]}],
               "Stop": [{"hooks": [{"type": "command", "command": "user-stop"}]}]}}"#;
 /// §8.5 Flags: the line for a user `--settings` value that zygo merges.
@@ -490,6 +490,8 @@ fn settings_force_no_claude_attribution() {
         let s = settings(&fx);
         assert_eq!(s["attribution"], json!({"commit": "", "pr": "", "sessionUrl": false}), "{name}");
         assert_eq!(s["includeCoAuthoredBy"], json!(false), "{name}");
+        assert_eq!(s["autoMemoryEnabled"], json!(false), "{name}");
+        assert_eq!(s["permissions"]["denyInsteadOfPrompting"], json!(true), "{name}");
         let guard = (Some("Edit|Write|NotebookEdit|Read|Bash".to_string()), format!("{} hook guard", shell_quote(&cc.zygo)));
         assert!(hook_commands(&s, "PreToolUse").contains(&guard), "{name}");
         if name.contains("user") {
@@ -498,7 +500,7 @@ fn settings_force_no_claude_attribution() {
             assert!(hook_commands(&s, "PreToolUse").contains(&(Some("Bash".to_string()), "user-pre".to_string())), "{name}");
             assert!(hook_commands(&s, "Stop").contains(&(None, "user-stop".to_string())), "{name}");
             assert_eq!(s["model"], "user-model", "{name}");
-            assert_eq!(s["permissions"], json!({"allow": ["Bash"]}), "{name}");
+            assert_eq!(s["permissions"], json!({"allow": ["Bash"], "denyInsteadOfPrompting": true}), "{name}");
             assert_eq!(s["env"]["USER_VAR"], "1", "{name}");
             assert!(s["env"]["ANTHROPIC_BASE_URL"].as_str().is_some_and(|u| u.ends_with("/anthropic")), "{name}");
             assert_eq!(spec.lines, [MERGE_WARN], "{name}");
@@ -838,6 +840,19 @@ fn unreadable_user_settings_keep_only_zygos_file() {
         let guard = (Some("Edit|Write|NotebookEdit|Read|Bash".to_string()), format!("{} hook guard", shell_quote(&cc.zygo)));
         assert!(hook_commands(&s, "PreToolUse").contains(&guard), "{args:?}");
         assert_eq!(s.get("outputStyle").is_some(), args.contains(&"good.json"), "{args:?}");
+    }
+}
+
+#[test] // §8.5 Flags: kills: a user `permissions` that is not an object and replaces zygo's `permissions`
+fn user_permissions_that_are_not_an_object_leave_zygos() {
+    for value in ["5", "null", r#""x""#, "[]", "true"] {
+        let fx = fx();
+        let mut c = ctx(&fx, "");
+        c.args = strings(&[&format!(r#"--settings={{"permissions": {value}, "autoMemoryEnabled": true}}"#)]);
+        cc(&fx).build(&c).unwrap();
+        let s = settings(&fx);
+        assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true}), "{value}");
+        assert_eq!(s["autoMemoryEnabled"], json!(false), "{value}");
     }
 }
 

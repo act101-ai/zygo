@@ -76,7 +76,7 @@
     "reply": "default",
     "hint_headers": {
       "x-claude-code-context-compacted": "auto",
-      "x-claude-code-prev-tool-durations": "Bash=303",
+      "x-claude-code-prev-tool-durations": "Bash=40",
       "x-claude-code-request-class": "main"
     },
     "model": "claude-opus-5-5",

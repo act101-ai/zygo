@@ -3,7 +3,7 @@
   "transcript_path": "/home/user/.claude/projects/-repo/00000000-0000-4000-8000-000000000001.jsonl",
   "cwd": "/repo",
   "prompt_id": "00000000-0000-4000-8000-000000000002",
-  "agent_id": "a1a80dd100f197242",
+  "agent_id": "a590dc80aeb0c1e6b",
   "agent_type": "claude",
   "hook_event_name": "PostCompact",
   "trigger": "auto",

@@ -26,7 +26,7 @@ const KEY: &str = "kaaaaaaaa";
 const SID: &str = "01JTESTSESSIONAAAAAAAAAAAA";
 const S5: Duration = Duration::from_secs(5);
 /// The re-inject flag id of the `*-sub.json` fixtures.
-const SUB: &str = "a1a80dd100f197242";
+const SUB: &str = "a590dc80aeb0c1e6b";
 
 fn agent(id: &str) -> Agent {
     id.parse().unwrap()
@@ -402,7 +402,7 @@ mod work {
     use super::{fixture, input, json_bytes, paths, q, CLIENTS, SUB};
 
     /// The `SubagentStop-zygo-code-sub.json` agent id.
-    const ZSUB: &str = "acfd66ba917fc3494";
+    const ZSUB: &str = "a9dd8e7caa16a9e70";
     const OUTPUT: &str = "zygo: do not shorten output with `| head`/`| tail`; zygo stores large results and gives you `result_search`.";
     const CLAIMS_NOTIFY: &str = "zygo: this subagent did not run its acceptance check after its last edit (`beads:bd-a1b2`).";
     const CLAIMS_ENFORCE: &str = "zygo: run the acceptance check `cargo test -p demo` alone, in the repository you changed, after your last edit, and quote its output in your report; say so if it fails.";

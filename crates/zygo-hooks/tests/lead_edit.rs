@@ -426,7 +426,7 @@ fn subagent_and_other_tools_get_no_output() {
     let big = write(&fx.w.join("new.txt"), &body(500));
     assert_eq!(out(&fx, &big), t1(500, 40));
     let mut sub = big.clone();
-    sub["agent_id"] = json!("a1a80dd100f197242");
+    sub["agent_id"] = json!("a590dc80aeb0c1e6b");
     sub["agent_type"] = json!("zygo-code");
     assert_eq!(out(&fx, &sub), "");
     let mut null_id = big.clone();
@@ -435,7 +435,7 @@ fn subagent_and_other_tools_get_no_output() {
     assert_eq!(out(&fx, &call("Bash", &fx.w, json!({"command": "sed -i s/a/b/ a"}))), "");
     assert_eq!(out(&fx, &call("Read", &fx.w, json!({"file_path": text(&fx.w.join("a"))}))), "");
     assert_eq!(log_lines(&fx.dir, "main").len(), 1, "the one refusal of the lead call");
-    assert!(log_lines(&fx.dir, "a1a80dd100f197242").is_empty());
+    assert!(log_lines(&fx.dir, "a590dc80aeb0c1e6b").is_empty());
 }
 
 #[test]
