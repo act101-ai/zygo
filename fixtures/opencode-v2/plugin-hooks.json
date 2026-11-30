@@ -1,0 +1,663 @@
+{
+  "permission.evaluate": {
+    "calls": 15,
+    "first": {
+      "keys": [
+        "action",
+        "agent",
+        "effect",
+        "metadata",
+        "resources",
+        "sessionID",
+        "source"
+      ],
+      "event": {
+        "sessionID": "ses-2",
+        "agent": "build",
+        "action": "shell",
+        "resources": [
+          "echo tracer-v2-shell-original"
+        ],
+        "source": {
+          "type": "tool",
+          "messageID": "msg-2",
+          "id": "toolu_hk_00_shell"
+        },
+        "effect": "allow"
+      }
+    }
+  },
+  "session.compaction": {
+    "calls": 1,
+    "first": {
+      "keys": [
+        "agent",
+        "messages",
+        "model",
+        "options",
+        "sessionID",
+        "system",
+        "tools"
+      ],
+      "sessionID": "ses-10",
+      "model": {
+        "id": "lead",
+        "providerID": "zygo"
+      },
+      "agent": "build",
+      "systemEntries": 4,
+      "messages": 3,
+      "result": null
+    }
+  },
+  "session.context": {
+    "calls": 33,
+    "first": {
+      "keys": [
+        "agent",
+        "messages",
+        "model",
+        "options",
+        "sessionID",
+        "system",
+        "tools"
+      ],
+      "sessionID": "ses-2",
+      "model": {
+        "id": "lead",
+        "providerID": "zygo"
+      },
+      "agent": "build",
+      "systemEntries": 4,
+      "systemShape": [
+        {
+          "type": "text",
+          "keys": [
+            "text",
+            "type"
+          ],
+          "chars": 1288
+        },
+        {
+          "type": "text",
+          "keys": [
+            "text",
+            "type"
+          ],
+          "chars": 62
+        },
+        {
+          "type": "text",
+          "keys": [
+            "metadata",
+            "text",
+            "type"
+          ],
+          "chars": 10550
+        },
+        {
+          "type": "text",
+          "keys": [
+            "text",
+            "type"
+          ],
+          "chars": 238
+        }
+      ],
+      "messages": 1,
+      "lastMessage": {
+        "id": "msg-3",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "tracer-v2-hooks use shell"
+          }
+        ]
+      },
+      "tools": [
+        "execute",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch"
+      ],
+      "options": {
+        "maxTokens": 4000
+      }
+    }
+  },
+  "session.prompt": {
+    "calls": 15,
+    "first": {
+      "keys": [
+        "delivery",
+        "messageID",
+        "metadata",
+        "prompt",
+        "sessionID"
+      ],
+      "event": {
+        "sessionID": "ses-2",
+        "messageID": "msg-3",
+        "prompt": {
+          "text": "tracer-v2-hooks use shell",
+          "files": []
+        },
+        "delivery": "steer"
+      }
+    }
+  },
+  "session.synthetic.result": {
+    "calls": 1,
+    "first": {
+      "id": "msg-4",
+      "sessionID": "ses-3",
+      "time": {
+        "created": 0
+      },
+      "type": "synthetic",
+      "payload": {
+        "text": "tracer-v2-synthetic-line",
+        "description": "tracer-v2-synthetic-label"
+      },
+      "delivery": "steer"
+    }
+  },
+  "session.title": {
+    "calls": 11,
+    "first": {
+      "keys": [
+        "messages",
+        "model",
+        "options",
+        "sessionID",
+        "system"
+      ],
+      "sessionID": "ses-2",
+      "model": {
+        "id": "read",
+        "providerID": "zygo",
+        "variant": "low"
+      },
+      "systemEntries": 1,
+      "messages": 1
+    }
+  },
+  "setup.end": {
+    "calls": 1,
+    "first": {}
+  },
+  "setup.start": {
+    "calls": 1,
+    "first": {
+      "ctxKeys": [
+        "agent",
+        "aisdk",
+        "app",
+        "command",
+        "credential",
+        "event",
+        "experimental",
+        "generate",
+        "integration",
+        "location",
+        "mcp",
+        "model",
+        "options",
+        "permission",
+        "plugin",
+        "provider",
+        "reference",
+        "rpc",
+        "session",
+        "shell",
+        "skill",
+        "storage",
+        "tool",
+        "vcs",
+        "websearch",
+        "worktree"
+      ],
+      "toolKeys": [
+        "hook",
+        "list",
+        "reload",
+        "transform"
+      ],
+      "sessionKeys": [
+        "command",
+        "compact",
+        "context",
+        "create",
+        "generate",
+        "get",
+        "hook",
+        "instructions",
+        "interrupt",
+        "list",
+        "move",
+        "prompt",
+        "remove",
+        "switchAgent",
+        "switchModel",
+        "synthetic",
+        "update",
+        "wait"
+      ],
+      "location": {
+        "directory": "/repo",
+        "project": {
+          "id": "<hex>",
+          "directory": "/repo",
+          "canonical": "/repo"
+        }
+      },
+      "options": {},
+      "app": {
+        "name": "cli",
+        "version": "2.4.3",
+        "channel": "latest"
+      },
+      "child": {
+        "status": 0,
+        "stdout": "tracer-v2-child-setup\n"
+      },
+      "env": {
+        "N2_OC_MARK": "server-env"
+      },
+      "argv": [
+        "/$bunfs/root/opencode",
+        "serve",
+        "--port",
+        "0",
+        "--hostname"
+      ]
+    }
+  },
+  "tool.execute.after": {
+    "calls": 18,
+    "first": {
+      "keys": [
+        "agent",
+        "codemode",
+        "id",
+        "info",
+        "input",
+        "messageID",
+        "result",
+        "sessionID",
+        "status",
+        "tool"
+      ],
+      "event": {
+        "tool": "shell",
+        "info": {
+          "name": "shell",
+          "options": {
+            "codemode": false
+          },
+          "description": "[omitted]",
+          "id": "shell"
+        },
+        "codemode": false,
+        "sessionID": "ses-2",
+        "agent": "build",
+        "messageID": "msg-2",
+        "id": "toolu_hk_00_shell",
+        "input": {
+          "command": "echo tracer-v2-shell-original"
+        },
+        "status": "completed",
+        "result": {
+          "output": {
+            "exitCode": 0,
+            "wallTimeSeconds": 0,
+            "output": "tracer-v2-shell-original\n"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "tracer-v2-shell-original\n"
+            }
+          ],
+          "metadata": {
+            "status": "completed",
+            "truncated": false,
+            "exit": 0
+          }
+        }
+      }
+    }
+  },
+  "tool.execute.before": {
+    "calls": 20,
+    "first": {
+      "keys": [
+        "agent",
+        "codemode",
+        "id",
+        "info",
+        "input",
+        "messageID",
+        "sessionID",
+        "tool"
+      ],
+      "event": {
+        "tool": "shell",
+        "info": {
+          "name": "shell",
+          "options": {
+            "codemode": false
+          },
+          "description": "[omitted]",
+          "id": "shell"
+        },
+        "codemode": false,
+        "sessionID": "ses-2",
+        "agent": "build",
+        "messageID": "msg-2",
+        "id": "toolu_hk_00_shell",
+        "input": {
+          "command": "echo tracer-v2-shell-original"
+        }
+      },
+      "child": {
+        "status": 0,
+        "stdout": "tracer-v2-child-hook\n"
+      }
+    }
+  },
+  "tool.execute.before (subagent)": {
+    "first": {
+      "keys": [
+        "agent",
+        "codemode",
+        "id",
+        "info",
+        "input",
+        "messageID",
+        "sessionID",
+        "tool"
+      ],
+      "event": {
+        "tool": "subagent",
+        "info": {
+          "name": "subagent",
+          "options": {
+            "codemode": false
+          },
+          "description": "[omitted]",
+          "id": "subagent"
+        },
+        "codemode": false,
+        "sessionID": "ses-5",
+        "agent": "build",
+        "messageID": "msg-5",
+        "id": "toolu_sub_01_subagent",
+        "input": {
+          "agent": "zygo-code",
+          "description": "probe child",
+          "prompt": "tracer-v2-child-prompt"
+        }
+      },
+      "child": {
+        "status": 0,
+        "stdout": "tracer-v2-child-hook\n"
+      }
+    }
+  },
+  "tool.execute.after (subagent)": {
+    "first": {
+      "keys": [
+        "agent",
+        "codemode",
+        "id",
+        "info",
+        "input",
+        "messageID",
+        "result",
+        "sessionID",
+        "status",
+        "tool"
+      ],
+      "event": {
+        "tool": "subagent",
+        "info": {
+          "name": "subagent",
+          "options": {
+            "codemode": false
+          },
+          "description": "[omitted]",
+          "id": "subagent"
+        },
+        "codemode": false,
+        "sessionID": "ses-5",
+        "agent": "build",
+        "messageID": "msg-5",
+        "id": "toolu_sub_01_subagent",
+        "input": {
+          "agent": "zygo-code",
+          "description": "probe child",
+          "prompt": "tracer-v2-child-prompt"
+        },
+        "status": "completed",
+        "result": {
+          "output": {
+            "sessionID": "ses-4",
+            "status": "running",
+            "output": "The subagent is working in the background (sessionID: ses-4). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "The subagent is working in the background (sessionID: ses-4). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
+            }
+          ],
+          "metadata": {
+            "sessionID": "ses-4",
+            "status": "running"
+          }
+        }
+      }
+    }
+  },
+  "tool.execute.after (MCP tool through execute)": {
+    "first": {
+      "keys": [
+        "agent",
+        "codemode",
+        "id",
+        "info",
+        "input",
+        "messageID",
+        "result",
+        "sessionID",
+        "status",
+        "tool"
+      ],
+      "event": {
+        "tool": "zygo_probe_tool",
+        "info": {
+          "name": "probe_tool",
+          "options": {
+            "namespace": "zygo",
+            "codemode": true
+          },
+          "description": "[omitted]",
+          "input": {
+            "type": "object",
+            "properties": {}
+          },
+          "output": {},
+          "id": "zygo_probe_tool"
+        },
+        "codemode": true,
+        "sessionID": "ses-12",
+        "agent": "build",
+        "messageID": "msg-6",
+        "id": "call-1",
+        "input": {},
+        "status": "completed",
+        "result": {
+          "output": "tracer-mcp-probe-result",
+          "content": [
+            {
+              "type": "text",
+              "text": "tracer-mcp-probe-result"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "tool.execute.after (execute)": {
+    "first": {
+      "keys": [
+        "agent",
+        "codemode",
+        "id",
+        "info",
+        "input",
+        "messageID",
+        "result",
+        "sessionID",
+        "status",
+        "tool"
+      ],
+      "event": {
+        "tool": "execute",
+        "info": {
+          "name": "execute",
+          "description": "[omitted]",
+          "freeform": {
+            "type": "text",
+            "field": "code"
+          }
+        },
+        "codemode": false,
+        "sessionID": "ses-12",
+        "agent": "build",
+        "messageID": "msg-6",
+        "id": "toolu_mc_01_execute",
+        "input": {
+          "code": "return await tools.zygo.probe_tool({})"
+        },
+        "status": "completed",
+        "result": {
+          "output": {
+            "output": "tracer-mcp-probe-result",
+            "toolCalls": [
+              {
+                "tool": "zygo.probe_tool",
+                "status": "completed"
+              }
+            ],
+            "files": []
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "tracer-mcp-probe-result"
+            }
+          ],
+          "metadata": {
+            "toolCalls": [
+              {
+                "tool": "zygo.probe_tool",
+                "status": "completed"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "session.context (child session)": {
+    "first": {
+      "keys": [
+        "agent",
+        "messages",
+        "model",
+        "options",
+        "sessionID",
+        "system",
+        "tools"
+      ],
+      "sessionID": "ses-4",
+      "model": {
+        "id": "code",
+        "providerID": "zygo",
+        "variant": "default"
+      },
+      "agent": "zygo-code",
+      "systemEntries": 4,
+      "systemShape": [
+        {
+          "type": "text",
+          "keys": [
+            "text",
+            "type"
+          ],
+          "chars": 22
+        },
+        {
+          "type": "text",
+          "keys": [
+            "text",
+            "type"
+          ],
+          "chars": 62
+        },
+        {
+          "type": "text",
+          "keys": [
+            "metadata",
+            "text",
+            "type"
+          ],
+          "chars": 10550
+        },
+        {
+          "type": "text",
+          "keys": [
+            "text",
+            "type"
+          ],
+          "chars": 238
+        }
+      ],
+      "messages": 1,
+      "lastMessage": {
+        "id": "msg-7",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "You are a subagent spawned by another session.\ntracer-v2-child-prompt"
+          }
+        ]
+      },
+      "tools": [
+        "execute",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch"
+      ],
+      "options": {
+        "maxTokens": 4000
+      }
+    }
+  }
+}

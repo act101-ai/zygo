@@ -1,0 +1,122 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "zygo/lead",
+  "small_model": "zygo/read",
+  "enabled_providers": [
+    "zygo"
+  ],
+  "disabled_providers": [
+    "amazon-bedrock",
+    "google"
+  ],
+  "provider": {
+    "zygo": {
+      "npm": "@ai-sdk/anthropic",
+      "name": "zygo",
+      "options": {
+        "baseURL": "http://127.0.0.1:PORT/v1",
+        "apiKey": "{file:/tmp/run/sess dir/token}",
+        "headers": {
+          "X-Layer": "inline",
+          "X-Layer-inline": "1",
+          "X-Zygo-Session": "tracer-v2-header"
+        }
+      },
+      "models": {
+        "lead": {
+          "limit": {
+            "context": 333333,
+            "output": 4000
+          },
+          "name": "lead"
+        },
+        "code": {
+          "limit": {
+            "context": 333333,
+            "output": 4000
+          },
+          "name": "code"
+        },
+        "read": {
+          "limit": {
+            "context": 333333,
+            "output": 4000
+          },
+          "name": "read"
+        }
+      }
+    }
+  },
+  "agent": {
+    "build": {
+      "model": "zygo/lead",
+      "permission": {
+        "edit": "deny"
+      }
+    },
+    "plan": {
+      "model": "zygo/lead",
+      "permission": {
+        "edit": "deny"
+      }
+    },
+    "general": {
+      "model": "zygo/code"
+    },
+    "explore": {
+      "model": "zygo/read",
+      "permission": {
+        "edit": "deny"
+      }
+    },
+    "zygo-code": {
+      "mode": "subagent",
+      "description": "tracer-v2-agent-description",
+      "prompt": "tracer-v2-agent-prompt",
+      "model": "zygo/code"
+    },
+    "zygo-read": {
+      "mode": "subagent",
+      "description": "read role",
+      "prompt": "tracer-v2-read-prompt",
+      "model": "zygo/read",
+      "permission": {
+        "edit": "deny"
+      }
+    },
+    "zygo-steps": {
+      "mode": "primary",
+      "description": "turn cap probe",
+      "model": "zygo/lead",
+      "steps": 2
+    },
+    "zygo-ask": {
+      "mode": "primary",
+      "description": "ask probe",
+      "model": "zygo/lead",
+      "permission": {
+        "bash": "ask"
+      }
+    }
+  },
+  "permission": {
+    "edit": "deny",
+    "bash": "allow"
+  },
+  "command": {
+    "zygo-cmd": {
+      "description": "tracer-v2-command description",
+      "template": "tracer-v2-command body: $ARGUMENTS"
+    }
+  },
+  "mcp": {
+    "zygo": {
+      "type": "local",
+      "command": [
+        "python3",
+        "-I",
+        "/zygo/scripts/premises/opencode/mcp_probe_v2.py"
+      ]
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "before the first prompt": [],
+  "after the first prompt": [
+    {
+      "name": "configdir-mcp",
+      "status": {
+        "status": "connected"
+      }
+    },
+    {
+      "name": "project-mcp",
+      "status": {
+        "status": "connected"
+      }
+    },
+    {
+      "name": "zygo",
+      "status": {
+        "status": "connected"
+      }
+    }
+  ]
+}

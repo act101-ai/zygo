@@ -1,0 +1,104 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "zygo/lead",
+  "policies": [
+    {
+      "action": "provider.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "provider.use",
+      "resource": "zygo",
+      "effect": "allow"
+    }
+  ],
+  "providers": {
+    "zygo": {
+      "package": "aisdk:@ai-sdk/anthropic",
+      "name": "zygo",
+      "settings": {
+        "baseURL": "http://127.0.0.1:PORT/v1",
+        "apiKey": "{file:/tmp/run/sess dir/token}"
+      },
+      "headers": {
+        "X-Layer": "native",
+        "X-Zygo-Session": "tracer-v2-header"
+      },
+      "models": {
+        "lead": {
+          "limit": {
+            "context": 333333,
+            "output": 4000
+          },
+          "name": "lead"
+        },
+        "code": {
+          "limit": {
+            "context": 333333,
+            "output": 4000
+          },
+          "name": "code"
+        },
+        "read": {
+          "limit": {
+            "context": 333333,
+            "output": 4000
+          },
+          "name": "read"
+        }
+      }
+    }
+  },
+  "agents": {
+    "build": {
+      "model": "zygo/lead"
+    },
+    "title": {
+      "model": "zygo/read"
+    },
+    "zygo-code": {
+      "mode": "subagent",
+      "description": "tracer-v2-agent-description",
+      "system": "tracer-v2-native-agent-prompt",
+      "model": "zygo/code",
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    }
+  },
+  "permissions": [
+    {
+      "action": "edit",
+      "resource": "*",
+      "effect": "deny"
+    }
+  ],
+  "commands": {
+    "zygo-cmd": {
+      "description": "tracer-v2-command description",
+      "template": "tracer-v2-command body: $ARGUMENTS"
+    }
+  },
+  "mcp": {
+    "servers": {
+      "zygo": {
+        "type": "local",
+        "command": [
+          "python3",
+          "-I",
+          "/zygo/scripts/premises/opencode/mcp_probe_v2.py"
+        ],
+        "codemode": false,
+        "protocol": "legacy"
+      }
+    }
+  },
+  "plugins": [
+    "/tmp/run/plugin-by-key"
+  ]
+}

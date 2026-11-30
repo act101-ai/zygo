@@ -1,0 +1,10 @@
+home       /home/user
+data       /home/user/.local/share/opencode
+cache      /home/user/.cache/opencode
+config     /tmp/run/ocdir
+state      /home/user/.local/state/opencode
+tmp        /tmp/run/tmp/opencode
+bin        /home/user/.cache/opencode/bin
+log        /home/user/.local/share/opencode/log
+repos      /home/user/.local/share/opencode/repos
+db         /home/user/.local/share/opencode/opencode.db

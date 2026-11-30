@@ -1,0 +1,129 @@
+[
+  {
+    "type": "directory",
+    "path": "/tmp/run/empty-ocdir"
+  },
+  {
+    "type": "directory",
+    "path": "/repo/.opencode"
+  },
+  {
+    "type": "document",
+    "info": {
+      "$schema": "https://opencode.ai/config.json",
+      "model": {
+        "providerID": "zygo",
+        "model": "lead"
+      },
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ],
+      "policies": [
+        {
+          "action": "provider.use",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "provider.use",
+          "resource": "zygo",
+          "effect": "allow"
+        }
+      ],
+      "agents": {
+        "build": {
+          "model": {
+            "providerID": "zygo",
+            "model": "lead"
+          }
+        },
+        "title": {
+          "model": {
+            "providerID": "zygo",
+            "model": "read"
+          }
+        },
+        "zygo-code": {
+          "model": {
+            "providerID": "zygo",
+            "model": "code"
+          },
+          "system": "tracer-v2-native-agent-prompt",
+          "description": "tracer-v2-agent-description",
+          "mode": "subagent",
+          "permissions": [
+            {
+              "action": "edit",
+              "resource": "*",
+              "effect": "deny"
+            }
+          ]
+        }
+      },
+      "mcp": {
+        "servers": {
+          "zygo": {
+            "type": "local",
+            "command": [
+              "python3",
+              "-I",
+              "/zygo/scripts/premises/opencode/mcp_probe_v2.py"
+            ],
+            "codemode": false,
+            "protocol": "legacy"
+          }
+        }
+      },
+      "commands": {
+        "zygo-cmd": {
+          "template": "tracer-v2-command body: $ARGUMENTS",
+          "description": "tracer-v2-command description"
+        }
+      },
+      "plugins": [
+        "/tmp/run/plugin-by-key"
+      ],
+      "providers": {
+        "zygo": {
+          "name": "zygo",
+          "package": "aisdk:@ai-sdk/anthropic",
+          "settings": {
+            "baseURL": "http://127.0.0.1:PORT/v1",
+            "apiKey": "***"
+          },
+          "headers": {
+            "X-Layer": "***",
+            "X-Zygo-Session": "***"
+          },
+          "models": {
+            "lead": {
+              "name": "lead",
+              "limit": {
+                "context": 333333,
+                "output": 4000
+              }
+            },
+            "code": {
+              "name": "code",
+              "limit": {
+                "context": 333333,
+                "output": 4000
+              }
+            },
+            "read": {
+              "name": "read",
+              "limit": {
+                "context": 333333,
+                "output": 4000
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+]
