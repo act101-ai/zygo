@@ -1,0 +1,17 @@
+[package]
+name = "zygo-scan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+zygo-config.workspace = true
+regex.workspace = true
+sha2.workspace = true
+hex.workspace = true
+walkdir.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "forbidden_content"
+path = "../../tests/forbidden_content.rs"

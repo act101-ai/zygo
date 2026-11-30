@@ -10,9 +10,17 @@ defaults:
 env:
   CC_x86_64_unknown_linux_musl: musl-gcc
   CC_aarch64_unknown_linux_musl: musl-gcc
-# This workflow builds and publishes only. The `ci` workflow tests the code before the tag.
+# The release calls the `ci` workflow first. That workflow tests each unit that has no pass record for the tree of
+# the tag; with a record for each unit it runs no test, and the builds start after seconds. A failed test stops the
+# release. The call has the write permission because the `record` job of `ci.yml` writes the pass records; each other
+# job of `ci.yml` stays at `contents: read`.
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: write
   build:
+    needs: ci
     strategy:
       fail-fast: false
       matrix:
