@@ -731,14 +731,20 @@ fn text_findings(what: &str, bytes: &[u8], markers: &[&str]) -> Vec<String> {
 
 /// `bytes` as text for [`has_marker`]: the bytes themselves when they are UTF-8, else each invalid sequence replaced
 /// by U+FFFD. An ASCII byte is never part of an invalid sequence, so an ASCII marker is in the text exactly when it
-/// is in the bytes. The search then runs in the standard library's `str::contains`, which is built optimized, so a
-/// scan of a home with two 9 MB stub agents takes milliseconds in a test build, not seconds.
+/// is in the bytes.
 fn searchable(bytes: &[u8]) -> std::borrow::Cow<'_, str> { String::from_utf8_lossy(bytes) }
 
-/// Whether the ASCII marker `m` is in `text` (made by [`searchable`]).
+/// Whether the ASCII marker `m` is in `text` (made by [`searchable`]): a search for the literal `m` (`regex::escape`,
+/// so no byte of `m` is a pattern). The search runs in the `regex` crates, which the dev profile builds optimized
+/// (`Cargo.toml`). `str::contains` is compiled into this test target without optimization, and the sweeps of the homes
+/// (each holds two 9 MB stub agents, read once per marker) took 15 % of the run time of this file with it. The search of
+/// each marker is built once per process.
 fn has_marker(text: &str, m: &str) -> bool {
     assert!(m.is_ascii(), "{m:?}: a marker is ASCII");
-    text.contains(m)
+    static SEARCHES: Mutex<BTreeMap<String, regex::Regex>> = Mutex::new(BTreeMap::new());
+    let search = SEARCHES.lock().unwrap_or_else(|e| e.into_inner())
+        .entry(m.to_string()).or_insert_with(|| regex::Regex::new(&regex::escape(m)).unwrap()).clone();
+    search.is_match(text)
 }
 
 /// `workspace.json` at `path`: each `members.*.name` and `panes[].name` whose value is in `own` is the record's own

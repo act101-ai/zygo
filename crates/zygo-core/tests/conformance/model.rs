@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::Deserialize;
 use zygo_core::Agent;
@@ -481,18 +482,50 @@ fn parse_evidence(e: &str) -> Result<Ev<'_>, String> {
 /// grade file's `name`; check item 7 holds that name equal to the client's name.
 pub fn resolve(root: &Path, grades: &[GradeFile]) -> Resolved {
     let mut cache = ReachCache::default();
+    resolve_by(grades, |text, name| evidence_in(root, text, name, &mut cache))
+}
+
+/// The `Resolved` of `grades`, with `one(evidence text, client name)` as the result of each evidence item.
+fn resolve_by(grades: &[GradeFile], mut one: impl FnMut(&str, &str) -> Result<Evidence, String>) -> Resolved {
     let mut grade = Vec::new();
     for (file, g) in grades.iter().enumerate() {
         for e in g.grade.iter().filter(|e| e.status == Status::Met) {
-            let evidence = e
-                .evidence
-                .iter()
-                .map(|text| ResolvedEvidence { text: text.clone(), result: evidence_in(root, text, &g.name, &mut cache) })
-                .collect();
+            let evidence =
+                e.evidence.iter().map(|text| ResolvedEvidence { text: text.clone(), result: one(text, &g.name) }).collect();
             grade.push(ResolvedGrade { file, client: g.client.clone(), criterion: e.criterion.clone(), evidence });
         }
     }
     Resolved { grade }
+}
+
+/// What [`resolve_unchanged`] keeps for one root: the walk of each crate, and the result of each evidence item by
+/// (evidence text, client name).
+#[derive(Default)]
+struct Kept {
+    reach: ReachCache,
+    results: HashMap<(String, String), Result<Evidence, String>>,
+}
+
+/// [`resolve`] for a `root` whose files do not change while the process runs (the repository: no test of this
+/// target writes a test source, a fixture or a premise file of it). The result is that of `resolve`. Each evidence
+/// item is resolved once in the process for each client name, and each crate is walked once, so the tests that
+/// check the repository's own tree share one read of its sources and do not parse them once per test. One caller
+/// resolves at a time; the others wait, then read what it kept.
+pub fn resolve_unchanged(root: &Path, grades: &[GradeFile]) -> Resolved {
+    static KEPT: Mutex<Option<HashMap<PathBuf, Kept>>> = Mutex::new(None);
+    // Only a complete result is kept, so after a panic of one caller the next one reads what is there.
+    let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let kept = all.get_or_insert_with(HashMap::new).entry(key).or_default();
+    resolve_by(grades, |text, name| {
+        let key = (text.to_string(), name.to_string());
+        if let Some(r) = kept.results.get(&key) {
+            return r.clone();
+        }
+        let r = evidence_in(root, text, name, &mut kept.reach);
+        kept.results.insert(key, r.clone());
+        r
+    })
 }
 
 /// The CI targets, in canonical order: `Evidence.platforms` is the subset where a test compiles.
