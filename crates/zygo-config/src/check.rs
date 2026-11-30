@@ -185,6 +185,11 @@ pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation>
     if !(1..=32).contains(&cfg.limits.max_members) {
         e("limits.max_members".into(), "must be 1-32".into());
     }
+    for ((key, max, _), value) in crate::schema::LEAD_EDIT_KEYS.into_iter().zip([cfg.limits.lead_edit_lines, cfg.limits.lead_edit_files]) {
+        if value > max {
+            e(format!("limits.{key}"), format!("must be 0-{max}"));
+        }
+    }
     for (key, text) in [("keep", &cfg.mail.keep), ("wake_gap", &cfg.mail.wake_gap)] {
         if parse_duration(text).is_none() {
             e(format!("mail.{key}"), "must be <n>s, <n>m, <n>h or <n>d".into());
