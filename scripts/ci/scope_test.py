@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -196,11 +197,31 @@ def joined(texts, f, i, line, end, base, cdir, root):
     return {os.path.join(base, x) if x else base for x in args}, True
 
 
-def scan(root, members):
-    """(found, unresolved). `found` is {(crate, repo-relative path)} for each path outside the crate's directory that
-    its sources name. `unresolved` is a sorted list of "file:line" for each line that joins a name, not a literal,
-    directly to the repository root, where helper_args does not know the arguments: the scan cannot tell what that
-    line reads."""
+def in_test_folder(path, cdir):
+    """True when `path` is in a top-level `tests`, `benches` or `examples` folder of the crate folder `cdir` (both
+    repository paths). Only the tests of the crate compile and read these folders (scope.TEST_FOLDERS)."""
+    if not cdir or not scope.under(path, cdir) or path == cdir:
+        return False
+    return path[len(cdir) + 1:].split("/")[0] in scope.TEST_FOLDERS
+
+
+def library_paths(manifest):
+    """The `path` of `[lib]` and of each `[[bin]]`, and `package.build`, of the Cargo.toml text: the files that are
+    part of the crate also when cargo does not test it."""
+    doc = tomllib.loads(manifest)
+    build = doc.get("package", {}).get("build")
+    paths = [doc.get("lib", {}).get("path")] + [b.get("path") for b in doc.get("bin", [])] + [build]
+    return {p for p in paths if isinstance(p, str)}
+
+
+def scan_sources(root, members):
+    """(found, unresolved). `found` is {(crate, repo-relative path, repo-relative file that holds the read)}:
+      - each path outside the crate's directory that its sources name;
+      - each path in the crate's own `tests`, `benches` or `examples` folder that a file outside these folders names
+        (`src/`, `build.rs`, or `Cargo.toml` as the path of `[lib]`, of a `[[bin]]` or of the build script). Such a
+        file is part of the crate when another crate builds it, so it is not a test-only file.
+    `unresolved` is a sorted list of "file:line" for each line that joins a name, not a literal, directly to the
+    repository root, where helper_args does not know the arguments: the scan cannot tell what that line reads."""
     found, unresolved = set(), []
     for name, m in members.items():
         cdir = os.path.join(root, m["dir"])
@@ -208,11 +229,17 @@ def scan(root, members):
         for d, subdirs, files in os.walk(cdir):
             subdirs[:] = [s for s in subdirs if s != "target"]
             rs += [os.path.join(d, f) for f in files if f.endswith(".rs")]
-        with open(os.path.join(cdir, "Cargo.toml"), encoding="utf-8") as fh:
-            for line in fh:
-                mt = TARGET_PATH.match(line)
-                if mt:
-                    reads.add(os.path.join(cdir, mt.group(1)))
+        manifest = os.path.join(cdir, "Cargo.toml")
+        with open(manifest, encoding="utf-8") as fh:
+            text = fh.read()
+        # The path of `[lib]`, of a `[[bin]]` and of the build script: a read by a file outside the test folders.
+        reads.update((os.path.join(cdir, lit), manifest) for lit in library_paths(text))
+        # Each other `path = "…"` line (a `[[test]]`, `[[bench]]` or `[[example]]` target, a dependency table). The
+        # check at the end drops a path in the crate's own folder: it names a test file of the crate.
+        for line in text.splitlines():
+            mt = TARGET_PATH.match(line)
+            if mt and not scope.under(scope.rel_posix(os.path.normpath(os.path.join(cdir, mt.group(1))), root), m["dir"]):
+                reads.add((os.path.join(cdir, mt.group(1)), manifest))
         texts = {}
         for f in rs:
             with open(f, encoding="utf-8") as fh:
@@ -220,12 +247,12 @@ def scan(root, members):
         for f, lines in texts.items():
             for i, line in enumerate(lines):
                 for lit in INCLUDE.findall(line):
-                    reads.add(os.path.join(os.path.dirname(f), lit))
+                    reads.add((os.path.join(os.path.dirname(f), lit), f))
                 # A file-level `#[path = "…"]` is relative to the file's folder. A `…/mod.rs` target loads its
                 # submodules from its folder, so the folder is read.
                 for lit in PATH_ATTR.findall(line):
                     p = os.path.join(os.path.dirname(f), lit)
-                    reads.add(os.path.dirname(p) if os.path.basename(p) == "mod.rs" else p)
+                    reads.add((os.path.dirname(p) if os.path.basename(p) == "mod.rs" else p, f))
                 if "CARGO_MANIFEST_DIR" in line:
                     for k, nxt in enumerate(lines[i:i + 3]):
                         for mt in LITERAL.finditer(nxt):
@@ -238,7 +265,7 @@ def scan(root, members):
                                 paths, known = {p}, True
                                 if "{" not in lit:
                                     paths, known = joined(texts, f, i + k, nxt, mt.end(), p, cdir, root)
-                                reads.update(paths)
+                                reads.update((x, f) for x in paths)
                                 if is_root and not known:
                                     unresolved.append(f"{scope.rel_posix(f, root)}:{i + k + 1}")
         if base_is_root:  # a helper returns the repository root; read the literals joined to it
@@ -250,12 +277,12 @@ def scan(root, members):
                             if cut(lit):
                                 p = os.path.join(root, cut(lit))
                                 if "{" in lit:
-                                    reads.add(p)
+                                    reads.add((p, f))
                                 else:
-                                    reads.update(joined(texts, f, i, line, mt.end(), p, cdir, root)[0])
+                                    reads.update((x, f) for x in joined(texts, f, i, line, mt.end(), p, cdir, root)[0])
                         # `repo().join(name)`: the callers of the enclosing fn give the path from the root.
                         paths, known = joined(texts, f, i, line, hm.end(), root, cdir, root)
-                        reads.update(paths)
+                        reads.update((x, f) for x in paths)
                         if not known:
                             unresolved.append(f"{scope.rel_posix(f, root)}:{i + 1}")
                     # `let root = workspace_root();` then `root.join("crates")` in the same fn: the folder is read (a
@@ -268,18 +295,60 @@ def scan(root, members):
                                 break
                             for mt in use.finditer(later):
                                 if cut(mt.group(1)):
-                                    reads.add(os.path.join(root, cut(mt.group(1))))
-        for p in reads:
-            rel = scope.rel_posix(os.path.normpath(p), root)
-            if rel and not rel.startswith("../") and rel != ".." and not scope.under(rel, m["dir"]) \
-                    and rel.split("/")[0] != "target":
-                found.add((name, rel))
+                                    reads.add((os.path.join(root, cut(mt.group(1))), f))
+        for p, f in reads:
+            rel, src = scope.rel_posix(os.path.normpath(p), root), scope.rel_posix(f, root)
+            if not rel or rel.startswith("../") or rel == ".." or rel.split("/")[0] == "target":
+                continue
+            if not scope.under(rel, m["dir"]) or (in_test_folder(rel, m["dir"]) and not in_test_folder(src, m["dir"])):
+                found.add((name, rel, src))
     return found, sorted(set(unresolved))
+
+
+def scan(root, members):
+    """(found, unresolved) of scan_sources, with `found` as {(crate, repo-relative path)}: each path outside the
+    crate's directory that its sources name."""
+    found, unresolved = scan_sources(root, members)
+    return {(c, p) for c, p, _ in found if not scope.under(p, members[c]["dir"])}, unresolved
 
 
 def outside_reads(root, members):
     """{(crate, repo-relative path)} for each path outside the crate's directory that its sources name."""
     return scan(root, members)[0]
+
+
+def sourced_reads(root, members):
+    """{(crate, repo-relative path, repo-relative file that holds the read)} (scan_sources)."""
+    return scan_sources(root, members)[0]
+
+
+# The test files that name a folder which holds the test folders of other crates, and that read no file in them. The
+# key is the file, the value the folder. For a read of this file below that folder, a file in the `tests/`,
+# `benches/` or `examples/` of a crate that the reading crate needs has no table entry: the propagating inputs of
+# the needed crate (its folder without these three) cover what the file reads.
+# OutsideReads.test_source_only_readers_read_no_test_folder checks each file line by line: it fails when the file gets
+# a new form of path below the folder, so that a person judges the new read.
+#   crates/zygo/tests/definition_hooks.rs: lines 51, 93 and 233 join `crates`, a crate name and `Cargo.toml` or
+#   `src`; each other path literal is `crates/<crate>/src...`.
+SOURCE_ONLY_READERS = {"crates/zygo/tests/definition_hooks.rs": "crates"}
+SOURCE_ONLY_JOIN = re.compile(r'\.join\("crates"\)\.join\(\w+\)\.join\("(?:src|Cargo\.toml)"\)')
+SOURCE_ONLY_LITERAL = re.compile(r'crates/[a-z0-9-]+/src(?:/[^"]*)?')
+
+
+def source_only_faults(lines, folder):
+    """A message for each line of a SOURCE_ONLY_READERS file that names a path below `folder` in a form that is not
+    known to stay out of the test folders: a literal `folder` that is not followed by `.join(<name>).join("src")` or
+    `.join(<name>).join("Cargo.toml")`, and a literal `folder/...` that is not `folder/<crate>/src...`."""
+    faults = []
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("//"):
+            continue
+        lits = LITERAL.findall(line)
+        bare = sum(1 for lit in lits if lit.rstrip("/") == folder)
+        below = [lit for lit in lits if lit.startswith(folder + "/") and lit.rstrip("/") != folder]
+        if bare != len(SOURCE_ONLY_JOIN.findall(line)) or any(not SOURCE_ONLY_LITERAL.fullmatch(b) for b in below):
+            faults.append("line %d: %s" % (i + 1, line.strip()))
+    return faults
 
 
 def reach(name, members):
@@ -301,21 +370,50 @@ def owner(path, members):
     return best
 
 
-def uncovered(reads, table, tracked, members):
-    """A message for each (crate, path) of `reads` with a tracked file under `path` that `table` does not give to the
-    crate. A file needs no entry when it is a global input, or when its owner is the crate or one of its dependencies. A
-    whole-tree crate (scope.WHOLE_TREE) needs no entry."""
+def uncovered(reads, propagating, alone, tracked, members, source_only=None):
+    """A message for each (crate, path, source file) of `reads` with a tracked file under `path` that is no input of
+    the crate for that read. `propagating` is the table of the reads that are inputs of the dependents too
+    (scope.OUTSIDE_READS); `alone` is the table of the test-only reads (scope.ALONE_READS).
+
+    A file is an input of the crate without a table entry when:
+      - it is a global input;
+      - its owner is the crate or a crate that the crate needs, and the file is not in the `tests/`, `benches/` or
+        `examples/` of its owner (the propagating part of a crate folder);
+      - its owner is the crate, and the read is in a test file of the crate (the whole crate folder is an alone input
+        of the crate).
+    Each other file needs an entry that names the crate: in `propagating` when the source file is outside the
+    crate's `tests/`, `benches/` and `examples/`; in `propagating` or `alone` when the source file is in them. So:
+      (a) a read outside the test folders that only `alone` covers gives a message;
+      (b) a read of a file in the test folders of another crate gives a message when no table names it, also when the
+          reading crate needs that crate;
+      (c) a read of a file in the crate's own test folders by a file outside them gives a message when `propagating`
+          does not name it.
+    A whole-tree crate (scope.WHOLE_TREE) needs no entry. `source_only` is SOURCE_ONLY_READERS."""
+    source_only = SOURCE_ONLY_READERS if source_only is None else source_only
     missing = []
-    for crate, path in sorted(reads):
+    for crate, path, src in sorted(reads):
         if crate in scope.WHOLE_TREE:  # its input is the whole tree
             continue
         ok = reach(crate, members)
+        test_file = in_test_folder(src, members[crate]["dir"])
+        judged = test_file and src in source_only and scope.under(path, source_only[src])
         for t in tracked:
-            if not scope.under(t, path) or scope.is_global_input(t) or owner(t, members) in ok:
+            if not scope.under(t, path) or scope.is_global_input(t):
                 continue
-            if any(crate in cs and scope.under(t, e) for e, cs in table):
+            o = owner(t, members)
+            if o in ok:
+                test_input = o not in scope.WHOLE_TREE and in_test_folder(t, members[o]["dir"])
+                if not test_input or (test_file and (o == crate or judged)):
+                    continue
+            if any(crate in cs and scope.under(t, e) for e, cs in propagating):
                 continue
-            missing.append(f"{crate} reads {path} ({t}); add it to OUTSIDE_READS")
+            if test_file:
+                if any(crate in cs and scope.under(t, e) for e, cs in alone):
+                    continue
+                missing.append(f"{crate} reads {path} ({t}) in {src}; add it to ALONE_READS")
+            else:
+                missing.append(f"{crate} reads {path} ({t}) in {src}, a file outside tests/, benches/ and examples/; "
+                               "add it to OUTSIDE_READS")
             break
     return missing
 
@@ -413,6 +511,121 @@ class HelperArgs(unittest.TestCase):
         self.assertEqual(self.scan({"tests/t.rs": text}, ["docs/a.md", "docs/b.md"]), (["docs/a.md"], []))
 
 
+class Guard(unittest.TestCase):
+    """The guard on a made-up tree: crate `a`, and crate `b` that needs `a`."""
+
+    MEMBERS = {"a": {"dir": "crates/a", "deps": set()}, "b": {"dir": "crates/b", "deps": {"a"}}}
+    BASE = {"crates/a/Cargo.toml": "", "crates/a/src/lib.rs": "", "crates/b/Cargo.toml": "", "crates/b/src/lib.rs": "",
+            "crates/a/tests/common/mod.rs": "", "crates/a/tests/t.rs": "", "crates/a/tests/data.txt": "",
+            "crates/a/benches/b.rs": "", "crates/a/examples/e.rs": "", "docs/x.md": ""}
+
+    def check(self, files, propagating=(), alone=()):
+        """(the messages of the guard, the reads of the scan) for BASE with `files` ({repository path: text})."""
+        files = dict(self.BASE, **files)
+        with tempfile.TemporaryDirectory() as root:
+            root = os.path.realpath(root)
+            for rel, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            reads, unresolved = scan_sources(root, self.MEMBERS)
+        self.assertEqual(unresolved, [])
+        return uncovered(reads, propagating, alone, sorted(files), self.MEMBERS, source_only={}), reads
+
+    def test_no_read_gives_no_message(self):
+        self.assertEqual(self.check({}), ([], set()))
+        # A test file that reads its own crate, and a test target of the crate in its own tests/, need no entry.
+        files = {"crates/a/tests/t.rs": 'const D: &str = include_str!("data.txt");\n#[path = "common/mod.rs"]\nmod c;\n',
+                 "crates/a/Cargo.toml": '[[test]]\nname = "t"\npath = "tests/t.rs"\n[[bench]]\nname = "b"\n'
+                                        'path = "benches/b.rs"\n[[example]]\nname = "e"\npath = "examples/e.rs"\n'}
+        self.assertEqual(self.check(files), ([], set()))
+        # A read of the propagating part of a crate that the crate needs has no entry.
+        files = {"crates/b/tests/t.rs": 'const S: &str = include_str!("../../a/src/lib.rs");\n'}
+        self.assertEqual(self.check(files)[0], [])
+
+    def test_guard_a_read_outside_the_test_folders_needs_a_propagating_entry(self):
+        def at(src):
+            return 'const D: &str = include_str!("%sdocs/x.md");\n' % ("../" * src.count("/"))
+
+        for src in ("crates/a/src/lib.rs", "crates/a/build.rs", "crates/a/src/bin/tool.rs"):
+            read = at(src)
+            missing, reads = self.check({src: read}, alone=(("docs/x.md", ("a",)),))
+            self.assertEqual(reads, {("a", "docs/x.md", src)})
+            self.assertEqual(missing, [f"a reads docs/x.md (docs/x.md) in {src}, a file outside tests/, benches/ and "
+                                       "examples/; add it to OUTSIDE_READS"])
+            self.assertEqual(self.check({src: read}, propagating=(("docs/x.md", ("a",)),))[0], [])
+            # An entry for another crate does not cover the read.
+            self.assertEqual(len(self.check({src: read}, propagating=(("docs/x.md", ("b",)),))[0]), 1)
+        # A `#[cfg(test)]` module in src/ is in src/: the read stays propagating.
+        text = '#[cfg(test)]\nmod tests {\n    const D: &str = include_str!("../../../docs/x.md");\n}\n'
+        self.assertEqual(len(self.check({"crates/a/src/lib.rs": text}, alone=(("docs/x.md", ("a",)),))[0]), 1)
+        # The path of a target in Cargo.toml that leaves the crate.
+        toml = '[[test]]\nname = "x"\npath = "../../docs/x.md"\n'
+        missing, reads = self.check({"crates/a/Cargo.toml": toml}, alone=(("docs/x.md", ("a",)),))
+        self.assertEqual(reads, {("a", "docs/x.md", "crates/a/Cargo.toml")})
+        self.assertEqual(len(missing), 1)
+        # The same read in a test file, a bench or an example: the alone entry covers it; no entry does not.
+        for src in ("crates/a/tests/t.rs", "crates/a/tests/sub/m.rs", "crates/a/benches/b.rs", "crates/a/examples/e.rs"):
+            deep = at(src)
+            self.assertEqual(self.check({src: deep}, alone=(("docs/x.md", ("a",)),))[0], [], src)
+            self.assertEqual(self.check({src: deep})[0], [f"a reads docs/x.md (docs/x.md) in {src}; add it to ALONE_READS"])
+
+    def test_guard_b_a_test_folder_of_another_crate_needs_an_entry(self):
+        # `b` needs `a`, so the propagating part of crates/a is an input of `b`. The test folders of `a` are not.
+        cases = {
+            "#[path]": ("crates/b/tests/t.rs", '#[path = "../../a/tests/common/mod.rs"]\nmod common;\n',
+                        "crates/a/tests/common"),
+            "#[path] in src": ("crates/b/src/lib.rs", '#[cfg(test)]\n#[path = "../../a/tests/common/mod.rs"]\nmod c;\n',
+                               "crates/a/tests/common"),
+            "include!": ("crates/b/tests/t.rs", 'include!("../../a/tests/t.rs");\n', None),
+            "include_str!": ("crates/b/tests/t.rs", 'const D: &str = include_str!("../../a/tests/data.txt");\n',
+                             "crates/a/tests/data.txt"),
+            "include_bytes!": ("crates/b/benches/x.rs", 'const D: &[u8] = include_bytes!("../../a/benches/b.rs");\n',
+                               "crates/a/benches/b.rs"),
+            "[[test]] path": ("crates/b/Cargo.toml", '[[test]]\nname = "t"\npath = "../a/tests/t.rs"\n',
+                              "crates/a/tests/t.rs"),
+            "[[bench]] path": ("crates/b/Cargo.toml", '[[bench]]\nname = "t"\npath = "../a/benches/b.rs"\n',
+                               "crates/a/benches/b.rs"),
+            "[[example]] path": ("crates/b/Cargo.toml", '[[example]]\nname = "t"\npath = "../a/examples/e.rs"\n',
+                                 "crates/a/examples/e.rs"),
+            "[lib] path": ("crates/b/Cargo.toml", '[lib]\npath = "../a/tests/t.rs"\n', "crates/a/tests/t.rs"),
+            "manifest dir": ("crates/b/tests/t.rs",
+                             'fn f() { read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../a/tests/data.txt")); }\n',
+                             "crates/a/tests/data.txt"),
+        }
+        for label, (src, text, path) in cases.items():
+            if path is None:  # `include!` of a Rust file: the scan has no pattern for it
+                continue
+            missing, reads = self.check({src: text})
+            self.assertEqual(reads, {("b", path, src)}, label)
+            self.assertEqual(len(missing), 1, label)
+            self.assertTrue(missing[0].startswith(f"b reads {path} "), label)
+            # An entry for `b` covers it: alone for a test file, propagating for a file outside the test folders.
+            test_file = in_test_folder(src, "crates/b")
+            self.assertEqual(self.check({src: text}, propagating=((path, ("b",)),))[0], [], label)
+            self.assertEqual(self.check({src: text}, alone=((path, ("b",)),))[0] == [], test_file, label)
+            # An entry for `a` does not.
+            self.assertEqual(len(self.check({src: text}, propagating=((path, ("a",)),))[0]), 1, label)
+
+    def test_guard_c_a_file_outside_the_test_folders_that_reads_them_needs_a_propagating_entry(self):
+        cases = {
+            "[[bin]] path": ("crates/a/Cargo.toml", '[[bin]]\nname = "stub"\npath = "tests/t.rs"\n', "crates/a/tests/t.rs"),
+            "[lib] path": ("crates/a/Cargo.toml", '[lib]\npath = "tests/t.rs"\n', "crates/a/tests/t.rs"),
+            "build": ("crates/a/Cargo.toml", '[package]\nname = "a"\nbuild = "tests/t.rs"\n', "crates/a/tests/t.rs"),
+            "#[path] in src": ("crates/a/src/lib.rs", '#[cfg(test)]\n#[path = "../tests/common/mod.rs"]\nmod c;\n',
+                               "crates/a/tests/common"),
+            "include_str! in src": ("crates/a/src/lib.rs", 'const D: &str = include_str!("../tests/data.txt");\n',
+                                    "crates/a/tests/data.txt"),
+        }
+        for label, (src, text, path) in cases.items():
+            missing, reads = self.check({src: text})
+            self.assertEqual(reads, {("a", path, src)}, label)
+            self.assertEqual(len(missing), 1, label)
+            self.assertTrue(missing[0].endswith("add it to OUTSIDE_READS"), label)
+            self.assertEqual(len(self.check({src: text}, alone=((path, ("a",)),))[0]), 1, label)
+            self.assertEqual(self.check({src: text}, propagating=((path, ("a",)),))[0], [], label)
+
+
 class OutsideReads(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -429,10 +642,79 @@ class OutsideReads(unittest.TestCase):
         self.assertIn(("zygo-launch", "crates/zygo/tests/dead_port"), reads)
 
     def test_table_covers_every_outside_read(self):
-        reads = outside_reads(self.root, self.members)
-        self.assertTrue(any(p == "docs/premises.md" for _, p in reads), "the scan finds no known read")
-        # An alone input covers a read too: it is an input of the crate that reads it.
-        self.assertEqual(uncovered(reads, scope.OUTSIDE_READS + scope.ALONE_READS, self.tracked, self.members), [])
+        reads = sourced_reads(self.root, self.members)
+        self.assertTrue(any(p == "docs/premises.md" for _, p, _ in reads), "the scan finds no known read")
+        # An alone input covers a read in a test file: it is an input of the crate that reads it. A read in a file
+        # outside the test folders needs a propagating entry (guard (a)); a file in the test folders of a crate needs
+        # an entry for each other crate that reads it (guard (b)).
+        self.assertEqual(uncovered(reads, scope.OUTSIDE_READS, scope.ALONE_READS, self.tracked, self.members), [])
+
+    def test_a_read_outside_the_test_folders_needs_a_propagating_entry(self):
+        # Guard (a). The real tree: crates/zygo-hooks/src/prompt.rs reads a fixtures/claude-code file. With the
+        # entry of zygo-hooks moved from OUTSIDE_READS to ALONE_READS, the guard fails.
+        reads = sourced_reads(self.root, self.members)
+        self.assertIn(("zygo-hooks", "fixtures/claude-code/hooks/UserPromptSubmit-main.json",
+                       "crates/zygo-hooks/src/prompt.rs"), reads)
+        moved = tuple((e, tuple(c for c in cs if (e, c) != ("fixtures/claude-code", "zygo-hooks")))
+                      for e, cs in scope.OUTSIDE_READS)
+        alone = scope.ALONE_READS + (("fixtures/claude-code", ("zygo-hooks",)),)
+        missing = uncovered(reads, moved, alone, self.tracked, self.members)
+        self.assertEqual(len(missing), 1, missing)
+        self.assertTrue(missing[0].startswith("zygo-hooks reads fixtures/claude-code/hooks/UserPromptSubmit-main.json"))
+        self.assertTrue(missing[0].endswith("add it to OUTSIDE_READS"), missing)
+        # The same for each pair of OUTSIDE_READS: a pair that the scan does not need in that table is a pair that
+        # could be an alone input, and the comment above the table gives the read that keeps it there.
+        for entry, crates in scope.OUTSIDE_READS:
+            for c in crates:
+                table = tuple((e, tuple(x for x in cs if (e, x) != (entry, c))) for e, cs in scope.OUTSIDE_READS)
+                missing = uncovered(reads, table, scope.ALONE_READS + ((entry, (c,)),), self.tracked, self.members)
+                self.assertTrue(any(m.startswith(c + " reads ") and m.endswith("add it to OUTSIDE_READS")
+                                    for m in missing), (entry, c))
+
+    def test_a_test_folder_of_another_crate_needs_an_entry(self):
+        # Guard (b). The real tree: the tests of zygo-launch take crates/zygo/tests/common and .../dead_port by
+        # `#[path]`. Without the entries the guard fails.
+        reads = sourced_reads(self.root, self.members)
+        for entry in ("crates/zygo/tests/common", "crates/zygo/tests/dead_port"):
+            alone = tuple((e, cs) for e, cs in scope.ALONE_READS if (e, cs) != (entry, ("zygo-launch",)))
+            self.assertEqual(len(alone), len(scope.ALONE_READS) - 1)
+            missing = uncovered(reads, scope.OUTSIDE_READS, alone, self.tracked, self.members)
+            self.assertEqual(len(missing), 1, missing)
+            self.assertTrue(missing[0].startswith("zygo-launch reads " + entry + " "), missing)
+        # Guard (c). crates/zygo-launch/Cargo.toml gives a file in tests/ as the path of a `[[bin]]`, and
+        # crates/zygo/src/cmd takes crates/zygo/tests/dead_port by `#[path]`. An alone entry does not cover them.
+        for entry, crate in (("crates/zygo-launch/tests/stub_agent", "zygo-launch"),
+                             ("crates/zygo-launch/tests/stub_hook", "zygo-launch"),
+                             ("crates/zygo/tests/dead_port", "zygo")):
+            self.assertIn((entry, (crate,)), scope.OUTSIDE_READS)
+            table = tuple(x for x in scope.OUTSIDE_READS if x != (entry, (crate,)))
+            missing = uncovered(reads, table, scope.ALONE_READS + ((entry, (crate,)),), self.tracked, self.members)
+            self.assertTrue(missing and all(m.startswith(crate + " reads " + entry) for m in missing), missing)
+            self.assertTrue(all(m.endswith("add it to OUTSIDE_READS") for m in missing), missing)
+
+    def test_source_only_readers_read_no_test_folder(self):
+        for src, folder in SOURCE_ONLY_READERS.items():
+            with open(os.path.join(self.root, src), encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            self.assertTrue(any(SOURCE_ONLY_JOIN.search(line) for line in lines), src)
+            self.assertEqual(source_only_faults(lines, folder), [], src)
+        # Without the judgment, the read of `crates` by that file needs an entry for the test folders of each crate
+        # that zygo needs.
+        reads = sourced_reads(self.root, self.members)
+        missing = uncovered(reads, scope.OUTSIDE_READS, scope.ALONE_READS, self.tracked, self.members, source_only={})
+        self.assertTrue(missing and all(m.startswith("zygo reads crates") for m in missing), missing)
+        ok = ['    let t = read(&ws_root().join("crates").join(name).join("Cargo.toml"));',
+              '    v.push(ws_root().join("crates/zygo-launch/src/serve_client.rs"));',
+              '// a comment: ws_root().join("crates").join(name).join("tests")',
+              '    let src = ws_root().join("crates/zygo-config/src");']
+        self.assertEqual(source_only_faults(ok, "crates"), [])
+        bad = ['    walk(&ws_root().join("crates").join(name).join("tests"));',
+               '    walk(&ws_root().join("crates").join(name));',
+               '    walk(&ws_root().join("crates"));',
+               '    read(&ws_root().join("crates/zygo-launch/tests/launcher.rs"));',
+               '    read(&ws_root().join("crates/zygo-launch"));',
+               '    a(ws_root().join("crates").join(n).join("src")); b(ws_root().join("crates"));']
+        self.assertEqual([f.split(":")[0] for f in source_only_faults(bad, "crates")], ["line %d" % n for n in range(1, 7)])
 
     def test_scan_finds_a_walk_below_a_root_folder(self):
         # crates/zygo-core/tests/client_boundary.rs: `let root = workspace_root();` then `root.join("crates")`, and a
@@ -460,23 +742,33 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(sorted(c for c, p in reads if p == "fixtures"), [])
 
     def test_a_fixture_folder_that_a_crate_reads_needs_an_entry_for_that_crate(self):
-        reads = outside_reads(self.root, self.members)
+        reads = sourced_reads(self.root, self.members)
         # Without its crate, each `fixtures/...` entry leaves a read that the scan reports.
-        for entry, crates in scope.OUTSIDE_READS:
+        both = scope.OUTSIDE_READS + scope.ALONE_READS
+        seen = 0
+        for entry, crates in both:
             if not scope.under(entry, "fixtures"):
                 continue
             for c in crates:
-                table = tuple((e, tuple(x for x in cs if e != entry or x != c)) for e, cs in scope.OUTSIDE_READS)
-                missing = uncovered(reads, table + scope.ALONE_READS, self.tracked, self.members)
+                seen += 1
+                tables = [tuple((e, tuple(x for x in cs if e != entry or x != c)) for e, cs in t)
+                          for t in (scope.OUTSIDE_READS, scope.ALONE_READS)]
+                missing = uncovered(reads, tables[0], tables[1], self.tracked, self.members)
                 self.assertTrue(any(m.startswith(c + " reads fixtures/") for m in missing), (entry, c))
+        self.assertGreater(seen, 15)
         # A read of a new folder by a crate that has no entry for it is reported.
-        more = reads | {("zygo-redact", "fixtures/opencode/help.txt")}
         f = "fixtures/opencode/help.txt"
-        self.assertEqual(uncovered(more, scope.OUTSIDE_READS + scope.ALONE_READS, self.tracked, self.members),
-                         [f"zygo-redact reads {f} ({f}); add it to OUTSIDE_READS"])
+        more = reads | {("zygo-redact", f, "crates/zygo-redact/tests/t.rs")}
+        self.assertEqual(uncovered(more, scope.OUTSIDE_READS, scope.ALONE_READS, self.tracked, self.members),
+                         [f"zygo-redact reads {f} ({f}) in crates/zygo-redact/tests/t.rs; add it to ALONE_READS"])
+        # zygo-workspace has an alone entry for that folder. A read in its `src/` needs a propagating entry.
+        more = reads | {("zygo-workspace", f, "crates/zygo-workspace/src/lib.rs")}
+        self.assertEqual(uncovered(more, scope.OUTSIDE_READS, scope.ALONE_READS, self.tracked, self.members),
+                         [f"zygo-workspace reads {f} ({f}) in crates/zygo-workspace/src/lib.rs, a file outside tests/, "
+                          "benches/ and examples/; add it to OUTSIDE_READS"])
 
     def test_no_entry_names_the_whole_fixtures_folder(self):
-        for entry, _ in scope.OUTSIDE_READS:
+        for entry, _ in scope.OUTSIDE_READS + scope.ALONE_READS:
             self.assertFalse(scope.under("fixtures", entry), entry)
 
     def changed(self, *files):
@@ -486,9 +778,63 @@ class OutsideReads(unittest.TestCase):
         paths = scope.input_paths(inputs)
         before = {p: "a" for p in paths}
         after = {p: "b" if any(scope.under(f, p) for f in files) else "a" for p in paths}
-        h0 = scope.unit_hashes(self.members, inputs, before, "t0")
-        h1 = scope.unit_hashes(self.members, inputs, after, "t1")
+        # The top-level entries of each member folder: those of the tracked files, and those of `files`.
+        tops = {}
+        for m in self.members.values():
+            if m["dir"]:
+                tops[m["dir"]] = {t[len(m["dir"]) + 1:].split("/")[0] for t in self.tracked + list(files)
+                                  if scope.under(t, m["dir"]) and t != m["dir"]}
+        e0 = {d: {n: "a" for n in names} for d, names in tops.items()}
+        e1 = {d: {n: "b" if any(scope.under(f, d + "/" + n) for f in files) else "a" for n in names}
+              for d, names in tops.items()}
+        h0 = scope.unit_hashes(self.members, inputs, before, "t0", entries=e0)
+        h1 = scope.unit_hashes(self.members, inputs, after, "t1", entries=e1)
         return {u for u in h0 if h0[u] != h1[u]}
+
+    def dependents(self, crate):
+        """`crate` and each member that needs it."""
+        return {n for n in self.members if crate in scope.closure(n, self.members)}
+
+    def test_test_folder_of_a_crate_changes_that_crate_and_not_its_dependents(self):
+        # zygo-core: each other crate but zygo-test-edits needs it. zygo-scan is the whole-tree crate.
+        self.assertGreater(len(self.dependents("zygo-core")), 10)
+        self.assertEqual(self.changed("crates/zygo-core/tests/ids.rs"), {"zygo-core", "zygo-scan"})
+        self.assertEqual(self.changed("crates/zygo-core/benches/b.rs"), {"zygo-core", "zygo-scan"})
+        self.assertEqual(self.changed("crates/zygo-core/src/lib.rs"), self.dependents("zygo-core") | {"zygo-scan"})
+        self.assertEqual(self.changed("crates/zygo-core/Cargo.toml"), self.dependents("zygo-core") | {"zygo-scan"})
+        self.assertEqual(self.changed("crates/zygo-core/build.rs"), self.dependents("zygo-core") | {"zygo-scan"})
+        # A folder that is not tests/, benches/ or examples/ propagates: src/builtin.rs takes data/ by include_str!.
+        self.assertEqual(self.changed("crates/zygo-config/data/catalog.toml"),
+                         self.dependents("zygo-config") | {"zygo-core", "zygo-scan"})
+        # zygo-core reads the whole of crates/ alone (client_boundary.rs), so it is in each of the next sets.
+        self.assertEqual(self.changed("crates/zygo-launch/tests/stub_launch.rs"),
+                         {"zygo-launch", "zygo-core", "zygo-scan"})
+        self.assertEqual(self.changed("crates/zygo-proxy/examples/responses_encode.rs"),
+                         {"zygo-proxy", "zygo-core", "zygo-scan"})
+        self.assertEqual(self.changed("crates/zygo/tests/cli_surface.rs"), {"zygo", "zygo-core", "zygo-scan"})
+        # The tests of zygo-launch compile crates/zygo/tests/common and .../dead_port (`#[path]`).
+        self.assertEqual(self.changed("crates/zygo/tests/common/mod.rs"),
+                         {"zygo", "zygo-launch", "zygo-core", "zygo-scan"})
+        # A file in tests/ that is the source of a `[[bin]]`: zygo needs zygo-launch and its tests run that binary.
+        self.assertEqual(self.changed("crates/zygo-launch/tests/stub_agent/stub.rs"),
+                         {"zygo-launch", "zygo", "zygo-core", "zygo-scan"})
+
+    def test_test_only_outside_read_changes_its_crate_and_not_the_dependents(self):
+        # Only crates/zygo-config/tests/builtin.rs reads this spec file. `premises` reads it too.
+        self.assertGreater(len(self.dependents("zygo-config")), 10)
+        self.assertEqual(self.changed("docs/specs/2026-11-18-zygo-design.md"), {"zygo-config", "zygo-scan", "premises"})
+        self.assertEqual(self.changed("docs/passthrough.md"), {"zygo-proxy", "zygo-scan"})
+        self.assertEqual(self.changed("README.md"), {"zygo-proxy", "zygo-scan"})
+        # src/shape/runner.rs of zygo-results reads fixtures/shaping: a propagating read. The tests of zygo-hooks read
+        # it: a propagating read.
+        self.assertEqual(self.changed("fixtures/shaping/gotest/panic/stdout"),
+                         self.dependents("zygo-results") | {"zygo-scan", "premises"})
+        # src/prompt.rs of zygo-hooks reads fixtures/claude-code: propagating for zygo-hooks. The tests of zygo-redact
+        # and zygo-workspace read it: alone. zygo-mcp needs these two and not zygo-hooks.
+        got = self.changed("fixtures/claude-code/help.txt")
+        self.assertLessEqual(self.dependents("zygo-hooks") | {"zygo-redact", "zygo-workspace"}, got)
+        self.assertNotIn("zygo-mcp", got)
+        self.assertNotIn("zygo-proxy", got)
 
     def test_file_that_no_table_names_changes_the_scan_alone(self):
         self.assertEqual(self.changed("docs/x.md"), {"zygo-scan"})
@@ -532,9 +878,13 @@ class OutsideReads(unittest.TestCase):
              {"zygo-config", "zygo-plugins", "zygo-usage"}),
             ("fixtures/claude-code/q7/q7-claude.json", {"zygo-launch", "zygo-proxy"}, {"zygo-config"}),
             ("fixtures/claude-code/requests/smoke.json", {"zygo-proxy", "zygo-redact"}, {"zygo-config"}),
-            ("fixtures/claude-code/sse/README.md", {"zygo-proxy"}, {"zygo-config"}),
+            # Only the tests of zygo-proxy read fixtures/claude-code/sse and fixtures/codex: the crates that need
+            # zygo-proxy (zygo-mcp through zygo-workspace, for example) do not get them from it.
+            ("fixtures/claude-code/sse/README.md", {"zygo-proxy"},
+             {"zygo-config", "zygo-mcp", "zygo-mail-sync", "zygo-results", "zygo-work"}),
             ("fixtures/codex/help.txt", {"zygo-proxy"},
-             {"zygo-core", "zygo-config", "zygo-plugins", "zygo-redact", "zygo-usage", "zygo-work"}),
+             {"zygo-core", "zygo-config", "zygo-plugins", "zygo-redact", "zygo-usage", "zygo-work", "zygo-hooks",
+              "zygo-workspace", "zygo-launch", "zygo"}),
             ("fixtures/opencode/help.txt", {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work"}),
             ("fixtures/shaping/clean/c/stdout", {"zygo-hooks", "zygo-results"},
@@ -567,10 +917,13 @@ class OutsideReads(unittest.TestCase):
             self.assertIn("zygo-core", self.changed("fixtures/" + i + "/new.json"))
 
     def test_table_names_existing_paths_and_crates(self):
-        for entry, crates in scope.OUTSIDE_READS:
+        for entry, crates in scope.OUTSIDE_READS + scope.ALONE_READS:
             self.assertTrue(any(scope.under(t, entry) for t in self.tracked), entry)
             for c in crates:
                 self.assertIn(c, self.members, entry)
+        # A (path, crate) pair is in one table only.
+        pairs = [(e, c) for e, cs in scope.OUTSIDE_READS + scope.ALONE_READS for c in cs]
+        self.assertEqual(len(pairs), len(set(pairs)))
 
 
 # ---- Unit hashes, the record read and the plan (spec C§11.1) ----
@@ -592,6 +945,17 @@ def fixture_ids(**changed):
         ids[path] = "f%d" % i
     ids.update(changed)
     return ids
+
+
+def fixture_entries(**changed):
+    """A fixture table of the top-level entries of each crate folder: {folder: {entry name: id}}. A key of `changed`
+    is `<crate>/<entry name>`."""
+    entries = {"crates/" + n: {e: e + "-" + n for e in ("Cargo.toml", "src", "tests", "benches", "examples", "data")}
+               for n in ("core", "mid", "app", "tool", "solo", "zygo")}
+    for key, value in changed.items():
+        crate, name = key.split("/", 1)
+        entries["crates/" + crate][name] = value
+    return entries
 
 
 def make_remote(folder, records=(), branch="main"):
@@ -673,16 +1037,146 @@ class Ids(unittest.TestCase):
             after, _ = scope.object_ids(d, paths)
             self.assertEqual({p for p in want if after[p] != want[p]}, {"a", "a/b", "a/b/c.txt"})
 
+    def test_top_entries_of_the_member_folders(self):
+        with tempfile.TemporaryDirectory() as d:
+            def git(*a):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a], cwd=d,
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            files = ("crates/a/Cargo.toml", "crates/a/src/lib.rs", "crates/a/tests/t.rs", "crates/a/tests/sub/u.rs",
+                     "crates/a/name with space/x", "crates/a-b/Cargo.toml", "crates/a-b/benches/b.rs",
+                     "tools/t/Cargo.toml", "tools/t/inner/Cargo.toml", "tools/t/inner/src/lib.rs", "scan/Cargo.toml",
+                     "Cargo.toml", "crates/a.txt")
+            for path in files:
+                os.makedirs(os.path.dirname(os.path.join(d, path)) or d, exist_ok=True)
+                with open(os.path.join(d, path), "w") as fh:
+                    fh.write(path + "\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "c")
+            members = {"a": {"dir": "crates/a"}, "a-b": {"dir": "crates/a-b"}, "gone": {"dir": "crates/gone"},
+                       "outer": {"dir": "tools/t"}, "inner": {"dir": "tools/t/inner"}, "top": {"dir": ""},
+                       "zygo-scan": {"dir": "scan"}}
+            calls = []
+
+            def run(cmd, cwd, text=None):
+                calls.append(cmd)
+                return scope.run(cmd, cwd, text)
+
+            entries = scope.top_entries(d, members, run_cmd=run)
+            self.assertEqual(len(calls), 1)
+            # No entry list for the root member, the whole-tree crate, and a folder that holds another member or is
+            # in one: these propagate as a whole. A folder that the revision does not hold has no entry.
+            self.assertEqual(sorted(entries), ["crates/a", "crates/a-b", "crates/gone"])
+            self.assertEqual(entries["crates/gone"], {})
+            self.assertEqual(sorted(entries["crates/a"]), ["Cargo.toml", "name with space", "src", "tests"])
+            self.assertEqual(sorted(entries["crates/a-b"]), ["Cargo.toml", "benches"])
+            for folder in ("crates/a", "crates/a-b"):
+                for name, oid in entries[folder].items():
+                    self.assertEqual(oid, git("rev-parse", "HEAD:%s/%s" % (folder, name)))
+            # The ids are of the revision, not of the work tree; a tree in place of a commit gives the same.
+            with open(os.path.join(d, "crates/a/src/lib.rs"), "w") as fh:
+                fh.write("not committed\n")
+            with open(os.path.join(d, "crates/a/build.rs"), "w") as fh:
+                fh.write("not tracked\n")
+            self.assertEqual(scope.top_entries(d, members), entries)
+            self.assertEqual(scope.top_entries(d, members, git("rev-parse", "HEAD^{tree}")), entries)
+            git("add", "-A")
+            git("commit", "-q", "-m", "c2")
+            after = scope.top_entries(d, members)
+            self.assertEqual(sorted(after["crates/a"]), ["Cargo.toml", "build.rs", "name with space", "src", "tests"])
+            self.assertEqual({n for n in entries["crates/a"] if after["crates/a"][n] != entries["crates/a"][n]}, {"src"})
+            self.assertEqual(scope.top_entries(d, members, "HEAD~1"), entries)
+            self.assertEqual(scope.top_entries(d, {"top": {"dir": ""}}, run_cmd=run), {})
+            self.assertEqual(len(calls), 1)
+
 
 class C11(unittest.TestCase):
     def setUp(self):
         self.members = scope.members_from_metadata(C11_FIXTURE)
         self.crates = set(self.members)
 
-    def hashes(self, ids=None, root="t1", members=None, table=TABLE, alone=ALONE, whole=()):
+    def hashes(self, ids=None, root="t1", members=None, table=TABLE, alone=ALONE, whole=(), entries=None):
         members = self.members if members is None else members
         inputs = scope.unit_inputs(members, ("rust-toolchain.toml",), ("prog",), table, alone)
-        return scope.unit_hashes(members, inputs, fixture_ids() if ids is None else ids, root, whole)
+        return scope.unit_hashes(members, inputs, fixture_ids() if ids is None else ids, root, whole, entries=entries)
+
+    def entry_changed(self, crate, name, **kwargs):
+        """The units whose hash changes when the top-level entry `name` of crates/<crate> changes. The object id of
+        the crate folder changes with it."""
+        base = self.hashes(entries=fixture_entries(), **kwargs)
+        new = self.hashes(ids=fixture_ids(**{"crates/" + crate: "x"}), entries=fixture_entries(**{crate + "/" + name: "x"}),
+                          **kwargs)
+        return {u for u in base if base[u] != new[u]}
+
+    def test_test_folders_of_a_crate_are_alone_inputs(self):
+        self.assertEqual(scope.TEST_FOLDERS, ("tests", "benches", "examples"))
+        # core <- mid <- app ; core <- tool. A change under crates/<crate>/tests changes that crate and no dependent.
+        for name in scope.TEST_FOLDERS:
+            self.assertEqual(self.entry_changed("core", name), {"core"}, name)
+            self.assertEqual(self.entry_changed("mid", name), {"mid"}, name)
+            self.assertEqual(self.entry_changed("solo", name), {"solo"}, name)
+            # `core` has the alone input crates/zygo: the whole folder.
+            self.assertEqual(self.entry_changed("zygo", name), {"zygo", "core"}, name)
+
+    def test_other_entries_of_a_crate_folder_propagate(self):
+        # src, Cargo.toml, a data folder, and an entry that the base tree does not hold (build.rs).
+        for name in ("src", "Cargo.toml", "data", "build.rs", "fixtures", "test", "tests.rs"):
+            self.assertEqual(self.entry_changed("core", name), {"core", "mid", "app", "tool"}, name)
+            self.assertEqual(self.entry_changed("mid", name), {"mid", "app"}, name)
+            self.assertEqual(self.entry_changed("solo", name), {"solo"}, name)
+        # An entry that goes away changes the dependents too.
+        base = self.hashes(entries=fixture_entries())
+        gone = fixture_entries()
+        del gone["crates/core"]["data"]
+        new = self.hashes(ids=fixture_ids(**{"crates/core": "x"}), entries=gone)
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"core", "mid", "app", "tool"})
+
+    def test_outside_reads_of_the_two_classes(self):
+        # docs/shared.md is a propagating read of `mid`; docs/only.md is a test-only read of `mid`.
+        alone = ALONE + (("docs/only.md", ("mid",)),)
+        ids = fixture_ids(**{"docs/only.md": "o3"})
+        base = self.hashes(ids=ids, alone=alone, entries=fixture_entries())
+        new = self.hashes(ids=dict(ids, **{"docs/only.md": "x"}), alone=alone, entries=fixture_entries())
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"mid"})
+        new = self.hashes(ids=dict(ids, **{"docs/shared.md": "x"}), alone=alone, entries=fixture_entries())
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"mid", "app"})
+        # A propagating read that names a path in the crate's own tests/ (the source of a `[[bin]]`, for example).
+        table = TABLE + (("crates/core/tests/stub", ("core",)),)
+        ids = fixture_ids(**{"crates/core/tests/stub": "s1"})
+        base = self.hashes(ids=ids, table=table, entries=fixture_entries())
+        new = self.hashes(ids=dict(ids, **{"crates/core": "x", "crates/core/tests/stub": "x"}), table=table,
+                          entries=fixture_entries(**{"core/tests": "x"}))
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"core", "mid", "app", "tool"})
+
+    def test_a_folder_without_entries_propagates_as_a_whole(self):
+        # No table of entries, or no entry list for the folder of `core`: the whole folder is a propagating input.
+        self.assertEqual(self.changed(ids=fixture_ids(**{"crates/core": "x"})), {"core", "mid", "app", "tool"})
+        part = fixture_entries()
+        del part["crates/core"]
+        base = self.hashes(entries=part)
+        new = self.hashes(ids=fixture_ids(**{"crates/core": "x"}), entries=part)
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"core", "mid", "app", "tool"})
+        # `mid` has an entry list: its test folder stays alone.
+        new = self.hashes(ids=fixture_ids(**{"crates/mid": "x"}), entries=dict(part, **{"crates/mid": dict(
+            part["crates/mid"], tests="x")}))
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"mid"})
+        # A whole-tree crate that another crate needs keeps its whole folder as the input of that crate.
+        self.assertEqual(self.entry_changed("core", "tests", whole=("core",)), {"mid", "app", "tool"})
+        # A member in the root folder: its directory is the root tree, which propagates as a whole.
+        meta = dict(C11_FIXTURE, workspace_members=C11_FIXTURE["workspace_members"] + ["top 0.1.0", "leaf 0.1.0"],
+                    packages=C11_FIXTURE["packages"] + [
+                        {"id": "top 0.1.0", "name": "top", "manifest_path": ROOT + "/Cargo.toml", "dependencies": []},
+                        {"id": "leaf 0.1.0", "name": "leaf", "manifest_path": ROOT + "/crates/leaf/Cargo.toml",
+                         "dependencies": [{"name": "top", "kind": None, "path": ROOT}]}])
+        members = scope.members_from_metadata(meta)
+        self.assertEqual(members["top"]["dir"], "")
+        base = self.hashes(members=members, entries=fixture_entries())
+        new = self.hashes(members=members, entries=fixture_entries(), root="t2")
+        self.assertEqual({u for u in base if base[u] != new[u]}, {"top", "leaf"})
+
+    def test_schema_is_not_the_first_one(self):
+        # The split of the inputs changed each crate hash; SCHEMA 2 makes the records of SCHEMA 1 not match.
+        self.assertGreaterEqual(scope.SCHEMA, 2)
 
     def changed(self, **kwargs):
         base, new = self.hashes(), self.hashes(**kwargs)
@@ -755,11 +1249,19 @@ class C11(unittest.TestCase):
         ids = {"crates/a": "1", "crates/b": "2", "crates/c": "3"}
         base = self.hashes(ids=ids, members=cycle)
         self.assertEqual(set(base), {"a", "b", "c", "install", "premises"})
-        # `a` and `b` have the same closure, thus the same inputs and the same hash. A record name holds the unit.
-        self.assertEqual(base["a"], base["b"])
+        # `a` and `b` have the same closure, thus the same propagating inputs. Each has its own folder as an alone
+        # input, so the two hashes are different.
+        self.assertNotEqual(base["a"], base["b"])
         self.assertNotEqual(base["a"], base["c"])
         new = self.hashes(ids=dict(ids, **{"crates/b": "x"}), members=cycle)
         self.assertEqual({u for u in base if base[u] != new[u]}, {"a", "b"})
+        # With the top-level entries: the source of `b` changes the two; the tests of `b` change `b` only.
+        entries = {"crates/" + n: {"src": "s", "tests": "t"} for n in "abc"}
+        base = self.hashes(ids=ids, members=cycle, entries=entries)
+        for name, want in (("src", {"a", "b"}), ("tests", {"b"})):
+            new = self.hashes(ids=dict(ids, **{"crates/b": "x"}), members=cycle,
+                              entries=dict(entries, **{"crates/b": dict(entries["crates/b"], **{name: "x"})}))
+            self.assertEqual({u for u in base if base[u] != new[u]}, want, name)
 
     def test_item_07(self):
         self.assertEqual(self.changed(root="t2"), set())
@@ -976,12 +1478,13 @@ class C11(unittest.TestCase):
         calls = []
 
         def run(cmd, cwd, text=None):
-            calls.append(cmd[:2])
+            calls.append([c for c in cmd[:3] if not c.startswith("--")])
             return scope.run(cmd, cwd, text)
 
         hashes = scope.real_hashes(root, members, run)
-        # The number of git processes is constant: one.
-        self.assertEqual(calls, [["git", "cat-file"]])
+        # The number of git processes is constant: one for the ids of the input paths, one for the top-level entries
+        # of the member folders.
+        self.assertEqual(calls, [["git", "cat-file"], ["git", "ls-tree"]])
         self.assertEqual(set(hashes), set(members) | {"install", "premises"})
         self.assertEqual(len(scope.record_names(hashes)), len(members) + 3 + 2)
         self.assertGreater(len(set(hashes.values())), len(members) // 2)
@@ -1053,6 +1556,24 @@ class C11(unittest.TestCase):
                 got = changed(path)
                 self.assertEqual(must - got, set(), path)
                 self.assertEqual(must_not & got, set(), path)
+            # The split of a crate folder. zygo-scan is the whole-tree crate: each change runs it.
+            core = {n for n in members if "zygo-core" in scope.closure(n, members)}
+            self.assertGreater(len(core), 10)
+            exact = [
+                # A test file of zygo-core: zygo-core alone, and no crate that needs it.
+                ("crates/zygo-core/tests/client.rs", {"zygo-core", "zygo-scan"}),
+                ("crates/zygo-core/tests/a-new-test.rs", {"zygo-core", "zygo-scan"}),
+                ("crates/zygo-core/src/lib.rs", core | {"zygo-scan"}),
+                ("crates/zygo-core/Cargo.toml", core | {"zygo-scan"}),
+                ("crates/zygo-core/build.rs", core | {"zygo-scan"}),
+                # zygo-core reads the whole of crates/ alone (tests/client_boundary.rs).
+                ("crates/zygo-launch/tests/stub_launch.rs", {"zygo-launch", "zygo-core", "zygo-scan"}),
+                ("crates/zygo/tests/cli_surface.rs", {"zygo", "zygo-core", "zygo-scan"}),
+                # Only a test of zygo-config reads this spec file: no crate that needs zygo-config runs.
+                ("docs/specs/2026-11-18-zygo-design.md", {"zygo-config", "zygo-scan", "premises"}),
+            ]
+            for path, want in exact:
+                self.assertEqual(changed(path), want, path)
             # The checkout has no change: the index and the objects of the test are in the temporary folder.
             self.assertTrue(os.listdir(os.path.join(tmp, "objects")))
 

@@ -8,10 +8,17 @@ hashes with one `git fetch`, and gives the units that have no record. The units 
   - one for each workspace member (the package name), on ubuntu only;
   - install, on ubuntu, macos and windows;
   - premises, on ubuntu and macos.
-The inputs of a crate unit: the mechanism inputs, the build inputs, and for the crate and each member that it needs,
-the manifest directory and each OUTSIDE_READS path that names it. zygo-core has one more input set, which does not go
-into the hash of its dependents: the paths that its conformance test reads (conformance_reads). The input of a
-whole-tree crate (WHOLE_TREE: zygo-scan) is the root tree.
+The inputs of a crate unit are of two classes.
+  - Propagating inputs: the mechanism inputs, the build inputs, and for the crate and each member that it needs, the
+    top-level entries of the manifest directory but `tests`, `benches` and `examples` (TEST_FOLDERS), and each
+    OUTSIDE_READS path that names the member. A change of one of them changes the hash of the crate and of each
+    crate that depends on it.
+  - Alone inputs: the whole manifest directory of the crate itself (thus its `tests`, `benches` and `examples`), each
+    ALONE_READS path that names the crate, and for zygo-core the paths that its conformance test reads
+    (conformance_reads). They do not go into the hash of the dependents. The reason: a dependent links the library
+    of the crate and never its tests, so a file that only the tests of a crate read cannot change the test result
+    of a dependent.
+The input of a whole-tree crate (WHOLE_TREE: zygo-scan) is the root tree.
 Environment: GH_TOKEN (the token of the read; it can be empty), GITHUB_REPOSITORY (<owner>/<repo>; with none the read
 is a failed read), GITHUB_SERVER_URL (default https://github.com), CI_DEFAULT_BRANCH (default main), GITHUB_OUTPUT and
 GITHUB_STEP_SUMMARY (files to append to, when set).
@@ -39,14 +46,33 @@ import tempfile
 import time
 import tomllib
 
-# The files (or folders) outside a crate's own directory that the crate reads at build or test time:
-# include_str!/include_bytes!, CARGO_MANIFEST_DIR joins, repository-root helpers and Cargo target paths.
-# Each entry is an input of the crates that it names and of their dependents (unit_inputs).
-# scope_test.py scans the crate sources and fails when a crate reads a path that this table does not cover.
+# The top-level folders of a crate folder that only the tests of that crate compile and read. They are no input of
+# the dependents of the crate (unit_hashes). Each other top-level entry (`src`, `Cargo.toml`, `build.rs`, a data
+# folder) is an input of the dependents.
+TEST_FOLDERS = ("tests", "benches", "examples")
+
+# The files (or folders) that a crate reads at build or test time and that are not in the propagating part of its own
+# directory: include_str!/include_bytes!, `#[path]`, CARGO_MANIFEST_DIR joins, repository-root helpers and Cargo
+# target paths. There are two tables.
+#   OUTSIDE_READS: the propagating reads. Each entry is an input of the crates that it names and of their dependents
+#     (unit_inputs). A (path, crate) pair is here when a file of the crate outside its TEST_FOLDERS reads the path:
+#     a file in `src/` (also inside `#[cfg(test)]`), `build.rs` or `Cargo.toml`.
+#   ALONE_READS (below): the test-only reads. Each entry is an input of the crates that it names and not of their
+#     dependents. A (path, crate) pair is there when each read of the path by the crate is in a file in the crate's
+#     `tests/`, `benches/` or `examples/`.
+# One path can be in the two tables with different crates. When you are not sure, put the pair in OUTSIDE_READS:
+# that gives more tests, never fewer.
+# scope_test.py scans the crate sources and fails when:
+#   - a crate reads a path that no table covers for it;
+#   - a file outside the TEST_FOLDERS of a crate reads a path that only ALONE_READS covers;
+#   - a crate reads a file in the TEST_FOLDERS of another crate, and no table names the path for the reading crate;
+#   - a file outside the TEST_FOLDERS of a crate (its `src/`, or `Cargo.toml` as the path of `[lib]`, a `[[bin]]` or
+#     the build script) reads a file in the crate's own TEST_FOLDERS, and OUTSIDE_READS does not name the path for
+#     the crate. Such a file is part of the crate also when a dependent builds it.
 # Known exception: tests/forbidden_content.rs (crate zygo-scan) reads every tracked file with `git ls-files`; it is not
 # listed per file, and zygo-scan is in WHOLE_TREE. Thus the scan runs for each new tree.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
-# docs/conformance.json and the docs/premises.md and docs/live-checks.md headers; these are listed.
+# docs/conformance.json and the docs/premises.md and docs/live-checks.md headers; these are listed in ALONE_READS.
 # The `crates/<crate>/...` paths that their evidence cites (the whole crates/<crate>/ folder for a cited test there),
 # the `fixtures/...` files that it cites and the folder fixtures/<client> of each client are read from
 # docs/conformance/*.toml at run time (conformance_reads), so that list does not go stale; they are inputs of
@@ -54,14 +80,50 @@ import tomllib
 # Fixtures: there is no entry for `fixtures` itself. An entry is `fixtures/<folder>` or a path below it, and lists
 # the crates that read a file there. Several crates read fixtures through a helper that joins a relative path to
 # `fixtures/` (`fn fixture(rel: &str)`); the folders that they read are the first arguments of the calls of that
-# helper, and scope_test.py resolves those calls. An entry for `fixtures` would change the hash of its crates, and
-# through zygo-core's dependents of almost every crate, for a capture that no crate reads. A folder without an entry
+# helper, and scope_test.py resolves those calls. An entry for `fixtures` would change the hash of its crates for a
+# capture that no crate reads. A folder without an entry
 # (fixtures/tmux and fixtures/mail-sync: the sources name them in comments only) is an input of the scan and of
 # `premises` only.
-# Add a crate to `fixtures/<folder>` when it starts to read that folder; do not add an entry for `fixtures`.
+# Add a crate to `fixtures/<folder>` when it starts to read that folder (in ALONE_READS when only its tests read it);
+# do not add an entry for `fixtures`.
 OUTSIDE_READS = (
+    # src/cmd/doctor.rs (zygo), src/launcher.rs (zygo-launch) and src/guards.rs (zygo-work): include_str! of
+    # languages.json.
+    ("fixtures/act-lite", ("zygo", "zygo-launch", "zygo-work")),
+    # src/cmd/loadout.rs (zygo): `help_words_changed("claude-code/help.txt")`. src/prompt.rs (zygo-hooks):
+    # hooks/UserPromptSubmit-main.json.
+    ("fixtures/claude-code", ("zygo", "zygo-hooks")),
+    # src/cmd/loadout.rs (zygo): `help_words_changed("opencode/help.txt")`.
+    ("fixtures/opencode", ("zygo",)),
+    # src/shape/runner.rs (zygo-results): include_str! of three gotest captures.
+    ("fixtures/shaping", ("zygo-results",)),
+    # Files in a `tests/` folder that are part of the crate outside its tests:
+    # crates/zygo-launch/Cargo.toml gives `tests/stub_agent/stub.rs` and `tests/stub_hook/stub.rs` as the paths of
+    # the `[[bin]]` targets stub-agent and stub-hook. The tests of zygo build stub-agent (`cargo build -p zygo-launch
+    # --bin stub-agent`, crates/zygo/tests/common/mod.rs) and run it.
+    ("crates/zygo-launch/tests/stub_agent", ("zygo-launch",)),
+    ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
+    # `#[path = "../../tests/dead_port/mod.rs"]` in crates/zygo/src/cmd/compact.rs and up.rs (unit tests in `src/`).
+    ("crates/zygo/tests/dead_port", ("zygo",)),
+)
+
+# The alone inputs that are fixed: a path that only files in the `tests/`, `benches/` or `examples/` folder of a crate
+# read, and that is thus no input of the dependents of the crate (see the rule above OUTSIDE_READS).
+# conformance_reads() gives more alone inputs of zygo-core at run time. The whole manifest directory of each crate
+# is an alone input of that crate too (unit_inputs); it is not listed here.
+ALONE_READS = (
     (".gitattributes", ("zygo-hooks",)),
+    # crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an
+    # input of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
+    ("crates", ("zygo-core",)),
     ("crates/zygo-hooks/src/mail.rs", ("zygo-mail-sync",)),
+    # crates/zygo/tests/definition_hooks.rs joins `crates` to the repository root and reads `Cargo.toml` and `src/`
+    # of the crates that it names (scope_test.py checks these lines). zygo depends on each other member but
+    # zygo-scan, so these are propagating inputs of zygo already; this line covers the folder of zygo-scan.
+    ("crates/zygo-scan", ("zygo",)),
+    # `#[path = "../../zygo/tests/common/mod.rs"]` (stub_member.rs) and `…/dead_port/mod.rs` (serve_client.rs).
+    ("crates/zygo/tests/common", ("zygo-launch",)),
+    ("crates/zygo/tests/dead_port", ("zygo-launch",)),
     ("docs/conformance", ("zygo-core",)),
     ("docs/conformance.json", ("zygo-core",)),
     ("docs/conformance.md", ("zygo-core",)),
@@ -71,33 +133,18 @@ OUTSIDE_READS = (
     ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks")),
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
-    ("fixtures/act-lite", ("zygo", "zygo-launch", "zygo-plugins", "zygo-work")),
+    ("fixtures/act-lite", ("zygo-plugins",)),
     ("fixtures/act101-marketplace", ("zygo-plugins",)),
-    ("fixtures/claude-code", ("zygo", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace")),
+    ("fixtures/claude-code", ("zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),
     ("fixtures/claude-code/requests", ("zygo-proxy",)),
     ("fixtures/claude-code/sse", ("zygo-proxy",)),
     ("fixtures/codex", ("zygo-proxy",)),
-    ("fixtures/opencode", ("zygo", "zygo-hooks", "zygo-launch", "zygo-workspace")),
-    ("fixtures/shaping", ("zygo-hooks", "zygo-results")),
-    # `#[path = "../../zygo/tests/common/mod.rs"]` (stub_member.rs) and `…/dead_port/mod.rs` (serve_client.rs).
-    ("crates/zygo/tests/common", ("zygo-launch",)),
-    ("crates/zygo/tests/dead_port", ("zygo-launch",)),
-    # crates/zygo/tests/definition_hooks.rs joins `crates` to the repository root and reads the crates that it names.
-    # zygo depends on each other member, so their folders are inputs of zygo already. zygo-scan is the one member that
-    # zygo does not depend on; this line covers its folder.
-    ("crates/zygo-scan", ("zygo",)),
+    ("fixtures/opencode", ("zygo-hooks", "zygo-launch", "zygo-workspace")),
+    ("fixtures/shaping", ("zygo-hooks",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
-)
-
-# The alone inputs that are fixed: a path that one test of a crate reads, and that is no input of the dependents of
-# the crate. conformance_reads() gives more alone inputs of zygo-core at run time.
-# crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an input
-# of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
-ALONE_READS = (
-    ("crates", ("zygo-core",)),
 )
 
 # The whole-tree crates: the input of each is the root tree id (C§6.4).
@@ -200,7 +247,7 @@ def run(cmd, cwd, text=None):
 # ---- Unit hashes, the record read and the plan (spec C§6.2 to C§6.6) ----
 
 # The operator increases SCHEMA by one to make each record invalid.
-SCHEMA = 1
+SCHEMA = 2
 # The record store: `refs` (a record is a git ref) or `artifacts`.
 STORE = "refs"
 
@@ -265,9 +312,15 @@ def programs(root):
 
 
 def unit_inputs(members, toolchain, work_programs, outside_reads, alone_reads):
-    """The input paths: {"mechanism", "build", "install", "premises": lists; "own", "alone": {crate: list}}."""
+    """The input paths: {"mechanism", "build", "install", "premises": lists; "own", "alone": {crate: list}}.
+
+    "own" holds the propagating paths of a crate: its manifest directory (unit_hashes takes the top-level entries
+    but TEST_FOLDERS from it) and its `outside_reads` paths. "alone" holds the paths that are inputs of the crate
+    only: its whole manifest directory and its `alone_reads` paths. A member in the root folder has no alone
+    directory: its whole directory is the root tree, which propagates."""
     own = {name: [m["dir"]] + [e for e, crates in outside_reads if name in crates] for name, m in members.items()}
-    alone = {name: [e for e, crates in alone_reads if name in crates] for name in members}
+    alone = {name: ([m["dir"]] if m["dir"] else []) + [e for e, crates in alone_reads if name in crates]
+             for name, m in members.items()}
     return {
         "mechanism": list(MECHANISM_INPUTS),
         "build": list(BUILD_INPUTS) + list(toolchain),
@@ -289,16 +342,34 @@ def digest(value):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def unit_hashes(members, inputs, ids, root_tree, whole_tree=WHOLE_TREE, schema=SCHEMA):
-    """{unit: input hash} for each member, `install` and `premises`. `ids` is {path: object id} of HEAD."""
+def propagating_inputs(name, members, inputs, ids, root_tree, entries, whole_tree):
+    """The labelled propagating inputs of the member `name`: {"reads": {path: id}} and, when `entries` holds its
+    manifest directory, {"folder": {entry name: id}} for each top-level entry of the directory but TEST_FOLDERS.
+
+    The whole directory stays in "reads", as before the split, for a member in the root folder (its directory is the
+    root tree), for a whole-tree crate, and for a directory that `entries` does not hold. Each of these cases gives
+    more inputs, never fewer."""
+    folder = members[name]["dir"]
+    # A member in the root folder has the root tree as its directory.
+    reads = labelled(dict(ids, **{"": root_tree}), inputs["own"][name])
+    if not folder or name in whole_tree or entries is None or folder not in entries:
+        return {"reads": reads}
+    del reads[folder]
+    return {"reads": reads, "folder": {n: i for n, i in entries[folder].items() if n not in TEST_FOLDERS}}
+
+
+def unit_hashes(members, inputs, ids, root_tree, whole_tree=WHOLE_TREE, schema=SCHEMA, entries=None):
+    """{unit: input hash} for each member, `install` and `premises`. `ids` is {path: object id} of HEAD. `entries` is
+    {manifest directory: {top-level entry name: object id}} (top_entries); a directory that is not in it propagates
+    as a whole."""
     mechanism = labelled(ids, inputs["mechanism"])
     hashes = {}
     for name in members:
         if name in whole_tree:
             hashes[name] = digest({"unit": "whole-tree", "schema": schema, "tree": root_tree})
             continue
-        # A member in the root folder has the root tree as its directory.
-        crates = {n: labelled(dict(ids, **{"": root_tree}), inputs["own"][n]) for n in closure(name, members)}
+        crates = {n: propagating_inputs(n, members, inputs, ids, root_tree, entries, whole_tree)
+                  for n in closure(name, members)}
         propagating = digest({"unit": "crate", "schema": schema, "mechanism": mechanism,
                               "build": labelled(ids, inputs["build"]), "crates": crates})
         hashes[name] = digest({"unit": "test", "propagating": propagating,
@@ -337,6 +408,33 @@ def object_ids(root, paths, rev="HEAD", run_cmd=None):
     return {name: line for name, line in zip(names, lines[1:]) if OBJECT_ID.fullmatch(line)}, lines[0]
 
 
+def top_entries(root, members, rev="HEAD", run_cmd=None):
+    """{manifest directory: {top-level entry name: object id}} of the commit or tree `rev`, for each member that can
+    have its test folders apart: not in the root folder and not a whole-tree crate.
+
+    One git process: `git ls-tree -z <rev> <dir>/ ...` prints the entries of each named folder of the revision (the
+    ids are of the revision, not of the work tree). A folder that the revision does not hold gives no line, thus no
+    entry. A member directory that holds the directory of another member, or is in one, is not in the result (for a
+    folder and a folder below it, ls-tree does not print the two full lists); its whole directory then propagates,
+    as before. The same applies to a directory name that git would read as a pattern or that holds a line feed."""
+    run_cmd = run_cmd or run
+    dirs = sorted({m["dir"] for n, m in members.items() if m["dir"] and n not in WHOLE_TREE})
+    dirs = [d for d in dirs if not any(o != d and (under(o, d) or under(d, o)) for o in dirs)
+            and not re.search(r"[\x00-\x1f*?\[\]\\:]", d) and not d.startswith("-")]
+    if not dirs:
+        return {}
+    out = run_cmd(["git", "--literal-pathspecs", "ls-tree", "-z", rev, "--"] + [d + "/" for d in dirs], root)
+    entries = {d: {} for d in dirs}
+    for item in out.split("\0")[:-1]:
+        meta, _, path = item.partition("\t")
+        folder, _, name = path.rpartition("/")
+        fields = meta.split(" ")
+        if folder not in entries or not name or len(fields) != 3 or not OBJECT_ID.fullmatch(fields[2]):
+            sys.exit("scope.py: git ls-tree did not give the entries of the member folders of %s" % rev)
+        entries[folder][name] = fields[2]
+    return entries
+
+
 def alone_reads(root):
     """The alone inputs: ALONE_READS and the paths that conformance_reads gives."""
     return ALONE_READS + conformance_reads(root)
@@ -349,10 +447,11 @@ def real_inputs(root, members):
 
 
 def real_hashes(root, members, run_cmd=None, rev="HEAD"):
-    """The unit hashes of the checked-out HEAD, or of the commit or tree `rev`."""
+    """The unit hashes of the checked-out HEAD, or of the commit or tree `rev`. Two git processes: one for the object
+    ids of the input paths and one for the top-level entries of the member folders."""
     inputs = real_inputs(root, members)
     ids, root_tree = object_ids(root, input_paths(inputs), rev, run_cmd)
-    return unit_hashes(members, inputs, ids, root_tree)
+    return unit_hashes(members, inputs, ids, root_tree, entries=top_entries(root, members, rev, run_cmd))
 
 
 def record_names(hashes):
