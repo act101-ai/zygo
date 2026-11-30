@@ -422,3 +422,15 @@ jobs:
 - C§6.8 list (empty repository, fetch with `--filter=tree:0`, `for-each-ref`, full names; C§6.5 and C-C8: no `ls-remote`, no GraphQL), the age by committer date, `git push --delete` in batches of 500, a gone ref is success (C§7.24), the counts, a failed job leaves the refs; C§11.3 item 2 (the probe prefix); review focus 12 → steps 2.1 and 2.3.
 - C§6.8 and C§6.6 the token; review focus 17 → steps 3.1 and 3.3.
 - C§12 the artifact store → not this outcome (`result.store = refs`).
+
+## Round 2
+
+The corrections after the review of 2026-11-30. Each line has its tests in `scripts/ci/prune_test.py`, class `Prune`.
+
+- [x] Fix 1: when the fetch with `--filter=tree:0` fails, the list is fetched again with `--no-filter`; a ref to a tree, a blob or an annotated tag does not stop the deletion (`test_tree_ref_does_not_stop_the_deletion`, `test_blob_ref_does_not_stop_the_deletion`, `test_tag_ref_does_not_stop_the_deletion`, `test_tag_has_the_date_of_its_commit`, `test_list_failure_with_a_tree_ref_is_exit_1`).
+- [x] Fix 2: an annotated tag has the committer date of its commit; a ref to a tree or a blob is kept and counted as kept, with one `::warning::` line that gives the count (`test_tag_has_the_date_of_its_commit`, `test_tree_ref_does_not_stop_the_deletion`).
+- [x] Fix 3: `PRUNE_DAYS` and `PRUNE_PREFIX` get the default on a schedule run only; a manual start gives the input as it is, also `0` (`test_workflow_text`, `test_workflow_text_refuses_a_change`).
+- [x] Fix 4: the job has the condition `github.ref == format('refs/heads/{0}', github.event.repository.default_branch)` and no other condition (`test_workflow_text`, `test_workflow_text_refuses_a_change`).
+- [x] Fix 5: when a batch push fails and no ref of the batch is gone, the loop stops and the refs of the other batches are counted as not deleted (`test_rejected_pushes_stop_after_one_batch`, `test_partial_failure_goes_to_the_next_batch`).
+- [x] Fix 6: a `PRUNE_DAYS` text of more than 4 characters gives the `::error::` line and exit 1 (`test_bad_prefix_stops`).
+- [x] Fix 7: tests for the redaction, the age limit, the second guard on the name, the upper bound of days, the arguments of the list fetch and the structure of the workflow (`test_output_of_a_failed_push_is_redacted`, `test_age_limit_is_the_default_days`, `test_name_outside_the_prefix_is_not_pushed`, `test_upper_bound_of_days`, `test_list_fetch_has_no_tags_and_no_depth`, `test_workflow_text_refuses_a_change`).

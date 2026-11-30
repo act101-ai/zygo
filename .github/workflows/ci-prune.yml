@@ -2,7 +2,8 @@ name: ci-prune
 # The daily deletion of old pass records (docs/specs/2026-11-29-ci-result-cascade-design.md, C§6.8).
 # A pass record is a ref below refs/ci/pass/. The job deletes each ref below the prefix whose commit has a
 # committer date older than `days` days. A deleted record causes one more test run of its unit.
-# GitHub runs the schedule from the default branch only.
+# GitHub runs the schedule from the default branch only. The condition of the job does the same for a manual
+# start: a start from a different branch runs no script (C§7.27).
 # The job has no checkout and runs no file of the repository: its script is the inline text below.
 # scripts/ci/prune_test.py reads this script text from this file and runs it against a repository on the disk.
 on:
@@ -27,6 +28,7 @@ concurrency:
 permissions: {}
 jobs:
   prune:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -36,8 +38,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PRUNE_REMOTE: ${{ github.server_url }}/${{ github.repository }}
-          PRUNE_PREFIX: ${{ inputs.prefix || 'refs/ci/pass/' }}
-          PRUNE_DAYS: ${{ inputs.days || 14 }}
+          PRUNE_PREFIX: ${{ github.event_name == 'schedule' && 'refs/ci/pass/' || inputs.prefix }}
+          PRUNE_DAYS: ${{ github.event_name == 'schedule' && '14' || inputs.days }}
         run: |
           # Each value comes in through the environment. This text holds no workflow expression.
           import os
@@ -59,7 +61,8 @@ jobs:
           # The checks come before each git call: a bad value deletes nothing.
           if prefix not in PREFIXES:
               stop("the prefix is not one of " + " and ".join(PREFIXES))
-          if not (days_text.isascii() and days_text.isdigit() and 1 <= int(days_text) <= 3650):
+          # The form and the length come first: `int` gets a text of 1 to 4 digits only.
+          if not (len(days_text) <= 4 and days_text.isascii() and days_text.isdigit() and 1 <= int(days_text) <= 3650):
               stop("the number of days is not a whole number from 1 to 3650")
           if not remote:
               stop("the address of the remote is empty")
@@ -98,9 +101,29 @@ jobs:
                   print(text, flush=True)
 
 
+          plain = []
+
+
+          def fetch(*more):
+              """One fetch of the prefix. The filter gives commits without files. A ref whose target is not a commit can
+              make this fetch fail; then the fetch runs again without the filter, and so does each later fetch."""
+              if not plain:
+                  result = git("fetch", "--filter=tree:0", "--no-tags", "--quiet", *more, "origin", refspec)
+                  if result.returncode == 0:
+                      return True
+                  show(result)
+                  print("ci-prune: the fetch with the filter failed; the fetch runs again without the filter", flush=True)
+                  plain.append(True)
+              result = git("fetch", "--no-filter", "--no-tags", "--quiet", *more, "origin", refspec)
+              if result.returncode != 0:
+                  show(result)
+              return result.returncode == 0
+
+
           def listed():
-              """The refs below the prefix in the work repository: a list of (name, committer date or None)."""
-              result = git("for-each-ref", "--format=%(refname) %(committerdate:unix)", prefix)
+              """The refs below the prefix in the work repository: a list of (name, committer date or None). The date of
+              an annotated tag is the date of its commit. A target that is a tree or a blob has no date."""
+              result = git("for-each-ref", "--format=%(refname) %(committerdate:unix)%(*committerdate:unix)", prefix)
               if result.returncode != 0:
                   return None
               rows = []
@@ -111,21 +134,23 @@ jobs:
 
 
           try:
-              # The list: an empty repository, then one fetch of the prefix. The filter gives commits without files.
+              # The list: an empty repository, then one fetch of the prefix.
               rows = None
-              for args in (("init", "--quiet", "--bare", "."), ("remote", "add", "origin", remote),
-                           ("fetch", "--filter=tree:0", "--no-tags", "--quiet", "origin", refspec)):
+              for args in (("init", "--quiet", "--bare", "."), ("remote", "add", "origin", remote)):
                   result = git(*args)
                   if result.returncode != 0:
                       show(result)
                       break
               else:
-                  rows = listed()
+                  rows = listed() if fetch() else None
               if rows is None:
                   stop("the list failed; no ref is deleted")
               found = len(rows)
               limit = time.time() - days * 86400
               old = [name for name, date in rows if name.startswith(prefix) and date is not None and date < limit]
+              undated = len([name for name, date in rows if date is None])
+              if undated:
+                  print("::warning::ci-prune: %d refs have a target with no commit date; they are kept" % undated, flush=True)
 
               # The deletion: one push for each batch of names. A ref that is gone already is success for that ref.
               deleted = 0
@@ -137,16 +162,18 @@ jobs:
                       deleted += len(batch)
                       continue
                   show(result)
-                  again = git("fetch", "--filter=tree:0", "--no-tags", "--quiet", "--prune", "origin", refspec)
-                  now = listed() if again.returncode == 0 else None
+                  now = listed() if fetch("--prune") else None
                   if now is None:
-                      show(again)
                       failed += len(batch)
                       continue
                   there = {name for name, _ in now}
                   still = len([name for name in batch if name in there])
                   failed += still
                   deleted += len(batch) - still
+                  if still == len(batch):
+                      # No ref of the batch is gone: the cause applies to each batch. The other batches are not tried.
+                      failed += len(old) - at - len(batch)
+                      break
 
               print("refs found: %d" % found)
               print("refs deleted: %d" % deleted)
