@@ -68,6 +68,10 @@ OUTSIDE_READS = (
     # `#[path = "../../zygo/tests/common/mod.rs"]` (stub_member.rs) and `…/dead_port/mod.rs` (serve_client.rs).
     ("crates/zygo/tests/common", ("zygo-launch",)),
     ("crates/zygo/tests/dead_port", ("zygo-launch",)),
+    # crates/zygo/tests/definition_hooks.rs joins `crates` to the repository root and reads the crates that it names.
+    # zygo depends on each other member, so their files select zygo as a dependent. zygo-scan is the one member that
+    # zygo does not depend on; this line covers its folder.
+    ("crates/zygo-scan", ("zygo",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
     ("tests/forbidden_content.rs", ("zygo-scan",)),
