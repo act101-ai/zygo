@@ -84,7 +84,7 @@ Rules of the count:
 
 - **Tracked file.** Each G3 row is one file. Its lines are added plus removed. A deleted file is one file, and each of its lines is a removed line.
 - **Rename.** `--no-renames`: a rename is one deleted file and one new file, with all the lines of each. The result is the same for `git mv` and for `mv`.
-- **Binary file.** A G3 row `-\t-` is one file and 0 lines. A file with a NUL byte in its first 8000 bytes is binary.
+- **Binary file.** A file with a NUL byte in its first 8000 bytes is binary. A G3 row `-\t-` is one file and 0 lines when the working-tree file is binary by this test of zygo. git also gives `-\t-` for a text file with the attribute `-diff` or `binary`. Thus a `-\t-` row whose working-tree file is text by zygo's test gives no count (`git gives no line count for a text file`); a permit would count each changed line of that file as 0. A `-\t-` row whose file is not there (deleted) or is not a regular file gives no count also, with the same reason: zygo does not read the `HEAD` blob for the test. The guard reads at most the first 8000 bytes of such a file **(lead, 2026-11-30)**.
 - **New file.** Each G4 entry that does not end in `/` is one file. Its lines are all the lines of its content. The guard reads at most 8 MiB of each such file. A symbolic link is not followed and is 1 line. A file that is not there at the read (removed after G4) is 0 lines. A file that cannot be read for another reason gives no count (`the file cannot be read`).
 - **Nested repository.** A G4 entry that ends in `/` is a different repository and is not counted.
 - **Submodule.** A changed submodule pointer is not counted. A target in a submodule is measured in the submodule, because G1 gives its top.
@@ -118,17 +118,18 @@ The total that the guard compares with the limit:
 
 The guard does these steps in order. Each refusal first appends the `guard` line of today (`Guard::Lead`, level `enforce`, `crates/zygo-hooks/src/role_guard.rs:22-25`). A permit, inside or outside a repository, writes nothing and gives no output.
 
-1. `lead_edit_lines` or `lead_edit_files` is 0: refuse with T0. No git call. A limit of 0 turns the feature off, so it also refuses a target outside a repository.
+1. `lead_edit_lines` or `lead_edit_files` is 0: refuse with T0. No git call. A limit of 0 turns the feature off, so it also refuses a target outside a repository. A view value above its range (`lead_edit_lines` above 1000, `lead_edit_files` above 50) is read as 0 (L§6.7).
 2. No target path string, or a relative path with no `cwd`: T3, `the tool input is not complete`.
 3. The target is a symbolic link: T3, `the file is a symbolic link`. This is before G1, so that a link outside a repository cannot point into one.
 3a. The target has a `..` component, after the join of a relative path to `cwd`: T3, `git rev-parse: failed`. This is before G1 and starts no git process (L§6.2).
+3b. The target is zygo's own data: T3, `the file is zygo's own data` **(lead, 2026-11-30)**. This is before G1, so it holds for each of the three tools, also outside a repository. zygo's own data is: the session directory of the session; the zygo cache root, which holds each session directory (`~/.cache/zygo`, as `Paths::from_env` resolves it, `crates/zygo-core/src/paths.rs`); the folder of the default user config file (`~/.config/zygo`); and the config file in use, when `ZYGO_CONFIG` names a file in a different folder (that one file, not its folder). The compare is on resolved paths: on each side, the symbolic links of the nearest ancestor that exists are resolved, so a target through a link into one of these folders is refused too. Reason: the limit and the role are read from the session view, and the limit comes from the config; one lead edit there could switch the guard off.
 4. G1 says "outside a repository" (L§6.2): **permit**. No count, no limit, no read of the file. This applies to each of the three tools.
 5. A failed G1: T3, `git rev-parse: <why>` (step 10).
 6. `NotebookEdit`: T3, `this tool has no measure`.
 7. `Write` without a `content` string, or `Edit` without `old_string` and `new_string` strings: T3, `the tool input is not complete`.
 8. The target exists and is not a regular file, cannot be read, or is larger than 8 MiB; or `W` is larger than 8 MiB: T3, `the file cannot be read`. `Edit` with `replace_all` whose text is not in `C`: T3, `the edit cannot be computed`. A new file of the count that cannot be read (L§6.2): T3, `the file cannot be read`.
 9. G2 exit 0: T3, `git ignores the file`.
-10. A git call that does not run, fails or passes the deadline: T3, `git <call>: <why>`. `<call>` is `rev-parse`, `check-ignore`, `diff` or `ls-files`. `<why>` is the text of `RunError::reason` (`crates/zygo-work/src/repo.rs:35-43`): `tool not found`, `timed out`, `failed`. A repository with no commit gives `git diff: failed`. When the deadline passes in work that is not a git call (the replacement of an `Edit`, the read of the new files of the count): T3, `timed out`.
+10. A git call that does not run, fails or passes the deadline: T3, `git <call>: <why>`. `<call>` is `rev-parse`, `check-ignore`, `diff` or `ls-files`. `<why>` is the text of `RunError::reason` (`crates/zygo-work/src/repo.rs:35-43`): `tool not found`, `timed out`, `failed`. A repository with no commit gives `git diff: failed`. A G3 row with no numbers for a file that is not binary by zygo's test (L§6.2): T3, `git gives no line count for a text file`. When the deadline passes in work that is not a git call (the replacement of an `Edit`, the read of the new files of the count): T3, `timed out`.
 11. `files` is more than `lead_edit_files`: refuse with T2. The guard does not read the files of G4 for this result.
 12. `lines` is more than `lead_edit_lines`: refuse with T1.
 13. Else: permit.
@@ -153,7 +154,7 @@ Before each git call the guard checks the deadline. A passed deadline gives `tim
 - **T2**: `zygo: this edit is above the lead edit limit: the change that is not committed would be in {f} files (limit {F}). ` + `TAIL`
 - **T3**: `zygo: the lead edit limit cannot be measured ({reason}). ` + `TAIL`
 
-The reasons of T3 are the fixed texts of L§6.4: `the tool input is not complete`, `the file is a symbolic link`, `this tool has no measure`, `the file cannot be read`, `the edit cannot be computed`, `git ignores the file`, `git <call>: <why>` and `timed out`. There is no "not in a git work tree" reason: that case is a permit. No text tells the lead to commit.
+The reasons of T3 are the fixed texts of L§6.4: `the tool input is not complete`, `the file is a symbolic link`, `the file is zygo's own data`, `this tool has no measure`, `the file cannot be read`, `the edit cannot be computed`, `git ignores the file`, `git gives no line count for a text file`, `git <call>: <why>` and `timed out`. There is no "not in a git work tree" reason: that case is a permit. No text tells the lead to commit.
 
 ### 6.7 Config
 
@@ -168,7 +169,7 @@ lead_edit_files = 5    # 0-50
 - Type `u32`. Defaults 40 and 5 **(operator)**. A value out of range is a config error of `check.rs`, as `limits.max_members` (`crates/zygo-config/src/check.rs:176`): `must be 0-1000`, `must be 0-50`.
 - `0` in one of the keys turns the feature off: each lead edit is refused with T0, a target outside a repository included. It is today's behaviour.
 - **Layers (author).** The built-in, team and user layers set the keys as any other key (§6.1). The repository file `.zygo.toml` can lower a key and cannot raise it: a value that is higher than the value of the layers below is removed at load with one stderr line, `.zygo.toml: limits.lead_edit_lines ignored; the repository file can only lower it` (the same for `lead_edit_files`). The filter is at the place of the `max_members` filter (`crates/zygo-config/src/layers.rs:528-532`, `crates/zygo-config/src/repo_file.rs:360-362`). Reason: zygo reads `.zygo.toml` with no approval, and a cloned repository must not loosen a guard on the user's machine. A profile cannot set the keys (`ProfileConfig`, `schema.rs:383`). There is no launch flag and no session override.
-- The launcher writes the two merged values to the session view (`SessionView`, `crates/zygo-core/src/session_view.rs:7`; written at `crates/zygo-launch/src/launcher.rs:684-705`) as `lead_edit_lines` and `lead_edit_files`, each with a serde default equal to the built-in default. The hook reads the view. It does not load the config.
+- The launcher writes the two merged values to the session view (`SessionView`, `crates/zygo-core/src/session_view.rs:7`; written at `crates/zygo-launch/src/launcher.rs:684-705`) as `lead_edit_lines` and `lead_edit_files`, each with a serde default equal to the built-in default. The hook reads the view. It does not load the config. The hook and the session text read a view value above its range (`lead_edit_lines` above 1000, `lead_edit_files` above 50) as 0 **(lead, 2026-11-30)**: the launcher writes the values of a checked config, so such a value is not the launcher's, and 0 refuses each lead edit.
 
 ### 6.8 Session text
 
@@ -215,7 +216,7 @@ What P5-35 must carry (inputs for P5-35, not for this row):
 - **Shell edits.** `Bash` is not in the `role-guard` matcher (`crates/zygo-launch/src/client/claude_code/mod.rs:509`). The guard does not see `sed -i`, a heredoc or `git apply`, and does not refuse them (the known limit of §8.3). The count is the state of the checkout, so the next lead call with an edit tool counts what the shell command changed. A lead that edits only with shell commands is never refused.
 - **MCP tools that write** (a refactoring tool of a plugin): the same.
 - **Commits.** A lead that commits often keeps its count low. This is accepted **(operator)**: each commit is in the history with its `Zygo-Session` trailer, and a reviewer sees it.
-- **Files outside a repository** have no limit **(operator)**. **Ignored files** in a repository are refused, not measured.
+- **Files outside a repository** have no limit **(operator)**, except zygo's own data, which is refused (L§6.4 step 3b). The lead edit sentence of L§6.8 does not name this exception. **Ignored files** in a repository are refused, not measured.
 
 ## 7. Decisions
 
@@ -324,6 +325,22 @@ Tests added after the review of pull request #318:
 
 The helper of `crates/zygo-hooks/tests/lead_edit.rs` calls the guard directly and unwraps its result, so an error of the hook cannot look like a permit.
 
+Tests added for the decisions of the lead of 2026-11-30 (zygo's own data, the view range, rows with no line count):
+
+| Test (file) | Asserts |
+|---|---|
+| `session_directory_is_zygos_own_data` (`crates/zygo-hooks/tests/lead_edit.rs`) | a `Write`, an `Edit` and a `NotebookEdit` with a target in the session directory, also a relative one and a new file below it, give T3 `the file is zygo's own data`, before the "outside" permit and before the count |
+| `config_and_cache_folders_are_zygos_own_data` (same) | the same for the config folder, the cache root (also when it does not exist yet) and a config file in a different folder; a file next to them passes |
+| `link_into_zygos_own_data_is_refused` (same) | a target through a folder link to the session directory or to the config folder is refused; a protected folder that is given through a link is found |
+| `view_value_above_the_range_is_read_as_zero` (same) | a view with 1001 lines or 51 files gives T0 in and outside a repository; 1000 and 50 are a limit |
+| `text_file_with_no_line_count_is_a_refusal` (same) | `*.txt -diff` with a changed text file gives T3 `git gives no line count for a text file` |
+| `count_text_file_with_no_line_count_is_a_failure` (`crates/zygo-work/tests/lead_edit.rs`) | `-diff` and `binary` on a changed text file, and a deleted file with a `-` row, give no count |
+| `count_binary_file_with_an_attribute_is_one_file_no_lines` (same) | a changed file with a NUL byte is 1 file and 0 lines, with and without an attribute |
+| `lead_edit_value_above_the_range_reads_as_refused` (`crates/zygo-hooks/tests/session_text.rs`) | the session text says `Your file edits: each one is refused.` for a view value above the range |
+| `role_guard_permits_a_small_edit_and_refuses_a_large_one` (exists) | the binary refuses a target in the session directory, in the cache root, in the default config folder and at the `ZYGO_CONFIG` file |
+
+The tests h1 and h2 of `crates/zygo/tests/definition_hooks.rs` (constraint R-C8 of the workspace definition design) run with the default limit. They assert that no hook loads the workspace definition: no line of the tripwire of the definition read, and no read of a definition blob in the log of the fake `git`. The inotify watch of the working-tree `.zygo/` is asserted for each run but `hook role-guard`, whose count opens changed files for their lines.
+
 Existing tests. The fixtures `PreToolUse-Edit-main.json`, `-Write-main.json` and `-NotebookEdit-main.json` have targets below `/repo`, which is outside a repository on a test machine, so with a limit that is not 0 they are permits. The tests keep their T0 bytes by the limit:
 
 - `lead_main_edit_write_notebook_denied` (`crates/zygo-hooks/tests/hooks_basic.rs:49`), `role_guard_deny_bytes` (`hook_render_sites.rs:62`) and `lead_log_no_session_dir_denies_and_writes_nothing` call `guard_in` with no session directory: no change, the limit is 0 (L§6.1).
@@ -380,3 +397,4 @@ This row has no premise that is not confirmed: Claude Code gives `agent_id`, `cw
 - 2026-11-30: first version (author), from the operator's decision of 2026-11-30.
 - 2026-11-30: two operator decisions. (A) OpenCode is not in this row; P5-35 carries the rule (L-D0, L-D12, L§6.9; the OpenCode launch and plugin steps, tests and premise LQ1 removed; A-15.3 `not-met` on OpenCode; a lead edit sentence for each client, L-D10). (B) A target outside a repository is permitted with no count (L-D4, L§6.2, L§6.4; the "not in a git work tree" reason removed; L-D4a holds the refusals that stay). Author, with them: no readable view is a limit of 0 (L-D8); the existing lead-guard tests keep T0 by a limit of 0.
 - 2026-11-30: status set to approved (pull requests #315 and #316). After the review of the build pull request #318 (author): a target with a `..` component is a failure before G1 (L§6.2, L§6.4 step 3a); G1 runs with `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, the four calls run without the caller's `GIT_CEILING_DIRECTORIES`, and the guard makes the "outside" test itself with the one message (L§6.2); a new file that cannot be read gives no count (L§6.2, L§6.4 step 8); the deadline is checked in the replacement loop and before each read of a new file, with the new reason `timed out` (L§6.4 step 10, L§6.5, L§6.6); tests added (L§10).
+- 2026-11-30: three decisions of the lead on the build pull request #318. (1) zygo's own data is refused before the "outside" permit: the session directory, the cache root, the default config folder and the config file in use, on resolved paths (L§6.4 step 3b); a view value above its range is read as 0 (L§6.4 step 1, L§6.7). (2) A G3 row with no numbers is 1 file and 0 lines only for a file that is binary by zygo's own test; a text file or a deleted file with such a row gives no count (L§6.2, L§6.4 step 10). (3) Constraint R-C8 of the workspace definition design means "no hook loads the workspace definition"; its tests run with the default limit (L§10). New T3 reasons: `the file is zygo's own data`, `git gives no line count for a text file`.
