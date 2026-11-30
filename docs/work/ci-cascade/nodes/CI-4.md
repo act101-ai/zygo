@@ -53,7 +53,7 @@ The plan is for an implementer who has not seen the code or the spec. Do the ste
 8. The test puts a stand-in `git` first in `PATH` (a Python file with a `#!` line). It needs Linux or macOS. `scope-test` runs on `ubuntu-latest`. In `prune_test.py`, the test value of the token is in a variable with the name `word`. The redaction of zygo replaces a quoted value of 12 or more characters after a name that ends in `token`, when an agent writes the file.
 
 ### Task 1: the workflow text and the stop on a bad input
-- [ ] **Step 1.1** Create `scripts/ci/prune_test.py` with this text (the file head, the stand-in `git`, the two functions that read the workflow, and the helpers of the class). `script_text()` is how the test gets the script: it finds the one line `run: |` of the workflow, takes the lines below it that have more indentation, and removes that indentation. The result is the same text that a YAML parser gives for the key `run`. `setUp` writes that text to `<tmp>/prune.py`, and `prune()` runs it with `sys.executable`. In place of GitHub, `PRUNE_REMOTE` is the path of a bare repository that `setUp` makes in `<tmp>/remote.git`.
+- [x] **Step 1.1** Create `scripts/ci/prune_test.py` with this text (the file head, the stand-in `git`, the two functions that read the workflow, and the helpers of the class). `script_text()` is how the test gets the script: it finds the one line `run: |` of the workflow, takes the lines below it that have more indentation, and removes that indentation. The result is the same text that a YAML parser gives for the key `run`. `setUp` writes that text to `<tmp>/prune.py`, and `prune()` runs it with `sys.executable`. In place of GitHub, `PRUNE_REMOTE` is the path of a bare repository that `setUp` makes in `<tmp>/remote.git`.
 
 ```python
 #!/usr/bin/env python3
@@ -186,7 +186,7 @@ class Prune(unittest.TestCase):
         return [c for c in calls if word is None or word in c["argv"]]
 ```
 
-- [ ] **Step 1.2** Add these two tests to the class, and the last two lines to the end of the file.
+- [x] **Step 1.2** Add these two tests to the class, and the last two lines to the end of the file.
 
 ```python
     def test_bad_prefix_stops(self):
@@ -234,8 +234,8 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 1.3** Run `python3 scripts/ci/prune_test.py`. Pass condition for this step: exit status 1, `Ran 2 tests`, and each test has `FileNotFoundError` for `ci-prune.yml`.
-- [ ] **Step 1.4** Create `.github/workflows/ci-prune.yml`. The keys and values are exact; the comment text is yours (say: what the job deletes, that GitHub runs the schedule from the default branch only, that the job has no checkout, that `scripts/ci/prune_test.py` runs this script text). Do not write `uses:` or ` run: ` in a comment.
+- [x] **Step 1.3** Run `python3 scripts/ci/prune_test.py`. Pass condition for this step: exit status 1, `Ran 2 tests`, and each test has `FileNotFoundError` for `ci-prune.yml`.
+- [x] **Step 1.4** Create `.github/workflows/ci-prune.yml`. The keys and values are exact; the comment text is yours (say: what the job deletes, that GitHub runs the schedule from the default branch only, that the job has no checkout, that `scripts/ci/prune_test.py` runs this script text). Do not write `uses:` or ` run: ` in a comment.
 
 ```yaml
 name: ci-prune
@@ -277,8 +277,8 @@ jobs:
 ```
 
   Below `run: |`, with 10 spaces of indentation, write the first part of the Python script. It reads `PRUNE_REMOTE`, `PRUNE_PREFIX` and `PRUNE_DAYS` from the environment (a missing name is the empty string). A function `stop(text)` prints `::error::ci-prune: <text>` on stdout and exits with status 1. The script stops, before each `git` call, when `PRUNE_PREFIX` is not exactly `refs/ci/pass/` or `refs/ci/probe/`, when `PRUNE_DAYS` is not ASCII digits with a value from 1 to 3650, or when `PRUNE_REMOTE` is empty. The script text holds no `${{`.
-- [ ] **Step 1.5** Run `python3 scripts/ci/prune_test.py`. Pass condition: exit status 0, `Ran 2 tests`, `OK`.
-- [ ] **Step 1.6** Commit the two files: `ci: the prune workflow, its inputs and the stop on a bad prefix`.
+- [x] **Step 1.5** Run `python3 scripts/ci/prune_test.py`. Pass condition: exit status 0, `Ran 2 tests`, `OK`.
+- [x] **Step 1.6** Commit the two files: `ci: the prune workflow, its inputs and the stop on a bad prefix`.
 
 ### Task 2: the list, the deletion in batches and the counts
 - [ ] **Step 2.1** Add these seven tests to the class.

@@ -1,0 +1,66 @@
+name: ci-prune
+# The daily deletion of old pass records (docs/specs/2026-11-29-ci-result-cascade-design.md, C§6.8).
+# A pass record is a ref below refs/ci/pass/. The job deletes each ref below the prefix whose commit has a
+# committer date older than `days` days. A deleted record causes one more test run of its unit.
+# GitHub runs the schedule from the default branch only.
+# The job has no checkout and runs no file of the repository: its script is the inline text below.
+# scripts/ci/prune_test.py reads this script text from this file and runs it against a repository on the disk.
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Delete the refs whose commit is older than this number of days
+        type: number
+        default: 14
+      prefix:
+        description: The refs to examine
+        type: choice
+        options:
+          - refs/ci/pass/
+          - refs/ci/probe/
+        default: refs/ci/pass/
+concurrency:
+  group: ci-prune
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete old records
+        shell: python3 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRUNE_REMOTE: ${{ github.server_url }}/${{ github.repository }}
+          PRUNE_PREFIX: ${{ inputs.prefix || 'refs/ci/pass/' }}
+          PRUNE_DAYS: ${{ inputs.days || 14 }}
+        run: |
+          # Each value comes in through the environment. This text holds no workflow expression.
+          import os
+          import sys
+
+          PREFIXES = ("refs/ci/pass/", "refs/ci/probe/")
+          BATCH = 500
+
+          remote = os.environ.get("PRUNE_REMOTE", "")
+          prefix = os.environ.get("PRUNE_PREFIX", "")
+          days_text = os.environ.get("PRUNE_DAYS", "")
+
+
+          def stop(text):
+              print("::error::ci-prune: " + text, flush=True)
+              sys.exit(1)
+
+
+          # The checks come before each git call: a bad value deletes nothing.
+          if prefix not in PREFIXES:
+              stop("the prefix is not one of " + " and ".join(PREFIXES))
+          if not (days_text.isascii() and days_text.isdigit() and 1 <= int(days_text) <= 3650):
+              stop("the number of days is not a whole number from 1 to 3650")
+          if not remote:
+              stop("the address of the remote is empty")
+          days = int(days_text)

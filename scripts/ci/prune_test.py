@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Tests for the inline script of .github/workflows/ci-prune.yml. Run: python3 scripts/ci/prune_test.py
+
+The job has no checkout, so its script is in the workflow file. These tests read the script from that file and run
+the same text against a bare repository on the disk. They use git and Python only, and no network."""
+
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+
+WORKFLOW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows", "ci-prune.yml")
+PASS = "refs/ci/pass/"
+PROBE = "refs/ci/probe/"
+HASH = "0123456789abcdef" * 4
+
+# A `git` that is first in PATH. It writes each call to SHIM_LOG, then runs the real git. Before the first push it
+# deletes the refs that the file SHIM_GONE names. SHIM_PUSH: `after` = the push runs and the exit status is 1;
+# `skip` = the push does not run and the exit status is 1.
+SHIM = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+e, argv = os.environ, sys.argv[1:]
+keys = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GH_TOKEN")
+with open(e["SHIM_LOG"], "a") as f:
+    f.write(json.dumps({"argv": argv, "env": {k: e.get(k) for k in keys}}) + "\\n")
+real = [e["SHIM_REAL_GIT"]]
+if "push" in argv:
+    gone = e.get("SHIM_GONE", "")
+    if gone and os.path.exists(gone):
+        for name in open(gone).read().split():
+            subprocess.run(real + ["--git-dir", e["SHIM_REMOTE"], "update-ref", "-d", name], check=True)
+        os.remove(gone)
+    if e.get("SHIM_PUSH") == "skip":
+        sys.exit(1)
+    code = subprocess.run(real + argv).returncode
+    sys.exit(1 if e.get("SHIM_PUSH") == "after" else code)
+sys.exit(subprocess.run(real + argv).returncode)
+"""
+
+
+def workflow_text():
+    with open(WORKFLOW, encoding="utf-8") as f:
+        return f.read()
+
+
+def script_text():
+    """The text of the one `run: |` block of the workflow, without its indentation: the file that the runner makes."""
+    lines = workflow_text().split("\n")
+    starts = [i for i, line in enumerate(lines) if re.fullmatch(r" *run: \|", line)]
+    assert len(starts) == 1, "the workflow has one `run: |` block"
+    indent = len(lines[starts[0]]) - len(lines[starts[0]].lstrip())
+    body = []
+    for line in lines[starts[0] + 1:]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        body.append(line)
+    return textwrap.dedent("\n".join(body)).strip("\n") + "\n"
+
+
+def ref(system, unit):
+    return PASS + system + "/" + unit + "/" + HASH + "/r"
+
+
+class Prune(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.remote = os.path.join(self.tmp, "remote.git")
+        self.log = os.path.join(self.tmp, "git.log")
+        self.genv = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        self.git("init", "--quiet", "--bare", self.remote)
+        self.rgit("config", "uploadpack.allowfilter", "true")
+        self.tree = self.rgit("mktree", input="")
+        self.old = self.commit(20)
+        self.new = self.commit(1)
+        shim_dir = os.path.join(self.tmp, "bin")
+        os.mkdir(shim_dir)
+        with open(os.path.join(shim_dir, "git"), "w") as f:
+            f.write(SHIM)
+        os.chmod(os.path.join(shim_dir, "git"), 0o755)
+        self.script = os.path.join(self.tmp, "prune.py")
+        with open(self.script, "w", encoding="utf-8") as f:
+            f.write(script_text())
+        self.env = dict(self.genv, PATH=shim_dir + os.pathsep + os.environ["PATH"], SHIM_LOG=self.log,
+                        SHIM_REAL_GIT=shutil.which("git"), SHIM_REMOTE=self.remote, PRUNE_REMOTE=self.remote)
+        for name in ("GH_TOKEN", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+            self.env.pop(name, None)
+
+    def git(self, *args, **kw):
+        return subprocess.run(["git", *args], env=dict(self.genv, **kw.pop("env", {})), check=True,
+                              capture_output=True, text=True, **kw).stdout.strip()
+
+    def rgit(self, *args, **kw):
+        return self.git("--git-dir", self.remote, *args, **kw)
+
+    def commit(self, days):
+        """A commit in the remote with a committer date `days` days before now."""
+        date = "%d +0000" % (time.time() - days * 86400)
+        return self.rgit("commit-tree", "-m", "c", self.tree, env={"GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date})
+
+    def put(self, refs):
+        """Creates refs in the remote: `refs` maps a ref name to a commit."""
+        self.rgit("update-ref", "--stdin", input="".join("create %s %s\n" % (n, c) for n, c in refs.items()))
+
+    def refs(self):
+        return set(self.rgit("for-each-ref", "--format=%(refname)", "refs/ci/").split())
+
+    def prune(self, prefix=PASS, days="14", **env):
+        """Runs the script of the workflow. Returns (exit status, stdout and stderr)."""
+        r = subprocess.run([sys.executable, self.script], env=dict(self.env, PRUNE_PREFIX=prefix, PRUNE_DAYS=days, **env),
+                           capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def calls(self, word=None):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log) as f:
+            calls = [json.loads(line) for line in f]
+        return [c for c in calls if word is None or word in c["argv"]]
+
+    def test_bad_prefix_stops(self):
+        self.put({ref("ubuntu", "a"): self.old, "refs/ci/other/x": self.old, "refs/heads/main": self.old})
+        before = self.refs()
+        for bad in ("refs/ci/other/", "refs/ci/", "refs/heads/", "refs/ci/pass", "refs/ci/pass/ubuntu/", ""):
+            code, out = self.prune(prefix=bad)
+            self.assertEqual(code, 1, bad)
+            self.assertIn("::error::", out)
+        for bad in ("0", "", "x", "-1", "1.5"):
+            code, out = self.prune(days=bad)
+            self.assertEqual(code, 1, bad)
+        self.assertEqual(self.calls(), [])  # no git call, so no deletion
+        self.assertEqual(self.refs(), before)
+
+    def test_workflow_text(self):
+        text = workflow_text()
+        script = script_text()
+        self.assertRegex(text, r"(?m)^name: ci-prune$")
+        self.assertEqual(len(re.findall(r"(?m)^  schedule:\n    - cron: '\d{1,2} \d{1,2} \* \* \*'$", text)), 1)
+        self.assertEqual(text.count("cron:"), 1)
+        self.assertRegex(text, r"(?m)^  workflow_dispatch:\n    inputs:\n      days:\n(        .*\n)*?        type: number\n        default: 14$")
+        self.assertRegex(text, r"(?m)^      prefix:\n(        .*\n)*?        type: choice\n        options:\n"
+                               r"          - refs/ci/pass/\n          - refs/ci/probe/\n        default: refs/ci/pass/$")
+        self.assertNotRegex(text, r"(?m)^  (push|pull_request|pull_request_target|workflow_call|workflow_run):")
+        self.assertRegex(text, r"(?m)^concurrency:\n  group: ci-prune\n  cancel-in-progress: false$")
+        jobs = text.split("\njobs:\n")[1]
+        self.assertEqual(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", jobs), ["prune"])
+        self.assertRegex(jobs, r"(?m)^    runs-on: ubuntu-latest$")
+        self.assertRegex(jobs, r"(?m)^    permissions:\n      contents: write$")
+        self.assertEqual(re.findall(r"(?m)^ *[a-z-]+: write$", text), ["      contents: write"])
+        self.assertNotIn("uses:", text)  # no checkout and no other action
+        self.assertEqual(text.count(" run: "), 1)
+        self.assertRegex(jobs, r"(?m)^        shell: python3 \{0\}$")
+        for line in ("GH_TOKEN: ${{ github.token }}", "PRUNE_REMOTE: ${{ github.server_url }}/${{ github.repository }}",
+                     "PRUNE_PREFIX: ${{ inputs.prefix || 'refs/ci/pass/' }}", "PRUNE_DAYS: ${{ inputs.days || 14 }}"):
+            self.assertIn("\n          " + line + "\n", text)
+        self.assertNotIn("${{", script)
+        for word in ("ls-remote", "graphql", "--depth"):
+            self.assertNotIn(word, script.lower())
+        compile(script, "ci-prune.yml", "exec")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
