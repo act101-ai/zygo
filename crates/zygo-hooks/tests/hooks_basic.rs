@@ -37,6 +37,8 @@ fn env_with(results: bool, threshold: u64, head: u32, tail: u32) -> Env {
         trim_threshold_bytes: threshold,
         head_lines: head,
         tail_lines: tail,
+        // Lead quick-edit design L§10.2: a limit of 0 keeps today's refusal text for each lead edit.
+        lead_edit_lines: 0,
         ..Default::default()
     }
     .save(&dir)

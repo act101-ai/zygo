@@ -1,0 +1,317 @@
+//! Lead quick edit (L§10.1): the line measure and the count of a checkout. No test waits on wall-clock time.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+use zygo_work::lead_edit::{changed_lines, count, lines, Count, Measured};
+
+const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+/// A deadline one hour away: a test not about time never times out under machine load.
+fn far() -> Instant {
+    Instant::now() + Duration::from_secs(3600)
+}
+
+/// A setup git call that must succeed: no global or system config, a pinned identity.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", NULL)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn body(n: usize) -> String {
+    (0..n).map(|i| format!("line {i}\n")).collect()
+}
+
+/// `<tmp>/w` on `main` with one commit: `a` (10 lines), `six` (6 lines), `four` (4 lines), `bin` (binary) and a
+/// `.gitignore` that holds `ignored.txt`.
+fn repo() -> (TempDir, PathBuf) {
+    let t = TempDir::new().unwrap();
+    git(t.path(), &["init", "-q", "-b", "main", "w"]);
+    let w = t.path().join("w");
+    fs::write(w.join("a"), body(10)).unwrap();
+    fs::write(w.join("six"), body(6)).unwrap();
+    fs::write(w.join("four"), body(4)).unwrap();
+    fs::write(w.join("bin"), [0u8, 1, 2, 3, b'\n']).unwrap();
+    fs::write(w.join(".gitignore"), "ignored.txt\n").unwrap();
+    git(&w, &["add", "-A"]);
+    git(&w, &["commit", "-q", "-m", "a"]);
+    (t, w)
+}
+
+fn inside(target: &Path) -> Count {
+    match count(target, far()) {
+        Ok(Measured::Inside(c)) => c,
+        other => panic!("{}: {other:?}", target.display()),
+    }
+}
+
+fn c(lines: u64, files: u64) -> Count {
+    Count { lines, files }
+}
+
+#[test]
+fn lines_counts_the_last_line_without_newline() {
+    assert_eq!(lines(b""), 0);
+    assert_eq!(lines(b"a"), 1);
+    assert_eq!(lines(b"a\n"), 1);
+    assert_eq!(lines(b"a\nb"), 2);
+}
+
+#[test]
+fn changed_lines_of_one_changed_line_is_two() {
+    let before = body(10);
+    let after = before.replace("line 4\n", "LINE 4\n");
+    assert_eq!(changed_lines(before.as_bytes(), after.as_bytes()), 2);
+    assert_eq!(changed_lines(before.as_bytes(), before.as_bytes()), 0);
+}
+
+#[test]
+fn changed_lines_added_and_removed() {
+    let ten = body(10);
+    let thirteen = body(13);
+    assert_eq!(changed_lines(ten.as_bytes(), thirteen.as_bytes()), 3);
+    assert_eq!(changed_lines(thirteen.as_bytes(), ten.as_bytes()), 3);
+    assert_eq!(changed_lines(b"a\nb", b"a\nb\n"), 2);
+}
+
+#[test]
+fn changed_lines_crlf_file_one_line_edit_is_two() {
+    let before: String = (0..10).map(|i| format!("line {i}\r\n")).collect();
+    let after = before.replace("line 4\r\n", "LINE 4\r\n");
+    assert_eq!(changed_lines(before.as_bytes(), after.as_bytes()), 2);
+}
+
+#[test]
+fn changed_lines_binary_is_zero() {
+    let text = body(10);
+    let binary = b"a\n\0b\nc\n";
+    assert_eq!(changed_lines(binary, text.as_bytes()), 0);
+    assert_eq!(changed_lines(text.as_bytes(), binary), 0);
+    // A NUL byte after the first 8000 bytes does not make the content binary.
+    let mut late = vec![b'x'; 8000];
+    late.extend_from_slice(b"\n\0\n");
+    assert_eq!(changed_lines(b"", &late), 2);
+}
+
+#[test]
+fn changed_lines_large_inputs_use_the_sum() {
+    // 4001 × 4001 lines is above the 16,000,000 product. The first and the last lines differ, and the two contents
+    // share each second line, so a longest common subsequence would give less than the sum.
+    let left: String = (0..4001).map(|i| if i % 2 == 1 { format!("same {i}\n") } else { format!("left {i}\n") }).collect();
+    let right: String = (0..4001).map(|i| if i % 2 == 1 { format!("same {i}\n") } else { format!("right {i}\n") }).collect();
+    assert_eq!(changed_lines(left.as_bytes(), right.as_bytes()), 8002);
+    // The common lines at the start and at the end are removed first: below the product, the result is exact.
+    let small_left: String = (0..4000).map(|i| if i == 2000 { "left\n".to_string() } else { format!("same {i}\n") }).collect();
+    let small_right: String = (0..4000).map(|i| if i == 2000 { "right\n".to_string() } else { format!("same {i}\n") }).collect();
+    assert_eq!(changed_lines(small_left.as_bytes(), small_right.as_bytes()), 2);
+}
+
+#[test]
+fn count_clean_tree_is_zero() {
+    let (_t, w) = repo();
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+    assert_eq!(inside(&w.join("new.txt")), c(0, 0));
+}
+
+#[test]
+fn count_staged_and_unstaged_are_one_count() {
+    let (_t, w) = repo();
+    fs::write(w.join("a"), body(10).replace("line 1\n", "one\n")).unwrap();
+    git(&w, &["add", "a"]);
+    fs::write(w.join("a"), body(10).replace("line 1\n", "one\n").replace("line 8\n", "eight\n")).unwrap();
+    assert_eq!(inside(&w.join("a")), c(4, 1));
+}
+
+#[test]
+fn count_untracked_file_counts_each_line() {
+    let (_t, w) = repo();
+    fs::write(w.join("new.txt"), body(7)).unwrap();
+    fs::write(w.join("ignored.txt"), body(30)).unwrap();
+    assert_eq!(inside(&w.join("a")), c(7, 1));
+}
+
+#[test]
+fn count_deleted_file_counts_removed_lines() {
+    let (_t, w) = repo();
+    fs::remove_file(w.join("six")).unwrap();
+    assert_eq!(inside(&w.join("a")), c(6, 1));
+}
+
+#[test]
+fn count_rename_is_delete_plus_add() {
+    let (_t, w) = repo();
+    git(&w, &["mv", "four", "vier"]);
+    assert_eq!(inside(&w.join("a")), c(8, 2));
+    let (_t, w) = repo();
+    fs::rename(w.join("four"), w.join("vier")).unwrap();
+    assert_eq!(inside(&w.join("a")), c(8, 2));
+}
+
+#[test]
+fn count_binary_file_is_one_file_no_lines() {
+    let (_t, w) = repo();
+    fs::write(w.join("bin"), [0u8, 9, 9, 9, b'\n', 7, b'\n']).unwrap();
+    assert_eq!(inside(&w.join("a")), c(0, 1));
+    // A new binary file is one file and no lines also.
+    fs::write(w.join("new.bin"), [1u8, 0, b'\n', 2, b'\n']).unwrap();
+    assert_eq!(inside(&w.join("a")), c(0, 2));
+}
+
+#[test]
+fn count_nested_repository_is_not_counted() {
+    let (_t, w) = repo();
+    git(&w, &["init", "-q", "-b", "main", "nested"]);
+    fs::write(w.join("nested").join("n.txt"), body(9)).unwrap();
+    git(&w.join("nested"), &["add", "-A"]);
+    git(&w.join("nested"), &["commit", "-q", "-m", "n"]);
+    fs::write(w.join("nested").join("more.txt"), body(3)).unwrap();
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+    // A target in the nested repository is measured there.
+    assert_eq!(inside(&w.join("nested").join("n.txt")), c(3, 1));
+}
+
+#[test]
+fn count_commit_resets() {
+    let (_t, w) = repo();
+    fs::write(w.join("a"), body(12)).unwrap();
+    assert_eq!(inside(&w.join("a")), c(2, 1));
+    git(&w, &["commit", "-q", "-a", "-m", "b"]);
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+}
+
+#[test]
+fn count_worktree_has_its_own_head() {
+    let (t, w) = repo();
+    let second = t.path().join("second");
+    git(&w, &["worktree", "add", "-q", "-b", "other", second.to_str().unwrap()]);
+    fs::write(second.join("a"), body(15)).unwrap();
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+    assert_eq!(inside(&second.join("a")), c(5, 1));
+}
+
+#[test]
+fn outside_a_repository_is_its_own_result() {
+    let t = TempDir::new().unwrap();
+    assert_eq!(count(&t.path().join("note.md"), far()), Ok(Measured::Outside));
+    assert_eq!(count(&t.path().join("missing").join("deeper").join("note.md"), far()), Ok(Measured::Outside));
+}
+
+#[test]
+fn git_directory_and_bare_repository_are_failures() {
+    let (t, w) = repo();
+    assert_eq!(count(&w.join(".git").join("x"), far()), Err("git rev-parse: failed".to_string()));
+    git(t.path(), &["init", "-q", "--bare", "bare.git"]);
+    assert_eq!(count(&t.path().join("bare.git").join("x"), far()), Err("git rev-parse: failed".to_string()));
+}
+
+#[test]
+fn count_passed_deadline_is_timed_out() {
+    let (_t, w) = repo();
+    assert_eq!(count(&w.join("a"), Instant::now()), Err("git rev-parse: timed out".to_string()));
+}
+
+#[test]
+fn count_no_commit_is_diff_failed() {
+    let t = TempDir::new().unwrap();
+    git(t.path(), &["init", "-q", "-b", "main", "w"]);
+    let w = t.path().join("w");
+    fs::write(w.join("a"), body(3)).unwrap();
+    assert_eq!(count(&w.join("a"), far()), Err("git diff: failed".to_string()));
+}
+
+// ---- review of pull request #318 ----
+
+#[test]
+fn target_with_a_parent_component_is_a_failure() {
+    let (t, w) = repo();
+    let out = t.path().join("out");
+    fs::create_dir(&out).unwrap();
+    let failed = Err("git rev-parse: failed".to_string());
+    // The nearest ancestor that exists is `out`, in no work tree; the path names a file in `w`.
+    assert_eq!(count(&out.join("missing").join("..").join("..").join("w").join("a"), far()), failed);
+    assert_eq!(count(&out.join("..").join("w").join("a"), far()), failed);
+    assert_eq!(count(&out.join("sub").join("..").join("note.md"), far()), failed);
+    assert_eq!(count(&w.join("sub").join("..").join("a"), far()), failed);
+    // Control: the same directories without `..`.
+    assert_eq!(count(&out.join("note.md"), far()), Ok(Measured::Outside));
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn count_new_file_that_cannot_be_read_is_a_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, w) = repo();
+    fs::write(w.join("closed.txt"), body(7)).unwrap();
+    fs::set_permissions(w.join("closed.txt"), fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(w.join("closed.txt")).is_ok() {
+        return; // root reads each file: the case cannot be made
+    }
+    assert_eq!(count(&w.join("a"), far()), Err("the file cannot be read".to_string()));
+    fs::set_permissions(w.join("closed.txt"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(inside(&w.join("a")), c(7, 1));
+}
+
+#[cfg(unix)]
+#[test]
+fn count_new_symbolic_link_is_one_line_and_is_not_followed() {
+    let (_t, w) = repo();
+    std::os::unix::fs::symlink(w.join("a"), w.join("link")).unwrap();
+    std::os::unix::fs::symlink(w.join("nowhere"), w.join("dangling")).unwrap();
+    assert_eq!(inside(&w.join("a")), c(2, 2));
+}
+
+// ---- rows with no line count (decision of the lead on pull request #318) ----
+
+/// [`repo`] with `.gitattributes` = `*.txt -diff` and `*.dat binary`, `notes.txt` (10 lines) and `text.dat` (3 lines).
+fn repo_with_attributes() -> (TempDir, PathBuf) {
+    let (t, w) = repo();
+    fs::write(w.join(".gitattributes"), "*.txt -diff\n*.dat binary\n").unwrap();
+    fs::write(w.join("notes.txt"), body(10)).unwrap();
+    fs::write(w.join("text.dat"), body(3)).unwrap();
+    git(&w, &["add", "-A"]);
+    git(&w, &["commit", "-q", "-m", "attributes"]);
+    (t, w)
+}
+
+#[test]
+fn count_text_file_with_no_line_count_is_a_failure() {
+    let no_count = Err("git gives no line count for a text file".to_string());
+    let (_t, w) = repo_with_attributes();
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+    // `-diff`: git gives `-\t-` for a text file, so its changed lines are not known.
+    fs::write(w.join("notes.txt"), body(500)).unwrap();
+    assert_eq!(count(&w.join("a"), far()), no_count);
+    // `binary` on a text file: the same.
+    let (_t, w) = repo_with_attributes();
+    fs::write(w.join("text.dat"), body(40)).unwrap();
+    assert_eq!(count(&w.join("a"), far()), no_count);
+    // A deleted file with a `-` row: its content is not there for the test.
+    let (_t, w) = repo_with_attributes();
+    fs::remove_file(w.join("notes.txt")).unwrap();
+    assert_eq!(count(&w.join("a"), far()), no_count);
+    let (_t, w) = repo_with_attributes();
+    fs::remove_file(w.join("bin")).unwrap();
+    assert_eq!(count(&w.join("a"), far()), no_count);
+}
+
+#[test]
+fn count_binary_file_with_an_attribute_is_one_file_no_lines() {
+    // A file that is binary by zygo's own test (a NUL byte in its first 8000 bytes) stays 1 file and 0 lines, with
+    // and without an attribute.
+    let (_t, w) = repo_with_attributes();
+    fs::write(w.join("text.dat"), [b'a', 0, b'\n', b'b', b'\n']).unwrap();
+    fs::write(w.join("bin"), [0u8, 9, 9, 9, b'\n', 7, b'\n']).unwrap();
+    assert_eq!(inside(&w.join("a")), c(0, 2));
+}

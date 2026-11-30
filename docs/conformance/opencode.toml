@@ -325,6 +325,11 @@ status = "met"
 evidence = ["test:crates/zygo-launch/tests/opencode.rs::agents_map_to_roles", "test:crates/zygo-launch/tests/opencode.rs::lead_guard_and_default_agent_follow_main_role"]
 
 [[grade]]
+criterion = "A-15.3"
+status = "not-met"
+reason = "OpenCode refuses each file edit of the lead through permission.edit = \"deny\"; the lead edit limit comes with the V2 plugin (P5-35)"
+
+[[grade]]
 criterion = "A-16.1"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/opencode.rs::model_limits", "test:crates/zygo-launch/tests/opencode.rs::compact_flag_sets_the_window", "premise:docs/premises.md#Q2"]

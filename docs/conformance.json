@@ -260,8 +260,8 @@
           "partial": 2,
           "none": 0,
           "na": 0,
-          "met": 36,
-          "applicable": 39
+          "met": 37,
+          "applicable": 40
         },
         "extra": {
           "full": 2,
@@ -276,8 +276,8 @@
           "partial": 4,
           "none": 0,
           "na": 0,
-          "met": 65,
-          "applicable": 70
+          "met": 66,
+          "applicable": 71
         },
         "bar": {
           "verdict": "meets bar",
@@ -482,10 +482,16 @@
         },
         "A-15": {
           "tier": "standard",
-          "grade": "full",
-          "value": 1.0,
+          "grade": "partial",
+          "value": 0.6666666666666666,
           "url": "https://opencode.ai/docs/permissions/",
-          "missing": [],
+          "missing": [
+            {
+              "criterion": "A-15.3",
+              "text": "A file edit of the main loop inside the limit, or outside a repository, passes, and zygo measures it before the edit.",
+              "reason": "OpenCode refuses each file edit of the lead through permission.edit = \"deny\"; the lead edit limit comes with the V2 plugin (P5-35)"
+            }
+          ],
           "na": []
         },
         "A-16": {
@@ -644,12 +650,12 @@
           "applicable": 20
         },
         "standard": {
-          "full": 7,
-          "partial": 6,
+          "full": 6,
+          "partial": 7,
           "none": 0,
           "na": 0,
           "met": 25,
-          "applicable": 38
+          "applicable": 39
         },
         "extra": {
           "full": 2,
@@ -660,12 +666,12 @@
           "applicable": 10
         },
         "total": {
-          "full": 16,
-          "partial": 7,
+          "full": 15,
+          "partial": 8,
           "none": 1,
           "na": 0,
           "met": 52,
-          "applicable": 68
+          "applicable": 69
         },
         "bar": {
           "verdict": "meets bar",
@@ -679,7 +685,7 @@
       "score": {
         "total": 84,
         "core": 96,
-        "standard": 76,
+        "standard": 73,
         "extra": 66
       }
     }

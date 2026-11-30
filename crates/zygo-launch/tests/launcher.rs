@@ -1595,3 +1595,33 @@ fn view_shape_of_the_user_config_reaches_the_view() {
     // The serde default is `true`: a `false` read means the file holds `"shape": false`.
     assert!(!st.last().view.expect("view.json was written").shape);
 }
+
+// ---- P5-39: the launcher writes the lead edit limit into view.json (lead quick-edit design L§6.7) ----
+
+#[test]
+fn view_carries_lead_edit_limits() {
+    let fx = fx();
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    let v = st.last().view.expect("view.json was written");
+    assert_eq!((v.lead_edit_lines, v.lead_edit_files), (40, 5), "the defaults");
+    fx.config("[limits]\nlead_edit_lines = 12\nlead_edit_files = 0\n");
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None);
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    // The serde defaults are 40 and 5: a read of 12 and 0 means the file holds the merged values.
+    let v = st.last().view.expect("view.json was written");
+    assert_eq!((v.lead_edit_lines, v.lead_edit_files), (12, 0));
+    // A `view.json` without the fields (an older launcher) reads the built-in defaults.
+    let mut raw = serde_json::to_value(&v).unwrap();
+    let fields = raw.as_object_mut().unwrap();
+    assert_eq!(fields.remove("lead_edit_lines"), Some(serde_json::json!(12)));
+    assert_eq!(fields.remove("lead_edit_files"), Some(serde_json::json!(0)));
+    let old: SessionView = serde_json::from_value(raw).unwrap();
+    assert_eq!((old.lead_edit_lines, old.lead_edit_files), (40, 5));
+}
