@@ -28,4 +28,4 @@ Premise check, 2026-11-30: `tests/forbidden_content.rs` has six tests and the im
 - [x] 3. `scope.py`: `SCAN_CRATE = "zygo-scan"`; the `OUTSIDE_READS` line for `tests/forbidden_content.rs` names `zygo-scan`; the text at line 19 and lines 39 to 41 names the new owner.
 - [x] 4. `CLAUDE.md`: a line for `zygo-scan` in the crate list; line 36 names `crates/zygo-scan`.
 - [x] 5. Run each Acceptance command alone.
-- [ ] 6. Verification floor: `cargo test --workspace --locked --no-fail-fast`, `python3 scripts/ci/scope_test.py`, `cargo test -p zygo-scan`.
+- [x] 6. Verification floor: `cargo test --workspace --locked --no-fail-fast`, `python3 scripts/ci/scope_test.py`, `cargo test -p zygo-scan`.
