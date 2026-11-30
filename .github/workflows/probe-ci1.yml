@@ -1,0 +1,184 @@
+name: probe-ci1
+# Temporary. Premise probes of node CI-1 (C§12: P1 cases 1 and 2, alias independence, P2, P3). On the carrier only.
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      NAME: ${{ github.event.repository.name }}
+      H_SHA: ${{ github.event.pull_request.head.sha }}
+      X_SHA: 69f82c81a95d35d01ee5a6cce5495c2169e85b3d
+      REF_A: refs/ci/probe/p1/e61f08f1ee0a91bf727170805ea6c6885e98834a899b3802a9492cc4995a2dba
+      REF_B: refs/ci/probe/p1/3ac82c78f677a7a63f3d436c7ea97dd7f21e9d1326ad37c62486a16697efa5f9
+      REF_C: refs/ci/probe/p1/a609fe00463a260d717588e48805fb5192c15c7f940826931c56c2e0f0170318
+      REF_A2: refs/ci/probe/p1/b3808ce877fc96f440e28d5b863d37e7b160966751c982486186fedb96b10b6e
+    steps:
+      - name: Write probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "event=$GITHUB_EVENT_NAME run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT X=$X_SHA H=$H_SHA"
+          gql() {
+            local code
+            code=$(curl -sS -o body.json -w '%{http_code}' -H "Authorization: bearer $GH_TOKEN" \
+              -H 'Content-Type: application/json' --data-binary @"$1" https://api.github.com/graphql) || code=curl-failed
+            echo "http=$code"
+            cat body.json 2>/dev/null || true
+            echo
+          }
+          create_one='mutation($r: ID!, $n: String!, $o: GitObjectID!) { a0: createRef(input: {repositoryId: $r, name: $n, oid: $o}) { ref { name target { oid } } } }'
+          create_two='mutation($r: ID!, $n0: String!, $n1: String!, $o: GitObjectID!) { a0: createRef(input: {repositoryId: $r, name: $n0, oid: $o}) { ref { name target { oid } } } a1: createRef(input: {repositoryId: $r, name: $n1, oid: $o}) { ref { name target { oid } } } }'
+          push_ref() {
+            # The fallback of C§12: an empty repository that fetched the commit with --depth=1 --filter=tree:0.
+            local dir; dir=$(mktemp -d)
+            git init -q "$dir"
+            git -C "$dir" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+            git -C "$dir" fetch --depth=1 --filter=tree:0 origin "$1" 2>&1 || return 1
+            git -C "$dir" push origin "$1:$2" 2>&1 || return 1
+          }
+
+          echo "== repository id =="
+          jq -n --arg o "$OWNER" --arg n "$NAME" \
+            '{query: "query($o: String!, $n: String!) { repository(owner: $o, name: $n) { id } }", variables: {o: $o, n: $n}}' > req.json
+          gql req.json
+          repo_id=$(jq -r '.data.repository.id // empty' body.json 2>/dev/null || true)
+          echo "repository id: ${repo_id:-none}"
+
+          echo "== P1 case 1: createRef to commit X =="
+          jq -n --arg q "$create_one" --arg r "$repo_id" --arg n "$REF_A" --arg o "$X_SHA" \
+            '{query: $q, variables: {r: $r, n: $n, o: $o}}' > req.json
+          gql req.json
+          method=artifact
+          if [ "$(jq -r '.data.a0.ref.name // empty' body.json 2>/dev/null)" = "$REF_A" ]; then
+            echo "OUTCOME p1_case1_mutation=created"
+            method=mutation
+          else
+            echo "OUTCOME p1_case1_mutation=refused"
+            echo "== P1 case 1: fallback push to commit X =="
+            if push_ref "$X_SHA" "$REF_A2"; then
+              echo "OUTCOME p1_case1_push=pushed"
+              method=push
+            else
+              echo "OUTCOME p1_case1_push=refused"
+            fi
+          fi
+          echo "OUTCOME write_method=$method"
+
+          echo "== P1 case 2: the selected method to commit H (the carrier head, which changes a workflow file) =="
+          case "$method" in
+            mutation)
+              jq -n --arg q "$create_one" --arg r "$repo_id" --arg n "$REF_B" --arg o "$H_SHA" \
+                '{query: $q, variables: {r: $r, n: $n, o: $o}}' > req.json
+              gql req.json
+              if [ "$(jq -r '.data.a0.ref.name // empty' body.json 2>/dev/null)" = "$REF_B" ]; then
+                echo "OUTCOME p1_case2=created"
+              else
+                echo "OUTCOME p1_case2=refused"
+              fi ;;
+            push)
+              if push_ref "$H_SHA" "$REF_B"; then echo "OUTCOME p1_case2=created"; else echo "OUTCOME p1_case2=refused"; fi ;;
+            artifact)
+              echo "OUTCOME p1_case2=created-not-applicable (an upload creates no ref)" ;;
+          esac
+
+          echo "== Alias independence: one mutation, a0 = a ref that exists, a1 = a new ref =="
+          if [ "$method" = mutation ]; then
+            jq -n --arg q "$create_two" --arg r "$repo_id" --arg n0 "$REF_A" --arg n1 "$REF_C" --arg o "$X_SHA" \
+              '{query: $q, variables: {r: $r, n0: $n0, n1: $n1, o: $o}}' > req.json
+            gql req.json
+            echo "a0 (exists) errors: $(jq -c '[.errors[]? | select(.path[0] == "a0") | {type, message}]' body.json 2>/dev/null)"
+            if [ "$(jq -r '.data.a1.ref.name // empty' body.json 2>/dev/null)" = "$REF_C" ]; then
+              echo "OUTCOME alias_new_ref=created"
+            else
+              echo "OUTCOME alias_new_ref=not-created"
+              echo "== Alias independence: the new ref alone =="
+              jq -n --arg q "$create_one" --arg r "$repo_id" --arg n "$REF_C" --arg o "$X_SHA" \
+                '{query: $q, variables: {r: $r, n: $n, o: $o}}' > req.json
+              gql req.json
+              if [ "$(jq -r '.data.a0.ref.name // empty' body.json 2>/dev/null)" = "$REF_C" ]; then
+                echo "OUTCOME alias_new_ref_alone=created"
+              else
+                echo "OUTCOME alias_new_ref_alone=not-created"
+              fi
+            fi
+          else
+            echo "OUTCOME alias_new_ref=na (write_method=$method)"
+          fi
+
+          echo "== Check: the probe refs as the server has them =="
+          jq -n --arg o "$OWNER" --arg n "$NAME" --arg a "$REF_A" --arg b "$REF_B" --arg c "$REF_C" --arg a2 "$REF_A2" \
+            '{query: "query($o: String!, $n: String!, $a: String!, $b: String!, $c: String!, $a2: String!) { repository(owner: $o, name: $n) { a: ref(qualifiedName: $a) { target { oid } } b: ref(qualifiedName: $b) { target { oid } } c: ref(qualifiedName: $c) { target { oid } } a2: ref(qualifiedName: $a2) { target { oid } } } }", variables: {o: $o, n: $n, a: $a, b: $b, c: $c, a2: $a2}}' > req.json
+          gql req.json
+          for ref in "$REF_A" "$REF_B" "$REF_C" "$REF_A2"; do
+            code=$(curl -sS -o rest.json -w '%{http_code}' -H "Authorization: bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${REPO}/git/ref/${ref#refs/}") || code=curl-failed
+            echo "rest ${ref#refs/} http=$code sha=$(jq -r '.object.sha // "none"' rest.json 2>/dev/null)"
+          done
+          exit 0
+  read:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      NAME: ${{ github.event.repository.name }}
+      X_SHA: 69f82c81a95d35d01ee5a6cce5495c2169e85b3d
+      REF_R0: refs/ci/probe/p2/d02616bf8145a7d161c2b7875ce96e9b6160fdeaa51facc4ccb8baf6fa8f1b0d
+      REF_R1: refs/ci/probe/p2/846bdeffe2d1346e8fcb4fdb66552c18b8d7a172512318ef9bb8b83348cac395
+    steps:
+      - name: Read probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "event=$GITHUB_EVENT_NAME run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT X=$X_SHA"
+          echo "== P2: the read query of C§6.6, r0 = a ref that exists, r1 = a name that does not exist =="
+          query=$(printf 'query { repository(owner: "%s", name: "%s") { r0: ref(qualifiedName: "%s") { target { oid } } r1: ref(qualifiedName: "%s") { target { oid } } } }' \
+            "$OWNER" "$NAME" "$REF_R0" "$REF_R1")
+          jq -n --arg q "$query" '{query: $q}' > req.json
+          cat req.json
+          code=$(curl -sS -o body.json -w '%{http_code}' -H "Authorization: bearer $GH_TOKEN" \
+            -H 'Content-Type: application/json' --data-binary @req.json https://api.github.com/graphql) || code=curl-failed
+          echo "http=$code"
+          cat body.json 2>/dev/null || true
+          echo
+          if jq -e --arg x "$X_SHA" '(has("errors") | not) and (.data.repository | has("r0") and has("r1")) and .data.repository.r0.target.oid == $x and .data.repository.r1 == null' body.json >/dev/null 2>&1; then
+            echo "OUTCOME p2_graphql=yes"
+          else
+            echo "OUTCOME p2_graphql=no"
+          fi
+          echo "== The REST read (the fallback of P2; printed in each case) =="
+          for ref in "$REF_R0" "$REF_R1"; do
+            code=$(curl -sS -o rest.json -w '%{http_code}' -H "Authorization: bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${REPO}/git/ref/${ref#refs/}") || code=curl-failed
+            echo "rest ${ref#refs/} http=$code sha=$(jq -r '.object.sha // "none"' rest.json 2>/dev/null) ref=$(jq -r '.ref // "none"' rest.json 2>/dev/null)"
+          done
+          exit 0
+  # P3: the caller of a called workflow in which one job is skipped and no job failed.
+  standin:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/probe-ci1-standin.yml
+  after:
+    needs: standin
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "OUTCOME p3_after=ran"
+  report:
+    needs: [standin, after]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      STANDIN: ${{ needs.standin.result }}
+      AFTER: ${{ needs.after.result }}
+    steps:
+      - run: echo "OUTCOME p3_standin_result=$STANDIN p3_after_result=$AFTER"

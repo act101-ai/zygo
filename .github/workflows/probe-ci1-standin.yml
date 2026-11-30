@@ -1,0 +1,24 @@
+name: probe-ci1-standin
+# Temporary. Stand-in called workflow for P3 of node CI-1. On the carrier only.
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      test_os: ${{ steps.plan.outputs.test_os }}
+    steps:
+      - id: plan
+        run: echo 'test_os=[]' >> "$GITHUB_OUTPUT"
+  test:
+    needs: scope
+    if: needs.scope.outputs.test_os != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: echo "this job must be skipped"
