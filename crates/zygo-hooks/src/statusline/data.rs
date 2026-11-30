@@ -937,8 +937,10 @@ mod tests {
         c.status.as_ref().map(StatusPart::to_status)
     }
 
+    /// With a view of a client with a passthrough login, a stdin switch shows. The registry has one passthrough login
+    /// today (`CredentialType::TYPES`), so this test cannot tell the dialect of the view's client from another source.
     #[test]
-    fn hud_status_takes_the_dialect_from_the_view_agent() {
+    fn hud_status_with_a_passthrough_view_switches() {
         let c = cache();
         let s = hud_status(&c, &switch(), Some(&view()), || Some(small_catalog())).expect("a status");
         assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("claude-t-small"), Some(200_000), None));
