@@ -1,0 +1,184 @@
+name: ci-prune
+# The daily deletion of old pass records (docs/specs/2026-11-29-ci-result-cascade-design.md, C§6.8).
+# A pass record is a ref below refs/ci/pass/. The job deletes each ref below the prefix whose commit has a
+# committer date older than `days` days. A deleted record causes one more test run of its unit.
+# GitHub runs the schedule from the default branch only. The condition of the job does the same for a manual
+# start: a start from a different branch runs no script (C§7.27).
+# The job has no checkout and runs no file of the repository: its script is the inline text below.
+# scripts/ci/prune_test.py reads this script text from this file and runs it against a repository on the disk.
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Delete the refs whose commit is older than this number of days
+        type: number
+        default: 14
+      prefix:
+        description: The refs to examine
+        type: choice
+        options:
+          - refs/ci/pass/
+          - refs/ci/probe/
+        default: refs/ci/pass/
+concurrency:
+  group: ci-prune
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  prune:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete old records
+        shell: python3 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRUNE_REMOTE: ${{ github.server_url }}/${{ github.repository }}
+          PRUNE_PREFIX: ${{ github.event_name == 'schedule' && 'refs/ci/pass/' || inputs.prefix }}
+          PRUNE_DAYS: ${{ github.event_name == 'schedule' && '14' || inputs.days }}
+        run: |
+          # Each value comes in through the environment. This text holds no workflow expression.
+          import os
+          import sys
+
+          PREFIXES = ("refs/ci/pass/", "refs/ci/probe/")
+          BATCH = 500
+
+          remote = os.environ.get("PRUNE_REMOTE", "")
+          prefix = os.environ.get("PRUNE_PREFIX", "")
+          days_text = os.environ.get("PRUNE_DAYS", "")
+
+
+          def stop(text):
+              print("::error::ci-prune: " + text, flush=True)
+              sys.exit(1)
+
+
+          # The checks come before each git call: a bad value deletes nothing.
+          if prefix not in PREFIXES:
+              stop("the prefix is not one of " + " and ".join(PREFIXES))
+          # The form and the length come first: `int` gets a text of 1 to 4 digits only.
+          if not (len(days_text) <= 4 and days_text.isascii() and days_text.isdigit() and 1 <= int(days_text) <= 3650):
+              stop("the number of days is not a whole number from 1 to 3650")
+          if not remote:
+              stop("the address of the remote is empty")
+          days = int(days_text)
+
+          import base64
+          import shutil
+          import subprocess
+          import tempfile
+          import time
+
+          work = tempfile.mkdtemp()
+          env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+          refspec = "+" + prefix + "*:" + prefix + "*"
+
+          # The token goes to git as a header in the environment. It is in no argument and no URL, and it is not printed.
+          secret = env.pop("GH_TOKEN", "")
+          hidden = []
+          if secret:
+              basic = base64.b64encode(("x-access-token:" + secret).encode()).decode()
+              hidden = [secret, basic]
+              env["GIT_CONFIG_COUNT"] = "1"
+              env["GIT_CONFIG_KEY_0"] = "http.extraheader"
+              env["GIT_CONFIG_VALUE_0"] = "AUTHORIZATION: basic " + basic
+
+
+          def git(*args):
+              return subprocess.run(["git", "-C", work, *args], env=env, capture_output=True, text=True)
+
+
+          def show(result):
+              text = result.stderr.strip()
+              for word in hidden:
+                  text = text.replace(word, "***")
+              if text:
+                  print(text, flush=True)
+
+
+          plain = []
+
+
+          def fetch(*more):
+              """One fetch of the prefix. The filter gives commits without files. A ref whose target is not a commit can
+              make this fetch fail; then the fetch runs again without the filter, and so does each later fetch."""
+              if not plain:
+                  result = git("fetch", "--filter=tree:0", "--no-tags", "--quiet", *more, "origin", refspec)
+                  if result.returncode == 0:
+                      return True
+                  show(result)
+                  print("ci-prune: the fetch with the filter failed; the fetch runs again without the filter", flush=True)
+                  plain.append(True)
+              result = git("fetch", "--no-filter", "--no-tags", "--quiet", *more, "origin", refspec)
+              if result.returncode != 0:
+                  show(result)
+              return result.returncode == 0
+
+
+          def listed():
+              """The refs below the prefix in the work repository: a list of (name, committer date or None). The date of
+              an annotated tag is the date of its commit. A target that is a tree or a blob has no date."""
+              result = git("for-each-ref", "--format=%(refname) %(committerdate:unix)%(*committerdate:unix)", prefix)
+              if result.returncode != 0:
+                  return None
+              rows = []
+              for line in result.stdout.splitlines():
+                  name, _, date = line.partition(" ")
+                  rows.append((name, int(date) if date.isascii() and date.isdigit() else None))
+              return rows
+
+
+          try:
+              # The list: an empty repository, then one fetch of the prefix.
+              rows = None
+              for args in (("init", "--quiet", "--bare", "."), ("remote", "add", "origin", remote)):
+                  result = git(*args)
+                  if result.returncode != 0:
+                      show(result)
+                      break
+              else:
+                  rows = listed() if fetch() else None
+              if rows is None:
+                  stop("the list failed; no ref is deleted")
+              found = len(rows)
+              limit = time.time() - days * 86400
+              old = [name for name, date in rows if name.startswith(prefix) and date is not None and date < limit]
+              undated = len([name for name, date in rows if date is None])
+              if undated:
+                  print("::warning::ci-prune: %d refs have a target with no commit date; they are kept" % undated, flush=True)
+
+              # The deletion: one push for each batch of names. A ref that is gone already is success for that ref.
+              deleted = 0
+              failed = 0
+              for at in range(0, len(old), BATCH):
+                  batch = old[at:at + BATCH]
+                  result = git("push", "--porcelain", "origin", "--delete", *batch)
+                  if result.returncode == 0:
+                      deleted += len(batch)
+                      continue
+                  show(result)
+                  now = listed() if fetch("--prune") else None
+                  if now is None:
+                      failed += len(batch)
+                      continue
+                  there = {name for name, _ in now}
+                  still = len([name for name in batch if name in there])
+                  failed += still
+                  deleted += len(batch) - still
+                  if still == len(batch):
+                      # No ref of the batch is gone: the cause applies to each batch. The other batches are not tried.
+                      failed += len(old) - at - len(batch)
+                      break
+
+              print("refs found: %d" % found)
+              print("refs deleted: %d" % deleted)
+              print("refs kept: %d" % (found - deleted), flush=True)
+              if failed:
+                  stop("%d refs are not deleted; the next run deletes them" % failed)
+          finally:
+              shutil.rmtree(work, ignore_errors=True)
