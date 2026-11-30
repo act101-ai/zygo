@@ -99,7 +99,7 @@ fn occ(agent: Agent, a: &[&str]) -> Vec<(&'static str, Vec<String>)> {
 }
 
 #[test] // FIX-32 B1: OpenCode reads a short cluster by the yargs-parser rule (opencode 1.19.6 @125729461, quoted in
-        // docs/work/phase2/nodes/FIX-32.md); Claude Code keeps Commander's rule
+        // docs/work/phase2/nodes/FIX-32.md, in git history); Claude Code keeps Commander's rule
 fn opencode_clusters_follow_the_yargs_rule() {
     let none: Vec<String> = vec![];
     // `-mc`: `m` before a word character is set with no value; the last letter `c` is --continue

@@ -389,7 +389,7 @@ fn yargs_number(s: &str) -> bool {
 /// - Claude Code (Commander): a table letter that takes a value takes all of `rest`; an unlisted letter followed by
 ///   `=` keeps `rest` as typed. Any other letter takes nothing.
 /// - OpenCode, by the yargs-parser short-flag loop of OpenCode 1.19.6 (binary offset 125729461, quoted in
-///   `docs/work/phase2/nodes/FIX-32.md`), for a listed or an unlisted letter alike. The loop sees the next character
+///   `docs/work/phase2/nodes/FIX-32.md`, in git history), for a listed or an unlisted letter alike. The loop sees the next character
 ///   only when it is not the last one of the token. In this order: the next character is `=`: the text after it;
 ///   `rest` is `-`: `-`; an ASCII letter and a `rest` that is a number ([`yargs_number`]): that number; the next
 ///   character is not a word character (`[A-Za-z0-9_]`): all of `rest`, that character included; else nothing. (yargs

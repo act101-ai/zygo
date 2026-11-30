@@ -1,6 +1,6 @@
 //! `zygo hook workspace --event <event>` and the member part of `session-start` (workspaces design W§9.1, W§9.2,
 //! W§9.4, W-C1 (C6); AU56, AU58, AU60, AU83, AU84, AU86, AU92, AU104). Owner: node H1 (decisions D1-D20 of
-//! `docs/work/phase2/nodes/H1.md`).
+//! `docs/work/phase2/nodes/H1.md`, in git history).
 //!
 //! Membership comes only from the session view marker in `ZYGO_SESSION_DIR`, never from `ZYGO_WORKSPACE` or
 //! `ZYGO_PANE` (AU58, D2); `zygo hook prompt` reads `ZYGO_WORKSPACE` only as a gate before `mark_busy` looks for the
