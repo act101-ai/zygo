@@ -252,6 +252,31 @@ fn name_one_byte_longer_than_the_cut_takes_the_catalog_path() {
 }
 
 #[test]
+fn base_of_exactly_the_cut_length_with_1m_takes_the_fast_path() {
+    // The fast-path length check is on the base name, after `[1m]` is removed: 128 bytes plus `[1m]` (132 bytes in
+    // the stdin id), equal to the status `model`, reads no catalog.
+    let base = format!("claude-{}", "x".repeat(MODEL_NAME_MAX - "claude-".len()));
+    assert_eq!(base.len(), MODEL_NAME_MAX);
+    assert_eq!(loads_for(&format!("{base}[1m]"), &base["claude-".len()..]), 0);
+}
+
+#[test]
+fn switch_to_an_id_with_control_and_bidi_characters_renders_none_of_them_raw() {
+    // H-C6: the stdin `model.id` is text from outside zygo. After a passthrough switch the model segment shows it
+    // escaped: no raw ESC, BEL or U+202E reaches the rendered row.
+    let id = "claude-\x1b]0;pwn\x07\u{202e}evil";
+    let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &stdin(json!({ "model": { "id": id } })), A, catalog);
+    assert_eq!(s.model.as_deref(), Some(id));
+    for style in [Style::Compact, Style::Verbose] {
+        let row = hud(&s, style);
+        assert!(row.contains(CPU) && !row.contains("t-big"), "{row:?}");
+        for c in ['\x1b', '\x07', '\u{202e}'] {
+            assert!(!row.contains(c), "{:?} in {row:?}", c);
+        }
+    }
+}
+
+#[test]
 fn long_ids_with_the_same_served_cut_take_the_catalog_path() {
     // Two ids longer than `MODEL_NAME_MAX` with the same first 128 bytes, served as different rows: `one` as the row
     // with its own id (stored cut), `two` as the alias row `t-long-two`. Their cut names are equal, so only the
