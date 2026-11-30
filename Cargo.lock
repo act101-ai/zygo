@@ -3778,6 +3778,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zygo-scan"
+version = "0.4.1"
+dependencies = [
+ "hex",
+ "regex",
+ "sha2",
+ "tempfile",
+ "walkdir",
+ "zygo-config",
+]
+
+[[package]]
 name = "zygo-test-edits"
 version = "0.4.1"
 dependencies = [
