@@ -328,7 +328,7 @@ Places that already work for a direct member, with no change: the mail store and
 | Mail during a turn | Read before the turn ends (Stop block) | **Cannot.** Named at the next user message |
 | Mail at a prompt or a start | Yes | Yes |
 | Idle wake by zygo | **No** (no pane) | **No** (no pane) |
-| Idle wake by the client | With a background `zygo mail watch` (EN1) | **Cannot.** OpenCode 1.x starts no turn when a command ends |
+| Idle wake by the client | With a background `zygo mail watch` (EN1) | **None in this design.** No input of OpenCode 1.x that starts a turn from outside is known; this design did not test one |
 | HUD name and unread count | Yes | No HUD (H§3) |
 | Mail sync from the member hooks | Yes (`session`, `prompt`, `stop`, `tool-end`) | Yes, for the events that the plugin sends |
 
@@ -483,7 +483,7 @@ Check: `sh scripts/check-premises.sh` and `sh scripts/premises/live-mail.sh`
 - **A key form of its own for a direct member (for example `s` plus 8 characters).** Each AU84 check, the mail folder rule, the reserved-name rule of M§6, the HUD key check (M§9a) and `ZYGO_PANE` would change. The pane-key form with `direct = true` changes none of them.
 - **A hidden tmux session per direct member, so that the wake works.** It breaks the rule ("no tmux") and W-G6 in spirit: zygo would start a long-lived process that the operator did not ask for.
 - **A wake by `send-keys` into the operator's own tmux pane, when the direct member runs in one.** zygo would type into a pane of a session that is not its own (W-C3), with no `@zygo-pane` mark to prove what the pane runs. It also does nothing for a session outside tmux, which is the observed case.
-- **A wake file or socket that the client reads.** No such input exists in Claude Code or OpenCode 1.x.
+- **A wake file or socket that the client reads.** No such input is known in Claude Code or OpenCode 1.x, and the code has none.
 - **Keep each direct record after the session ends (as a pane member record).** Each headless run and each short session would leave a record and a maildir for ever. The rule of E AU6 keeps a record only while it holds unread mail.
 - **Remove the record at exit also with unread mail.** Mail that came during the last turn would be lost with no word to the sender.
 - **No name for a direct member; mail by key only.** The key is random and new at each start. The operator's observed fault is "another agent could not reach it by mail".
