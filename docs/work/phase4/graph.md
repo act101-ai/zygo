@@ -333,3 +333,4 @@ Spec constraints (K = `docs/specs/2026-11-25-client-model-design.md`):
 | 2026-11-29 | Operator order: no more re-plans; fix bugs on the current branch; reviews proportional; do not rewrite the spec; the plan is append-only; fix the code, test at the end. |
 | 2026-11-29 | CC-14, CC-15, CC-16, CC-21 merged into phase-4; one full test run at the end replaces per-node Acceptance runs (operator order). |
 | 2026-11-29 | RS-16, TF-2, BS-1 and TF-3 rows archived to history.md (oldest closed rows by merge time, f1634542, 80a4f52b, a0521b71, 0dd46bf9). |
+| 2026-11-29 | Lead's unapproved rule "no Cargo.lock/Cargo.toml change" voided (operator); client_boundary uses proc-macro2 span-locations. |

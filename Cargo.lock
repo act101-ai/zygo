@@ -3572,6 +3572,7 @@ dependencies = [
  "anyhow",
  "fs4",
  "libc",
+ "proc-macro2",
  "serde",
  "serde_json",
  "syn 3.0.10",

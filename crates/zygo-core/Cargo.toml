@@ -14,6 +14,8 @@ tempfile.workspace = true
 ulid.workspace = true
 
 [dev-dependencies]
+# `span-locations`: `client_boundary` reports the line and column of each flagged literal.
+proc-macro2 = { workspace = true, features = ["span-locations"] }
 syn.workspace = true
 toml.workspace = true
 

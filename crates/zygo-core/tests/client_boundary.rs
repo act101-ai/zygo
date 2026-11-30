@@ -8,19 +8,17 @@
 //! skipped, as is the module or file of a test-only inner `cfg` and the file of an out-of-line `#[cfg(test)] mod x;`.
 //! The allowed folders and the entries of `docs/conformance/boundary-exceptions.toml` are not flagged.
 //!
-//! `proc-macro2` gives no source location outside a proc macro without its `span-locations` feature, and this test
-//! adds no dependency. So the scan finds the location of each literal itself: it aligns the token stream with the
-//! source text, then tags each string literal with a suffix that holds its index, and reads the index back from the
-//! literal in the syntax tree. Each tagged literal must be reached by the walk; a literal it does not reach fails the
-//! test, so the walk cannot miss a part of the tree.
+//! The line and column of each literal come from its span, with the `span-locations` feature of `proc-macro2`. Each
+//! string literal of the token stream must be reached by the walk; a literal it does not reach fails the test, so the
+//! walk cannot miss a part of the tree.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
+use proc_macro2::{Literal, TokenStream, TokenTree};
 use serde::Deserialize;
 use syn::buffer::{Cursor, TokenBuffer};
-use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{AttrStyle, Attribute, Expr, Lit, Meta, MetaList, Token};
@@ -32,9 +30,6 @@ const ALLOWED: [&str; 3] =
 
 /// The exception list, relative to the workspace root.
 const LIST: &str = "docs/conformance/boundary-exceptions.toml";
-
-/// The suffix that tags a string literal with its index in the source.
-const TAG: &str = "__zygo_boundary_lit_";
 
 /// The longest reason of an exception, in characters.
 const REASON_MAX: usize = 300;
@@ -117,14 +112,29 @@ fn render(v: &[Violation]) -> String {
     v.iter().map(|v| format!("{v}\n")).collect()
 }
 
-/// The place of one string literal in the source.
-struct LitPos {
-    /// The byte offset just after the literal.
-    end: usize,
-    line: usize,
-    column: usize,
-    /// The literal as written in the source.
-    repr: String,
+/// The line and column (both from 1) of a literal.
+type Place = (usize, usize);
+
+fn place(lit: &Literal) -> Place {
+    let start = lit.span().start();
+    (start.line, start.column + 1)
+}
+
+fn is_string_literal(lit: &Literal) -> bool {
+    matches!(Lit::new(lit.clone()), Lit::Str(_) | Lit::ByteStr(_) | Lit::CStr(_))
+}
+
+/// Each string literal (normal, raw, byte or C string) in `tokens`, also in groups, with the literal as written.
+fn string_literals(tokens: TokenStream, out: &mut BTreeMap<Place, String>) {
+    for t in tokens {
+        match t {
+            TokenTree::Group(g) => string_literals(g.stream(), out),
+            TokenTree::Literal(l) if is_string_literal(&l) => {
+                out.insert(place(&l), l.to_string());
+            }
+            _ => {}
+        }
+    }
 }
 
 /// An out-of-line `mod x;` and the files it can load.
@@ -178,21 +188,14 @@ fn is_tests_path(path: &str) -> bool {
 }
 
 fn scan_file(path: &str, source: &str, names: &BTreeSet<String>, whole: bool, items: &BTreeSet<String>) -> FileScan {
-    let lits = locate_literals(source).unwrap_or_else(|e| panic!("{path}: cannot align the tokens: {e}"));
-    let mut tagged = String::with_capacity(source.len() + lits.len() * (TAG.len() + 4));
-    let mut from = 0;
-    for (i, l) in lits.iter().enumerate() {
-        tagged.push_str(&source[from..l.end]);
-        tagged.push_str(&format!("{TAG}{i}"));
-        from = l.end;
-    }
-    tagged.push_str(&source[from..]);
-    let file = syn::parse_file(&tagged).unwrap_or_else(|e| panic!("{path}: cannot parse: {e}"));
+    let tokens: TokenStream = source.parse().unwrap_or_else(|e| panic!("{path}: cannot lex: {e}"));
+    let mut lits = BTreeMap::new();
+    string_literals(tokens.clone(), &mut lits);
+    let file: syn::File = syn::parse2(tokens).unwrap_or_else(|e| panic!("{path}: cannot parse: {e}"));
     let mut w = Walker {
         path,
         names,
-        lits: &lits,
-        seen: vec![false; lits.len()],
+        seen: BTreeSet::new(),
         items,
         skip: 0,
         excepted: usize::from(whole),
@@ -205,9 +208,8 @@ fn scan_file(path: &str, source: &str, names: &BTreeSet<String>, whole: bool, it
     let skip = test_only_cfg(&file.attrs, true);
     w.skip += usize::from(skip);
     w.visit_file(&file);
-    if let Some(i) = w.seen.iter().position(|s| !s) {
-        let l = &lits[i];
-        panic!("{path}:{}:{} {}: the walk did not reach this literal", l.line, l.column, l.repr);
+    if let Some(((line, column), repr)) = lits.iter().find(|(p, _)| !w.seen.contains(*p)) {
+        panic!("{path}:{line}:{column} {repr}: the walk did not reach this literal");
     }
     FileScan { violations: w.violations, mods: w.mods }
 }
@@ -272,12 +274,12 @@ fn is_bracket<D: fmt::Debug>(d: &D) -> bool {
     format!("{d:?}") == "Bracket"
 }
 
-/// Walks the syntax tree of one tagged file.
+/// Walks the syntax tree of one file.
 struct Walker<'a> {
     path: &'a str,
     names: &'a BTreeSet<String>,
-    lits: &'a [LitPos],
-    seen: Vec<bool>,
+    /// The place of each string literal the walk reached.
+    seen: BTreeSet<Place>,
     items: &'a BTreeSet<String>,
     /// The depth of skipped subtrees (test-only `cfg` or doc attribute) around the walk.
     skip: usize,
@@ -304,32 +306,22 @@ impl Walker<'_> {
         self.excepted -= usize::from(excepted);
     }
 
-    fn check(&mut self, value: &[u8], suffix: &str) {
-        let Some(at) = suffix.rfind(TAG) else {
-            assert!(self.skip > 0, "{}: a string literal with no source place outside a doc attribute", self.path);
-            return;
-        };
-        let i: usize = suffix[at + TAG.len()..].parse().expect("tag index");
-        self.seen[i] = true;
+    fn check(&mut self, value: &[u8], token: &Literal) {
+        let (line, column) = place(token);
+        self.seen.insert((line, column));
         if self.skip > 0 || self.excepted > 0 {
             return;
         }
         if self.names.iter().any(|n| n.as_bytes() == value) {
-            let l = &self.lits[i];
-            self.violations.push(Violation {
-                file: self.path.to_string(),
-                line: l.line,
-                column: l.column,
-                literal: l.repr.clone(),
-            });
+            self.violations.push(Violation { file: self.path.to_string(), line, column, literal: token.to_string() });
         }
     }
 
     fn check_lit(&mut self, lit: &Lit) {
         match lit {
-            Lit::Str(s) => self.check(s.value().as_bytes(), s.suffix()),
-            Lit::ByteStr(b) => self.check(&b.value(), b.suffix()),
-            Lit::CStr(c) => self.check(c.value().as_bytes(), c.suffix()),
+            Lit::Str(s) => self.check(s.value().as_bytes(), &s.token()),
+            Lit::ByteStr(b) => self.check(&b.value(), &b.token()),
+            Lit::CStr(c) => self.check(c.value().as_bytes(), &c.token()),
             _ => {}
         }
     }
@@ -564,15 +556,15 @@ impl<'ast> Visit<'ast> for Walker<'_> {
     }
 
     fn visit_lit_str(&mut self, s: &'ast syn::LitStr) {
-        self.check(s.value().as_bytes(), s.suffix());
+        self.check(s.value().as_bytes(), &s.token());
     }
 
     fn visit_lit_byte_str(&mut self, b: &'ast syn::LitByteStr) {
-        self.check(&b.value(), b.suffix());
+        self.check(&b.value(), &b.token());
     }
 
     fn visit_lit_cstr(&mut self, c: &'ast syn::LitCStr) {
-        self.check(c.value().as_bytes(), c.suffix());
+        self.check(c.value().as_bytes(), &c.token());
     }
 
     // The token streams that `syn` keeps unparsed.
@@ -631,161 +623,6 @@ impl<'ast> Visit<'ast> for Walker<'_> {
             _ => visit::visit_type_param_bound(self, b),
         }
     }
-}
-
-/// Finds the place of each string literal (normal, raw, byte or C string) in `source`, in token order.
-///
-/// The token stream is aligned with the source text: between two tokens there is only white space and comments, and
-/// a doc comment is the `#[doc = …]` tokens that the lexer makes of it.
-fn locate_literals(source: &str) -> Result<Vec<LitPos>, String> {
-    let parser = |input: ParseStream| {
-        input.step(|cursor| {
-            let mut a = Aligner { src: source, pos: 0, line_starts: line_starts(source), lits: Vec::new() };
-            let rest = a.walk(*cursor).map_err(|e| cursor.error(e))?;
-            a.skip_trivia();
-            if a.pos != source.len() {
-                return Err(cursor.error(format!("text after the last token at byte {}", a.pos)));
-            }
-            Ok((a.lits, rest))
-        })
-    };
-    parser.parse_str(source).map_err(|e| e.to_string())
-}
-
-fn line_starts(source: &str) -> Vec<usize> {
-    std::iter::once(0).chain(source.match_indices('\n').map(|(i, _)| i + 1)).collect()
-}
-
-struct Aligner<'s> {
-    src: &'s str,
-    pos: usize,
-    line_starts: Vec<usize>,
-    lits: Vec<LitPos>,
-}
-
-impl Aligner<'_> {
-    fn walk<'c>(&mut self, mut c: Cursor<'c>) -> Result<Cursor<'c>, String> {
-        while !c.eof() {
-            self.skip_trivia();
-            if let Some((inside, delim, _, rest)) = c.any_group() {
-                let (open, close) = match format!("{delim:?}").as_str() {
-                    "Parenthesis" => ("(", ")"),
-                    "Brace" => ("{", "}"),
-                    "Bracket" => ("[", "]"),
-                    other => return Err(format!("a group with the delimiter {other} at byte {}", self.pos)),
-                };
-                self.expect(open)?;
-                self.walk(inside)?;
-                self.skip_trivia();
-                self.expect(close)?;
-                c = rest;
-            } else if let Some((p, rest)) = c.punct() {
-                if p.as_char() == '#'
-                    && let Some(len) = self.doc_comment_len()
-                {
-                    // The lexer gives a doc comment as `#`, an optional `!`, and a bracket group.
-                    self.pos += len;
-                    let mut after = rest;
-                    if let Some((bang, n)) = after.punct()
-                        && bang.as_char() == '!'
-                    {
-                        after = n;
-                    }
-                    let (_, _, _, next) = after.any_group().ok_or("a doc comment with no bracket group")?;
-                    c = next;
-                } else {
-                    self.expect(&p.as_char().to_string())?;
-                    c = rest;
-                }
-            } else if let Some((lt, rest)) = c.lifetime() {
-                self.expect("'")?;
-                self.expect(&lt.ident.to_string())?;
-                c = rest;
-            } else if let Some((i, rest)) = c.ident() {
-                self.expect(&i.to_string())?;
-                c = rest;
-            } else if let Some((l, rest)) = c.literal() {
-                let repr = l.to_string();
-                let start = self.pos;
-                self.expect(&repr)?;
-                if is_string_literal(&repr) {
-                    let line = self.line_starts.partition_point(|&s| s <= start);
-                    let column = self.src[self.line_starts[line - 1]..start].chars().count() + 1;
-                    self.lits.push(LitPos { end: self.pos, line, column, repr });
-                }
-                c = rest;
-            } else {
-                return Err(format!("an unknown token at byte {}", self.pos));
-            }
-        }
-        Ok(c)
-    }
-
-    fn expect(&mut self, text: &str) -> Result<(), String> {
-        if self.src[self.pos..].starts_with(text) {
-            self.pos += text.len();
-            Ok(())
-        } else {
-            let found: String = self.src[self.pos..].chars().take(20).collect();
-            Err(format!("expected {text:?} at byte {}, found {found:?}", self.pos))
-        }
-    }
-
-    /// The length of the doc comment at the current place, if there is one.
-    fn doc_comment_len(&self) -> Option<usize> {
-        let r = &self.src[self.pos..];
-        if (r.starts_with("///") && !r.starts_with("////")) || r.starts_with("//!") {
-            return Some(r.find('\n').unwrap_or(r.len()));
-        }
-        if (r.starts_with("/**") && !r.starts_with("/***") && !r.starts_with("/**/")) || r.starts_with("/*!") {
-            return Some(block_comment_len(r));
-        }
-        None
-    }
-
-    /// Moves past white space and comments, up to a doc comment or a token.
-    fn skip_trivia(&mut self) {
-        loop {
-            let r = &self.src[self.pos..];
-            let ws = r.len() - r.trim_start().len();
-            if ws > 0 {
-                self.pos += ws;
-            } else if self.doc_comment_len().is_some() {
-                return;
-            } else if r.starts_with("//") {
-                self.pos += r.find('\n').unwrap_or(r.len());
-            } else if r.starts_with("/*") {
-                self.pos += block_comment_len(r);
-            } else {
-                return;
-            }
-        }
-    }
-}
-
-/// The length of the block comment at the start of `r`, nested comments included.
-fn block_comment_len(r: &str) -> usize {
-    let b = r.as_bytes();
-    let (mut i, mut depth) = (2, 1);
-    while i < b.len() {
-        if b[i..].starts_with(b"/*") {
-            depth += 1;
-            i += 2;
-        } else if b[i..].starts_with(b"*/") {
-            depth -= 1;
-            i += 2;
-            if depth == 0 {
-                return i;
-            }
-        } else {
-            i += 1;
-        }
-    }
-    b.len()
-}
-
-fn is_string_literal(repr: &str) -> bool {
-    ["\"", "r\"", "r#", "b\"", "br\"", "br#", "c\"", "cr\"", "cr#"].iter().any(|p| repr.starts_with(p))
 }
 
 // The tree and the list.
