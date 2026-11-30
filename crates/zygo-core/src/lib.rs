@@ -18,8 +18,8 @@ pub use text::esc;
 mod tests {
     use super::Agent;
 
-    /// `Agent::index` is an exhaustive match, so a new variant does not compile until it has an index,
-    /// and this test fails until the variant is in `Agent::ALL` at that index.
+    /// `Agent::index` is an exhaustive match on the private `Kind`, so a new client does not compile until it has an
+    /// index, and this test fails until the client is in `Agent::ALL` at that index.
     #[test]
     fn agent_all_holds_each_variant_at_its_index() {
         for (i, a) in Agent::ALL.into_iter().enumerate() {
@@ -28,8 +28,8 @@ mod tests {
         }
     }
 
-    /// `Agent::COUNT` counts the variants of the one list that declares the enum and `Agent::ALL`,
-    /// so `ALL` holds each variant once and cannot miss one.
+    /// `Agent::COUNT` counts the clients of the one `agents!` list that declares the private `Kind` and `Agent::ALL`,
+    /// so `ALL` holds each client once and cannot miss one.
     #[test]
     fn agent_all_len_is_the_variant_count() {
         assert_eq!(Agent::ALL.len(), Agent::COUNT);

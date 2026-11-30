@@ -1,7 +1,8 @@
 //! The data registry of the clients (K§6.1.1, lower layer): the client kind `Agent`, `Agent::ALL`,
 //! `Agent::DEFAULT` and `Agent::spec()`, which gives each client's descriptor (`ClientSpec`, K§6.1.2).
-//! `FromStr`, `as_str` and the serde form are built from the descriptors. The only matches on the kind are in
-//! this file. The per-client files are private: their functions are reached through `Agent::spec()`.
+//! `FromStr`, `as_str` and the serde form are built from the descriptors. The only matches on the kind are in the
+//! `client` module tree; today, this file (not enforced by a check; the review gate covers it). The per-client files
+//! are private: their functions are reached through `Agent::spec()`.
 
 use std::fmt;
 use std::str::FromStr;
@@ -14,19 +15,176 @@ use crate::hook::HookReply;
 mod claude_code;
 mod opencode;
 
-/// Declares `enum Agent`, `Agent::ALL` and `Agent::COUNT` from one list, so `ALL` holds each variant once.
+/// A client (K§6.1.1). The field and its type `Kind` are private to this module, and `PartialEq` and `Eq` are
+/// written by hand, not derived, so `Agent` is not structural-match.
+///
+/// Among the constructs the compiler refuses outside this module, four are proved by `compile_fail` blocks below, each
+/// next to a twin that compiles and differs only in that construct (K§11 item 25): a variant path (pair 1 proves the
+/// refusal for a variant path, `Agent::OpenCode`), a read of the field (`a.0`), a construction (`Agent(..)`) and a
+/// constant of type `Agent` used as a pattern. The field-read and construction blocks fail because the field or its
+/// type `Kind` is private. The `agent_doc_pairs` test is the lasting check: it pins each block and its twin in full,
+/// and the `pub struct Agent(Kind);` line below; the grep for that line in CC-14's Acceptance is the same check at the
+/// node. The compiler also refuses, with no block here, the tuple-struct pattern `Agent(..)` (E0532), the braced field
+/// pattern `Agent { 0: _ }` and the braced construction `Agent { 0: any() }` (E0451) and a path into the private `Kind`
+/// (E0603).
+///
+/// `agent_doc_pairs` reads this text, and rustdoc is the only source of truth for which blocks run. A doc-comment edit
+/// that rustdoc reads differently from that text check is caught by the rustdoc count in CC-14's Acceptance at the node
+/// (4 `compile fail` and 5 plain doc-tests here), and after that only by the review gate and by CI at delivery, which
+/// runs the doc-tests.
+///
+/// The compiler does not refuse a value comparison or a read of a client's data: `a == Agent::DEFAULT`, the place of a
+/// client in `Agent::ALL`, and a read of `as_str()`, the `Debug` text or the `spec()` fields all compile.
+/// `Agent::DEFAULT` is the one public per-client constant today; it is a value, not a pattern. No check enforces that
+/// it stays the only one. The node review gate is the control for these (K§6.1.4). A client comes from `Agent::ALL`,
+/// from its id (`FromStr`, serde), from `Agent::DEFAULT` or from a value that holds one.
+///
+/// `Agent::ALL` holds each client once, in id order, and `Debug` prints the kind's name (K-D3):
+///
+/// ```
+/// use zygo_core::Agent;
+///
+/// assert_eq!(Agent::ALL.map(|a| a.as_str()), ["claude-code", "opencode"]);
+/// assert_eq!(Agent::ALL.map(|a| a.as_str().parse::<Agent>().unwrap()), Agent::ALL);
+/// assert_ne!(Agent::ALL[0], Agent::ALL[1]);
+/// assert_eq!(Agent::ALL.map(|a| format!("{a:?}")), ["ClaudeCode", "OpenCode"]);
+/// assert_eq!(format!("{:?}", Some(Agent::DEFAULT)), "Some(ClaudeCode)");
+/// ```
+///
+/// A variant path does not compile outside this module:
+///
+/// ```compile_fail,E0599
+/// use zygo_core::Agent;
+///
+/// let _ = Agent::OpenCode;
+/// ```
+///
+/// A client taken from `Agent::ALL` compiles:
+///
+/// ```
+/// use zygo_core::Agent;
+///
+/// let _ = Agent::ALL[1];
+/// ```
+///
+/// A read of the field does not compile outside this module (the field or its type `Kind` is private):
+///
+/// ```compile_fail,E0616
+/// use zygo_core::Agent;
+///
+/// fn is_any(a: Agent) -> bool {
+///     match a.0 {
+///         _ => true,
+///     }
+/// }
+///
+/// let _ = is_any(Agent::DEFAULT);
+/// ```
+///
+/// The same match on the client compiles:
+///
+/// ```
+/// use zygo_core::Agent;
+///
+/// fn is_any(a: Agent) -> bool {
+///     match a {
+///         _ => true,
+///     }
+/// }
+///
+/// let _ = is_any(Agent::DEFAULT);
+/// ```
+///
+/// A construction does not compile outside this module (the field is private):
+///
+/// ```compile_fail,E0423
+/// use zygo_core::Agent;
+///
+/// fn any<T>() -> T {
+///     unreachable!()
+/// }
+///
+/// fn _make() -> Agent {
+///     Agent(any())
+/// }
+/// ```
+///
+/// The same function without the construction compiles:
+///
+/// ```
+/// use zygo_core::Agent;
+///
+/// fn any<T>() -> T {
+///     unreachable!()
+/// }
+///
+/// fn _make() -> Agent {
+///     any()
+/// }
+/// ```
+///
+/// A constant of type `Agent` is not a pattern (`Agent` is not structural-match):
+///
+/// ```compile_fail
+/// use zygo_core::Agent;
+///
+/// const X: Agent = Agent::ALL[1];
+///
+/// fn which(c: Agent) -> u8 {
+///     match c {
+///         Agent::DEFAULT => 0,
+///         X => 1,
+///         _ => 2,
+///     }
+/// }
+///
+/// let _ = which(Agent::DEFAULT);
+/// ```
+///
+/// The same constants compared with `==` in guards compile:
+///
+/// ```
+/// use zygo_core::Agent;
+///
+/// const X: Agent = Agent::ALL[1];
+///
+/// fn which(c: Agent) -> u8 {
+///     match c {
+///         c if c == Agent::DEFAULT => 0,
+///         c if c == X => 1,
+///         _ => 2,
+///     }
+/// }
+///
+/// let _ = which(Agent::DEFAULT);
+/// ```
+#[derive(Clone, Copy)]
+pub struct Agent(Kind);
+
+/// Compares the private kinds. Written by hand, not derived, so a constant of type `Agent` cannot be a pattern.
+impl PartialEq for Agent {
+    fn eq(&self, other: &Agent) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Agent {}
+
+/// Declares the private `enum Kind`, `Agent::ALL` and `Agent::COUNT` from one list, so `ALL` holds each kind once.
 macro_rules! agents {
     ($($(#[$m:meta])* $v:ident),+ $(,)?) => {
+        /// The client kinds. Private: the only matches on it are in the `client` module tree; today, this file
+        /// (K§6.1.1; not enforced by a check).
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum Agent {
+        enum Kind {
             $($(#[$m])* $v,)+
         }
 
         impl Agent {
-            /// The number of variants.
+            /// The number of clients.
             pub const COUNT: usize = [$(stringify!($v)),+].len();
             /// Every client, in id order.
-            pub const ALL: [Agent; Agent::COUNT] = [$(Agent::$v),+];
+            pub const ALL: [Agent; Agent::COUNT] = [$(Agent(Kind::$v)),+];
         }
     };
 }
@@ -285,21 +443,21 @@ pub enum AliasRole {
 
 impl Agent {
     /// The client that a value with no client names (a session view, a hook, a loadout).
-    pub const DEFAULT: Agent = Agent::ClaudeCode;
+    pub const DEFAULT: Agent = Agent(Kind::ClaudeCode);
 
     /// This client's descriptor.
     pub const fn spec(self) -> &'static ClientSpec {
-        match self {
-            Agent::ClaudeCode => &claude_code::SPEC,
-            Agent::OpenCode => &opencode::SPEC,
+        match self.0 {
+            Kind::ClaudeCode => &claude_code::SPEC,
+            Kind::OpenCode => &opencode::SPEC,
         }
     }
 
     /// The position of this client in `ALL`; the exhaustive match makes a new variant name its place.
     pub(crate) const fn index(self) -> usize {
-        match self {
-            Agent::ClaudeCode => 0,
-            Agent::OpenCode => 1,
+        match self.0 {
+            Kind::ClaudeCode => 0,
+            Kind::OpenCode => 1,
         }
     }
 
@@ -322,6 +480,13 @@ const _: () = {
         i += 1;
     }
 };
+
+/// The kind's name (`ClaudeCode`, `OpenCode`), as the derive of the public enum printed it (K-D3).
+impl fmt::Debug for Agent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
 
 impl fmt::Display for Agent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
