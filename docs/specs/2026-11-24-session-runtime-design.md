@@ -11,7 +11,7 @@ Each decision has a mark. **(operator)**: the operator made the decision (the P3
 
 ## 1. Intent
 
-A workspace member runs for days. The HUD and `zygo status` do not show how long it has run. This item adds one figure, the **run time**: the wall-clock time since the member's first start. A session outside a workspace shows the time since its own start **(operator)**.
+A workspace member runs for days. The HUD and `zygo status` do not show how long it has run. This item adds one figure, the **run time**: the wall-clock time since the member's first start. A session with no workspace shows the time since its own start **(operator)**.
 
 ## 2. Description
 
@@ -19,7 +19,8 @@ A workspace member runs for days. The HUD and `zygo status` do not show how long
 
 - **Member** (a session with the membership marker, `view.workspace`, `crates/zygo-core/src/session_view.rs:34-37`): now minus `member.first_started_at`, a new field of the member record (T§3.2). The record persists across `zygo down`, `zygo up`, a snapshot and a resume (W§5 "Member"), so the run time continues across them. It is not the process start **(operator)**.
 - **Time while down counts.** The figure is wall-clock time since the first start. A member that ran 1 day, was down 2 days, and then resumed shows `3d00h`. **(author**, from the operator's "wall-clock time since the member's first start"**)**.
-- **Session outside a workspace** (W-C6): now minus the session's own start **(operator)**. The source is the zygo session id. The proxy makes the id with `ulid()` when it creates the session (`crates/zygo-proxy/src/session.rs:528`; `ulid()` is `ulid::Ulid::generate()`, `crates/zygo-core/src/ids.rs:2-3`). The launcher writes it into `view.json` as `session` (`crates/zygo-launch/src/launcher.rs:584-585`). A ULID holds its creation time in milliseconds (`Ulid::timestamp_ms`, ulid 3.0.0). The start is `timestamp_ms ÷ 1000`, floor. **(author)**. In serve mode the team server, which runs the same proxy session code, makes the id, and the launcher takes it from the grant (`launcher.rs:404`, `:414`). So the start is on the server clock (T§2.6).
+- **Direct member** (W§5; auto-enlistment design E§3: a session in a git repository with no pane): the member rule above. Its record is made new at each start (E§5.5), so the figure is the time since this start **(author)**.
+- **Session with no workspace** (W-C6: a session that starts outside a git repository, or that enlistment could not join): now minus the session's own start **(operator)**. The source is the zygo session id. The proxy makes the id with `ulid()` when it creates the session (`crates/zygo-proxy/src/session.rs:528`; `ulid()` is `ulid::Ulid::generate()`, `crates/zygo-core/src/ids.rs:2-3`). The launcher writes it into `view.json` as `session` (`crates/zygo-launch/src/launcher.rs:584-585`). A ULID holds its creation time in milliseconds (`Ulid::timestamp_ms`, ulid 3.0.0). The start is `timestamp_ms ÷ 1000`, floor. **(author)**. In serve mode the team server, which runs the same proxy session code, makes the id, and the launcher takes it from the grant (`launcher.rs:404`, `:414`). So the start is on the server clock (T§2.6).
 - **Active time** (time with a request in flight) is not shown **(operator)**. The Claude Code stdin `cost` key is never read (H§3) **(operator)**.
 
 ### 2.2 Start-time rule
@@ -138,8 +139,9 @@ Each flow, as a builder walks it. "Start write" is `record_start_fields` (`crate
 | `up --reset`, `zygo ws forget-pane` | New record or no record. | Starts again at `0m`. |
 | `/clear` or compaction in Claude Code | Same zygo session; a later `SessionStart` commits nothing (W AU60). | No change. |
 | Old record without the field | T§4. | Session's own start, then the start under the new zygo. |
-| Session outside a workspace (W-C6) | No marker in `view.json`. | ULID time of `view.session`. |
-| Team session (serve) outside a workspace | The id is made on the server. | T§2.6. |
+| Direct member (auto-enlistment design E§3) | The marker with `direct`; a record that is new at each start. | T§2.2 rules 2 to 6: the time since this start. |
+| Session with no workspace (W-C6: outside a git repository, or not enlisted) | No marker in `view.json`. | ULID time of `view.session`. |
+| Team session (serve) with no workspace | The id is made on the server. | T§2.6. |
 | OpenCode member | The plugin `session` call commits (`workspace.rs:308-310`). No HUD (H§3). | `zygo status` prints `runtime: …`. |
 | Small terminal width | H§6.7 removes segments in the T§3.1 order. | Compact: the run time goes third. Verbose: second on row 1; row 2 does not change. |
 | `workspace.json` unreadable for a member | T§2.2 rule 2. | No segment, no status line. |
@@ -184,3 +186,9 @@ What would change these calls: if the operator wants the run time never removed 
 
 - The P3-13 notes cite `member.last_run_at` as "the time of the member's last committed start" (W§7.2, W AU92). No such field exists: there is no match for `last_run_at` in `crates/` or `docs/specs/` at `97d8767`. W§7.2 and the code hold only `member.pending.started_at` (`crates/zygo-workspace/src/state.rs:142`). The operator's conclusion does not change: no stored field is the first start, so this item adds `first_started_at`.
 - The M§9a segments (member name, mail) are not in the code yet (`Member` holds `ws_id` and `pane` only, `session_view.rs:128-134`; `COMPACT` has no such segment, `render.rs:428-437`). The groups in T§3.1 include them so that the two amendments agree in whichever order they are built.
+
+## Change log
+
+| Date | Section | Decided by | Reason |
+|---|---|---|---|
+| 2026-11-30 | T§1, T§2.1, T§5 | operator (the rule, restated 2026-11-30); author's call for the direct member row (auto-enlistment design E§5.5) | The earlier text recorded the operator's decision wrongly: its case "Session outside a workspace (W-C6)" covered each session outside the workspace tmux session, because W-C6 said that such a session is no member. The operator's rule is that each zygo session in a git repository is a member. The case is now a session with no workspace (outside a git repository, or not enlisted), and a direct member follows the member rule. |
