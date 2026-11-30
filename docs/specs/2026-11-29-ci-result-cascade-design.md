@@ -1,6 +1,6 @@
 # zygo: CI result cascade and blast-radius scope — design
 
-**Status:** proposed 2026-11-29
+**Status:** approved by operator 2026-11-30
 **Scope:** `.github/workflows/ci.yml`, `.github/workflows/release.yml`, one new workflow, `scripts/ci/`, one new workspace member. No change to the zygo binary.
 
 Each decision has a mark. **(operator)**: the operator made the decision. **(author)**: the author made it; the operator can change it before approval. Code references are `file:line` at commit `3fefd031` (`main` on 2026-11-30). `C§n` is a section of this document.
