@@ -227,6 +227,9 @@ pub struct ClientSpec {
     pub install_hint: &'static str,
     /// The minimum supported version (= the pinned version of the grade file and of `docs/premises.md`).
     pub min_version: &'static str,
+    /// The first unsupported version, an exclusive upper bound; `None` for no upper bound. A prerelease of it (such as
+    /// 2.0.0-beta) is also unsupported.
+    pub max_version: Option<&'static str>,
     /// A supported client must meet the conformance bar (K-D9).
     pub supported: bool,
     /// The status surface: the client runs a `statusLine` command.

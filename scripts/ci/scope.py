@@ -14,11 +14,17 @@ A change to a file in ALL_FILES or under ALL_PREFIXES selects `all`. Else a crat
 under its manifest directory, or when it reads a changed file from outside its directory (OUTSIDE_READS). Then every
 workspace crate that depends on a selected crate (normal, dev or build dependency, transitively) is selected too.
 Last, two crates are added alone (not their dependents), because only one of their tests reads these files:
-  - zygo-core, when a changed file is in a crate that docs/conformance/*.toml cites as `test:` evidence, or is another
-    cited `crates/...` path (its conformance test; conformance_reads);
+  - zygo-core, when a changed file is in a crate that docs/conformance/*.toml cites as `test:` evidence, is another
+    cited `crates/...` or `fixtures/...` path, or is in the fixtures folder of a client that has a grade file there
+    (its conformance test; conformance_reads);
   - zygo (SCAN_CRATE), when a changed file is outside crates/ and outside docs/ (tests/forbidden_content.rs scans
     every tracked file).
 A file under docs/ that no table names selects nothing.
+
+Fixtures: no entry names the whole of fixtures/. Each folder fixtures/<folder> has its own OUTSIDE_READS entries, with
+the crates that read that folder. So a file in a fixtures folder that no crate reads (a new capture folder, for
+example) selects zygo alone, for the scan. A crate that starts to read a fixtures folder needs an entry for it;
+scope_test.py fails until the entry is there.
 """
 
 import argparse
@@ -40,10 +46,18 @@ ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 # listed per file. select() adds zygo alone (SCAN_CRATE) for a changed file outside crates/ and docs/; a change in
 # crates/ runs the owner's tests, and a docs-only change runs no test, as before.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
-# docs/conformance.json, the docs/premises.md and docs/live-checks.md headers and fixtures/<client>/; these are listed.
-# The `crates/<crate>/...` paths that their evidence cites (the whole crates/<crate>/ folder for a cited test there)
-# are read from docs/conformance/*.toml at run time (conformance_reads), so that list does not go stale; they select
-# zygo-core alone, without its dependents.
+# docs/conformance.json and the docs/premises.md and docs/live-checks.md headers; these are listed.
+# The `crates/<crate>/...` paths that their evidence cites (the whole crates/<crate>/ folder for a cited test there),
+# the `fixtures/...` files that it cites and the folder fixtures/<client> of each client are read from
+# docs/conformance/*.toml at run time (conformance_reads), so that list does not go stale; they select zygo-core
+# alone, without its dependents.
+# Fixtures: there is no entry for `fixtures` itself. An entry is `fixtures/<folder>` or a path below it, and lists
+# the crates that read a file there. Several crates read fixtures through a helper that joins a relative path to
+# `fixtures/` (`fn fixture(rel: &str)`); the folders that they read are the first arguments of the calls of that
+# helper, and scope_test.py resolves those calls. An entry for `fixtures` would select its crates, and through
+# zygo-core's dependents almost every crate, for a capture that no crate reads. A folder without an entry
+# (fixtures/tmux and fixtures/mail-sync: the sources name them in comments only) selects zygo alone, for the scan.
+# Add a crate to `fixtures/<folder>` when it starts to read that folder; do not add an entry for `fixtures`.
 OUTSIDE_READS = (
     (".gitattributes", ("zygo-hooks",)),
     ("crates/zygo-hooks/src/mail.rs", ("zygo-mail-sync",)),
@@ -56,15 +70,16 @@ OUTSIDE_READS = (
     ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks")),
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
-    ("fixtures", ("zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace")),
-    ("fixtures/act-lite", ("zygo-launch", "zygo-plugins", "zygo-work")),
+    ("fixtures/act-lite", ("zygo", "zygo-launch", "zygo-plugins", "zygo-work")),
     ("fixtures/act101-marketplace", ("zygo-plugins",)),
+    ("fixtures/claude-code", ("zygo", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),
     ("fixtures/claude-code/requests", ("zygo-proxy",)),
     ("fixtures/claude-code/sse", ("zygo-proxy",)),
     ("fixtures/codex", ("zygo-proxy",)),
-    ("fixtures/shaping", ("zygo-results",)),
+    ("fixtures/opencode", ("zygo", "zygo-hooks", "zygo-launch", "zygo-workspace")),
+    ("fixtures/shaping", ("zygo-hooks", "zygo-results")),
     # `#[path = "../../zygo/tests/common/mod.rs"]` (stub_member.rs) and `…/dead_port/mod.rs` (serve_client.rs).
     ("crates/zygo/tests/common", ("zygo-launch",)),
     ("crates/zygo/tests/dead_port", ("zygo-launch",)),
@@ -79,7 +94,8 @@ CONFORMANCE_CRATE = "zygo-core"
 
 
 def conformance_reads(root):
-    """(path, ("zygo-core",)) entries for the `crates/...` paths that docs/conformance/*.toml cites.
+    """(path, ("zygo-core",)) entries for the `crates/...` and `fixtures/...` paths that docs/conformance/*.toml
+    gives to zygo-core's conformance test.
 
     zygo-core's conformance test (tests/conformance, conformance_tree) checks each `test:crates/<crate>/<file>.rs::<fn>`
     evidence item: the file exists, the fn is a test, it is not ignored and a CI target compiles it. To decide that,
@@ -87,6 +103,11 @@ def conformance_reads(root):
     src/lib.rs or src/main.rs that reaches the file (reach), with their cfg and ignore attributes. So a `test:` item in
     `crates/<crate>/` gives the whole crate folder `crates/<crate>`. Any other string value that starts with
     `crates/` is taken as a path (up to `::`, if any) and matches that file only.
+    The test reads each `fixture:fixtures/<path>` evidence file (it is a regular file, not a link, and not trivial),
+    and checks that the folder fixtures/<client id> of each client has an entry (check item 9). The clients are
+    `Agent::ALL`; the test fails when a client has no grade file `<client id>.toml` or a grade file names another
+    client, so the `client` values of the grade files are the client ids. So a `fixture:` item gives that file, and
+    a `.toml` file with a top-level `client` string gives the folder `fixtures/<client>`.
     select() takes these as `alone_reads`: they select zygo-core alone, not its dependents, because only zygo-core's
     conformance test reads them.
     """
@@ -103,6 +124,9 @@ def conformance_reads(root):
             for x in v:
                 walk(x)
         elif isinstance(v, str):
+            if v.startswith("fixture:fixtures/"):
+                paths.add(v[len("fixture:"):])
+                return
             s = v[len("test:"):] if v.startswith("test:") else v
             if not s.startswith("crates/"):
                 return
@@ -116,7 +140,11 @@ def conformance_reads(root):
     for name in sorted(os.listdir(folder)):
         if name.endswith(".toml"):
             with open(os.path.join(folder, name), "rb") as fh:
-                walk(tomllib.load(fh))
+                doc = tomllib.load(fh)
+            walk(doc)
+            client = doc.get("client")
+            if isinstance(client, str) and client and "/" not in client and client not in (".", ".."):
+                prefixes.add("fixtures/" + client)
     paths = {p for p in paths if not any(under(p, d) for d in prefixes)} | prefixes
     return tuple((p, (CONFORMANCE_CRATE,)) for p in sorted(paths))
 

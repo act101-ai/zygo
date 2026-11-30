@@ -48,3 +48,15 @@ pub fn schema_rules() -> Vec<SchemaRule> {
 pub fn min_agent_version(agent: Agent) -> Version {
     Version::parse(agent.spec().min_version).expect("minimum version is semver")
 }
+
+/// The first unsupported version of `spec` (`ClientSpec::max_version`, an exclusive upper bound), parsed with
+/// `Version::parse`; `None` when the client has no upper bound.
+pub fn max_client_version(spec: &zygo_core::ClientSpec) -> Option<Version> {
+    spec.max_version.map(|v| Version::parse(v).expect("maximum version is semver"))
+}
+
+/// Whether `v` is at or past the first unsupported version of `spec`. The prerelease of `v` is ignored, so a
+/// prerelease of the first unsupported version (such as 2.0.0-beta) is also past it.
+pub fn past_max_version(spec: &zygo_core::ClientSpec, v: &Version) -> bool {
+    max_client_version(spec).is_some_and(|m| Version::new(v.major, v.minor, v.patch) >= m)
+}
