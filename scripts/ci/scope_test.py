@@ -42,111 +42,6 @@ FIXTURE = {
 TABLE = (("docs/shared.md", ("mid",)), ("fixtures/solo", ("solo",)))
 
 
-class Select(unittest.TestCase):
-    def setUp(self):
-        self.members = scope.members_from_metadata(FIXTURE)
-
-    def sel(self, files):
-        return scope.render(scope.select(files, self.members, TABLE))
-
-    def test_metadata_edges(self):
-        self.assertEqual(self.members["app"], {"dir": "crates/app", "deps": {"mid"}})
-        self.assertEqual(self.members["tool"]["deps"], {"core"})
-
-    def test_one_crate_selects_it_and_its_dependents(self):
-        self.assertEqual(self.sel(["crates/core/src/lib.rs"]), "-p app -p core -p mid -p tool")
-        self.assertEqual(self.sel(["crates/mid/tests/t.rs"]), "-p app -p mid")
-
-    def test_leaf_crate_selects_only_itself(self):
-        self.assertEqual(self.sel(["crates/app/src/main.rs"]), "-p app")
-        self.assertEqual(self.sel(["crates/solo/Cargo.toml"]), "-p solo")
-
-    def test_cargo_lock_selects_all(self):
-        self.assertEqual(self.sel(["crates/app/src/main.rs", "Cargo.lock"]), "all")
-
-    def test_workspace_files_select_all(self):
-        for f in ["Cargo.toml", "rust-toolchain.toml", "rust-toolchain", ".cargo/config.toml"]:
-            self.assertEqual(self.sel([f]), "all", f)
-
-    def test_docs_only_selects_none(self):
-        self.assertEqual(self.sel(["docs/other.md", "docs/a/b.md"]), "none")
-        self.assertEqual(self.sel([]), "none")
-        self.assertEqual(scope.render(scope.select(["docs/other.md"], self.members, TABLE, (), "solo")), "none")
-
-    def test_file_outside_crates_and_docs_selects_the_scan_crate_alone(self):
-        # tests/forbidden_content.rs (crate zygo-scan) scans every tracked file; "solo" stands in for it here.
-        for f in ["README.md", "LICENSE", "scripts/x.sh", ".gitignore", "deny.toml", ".config/nextest.toml",
-                  ".github/workflows/other.yml"]:
-            self.assertEqual(scope.render(scope.select([f], self.members, TABLE, (), "solo")), "-p solo", f)
-        # Added after the closure: a scan crate with dependents does not select them.
-        self.assertEqual(scope.render(scope.select(["scripts/x.sh"], self.members, TABLE, (), "core")), "-p core")
-        # A file under crates/ outside every member, and a scan crate that is not a member, select nothing.
-        self.assertEqual(scope.render(scope.select(["crates/README.md"], self.members, TABLE, (), "solo")), "none")
-        self.assertEqual(scope.render(scope.select(["scripts/x.sh"], self.members, TABLE, (), "nope")), "none")
-
-    def test_each_selection_that_is_not_none_holds_the_scan_crate(self):
-        # The scan reads every tracked file, so it runs with each selection that runs a test. "solo" is the scan crate.
-        def sel(files, alone=()):
-            return scope.render(scope.select(files, self.members, TABLE, alone, "solo"))
-
-        self.assertEqual(sel(["crates/core/src/lib.rs"]), "-p app -p core -p mid -p solo -p tool")
-        self.assertEqual(sel(["crates/app/src/main.rs"]), "-p app -p solo")
-        self.assertEqual(sel(["docs/shared.md"]), "-p app -p mid -p solo")
-        self.assertEqual(sel(["docs/only.md"], (("docs/only.md", ("core",)),)), "-p core -p solo")
-        # Added after the closure: a scan crate with dependents does not select them.
-        self.assertEqual(scope.render(scope.select(["crates/solo/x.rs"], self.members, TABLE, (), "core")),
-                         "-p core -p solo")
-        # A selection of none stays none; a scan crate that is not a member is not added.
-        self.assertEqual(sel(["docs/other.md"]), "none")
-        self.assertEqual(sel([]), "none")
-        self.assertEqual(scope.render(scope.select(["crates/app/src/main.rs"], self.members, TABLE, (), "nope")),
-                         "-p app")
-        self.assertEqual(sel(["Cargo.lock"]), "all")
-
-    def test_ci_workflow_selects_all(self):
-        self.assertEqual(self.sel([".github/workflows/ci.yml"]), "all")
-        self.assertEqual(self.sel([".github/workflows/other.yml"]), "none")
-
-    def test_docs_file_read_by_a_crate_selects_it(self):
-        self.assertEqual(self.sel(["docs/shared.md"]), "-p app -p mid")
-        self.assertEqual(self.sel(["fixtures/solo/a/b.json"]), "-p solo")
-        self.assertEqual(self.sel(["fixtures/solo-other/x"]), "none")
-
-    def test_alone_reads_add_the_crate_without_its_dependents(self):
-        alone = (("crates/app", ("core",)), ("docs/only.md", ("core",)))
-        self.assertEqual(scope.render(scope.select(["crates/app/src/main.rs"], self.members, TABLE, alone)),
-                         "-p app -p core")
-        self.assertEqual(scope.render(scope.select(["docs/only.md"], self.members, TABLE, alone)), "-p core")
-        # An alone read matches the changed path, not a crate selected through dependents (app here).
-        self.assertEqual(scope.render(scope.select(["crates/mid/src/lib.rs"], self.members, TABLE, alone)),
-                         "-p app -p mid")
-        self.assertEqual(scope.render(scope.select(["crates/solo/x.rs"], self.members, TABLE, alone)), "-p solo")
-
-    def test_windows_separators(self):
-        self.assertEqual(self.sel(["crates\\app\\src\\main.rs"]), "-p app")
-
-
-class GitNames(unittest.TestCase):
-    def test_nul_separated_names_with_non_ascii_bytes(self):
-        data = "docs/ünï.md\0crates/zygo/src/naïve.rs\0a b.txt\0".encode("utf-8")
-        self.assertEqual(scope.split_z(data), ["docs/ünï.md", "crates/zygo/src/naïve.rs", "a b.txt"])
-        self.assertEqual(scope.split_z(b""), [])
-
-    def test_changed_files_reads_a_non_ascii_name_unquoted(self):
-        with tempfile.TemporaryDirectory() as d:
-            def git(*a):
-                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=d, check=True,
-                               capture_output=True)
-            git("init", "-q", "-b", "main")
-            git("commit", "-q", "--allow-empty", "-m", "base")
-            os.makedirs(os.path.join(d, "crates", "zygo"))
-            with open(os.path.join(d, "crates", "zygo", "ünï.rs"), "w", encoding="utf-8") as fh:
-                fh.write("x\n")
-            git("add", "-A")
-            git("commit", "-q", "-m", "change")
-            self.assertEqual(scope.changed_files("HEAD~1", d), ["crates/zygo/ünï.rs"])
-
-
 class ConformanceReads(unittest.TestCase):
     """zygo-core's conformance test reads each file that docs/conformance/*.toml cites as evidence."""
 
@@ -179,24 +74,11 @@ class ConformanceReads(unittest.TestCase):
                                                   'note = "fixtures/other/not-evidence.json"\n')
             self.write(root, "b.toml", 'client = "b"\n[[cell]]\nevidence = ["fixture:fixtures/c/y.json"]\n')
             self.write(root, "bad.toml", 'client = "../x"\n')
-            reads = scope.conformance_reads(root)
-            self.assertEqual(reads, (
+            self.assertEqual(scope.conformance_reads(root), (
                 ("fixtures/b", ("zygo-core",)),
                 ("fixtures/c/y.json", ("zygo-core",)),
                 ("fixtures/other/x.json", ("zygo-core",)),
             ))
-            members = scope.members_from_metadata(FIXTURE)
-            members["zygo-core"] = {"dir": "crates/zygo-core", "deps": set()}
-            members["dep"] = {"dir": "crates/dep", "deps": {"zygo-core"}}
-
-            def sel(f):
-                return scope.render(scope.select([f], members, (), reads, "solo"))
-            # zygo-core alone (not `dep`, which depends on it), with the scan crate.
-            self.assertEqual(sel("fixtures/b/new.json"), "-p solo -p zygo-core")
-            self.assertEqual(sel("fixtures/c/y.json"), "-p solo -p zygo-core")
-            self.assertEqual(sel("fixtures/c/z.json"), "-p solo")
-            self.assertEqual(sel("fixtures/b-v2/new.json"), "-p solo")
-
     def test_cited_path_without_a_test_citation_stays_exact(self):
         with tempfile.TemporaryDirectory() as root:
             self.write(root, "a.toml", 'note = "crates/x/tests/t.rs"\n')
@@ -205,74 +87,6 @@ class ConformanceReads(unittest.TestCase):
     def test_no_conformance_folder_reads_nothing(self):
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(scope.conformance_reads(root), ())
-
-    def test_cited_test_file_of_another_crate_selects_zygo_core(self):
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scope.py")
-
-        def run(f):
-            out = subprocess.run([sys.executable, script, "--files", f], cwd=repo_root(), check=True,
-                                 capture_output=True, text=True).stdout.split()
-            return [out[i + 1] for i in range(0, len(out) - 1, 2) if out[i] == "-p"]
-
-        cited = run("crates/zygo-hooks/tests/hooks_basic.rs")
-        self.assertIn("zygo-core", cited)
-        self.assertIn("zygo-hooks", cited)
-        # zygo-hooks and zygo have `test:` citations, so every file of those crates selects zygo-core: an uncited
-        # test file, a helper module, the manifest (conformance_tree reads it) and a src module file (the `mod`
-        # tree that reaches a cited test).
-        for f in ["crates/zygo-hooks/tests/shaping_off.rs", "crates/zygo-hooks/tests/common/shaping.rs",
-                  "crates/zygo-hooks/Cargo.toml", "crates/zygo/src/cmd/mod.rs"]:
-            self.assertIn("zygo-core", run(f), f)
-        # The conformance read selects zygo-core alone, not its dependents: zygo-proxy and zygo-workspace depend on
-        # zygo-core but not on zygo-hooks.
-        # zygo-scan is in each selection that is not `none`.
-        self.assertEqual(run("crates/zygo-hooks/src/token.rs"),
-                         ["zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-scan"])
-        # A src file of a crate that docs/conformance/*.toml does not cite, and whose dependents closure does not hold
-        # zygo-core, does not select zygo-core. The cited set is read at run time, so new citations do not break this.
-        root = repo_root()
-        reads = scope.conformance_reads(root)
-        meta = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=root, check=True,
-                              capture_output=True, text=True).stdout
-        members = scope.members_from_metadata(json.loads(meta))
-        tracked = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True,
-                                 text=True).stdout.splitlines()
-        candidate = None
-        for name in sorted(members):
-            d = members[name]["dir"]
-            if name == "zygo-core" or "zygo-core" in scope.dependents_closure({name}, members):
-                continue
-            if any(scope.under(d, e) or scope.under(e, d) for e, _ in reads):
-                continue
-            src = sorted(t for t in tracked if scope.under(t, d + "/src") and t.endswith(".rs"))
-            if src:
-                candidate = src[0]
-                break
-        if candidate is None:
-            self.skipTest("every crate is cited")
-        self.assertNotIn("zygo-core", run(candidate), candidate)
-
-    def test_file_outside_crates_and_docs_selects_zygo_alone(self):
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scope.py")
-
-        def run(f):
-            return subprocess.run([sys.executable, script, "--files", f], cwd=repo_root(), check=True,
-                                  capture_output=True, text=True).stdout.strip()
-
-        self.assertEqual(run("scripts/install.sh"), "-p zygo-scan")
-        self.assertEqual(run(".gitignore"), "-p zygo-scan")
-        self.assertEqual(run("docs/x.md"), "none")
-
-    def test_scan_crate_runs_with_each_selection_of_the_real_workspace(self):
-        # Before zygo-scan, each of these files selected zygo, the owner of the scan then; the scan must still run.
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scope.py")
-        for f in ["crates/zygo-proxy/src/lib.rs", "docs/passthrough.md", "crates/zygo/src/main.rs",
-                  "docs/decisions/README.md"]:
-            out = subprocess.run([sys.executable, script, "--files", f], cwd=repo_root(), check=True,
-                                 capture_output=True, text=True).stdout.split()
-            crates = [out[i + 1] for i in range(0, len(out) - 1, 2) if out[i] == "-p"]
-            self.assertIn("zygo-scan", crates, f)
-            self.assertIn("zygo", crates, f)
 
 
 # ---- The outside-read table against the real crate sources ----
@@ -466,9 +280,18 @@ def reach(name, members):
     return out
 
 
+def owner(path, members):
+    """The member whose manifest directory holds `path` (the deepest one), or None."""
+    best = None
+    for name, m in members.items():
+        if m["dir"] and scope.under(path, m["dir"]) and (best is None or len(m["dir"]) > len(members[best]["dir"])):
+            best = name
+    return best
+
+
 def uncovered(reads, table, tracked, members):
     """A message for each (crate, path) of `reads` with a tracked file under `path` that `table` does not give to the
-    crate. A file needs no entry when it selects `all`, or when its owner is the crate or one of its dependencies. A
+    crate. A file needs no entry when it is a global input, or when its owner is the crate or one of its dependencies. A
     whole-tree crate (scope.WHOLE_TREE) needs no entry."""
     missing = []
     for crate, path in sorted(reads):
@@ -476,7 +299,7 @@ def uncovered(reads, table, tracked, members):
             continue
         ok = reach(crate, members)
         for t in tracked:
-            if not scope.under(t, path) or scope.is_all_trigger(t) or scope.owner(t, members) in ok:
+            if not scope.under(t, path) or scope.is_global_input(t) or owner(t, members) in ok:
                 continue
             if any(crate in cs and scope.under(t, e) for e, cs in table):
                 continue
@@ -631,20 +454,50 @@ class OutsideReads(unittest.TestCase):
         for entry, _ in scope.OUTSIDE_READS:
             self.assertFalse(scope.under("fixtures", entry), entry)
 
-    def sel(self, *files):
-        return scope.select(files, self.members, scope.OUTSIDE_READS, scope.conformance_reads(self.root))
+    def changed(self, *files):
+        """The units whose hash changes when `files` change. A changed file changes the object id of each input path
+        that holds it, and the root tree id. The tables and the member graph are the real ones."""
+        inputs = scope.unit_inputs(self.members, ("rust-toolchain.toml",), scope.programs(self.root),
+                                   scope.OUTSIDE_READS, scope.conformance_reads(self.root))
+        paths = set(inputs["mechanism"] + inputs["build"] + inputs["install"] + inputs["premises"])
+        for group in ("own", "alone"):
+            for entries in inputs[group].values():
+                paths.update(entries)
+        before = {p: "a" for p in paths}
+        after = {p: "b" if any(scope.under(f, p) for f in files) else "a" for p in paths}
+        h0 = scope.unit_hashes(self.members, inputs, before, "t0")
+        h1 = scope.unit_hashes(self.members, inputs, after, "t1")
+        return {u for u in h0 if h0[u] != h1[u]}
 
-    def test_fixture_folder_that_no_crate_reads_selects_the_scan_crate_alone(self):
+    def test_file_that_no_table_names_changes_the_scan_alone(self):
+        self.assertEqual(self.changed("docs/x.md"), {"zygo-scan"})
+        self.assertEqual(self.changed(".gitignore"), {"zygo-scan"})
+        self.assertEqual(self.changed("scripts/install.sh"), {"zygo-scan", "install"})
+        # A mechanism input changes each unit.
+        every = set(self.members) | {"install", "premises"}
+        self.assertEqual(self.changed("scripts/ci/scope.py"), every)
+        self.assertEqual(self.changed(".github/workflows/ci.yml"), every)
+        # A build input changes each crate unit, and no other unit.
+        self.assertEqual(self.changed("Cargo.lock"), set(self.members))
+
+    def test_cited_crate_is_an_input_of_zygo_core_alone(self):
+        # docs/conformance/*.toml cites tests of zygo-hooks, so each file of that crate is an input of zygo-core's
+        # conformance test. It is no input of the dependents of zygo-core: zygo-proxy and zygo-workspace depend on
+        # zygo-core but not on zygo-hooks.
+        self.assertEqual(self.changed("crates/zygo-hooks/src/token.rs"),
+                         {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-scan"})
+
+    def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
         # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the two
-        # folders that the sources name in comments only.
+        # folders that the sources name in comments only. `premises` takes the whole of fixtures/.
         for f in ["fixtures/zzz-new/x", "fixtures/opencode-v2/result.json", "fixtures/claude-code-next/a/b.json",
                   "fixtures/new-file.txt", "fixtures/tmux/pw15.txt", "fixtures/mail-sync/sp1.txt"]:
-            self.assertEqual(scope.render(self.sel(f)), "-p zygo-scan", f)
+            self.assertEqual(self.changed(f), {"zygo-scan", "premises"}, f)
         pr = ["fixtures/opencode-v2/result.json", "scripts/premises/run-opencode-v2.sh", "docs/roadmap/x.md"]
-        self.assertEqual(scope.render(self.sel(*pr)), "-p zygo-scan")
+        self.assertEqual(self.changed(*pr), {"zygo-scan", "premises"})
 
-    def test_fixture_folder_selects_the_crates_that_read_it(self):
-        # (a tracked file, the crates that read its folder, crates that do not and that nothing there selects)
+    def test_fixture_folder_changes_the_crates_that_read_it(self):
+        # (a tracked file, the crates that read its folder, crates that do not and that nothing there changes)
         cases = [
             ("fixtures/act-lite/languages.json", {"zygo", "zygo-launch", "zygo-plugins", "zygo-work"},
              {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-usage"}),
@@ -667,11 +520,11 @@ class OutsideReads(unittest.TestCase):
              {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-work", "zygo-workspace"}),
         ]
         folders = set()
-        for f, readers, not_selected in cases:
+        for f, readers, not_changed in cases:
             folders.add(f.split("/")[1])
-            got = self.sel(f)
-            self.assertLessEqual(readers, got, f)
-            self.assertEqual(not_selected & got, set(), f)
+            got = self.changed(f)
+            self.assertLessEqual(readers | {"zygo-scan", "premises"}, got, f)
+            self.assertEqual(not_changed & got, set(), f)
         # Each tracked top-level folder of fixtures/ has a case here or in the test of the unread folders.
         tracked = {t.split("/")[1] for t in self.tracked if t.startswith("fixtures/") and t.count("/") > 1}
         self.assertEqual(tracked - folders, {"tmux", "mail-sync"})
@@ -689,7 +542,7 @@ class OutsideReads(unittest.TestCase):
         reads = scope.conformance_reads(self.root)
         for i in sorted(ids):
             self.assertIn(("fixtures/" + i, ("zygo-core",)), reads)
-            self.assertIn("zygo-core", self.sel("fixtures/" + i + "/new.json"))
+            self.assertIn("zygo-core", self.changed("fixtures/" + i + "/new.json"))
 
     def test_table_names_existing_paths_and_crates(self):
         for entry, crates in scope.OUTSIDE_READS:
@@ -698,7 +551,7 @@ class OutsideReads(unittest.TestCase):
                 self.assertIn(c, self.members, entry)
 
 
-# ---- The plan mode: unit hashes, the record read and the plan (spec C§11.1) ----
+# ---- Unit hashes, the record read and the plan (spec C§11.1) ----
 
 # The fixture graph with one more crate: `zygo` holds the input file of `install` and a path that `core` reads alone.
 C11_FIXTURE = dict(FIXTURE, workspace_members=FIXTURE["workspace_members"] + ["zygo 0.1.0"],
@@ -789,7 +642,8 @@ class C11(unittest.TestCase):
         # The crate units run on Linux only.
         self.assertEqual(plan["macos-latest"]["crates"], [])
         self.assertEqual(plan["windows-latest"]["crates"], [])
-        self.assertEqual(scope.plan_lists(plan), (["ubuntu-latest", "macos-latest", "windows-latest"],
+        self.assertEqual(scope.plan_lists(plan), (["ubuntu-latest"],
+                                                  ["ubuntu-latest", "macos-latest", "windows-latest"],
                                                   ["ubuntu-latest", "macos-latest"]))
 
     def test_item_01(self):
@@ -946,8 +800,9 @@ class C11(unittest.TestCase):
                 self.assertEqual(plan[value]["crates"], [])
                 self.assertIsNone(plan[value]["install"])
                 self.assertIsNone(plan[value]["premises"])
-            self.assertEqual(scope.plan_lists(plan), ([], []))
-            self.assertEqual(json.dumps(scope.plan_lists(plan)[0]), "[]")
+            self.assertEqual(scope.plan_lists(plan), ([], [], []))
+            # The form that the `if` of each job compares with.
+            self.assertEqual([json.dumps(v, separators=(",", ":")) for v in scope.plan_lists(plan)], ["[]"] * 3)
             table = scope.table(names, records)
             self.assertEqual(table.count("recorded at " + commit), len(names))
             self.assertNotIn("| run |", table)
@@ -966,7 +821,7 @@ class C11(unittest.TestCase):
             self.assertEqual([c["name"] for c in plan["ubuntu-latest"]["crates"]], sorted(self.crates - {"core"}))
             self.assertEqual([plan[v]["install"] for v in plan], [hashes["install"], None, hashes["install"]])
             self.assertEqual([plan[v]["premises"] for v in plan], [None, None, None])
-            self.assertEqual(scope.plan_lists(plan), (["ubuntu-latest", "windows-latest"], []))
+            self.assertEqual(scope.plan_lists(plan), (["ubuntu-latest"], ["ubuntu-latest", "windows-latest"], []))
 
     def test_labels_keep_input_sets_apart(self):
         # The same object id at two different paths.
@@ -1083,12 +938,13 @@ class C11(unittest.TestCase):
             rows = [line for line in done.stdout.splitlines() if line.startswith("| ") and line.endswith("| run |")]
             with open(env["GITHUB_OUTPUT"], encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
-            self.assertEqual([line.split("=", 1)[0] for line in lines], ["plan", "test_os", "premises_os"])
+            self.assertEqual([line.split("=", 1)[0] for line in lines], ["plan", "test_os", "install_os", "premises_os"])
             out = {line.split("=", 1)[0]: json.loads(line.split("=", 1)[1]) for line in lines}
             crates = out["plan"]["ubuntu-latest"]["crates"]
             self.assertEqual(len(rows), len(crates) + 3 + 2)
             self.assertIn("zygo-scan", [c["name"] for c in crates])
-            self.assertEqual(out["test_os"], ["ubuntu-latest", "macos-latest", "windows-latest"])
+            self.assertEqual(out["test_os"], ["ubuntu-latest"])
+            self.assertEqual(out["install_os"], ["ubuntu-latest", "macos-latest", "windows-latest"])
             self.assertEqual(out["premises_os"], ["ubuntu-latest", "macos-latest"])
             with open(env["GITHUB_STEP_SUMMARY"], encoding="utf-8") as fh:
                 summary = fh.read()
