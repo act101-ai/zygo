@@ -921,7 +921,7 @@ P4-4 (proxy; a Claude Code session; Codex request bodies from `fixtures/codex/re
 
 P4-6 (client contract):
 
-23. `cargo test --workspace --locked` passes on Linux, macOS and Windows CI at the top of each P4-6 layer.
+23. `cargo test --workspace --locked` passes locally at the top of each P4-6 layer, and on Linux, macOS and Windows CI once at delivery (operator order 2026-11-29).
 24. For each P4-6 node, `scripts/check-test-edits.sh <parent> <node file>` passes, `<parent>` the parent of the node's layer: in each test file and each `#[cfg(test)]` module that exists at `<parent>`, no test function is removed or renamed, no `#[ignore]` is added, and the multiset of string, char and number literals is unchanged, except each change that the node file lists under "Test logic edits" with its spec reason. The review gate checks each listed edit (K-C7).
 25. A file outside `zygo_core::client` that names a client variant does not compile (a `trybuild` compile-fail case).
 26. `client_boundary` passes on the tree, and fails on test inputs that hold `"opencode"` as a plain literal, inside `format!`, as a raw string, and in a non-module item without `#[cfg(test)]`; it does not fail on `"zygo claude: …"` or a comment.
@@ -1066,3 +1066,4 @@ P4-11 (client updates):
 - 2026-11-29: K§6.2.7 (first bullet); author's call (CC-11 re-plan after review round 3): the order of `zygo ws run`. The gate reads the record that W§8.2 step 1 reads after step 1a and that the launch uses, before step 2, so a supported pane keeps the W§8.2 order, a write between two reads never reaches a launch, and a refusal prints the gate line, then the step 7 line, before the launch options can fail. A pane below the bar when `ws run` starts runs no update check (W§8.2 step 1a edited). No new refusal.
 - 2026-11-29: K§6.2.7 (first bullet); author's call (CC-11, PR #286 review round 1 F1): the skip of W§8.2 step 1a does not apply to `ws run --shell`; the bullet now says so, as W§8.2 step 1a does.
 - 2026-11-29: K§5 (Client), K§6.1.1 (figure and the opaque-kind bullet); author's call (CC-14 plan): the premise drifted. The figure and the term still said `enum Agent` and "variant of `Agent`", which the opaque-kind bullet replaces with `pub struct Agent(Kind)`. A derived `Debug` of the struct would print `Agent(ClaudeCode)` where the public enum printed `ClaudeCode`, so `Agent` gets a hand `Debug` that prints the kind's name (K-D3: no text changes).
+- 2026-11-29: K§11 item 23; operator (order 2026-11-29): no CI before delivery. The item now says the workspace tests pass locally at the top of each P4-6 layer, and on Linux, macOS and Windows CI once at delivery.
