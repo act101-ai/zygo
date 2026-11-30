@@ -19,7 +19,7 @@ Interfaces as they exist now (`.github/workflows/ci.yml` at `origin/main` `15820
 What this node does:
 
 - Triggers: `push` to `main` and `pull_request` with no `paths`, and `workflow_call` (C§6.7). The concurrency group is `ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}`. The comments at lines 2-5, 40-42 and 49-54 say what the workflow does now.
-- `scope` job: a checkout with no `fetch-depth: 0`; one step that runs `python3 scripts/ci/scope.py plan` with `GH_TOKEN` from the workflow token; the outputs `plan`, `test_os` and `premises_os`.
+- `scope` job: a checkout with no `fetch-depth: 0`; one step that runs `python3 scripts/ci/scope.py plan` with `GH_TOKEN` from the workflow token and `CI_DEFAULT_BRANCH` from `github.event.repository.default_branch`, the two through `env` (the record read is one `git fetch`, C§6.6; no step prints the token); the outputs `plan`, `test_os` and `premises_os`.
 - `test` job: the matrix is `fromJSON` of `test_os`, with `if: needs.scope.outputs.test_os != '[]'`; the plan comes in through `env`; the four steps of C§6.6. A failed leg puts one line in its job summary: use "Re-run all jobs" (C§7.6).
 - `premises` job: the matrix is `fromJSON` of `premises_os`, with the same `if` form. Its steps and the comment above the job (lines 160-163) stay as `origin/main` has them at the start of this node (C§6.6: "The steps stay"; C§3). A different work item changes the premise suite; this node does not. The node adds only the step for the `premises` line and the upload step.
 - Each leg writes its result list to the path in `CI_RESULT_LIST`. A later step of the leg can read this variable; live item 5 of CI-8 uses it, so that the item needs no change to `ci.yml`.
