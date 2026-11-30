@@ -7,7 +7,15 @@
 //!
 //! A fence form that this test does not accept fails it, also where rustdoc would read the same test: a `rust,`
 //! prefix, an extra mark (`ignore`, `no_run`), a four-backtick or a tilde fence, a closing fence with trailing text.
-//! That is intended: a change to one of these blocks is a change to this file.
+//! That is intended: a change to one of these blocks is a change to this file. In the doc region the test also
+//! refuses each line that rustdoc can read differently from this text: an attribute line other than the
+//! `#[derive(Clone, Copy)]` line above `pub struct Agent(Kind);` (a `cfg_attr` doc attribute adds doc text), an HTML
+//! comment (`<!--`, `-->`), and a fence-like line that is not one of the pinned fence lines (an indented fence).
+//!
+//! This test reads text; rustdoc is the only source of truth for which blocks run. A doc-comment edit that rustdoc
+//! reads differently from this text check, in a way this test does not refuse, is caught by the rustdoc count in
+//! CC-14's Acceptance at the node (4 `compile fail` and 5 plain doc-tests on `client::Agent`), and after that only by
+//! the review gate and by CI at delivery, which runs the doc-tests (K§11 item 25).
 
 use std::path::Path;
 
@@ -144,26 +152,49 @@ fn source() -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The lines of the `Agent` doc comment, each as (1-based source line, text after `///` and one space). Above the
-/// item, attributes, blank lines and plain `//` comments are passed over, as rustdoc passes over them; a `#[doc`
-/// attribute is refused, so each doc line is a `///` line that this test reads.
+/// The one attribute line accepted in the doc region, directly above the item.
+const DERIVE: &str = "#[derive(Clone, Copy)]";
+
+/// The fence lines that the doc region may hold: the opening fence of each pinned block (the plain one is also the
+/// opening fence of the first block) and the closing fence.
+const FENCES: [&str; 5] =
+    ["/// ```compile_fail,E0599", "/// ```compile_fail,E0616", "/// ```compile_fail,E0423", "/// ```compile_fail", "/// ```"];
+
+/// The lines of the `Agent` doc comment, each as (1-based source line, text after `///` and one space).
+///
+/// The doc region runs from the item up past each `///` line, blank line, plain `//` comment and attribute line
+/// above it. The line directly above the item must be `#[derive(Clone, Copy)]`, and the region holds no other
+/// attribute line: rustdoc reads a `cfg_attr` doc attribute or a `#[doc = …]` as doc text that this test would not
+/// see. The region holds no `<!--` or `-->` (an HTML comment hides a block from rustdoc), and each line whose text
+/// after `///` starts with optional spaces and then three backticks or tildes is one of `FENCES` (an indented fence
+/// opens a block for rustdoc but not for this test).
 fn agent_doc(source: &str) -> Result<Vec<(usize, String)>, String> {
     let lines: Vec<&str> = source.lines().collect();
     let items: Vec<usize> = (0..lines.len()).filter(|&i| lines[i] == ITEM).collect();
     let [item] = items[..] else {
         return Err(format!("`{ITEM}` is found {} times, not once", items.len()));
     };
+    if item == 0 || lines[item - 1] != DERIVE {
+        return Err(format!("the line above `{ITEM}` is not `{DERIVE}`"));
+    }
     let mut doc = Vec::new();
-    for i in (0..item).rev() {
+    for i in (0..item - 1).rev() {
         let line = lines[i];
         let trimmed = line.trim_start();
-        if trimmed.starts_with("#[doc") {
-            return Err(format!("line {}: a `#[doc` attribute is not accepted", i + 1));
+        if trimmed.starts_with("#[") || trimmed.starts_with("#![") {
+            return Err(format!("line {}: the attribute line `{line}` in the doc region is not accepted", i + 1));
         }
         if line.starts_with("///") && !line.starts_with("////") {
-            let text = &line["///".len()..];
-            doc.push((i + 1, text.strip_prefix(' ').unwrap_or(text).to_string()));
-        } else if !(trimmed.is_empty() || trimmed.starts_with("//") || line.starts_with("#[")) {
+            let raw = &line["///".len()..];
+            if raw.contains("<!--") || raw.contains("-->") {
+                return Err(format!("line {}: `<!--` or `-->` in the doc region is not accepted", i + 1));
+            }
+            let lead = raw.trim_start();
+            if (lead.starts_with("```") || lead.starts_with("~~~")) && !FENCES.contains(&line) {
+                return Err(format!("line {}: the fence line `{line}` is not one of the pinned fence lines", i + 1));
+            }
+            doc.push((i + 1, raw.strip_prefix(' ').unwrap_or(raw).to_string()));
+        } else if !(trimmed.is_empty() || trimmed.starts_with("//")) {
             break;
         }
     }
@@ -285,14 +316,14 @@ fn a_removed_twin_is_found() {
 fn an_extra_mark_on_a_compile_fail_block_is_found() {
     let changed = with_line(&source(), "/// ```compile_fail,E0599", "/// ```compile_fail,E0599,ignore");
     let e = check(&changed).unwrap_err();
-    assert!(e.starts_with("pair 1 refused "), "{e}");
+    assert!(e.contains("`/// ```compile_fail,E0599,ignore`"), "{e}");
 }
 
 #[test]
 fn a_misspelt_compile_fail_mark_is_found() {
     let changed = with_line(&source(), "/// ```compile_fail,E0599", "/// ```compile_fail_,E0599");
     let e = check(&changed).unwrap_err();
-    assert!(e.starts_with("pair 1 refused "), "{e}");
+    assert!(e.contains("`/// ```compile_fail_,E0599`"), "{e}");
 }
 
 #[test]
