@@ -1,6 +1,6 @@
 # zygo: lead quick edit — design
 
-**Status:** proposed 2026-11-30; the rule, its scope (L-D12) and the rule for files outside a repository (L-D4) are the operator's decisions of 2026-11-30; the items marked **(author)** wait for the operator's approval
+**Status:** approved 2026-11-30 (operator; pull requests #315 and #316). Built for Claude Code in pull request #318; amended 2026-11-30 after the review of that pull request (change log). The rule, its scope (L-D12) and the rule for files outside a repository (L-D4) are the operator's decisions of 2026-11-30; the items marked **(author)** are the author's, and the operator can change them
 **Date:** 2026-11-30
 **Release:** roadmap row P5-39 (`docs/roadmap/phase-5.md`, track L). The row goes to `main` when it is done and ships in a 0.4.x patch release **(operator)**.
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`; C6, §6.1, §6.4, §6.5, §8.3, §8.6, §8.7, §13.5). Also cited: `docs/specs/2026-11-25-client-model-design.md` (`K§n`). `L§n` is a section of this document.
@@ -78,14 +78,14 @@ The repository is found from the target, not from the launch directory. `dir` is
 | G3 | `git -C <top> diff HEAD --numstat -z --no-renames --no-ext-diff --no-textconv --ignore-submodules=all` | one row for each tracked file that differs from `HEAD`, staged or not staged. |
 | G4 | `git -C <top> ls-files --others --exclude-standard -z` | the files that are not tracked and not ignored. |
 
-**Outside a repository: the exact test.** The target is outside a repository when G1 exits with a status that is not 0 and its stderr passes `git_absent` (`crates/zygo-config/src/repo_file.rs:61`) with the message `not a git repository (or any` (`GIT_ABSENT`, `:46-47`). The runner gives this case as `RunError::Absent` (`crates/zygo-work/src/repo.rs:456-465`), as `find_checkout` reads it (`:477`). Each other result of G1 that is not a top directory is a failure, not "outside": git not found, a timeout, a different message (a target in a `.git` directory or in a bare repository gives `this operation must be run in a work tree`), a second stderr line, or a `top` that does not hold the target.
+**Outside a repository: the exact test.** The target is outside a repository when G1 exits with a status that is not 0 and its stderr is one line that holds the message `not a git repository (or any`. The guard makes this test itself. It does not use `git_absent` (`crates/zygo-config/src/repo_file.rs:61`), because the message set of that function is wider (`GIT_ABSENT`, `:46-47`) and it accepts the two-line answer of a mount point. G1 runs with `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, so the discovery does not stop at a mount point, and a mount point in a work tree is not "outside". Each of the four calls runs without the caller's `GIT_CEILING_DIRECTORIES`, so a ceiling does not hide a repository from the guard. The other git calls of zygo keep the variable. A target that has a `..` component is a failure before G1, with the reason `git rev-parse: failed`: for such a path, the nearest ancestor that exists can be outside the repository that the path names. Each other result of G1 that is not a top directory is a failure, not "outside": git not found, a timeout, a different message (a target in a `.git` directory or in a bare repository gives `this operation must be run in a work tree`), a second stderr line, or a `top` that does not hold the target.
 
 Rules of the count:
 
 - **Tracked file.** Each G3 row is one file. Its lines are added plus removed. A deleted file is one file, and each of its lines is a removed line.
 - **Rename.** `--no-renames`: a rename is one deleted file and one new file, with all the lines of each. The result is the same for `git mv` and for `mv`.
 - **Binary file.** A G3 row `-\t-` is one file and 0 lines. A file with a NUL byte in its first 8000 bytes is binary.
-- **New file.** Each G4 entry that does not end in `/` is one file. Its lines are all the lines of its content. The guard reads at most 8 MiB of each such file.
+- **New file.** Each G4 entry that does not end in `/` is one file. Its lines are all the lines of its content. The guard reads at most 8 MiB of each such file. A symbolic link is not followed and is 1 line. A file that is not there at the read (removed after G4) is 0 lines. A file that cannot be read for another reason gives no count (`the file cannot be read`).
 - **Nested repository.** A G4 entry that ends in `/` is a different repository and is not counted.
 - **Submodule.** A changed submodule pointer is not counted. A target in a submodule is measured in the submodule, because G1 gives its top.
 - **A different repository.** A target in the work tree of a repository that is not the launch repository is counted in that repository.
@@ -121,13 +121,14 @@ The guard does these steps in order. Each refusal first appends the `guard` line
 1. `lead_edit_lines` or `lead_edit_files` is 0: refuse with T0. No git call. A limit of 0 turns the feature off, so it also refuses a target outside a repository.
 2. No target path string, or a relative path with no `cwd`: T3, `the tool input is not complete`.
 3. The target is a symbolic link: T3, `the file is a symbolic link`. This is before G1, so that a link outside a repository cannot point into one.
+3a. The target has a `..` component, after the join of a relative path to `cwd`: T3, `git rev-parse: failed`. This is before G1 and starts no git process (L§6.2).
 4. G1 says "outside a repository" (L§6.2): **permit**. No count, no limit, no read of the file. This applies to each of the three tools.
 5. A failed G1: T3, `git rev-parse: <why>` (step 10).
 6. `NotebookEdit`: T3, `this tool has no measure`.
 7. `Write` without a `content` string, or `Edit` without `old_string` and `new_string` strings: T3, `the tool input is not complete`.
-8. The target exists and is not a regular file, cannot be read, or is larger than 8 MiB; or `W` is larger than 8 MiB: T3, `the file cannot be read`. `Edit` with `replace_all` whose text is not in `C`: T3, `the edit cannot be computed`.
+8. The target exists and is not a regular file, cannot be read, or is larger than 8 MiB; or `W` is larger than 8 MiB: T3, `the file cannot be read`. `Edit` with `replace_all` whose text is not in `C`: T3, `the edit cannot be computed`. A new file of the count that cannot be read (L§6.2): T3, `the file cannot be read`.
 9. G2 exit 0: T3, `git ignores the file`.
-10. A git call that does not run, fails or passes the deadline: T3, `git <call>: <why>`. `<call>` is `rev-parse`, `check-ignore`, `diff` or `ls-files`. `<why>` is the text of `RunError::reason` (`crates/zygo-work/src/repo.rs:35-43`): `tool not found`, `timed out`, `failed`. A repository with no commit gives `git diff: failed`.
+10. A git call that does not run, fails or passes the deadline: T3, `git <call>: <why>`. `<call>` is `rev-parse`, `check-ignore`, `diff` or `ls-files`. `<why>` is the text of `RunError::reason` (`crates/zygo-work/src/repo.rs:35-43`): `tool not found`, `timed out`, `failed`. A repository with no commit gives `git diff: failed`. When the deadline passes in work that is not a git call (the replacement of an `Edit`, the read of the new files of the count): T3, `timed out`.
 11. `files` is more than `lead_edit_files`: refuse with T2. The guard does not read the files of G4 for this result.
 12. `lines` is more than `lead_edit_lines`: refuse with T1.
 13. Else: permit.
@@ -140,7 +141,7 @@ The guard does these steps in order. Each refusal first appends the `guard` line
 
 One deadline for the four git calls and the file reads: 5 s from the start of `guard_in` **(author)**. The existing bound for the git calls of one operation is 2 s (`BOUND`, `crates/zygo-work/src/repo.rs:14`). The guard gets a longer bound for three reasons: a 2 s bound gave `git ls-tree: timed out` on Windows CI on 2026-11-30 (reported; that text and bound are at `crates/zygo-config/src/repo_def/read.rs:345` and `:11`); the guard runs only on an edit call of the lead; a timeout costs a handoff.
 
-Before each git call the guard checks the deadline. A passed deadline gives `timed out` and starts no git process. At the deadline the runner stops the child (`run_bounded_err`, `repo.rs:53`).
+Before each git call the guard checks the deadline. A passed deadline gives `timed out` and starts no git process. At the deadline the runner stops the child (`run_bounded_err`, `repo.rs:53`). The guard also checks the deadline before the read of each new file of the count, and in the replacement loop of an `Edit` at each 4096th replacement; a passed deadline there gives the reason `timed out`, with no git call named. The search for the occurrences of `old_string` is one pass over the file.
 
 ### 6.6 Refusal texts
 
@@ -152,7 +153,7 @@ Before each git call the guard checks the deadline. A passed deadline gives `tim
 - **T2**: `zygo: this edit is above the lead edit limit: the change that is not committed would be in {f} files (limit {F}). ` + `TAIL`
 - **T3**: `zygo: the lead edit limit cannot be measured ({reason}). ` + `TAIL`
 
-The reasons of T3 are the fixed texts of L§6.4. There is no "not in a git work tree" reason: that case is a permit. No text tells the lead to commit.
+The reasons of T3 are the fixed texts of L§6.4: `the tool input is not complete`, `the file is a symbolic link`, `this tool has no measure`, `the file cannot be read`, `the edit cannot be computed`, `git ignores the file`, `git <call>: <why>` and `timed out`. There is no "not in a git work tree" reason: that case is a permit. No text tells the lead to commit.
 
 ### 6.7 Config
 
@@ -247,7 +248,7 @@ See the last column of L§7. Two more:
 
 Test-first, in this order. Each step names its check.
 
-1. `crates/zygo-work/src/lead_edit.rs` (new; `pub mod` in `lib.rs`): `lines`, `changed_lines`, the count (G1 through `git_run`, for its `Absent` result; G2 to G4 through `git_cmd` and `run_bounded_out`, `repo.rs:446`, `:240`, because G2 needs the exit status and G3, G4 give bytes, which `git_run` does not return, `repo.rs:456-465`), and the decision of L§6.4 steps 2 to 13 as a function of (tool name, tool input, `cwd`, limit, deadline) that returns permit, over-lines, over-files or no-count with its reason. Check: `cargo test -p zygo-work --test lead_edit`.
+1. `crates/zygo-work/src/lead_edit.rs` (new; `pub mod` in `lib.rs`): `lines`, `changed_lines`, the count (G1 through `git_cmd` and `run_bounded_err`, with the guard's own test of the stderr, L§6.2; G2 to G4 through `git_cmd` and `run_bounded_out`, `repo.rs:446`, `:240`, because G2 needs the exit status and G3, G4 give bytes, which `git_run` does not return, `repo.rs:456-465`), and the decision of L§6.4 steps 2 to 13 as a function of (tool name, tool input, `cwd`, limit, deadline) that returns permit, over-lines, over-files or no-count with its reason. Check: `cargo test -p zygo-work --test lead_edit`.
 2. `crates/zygo-config`: the two keys in `LimitsConfig`, the range check in `check.rs`, the lower-only filter in `layers.rs` and `repo_file.rs`. Check: `cargo test -p zygo-config`.
 3. `crates/zygo-core/src/session_view.rs` and `crates/zygo-launch/src/launcher.rs`: the two view fields. `crates/zygo-core/src/client/`: `ClientSpec.lead_quick_edit`, `true` in `claude_code.rs`, `false` in `opencode.rs`. Check: `cargo test -p zygo-core -p zygo-launch`.
 4. `crates/zygo-hooks/src/role_guard.rs`: L§6.1, L§6.4, L§6.6. Check: `cargo test -p zygo-hooks --test lead_edit --test hooks_basic --test hook_render_sites`.
@@ -307,6 +308,22 @@ Each git test makes a repository in a temporary directory with a pinned identity
 | `other_effective_role_gets_no_output` | a view whose `effective_role` is `code`, or none: no output |
 | `refusal_appends_one_guard_line_permit_none` | T1, T2, T3 each append one `lead`/`enforce` line to `main`; a permit in a repository appends none |
 
+Tests added after the review of pull request #318:
+
+| Test (file) | Asserts |
+|---|---|
+| `target_with_a_parent_component_is_a_failure` (`crates/zygo-work/tests/lead_edit.rs`) | a path with `..` gives `git rev-parse: failed`, also when its nearest ancestor that exists is in no work tree |
+| `count_new_file_that_cannot_be_read_is_a_failure` (same) | a new file with no read permission gives `the file cannot be read`, not 0 lines |
+| `count_new_symbolic_link_is_one_line_and_is_not_followed` (same) | a new link, also a link to nothing, is 1 file and 1 line |
+| unit tests in `crates/zygo-work/src/lead_edit.rs` | G1 has `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, and each call has no `GIT_CEILING_DIRECTORIES`; "outside" is one line with the one message; the replacement is correct for first and each occurrence and for bytes that are not UTF-8; a passed deadline stops the replacement loop and the read of the new files with `timed out`; a result above 8 MiB stops the loop |
+| `target_with_a_parent_component_is_refused` (`crates/zygo-hooks/tests/lead_edit.rs`) | an absolute and a relative `..` target that names a file in a repository is refused with T3, for each of the three tools; no permit |
+| `check_ignore_failure_is_a_refusal` (same) | an index that git cannot read gives `git check-ignore: failed` |
+| `eight_mib_bounds_of_the_target_and_of_the_content` (same) | 8 MiB passes and one byte more gives `the file cannot be read`, for the target, for the content of a `Write` and for the content after an `Edit` |
+| `replace_all_of_one_character_in_a_large_file_is_linear` (same) | `replace_all` of a 1-character text with 2,097,152 occurrences in 4 MiB gives T1 inside a generous time bound |
+| `new_file_that_cannot_be_read_is_a_refusal` (same) | the hook refuses with `the file cannot be read` |
+
+The helper of `crates/zygo-hooks/tests/lead_edit.rs` calls the guard directly and unwraps its result, so an error of the hook cannot look like a permit.
+
 Existing tests. The fixtures `PreToolUse-Edit-main.json`, `-Write-main.json` and `-NotebookEdit-main.json` have targets below `/repo`, which is outside a repository on a test machine, so with a limit that is not 0 they are permits. The tests keep their T0 bytes by the limit:
 
 - `lead_main_edit_write_notebook_denied` (`crates/zygo-hooks/tests/hooks_basic.rs:49`), `role_guard_deny_bytes` (`hook_render_sites.rs:62`) and `lead_log_no_session_dir_denies_and_writes_nothing` call `guard_in` with no session directory: no change, the limit is 0 (L§6.1).
@@ -362,3 +379,4 @@ This row has no premise that is not confirmed: Claude Code gives `agent_id`, `cw
 
 - 2026-11-30: first version (author), from the operator's decision of 2026-11-30.
 - 2026-11-30: two operator decisions. (A) OpenCode is not in this row; P5-35 carries the rule (L-D0, L-D12, L§6.9; the OpenCode launch and plugin steps, tests and premise LQ1 removed; A-15.3 `not-met` on OpenCode; a lead edit sentence for each client, L-D10). (B) A target outside a repository is permitted with no count (L-D4, L§6.2, L§6.4; the "not in a git work tree" reason removed; L-D4a holds the refusals that stay). Author, with them: no readable view is a limit of 0 (L-D8); the existing lead-guard tests keep T0 by a limit of 0.
+- 2026-11-30: status set to approved (pull requests #315 and #316). After the review of the build pull request #318 (author): a target with a `..` component is a failure before G1 (L§6.2, L§6.4 step 3a); G1 runs with `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, the four calls run without the caller's `GIT_CEILING_DIRECTORIES`, and the guard makes the "outside" test itself with the one message (L§6.2); a new file that cannot be read gives no count (L§6.2, L§6.4 step 8); the deadline is checked in the replacement loop and before each read of a new file, with the new reason `timed out` (L§6.4 step 10, L§6.5, L§6.6); tests added (L§10).
