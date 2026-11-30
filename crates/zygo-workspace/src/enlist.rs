@@ -96,12 +96,13 @@ fn now_secs() -> u64 {
 }
 
 /// The key of the record or the pane that has the name `n`, and whether a new session may take it over: only the
-/// record of a direct member whose launcher is not live (E§5.3 "Held").
-fn holder(store: &Store, ws: &Workspace, n: &str) -> Option<(String, bool)> {
+/// record of a direct member whose launcher is not live (E§5.3 "Held"), and only when the sweep ran (`swept`), so the
+/// mailbox that goes with the key holds no mail older than `[mail] keep`.
+fn holder(store: &Store, ws: &Workspace, n: &str, swept: bool) -> Option<(String, bool)> {
     ws.members
         .iter()
         .find(|(_, m)| m.valid_name() == Some(n))
-        .map(|(k, m)| (k.clone(), m.direct && store.live_session(m).is_none()))
+        .map(|(k, m)| (k.clone(), swept && m.direct && store.live_session(m).is_none()))
         .or_else(|| ws.panes.iter().find(|p| p.valid_name() == Some(n)).map(|p| (p.key.clone(), false)))
 }
 
@@ -116,9 +117,10 @@ fn no_unread(paths: &Paths, ws_id: &str, key: &str) -> bool {
 ///
 /// - no state: the state is created (see the module text); the name and the main worktree come from one `git worktree
 ///   list` at `top`, bounded by `git_bound`;
-/// - the sweep (E§5.6): each stale record (a direct member whose launcher is not live) with no unread mail is removed,
-///   and its maildir after the write; one with unread mail is set to `ended`. With `mail/lock` not taken there is no
-///   sweep;
+/// - the sweep (E§5.6): for each stale record (a direct member whose launcher is not live), the unread messages older
+///   than `keep` (`[mail] keep`, by the ULID time of the file name) are deleted; then a record with no unread mail is
+///   removed, and its maildir after the write, and one with unread mail is set to `ended`. With `mail/lock` not taken
+///   there is no sweep, and no stale record gives its key to this session;
 /// - the name (E§5.3): `name`, else the first candidate of [`name_candidates`] for the folder of `top` that is a valid
 ///   member name and is not held. A name that a stale record has is taken with the key of that record, so its mailbox
 ///   goes to this session;
@@ -135,6 +137,7 @@ pub fn join(
     kind: Agent,
     name: Option<&str>,
     git_bound: Duration,
+    keep: Duration,
 ) -> Result<Enlisted, JoinError> {
     let failed = |t: String| JoinError::Failed(t);
     if !valid_session_id(session) {
@@ -172,6 +175,8 @@ pub fn join(
                 let stale: Vec<String> =
                     ws.members.iter().filter(|(_, m)| m.direct && store.live_session(m).is_none()).map(|(k, _)| k.clone()).collect();
                 for k in stale {
+                    // Mail older than `[mail] keep` is not handed to a later session: it goes first.
+                    let _ = mail_store::drop_unread_older(&mail_dir(paths, &id), &k, keep, SystemTime::now());
                     if no_unread(paths, &id, &k) {
                         ws.members.remove(&k);
                         gone.push(k);
@@ -182,7 +187,7 @@ pub fn join(
             }
             // The key of the stale record whose name this session takes, or none for a new key.
             let (taken_key, member_name) = match name {
-                Some(n) => match holder(&store, ws, n) {
+                Some(n) => match holder(&store, ws, n, mail_held) {
                     None => (None, Some(n.to_string())),
                     Some((k, true)) => (Some(k), Some(n.to_string())),
                     Some((k, false)) => {
@@ -198,7 +203,7 @@ pub fn join(
                 None => name_candidates(&folder)
                     .into_iter()
                     .filter(|c| valid_member_name(c))
-                    .find_map(|c| match holder(&store, ws, &c) {
+                    .find_map(|c| match holder(&store, ws, &c, mail_held) {
                         None => Some((None, Some(c))),
                         Some((k, true)) => Some((Some(k), Some(c))),
                         Some((_, false)) => None,

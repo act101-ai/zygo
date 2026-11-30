@@ -589,6 +589,10 @@ impl Launcher {
         let mut enlisted = None;
         if cfg!(unix) && opts.enlist && opts.member.is_none() {
             let named = opts.enlist_name.is_some();
+            // `[mail] keep`; a value that does not parse gives the built-in default.
+            let mail_keep = zygo_config::parse_duration(&cfg.config.mail.keep)
+                .or_else(|| zygo_config::parse_duration(&zygo_config::MailConfig::default().keep))
+                .unwrap_or(Duration::from_secs(30 * 86_400));
             let joined = match (&top, &common_dir) {
                 (Some(t), Some(cd)) => Some(zygo_workspace::enlist::join(
                     &opts.paths,
@@ -598,6 +602,7 @@ impl Launcher {
                     adapter.agent(),
                     opts.enlist_name.as_deref(),
                     ENLIST_GIT_BOUND,
+                    mail_keep,
                 )),
                 _ if named => {
                     out.line(zygo_workspace::enlist::NAME_NEEDS_REPO);

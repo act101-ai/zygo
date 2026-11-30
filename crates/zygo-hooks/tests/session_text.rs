@@ -1344,3 +1344,17 @@ fn lead_and_read_texts_are_the_texts_of_the_design() {
     );
     assert!(!d.role["lead"].writes && !d.role["read"].writes);
 }
+
+#[test] // E§5.7: a direct member has no pane, so item 8 promises no wake; a pane member keeps its text
+fn enlist_item_8_of_a_direct_member_promises_no_wake() {
+    const NO_WAKE: &str = "zygo cannot wake you; you get mail before your turn ends and at your next prompt.";
+    let pane = mail::session_item(&team(), LATE).unwrap();
+    assert!(pane.ends_with(MAIL_TAIL) && pane.contains("you will be woken"), "{pane}");
+    let mut ws = team();
+    ws.members.get_mut(LATE).unwrap().direct = true;
+    let direct = mail::session_item(&ws, LATE).unwrap();
+    assert!(direct.ends_with(&format!("mail_list shows unread mail and the current members. {NO_WAKE}")), "{direct}");
+    assert!(!direct.contains("woken") && !direct.contains("wake line"), "{direct}");
+    // The text of another member of that workspace, a pane member, does not change.
+    assert_eq!(mail::session_item(&ws, PEER), mail::session_item(&team(), PEER));
+}

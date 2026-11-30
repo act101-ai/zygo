@@ -1056,3 +1056,16 @@ fn work_verdict_refusals_through_the_dispatch() {
     assert_eq!(r["error"]["code"], -32602);
     assert!(r.get("result").is_none());
 }
+
+#[test] // automatic enlistment: `workspace_down` is not listed for a direct member; `down` does not stop it
+fn enlist_workspace_down_is_not_listed_for_a_direct_member() {
+    let d = tempfile::tempdir().unwrap();
+    let sd = session(d.path());
+    member_view().save(&sd).unwrap();
+    let c = resolve(&paths(d.path(), "[features]\nworkspace_tool = true\n"), Some(sd.clone())).0.unwrap();
+    assert_eq!(names(&workspace_down::tools(&c)), ["workspace_down"]);
+    let mut v = member_view();
+    v.workspace.as_mut().unwrap().member.direct = true;
+    v.save(&sd).unwrap();
+    assert!(workspace_down::tools(&c).is_empty());
+}

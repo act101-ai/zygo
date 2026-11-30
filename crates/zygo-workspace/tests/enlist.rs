@@ -27,6 +27,8 @@ const SID: &str = "01M8AAAAAAAAAAAAAAAAAAAAK1";
 const SID2: &str = "01M8AAAAAAAAAAAAAAAAAAAAK2";
 const SID3: &str = "01M8AAAAAAAAAAAAAAAAAAAAK3";
 const PANE: &str = "kaaaaaaaa";
+/// The built-in `[mail] keep`.
+const KEEP: Duration = Duration::from_secs(30 * 86_400);
 
 fn paths(p: &Path) -> Paths {
     Paths {
@@ -68,7 +70,7 @@ fn agent() -> Agent {
 /// `enlist::join` as the launcher calls it: the top level and the common dir of `checkout(cwd)`.
 fn try_join(p: &Paths, cwd: &Path, session: &str, name: Option<&str>) -> Result<Enlisted, JoinError> {
     let co = checkout(cwd, std::time::Instant::now() + S5).unwrap();
-    enlist::join(p, &co.top, &co.common_dir, session, agent(), name, S5)
+    enlist::join(p, &co.top, &co.common_dir, session, agent(), name, S5, KEEP)
 }
 
 fn join(p: &Paths, cwd: &Path, session: &str) -> Enlisted {
@@ -370,4 +372,66 @@ fn enlist_sync_for_workspace_is_unconfirmed_for_an_enlisted_state() {
     assert_eq!(sync_for_workspace(&on, &ws).err(), Some(SyncOff::Unconfirmed));
     ws.auto_enlisted = false;
     assert!(sync_for_workspace(&on, &ws).is_ok());
+}
+
+#[test] // `[mail] keep`: mail older than the keep age does not pass to the session that takes a stale record's mailbox
+fn enlist_old_mail_of_a_stale_record_is_not_handed_over() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    git(&root, &["worktree", "add", "-q", "-b", "side", "side"]);
+    git(&root, &["worktree", "add", "-q", "-b", "third", "third"]);
+    let cfg = zygo_config::MailConfig::default();
+    let old = SystemTime::now() - Duration::from_secs(40 * 86_400);
+    // Two dead sessions: `a` with one old and one new message, `b` with one old message only.
+    let a = join(&p, &root, SID);
+    let store = Store::open(&p, &a.ws_id);
+    let post = |to: &str, subject: &str, at: SystemTime| {
+        let ws = store.read().unwrap().unwrap();
+        let r = mail::send(&p, &ws, None, to, subject, "the body", &cfg, at).unwrap();
+        assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
+    };
+    post("app", "old", old);
+    post("app", "new", SystemTime::now());
+    let b = join(&p, &root.join("side"), SID2);
+    post("side", "old", old);
+    let md = mail_dir(&p, &a.ws_id);
+    // The sweep at the join of `b` already deleted the old message of `a`.
+    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 1));
+    // A new session in the main checkout takes the key of `a` and sees only the new message.
+    let _live = live_session(&p, SID3);
+    let c = join(&p, &root, SID3);
+    assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some("app")));
+    let got = mail_store::list(&md, &c.key).unwrap();
+    assert_eq!(got.iter().map(|s| s.subject.as_str()).collect::<Vec<_>>(), ["new"]);
+    // All mail of `b` was older: its record and its maildir are gone.
+    let ws = store.read().unwrap().unwrap();
+    assert!(!ws.members.contains_key(&b.key) && !md.join(&b.key).exists());
+}
+
+#[test] // `zygo up`: a pane name that a live direct member holds refuses the plan with one line
+fn enlist_up_refuses_a_pane_name_that_a_live_direct_member_holds() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let _live = live_session(&p, SID);
+    let a = try_join(&p, &root, SID, Some("lead")).unwrap();
+    let dead = try_join(&p, &root, SID2, Some("review")).unwrap(); // no live session folder
+    let store = Store::open(&p, &a.ws_id);
+    let ws = store.read().unwrap().unwrap();
+    let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "lead"])),
+        Some(format!(
+            "zygo: pane name lead is the name of the running session {} of this workspace, which has no pane; end that session or choose another name",
+            a.key
+        ))
+    );
+    // A free name, and the name of a direct record whose launcher is not live: no refusal.
+    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "review"])), None);
+    assert!(ws.members.contains_key(&dead.key));
+    // A pane member with that name is not a direct member: `up` keeps its own rules for it.
+    let mut ws2 = ws.clone();
+    ws2.members.get_mut(&a.key).unwrap().direct = false;
+    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws2, &names(&["lead"])), None);
 }

@@ -34,13 +34,18 @@ const CAP: usize = 64 * 1024;
 const POLL: Duration = Duration::from_millis(10);
 
 /// `workspace_down` only when `[features] workspace_tool` is on in the merged config and the session view has a
-/// membership marker (AU58). A view that cannot be read, or a zygo binary path that cannot be found, lists no tool.
+/// membership marker (AU58) of a pane member (not `direct`). A view that cannot be read, or a zygo binary path that cannot be found, lists no tool.
 pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     if !ctx.features.workspace_tool {
         return Vec::new();
     }
     let Some(sd) = ctx.session_dir.as_ref() else { return Vec::new() };
     let Some(ws) = SessionView::load(sd).ok().and_then(|v| v.workspace) else { return Vec::new() };
+    // Automatic enlistment: `down` stops the pane members and never a direct member, so the tool's text ("the launcher
+    // stops this agent") is false there; a direct member gets no tool.
+    if ws.member.direct {
+        return Vec::new();
+    }
     let Ok(program) = std::env::current_exe() else { return Vec::new() };
     vec![Box::new(WorkspaceDown::new(program, Paths::from_env(), ws.member.ws_id, hooks::session_id(sd)))]
 }

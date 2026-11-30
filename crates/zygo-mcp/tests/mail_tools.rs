@@ -435,3 +435,21 @@ fn build_lists_mail_tools_and_refuses_duplicates() {
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
 }
+
+#[test] // E§5.7: the mail tools of a direct member promise no wake; those of a pane member keep `NO_POLL`
+fn enlist_mail_tool_text_of_a_direct_member_promises_no_wake() {
+    let x = setup();
+    for d in tools(&x, MailConfig::default()).iter().map(|t| t.def()) {
+        assert!(d.description.ends_with(mail::NO_POLL), "{}", d.name);
+    }
+    let mut v = member_view(true, LEAD);
+    v.workspace.as_mut().unwrap().member.direct = true;
+    v.save(&x.sd).unwrap();
+    let t = tools(&x, MailConfig::default());
+    assert_eq!(names(&t), ["mail_send", "mail_read", "mail_list"]);
+    for d in t.iter().map(|t| t.def()) {
+        assert!(d.description.ends_with(mail::NO_WAKE), "{}: {}", d.name, d.description);
+        assert!(!d.description.contains("wakes you"), "{}", d.name);
+    }
+    assert_eq!(mail::NO_WAKE, "zygo cannot wake you; you get mail before your turn ends and at your next prompt.");
+}
