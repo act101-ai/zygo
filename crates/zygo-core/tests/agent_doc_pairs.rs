@@ -308,3 +308,31 @@ fn a_local_agent_in_both_blocks_of_a_pair_is_found() {
     let e = check(&lines.join("\n")).unwrap_err();
     assert!(e.starts_with("pair 1 refused "), "{e}");
 }
+
+/// `source` with `new` inserted as a line before the first line equal to `before`.
+fn with_line_before(source: &str, before: &str, new: &str) -> String {
+    let changed = source.replacen(&format!("\n{before}\n"), &format!("\n{new}\n{before}\n"), 1);
+    assert_ne!(changed, source, "{before}");
+    changed
+}
+
+#[test]
+fn a_cfg_attr_doc_attribute_in_the_doc_region_is_found() {
+    let changed = with_line_before(&source(), "/// ```compile_fail,E0599", "#[cfg_attr(all(), doc = \"<!--\")]");
+    let e = check(&changed).unwrap_err();
+    assert!(e.contains("attribute"), "{e}");
+}
+
+#[test]
+fn an_html_comment_in_the_doc_region_is_found() {
+    let changed = with_line_before(&source(), "/// ```compile_fail", "/// <!--");
+    let e = check(&changed).unwrap_err();
+    assert!(e.contains("<!--"), "{e}");
+}
+
+#[test]
+fn an_indented_fence_in_the_doc_region_is_found() {
+    let changed = with_line_before(&source(), "/// ```compile_fail", "///  ```text");
+    let e = check(&changed).unwrap_err();
+    assert!(e.contains("fence"), "{e}");
+}
