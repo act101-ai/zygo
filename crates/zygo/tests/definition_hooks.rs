@@ -672,6 +672,10 @@ mod unix {
             trim_threshold_bytes: 16384,
             head_lines: 60,
             tail_lines: 20,
+            // A lead edit limit of 0: `role-guard` refuses each lead edit with no git call and no file read (lead
+            // quick-edit design L§6.4 step 1). With a limit that is not 0, the count of the checkout reads each
+            // changed file of the working tree for its lines, the files of `.zygo/` included.
+            lead_edit_lines: 0,
             workspace,
             ..Default::default()
         }

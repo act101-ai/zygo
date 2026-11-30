@@ -598,3 +598,82 @@ fn binary_guard_denies_claude_attribution_in_a_pr_body() {
     v["tool_input"] = json!({"command": "gh pr create --title t --body \"Adds the Claude Code host\""});
     assert_eq!(hook(home, &sd, v.to_string().as_bytes()), (Some(0), String::new(), String::new()));
 }
+
+// ---- P5-39: the lead quick edit through the binary (lead quick-edit design L§10.4) ----
+
+/// `zygo hook role-guard --agent claude-code` with the real 5 s bound and the environment set on the child only.
+fn role_guard(home: &Path, sd: &SessionDir, input: &Value) -> (Option<i32>, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
+    cmd.args(["hook", "role-guard", "--agent", "claude-code"]);
+    cmd.env("HOME", home)
+        .env("LOCALAPPDATA", home)
+        .env("APPDATA", home)
+        .env("ZYGO_CONFIG", home.join("config.toml"))
+        .env("ZYGO_SESSION_DIR", &sd.root)
+        .env_remove("ZYGO_AGENT")
+        .current_dir(home);
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    common::write_stdin(child.stdin.take().unwrap(), input.to_string().as_bytes());
+    let out = child.wait_with_output().unwrap();
+    (out.status.code(), String::from_utf8(out.stdout).unwrap())
+}
+
+#[test]
+fn role_guard_permits_a_small_edit_and_refuses_a_large_one() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    // The view of a lead session, with the limits that a `view.json` without the fields reads: 40 lines, 5 files.
+    let sd = session(home);
+    let mut view = SessionView::load(&sd).unwrap();
+    view.effective_role = Some("lead".into());
+    view.save(&sd).unwrap();
+    assert_eq!((view.lead_edit_lines, view.lead_edit_files), (40, 5));
+    // A repository with one commit, and a directory in no work tree.
+    let repo = home.join("w");
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let setup = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", null)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    setup(home, &["init", "-q", "-b", "main", "w"]);
+    std::fs::write(repo.join("a"), "one\ntwo\nthree\n").unwrap();
+    setup(&repo, &["add", "-A"]);
+    setup(&repo, &["commit", "-q", "-m", "a"]);
+    let outside = home.join("notes");
+    std::fs::create_dir(&outside).unwrap();
+    let lines = |n: usize| (0..n).map(|i| format!("line {i}\n")).collect::<String>();
+    let write = |target: &Path, content: &str| {
+        let mut w = fixture("PreToolUse-Write-main.json");
+        w["cwd"] = json!(repo.to_str().unwrap());
+        w["tool_input"] = json!({"file_path": target.to_str().unwrap(), "content": content});
+        w
+    };
+    // Inside the limit: exit 0 and empty stdout, for a `Write` and for an `Edit`.
+    assert_eq!(role_guard(home, &sd, &write(&repo.join("new.txt"), &lines(40))), (Some(0), String::new()));
+    let mut e = fixture("PreToolUse-Edit-main.json");
+    e["cwd"] = json!(repo.to_str().unwrap());
+    e["tool_input"] = json!({"file_path": repo.join("a").to_str().unwrap(), "old_string": "two\n", "new_string": "2\n", "replace_all": false});
+    assert_eq!(role_guard(home, &sd, &e), (Some(0), String::new()));
+    // A target outside a repository: no limit.
+    assert_eq!(role_guard(home, &sd, &write(&outside.join("plan.md"), &lines(500))), (Some(0), String::new()));
+    // Above the limit: exit 0 and the T1 deny JSON.
+    let (code, out) = role_guard(home, &sd, &write(&repo.join("new.txt"), &lines(41)));
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        out,
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: this edit is above the lead edit limit: the change that is not committed would be 41 changed lines (limit 40). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
+    );
+    // The hook applied no call and wrote one `guard` line for the one refusal.
+    assert!(!repo.join("new.txt").exists() && !outside.join("plan.md").exists());
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "one\ntwo\nthree\n");
+    let log = std::fs::read_to_string(sd.work().join("main.jsonl")).unwrap();
+    assert_eq!(log.lines().count(), 1, "{log}");
+}
