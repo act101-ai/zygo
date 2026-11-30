@@ -30,11 +30,12 @@ Crates, in dependency order:
 - `zygo-mcp`, `zygo-hooks`: the two callback entry points.
 - `zygo-launch`: launcher and agent adapters.
 - `zygo`: the CLI; verbs in `src/cmd/`.
+- `zygo-scan`: no code; owns the scan test target `forbidden_content`.
 
 Configuration layers, lowest first (§6.1): built-in defaults, team config, user config `~/.config/zygo/config.toml`, repository `.zygo.toml`, profile, launch flags, session overrides.
 
 - `fixtures/`: test data from the pinned agents (`claude-code`, `opencode`, `codex`), tmux, the `act101` marketplace and act-lite (`act-lite`: help, status and MCP tool output, language list); `shaping`: command output cases for output shaping; `mail-sync`: the record of the live run of mail sync premise SP1. `scripts/premises/run-all.sh` rewrites the agent fixtures.
-- `tests/forbidden_content.rs`: a test target of `crates/zygo`; scans every file for forbidden words and credential-shaped strings.
+- `tests/forbidden_content.rs`: a test target of `crates/zygo-scan`; scans every file for forbidden words and credential-shaped strings.
 - `docs/premises.md`, `docs/conformance.md`: results per agent premise and capability, with the pinned minimum versions. `docs/passthrough.md`: passthrough risk and limits.
 
 ## Work graphs
