@@ -15,3 +15,6 @@ result.read_method = fetch (probe from the controller session 2026-11-30: ref-pr
 result.read_fallback = rest (run 46388848188 attempt 1, job `read`: `GET /repos/{owner}/{repo}/git/ref/ci/probe/p2/<hash>` gives `http=200 sha=69f82c81...` for the ref that exists and `http=404` for the name that does not exist; this is the fallback of C§12 P2, confirmed on a runner)
 result.p3 = yes (run 46388848188 attempt 1: the job `standin / test` is skipped, `standin / scope` passes, the job `after` runs; log lines `OUTCOME p3_after=ran` and `OUTCOME p3_standin_result=success p3_after_result=success`)
 result.store = refs (run 46388848188 attempt 1: `write_method = push`, and the read methods `fetch` and `rest` read refs, so no method is `artifact`)
+result.full_run_before = 14 min 24 s for the test job, 15 min wall clock (run 46397464374, pull request #312: one cargo call for the workspace on ubuntu, with the Rust cache)
+result.full_run_after = 16 min 10 s for the test job, 16 min 36 s wall clock (run 46404884273, pull request #317: one cargo call for each of the 16 crates on ubuntu, with no Rust cache for the new key)
+result.first_record_write = 21 refs below refs/ci/pass/ after run 46404884273; the record job took 8 s (git ls-remote origin 'refs/ci/pass/*' gives 21 lines)
