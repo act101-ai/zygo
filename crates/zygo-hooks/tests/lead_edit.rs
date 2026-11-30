@@ -1,0 +1,485 @@
+//! Lead quick edit (L§10.2): the decision of the `role-guard` hook for a Claude Code input. The deadline is an
+//! argument, so no test waits on the 5 s bound.
+
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+use zygo_core::hook::{guarded, HookInput};
+use zygo_core::session_dir::SessionDir;
+use zygo_core::session_view::SessionView;
+use zygo_core::Agent;
+use zygo_hooks::role_guard;
+
+const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+const TAIL: &str = "Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
+
+fn far() -> Instant {
+    Instant::now() + Duration::from_secs(3600)
+}
+
+/// A setup git call that must succeed: no global or system config, a pinned identity.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", NULL)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn body(n: usize) -> String {
+    (0..n).map(|i| format!("line {i}\n")).collect()
+}
+
+/// `<parent>/<name>` on `main` with one commit: `a` (10 lines) and a `.gitignore` that holds `ignored.txt`.
+fn repo(parent: &Path, name: &str) -> PathBuf {
+    git(parent, &["init", "-q", "-b", "main", name]);
+    let w = parent.join(name);
+    fs::write(w.join("a"), body(10)).unwrap();
+    fs::write(w.join(".gitignore"), "ignored.txt\n").unwrap();
+    git(&w, &["add", "-A"]);
+    git(&w, &["commit", "-q", "-m", "a"]);
+    w
+}
+
+fn view(lines: u32, files: u32) -> SessionView {
+    SessionView {
+        session: "sess-1".into(),
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        main_role: "lead".into(),
+        effective_role: Some("lead".into()),
+        lead_edit_lines: lines,
+        lead_edit_files: files,
+        ..Default::default()
+    }
+}
+
+/// A session directory `<parent>/<name>` that holds `view`.
+fn session(parent: &Path, name: &str, view: &SessionView) -> SessionDir {
+    let dir = SessionDir::new(parent.join(name));
+    dir.create().unwrap();
+    view.save(&dir).unwrap();
+    dir
+}
+
+/// A temporary directory with the repository `w`, the directory `out` (in no work tree) and a session whose view has
+/// the limits `lines` and `files`.
+struct Fx {
+    t: TempDir,
+    w: PathBuf,
+    out: PathBuf,
+    dir: SessionDir,
+}
+
+fn fx_with(lines: u32, files: u32) -> Fx {
+    let t = TempDir::new().unwrap();
+    let w = repo(t.path(), "w");
+    let out = t.path().join("out");
+    fs::create_dir(&out).unwrap();
+    let dir = session(t.path(), "s", &view(lines, files));
+    Fx { t, w, out, dir }
+}
+
+fn fx() -> Fx {
+    fx_with(40, 5)
+}
+
+fn text(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+/// A Claude Code `PreToolUse` input of the main loop (no `agent_id` key).
+fn call(tool: &str, cwd: &Path, tool_input: Value) -> Value {
+    json!({
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "cwd": text(cwd),
+        "permission_mode": "bypassPermissions",
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "tool_use_id": "toolu_1"
+    })
+}
+
+fn write(target: &Path, content: &str) -> Value {
+    call("Write", target.parent().unwrap(), json!({"file_path": text(target), "content": content}))
+}
+
+fn edit(target: &Path, old: &str, new: &str, all: bool) -> Value {
+    call("Edit", target.parent().unwrap(), json!({"file_path": text(target), "old_string": old, "new_string": new, "replace_all": all}))
+}
+
+/// The stdout of the hook for `v` with the session directory `dir`.
+fn out_in(dir: Option<&SessionDir>, v: &Value) -> String {
+    let bytes = serde_json::to_vec(v).unwrap();
+    let (out, code) = guarded(&|b| role_guard::guard_at(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, dir, far()), &bytes);
+    assert_eq!(code, 0);
+    out
+}
+
+fn out(fx: &Fx, v: &Value) -> String {
+    out_in(Some(&fx.dir), v)
+}
+
+fn deny(reason: &str) -> String {
+    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}).to_string()
+}
+
+fn t0() -> String {
+    deny(&format!("zygo: the lead does not edit files. {TAIL}"))
+}
+
+fn t1(lines: u64, limit: u32) -> String {
+    deny(&format!(
+        "zygo: this edit is above the lead edit limit: the change that is not committed would be {lines} changed lines (limit {limit}). {TAIL}"
+    ))
+}
+
+fn t2(files: u64, limit: u32) -> String {
+    deny(&format!("zygo: this edit is above the lead edit limit: the change that is not committed would be in {files} files (limit {limit}). {TAIL}"))
+}
+
+fn t3(reason: &str) -> String {
+    deny(&format!("zygo: the lead edit limit cannot be measured ({reason}). {TAIL}"))
+}
+
+fn log_lines(dir: &SessionDir, agent: &str) -> Vec<Value> {
+    fs::read_to_string(dir.work().join(format!("{agent}.jsonl")))
+        .map(|s| s.lines().map(|l| serde_json::from_str(l).unwrap()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn refusal_texts_are_the_bytes_of_the_spec() {
+    // L§6.6, byte for byte.
+    let fx = fx();
+    assert_eq!(
+        out(&fx, &write(&fx.w.join("new.txt"), &body(41))),
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: this edit is above the lead edit limit: the change that is not committed would be 41 changed lines (limit 40). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
+    );
+    for i in 0..5 {
+        fs::write(fx.w.join(format!("n{i}")), "x\n").unwrap();
+    }
+    assert_eq!(
+        out(&fx, &write(&fx.w.join("new.txt"), "x\n")),
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: this edit is above the lead edit limit: the change that is not committed would be in 6 files (limit 5). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
+    );
+    assert_eq!(
+        out(&fx, &write(&fx.w.join("ignored.txt"), "x\n")),
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead edit limit cannot be measured (git ignores the file). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
+    );
+}
+
+#[test]
+fn write_of_40_lines_is_permitted_41_refused() {
+    let fx = fx();
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(40))), "");
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(41))), t1(41, 40));
+    // The guard does not apply the call.
+    assert!(!fx.w.join("new.txt").exists());
+}
+
+#[test]
+fn edit_adds_to_the_present_count() {
+    let fx = fx();
+    fs::write(fx.w.join("other.txt"), body(38)).unwrap();
+    assert_eq!(out(&fx, &edit(&fx.w.join("a"), "line 4\n", "LINE 4\n", false)), "");
+    assert_eq!(out(&fx, &edit(&fx.w.join("a"), "line 4\n", "LINE 4\nextra\n", false)), t1(41, 40));
+}
+
+#[test]
+fn fifth_file_is_permitted_sixth_refused() {
+    let fx = fx();
+    for i in 0..4 {
+        fs::write(fx.w.join(format!("n{i}")), "x\n").unwrap();
+    }
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), "");
+    fs::write(fx.w.join("n4"), "x\n").unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), t2(6, 5));
+}
+
+#[test]
+fn edit_of_a_file_in_the_count_adds_no_file() {
+    let fx = fx();
+    for i in 0..4 {
+        fs::write(fx.w.join(format!("n{i}")), "x\n").unwrap();
+    }
+    fs::write(fx.w.join("a"), body(10).replace("line 1\n", "one\n")).unwrap();
+    assert_eq!(out(&fx, &edit(&fx.w.join("a"), "line 4\n", "LINE 4\n", false)), "");
+    // A new file that is in the count adds no file also.
+    assert_eq!(out(&fx, &write(&fx.w.join("n0"), "y\n")), "");
+    // A call that changes nothing adds no file: `a` holds this content now, and a sixth file would be above the limit.
+    git(&fx.w, &["add", "-A"]);
+    git(&fx.w, &["commit", "-q", "-m", "b"]);
+    for i in 0..5 {
+        fs::write(fx.w.join(format!("m{i}")), "x\n").unwrap();
+    }
+    let same = fs::read_to_string(fx.w.join("a")).unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("a"), &same)), "");
+    assert_eq!(out(&fx, &write(&fx.w.join("a"), "different\n")), t2(6, 5));
+}
+
+#[test]
+fn calls_cannot_be_chained() {
+    let fx = fx();
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(40))), "");
+    fs::write(fx.w.join("new.txt"), body(40)).unwrap();
+    assert_eq!(out(&fx, &edit(&fx.w.join("a"), "line 9\n", "line 9\nmore\n", false)), t1(41, 40));
+    assert_eq!(out(&fx, &edit(&fx.w.join("new.txt"), "line 39\n", "line 39\nmore\n", false)), t1(41, 40));
+}
+
+#[test]
+fn commit_permits_again() {
+    let fx = fx();
+    fs::write(fx.w.join("new.txt"), body(40)).unwrap();
+    let again = edit(&fx.w.join("a"), "line 9\n", "line 9\nmore\n", false);
+    assert_eq!(out(&fx, &again), t1(41, 40));
+    git(&fx.w, &["add", "-A"]);
+    git(&fx.w, &["commit", "-q", "-m", "b"]);
+    assert_eq!(out(&fx, &again), "");
+}
+
+#[test]
+fn shell_change_is_counted_by_the_next_call() {
+    let fx = fx();
+    let two = write(&fx.w.join("new.txt"), &body(2));
+    assert_eq!(out(&fx, &two), "");
+    // A change that no edit tool made: a tracked file changed on disk, as `sed -i` does it (10 lines removed, 29 added).
+    fs::write(fx.w.join("a"), (0..29).map(|i| format!("changed {i}\n")).collect::<String>()).unwrap();
+    assert_eq!(out(&fx, &two), t1(41, 40));
+}
+
+#[test]
+fn replace_all_counts_each_occurrence() {
+    let fx = fx_with(6, 5);
+    fs::write(fx.w.join("a"), "x = 1\nkeep\nx = 2\nkeep\nx = 3\n").unwrap();
+    git(&fx.w, &["commit", "-q", "-a", "-m", "b"]);
+    assert_eq!(out(&fx, &edit(&fx.w.join("a"), "x =", "y =", true)), "");
+    let tight = session(fx.t.path(), "s5", &view(5, 5));
+    assert_eq!(out_in(Some(&tight), &edit(&fx.w.join("a"), "x =", "y =", true)), t1(6, 5));
+    // Without `replace_all`, the first occurrence only: 2 changed lines.
+    assert_eq!(out_in(Some(&tight), &edit(&fx.w.join("a"), "x =", "y =", false)), "");
+}
+
+#[test]
+fn edit_text_not_found_uses_the_input_size() {
+    let fx = fx_with(3, 5);
+    let call = edit(&fx.w.join("a"), "not there\nnor this\n", "new\n", false);
+    assert_eq!(out(&fx, &call), "");
+    let tight = session(fx.t.path(), "s2", &view(2, 5));
+    assert_eq!(out_in(Some(&tight), &call), t1(3, 2));
+    // An empty `old_string` is the same case.
+    assert_eq!(out_in(Some(&tight), &edit(&fx.w.join("a"), "", "1\n2\n3\n", false)), t1(3, 2));
+    assert_eq!(out(&fx, &edit(&fx.w.join("a"), "not there\n", "new\n", true)), t3("the edit cannot be computed"));
+}
+
+#[test]
+fn outside_a_repository_is_permitted_with_no_limit() {
+    let fx = fx();
+    let note = fx.out.join("note.md");
+    assert_eq!(out(&fx, &write(&note, &body(500))), "");
+    fs::write(&note, body(500)).unwrap();
+    assert_eq!(out(&fx, &edit(&note, "line 4\n", &body(300), false)), "");
+    let notebook = call("NotebookEdit", &fx.out, json!({"notebook_path": text(&fx.out.join("nb.ipynb")), "new_source": "x", "edit_mode": "replace"}));
+    assert_eq!(out(&fx, &notebook), "");
+    assert_eq!(out(&fx, &write(&fx.out.join("missing").join("deeper").join("plan.md"), &body(500))), "");
+    // The launch directory makes no difference: `cwd` in the repository, the target outside it.
+    assert_eq!(out(&fx, &call("Write", &fx.w, json!({"file_path": text(&note), "content": body(500)}))), "");
+    // Steps 6 to 8 are after the permit: a call with no content is the client's to refuse.
+    assert_eq!(out(&fx, &call("Write", &fx.out, json!({"file_path": text(&note)}))), "");
+    assert!(log_lines(&fx.dir, "main").is_empty());
+}
+
+#[test]
+fn target_in_a_different_repository_is_counted_there() {
+    let fx = fx();
+    let b = repo(fx.t.path(), "b");
+    let in_b = |content: &str| call("Write", &fx.w, json!({"file_path": text(&b.join("new.txt")), "content": content}));
+    assert_eq!(out(&fx, &in_b(&body(40))), "");
+    assert_eq!(out(&fx, &in_b(&body(41))), t1(41, 40));
+    // The count is B's: a change in B refuses a small edit in B and not one in A.
+    fs::write(b.join("other.txt"), body(40)).unwrap();
+    assert_eq!(out(&fx, &in_b("x\n")), t1(41, 40));
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), "");
+    // A relative target is joined to `cwd`.
+    assert_eq!(out(&fx, &call("Write", &b, json!({"file_path": "new.txt", "content": "x\n"}))), t1(41, 40));
+    assert_eq!(out(&fx, &call("Write", &fx.w, json!({"file_path": "new.txt", "content": "x\n"}))), "");
+}
+
+#[test]
+fn no_count_cases_refuse_with_reason() {
+    let fx = fx();
+    assert_eq!(out(&fx, &write(&fx.w.join("ignored.txt"), "x\n")), t3("git ignores the file"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(fx.w.join("a"), fx.w.join("link")).unwrap();
+        assert_eq!(out(&fx, &write(&fx.w.join("link"), "x\n")), t3("the file is a symbolic link"));
+        // A link outside a repository is refused also: it can point into one.
+        std::os::unix::fs::symlink(fx.w.join("a"), fx.out.join("link")).unwrap();
+        assert_eq!(out(&fx, &write(&fx.out.join("link"), "x\n")), t3("the file is a symbolic link"));
+        fs::remove_file(fx.w.join("link")).unwrap();
+    }
+    let incomplete = t3("the tool input is not complete");
+    assert_eq!(out(&fx, &call("Write", &fx.w, json!({"file_path": text(&fx.w.join("new.txt"))}))), incomplete);
+    assert_eq!(out(&fx, &call("Edit", &fx.w, json!({"file_path": text(&fx.w.join("a")), "new_string": "x"}))), incomplete);
+    assert_eq!(out(&fx, &call("Write", &fx.w, json!({"content": "x\n"}))), incomplete);
+    assert_eq!(out(&fx, &call("Write", &fx.w, json!({"file_path": 7, "content": "x\n"}))), incomplete);
+    let mut no_cwd = call("Write", &fx.w, json!({"file_path": "new.txt", "content": "x\n"}));
+    no_cwd.as_object_mut().unwrap().remove("cwd");
+    assert_eq!(out(&fx, &no_cwd), incomplete);
+    let notebook = call("NotebookEdit", &fx.w, json!({"notebook_path": text(&fx.w.join("nb.ipynb")), "new_source": "x", "edit_mode": "replace"}));
+    assert_eq!(out(&fx, &notebook), t3("this tool has no measure"));
+    assert_eq!(out(&fx, &write(&fx.w.join(".git").join("x"), "x\n")), t3("git rev-parse: failed"));
+    // A directory is not a regular file.
+    fs::create_dir(fx.w.join("d")).unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("d"), "x\n")), t3("the file cannot be read"));
+    // A repository with no commit.
+    git(fx.t.path(), &["init", "-q", "-b", "main", "fresh"]);
+    assert_eq!(out(&fx, &write(&fx.t.path().join("fresh").join("new.txt"), "x\n")), t3("git diff: failed"));
+}
+
+#[test]
+fn passed_deadline_refuses_with_timed_out() {
+    // L§6.5: a passed deadline starts no git process and is a refusal, not a permit.
+    let fx = fx();
+    let bytes = serde_json::to_vec(&write(&fx.w.join("new.txt"), "x\n")).unwrap();
+    let input = HookInput::parse("claude-code".parse::<Agent>().unwrap(), &bytes).unwrap();
+    let got = role_guard::guard_at(&input, Some(&fx.dir), Instant::now()).unwrap().to_stdout();
+    assert_eq!(got, t3("git rev-parse: timed out"));
+}
+
+/// The child of `zero_limit_refuses_with_todays_text`: its `PATH` has no git. The parent made the repository.
+#[test]
+#[ignore = "run by zero_limit_refuses_with_todays_text with a PATH that has no git"]
+fn zero_limit_child() {
+    let w = PathBuf::from(std::env::var_os("ZYGO_TEST_LEAD_REPO").unwrap());
+    let outside = PathBuf::from(std::env::var_os("ZYGO_TEST_LEAD_OUT").unwrap());
+    assert!(Command::new("git").arg("--version").output().is_err(), "the child must not find git");
+    let t = TempDir::new().unwrap();
+    for (i, (lines, files)) in [(0, 5), (40, 0), (0, 0)].into_iter().enumerate() {
+        let dir = session(t.path(), &format!("s{i}"), &view(lines, files));
+        assert_eq!(out_in(Some(&dir), &write(&w.join("new.txt"), "x\n")), t0(), "{lines} {files}");
+        assert_eq!(out_in(Some(&dir), &write(&outside.join("note.md"), "x\n")), t0(), "{lines} {files}");
+        assert_eq!(out_in(Some(&dir), &edit(&w.join("a"), "line 4\n", "LINE 4\n", false)), t0(), "{lines} {files}");
+        assert_eq!(log_lines(&dir, "main").len(), 3);
+    }
+    // With a limit that is not 0, the same call needs git: this proves that the `PATH` has none.
+    let dir = session(t.path(), "on", &view(40, 5));
+    assert_eq!(out_in(Some(&dir), &write(&w.join("new.txt"), "x\n")), t3("git rev-parse: tool not found"));
+}
+
+#[test]
+fn zero_limit_refuses_with_todays_text() {
+    let fx = fx();
+    let empty = fx.t.path().join("empty-path");
+    fs::create_dir(&empty).unwrap();
+    let got = Command::new(std::env::current_exe().unwrap())
+        .args(["zero_limit_child", "--exact", "--ignored", "--test-threads=1", "--nocapture"])
+        .env("PATH", &empty)
+        .env("ZYGO_TEST_LEAD_REPO", &fx.w)
+        .env("ZYGO_TEST_LEAD_OUT", &fx.out)
+        .output()
+        .unwrap();
+    let (so, se) = (String::from_utf8_lossy(&got.stdout), String::from_utf8_lossy(&got.stderr));
+    assert!(got.status.success() && so.contains("1 passed"), "stdout:\n{so}\nstderr:\n{se}");
+}
+
+#[test]
+fn no_view_refuses_with_todays_text() {
+    let fx = fx();
+    let small = write(&fx.w.join("new.txt"), "x\n");
+    let outside = write(&fx.out.join("note.md"), "x\n");
+    // No session directory.
+    assert_eq!(out_in(None, &small), t0());
+    assert_eq!(out_in(None, &outside), t0());
+    // A session directory with no `view.json`.
+    let bare = SessionDir::new(fx.t.path().join("bare"));
+    bare.create().unwrap();
+    assert_eq!(out_in(Some(&bare), &small), t0());
+    assert_eq!(out_in(Some(&bare), &outside), t0());
+    assert_eq!(log_lines(&bare, "main").len(), 2);
+    // A `view.json` that is not readable as a view.
+    fs::write(bare.view_json(), b"not json").unwrap();
+    assert_eq!(out_in(Some(&bare), &small), t0());
+}
+
+#[test]
+fn view_limits_override_the_default() {
+    let fx = fx_with(2, 1);
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(2))), "");
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(3))), t1(3, 2));
+    fs::write(fx.w.join("one.txt"), "x\n").unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), t2(2, 1));
+}
+
+#[test]
+fn subagent_and_other_tools_get_no_output() {
+    let fx = fx();
+    let big = write(&fx.w.join("new.txt"), &body(500));
+    assert_eq!(out(&fx, &big), t1(500, 40));
+    let mut sub = big.clone();
+    sub["agent_id"] = json!("a1a80dd100f197242");
+    sub["agent_type"] = json!("zygo-code");
+    assert_eq!(out(&fx, &sub), "");
+    let mut null_id = big.clone();
+    null_id["agent_id"] = Value::Null;
+    assert_eq!(out(&fx, &null_id), "");
+    assert_eq!(out(&fx, &call("Bash", &fx.w, json!({"command": "sed -i s/a/b/ a"}))), "");
+    assert_eq!(out(&fx, &call("Read", &fx.w, json!({"file_path": text(&fx.w.join("a"))}))), "");
+    assert_eq!(log_lines(&fx.dir, "main").len(), 1, "the one refusal of the lead call");
+    assert!(log_lines(&fx.dir, "a1a80dd100f197242").is_empty());
+}
+
+#[test]
+fn other_effective_role_gets_no_output() {
+    let fx = fx();
+    let big = write(&fx.w.join("new.txt"), &body(500));
+    let code = session(fx.t.path(), "code", &SessionView { effective_role: Some("code".into()), ..view(40, 5) });
+    assert_eq!(out_in(Some(&code), &big), "");
+    let none = session(fx.t.path(), "none", &SessionView { effective_role: None, ..view(40, 5) });
+    assert_eq!(out_in(Some(&none), &big), "");
+    // A limit of 0 makes no difference: the call is not a lead call.
+    let off = session(fx.t.path(), "off", &SessionView { effective_role: Some("code".into()), ..view(0, 0) });
+    assert_eq!(out_in(Some(&off), &big), "");
+    for dir in [&code, &none, &off] {
+        assert!(log_lines(dir, "main").is_empty());
+    }
+    // The rule applies to the role that is `main_role`, whatever its name.
+    let renamed = session(fx.t.path(), "renamed", &SessionView { main_role: "code".into(), effective_role: Some("code".into()), ..view(40, 5) });
+    assert_eq!(out_in(Some(&renamed), &big), t1(500, 40));
+}
+
+#[test]
+fn refusal_appends_one_guard_line_permit_none() {
+    let fx = fx();
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), "");
+    assert_eq!(out(&fx, &edit(&fx.w.join("a"), "line 4\n", "LINE 4\n", false)), "");
+    assert!(log_lines(&fx.dir, "main").is_empty(), "a permit in a repository appends no line");
+    let over_lines = write(&fx.w.join("new.txt"), &body(41));
+    let ignored = write(&fx.w.join("ignored.txt"), "x\n");
+    for (i, (v, want)) in [(&over_lines, t1(41, 40)), (&ignored, t3("git ignores the file"))].into_iter().enumerate() {
+        assert_eq!(out(&fx, v), want);
+        let l = log_lines(&fx.dir, "main");
+        assert_eq!(l.len(), i + 1);
+        assert_eq!((l[i]["t"].as_str(), l[i]["guard"].as_str(), l[i]["level"].as_str()), (Some("guard"), Some("lead"), Some("enforce")));
+    }
+    for i in 0..5 {
+        fs::write(fx.w.join(format!("n{i}")), "x\n").unwrap();
+    }
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), t2(6, 5));
+    let l = log_lines(&fx.dir, "main");
+    assert_eq!(l.len(), 3);
+    assert_eq!((l[2]["t"].as_str(), l[2]["guard"].as_str(), l[2]["level"].as_str()), (Some("guard"), Some("lead"), Some("enforce")));
+    assert_eq!(
+        l[2].as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>(),
+        ["n", "t", "ts", "guard", "level"].iter().map(|s| s.to_string()).collect()
+    );
+}
