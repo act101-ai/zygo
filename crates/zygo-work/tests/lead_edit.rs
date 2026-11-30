@@ -229,3 +229,45 @@ fn count_no_commit_is_diff_failed() {
     fs::write(w.join("a"), body(3)).unwrap();
     assert_eq!(count(&w.join("a"), far()), Err("git diff: failed".to_string()));
 }
+
+// ---- review of pull request #318 ----
+
+#[test]
+fn target_with_a_parent_component_is_a_failure() {
+    let (t, w) = repo();
+    let out = t.path().join("out");
+    fs::create_dir(&out).unwrap();
+    let failed = Err("git rev-parse: failed".to_string());
+    // The nearest ancestor that exists is `out`, in no work tree; the path names a file in `w`.
+    assert_eq!(count(&out.join("missing").join("..").join("..").join("w").join("a"), far()), failed);
+    assert_eq!(count(&out.join("..").join("w").join("a"), far()), failed);
+    assert_eq!(count(&out.join("sub").join("..").join("note.md"), far()), failed);
+    assert_eq!(count(&w.join("sub").join("..").join("a"), far()), failed);
+    // Control: the same directories without `..`.
+    assert_eq!(count(&out.join("note.md"), far()), Ok(Measured::Outside));
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn count_new_file_that_cannot_be_read_is_a_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, w) = repo();
+    fs::write(w.join("closed.txt"), body(7)).unwrap();
+    fs::set_permissions(w.join("closed.txt"), fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(w.join("closed.txt")).is_ok() {
+        return; // root reads each file: the case cannot be made
+    }
+    assert_eq!(count(&w.join("a"), far()), Err("the file cannot be read".to_string()));
+    fs::set_permissions(w.join("closed.txt"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(inside(&w.join("a")), c(7, 1));
+}
+
+#[cfg(unix)]
+#[test]
+fn count_new_symbolic_link_is_one_line_and_is_not_followed() {
+    let (_t, w) = repo();
+    std::os::unix::fs::symlink(w.join("a"), w.join("link")).unwrap();
+    std::os::unix::fs::symlink(w.join("nowhere"), w.join("dangling")).unwrap();
+    assert_eq!(inside(&w.join("a")), c(2, 2));
+}

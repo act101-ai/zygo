@@ -5,11 +5,12 @@
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::repo::{git_cmd, git_run, run_bounded_out, Ran, RunError};
+use crate::repo::{git_cmd, run_bounded_err, run_bounded_out, Ran, RunError};
 
 /// L§6.5: the one deadline of the guard, for its git calls and its file reads.
 pub const BOUND: Duration = Duration::from_secs(5);
@@ -26,6 +27,12 @@ pub const NO_MEASURE: &str = "this tool has no measure";
 pub const UNREADABLE: &str = "the file cannot be read";
 pub const NOT_COMPUTED: &str = "the edit cannot be computed";
 pub const IGNORED: &str = "git ignores the file";
+/// The deadline passed in work that is not a git call: the read of the new files, or the replacement of an `Edit`.
+pub const TIMED_OUT: &str = "timed out";
+/// L§6.2: the one git message that means "the target is in no git work tree" (under `LC_ALL=C`).
+const NOT_A_REPOSITORY: &str = "not a git repository (or any";
+/// The replacement loop of an `Edit` checks the deadline each time it has done this many replacements.
+const DEADLINE_STEP: usize = 4096;
 
 /// L§6.7: `limits.lead_edit_lines` and `limits.lead_edit_files`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,18 +132,46 @@ enum Found {
     In(Place),
 }
 
-/// G1 (L§6.2). `dir` is the nearest ancestor directory of `target` that exists. `Outside` is only the
-/// `RunError::Absent` result of `git_run`; each other result that is not a top directory holding the target is an
-/// error with the reason of T3.
+/// A git call of the guard: the pinned runner (L-C2) without the caller's `GIT_CEILING_DIRECTORIES`. A ceiling stops
+/// the repository discovery of git, so with it a target in a repository could read as "outside a repository".
+fn guard_git(dir: &Path, args: &[&str]) -> Command {
+    let mut c = git_cmd(OsStr::new("git"), dir, args);
+    c.env_remove("GIT_CEILING_DIRECTORIES");
+    c
+}
+
+/// The command of G1 (L§6.2). `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`: the discovery does not stop at a mount point, so a
+/// mount point in a work tree is not "outside a repository".
+fn g1(dir: &Path) -> Command {
+    let mut c = guard_git(dir, &["rev-parse", "--path-format=absolute", "--show-toplevel"]);
+    c.env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1");
+    c
+}
+
+/// L§6.2, the exact test: the stderr of a G1 that did not exit with 0 is one line that holds
+/// `not a git repository (or any`. A second line (a warning, the mount-point line) makes it a failure.
+fn outside(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr);
+    let text = text.trim_end_matches(['\n', '\r']);
+    !text.contains('\n') && text.contains(NOT_A_REPOSITORY)
+}
+
+/// G1 (L§6.2). A target with a `..` component is a failure before any git call: the nearest ancestor that exists
+/// could be outside the repository that the path names. `dir` is the nearest ancestor directory of `target` that
+/// exists. `Outside` is only the result of [`outside`]; each other result that is not a top directory holding the
+/// target is an error with the reason of T3.
 fn locate(target: &Path, deadline: Instant) -> Result<Found, String> {
     let failed = || git_reason("rev-parse", RunError::Failed);
+    if target.components().any(|c| c == Component::ParentDir) {
+        return Err(failed());
+    }
     let dir = target.ancestors().skip(1).find(|d| d.is_dir()).ok_or(INCOMPLETE)?;
     let rest = target.strip_prefix(dir).map_err(|_| failed())?;
     let dir = zygo_core::paths::canonical(dir).map_err(|_| failed())?;
-    let out = match git_run(&dir, &["rev-parse", "--path-format=absolute", "--show-toplevel"], deadline) {
-        Ok(out) => out,
-        Err(RunError::Absent) => return Ok(Found::Outside),
-        Err(e) => return Err(git_reason("rev-parse", e)),
+    let out = match run_bounded_err(g1(&dir), deadline) {
+        Ok(out) => String::from_utf8(out).map_err(|_| failed())?,
+        Err((RunError::Failed, err)) if outside(&err) => return Ok(Found::Outside),
+        Err((e, _)) => return Err(git_reason("rev-parse", e)),
     };
     let top = out.lines().next().filter(|l| !l.is_empty()).ok_or_else(failed)?;
     let top = zygo_core::paths::canonical(Path::new(top)).map_err(|_| failed())?;
@@ -157,7 +192,7 @@ fn locate(target: &Path, deadline: Instant) -> Result<Found, String> {
 
 /// One git call of G2 to G4 through the pinned runner (L-C2): the whole stdout and the exit status.
 fn run(top: &Path, call: &str, args: &[&str], deadline: Instant) -> Result<Ran, String> {
-    run_bounded_out(git_cmd(OsStr::new("git"), top, args), deadline, None).map_err(|e| git_reason(call, e))
+    run_bounded_out(guard_git(top, args), deadline, None).map_err(|e| git_reason(call, e))
 }
 
 /// G2 (L§6.2): true when git ignores `rel`. Exit 0 is "ignored", exit 1 is "not ignored"; each other exit is a failure.
@@ -187,14 +222,15 @@ impl Tree {
         self.tracked.iter().any(|(p, _)| p == rel) || self.new.iter().any(|p| p == rel)
     }
 
-    /// The changed lines of the count. This reads each new file, at most [`MAX_BYTES`] of it.
+    /// The changed lines of the count. This reads each new file, at most [`MAX_BYTES`] of it. The deadline is checked
+    /// before each file: [`TIMED_OUT`]. A new file that cannot be read: [`UNREADABLE`].
     fn lines(&self, top: &Path, deadline: Instant) -> Result<u64, String> {
         let mut total: u64 = self.tracked.iter().map(|(_, n)| n).sum();
         for rel in &self.new {
             if Instant::now() >= deadline {
-                return Err(git_reason("ls-files", RunError::TimedOut));
+                return Err(TIMED_OUT.into());
             }
-            total += new_file_lines(top, rel);
+            total += new_file_lines(top, rel)?;
         }
         Ok(total)
     }
@@ -245,26 +281,36 @@ fn rel_path(rel: &[u8]) -> Option<PathBuf> {
 }
 
 /// The lines of one file that is not tracked: all the lines of the first [`MAX_BYTES`] of a regular file, 0 for a
-/// binary file. A symbolic link is not followed and is 1 line (git stores the link text). A file that cannot be read is 0.
-fn new_file_lines(top: &Path, rel: &[u8]) -> u64 {
-    let Some(path) = rel_path(rel).map(|r| top.join(r)) else { return 0 };
-    let Ok(meta) = std::fs::symlink_metadata(&path) else { return 0 };
+/// binary file. A symbolic link is not followed and is 1 line (git stores the link text). A file that is not there
+/// now (removed after G4) is 0. Each other error is [`UNREADABLE`]: the lines of a file that is in the count are not
+/// known, so there is no count.
+fn new_file_lines(top: &Path, rel: &[u8]) -> Result<u64, String> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let path = rel_path(rel).map(|r| top.join(r)).ok_or(UNREADABLE)?;
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(e) if gone(&e) => return Ok(0),
+        Err(_) => return Err(UNREADABLE.into()),
+    };
     if meta.file_type().is_symlink() {
-        return 1;
+        return Ok(1);
     }
     if !meta.is_file() {
-        return 0;
+        return Ok(0);
     }
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(e) if gone(&e) => return Ok(0),
+        Err(_) => return Err(UNREADABLE.into()),
+    };
     let mut bytes = Vec::new();
-    let Ok(file) = std::fs::File::open(&path) else { return 0 };
-    if file.take(MAX_BYTES).read_to_end(&mut bytes).is_err() || binary(&bytes) {
-        return 0;
-    }
-    lines(&bytes)
+    file.take(MAX_BYTES).read_to_end(&mut bytes).map_err(|_| UNREADABLE)?;
+    Ok(if binary(&bytes) { 0 } else { lines(&bytes) })
 }
 
 /// The count of the checkout that holds `target` (L§6.2: G1, G3, G4), or "outside a repository". The error is the
-/// reason of T3 (`git <call>: <why>`).
+/// reason of T3. The hook does not call it ([`decide`] is the entry point); it is public for the tests of the count.
+#[doc(hidden)]
 pub fn count(target: &Path, deadline: Instant) -> Result<Measured, String> {
     let place = match locate(target, deadline)? {
         Found::Outside => return Ok(Measured::Outside),
@@ -274,34 +320,49 @@ pub fn count(target: &Path, deadline: Instant) -> Result<Measured, String> {
     Ok(Measured::Inside(Count { lines: tree.lines(&place.top, deadline)?, files: tree.files() }))
 }
 
-/// The first position of `needle` in `hay` at or after `from`.
-fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if let (Ok(h), Ok(n)) = (std::str::from_utf8(&hay[from..]), std::str::from_utf8(needle)) {
-        return h.find(n).map(|at| at + from);
+/// The positions of the occurrences of `needle` (not empty) in `hay` that do not overlap, in order. The search is one
+/// pass: the two texts are checked as UTF-8 one time, and each byte of `hay` is searched one time.
+fn occurrences<'a>(hay: &'a [u8], needle: &'a [u8]) -> Box<dyn Iterator<Item = usize> + 'a> {
+    if let (Ok(h), Ok(n)) = (std::str::from_utf8(hay), std::str::from_utf8(needle)) {
+        return Box::new(h.match_indices(n).map(|(at, _)| at));
     }
-    hay[from..].windows(needle.len()).position(|w| w == needle).map(|at| at + from)
+    let mut from = 0;
+    Box::new(std::iter::from_fn(move || {
+        let at = from + hay.get(from..)?.windows(needle.len()).position(|w| w == needle)?;
+        from = at + needle.len();
+        Some(at)
+    }))
 }
 
 /// `content` with the first occurrence of `old` replaced by `new`, or each occurrence when `all`; none when `old` is
-/// empty or is not in `content`.
-fn replaced(content: &[u8], old: &[u8], new: &[u8], all: bool) -> Option<Vec<u8>> {
+/// empty or is not in `content`. The errors: [`TIMED_OUT`] when the deadline passes in the loop (checked at each
+/// 4096th replacement), and [`UNREADABLE`] as soon as the result is larger than [`MAX_BYTES`].
+fn replaced(content: &[u8], old: &[u8], new: &[u8], all: bool, deadline: Instant) -> Result<Option<Vec<u8>>, String> {
     if old.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let mut at = find(content, old, 0)?;
     let mut out = Vec::with_capacity(content.len());
-    let mut from = 0;
-    loop {
+    let (mut from, mut done) = (0, 0usize);
+    for at in occurrences(content, old) {
+        if done.is_multiple_of(DEADLINE_STEP) && Instant::now() >= deadline {
+            return Err(TIMED_OUT.into());
+        }
         out.extend_from_slice(&content[from..at]);
         out.extend_from_slice(new);
+        if out.len() as u64 > MAX_BYTES {
+            return Err(UNREADABLE.into());
+        }
         from = at + old.len();
-        match if all { find(content, old, from) } else { None } {
-            Some(next) => at = next,
-            None => break,
+        done += 1;
+        if !all {
+            break;
         }
     }
+    if done == 0 {
+        return Ok(None);
+    }
     out.extend_from_slice(&content[from..]);
-    Some(out)
+    Ok(Some(out))
 }
 
 /// The content of the target now (L§6.3 `C`) and whether the file exists; the error is the reason of L§6.4 step 8.
@@ -371,7 +432,7 @@ fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit,
         }
         (new, Some(old)) => {
             let all = input.and_then(|i| i.get("replace_all")).and_then(Value::as_bool).unwrap_or(false);
-            match replaced(&before, old.as_bytes(), new.as_bytes(), all) {
+            match replaced(&before, old.as_bytes(), new.as_bytes(), all, deadline)? {
                 Some(after) if after.len() as u64 > MAX_BYTES => return Err(UNREADABLE.into()),
                 Some(after) => (changed_lines(&before, &after), !exists || before != after),
                 None if all => return Err(NOT_COMPUTED.into()),
@@ -397,4 +458,93 @@ fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit,
         return Ok(Decision::OverLines { lines, limit: limit.lines });
     }
     Ok(Decision::Permit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn far() -> Instant {
+        Instant::now() + Duration::from_secs(3600)
+    }
+
+    fn env_of(c: &Command, key: &str) -> Option<Option<String>> {
+        c.get_envs().find(|(k, _)| *k == OsStr::new(key)).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    #[test]
+    fn g1_crosses_mount_points_and_each_call_drops_the_ceiling() {
+        // S3: a mount point in a work tree is not "outside". N2: a ceiling of the caller does not hide a repository.
+        let c = g1(Path::new("."));
+        assert_eq!(env_of(&c, "GIT_DISCOVERY_ACROSS_FILESYSTEM"), Some(Some("1".into())));
+        assert_eq!(env_of(&c, "GIT_CEILING_DIRECTORIES"), Some(None), "removed on the child");
+        assert_eq!(env_of(&c, "GIT_OPTIONAL_LOCKS"), Some(Some("0".into())));
+        assert_eq!(env_of(&c, "LC_ALL"), Some(Some("C".into())));
+        let other = guard_git(Path::new("."), &["ls-files"]);
+        assert_eq!(env_of(&other, "GIT_CEILING_DIRECTORIES"), Some(None));
+        assert_eq!(env_of(&other, "GIT_DISCOVERY_ACROSS_FILESYSTEM"), None);
+    }
+
+    #[test]
+    fn outside_is_one_line_with_the_one_message() {
+        assert!(outside(b"fatal: not a git repository (or any of the parent directories): .git\n"));
+        assert!(outside(b"fatal: not a git repository (or any of the parent directories): .git\r\n"));
+        // The other messages of `GIT_ABSENT` are not "outside".
+        for other in
+            ["fatal: ref HEAD is not a symbolic ref", "fatal: invalid object name 'x'", "fatal: this operation must be run in a work tree", ""]
+        {
+            assert!(!outside(other.as_bytes()), "{other}");
+        }
+        // A second line makes it a failure: a warning, or the mount-point pair.
+        assert!(!outside(b"warning: ignoring broken ref x\nfatal: not a git repository (or any of the parent directories): .git\n"));
+        assert!(!outside(
+            b"fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n"
+        ));
+    }
+
+    #[test]
+    fn replaced_first_and_each_occurrence() {
+        let r = |c: &[u8], o: &[u8], n: &[u8], all| replaced(c, o, n, all, far()).unwrap();
+        assert_eq!(r(b"a b a b", b"a", b"X", false), Some(b"X b a b".to_vec()));
+        assert_eq!(r(b"a b a b", b"a", b"X", true), Some(b"X b X b".to_vec()));
+        assert_eq!(r(b"aaaa", b"aa", b"b", true), Some(b"bb".to_vec()), "occurrences do not overlap");
+        assert_eq!(r(b"aaa", b"aa", b"b", true), Some(b"ba".to_vec()));
+        assert_eq!(r(b"a b", b"c", b"X", true), None);
+        assert_eq!(r(b"a b", b"", b"X", true), None);
+        // A content that is not UTF-8 is searched as bytes.
+        assert_eq!(r(b"\xff a \xff a", b"a", b"X", true), Some(b"\xff X \xff X".to_vec()));
+        assert_eq!(r(b"\xff a \xff a", b"\xff", b"", false), Some(b" a \xff a".to_vec()));
+        assert_eq!(r(b"\xff\xff\xff", b"\xff\xff", b"b", true), Some(b"b\xff".to_vec()));
+    }
+
+    #[test]
+    fn replaced_checks_the_deadline_in_the_loop() {
+        let content = "a\n".repeat(3 * DEADLINE_STEP);
+        // A passed deadline stops the loop at its first check.
+        assert_eq!(replaced(content.as_bytes(), b"a", b"b", true, Instant::now()), Err(TIMED_OUT.to_string()));
+        assert_eq!(replaced(content.as_bytes(), b"a", b"b", true, far()), Ok(Some("b\n".repeat(3 * DEADLINE_STEP).into_bytes())));
+        // No occurrence: no replacement, so no check.
+        assert_eq!(replaced(content.as_bytes(), b"x", b"b", true, Instant::now()), Ok(None));
+    }
+
+    #[test]
+    fn replaced_stops_when_the_result_passes_the_size_bound() {
+        let content = "a".repeat(1024);
+        let new = "b".repeat(MAX_BYTES as usize / 512);
+        assert_eq!(replaced(content.as_bytes(), b"a", new.as_bytes(), true, far()), Err(UNREADABLE.to_string()));
+    }
+
+    #[test]
+    fn new_file_reads_stop_at_the_deadline() {
+        // N4: the reason is `timed out`, with no git call named, because no git call ran.
+        let t = Tree { tracked: vec![(b"a".to_vec(), 3)], new: vec![b"n1".to_vec(), b"n2".to_vec()] };
+        assert_eq!(t.lines(Path::new("."), Instant::now()), Err(TIMED_OUT.to_string()));
+        // With no new file there is no read, and the lines of G3 are the result.
+        let t = Tree { tracked: vec![(b"a".to_vec(), 3)], new: vec![] };
+        assert_eq!(t.lines(Path::new("."), Instant::now()), Ok(3));
+        // A new file that is not there now counts 0 lines.
+        let dir = tempfile::tempdir().unwrap();
+        let t = Tree { tracked: vec![(b"a".to_vec(), 3)], new: vec![b"gone".to_vec()] };
+        assert_eq!(t.lines(dir.path(), far()), Ok(3));
+    }
 }

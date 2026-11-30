@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use zygo_core::hook::{guarded, HookInput};
+use zygo_core::hook::HookInput;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
@@ -117,12 +117,12 @@ fn edit(target: &Path, old: &str, new: &str, all: bool) -> Value {
     call("Edit", target.parent().unwrap(), json!({"file_path": text(target), "old_string": old, "new_string": new, "replace_all": all}))
 }
 
-/// The stdout of the hook for `v` with the session directory `dir`.
+/// The stdout of the hook for `v` with the session directory `dir`. The guard is called directly and its result is
+/// unwrapped, so an error of the hook cannot look like a permit (the C6 wrapper gives empty stdout for an error).
 fn out_in(dir: Option<&SessionDir>, v: &Value) -> String {
     let bytes = serde_json::to_vec(v).unwrap();
-    let (out, code) = guarded(&|b| role_guard::guard_at(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, dir, far()), &bytes);
-    assert_eq!(code, 0);
-    out
+    let input = HookInput::parse("claude-code".parse::<Agent>().unwrap(), &bytes).unwrap();
+    role_guard::guard_at(&input, dir, far()).unwrap().to_stdout()
 }
 
 fn out(fx: &Fx, v: &Value) -> String {
@@ -482,4 +482,89 @@ fn refusal_appends_one_guard_line_permit_none() {
         l[2].as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>(),
         ["n", "t", "ts", "guard", "level"].iter().map(|s| s.to_string()).collect()
     );
+}
+
+// ---- review of pull request #318 ----
+
+#[test]
+fn target_with_a_parent_component_is_refused() {
+    // `<out>/missing/../../w/new.txt` names a file in the repository `w`. The nearest ancestor that exists is `out`,
+    // which is in no work tree: the target must not be read as "outside a repository".
+    let fx = fx();
+    let refused = t3("git rev-parse: failed");
+    let through = fx.out.join("missing").join("..").join("..").join("w").join("new.txt");
+    assert_eq!(out(&fx, &write(&through, "x\n")), refused);
+    assert_eq!(out(&fx, &call("Write", &fx.out, json!({"file_path": text(&through), "content": body(500)}))), refused);
+    // A relative target is joined to `cwd` first.
+    assert_eq!(out(&fx, &call("Write", &fx.out, json!({"file_path": "missing/../../w/f.txt", "content": "x\n"}))), refused);
+    assert_eq!(out(&fx, &call("Write", &fx.out, json!({"file_path": "../w/f.txt", "content": "x\n"}))), refused);
+    let relative_edit = json!({"file_path": "../w/a", "old_string": "line 4\n", "new_string": "LINE 4\n"});
+    assert_eq!(out(&fx, &call("Edit", &fx.out, relative_edit)), refused);
+    // Each target with a `..` component is refused, also one that stays outside a repository or inside one.
+    assert_eq!(out(&fx, &write(&fx.out.join("sub").join("..").join("note.md"), "x\n")), refused);
+    assert_eq!(out(&fx, &write(&fx.w.join("sub").join("..").join("new.txt"), "x\n")), refused);
+    let notebook = call("NotebookEdit", &fx.out, json!({"notebook_path": "../w/nb.ipynb", "new_source": "x", "edit_mode": "replace"}));
+    assert_eq!(out(&fx, &notebook), refused);
+    assert_eq!(log_lines(&fx.dir, "main").len(), 8);
+    assert!(!fx.w.join("new.txt").exists() && !fx.w.join("f.txt").exists());
+}
+
+#[test]
+fn check_ignore_failure_is_a_refusal() {
+    // An index that git cannot read: `rev-parse` gives the top directory, and `check-ignore` exits with a status
+    // that is not 0 and not 1.
+    let fx = fx();
+    fs::write(fx.w.join(".git").join("index"), b"not an index").unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), t3("git check-ignore: failed"));
+}
+
+const MIB8: usize = 8 * 1024 * 1024;
+
+#[test]
+fn eight_mib_bounds_of_the_target_and_of_the_content() {
+    let fx = fx();
+    let unreadable = t3("the file cannot be read");
+    // The content after a `Write`: 8 MiB passes the size check (one line, so it is inside the limit), one byte more does not.
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &"x".repeat(MIB8))), "");
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &"x".repeat(MIB8 + 1))), unreadable);
+    // The content after an `Edit`: the file has 8 MiB, and the call adds one byte.
+    fs::write(fx.w.join("full.txt"), "x".repeat(MIB8)).unwrap();
+    assert_eq!(out(&fx, &edit(&fx.w.join("full.txt"), "x", "y", false)), "");
+    assert_eq!(out(&fx, &edit(&fx.w.join("full.txt"), "x", "xy", false)), unreadable);
+    // The target: a file of 8 MiB and one byte.
+    fs::write(fx.w.join("large.txt"), "x".repeat(MIB8 + 1)).unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("large.txt"), "x\n")), unreadable);
+    assert_eq!(out(&fx, &edit(&fx.w.join("large.txt"), "x", "y", false)), unreadable);
+}
+
+#[test]
+fn replace_all_of_one_character_in_a_large_file_is_linear() {
+    // 2,097,152 occurrences in 4 MiB. A search that reads the rest of the file again for each occurrence does not end
+    // in minutes; a linear one ends in a second or two. The bound is far above that, so machine load does not fail it.
+    let fx = fx();
+    fs::write(fx.w.join("a"), "a\n".repeat(MIB8 / 4)).unwrap();
+    git(&fx.w, &["commit", "-q", "-a", "-m", "big"]);
+    let start = Instant::now();
+    let got = out(&fx, &edit(&fx.w.join("a"), "a", "b", true));
+    let took = start.elapsed();
+    // Each line is removed and added: no common line, so the size is the sum of the two line numbers.
+    assert_eq!(got, t1(MIB8 as u64 / 2, 40));
+    assert!(took < Duration::from_secs(60), "{took:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn new_file_that_cannot_be_read_is_a_refusal() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fx();
+    let closed = fx.w.join("closed.txt");
+    fs::write(&closed, body(100)).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(&closed).is_ok() {
+        return; // root reads each file: the case cannot be made
+    }
+    // The file is in the count, and its lines are not known: a permit would count it as 0 lines.
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), t3("the file cannot be read"));
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), t1(101, 40));
 }
