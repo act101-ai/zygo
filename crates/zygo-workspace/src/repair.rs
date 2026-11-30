@@ -128,7 +128,9 @@ fn repair_phase(store: &Store, mux: &dyn Multiplexer, zygo: &Path, ws: Workspace
         }
         Phase::Stopping if exists => {
             owned(mux, &ws)?;
-            let live: BTreeSet<String> = ws.members.keys().filter(|k| member_live(store, &ws, k)).cloned().collect();
+            // A member with no pane does not hold the session: its launcher runs outside tmux.
+            let live: BTreeSet<String> =
+                ws.members.iter().filter(|(k, m)| !m.no_pane && member_live(store, &ws, k)).map(|(k, _)| k.clone()).collect();
             if live.is_empty() {
                 mux.kill_session(&ws.tmux_session).map_err(tmux)?;
                 write(store, &ws.name, &mut |c| c.phase = Phase::Down)?;

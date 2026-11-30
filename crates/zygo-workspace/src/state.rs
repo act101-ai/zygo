@@ -151,6 +151,11 @@ pub struct MemberRecord {
     /// The zygo session whose stop by `down` wrote `closed_units`, `interrupted` and `clean_stop` (W§9.3 step 8, AU60).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_for: Option<String>,
+    /// `true`: a member with no pane (automatic enlistment, `crate::enlist`): a session that the operator started
+    /// outside the workspace's tmux session. Its key is on no pane. `up`, `down`, the drain, the repair and the mail
+    /// wake do not start, stop, wait for or type into it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_pane: bool,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -417,6 +422,7 @@ impl MemberRecord {
             clean_stop: false,
             note_pending: false,
             saved_for: None,
+            no_pane: false,
             extra: Extra::new(),
         }
     }
@@ -716,16 +722,26 @@ impl Store {
         }
     }
 
-    /// The pane key of the first member, in key order, whose launcher is live: its `zygo_session` or its
+    /// The pane key of the first member with a pane, in key order, whose launcher is live: its `zygo_session` or its
     /// `pending.zygo_session` (a start that is not committed yet) names a live session directory (AU87 (2)). An id
     /// that is empty or has a byte outside `[A-Za-z0-9]` is not looked up, so no id names a path outside the
-    /// sessions directory. It takes no lock of this store and writes nothing.
+    /// sessions directory. It takes no lock of this store and writes nothing. A member with no pane (`no_pane`) is
+    /// skipped: its launcher runs outside the workspace's tmux session and says nothing about that session.
     pub fn live_launcher(&self, ws: &Workspace) -> Option<String> {
+        self.live_key(ws, false)
+    }
+
+    /// [`Store::live_launcher`] over every member, also one with no pane.
+    pub fn live_member(&self, ws: &Workspace) -> Option<String> {
+        self.live_key(ws, true)
+    }
+
+    fn live_key(&self, ws: &Workspace, no_pane: bool) -> Option<String> {
         if !valid_ws_id(&self.id) {
             return None;
         }
         let live = |id: &str| valid_session_id(id) && session_dir::live(&self.sessions_dir.join(id));
-        ws.members.iter().find_map(|(key, m)| {
+        ws.members.iter().filter(|(_, m)| no_pane || !m.no_pane).find_map(|(key, m)| {
             let committed = m.zygo_session.as_deref();
             let pending = m.pending.as_ref().map(|p| p.zygo_session.as_str());
             committed.into_iter().chain(pending).any(live).then(|| key.clone())

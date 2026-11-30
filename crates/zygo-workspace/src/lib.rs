@@ -4,6 +4,7 @@ pub mod admin;
 pub mod args;
 pub mod down;
 pub mod drain;
+pub mod enlist;
 pub mod env;
 pub mod identity;
 pub mod loadout;

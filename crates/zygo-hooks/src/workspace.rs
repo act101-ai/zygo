@@ -362,6 +362,10 @@ fn schedule_after_turn(c: &Ctx, turn_wake: &dyn TurnWake) {
         return;
     }
     let Ok(Some(ws)) = c.store.read() else { return };
+    // A member with no pane has no tmux server to run the job and no pane to wake; its next message gets the line.
+    if ws.members.get(&c.pane).is_some_and(|m| m.no_pane) {
+        return;
+    }
     if let Err(e) = turn_wake.schedule(&ws, &c.dir.root) {
         elog(c, &format!("mail wake not scheduled: {e:#}"));
     }
@@ -581,7 +585,11 @@ pub fn run_with_wake(
         "prompt" => {
             // AU86, D4: a Claude Code prompt while `down` holds `op.lock` in `stopping` is blocked and changes
             // nothing; an OpenCode prompt is never blocked, and `draining` blocks no prompt.
-            if c.view.agent.spec().blocks_prompt_while_stopping && c.store.phase_unlocked() == Some(Phase::Stopping) && !c.store.op_lock_free() {
+            if c.view.agent.spec().blocks_prompt_while_stopping
+                && c.store.phase_unlocked() == Some(Phase::Stopping)
+                && !c.store.op_lock_free()
+                && !no_pane(&c)
+            {
                 let block = HookReply::Block { reason: STOPPING, suppress_prompt: false };
                 return Ok(Some((c.view.agent.spec().hook_output)(&block).to_string()));
             }
@@ -735,10 +743,17 @@ fn block_dispatch(paths: &Paths) -> bool {
 /// opened only in phase `draining` with blocking on and in phase `stopping`, and a free lock gives no deny.
 fn deny_reason(c: &Ctx) -> Option<&'static str> {
     match c.store.phase_unlocked() {
-        Some(Phase::Draining) if block_dispatch(c.paths) && !c.store.op_lock_free() => Some(DRAINING),
-        Some(Phase::Stopping) if !c.store.op_lock_free() => Some(STOPPING),
+        Some(Phase::Draining) if block_dispatch(c.paths) && !c.store.op_lock_free() && !no_pane(c) => Some(DRAINING),
+        Some(Phase::Stopping) if !c.store.op_lock_free() && !no_pane(c) => Some(STOPPING),
         _ => None,
     }
+}
+
+/// True for a member with no pane (automatic enlistment): `down` does not stop it, so the drain and the stop of the
+/// workspace's tmux session block none of its prompts and none of its `Agent` calls. Read only in phase `draining`
+/// or `stopping`, after the lock check.
+fn no_pane(c: &Ctx) -> bool {
+    matches!(c.store.read(), Ok(Some(ws)) if ws.members.get(&c.pane).is_some_and(|m| m.no_pane))
 }
 
 /// The `PreToolUse` refusal with `reason`, rendered for `agent`.

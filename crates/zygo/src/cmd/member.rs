@@ -803,8 +803,10 @@ pub(crate) fn conflict(
     let holds = |r: &MemberRecord, id: &str| {
         r.agent_session.as_deref() == Some(id) || (r.pending.as_ref().and_then(|p| p.agent_session.as_deref()) == Some(id) && pending_live(r))
     };
+    // A member with no pane (automatic enlistment) holds no id here: the workspace does not save or resume it, and its
+    // record can stay after a killed launcher until the next enlistment.
     if let Some(own) = own
-        && let Some((other, _)) = ws.members.iter().find(|(k, r)| k.as_str() != key && r.state != MemberState::Ended && holds(r, own))
+        && let Some((other, _)) = ws.members.iter().find(|(k, r)| k.as_str() != key && !r.no_pane && r.state != MemberState::Ended && holds(r, own))
     {
         return Some(Conflict::OtherKey { id: own.to_string(), other: other.clone() });
     }

@@ -2650,5 +2650,41 @@ fn hooks_off_member_keeps_the_rule_skipped_line() {
     l.child.kill().unwrap();
 }
 
+// ---- automatic enlistment: a member with no pane ----
+
+/// A member with no pane (`zygo_workspace::enlist`) that is busy and has a live launcher, beside an idle pane member:
+/// `down` and `down --now` do not wait for it, do not save it and do not signal it; its record stays as it was.
+#[test]
+#[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
+fn a_member_with_no_pane_is_not_drained_saved_or_stopped() {
+    let _s = serial();
+    for now in [false, true] {
+        let t = TempDir::new().unwrap();
+        let t = t.path();
+        let mut o = opts(t, &fake_tmux(t));
+        let mut outside = member(Some(SID2));
+        outside.no_pane = true;
+        let store = ws_state(&o, ID, "app", Phase::Up, vec![(KEY, member(Some(SID))), (KEY2, outside.clone())]);
+        owner(t, "zygo-app", ID);
+        let mut l = launcher(&o, SID);
+        let mut l2 = launcher(&o, SID2);
+        set_activity(&o, SID, false, &[]);
+        set_activity(&o, SID2, true, &[("a1", "Explore")]); // an open turn with a running subagent: busy for a drain
+        let mut h = hooks();
+        let calls = statuses(&mut h, status_map(vec![(SID, Ok(quiet())), (SID2, Ok(in_flight()))]));
+        release_on_sigterm(&mut h, &o, vec![l.lock.clone()], &[(ID, KEY)]);
+        o.now = now;
+        let (code, out, err) = run(&o, &h);
+        assert_eq!((code, out.as_str()), (0, "zygo: app is down (1 agents saved)\n"), "now {now}: {err}");
+        assert!(!err.contains(KEY2), "now {now}: {err}");
+        assert!(!calls.lock().unwrap().iter().any(|s| s == SID2), "now {now}"); // no status call for it
+        let ws = store.read().unwrap().unwrap();
+        assert_eq!(ws.phase, Phase::Down);
+        assert_eq!(ws.members[KEY2], outside, "now {now}");
+        assert_eq!(l.child.wait().unwrap().signal(), Some(libc::SIGTERM));
+        assert!(l2.child.try_wait().unwrap().is_none(), "now {now}: the member with no pane was signalled");
+    }
+}
+
 // `a_saved_attach_flag_without_run_is_not_events_off` moved to `crates/zygo/tests/workspace_member.rs` (FIX-24 diff
 // review round 2, finding 5): it computes the flag through the real `ws run` start write, which this crate cannot run.

@@ -375,6 +375,8 @@ fn agents(store: &Store, ws: &Workspace) -> (usize, usize, usize) {
     for (key, m) in &ws.members {
         if member_live(store, ws, key) {
             running += 1;
+        } else if m.no_pane {
+            // A dead member with no pane is neither saved nor detached; the next enlistment removes its record.
         } else if matches!(m.state, MemberState::Running | MemberState::Resumable) && m.agent_session.is_some() {
             if ws.panes.iter().any(|p| p.key == *key) {
                 saved += 1;
@@ -801,7 +803,7 @@ fn no_tmux(tmux: &Path) -> bool {
 /// D15: a live launcher, a socket that fails AU62, the workspace's own session, or a tmux error refuses; FIX-30: the
 /// socket of the session check (saved or from `$TMUX`) that fails AU54 refuses with exit 2, right before that call.
 fn check_readable(store: &Store, ws: &Workspace, tmux: &Path, tmux_env: Option<&OsStr>) -> Result<(), ForgetError> {
-    if let Some(key) = store.live_launcher(ws) {
+    if let Some(key) = store.live_member(ws) {
         return Err(ForgetError::Line(format!("zygo: {} has a live agent launcher (pane {key}); it is not forgotten", ws.name)));
     }
     // Round 2 R5: the AU62 check runs also when no tmux can run, as in `check_invalid`.
@@ -857,7 +859,7 @@ fn check_invalid(store: &Store, id: &str, tmux: &Path, tmux_env: Option<&OsStr>)
     probe.name = name.to_string();
     probe.main_root = v.get("main_root").and_then(|m| m.as_str()).map(PathBuf::from).filter(|m| m.is_absolute()).unwrap_or_default();
     probe.members = members;
-    if let Some(key) = store.live_launcher(&probe) {
+    if let Some(key) = store.live_member(&probe) {
         return Err(ForgetError::Line(refuse(&format!("a member launcher is live (pane {})", esc(&key)))));
     }
     if gone || no_tmux(tmux) {

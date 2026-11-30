@@ -297,11 +297,11 @@ pub(crate) fn exited_line(key: &str, status: &str, socket: &Path, pane: &str) ->
     format!("zygo: pane {key} exited during up ({how}); its dead pane stays: tmux -S '{}' respawn-pane -t {pane} starts it again", socket.display())
 }
 
-/// Whether the launcher of the member `key` alone is live (D15, AU75 per member).
+/// Whether the launcher of the member `key` alone is live (D15, AU75 per member); also for a member with no pane.
 pub(crate) fn member_live(store: &Store, ws: &Workspace, key: &str) -> bool {
     let mut one = ws.clone();
     one.members.retain(|k, _| k == key);
-    store.live_launcher(&one).is_some()
+    store.live_member(&one).is_some()
 }
 
 /// Whether the member has an agent session id: `agent_session` or `pending.agent_session` (Round 3 R3-4). No undo and
@@ -1506,7 +1506,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if opts.reset
         && let Some(cur) = &ws
     {
-        for (k, m) in &cur.members {
+        // A member with no pane stays a member (see the plan write below).
+        for (k, m) in cur.members.iter().filter(|(_, m)| !m.no_pane) {
             if let (MemberState::Running | MemberState::Resumable, Some(s)) = (m.state, m.agent_session.as_deref()) {
                 say(err, &format!("zygo: --reset drops {} agent session {} (pane {k})", kind_name(m), esc(s)));
             }
@@ -1544,7 +1545,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             cur.fresh_members = if plan.from_loadout { plan.fresh.keys().cloned().collect() } else { Vec::new() };
             if plan.from_loadout {
                 if opts.reset {
-                    cur.members.clear();
+                    // A member with no pane is not part of the layout: its session runs outside tmux and stays a member.
+                    cur.members.retain(|_, m| m.no_pane);
                 }
                 cur.windows = plan
                     .windows
