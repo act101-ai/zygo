@@ -355,6 +355,12 @@ impl Launcher {
         };
         let probe_env = adapter.env_rows(&opts.env, &cfg, &[]).0;
         let agent_version = agent_version(&program, &probe_env, &opts.cwd);
+        // A version at or past the client's first unsupported version stops the launch before any session file is
+        // written; an unknown version or one below the minimum starts as before.
+        if let Some(line) = version_refusal(adapter.agent().spec(), &agent_version) {
+            out.line(&line);
+            return 1;
+        }
 
         let repo = repository_id(&opts.cwd);
         let (work, notes) = resolve_noted(&opts.cwd, &cfg.config.work);
@@ -1071,6 +1077,21 @@ fn probe(program: &Path, env: &Env, cwd: &Path) -> Command {
     c
 }
 
+/// The refusal line for a detected client version at or past `spec.max_version`; `None` for any other version, an
+/// empty (unknown) one included.
+fn version_refusal(spec: &zygo_core::ClientSpec, detected: &str) -> Option<String> {
+    let v = semver::Version::parse(detected).ok()?;
+    if !zygo_config::builtin::past_max_version(spec, &v) {
+        return None;
+    }
+    let max = zygo_config::builtin::max_client_version(spec)?;
+    let name = spec.name;
+    Some(format!(
+        "zygo: {name} {v} is not supported; zygo supports {name} {} up to but not including {max}; {name} {} support is planned",
+        spec.min_version, max.major
+    ))
+}
+
 /// `<program> --version` (§7.2 `agent_version`) within `BOUND`; `""` when no version is printed.
 fn agent_version(program: &Path, env: &Env, cwd: &Path) -> String {
     version_within_bound(program, env, cwd).unwrap_or_default()
@@ -1116,7 +1137,39 @@ fn compiled_act_lite() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::unreachable_line;
+    use super::{unreachable_line, version_refusal};
+    use zygo_core::Agent;
+
+    const REFUSED_243: &str = "zygo: OpenCode 2.4.3 is not supported; zygo supports OpenCode 1.18.16 up to but not \
+                               including 2.0.0; OpenCode 2 support is planned";
+
+    #[test]
+    fn opencode_versions_in_range_start() {
+        let spec = "opencode".parse::<Agent>().unwrap().spec();
+        assert_eq!(version_refusal(spec, "1.19.6"), None);
+        assert_eq!(version_refusal(spec, "1.18.16"), None);
+        assert_eq!(version_refusal(spec, "1.99.99"), None);
+    }
+
+    #[test]
+    fn opencode_2_is_refused() {
+        let spec = "opencode".parse::<Agent>().unwrap().spec();
+        assert_eq!(
+            version_refusal(spec, "2.0.0").as_deref(),
+            Some("zygo: OpenCode 2.0.0 is not supported; zygo supports OpenCode 1.18.16 up to but not including 2.0.0; OpenCode 2 support is planned")
+        );
+        assert_eq!(version_refusal(spec, "2.4.3").as_deref(), Some(REFUSED_243));
+        assert!(version_refusal(spec, "2.0.0-beta.1").is_some());
+    }
+
+    #[test]
+    fn below_minimum_and_unknown_versions_are_unchanged() {
+        let spec = "opencode".parse::<Agent>().unwrap().spec();
+        assert_eq!(version_refusal(spec, "1.0.0"), None);
+        assert_eq!(version_refusal(spec, ""), None);
+        let claude = "claude-code".parse::<Agent>().unwrap().spec();
+        assert_eq!(version_refusal(claude, "99.0.0"), None);
+    }
 
     #[test]
     fn unreachable_text_is_escaped() { // N70: launcher.rs:164, :267

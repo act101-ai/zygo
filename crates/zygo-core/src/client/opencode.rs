@@ -14,6 +14,9 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     config_dir: ".opencode",
     install_hint: "zygo: opencode was not found on PATH; install OpenCode: https://opencode.ai/docs/",
     min_version: "1.18.16",
+    // OpenCode 2 moves config to a shared background service, does not run V1 plugins and drops the top-level `-m` and
+    // `--agent`; zygo does not support it yet.
+    max_version: Some("2.0.0"),
     supported: true,
     status_line: false,
     hook_input: normalize,
