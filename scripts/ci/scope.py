@@ -16,8 +16,8 @@ workspace crate that depends on a selected crate (normal, dev or build dependenc
 Last, two crates are added alone (not their dependents), because only one of their tests reads these files:
   - zygo-core, when a changed file is in a crate that docs/conformance/*.toml cites as `test:` evidence, or is another
     cited `crates/...` path (its conformance test; conformance_reads);
-  - zygo-scan (SCAN_CRATE), when a changed file is outside crates/ and outside docs/ (tests/forbidden_content.rs scans
-    every tracked file).
+  - zygo-scan (SCAN_CRATE), when a changed file is outside crates/ and outside docs/, and with each selection that has
+    one crate or more (tests/forbidden_content.rs scans every tracked file).
 A file under docs/ that no table names selects nothing.
 """
 
@@ -37,8 +37,9 @@ ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 # include_str!/include_bytes!, CARGO_MANIFEST_DIR joins, repository-root helpers and Cargo target paths.
 # scope_test.py scans the crate sources and fails when a crate reads a path that this table does not cover.
 # Known exception: tests/forbidden_content.rs (crate zygo-scan) reads every tracked file with `git ls-files`; it is not
-# listed per file. select() adds zygo-scan alone (SCAN_CRATE) for a changed file outside crates/ and docs/; a change in
-# crates/ runs the owner's tests, and a docs-only change runs no test, as before.
+# listed per file. select() adds zygo-scan alone (SCAN_CRATE) for a changed file outside crates/ and docs/, and to
+# each selection that has one crate or more. Thus the scan runs for each change that runs a test. A change that selects
+# no crate (a file under docs/ that no table names, a file under crates/ outside every member) runs no scan, as before.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
 # docs/conformance.json, the docs/premises.md and docs/live-checks.md headers and fixtures/<client>/; these are listed.
 # The `crates/<crate>/...` paths that their evidence cites (the whole crates/<crate>/ folder for a cited test there)
@@ -185,7 +186,8 @@ SCAN_CRATE = "zygo-scan"
 def select(files, members, outside_reads=OUTSIDE_READS, alone_reads=(), scan_crate=SCAN_CRATE):
     """"all", or the set of member names to test (empty for none). A file under an `outside_reads` entry selects its
     crates and their dependents; a file under an `alone_reads` entry selects its crates only, added after the
-    dependents closure. A file outside crates/ and docs/ adds `scan_crate` alone, when it is a member."""
+    dependents closure. A file outside crates/ and docs/ adds `scan_crate` alone, when it is a member. A selection
+    that is not empty also gets `scan_crate` alone, when it is a member."""
     selected, alone = set(), set()
     for f in files:
         f = f.replace("\\", "/")
@@ -202,7 +204,10 @@ def select(files, members, outside_reads=OUTSIDE_READS, alone_reads=(), scan_cra
         for entry, crates in alone_reads:
             if under(f, entry):
                 alone.update(c for c in crates if c in members)
-    return dependents_closure(selected, members) | alone
+    out = dependents_closure(selected, members) | alone
+    if out and scan_crate in members:
+        out.add(scan_crate)
+    return out
 
 
 def render(selection):

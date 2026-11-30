@@ -80,6 +80,25 @@ class Select(unittest.TestCase):
         self.assertEqual(scope.render(scope.select(["crates/README.md"], self.members, TABLE, (), "solo")), "none")
         self.assertEqual(scope.render(scope.select(["scripts/x.sh"], self.members, TABLE, (), "nope")), "none")
 
+    def test_each_selection_that_is_not_none_holds_the_scan_crate(self):
+        # The scan reads every tracked file, so it runs with each selection that runs a test. "solo" is the scan crate.
+        def sel(files, alone=()):
+            return scope.render(scope.select(files, self.members, TABLE, alone, "solo"))
+
+        self.assertEqual(sel(["crates/core/src/lib.rs"]), "-p app -p core -p mid -p solo -p tool")
+        self.assertEqual(sel(["crates/app/src/main.rs"]), "-p app -p solo")
+        self.assertEqual(sel(["docs/shared.md"]), "-p app -p mid -p solo")
+        self.assertEqual(sel(["docs/only.md"], (("docs/only.md", ("core",)),)), "-p core -p solo")
+        # Added after the closure: a scan crate with dependents does not select them.
+        self.assertEqual(scope.render(scope.select(["crates/solo/x.rs"], self.members, TABLE, (), "core")),
+                         "-p core -p solo")
+        # A selection of none stays none; a scan crate that is not a member is not added.
+        self.assertEqual(sel(["docs/other.md"]), "none")
+        self.assertEqual(sel([]), "none")
+        self.assertEqual(scope.render(scope.select(["crates/app/src/main.rs"], self.members, TABLE, (), "nope")),
+                         "-p app")
+        self.assertEqual(sel(["Cargo.lock"]), "all")
+
     def test_ci_workflow_selects_all(self):
         self.assertEqual(self.sel([".github/workflows/ci.yml"]), "all")
         self.assertEqual(self.sel([".github/workflows/other.yml"]), "none")
@@ -175,7 +194,9 @@ class ConformanceReads(unittest.TestCase):
             self.assertIn("zygo-core", run(f), f)
         # The conformance read selects zygo-core alone, not its dependents: zygo-proxy and zygo-workspace depend on
         # zygo-core but not on zygo-hooks.
-        self.assertEqual(run("crates/zygo-hooks/src/token.rs"), ["zygo", "zygo-core", "zygo-hooks", "zygo-launch"])
+        # zygo-scan is in each selection that is not `none`.
+        self.assertEqual(run("crates/zygo-hooks/src/token.rs"),
+                         ["zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-scan"])
         # A src file of a crate that docs/conformance/*.toml does not cite, and whose dependents closure does not hold
         # zygo-core, does not select zygo-core. The cited set is read at run time, so new citations do not break this.
         root = repo_root()
@@ -210,6 +231,17 @@ class ConformanceReads(unittest.TestCase):
         self.assertEqual(run("scripts/install.sh"), "-p zygo-scan")
         self.assertEqual(run(".gitignore"), "-p zygo-scan")
         self.assertEqual(run("docs/x.md"), "none")
+
+    def test_scan_crate_runs_with_each_selection_of_the_real_workspace(self):
+        # Before zygo-scan, each of these files selected zygo, the owner of the scan then; the scan must still run.
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scope.py")
+        for f in ["crates/zygo-proxy/src/lib.rs", "docs/passthrough.md", "crates/zygo/src/main.rs",
+                  "docs/decisions/README.md"]:
+            out = subprocess.run([sys.executable, script, "--files", f], cwd=repo_root(), check=True,
+                                 capture_output=True, text=True).stdout.split()
+            crates = [out[i + 1] for i in range(0, len(out) - 1, 2) if out[i] == "-p"]
+            self.assertIn("zygo-scan", crates, f)
+            self.assertIn("zygo", crates, f)
 
 
 # ---- The outside-read table against the real crate sources ----
