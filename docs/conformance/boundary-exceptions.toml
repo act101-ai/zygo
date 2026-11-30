@@ -1,0 +1,10 @@
+# The exception list of the boundary check `client_boundary` (K§6.1.4; operator, 2026-11-25; K-D53).
+# Each entry names a place where a string literal equals a registered client name but does not branch on a client:
+# `file` (a path relative to the workspace root), an optional `item` (an item of that file), a one-line `reason` of at
+# most 300 characters, and `approved`. A change to this list is reviewed by the operator at PR #241.
+
+[[exception]]
+file = "crates/zygo-work/src/guards.rs"
+item = "claude_attribution"
+reason = "matches attribution text; does not branch on a client"
+approved = "operator, 2026-11-25"
