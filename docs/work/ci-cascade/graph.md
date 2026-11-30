@@ -18,7 +18,8 @@ Spec constraints (C = `docs/specs/2026-11-29-ci-result-cascade-design.md`):
 - The `test` and `premises` jobs hold no write token and keep `persist-credentials: false`. The `record` job and the prune job hold the write token, have no checkout and run no file of the repository; their scripts are inline — C§6.6; C§6.8; C§7.27
 - No expression is put into the text of the `record` script. Each input comes in through `env` or as a file — C§6.6
 - `record` never makes a run red and never stops a release: `continue-on-error: true`, and its script exits 0 in each case — C§6.6; C§7.16
-- The record read does not use `git ls-remote` — C§6.5; C§4 C-C8
+- The record read does not use `git ls-remote`, and no part of the mechanism uses the GraphQL API: GitHub GraphQL does not accept and does not return a ref below `refs/ci/` — C§6.5; C§4 C-C8; `results.md` (`result.p1_case1`, `result.p2`)
+- A token is never printed and is never in a remote URL. It goes to git as an `http.extraheader` in the environment — C§6.6; C§6.8
 - A rule that forbids the skip text is rejected. No node adds one. The pipeline removes the reason to skip — C§1 (operator)
 - No test tag is made, because a tag publishes — C§11.3 item 5
 - The build creates a ref only below `refs/ci/pass/` or `refs/ci/probe/`. Each probe ref is deleted after its check — C§6.5; C§12; C§11.3 item 2
@@ -60,7 +61,7 @@ Source: `CLAUDE.md` "Work graphs"; planning decisions D-20 and D-21 in `decision
 
 ## Review focus
 
-1. A failed record read taken as "no record": an HTTP failure, an answer with an `errors` member, an answer that lacks one alias — the plan holds each unit for each system, and a warning annotation is printed — test `C11.test_item_09` in CI-3 — C§6.6; C§11.1 item 9
+1. A failed record read taken as "no record": the fetch exits with a status that is not 0 (also the status 1 with no message, when no refspec matches), or the sentinel ref is missing after exit 0 — the plan holds each unit for each system, and a warning annotation is printed; a good read with the sentinel and no record ref is not a failed read — tests `C11.test_item_09`, `C11.test_missing_sentinel_is_a_failed_read` in CI-3; the runner proof in CI-8 (`item6`, `item1`) — C§6.6; C§11.1 item 9; C§12 P2
 2. A result line that can create a false record or a ref outside `refs/ci/pass/`: a unit name with `/`, a hash of 10 digits, an unknown system, four fields, a unit or a hash that the plan does not hold, an evidence commit that is not 40 hex digits, 54 valid lines — dropped with a warning and counted as dropped, or nothing is written; the job is green — tests `Record.test_bad_lines_are_dropped`, `Record.test_bad_evidence_commit_writes_nothing`, `Record.test_more_than_53_lines_writes_nothing` in CI-6; live item 5 in CI-8 — C§6.6; C§7.17
 3. `record` after a failed `scope` or a failed `scope-test` — it writes nothing — test `Record.test_failed_scope_or_scope_test_writes_nothing` in CI-6 — C§6.6; C§7.18; C§7.19
 4. A leg with one failed crate: the next crates run, the result list holds each crate that passed and not the failed one, the step fails at its end — test `Legs.test_failed_crate_does_not_stop_the_next_crates` in CI-5; live item 4 in CI-8, with a failed crate that sorts before one other planned crate — C§6.6; C§7.4
@@ -68,7 +69,7 @@ Source: `CLAUDE.md` "Work graphs"; planning decisions D-20 and D-21 in `decision
 6. A dependency cycle through a dev-dependency (C-C6) — each crate gets a hash and the computation ends — test `C11.test_item_06` in CI-3 — C§6.3; C§11.1 item 6
 7. An input that must not propagate: an alone input changes its crate only; a build input changes no `install` hash and no `premises` hash; a changed root tree id with the same crate directories changes the whole-tree crate only — tests `C11.test_item_03`, `C11.test_item_04`, `C11.test_item_07` in CI-3 — C§6.3; C§11.1 items 3, 4, 7
 8. Two different input sets that give the same hashed text (a path that looks like a crate name, an absent path against a present one) — each value has a label, and an absent path hashes as `absent` — tests `C11.test_labels_keep_input_sets_apart`, `C11.test_item_08` in CI-3 — C§6.3; C§11.1 item 8
-9. A mutation alias that fails: "the ref exists" is success; each other failure is a warning, does not stop the other aliases, and the script exits 0 — tests `Record.test_existing_ref_is_success`, `Record.test_failed_alias_is_a_warning_and_exit_0` in CI-6 — C§6.6; C§7.13; C§7.16
+9. A ref that the push does not create: a ref that exists at the same commit (up to date) is success; a ref that the server rejects is a warning and does not stop the other refs; a failed fetch of the evidence commit or a failed push is a warning; the script exits 0 in each case — tests `Record.test_existing_ref_is_success`, `Record.test_rejected_ref_is_a_warning_and_exit_0` in CI-6 — C§6.6; C§7.13; C§7.16
 10. Each unit has a record: `test_os` and `premises_os` are `[]` — test `C11.test_all_recorded_gives_empty_lists` in CI-3; the `if` of the two jobs in `Text.test_matrix_jobs_skip_an_empty_list` in CI-5; live item 1 in CI-8 — C§6.6
 11. A pull request from a fork — `record` does not start; the `if` of the job compares the head repository with this repository — test `RecordJob.test_if_compares_the_head_repository` in CI-6. No node makes a fork; the live item 9 is `notrun` — C§6.6; C§7.12
 12. The prune job with a prefix that is not one of the two values, with 501 old refs, with a ref that is gone already, and with the prefix `refs/ci/probe/` while `refs/ci/pass/` holds old refs — it stops; two batches; success; no ref below `refs/ci/pass/` is deleted — tests `Prune.test_bad_prefix_stops`, `Prune.test_501_refs_are_two_batches`, `Prune.test_missing_ref_is_success`, `Prune.test_probe_prefix_keeps_pass_refs` in CI-4 — C§6.8; C§7.27
@@ -76,12 +77,13 @@ Source: `CLAUDE.md` "Work graphs"; planning decisions D-20 and D-21 in `decision
 14. A result list written on Windows (line ends, the `bash` shell of the step) — each line has three fields and passes the validation — test `Legs.test_result_list_lines_have_three_fields_and_lf` in CI-5; live in CI-8: the full run has 0 dropped lines and one record for each planned pair of the three systems — C§6.6
 15. The store changes on one side only (the read from artifacts, the write to refs) — no state has this: one node changes all sides — test `Text.test_one_store_on_each_side` in CI-6 — C§12; global constraints
 16. The release call and the `ci` run on the same commit — they are in different concurrency groups and the two complete — test `Text.test_concurrency_group` in CI-5; live item 8 in CI-8 — C§6.7
+17. The token in a log or in a remote URL that git prints — no output line and no URL holds it; it comes to git through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0` — tests `C11.test_token_is_not_in_a_url_or_the_output` in CI-3, `Record.test_token_is_not_in_a_url_or_the_output` in CI-6, `Prune.test_token_is_not_in_a_url_or_the_output` in CI-4; live `item7` in CI-8 — C§6.6; C§6.8
 
 ## Nodes
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| CI-1 | Premise probes on a pull request: P1 cases 1 and 2, alias independence, P2, P3 by a stand-in; the one owner of the store and its methods | — | TODO | judgment | — |
+| CI-1 | Premise probes on a pull request: P1 cases 1 and 2, alias independence, P2, P3 by a stand-in; the one owner of the store and its methods | — | DONE | judgment | a1db4792, 58ff1ec9; acceptance: 8 result lines, no probe ref; run 46388848188 |
 | CI-2 | The scan test becomes the test target of the new workspace member `zygo-scan` | — | TODO | implementation | — |
 | CI-3 | `scope.py`: unit hashes, the record read and the plan output, with the tests of C§11.1 | CI-1, CI-2 | TODO | judgment | — |
 | CI-4 | `ci-prune.yml`: the daily deletion of old records, with a local test | CI-1 | TODO | judgment | — |
@@ -99,3 +101,5 @@ Source: `CLAUDE.md` "Work graphs"; planning decisions D-20 and D-21 in `decision
 |------|-------|
 | 2026-11-30 | Graph created from `docs/specs/2026-11-29-ci-result-cascade-design.md`. Planning decisions and author's calls: `decisions.md`. |
 | 2026-11-30 | Audit (pull request #302) applied: decisions G1 to G13, rows D-20 to D-27 of `decisions.md`. Three nodes added for the checks after the merge (CI-9, CI-10, CI-11). |
+| 2026-11-30 | CI-1 DONE (run 46388848188): GraphQL does not see refs below `refs/ci/`; write_method=push, read_method=rest, p1_case2=yes, p3=yes, store=refs. `origin/main` merged into the work branch. |
+| 2026-11-30 | Author's call (controller, D-31): read_method=fetch (one `git fetch` with a sentinel refspec), write by one `git push`, record names end with `/r`; REST is the P2 fallback. Spec C§6.5, C§6.6, C§6.8, C§7, C§11, C§12 rewritten; CI-3, CI-4, CI-6, CI-8 contracts follow. |
