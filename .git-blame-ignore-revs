@@ -1,0 +1,2 @@
+# style: reformat the tree with rustfmt (`cargo fmt --all`, no hand edits)
+b4d7c4484799383c366e545f726c1f621b75b941

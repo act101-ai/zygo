@@ -5,13 +5,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 - Build: `cargo build --release`. Toolchain: Rust 1.98 (`rust-toolchain.toml`).
+- Format: `cargo fmt --all` (`rustfmt.toml`). CI checks `cargo fmt --all --check`.
 - All tests: `cargo test --workspace --locked --no-fail-fast`
 - One crate: `cargo test -p zygo-proxy`
 - One test: `cargo test -p zygo-proxy --test passthrough <test_name>`
 - Install scripts: `sh scripts/test-install.sh` (macOS, Linux), `pwsh scripts/test-install.ps1` (Windows)
 - Docs checks: `sh scripts/check-premises.sh` (also in the CI `premises` job), `cargo test -p zygo-core --test conformance` (also in the workspace tests). Write `docs/conformance.md` and `docs/conformance.json` again: `ZYGO_WRITE_CONFORMANCE=1 cargo test -p zygo-core --test conformance conformance_tree`
 
-CI (`.github/workflows/ci.yml`) runs the cargo tests on ubuntu-latest only (it first installs `libdbus-1-dev` and `pkg-config`) and the install-script test on ubuntu-latest, macos-latest and windows-latest. The `scope` job selects the crates that the change touches plus their dependents, and the tests run for those only. The `scope-test` job runs the scope script tests (`python3 scripts/ci/scope_test.py`) on each run. The `premises` job (ubuntu-latest, macos-latest) runs the premise script tests and `sh scripts/check-premises.sh` when a file that it reads changed. A branch gets CI through its pull request only. Changes to `docs/**`, `README.md`, `CLAUDE.md` or `LICENSE` alone start no CI, except the docs files that the tests read: `docs/passthrough.md`, `docs/premises.md`, `docs/live-checks.md`, `docs/conformance.md`, `docs/conformance.json`, `docs/conformance/**`, `docs/specs/2026-11-18-zygo-design.md`, `docs/specs/2026-11-20-workspaces-design.md`.
+CI (`.github/workflows/ci.yml`) runs the cargo tests on ubuntu-latest only (it first installs `libdbus-1-dev` and `pkg-config`) and the install-script test on ubuntu-latest, macos-latest and windows-latest. The `scope` job selects the crates that the change touches plus their dependents, and the tests run for those only. The `scope-test` job runs the scope script tests (`python3 scripts/ci/scope_test.py`) on each run; the `fmt` job (ubuntu-latest) runs `cargo fmt --all --check` on each run. The `premises` job (ubuntu-latest, macos-latest) runs the premise script tests and `sh scripts/check-premises.sh` when a file that it reads changed. A branch gets CI through its pull request only. Changes to `docs/**`, `README.md`, `CLAUDE.md` or `LICENSE` alone start no CI, except the docs files that the tests read: `docs/passthrough.md`, `docs/premises.md`, `docs/live-checks.md`, `docs/conformance.md`, `docs/conformance.json`, `docs/conformance/**`, `docs/specs/2026-11-18-zygo-design.md`, `docs/specs/2026-11-20-workspaces-design.md`.
 
 ## Architecture
 

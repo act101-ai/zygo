@@ -2,9 +2,8 @@
 # rustfmt options that gave the smallest `cargo fmt --all --check` diff in a
 # search of the stable options (the table is in the pull request that added this file).
 #
-# The tree is not yet reformatted: `cargo fmt --all --check` still reports diffs,
-# and CI does not run it. Do not run `cargo fmt` on the full tree as part of
-# other work; the reformat is a change of its own.
+# The tree is formatted with these values: format with `cargo fmt --all`. CI checks
+# the format with `cargo fmt --all --check` (the `fmt` job in `.github/workflows/ci.yml`).
 
 # The edition of the workspace (`Cargo.toml`). `cargo fmt` supplies it; this line
 # gives the same edition to a direct `rustfmt` call.
