@@ -1,7 +1,7 @@
 # zygo: CI result cascade and blast-radius scope — design
 
 **Status:** proposed 2026-11-29
-**Scope:** `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/ci/`, one new workspace member. No change to the zygo binary.
+**Scope:** `.github/workflows/ci.yml`, `.github/workflows/release.yml`, one new workflow, `scripts/ci/`, one new workspace member. No change to the zygo binary.
 **Depends on:** pull request #299 (open on 2026-11-29). It removes the `test` job from `release.yml`. This design assumes that #299 is merged.
 
 Each decision has a mark. **(operator)**: the operator made the decision. **(author)**: the author made it; the operator can change it before approval. Code references are `file:line` at commit `72436b6e`. `C§n` is a section of this document.
@@ -35,12 +35,12 @@ Measured times of one full run: `test` 15 minutes on Ubuntu, 19 minutes on Windo
 - **C-G4** A release needs no skip marker and repeats no passed test.
 - **C-G5** The cost of the scope decision does not grow with the size of the source code.
 - **C-G6** Each failure of the mechanism causes more tests, never fewer.
+- **C-G7** The cost of the record read does not grow with the number of stored records, and the number of stored records has a limit.
 
 ## 3. Non-goals
 
 - Faster individual tests and a faster premise suite. A separate pull request does this work.
 - A scope smaller than a crate (C§8).
-- Deletion of old pass records. C§6.8 gives the cost and the trigger to start that work.
 - Runner image changes as an input. This is the same as today. The schema constant (C§6.3) is the manual reset.
 - Cargo feature unification. A crate that is tested together with a different set of crates can build with different features. This is true today too. Example: `crates/zygo/Cargo.toml:8,47` enables `test-hooks` in five other crates when `zygo` is in the selection.
 - Protection against a test that passes one time by chance. Such a pass gets a record, as it gets a merge today.
@@ -54,7 +54,8 @@ Measured times of one full run: `test` 15 minutes on Ubuntu, 19 minutes on Windo
 - **C-C5** On a `pull_request` event, `actions/checkout` gives the merge commit of the pull request head and the base branch. Thus `HEAD` in a pull request run is the tree that a merge makes, if `main` does not move.
 - **C-C6** The workspace has a dependency cycle through a dev-dependency: `zygo-results` needs `zygo-mcp` (`crates/zygo-results/Cargo.toml:23`, under `[dev-dependencies]` at line 20) and `zygo-mcp` needs `zygo-results` (`crates/zygo-mcp/Cargo.toml:10`). A hash that is defined by recursion on dependencies does not end.
 - **C-C7** One workspace member is not in `crates/`: `zygo-test-edits` in `tools/test-edits` (`Cargo.toml:18`).
-- **C-C8** `git ls-remote <remote> <pattern>` filters on the client. Git 2.56.1 sends `command=ls-refs` with no `ref-prefix` line, so the server sends each ref of the repository (309 refs, 1.2 s, measured 2026-11-29).
+- **C-C8** `git ls-remote <remote> <pattern>` filters on the client. Git 2.56.1 sends `command=ls-refs` with no `ref-prefix` line, so the server sends each ref of the repository (309 refs, 1.2 s, measured 2026-11-29). `git fetch` with a refspec does send `ref-prefix` (same trace method).
+- **C-C9** The `ci` workflow had 171 runs on 2026-11-28 and 103 runs on 2026-11-29. A record store with no deletion grows by the records of each such run.
 
 ## 5. Terms
 
@@ -89,7 +90,8 @@ It replaces the diff-base logic of the `scope` job (`ci.yml:71-106`: `BASE_REF`,
     v
  scope (Ubuntu, read token)
     hash each unit from the object ids of HEAD
-    read refs/ci/pass/*            -- read fails: plan = run all
+    read the records of these hashes by exact name, one GraphQL request
+                                   -- read fails: plan = run all
     plan = units with no record, for each system
     |
     +--> test leg, one for each system with a crate or install unit in its plan
@@ -104,6 +106,9 @@ It replaces the diff-base logic of the `scope` job (`ci.yml:71-106`: `BASE_REF`,
     |
     v
  a later run on any ref with the same hashes finds the records and runs no leg
+
+ ci-prune (weekly; write token; default branch only)
+    delete each record whose evidence commit is older than 14 days
 ```
 
 ### 6.2 Units
@@ -192,19 +197,35 @@ The evidence commit is the pull request head commit (`github.event.pull_request.
 
 Reasons:
 
-- One request reads all records: `git ls-remote origin 'refs/ci/pass/*'`. It needs no token (C-C4).
+- A record has an exact name that the reader can compute. The reader asks for the names that it needs and for no other (C§6.6). The read cost depends on the number of units, not on the number of stored records.
 - A record is not scoped to a branch. An Actions cache that a pull request run makes cannot be read from `main` or from a tag, so the cache cannot carry a result forward.
-- A record does not expire.
+- A record does not expire by a rule of the platform. Its life is set by this design (C§6.8).
 - A record names its evidence commit.
 - A ref outside `refs/heads/` and `refs/tags/` starts no workflow, and a default clone does not fetch it. The `main` ruleset targets the default branch only (C-C2), so it does not apply.
 
-The pattern of `git ls-remote` does not filter on the server (C-C8). The read cost grows with the total number of refs of the repository. C§6.8 gives the limit.
+The record read does not use `git ls-remote`: its pattern does not filter on the server (C-C8), so its cost grows with the total number of refs of the repository.
 
 ### 6.6 Who reads and who writes
 
 **D7 (author).**
 
-**`scope` job** (read token, Ubuntu). It computes all unit hashes, reads the records and writes the plan. Outputs:
+**`scope` job** (read token, Ubuntu). It computes all unit hashes first. This gives at most 53 record names. Then it reads those records and writes the plan.
+
+The read is one GraphQL request with one alias for each name:
+
+```
+query {
+  repository(owner: "<owner>", name: "<repo>") {
+    r0: ref(qualifiedName: "refs/ci/pass/<system>/<unit>/<hash>") { target { oid } }
+    r1: ref(qualifiedName: "refs/ci/pass/<system>/<unit>/<hash>") { target { oid } }
+    ...
+  }
+}
+```
+
+An alias with the value `null` means: no record. An alias with a target means: recorded at that commit. The request uses the workflow token (`contents: read`); GraphQL accepts no request without a token. A pull request from a fork has a read token, so its read works too.
+
+Outputs:
 
 | Output | Content |
 |---|---|
@@ -212,9 +233,9 @@ The pattern of `git ls-remote` does not filter on the server (C-C8). The read co
 | `test_os` | JSON list of the matrix values with a non-empty `args` or `install` true. |
 | `premises_os` | JSON list of the matrix values with `premises` true. |
 
-The job prints a table, also to the job summary: unit, system, hash, and `recorded at <commit>` or `run`. It prints the number of record refs and the time of the read.
+The job prints a table, also to the job summary: unit, system, hash, and `recorded at <commit>` or `run`.
 
-If the read fails after three tries, the plan holds each unit for each system, and the job prints a warning annotation.
+The read fails when the request fails, when the answer has an `errors` member, or when an alias is not in the answer. After three failed tries, the plan holds each unit for each system, and the job prints a warning annotation. The job never takes a failed read as "no record for some names".
 
 **`test` and `premises` jobs.** As today, with these changes: the matrix is `fromJSON` of `test_os` or `premises_os`; the job has `if: <list> != '[]'` (an empty matrix is an error); each step condition reads `fromJSON(needs.scope.outputs.plan)[matrix.os]` in place of the global `sel` and `install` (`ci.yml:130,143-158,166`). They hold no write token and keep `persist-credentials: false`.
 
@@ -225,7 +246,7 @@ If the read fails after three tries, the plan holds each unit for each system, a
 - It writes nothing unless `scope` and `scope-test` concluded `success`. A failed `scope-test` means that the input table can be incomplete (`ci.yml:116-119`), so a hash from that tree proves nothing.
 - It reads the jobs of this run attempt: `GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{run_attempt}/jobs`. It finds a leg by the end of the job name, `test (<matrix value>)` or `premises (<matrix value>)`, because a called workflow puts the name of the calling job before it (`ci / test (ubuntu-latest)`).
 - For each leg that concluded `success`, it creates the refs for the units of that leg in the plan. One failed crate fails the leg, so a failed leg gives no record.
-- The write is one `git push` of all refs. The job makes an empty repository, fetches the evidence commit only (`--depth=1 --filter=tree:0`) and pushes it to each ref name. Then it reads the refs again. The job passes when each wanted ref exists, with any target. A ref that exists already is success.
+- The write is one `git push` of all refs. The job makes an empty repository, fetches the evidence commit only (`--depth=1 --filter=tree:0`) and pushes it to each ref name. The job passes when the push accepts each ref. If the push refuses a ref, the job reads that name with the exact read of the `scope` job and passes when the ref exists, with any target. A ref that exists already is success.
 - If the job fails, the missing records do not exist and the next run tests those units again. The run is red; a re-run of the failed job repeats the write only.
 
 If Dependabot is enabled later, its pull requests get a read token on a same-repository branch. The condition of the job then also excludes `github.actor == 'dependabot[bot]'`. The repository has no Dependabot configuration today.
@@ -255,13 +276,30 @@ publish
 
 One full test run in place of three.
 
-### 6.8 Growth of the record set
+### 6.8 Deletion of old records
 
-A run writes at most 53 records, and only for hashes that are new. The read cost is linear in the number of refs (C-C8).
+**D10 (operator).** Deletion is part of this design. A scheduled workflow deletes each record whose evidence commit has a committer date older than 14 days.
 
-Measured on 2026-11-28 and 2026-11-29: 171 and 103 `ci` runs a day. If a run writes 30 records, the set grows by about 3,000 refs a day.
+The failure that it prevents: a ref count with no limit. A run writes up to 53 refs, and nothing else removes them. A repository with a very large number of refs is slow for each operation that lists refs (`git ls-remote`, a mirror clone, the pages and the API of the host).
 
-Trigger **(author)**: the deletion work starts when the read in the `scope` job takes more than 5 seconds, or when the repository has more than 100,000 record refs, whichever is first. The `scope` job prints the two values in each run (C§6.6). At the measured rate this is about 5 weeks after the first record. The deletion work is thus the next work item after this one. It is not part of this design, and no part of this design depends on it: a deleted record causes one more test run of its unit, and nothing else.
+The workflow, `.github/workflows/ci-prune.yml`:
+
+- Triggers: `schedule`, one time a week, and `workflow_dispatch` with one input `days` (default 14). GitHub runs a schedule from the default branch only.
+- One job on Ubuntu with `permissions: contents: write`. No checkout. It runs no file of the repository; its script is inline.
+- A concurrency group `ci-prune`, so two runs do not overlap.
+- List: the job makes an empty repository and fetches `refs/ci/pass/*` with `--filter=tree:0`. The fetch sends a ref prefix (C-C8), so the server sends the record refs only, and the filter gives commits without their files. `git for-each-ref` then gives each ref name with the committer date of its target. The fetch gives the names and the dates in one step; the REST matching-refs endpoint or `git ls-remote` gives the names only.
+- Delete: `git push --delete` for the old refs, in batches of 500 names. A ref that is gone already is success for that ref.
+- The job prints the number of refs found, deleted and kept.
+- If the job fails, the refs stay and the next run of the workflow deletes them. The record read (C§6.6) does not get slower.
+
+Cost: one small workflow. A deleted record causes one more test run of its unit, which is the safe direction (C-G6). The age is the age of the evidence commit, not the age of the record. Two effects follow:
+
+- A unit that no change touches is tested again about every 14 to 21 days, because its record points to an old commit. This also finds a break from a new runner image.
+- A tag on a commit that is older than 14 days can find no records. That release runs the tests one time, then builds.
+
+Expected count: the `ci` workflow had 171 and 103 runs a day (C-C9). With 30 records a run, the set grows by about 3,000 refs a day. The steady count is then about 42,000 refs after a deletion run (14 days) and about 63,000 before the next one (21 days). The figure of 30 records a run is an assumption. The builder measures it: the `record` job prints the number of refs that it wrote, and the prune job prints its counts. The count does not change the cost of the record read.
+
+With the artifact fallback of P1 this workflow is not built: the 90-day retention of artifacts is the deletion.
 
 ## 7. Flows
 
@@ -291,7 +329,7 @@ Trigger **(author)**: the deletion work starts when the read in the `scope` job 
 
 **7.13 A cancelled run.** A new commit on a pull request cancels the old run (`ci.yml:45`). `record` has `always()`, so it can run and write the refs of the legs that concluded `success` before the cancel. Those refs are true.
 
-**7.14 The record read fails.** The plan holds all units (C§6.6). The run is a full run. `record` writes as usual, and a ref that exists already is success.
+**7.14 The record read fails.** The request fails, or the answer is not complete. The plan holds all units (C§6.6). The run is a full run. `record` writes as usual, and a ref that exists already is success.
 
 **7.15 The record write fails.** No ref, or some refs. Each ref that exists is true, because the push is made only for passed legs. The next run tests the units with no ref.
 
@@ -299,7 +337,17 @@ Trigger **(author)**: the deletion work starts when the read in the `scope` job 
 
 **7.17 A docs change that is an input of a unit.** The paths filters stay (D8), so a change to only `README.md` or to a file in `docs/specs/` starts no CI. But `zygo-proxy` reads `README.md` (`scope.py:58`), and `premises` reads `docs/specs/` and `docs/work/<program>/nodes/` (`ci.yml:101`). The hash of that unit is new, so the next CI run of any change tests the unit. Today that test never runs for such a change. The design closes this hole; the next pull request pays the time. This document is such a change: the first run after its merge runs `premises`.
 
-**7.18 Trust boundary.** A person with write access can create a false record with `git push`. That person can already change the workflow, so the record adds no new power. A pull request from a same-repository branch runs the `ci.yml` of that branch, with the write token in `record`; this needs write access too. A fork cannot write: its token is read-only and `record` does not start. The `test` and `premises` jobs run repository code and hold no write token. The `record` job holds the write token and runs no repository code.
+**7.18 A record is deleted before a read.** The unit has no record. The next run with that hash tests the unit and writes a new record. This is the usual case for a unit that no change touched for 14 days. After a deletion run, some open pull requests can test the same unit at the same time; this is 7.11.
+
+**7.19 A record is deleted after the `scope` read of a run.** The plan of that run does not hold the unit, and the run uses nothing else from the record. The result of the run is correct: the record was true when the job read it. The next run finds no record and tests the unit.
+
+**7.20 A deletion at the same time as a write.** The prune job lists the refs one time and deletes from that list. A ref that `record` creates after the list is not in the list and stays. A ref that the prune job deletes and that `record` then creates again is a new, true record. One case makes a red run: the push of `record` is refused for a ref (7.11), and the prune job deletes that ref before `record` reads it. This needs an evidence commit older than the limit and two runs at the same moment. A re-run of `record` writes the ref.
+
+**7.21 Two prune runs, or a prune run that stops in the middle.** The concurrency group prevents two runs at the same time. A run that stops leaves the remaining refs; they are true records, and the next run deletes them.
+
+**7.22 The prune workflow does not run.** GitHub disables a schedule in a public repository with no activity for 60 days. The ref count then grows again. The record read stays at one request for at most 53 names. An operator starts the workflow by hand.
+
+**7.23 Trust boundary.** A person with write access can create a false record with `git push`. That person can already change the workflow, so the record adds no new power. A pull request from a same-repository branch runs the `ci.yml` of that branch, with the write token in `record`; this needs write access too. A fork cannot write: its token is read-only and `record` does not start. The `test` and `premises` jobs run repository code and hold no write token. The `record` job holds the write token and runs no repository code. The prune job holds a write token too; it runs from the default branch only (a schedule, or a manual start by a person with write access) and runs no repository code. A false start of the prune job can only delete records, which causes tests.
 
 ## 8. Alternatives rejected
 
@@ -312,6 +360,9 @@ Trigger **(author)**: the deletion work starts when the read in the `scope` job 
 | Remove the `push: main` trigger | Incorrect when `main` moved under the pull request: no run tested that merged tree (C§7.7). |
 | A `workflow_dispatch` trigger on the release as a bypass (closed pull request #297) | It treats the symptom. |
 | A scope smaller than a crate (one unit for each test binary) | Cargo gives no sound input set for one test binary. The slow binaries of crate `zygo` are a separate work item. |
+| One `git ls-remote` for the record read | Its pattern does not filter on the server (C-C8). The cost grows with each ref of the repository, records and pull request refs. |
+| No deletion of records | About 3,000 new refs a day at the measured run rate (C§6.8), with no limit. |
+| Deletion by the age of the record, not of the evidence commit | A ref has no creation date. The date would need a second store or an object for each record. |
 | One REST call for each ref in `record` | Up to 53 write requests in one run, about 3,000 a day at the measured rate. GitHub limits the rate of write requests. One `git push` is one request. REST stays the fallback of P1. |
 | Record hashes from the direct dependencies of a crate | The workspace has a dependency cycle (C-C6). |
 
@@ -320,6 +371,7 @@ Trigger **(author)**: the deletion work starts when the read in the `scope` job 
 | File | Change |
 |---|---|
 | `.github/workflows/ci.yml` | `workflow_call` trigger; new `scope` step and outputs; matrix and conditions from the plan; new `record` job; concurrency group; comments. |
+| `.github/workflows/ci-prune.yml` | New. The weekly deletion of old records (C§6.8). |
 | `.github/workflows/release.yml` | New `ci` job that calls `ci.yml` with the two permissions; `build` gets `needs: ci`. |
 | `scripts/ci/scope.py` | Hashes, record read, plan and table. `SCHEMA`, the whole-tree table and the global input lists come in. `SCAN_CRATE`, `select()`, `changed_files()` and the diff modes go away. |
 | `scripts/ci/scope_test.py` | Tests of C§11.1 in place of the `select()` tests. The three `OutsideReads` tests stay; the cover test takes a whole-tree crate as covered. |
@@ -337,6 +389,7 @@ Trigger **(author)**: the deletion work starts when the read in the `scope` job 
 - If `scope.py` or an inline script holds the record read. The record write is inline in `ci.yml` (C§6.6).
 - `--workspace` or the full `-p` list when each member is in the plan. The two select the same packages.
 - The number of tries and the wait between tries of the record read (C§6.6 gives three tries).
+- The day and the hour of the weekly schedule, and the tool for the GraphQL request (`gh api graphql` or `curl`).
 - Explicit `name:` values for the legs, if the builder wants a simpler match in `record`.
 
 ## 11. Acceptance
@@ -352,8 +405,9 @@ Trigger **(author)**: the deletion work starts when the read in the `scope` job 
 5. The same input gives the same hashes on each call.
 6. A graph with a dependency cycle gives a hash for each crate.
 7. A changed root tree id changes the hash of the whole-tree crate. A change with the same crate directories changes no other crate hash.
-8. An absent path and an empty read of the records each give a defined result: `absent` in the hash, and a plan with all units.
-9. `test_table_covers_every_outside_read` passes on the real sources.
+8. An absent path gives `absent` in the hash.
+9. The record query for a plan holds one alias for each (unit, system) pair and no other ref name. An answer with all aliases `null` gives a plan with all units. An answer with an `errors` member or with a missing alias is a failed read.
+10. `test_table_covers_every_outside_read` passes on the real sources.
 
 `cargo test -p zygo-scan` exits 0. `cargo test -p zygo --test forbidden_content` exits with an error (no such target).
 
@@ -369,6 +423,8 @@ Trigger **(author)**: the deletion work starts when the read in the `scope` job 
 4. A commit that makes one test fail on one system only: `git ls-remote origin 'refs/ci/pass/<system>/*'` shows no ref with a hash of that run for that system, and shows the refs for the other two systems.
 5. A change to one file of a crate with no dependents (`tools/test-edits/`): each system has one test leg, and the `Test` step runs `-p zygo-scan -p zygo-test-edits` only.
 6. A pull request from a fork: `record` is `skipped`.
+7. The log of the `scope` job shows one GraphQL request for the record read and no `git ls-remote`.
+8. Deletion. The builder makes two probe refs: `refs/ci/pass/probe/old/<hash>` to a commit of `main` with a committer date older than 14 days, and `refs/ci/pass/probe/new/<hash>` to the head of `main`. Then `gh workflow run ci-prune.yml` and, after the run, `git ls-remote origin 'refs/ci/pass/probe/*'` shows the `new` ref only. If `main` has no commit that is 14 days old, the builder gives the input `days` a value between the ages of the two commits. The builder deletes the `new` ref.
 
 ## 12. Premises not confirmed
 
@@ -378,8 +434,9 @@ The builder checks P1 first, before all other work. The check: a pull request fr
 |---|---|---|
 | **P1a** A workflow token with `contents: write`, on a `pull_request` event of a same-repository branch, can create a ref under `refs/ci/` with `git push` to a commit that is on `main`. | D6 and D7 as written. | Try `POST /repos/{owner}/{repo}/git/refs`. If that works, `record` uses it, one call for each ref, and takes HTTP 422 "Reference already exists" as success. If that fails too: records are artifacts. Each leg uploads one artifact for each unit, name `pass.<system>.<unit>.<hash>`, as its last step. `scope` reads with `GET /repos/{owner}/{repo}/actions/artifacts?name=<name>` and takes an artifact only when the head repository of its run is this repository. Retention is 90 days. The `record` job and the write permission go away. All other decisions hold. |
 | **P1b** The same write works when the evidence commit changes a file in `.github/workflows/` (the probe pull request is such a commit). | D6 as written. | The `scope` job uses `fetch-depth: 2` and sets an output when the pull request changes a file in `.github/workflows/` (`git diff --quiet HEAD^1 HEAD -- .github/workflows`). `record` then writes nothing and prints a notice. The push run on `main` tests in full one time and records with `github.sha`, which is on `main`. Such a change makes each hash new (C§7.16), so the cost is one more full run for a workflow change only. |
-| **P2** `git ls-remote origin 'refs/ci/pass/*'` returns the record refs on a runner, with no credential. | D6 as written. | `scope` reads with `GET /repos/{owner}/{repo}/git/matching-refs/ci/pass/` and the read token, with pagination. |
+| **P2** A GraphQL `ref(qualifiedName:)` lookup returns a ref under `refs/ci/` with the default read token. The builder checks it with the probe ref of P1. | D7 as written. | `scope` reads with `GET /repos/{owner}/{repo}/git/ref/ci/pass/<system>/<unit>/<hash>` for each name: at most 53 read requests, HTTP 404 means no record. If this read does not work too: the plan holds all units in each run (safe direction), and the builder stops and reports, because no cascade is then possible with refs; the artifact fallback of P1 applies. |
 | **P3** When jobs inside a called workflow are skipped and no job failed, the calling job has the result `success`, and `build` with `needs: ci` runs. | D8 as written. | `build` gets `if: ${{ !failure() && !cancelled() }}`. |
+| **P4** A scheduled workflow with `contents: write` can delete a ref under `refs/ci/` with `git push --delete`. Acceptance 11.2 item 8 decides it. | D10 as written. | The job deletes with `DELETE /repos/{owner}/{repo}/git/refs/ci/pass/...`, one request for each ref, and stops a run at 500 deletions; the next run continues. |
 
 ## 13. Open questions
 
