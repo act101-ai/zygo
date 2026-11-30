@@ -20,3 +20,12 @@ This section is part of the contract.
 - With today's `ci.yml`, the pattern `*" -p zygo "*` (`ci.yml:107`) does not match `-p zygo-scan`. This node changes no workflow file.
 
 ## Plan
+
+Premise check, 2026-11-30: `tests/forbidden_content.rs` has six tests and the imports `regex`, `sha2`, `hex`, `walkdir`, `tempfile` and `zygo_config`; it has no difference from `origin/main` `6fb7d606`. The contract applies as written.
+
+- [ ] 1. Tests first: `scope_test.py` expects `-p zygo-scan` for a changed file outside `crates/` and `docs/` (line 210, line 211) and its text at line 73 names the new owner. Run `python3 scripts/ci/scope_test.py`: it fails.
+- [ ] 2. Add the member: `crates/zygo-scan/Cargo.toml` (dev-dependencies `regex`, `sha2`, `hex`, `walkdir`, `tempfile`, `zygo-config`; test target `forbidden_content` with `path = "../../tests/forbidden_content.rs"`), an empty `crates/zygo-scan/src/lib.rs`, the member line in `Cargo.toml`. Remove the `[[test]]` entry from `crates/zygo/Cargo.toml`. Let cargo write `Cargo.lock`.
+- [ ] 3. `scope.py`: `SCAN_CRATE = "zygo-scan"`; the `OUTSIDE_READS` line for `tests/forbidden_content.rs` names `zygo-scan`; the text at line 19 and lines 39 to 41 names the new owner.
+- [ ] 4. `CLAUDE.md`: a line for `zygo-scan` in the crate list; line 36 names `crates/zygo-scan`.
+- [ ] 5. Run each Acceptance command alone.
+- [ ] 6. Verification floor: `cargo test --workspace --locked --no-fail-fast`, `python3 scripts/ci/scope_test.py`, `cargo test -p zygo-scan`.
