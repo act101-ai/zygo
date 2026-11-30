@@ -159,8 +159,10 @@ jobs:
         run: pwsh scripts/test-install.ps1
   # The premise test scripts (TF-2): POSIX sh, python3, cc; unix only, so no Windows. They use stubs
   # and 127.0.0.1 only; no real agent runs. No case passes or fails by wall-clock time; the job
-  # timeout is a backstop only. The step `Premise check tests` runs on Ubuntu only: the suite takes about 60 minutes
-  # on the macOS runner. All other steps, with `Premise check`, run on the two operating systems.
+  # timeout is a backstop only. The step `Premise check tests` runs on Ubuntu only: the suite took about 60 minutes
+  # on the macOS runner (19 minutes on Ubuntu) before check-premises.sh and the suite started fewer processes; its
+  # time on the macOS runner is not measured since that change. All other steps, with `Premise check`, run on the two
+  # operating systems.
   premises:
     needs: scope
     if: needs.scope.outputs.premises == 'true'

@@ -14,9 +14,9 @@ OUT=""
 RC=0
 N=0
 
-# TCP_TIMES=1 (off by default; a report, not a test): mk and each check-premises.sh run print
-# "test-check-premises: time <seconds> <step> <case>" on stderr (mk runs in $(...), so the next
-# "other" step includes it).
+# TCP_TIMES=1 (off by default; a report, not a test): mk_pristine (step "pristine"), mk and each
+# check-premises.sh run print "test-check-premises: time <seconds> <step> <case>" on stderr (mk runs
+# in $(...), so the next "other" step includes it).
 TCP_T0=""
 tick() {
     [ "${TCP_TIMES:-}" = 1 ] || return 0
@@ -31,11 +31,23 @@ fail() {
     exit 1
 }
 
-# mk <name>: a copy tree $T/<name> with the script, its helpers, the fixtures and the documents
-# it reads, at the same relative paths, and fixtures/codex (made when the tree has none); prints its path.
-mk() {
+# The pristine tree $PR: one copy of the script, its helpers, the fixtures and the documents it reads,
+# at the same relative paths, made one time. mk gives each case its own tree from it. No case writes
+# to $PR.
+PR="$T/.pristine"
+# OWN: the files of fixtures/ and scripts/premises/ that a case writes to in place (`>` or `>>` to the
+# file that is there). mk gives the case its own copy of each. Every other file of those two
+# directories is a hard link to the pristine file (when cp can make one), so a case must replace such
+# a file (edit, mv, rm) and not write into it; pristine_guard fails the suite when a case writes into one.
+OWN="fixtures/claude-code/settings-schema.json fixtures/codex/config.schema.json
+    fixtures/codex/config.schema.source.txt fixtures/opencode/help.txt scripts/premises/live-claude.sh"
+# LINK: the cp option that makes a hard link for each file (set by mk_pristine), or nothing.
+LINK=""
+
+# mk_pristine: makes $PR and its checksum list $PR.sums, and sets LINK.
+mk_pristine() {
     tick other
-    d="$T/$1"
+    d=$PR
     mkdir -p "$d/scripts" "$d/docs/specs"
     cp "$ROOT/scripts/check-premises.sh" "$d/scripts/"
     cp -RP "$ROOT/scripts/premises" "$d/scripts/"
@@ -51,7 +63,51 @@ mk() {
         [ -f "$ROOT/$f" ] || continue
         mkdir -p "$d/$(dirname "$f")" && cp "$ROOT/$f" "$d/$f"
     done
-    mkdir -p "$d/fixtures/codex"
+    # The shared files get an old modification time and the stamp file a time one minute after it, so
+    # a file that a case writes into is newer than the stamp (pristine_guard) on any file system.
+    find "$d/fixtures" "$d/scripts/premises" -type f -exec touch -t 200001010000 {} + || fail "touch failed in the pristine tree"
+    touch -t 200001010001 "$PR.stamp" || fail "no stamp file"
+    pristine_sums > "$PR.sums" || fail "no checksum list of the pristine tree"
+    # cp -l (GNU, FreeBSD and macOS cp; not in POSIX) is used only when a trial shows that it makes a
+    # hard link (the link count of the trial file is then 2 or more). TCP_CLONE=copy: copies only.
+    if [ "${TCP_CLONE:-}" != copy ] && cp -RPl "$d/scripts/check-premises.sh" "$T/.trial" 2>/dev/null; then
+        # shellcheck disable=SC2012
+        [ "$(ls -ld "$T/.trial" | awk '{ print $2 }')" -ge 2 ] 2>/dev/null && LINK=-l
+    fi
+    rm -f "$T/.trial"
+    tick pristine
+}
+
+# pristine_sums: prints the checksum, size and path of each shared file of $PR, in sorted order.
+pristine_sums() {
+    (cd "$PR" && find fixtures scripts/premises -type f -exec cksum {} + | LC_ALL=C sort)
+}
+
+# pristine_guard: fails when a shared file of $PR is newer than the stamp: a case wrote into a hard
+# link, so the file changed for each later case too. Each run of the script calls it first.
+pristine_guard() {
+    g=$(find "$PR/fixtures" "$PR/scripts/premises" -type f -newer "$PR.stamp" 2>&1)
+    [ -z "$g" ] || { OUT=$g; fail "a case wrote into a file of the pristine tree (give the case its own copy: add the file to OWN)"; }
+}
+
+# mk <name>: a tree $T/<name> for one case, from the pristine tree: its own copy of the script, of the
+# documents and of the OWN files; each other file of fixtures/ and scripts/premises/ is a hard link
+# (a copy when LINK is empty); and fixtures/codex (made when the tree has none). Prints its path.
+mk() {
+    tick other
+    d="$T/$1"
+    mkdir -p "$d/scripts" "$d/fixtures/codex"
+    cp "$PR/scripts/check-premises.sh" "$d/scripts/"
+    # shellcheck disable=SC2086
+    cp -RP $LINK "$PR/scripts/premises" "$d/scripts/"
+    # shellcheck disable=SC2086
+    cp -RP $LINK "$PR/fixtures" "$d/"
+    cp -RP "$PR/docs" "$d/"
+    if [ -n "$LINK" ]; then
+        for f in $OWN; do
+            [ -f "$PR/$f" ] && rm -f "$d/$f" && cp "$PR/$f" "$d/$f"
+        done
+    fi
     tick mk
     echo "$d"
 }
@@ -140,6 +196,7 @@ pin_codex() {
 
 # run <dir>: runs the copy's script; N2_FORBIDDEN_NAMES is cleared, so no case inherits it from the caller.
 run() {
+    pristine_guard
     tick other
     OUT=$(unset N2_FORBIDDEN_NAMES; sh "$1/scripts/check-premises.sh" 2>&1)
     RC=$?
@@ -150,6 +207,7 @@ run() {
 # run_names <dir> <names> [<shell>]: as run, with N2_FORBIDDEN_NAMES set to the names for the script,
 # run by the shell (default sh).
 run_names() {
+    pristine_guard
     tick other
     OUT=$(N2_FORBIDDEN_NAMES="$2" "${3:-sh}" "$1/scripts/check-premises.sh" 2>&1)
     RC=$?
@@ -184,6 +242,7 @@ expect_fail_prefix() {
 # stderr in place of a silent death.
 ERR=""
 run_split() {
+    pristine_guard
     tick other
     if [ "${4:-}" = nopipe ]; then
         OUT=$( (trap '' PIPE; export N2_FORBIDDEN_NAMES="$2"; exec "$3" "$1/scripts/check-premises.sh") 2>"$T/err")
@@ -213,6 +272,8 @@ expect_fail_alone() {
     expect_no_stderr
     expect_fail "$1"
 }
+
+mk_pristine
 
 CASE="real tree"
 D=$(mk real)
@@ -1507,8 +1568,9 @@ run "$D"
 expect_ok
 # F2: sed shims for the drop scripts of scan, cx_scan and env_scan only (each script holds "omitted");
 # every other sed call runs the real sed (SED_REAL). sedfail: the drop sed fails on a planted line
-# (the x-api-key line of xk.txt, or a line that holds the word zzplant), so the line must count as a
-# hit (fail closed). sedbsd: as BSD sed in a UTF-8 locale, the drop sed fails on a byte that is not
+# (the x-api-key line of xk.txt, or a line that holds the word zzplant; the planted line can be any
+# line of the input, because the script also gives all the hit lines to one sed run), so the line must
+# count as a hit (fail closed). sedbsd: as BSD sed in a UTF-8 locale, the drop sed fails on a byte that is not
 # UTF-8 unless LC_ALL is C, so the drop step must run with LC_ALL=C.
 SED_REAL=$(command -v sed)
 mkdir -p "$T/sedfail" "$T/sedbsd"
@@ -1516,7 +1578,9 @@ cat > "$T/sedfail/sed" <<'SHIM'
 #!/bin/sh
 case "$*" in *omitted*)
     in=$(cat)
-    case "$in" in fixtures/codex/xk.txt:* | *zzplant*) exit 1 ;; esac
+    case "
+$in" in *"
+"fixtures/codex/xk.txt:* | *zzplant*) exit 1 ;; esac
     printf '%s\n' "$in" | "$SED_REAL" "$@"
     exit ;;
 esac
@@ -1537,6 +1601,7 @@ SHIM
 chmod +x "$T/sedfail/sed" "$T/sedbsd/sed"
 # run_shim <dir> <shim dir>: as run, with the shim dir first on PATH.
 run_shim() {
+    pristine_guard
     tick other
     OUT=$(unset N2_FORBIDDEN_NAMES; SED_REAL="$SED_REAL" PATH="$2:$PATH" sh "$1/scripts/check-premises.sh" 2>&1)
     RC=$?
@@ -1620,6 +1685,7 @@ SHIM
 chmod +x "$T/grepfail/grep"
 # run_grepfail <dir> <GF_A> <GF_B> [<names>]: as run_names, with the grepfail shim first on PATH.
 run_grepfail() {
+    pristine_guard
     tick other
     OUT=$(N2_FORBIDDEN_NAMES="${4:-}" GREP_REAL="$GREP_REAL" GF_A="$2" GF_B="$3" PATH="$T/grepfail:$PATH" sh "$1/scripts/check-premises.sh" 2>&1)
     RC=$?
@@ -1722,5 +1788,10 @@ case "$(printf '%s\n' "$OUT" | tail -n 1)" in
     'rescrub tests: ok ('*) ;;
     *) fail "last line does not start with 'rescrub tests: ok ('" ;;
 esac
+
+# Isolation: no case changed a shared file of the pristine tree (its checksum list is as it was made).
+CASE="the pristine tree is unchanged"
+pristine_guard
+OUT=$(pristine_sums | diff "$PR.sums" - 2>&1) || fail "a shared file of the pristine tree changed"
 
 echo "test-check-premises: ok ($N cases)"
