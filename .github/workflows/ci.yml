@@ -65,9 +65,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # Keeps the cargo registry and the dependency builds between runs; with no cache, cargo test compiles for 5 to 6
-      # minutes.
+      # Reads the cargo registry and the dependency builds that the `cache` job saved on main; with no cache, cargo
+      # test compiles for 5 to 6 minutes. This job does not save: its build holds only the crates of its plan, and
+      # the first save for a key fixes the content of the cache.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
       - name: Install libdbus (keyring Secret Service)
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Test
@@ -201,6 +205,31 @@ jobs:
           path: ${{ runner.temp }}/ci-result.txt
           if-no-files-found: ignore
           retention-days: 1
+  # Builds and saves the Rust cache that the test job reads. With the pass records, the push run on main mostly runs
+  # no test, so the test job cannot keep the cache of main fresh, and a pull request cannot read the cache of a
+  # different pull request. This job runs on a push to main only, and each other run can read the cache of main. The
+  # key holds a hash of the manifests, Cargo.lock and the toolchain file. With a cache for the key (`cache-hit`), the
+  # job ends after the restore. With none, it builds each test target of the workspace, runs no test, and the action
+  # saves the cache one time for that key. The job holds no write token, and the record job does not wait for it.
+  # Not measured: the cargo calls of the test job, one for each crate, can compile some dependencies again, because
+  # the feature set of a dependency in a build of one crate can differ from its set in the workspace build.
+  cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        with:
+          shared-key: test
+      - name: Install libdbus (keyring Secret Service)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Build the tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --workspace --locked --no-run
   # Writes the pass records: one git ref refs/ci/pass/<system>/<unit>/<hash>/r for each line of a result list that the
   # plan also holds. The ref points to the evidence commit. This is the one job with a write token. It has no checkout
   # and runs no file of the repository: its script is the inline text below, and scripts/ci/record_test.py runs the
@@ -219,7 +248,8 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: ci-result-*
+          # The name of each list ends with the number of the run attempt: a list of an earlier attempt is not read.
+          pattern: ci-result-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-result
       - name: Write the pass records
         shell: python3 {0}

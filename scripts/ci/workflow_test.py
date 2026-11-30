@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scope  # noqa: E402
 
 WORKFLOWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows")
-LEGS = ("scope", "scope-test", "test", "install", "premises")
+LEGS = ("scope", "scope-test", "test", "install", "premises", "cache")
 HASH = "0123456789abcdef" * 4
 
 # A `cargo` that is first in PATH. It writes its arguments to STUB_LOG. Its exit status is 1 when the crate after
@@ -218,7 +218,34 @@ class Text(unittest.TestCase):
         self.assertNotIn("concurrency:", workflow("release.yml"))
 
     def test_jobs(self):
-        self.assertEqual(job_names(self.text), ["scope", "scope-test", "test", "install", "premises", "record"])
+        self.assertEqual(job_names(self.text),
+                         ["scope", "scope-test", "test", "install", "premises", "cache", "record"])
+
+    def test_test_job_reads_the_shared_cache_and_does_not_save(self):
+        text = job(self.text, "test")
+        self.assertIn("      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3\n"
+                      "        with:\n          shared-key: test\n          save-if: false\n", text)
+
+    def test_cache_job_builds_the_cache_on_a_push_to_main_only(self):
+        text = job(self.text, "cache")
+        self.assertTrue(text.startswith("  cache:\n    if: github.event_name == 'push'\n    runs-on: ubuntu-latest\n"))
+        self.assertNotIn("needs:", text)
+        self.assertNotIn("permissions:", text)
+        self.assertNotIn("github.token", text)
+        self.assertEqual(text.count("          persist-credentials: false\n"), 1)
+        self.assertIn("      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3\n"
+                      "        id: cache\n        with:\n          shared-key: test\n", text)
+        self.assertNotIn("save-if", text)
+        # With a cache for the key, no step builds. With none, the job builds each test target and runs no test.
+        cond = "        if: steps.cache.outputs.cache-hit != 'true'\n"
+        self.assertEqual(text.count(cond), 2)
+        self.assertIn(cond + "        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config\n",
+                      text)
+        self.assertIn(cond + "        run: cargo test --workspace --locked --no-run\n", text)
+        # The push trigger is for main only, so the job runs for no other branch and for no tag.
+        self.assertIn("\non:\n  push:\n    branches: [main]\n", self.text)
+        # The record job does not wait for this job.
+        self.assertNotIn("cache", job(self.text, "record").split("    steps:\n")[0])
 
     def test_scope_job_gives_the_plan(self):
         text = job(self.text, "scope")
@@ -246,8 +273,10 @@ class Text(unittest.TestCase):
 
     def test_cargo_tests_run_on_linux_only(self):
         for name in job_names(self.text):
-            if name != "test":
+            if name not in ("test", "cache"):
                 self.assertNotIn("cargo ", script_lines(job(self.text, name)), name)
+        # The cache job builds the tests and runs none.
+        self.assertIn("--no-run", script_lines(job(self.text, "cache")))
 
     def test_artifact_names_and_retention(self):
         names = {"test": "ci-result-test-ubuntu-latest-${{ github.run_attempt }}",
@@ -343,7 +372,10 @@ class RecordJob(unittest.TestCase):
         self.assertIn("    continue-on-error: true\n    permissions:\n      contents: write\n", self.text)
         self.assertNotIn("actions/checkout", self.text)
         self.assertIn("        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 ", self.text)
-        self.assertIn("          pattern: ci-result-*\n", self.text)
+        # The pattern ends with the attempt number: a list of an earlier attempt is not read.
+        self.assertIn("          pattern: ci-result-*-${{ github.run_attempt }}\n", self.text)
+        self.assertNotIn("pattern: ci-result-*\n", self.text)
+        self.assertNotIn("cache", self.text.split("    steps:\n")[0])
         # One script, inline. The job runs no file of the repository.
         self.assertEqual(len(re.findall(r"^ *run: ", self.text, re.M)), 1)
         self.assertIn("        shell: python3 {0}\n", self.text)
