@@ -176,6 +176,8 @@ fn assert_only_zygos_settings(r: &Run, rig: &Rig) {
     assert_eq!(given, ["--settings"], "{:?}", r.cap.argv);
     assert_eq!(r.cap.settings["attribution"], json!({"commit": "", "pr": "", "sessionUrl": false}), "{}", r.stderr);
     assert_eq!(r.cap.settings["includeCoAuthoredBy"], false);
+    assert_eq!(r.cap.settings["autoMemoryEnabled"], json!(false));
+    assert_eq!(r.cap.settings["permissions"]["denyInsteadOfPrompting"], json!(true));
     let guard = format!("{} hook guard", spec_quote(&rig.zygo));
     assert!(hook_commands(&r.cap.settings, "PreToolUse").contains(&guard), "{}", r.cap.settings);
 }
@@ -473,6 +475,8 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     assert_eq!(s["disableAllHooks"], false);
     assert_eq!(s["attribution"], json!({"commit": "", "pr": "", "sessionUrl": false}));
     assert_eq!(s["includeCoAuthoredBy"], false);
+    assert_eq!(s["autoMemoryEnabled"], json!(false));
+    assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true}));
     assert_eq!(s["apiKeyHelper"], format!("{q} hook token"));
     assert_eq!(s["model"], "lead");
     assert_eq!(s["availableModels"], json!(roles.keys().collect::<Vec<_>>()));

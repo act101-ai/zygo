@@ -104,6 +104,7 @@ fn claude_code_setting_keys_are_in_the_pinned_schema() {
     }
     assert_eq!(schema["properties"]["attribution"]["properties"]["sessionUrl"]["type"], "boolean");
     assert_eq!(schema["properties"]["includeCoAuthoredBy"]["type"], "boolean");
+    assert_eq!(schema["properties"]["autoMemoryEnabled"]["type"], "boolean");
     // keys zygo only reads (§8.4 preflight): taken from the preflight's own refusal text, schema only (spec A-21 note)
     for key in ["allowManagedHooksOnly", "disableAllHooks"] {
         let rig = harness::rig();
