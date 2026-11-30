@@ -525,12 +525,13 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
 }
 
 /// Runs, through `ZYGO_STUB_SHELL`, every command string in the generated settings. On Linux and macOS the shell is `/bin/sh`
-/// (single-quoted path). On the CI windows job it is Git Bash, the shell Claude Code uses on Windows when Git Bash is installed
+/// (single-quoted path). On Windows it is Git Bash, the shell Claude Code uses on Windows when Git Bash is installed
 /// (hooks docs); it proves the double-quoted path with a space and an apostrophe is one word there. It does not prove PowerShell or cmd.
+/// No CI job runs this test on Windows (CI runs cargo tests on Linux only); run it by hand on a Windows machine.
 #[test]
 fn every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell() {
     let rig = rig();
-    // Only this test runs the commands, so only this test needs the shell (Git for Windows on the CI windows job).
+    // Only this test runs the commands, so only this test needs the shell (Git for Windows on a Windows machine; CI runs cargo tests on Linux only).
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.env.0.push(("ZYGO_STUB_SHELL".into(), shell().into_os_string())));
     assert_eq!(r.code, 0, "{}", r.stderr);
     let q = spec_quote(&rig.zygo);
@@ -689,7 +690,8 @@ fn opencode_inline_config_headers_match_the_spec() {
     );
 }
 
-/// Runs only on the CI windows job. Proves: a Claude Code program that is an npm-style `claude.cmd` shim
+/// Runs on Windows only. No CI job runs it (CI runs cargo tests on Linux only); run it by hand on a Windows machine.
+/// Proves: a Claude Code program that is an npm-style `claude.cmd` shim
 /// (`cmd.exe` runs the batch file, which forwards `%*`) receives the inline `--agents` JSON with quotes, `%`, `&`, `|`, `<`, `>`, `^`
 /// and `!` intact, the raw command line it receives is under cmd.exe's 8191-character limit, and the launcher returns the program's exit code.
 #[cfg(windows)]

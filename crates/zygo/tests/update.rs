@@ -671,7 +671,7 @@ mod start {
         drop(silent);
     }
 
-    #[test] // auto-update #7; the Windows branch runs on the windows-latest CI job
+    #[test] // auto-update #7; no CI job runs the Windows branch (CI runs cargo tests on Linux only); run it by hand on Windows
     fn other_live_sessions_add_the_line() {
         let mut files = vec![version_file(NEW)];
         files.extend(release(NEW, b"fixture-binary"));
