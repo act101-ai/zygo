@@ -60,7 +60,7 @@ Measured times of one full run: `test` 15 minutes on Ubuntu, 19 minutes on Windo
 | System | `ubuntu`, `macos` or `windows`. It is the matrix value without `-latest`. |
 | Input hash | 64 hex digits. It identifies all inputs of one unit (C§6.3). |
 | Pass record | A git ref that says: unit U with input hash H ran and passed on system O (C§6.5). |
-| Leg | One matrix job on one system: `test (ubuntu-latest)`, `premises (macos-latest)`. |
+| Leg | One job on one system: `test` (ubuntu only), `install (windows-latest)`, `premises (macos-latest)`. |
 | Plan | The output of the `scope` job: for each system, the units to run and their hashes (C§6.6). |
 | Result list | A file that a leg writes: one line for each unit that ran and passed in that leg (C§6.6). |
 | Evidence commit | The commit that a pass record points to. |
@@ -90,9 +90,11 @@ It replaces the diff-base logic of the `scope` job (`ci.yml:71-106`: `BASE_REF`,
                                    -- read fails: plan = run all
     plan = units with no record, for each system
     |
-    +--> test leg, one for each system with a crate or install unit in its plan
-    |        one `cargo test -p <crate>` call for each planned crate; install-script test
-    |        result list = the units that ran and passed -> artifact (always)
+    +--> test job (ubuntu only), when the plan holds a crate
+    |        one `cargo test -p <crate>` call for each planned crate
+    |        result list = the crates that ran and passed -> artifact (always)
+    +--> install leg, one for each system with `install` in its plan
+    |        install-script test; result list -> artifact (always)
     +--> premises leg, one for each system with `premises` in its plan
     |        result list -> artifact (always)
     +--> scope-test (always; no record)
@@ -126,7 +128,7 @@ The crate units run on Linux only **(operator)**: the unit tests of the workspac
 
 There are 21 (unit, system) pairs: 16 + 3 + 2.
 
-`scope-test` stays a job that always runs (`ci.yml:120-127`, about 2 seconds for 21 tests). It has no record.
+`scope-test` stays a job that always runs (`ci.yml:120-127`). It runs each test file of `scripts/ci/`: `python3 -m unittest discover -s scripts/ci -p '*_test.py'` (about 13 seconds on a developer machine, 2026-11-30). It has no record.
 
 ### 6.3 Input hash
 
@@ -148,9 +150,9 @@ The mechanism inputs and the build inputs together are the global inputs. They a
 
 Definitions:
 
-- **Own inputs of a crate**: the object id of its manifest directory, and the object id of each `OUTSIDE_READS` path that names the crate (`scope.py:47-74`).
+- **Own inputs of a crate**: the object id of its manifest directory, and the object id of each `OUTSIDE_READS` path that names the crate (`scope.py:47-74`). `OUTSIDE_READS` has no entry for the whole of `fixtures/`: each folder `fixtures/<folder>` has its own entries, with the crates that read it (pull request #310). Thus a fixtures folder is an input only of the crates that read it, and of their dependents. `test_table_covers_every_outside_read` scans the crate sources and fails when a crate reads a path that the table does not give to it; a second test fails when an entry of a fixtures folder is not necessary.
 - **Propagating hash of a crate**: SHA-256 of the global inputs and the own inputs of each crate in its dependency closure. The closure is the crate and each workspace member that it reaches through normal, dev and build dependencies (`members_from_metadata`, `scope.py:138-153`). The list is sorted by crate name.
-- **Test hash of a crate**: SHA-256 of its propagating hash and the object ids of its alone inputs. The alone inputs are today's `alone_reads`: the `crates/...` paths that `conformance_reads` gives for `zygo-core` (`scope.py:81-121`). An alone input does not go into the hash of a dependent. This keeps today's rule (`scope.py:198-201`). The pass record of a crate unit uses the test hash.
+- **Test hash of a crate**: SHA-256 of its propagating hash and the object ids of its alone inputs. The alone inputs are today's `alone_reads`: the `crates/...` and `fixtures/...` paths that `conformance_reads` gives for `zygo-core` (`scope.py:81-121`; the `fixtures/...` paths since pull request #310). An alone input does not go into the hash of a dependent. This keeps today's rule (`scope.py:198-201`). The pass record of a crate unit uses the test hash.
 - **`install`**: SHA-256 of the mechanism inputs and the object ids of `scripts/install.sh`, `scripts/install.ps1`, `scripts/test-install.sh`, `scripts/test-install.ps1` and `crates/zygo/src/cmd/update.rs`.
 - **`premises`**: SHA-256 of the mechanism inputs and the object ids of the paths that `ci.yml:101` names: `scripts/check-premises.sh`, `scripts/test-check-premises.sh`, `scripts/premises/`, `fixtures/`, `docs/premises.md`, `docs/specs/`, each `docs/work/<program>/nodes/`, `docs/live-checks.md`, `docs/conformance.md`. The script lists `docs/work/` to find the programs.
 
@@ -239,36 +241,40 @@ Outputs:
 | Output | Content |
 |---|---|
 | `plan` | JSON. For each matrix value (`ubuntu-latest`, `macos-latest`, `windows-latest`): `system`; `crates` (the crate units with no record, each with its hash, sorted by name); `install` (the hash, or null); `premises` (the hash, or null). |
-| `test_os` | JSON list of the matrix values with a non-empty `crates` or with `install`. The `crates` of `macos-latest` and of `windows-latest` are always empty (C§6.2), so those two values are in the list only when `install` is in their plan. |
+| `test_os` | JSON list of the matrix values with a non-empty `crates`. The `crates` of `macos-latest` and of `windows-latest` are always empty (C§6.2), so the list is `["ubuntu-latest"]` or `[]`. |
+| `install_os` | JSON list of the matrix values with `install`. |
 | `premises_os` | JSON list of the matrix values with `premises`. |
 
 The job prints a table, also to the job summary: unit, system, hash, and `recorded at <commit>` or `run`.
 
 The read fails when the fetch exits with a status that is not 0, or when the sentinel ref is missing after it. After three failed tries, the plan holds each unit for each system, and the job prints a warning annotation. The job never takes a failed read as "no record for some names".
 
-**`test` job.** The matrix is `fromJSON` of `test_os`; the job has `if: needs.scope.outputs.test_os != '[]'` (an empty matrix is an error). It holds no write token and keeps `persist-credentials: false`. The plan comes in through `env`. Steps:
+**`test` job.** It runs on `ubuntu-latest` only and has no matrix (C§6.2). It has `if: needs.scope.outputs.test_os != '[]'`: it starts only when the plan of ubuntu holds a crate. It holds no write token and keeps `persist-credentials: false`. The plan comes in through `env`. Steps:
 
-1. Checkout, the cargo cache and libdbus, as today (`ci.yml:137-146`), when the plan has a crate.
-2. `Test`: for each planned crate, in the order of the plan, one call `cargo test --locked --no-fail-fast -p <crate>`. After a call that passes, the step adds the line `<system> <unit> <hash>` to the result list. After a call that fails, the step continues with the next crate. At its end the step fails if a call failed.
-3. `Install script`: when `install` is in the plan, and also when step 2 failed (`if: ${{ !cancelled() && ... }}`). After a pass it adds the `install` line.
-4. Upload of the result list as an artifact, with `if: always()`, `if-no-files-found: ignore` and a retention of 1 day. The name is `ci-result-test-<matrix value>-<run attempt>`.
+1. Checkout, the cargo cache and libdbus, as today (`ci.yml:137-146`).
+2. `Test`: for each planned crate, in the order of the plan, one call `cargo test --locked --no-fail-fast -p <crate>`. After a call that passes, the step adds the line `<system> <unit> <hash>` to the result list. After a call that fails, the step continues with the next crate. At its end the step fails if a call failed. The step also fails, before each call, when it cannot read the plan or the plan holds no crate: a job that started must not pass with no test.
+3. Upload of the result list as an artifact, with `if: always()`, `if-no-files-found: ignore` and a retention of 1 day. The name is `ci-result-test-ubuntu-latest-<run attempt>`.
 
-The leg fails when a step failed. Thus a failed unit makes the leg and the run red, and the result list holds each unit that ran and passed.
+The job fails when a step failed. Thus a failed crate makes the job and the run red, and the result list holds each crate that ran and passed.
+
+**`install` job.** The matrix is `fromJSON` of `install_os`; the job has `if: needs.scope.outputs.install_os != '[]'` (an empty matrix is an error). It holds no write token and keeps `persist-credentials: false`. It has no Rust step. Its steps: checkout; the install-script test of its system (C§6.2); a step that adds the `install` line to the result list, which runs only when each step before it passed; the upload step, with the name `ci-result-install-<matrix value>-<run attempt>`. The line comes in through `env`, from the `system` and `install` values of the plan for the matrix value.
 
 **`premises` job.** The matrix is `fromJSON` of `premises_os`, with the same `if` form. The steps stay (`ci.yml:174-192`). A new step after them adds the `premises` line; it runs only when each step before it passed. The upload step is the same, with the name `ci-result-premises-<matrix value>-<run attempt>`.
 
+A result list is a text file. Each line is `<system> <unit> <hash>`: three fields with one space between them, and LF at the end.
+
 **`record` job** (new).
 
-- `needs: [scope, scope-test, test, premises]` and `if: always()`, with the condition that the head repository is this repository: `github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`.
+- `needs: [scope, scope-test, test, install, premises]` and `if: always()`, with the condition that the head repository is this repository: `github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`.
 - `permissions: contents: write`. No checkout: the empty repository of the write holds one commit object and no file. It runs no file of the repository; its script is inline in `ci.yml`.
 - `continue-on-error: true` on the job, and the script exits 0 in each case. `record` never makes a run red and never stops a release. Each problem is a warning annotation.
 - Input. The plan, the results of `scope` and `scope-test`, and the evidence commit come in through `env`. The result lists come in as files (`actions/download-artifact`, pattern `ci-result-*`). No expression is put into the text of the script.
 - It writes nothing unless `scope` and `scope-test` have the result `success`. A failed `scope-test` means that the input table can be incomplete (`ci.yml:116-119`), so a hash from that tree proves nothing.
-- Validation. A line is used only when it has three fields, the system is one of `ubuntu`, `macos`, `windows`, the unit matches `^[a-z0-9-]+$`, the hash matches `^[0-9a-f]{64}$`, and the plan holds the same unit with the same hash for that system. The evidence commit must match `^[0-9a-f]{40}$`. All other input is dropped with a warning. More than 21 lines after validation: the job writes nothing.
+- Validation. A line is used only when it has three fields, the system is one of `ubuntu`, `macos`, `windows`, the unit matches `^[a-z0-9-]+$`, the hash matches `^[0-9a-f]{64}$`, and the plan holds the same unit with the same hash for that system. The evidence commit must match `^[0-9a-f]{40}$`. All other input is dropped with a warning. The warning gives the reason and not the text of the line, because the line comes from a job that runs code of the repository. The same line in two lists counts one time. More than 21 lines after validation: the job writes nothing. 21 is the number of (unit, system) pairs (C§6.2); a test in `scripts/ci/workflow_test.py` fails when the workspace has a different number of pairs, so a new member cannot stop the records without a failed test.
 - A record is written only for a line of a result list. `record` reads no job conclusion and no job name. A planned unit that is in no list gets no record, if it failed or not: a skipped step, a wrong key in the plan, a lost artifact.
-- Write. The job makes an empty repository and fetches the evidence commit with `--depth=1 --filter=tree:0` (one commit, no files). One `git push --porcelain` then holds one refspec `<evidence commit>:refs/ci/pass/<system>/<unit>/<hash>/r` for each record. The push is not atomic, so a ref that the server rejects does not stop the others. The script reads the status of each ref from the porcelain output: a new ref is written; a ref that exists already at the same commit is success (present); a ref that the server rejects is a warning (refused): if that record does not exist, the next run tests that unit again. A failed fetch or a failed push is a warning. Cost: the push gets the full ref list from the server (C-C8, C§6.5); the server has the commit already, so the push sends no file. The measurement of C§11.3 item 4 gives this cost.
+- Write. The job makes an empty repository and fetches the evidence commit with `--depth=1 --filter=tree:0` (one commit, no files). One `git push --porcelain` then holds one refspec `<evidence commit>:refs/ci/pass/<system>/<unit>/<hash>/r` for each record. The push is not atomic, so a ref that the server rejects does not stop the others. The push has no force. The script reads the status of each ref from the porcelain output: a new ref is written; a ref that exists already at the same commit is success (present); a ref that exists at a different commit is rejected by git (`[rejected]`), because a different run wrote that record first: the record exists and stays as it is, and the script counts it as present, with a log line and no warning; a ref that the server rejects (`[remote rejected]`) is a warning (refused): that record does not exist, and the next run tests that unit again. A failed fetch or a failed push is a warning. Cost: the push gets the full ref list from the server (C-C8, C§6.5); the server has the commit already, so the push sends no file. The measurement of C§11.3 item 4 gives this cost.
 - Token. The write token comes in through the environment and goes to git as an `http.extraheader` in the environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0`). It is not in a remote URL, because git prints the URL, and the script never prints it.
-- The job prints the number of records written, present and refused.
+- The job prints the number of records written, present and refused, and the number of lines dropped. It prints one line `record write request: git push, <n> refspecs` for the push.
 
 If Dependabot is enabled later, its pull requests get a read token on a same-repository branch. Each write is then refused, with one warning, and the run stays green. The repository has no Dependabot configuration today.
 
@@ -341,7 +347,7 @@ The age is the age of the evidence commit, not the age of the record. Two effect
 
 A tag on a commit that is older than 14 days can find no records. That release runs the tests one time, then builds.
 
-Expected count: the `ci` workflow had 171 and 103 runs a day (C-C9), and D11 adds the docs-only runs. With 30 records a run, the set grows by about 3,000 refs a day. The steady count is then 42,000 to 45,000 refs (14 to 15 days), which is about 6 MB in each ref list. The figure of 30 records a run is an assumption, and the author expects that it is high: a run writes a record only for a hash that is new. The build measures it (C§11.3), and premise P5 gives the action for each result. With the assumed figure, P5 moves the store to artifacts.
+Expected count: the `ci` workflow had 171 and 103 runs a day (C-C9), and D11 adds the docs-only runs. A run writes at most 21 records (C§6.2). If each run wrote 21, the set would grow by about 2,200 to 3,600 refs a day, and the steady count would be 30,000 to 54,000 refs (14 to 15 days), which is about 4 to 8 MB in each ref list. This is the upper limit, and the author expects that the real count is much lower: a run writes a record only for a hash that is new. A change to one crate with no dependents writes two records (the crate and the scan). The measurement after the merge gives the real count (C§11.3), and premise P5 gives the action for each result. At the upper limit, P5 moves the store to artifacts.
 
 With the artifact store (C§12) this workflow is not built: the retention of the artifacts is the deletion.
 
@@ -349,13 +355,13 @@ With the artifact store (C§12) this workflow is not built: the retention of the
 
 Each flow was walked again after the changes of 2026-11-30 (result lists, no docs filter, daily deletion), and after the results of the premise probes (the read by one fetch, the write by one push).
 
-**7.1 Normal pull request.** `scope` hashes the merge tree. The scan unit and each unit with a changed hash have no record. Each leg runs its crates one by one and uploads its result list. `record` checks each line against the plan and creates one ref for each line.
+**7.1 Normal pull request.** `scope` hashes the merge tree. The scan unit and each unit with a changed hash have no record. The `test` job runs its crates one by one. Each leg uploads its result list. `record` checks each line against the plan and creates one ref for each line.
 
-**7.2 Docs-only pull request.** The workflow starts (D11). The plan holds the scan unit on ubuntu, and the units that read the changed file, if any. One short leg runs. `record` writes the scan records. After the merge with `main` not moved, the push run finds each record and runs no leg.
+**7.2 Docs-only pull request.** The workflow starts (D11). The plan holds the scan unit on ubuntu, and the units that read the changed file, if any. The `test` job runs, and it is short. `record` writes the scan records. After the merge with `main` not moved, the push run finds each record and runs no leg.
 
 **7.3 Second run on the same commit.** All hashes have records. `scope`, `scope-test` and `record` run. No artifact exists, or only lists of an earlier attempt whose lines are not in the new plan. `record` writes nothing and passes.
 
-**7.4 One crate fails in a leg.** The leg continues with the next crates, uploads the list of the crates that passed, and ends red. `record` writes a ref for each line. The failed crate has no line and no record. The other systems are not affected.
+**7.4 One crate fails in the `test` job.** The job continues with the next crates, uploads the list of the crates that passed, and ends red. `record` writes a ref for each line. The failed crate has no line and no record. The other systems are not affected.
 
 **7.5 "Re-run all jobs" after a failure.** `scope` runs again and finds the records of each unit that passed. The plan holds only the units that failed. This is the correct action after a failure: it costs the `scope` job (seconds) and repeats no passed unit.
 
@@ -373,7 +379,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 **7.12 Fork pull request.** `scope` reads the records with its read token and plans as usual. The legs run and upload their lists. `record` does not start. A fork writes no record. After the merge, the push run on `main` tests the units of the change and records them.
 
-**7.13 Two runs with the same hash at the same time.** The two runs test the unit. The two `record` jobs push the same ref name. The first makes the ref. If the second has the same evidence commit, its push is up to date, which is success. If it has a different evidence commit, git rejects the update or moves the ref to the new commit; in the two cases a true record exists after the push, a rejection is a warning, and the run is green. There is no lock. The cost is one repeated test.
+**7.13 Two runs with the same hash at the same time.** The two runs test the unit. The two `record` jobs push the same ref name. The first makes the ref. If the second has the same evidence commit, its push is up to date, which is success. If it has a different evidence commit, git rejects the update of that ref, because the push has no force (C§6.6): the first record stays, it is true, and the script counts it as present. The run is green. There is no lock. The cost is one repeated test.
 
 **7.14 A cancelled run.** A new commit on a pull request cancels the old run (`ci.yml:45`). A cancelled leg runs its upload step (`always()`), so its list holds the crates that it finished. `record` has `always()` and writes those refs. Each one is true. If the upload did not run, the leg has no list and no record.
 
@@ -422,7 +428,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 | One REST request for each name in the record read | It works (run 46388848188), but it is 21 requests in each `scope` run against the limit of 1,000 requests an hour of the workflow token, and a failed read makes a full run. It is the fallback of P2. |
 | One REST call for each ref in `record` | Up to 21 write requests in one run. One push is one call. |
 | A red run when a record write fails | A missing record costs one test. A red `record` job can stop a release for a fault that is not in the code. |
-| No deletion of records | About 3,000 new refs a day at the assumed rate (C§6.8), with no limit. |
+| No deletion of records | Up to 3,600 new refs a day (C§6.8), with no limit. |
 | Deletion by the age of the record, not of the evidence commit | A ref has no creation date. The date would need a second store or an object for each record. |
 | Record hashes from the direct dependencies of a crate | The workspace has a dependency cycle (C-C6). |
 | `install` holds the propagating hash of crate `zygo` | The install tests read no file of the crate but `update.rs` (C§6.3). Each change to a crate would run them. |
@@ -431,11 +437,13 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 | File | Change |
 |---|---|
-| `.github/workflows/ci.yml` | `workflow_call` trigger; no paths filters; new `scope` step and outputs; matrix and steps from the plan; one cargo call for each crate; result lists; new `record` job; concurrency group; comments. |
+| `.github/workflows/ci.yml` | `workflow_call` trigger; no paths filters; new `scope` step and outputs; the `test` job on ubuntu and the matrices of `install` and `premises` from the plan; one cargo call for each crate; result lists; new `record` job; concurrency group; comments. |
 | `.github/workflows/ci-prune.yml` | New. The daily deletion of old records (C§6.8). |
 | `.github/workflows/release.yml` | New `ci` job that calls `ci.yml` with `contents: write`; `build` gets `needs: ci`; the comment at line 13. |
 | `scripts/ci/scope.py` | Hashes, record read, plan and table. `SCHEMA`, the whole-tree table and the input lists come in. `SCAN_CRATE`, `select()`, `changed_files()` and the diff modes go away. |
-| `scripts/ci/scope_test.py` | Tests of C§11.1 in place of the `select()` tests. The three `OutsideReads` tests stay; the cover test takes a whole-tree crate as covered. |
+| `scripts/ci/scope_test.py` | Tests of C§11.1 in place of the `select()` tests. The `OutsideReads` tests stay; the cover test takes a whole-tree crate as covered. The tests that showed which crates a file selects now show which unit hashes a file changes. |
+| `scripts/ci/workflow_test.py`, `scripts/ci/record_test.py`, `scripts/ci/prune_test.py` | New. Tests of the text of `ci.yml` and `release.yml`, and of the inline scripts of the `test`, `record` and prune jobs. The tests run the script text that the workflow file holds. |
+| `.github/actionlint.yaml` | New. `actionlint` 1.7.7 does not know the runner label `windows-11-arm` of `release.yml`. |
 | `Cargo.toml` | New member `crates/zygo-scan`. |
 | `Cargo.lock` | New package `zygo-scan`. |
 | `crates/zygo-scan/Cargo.toml` | New. Test target `forbidden_content` with `path = "../../tests/forbidden_content.rs"`. |
@@ -458,7 +466,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 ### 11.1 By command
 
-`python3 scripts/ci/scope_test.py` exits 0 and includes tests that show, on a fixture graph and a fixture table of object ids:
+`python3 -m unittest discover -s scripts/ci -p '*_test.py'` exits 0. This is the command of the `scope-test` job. `scripts/ci/scope_test.py` includes tests that show, on a fixture graph and a fixture table of object ids:
 
 1. A changed object id of a crate directory changes the hash of that crate and of each crate that depends on it. It changes no other unit hash, with two exceptions that the test also shows: the crate with an alone input below that directory (in the real tree: `zygo-core`, through the conformance citations), and `install` when the change is to its input file (in the real tree: `crates/zygo/src/cmd/update.rs`).
 2. A changed object id of an outside read changes the hash of each crate that reads it and of their dependents, and of no other unit.
@@ -535,3 +543,6 @@ None.
 - 2026-11-30, C§6.4: the dependencies of `zygo-scan`. The first text gave `regex`, `sha2` and `walkdir` and no dependency on a member. `tests/forbidden_content.rs` also uses `hex`, `tempfile` and `zygo_config::builtin_patterns()`. Decided by the audit of the work graph (pull request #302, decision G1); it is the author's call until the operator approves it. Reason: the scan must keep each check that it has today.
 - 2026-11-30, C§6.1, C§6.5, C§6.6, C§6.8, C§7 (first paragraph, 7.13, 7.15, 7.24), C§8, C§10, C§11.1 item 9, C§11.2 (the record command; items 6 and 7), C§12 (first paragraph, P1, P2): the read is one `git fetch` with a sentinel refspec, the write is one `git push`, and a record name ends with `/r`. GraphQL is not used. Decided by the controller of the work graph after the results of node CI-1 (run 46388848188: GitHub GraphQL does not accept and does not return a ref below `refs/ci/`) and a probe of the fetch from the controller session; it is the author's call until the operator approves it. Reason: the REST read, which the probe confirmed, is 53 requests in each `scope` run against 1,000 requests an hour, and a failed read makes a full run; the fetch is one call with no API limit, and its cost does not grow with the stored records. The sentence that the write "sends no git object and reads no ref list" was false for a push and is corrected: a push gets the full ref list.
 - 2026-11-30, C§6.2, C§6.4, C§6.6, C§6.7 (D11), C§6.8, C§7 (7.2, 7.20), C§8, C§11.2 (items 2, 3, 4, 6), C§12 (the artifact store, P2): the crate units run on ubuntu only, and there are 21 (unit, system) pairs (16 + 3 + 2) where the text gave 53. `install` and `premises` keep their systems. Decided by the operator. Reason: CI cost; unit tests on Linux only.
+- 2026-11-30, C§5 (Leg), C§6.1 (the diagram), C§6.2 (`scope-test`), C§6.6 (the outputs, the `test` job, the new `install` job, the form of a result list, the `record` job: `needs`, validation, write, counts), C§7 (7.1, 7.2, 7.4, 7.13), C§9, C§11.1 (the command): the job shape after the Linux-only decision. `test` is one job on ubuntu with no matrix; `install` is its own job with a matrix (`install_os`), as pull request #312 made it; `test_os` holds only the values with a crate. A ref that exists at a different commit counts as present, and the push has no force. A warning for a dropped line does not print the line. Author's call (the builder of the pipeline), on the operator's decisions of 2026-11-30 (cargo tests on Linux only; build the pipeline direct). Reason: with no crate unit on macOS and Windows, one job that holds the cargo steps and the install steps has no use; two small jobs are simpler.
+- 2026-11-30, C§6.3 (own inputs, test hash): `OUTSIDE_READS` has one entry for each fixtures folder, and `conformance_reads` gives `fixtures/...` paths too (pull request #310). The unit hashes use these narrower inputs. Author's call. Reason: `test_table_covers_every_outside_read` proves the table against the crate sources, and the hashes read the same table, so the narrower blast radius has the same proof as the wider one.
+- 2026-11-30, C§6.8 (expected count), C§8 (the row "No deletion of records"): the estimate used 30 records a run; a run writes at most 21. Author's call. Reason: the figure was from the text before the Linux-only decision.
