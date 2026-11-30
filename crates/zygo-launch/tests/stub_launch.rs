@@ -668,3 +668,16 @@ fn windows_cmd_shim_receives_the_inline_agents_json_intact() {
     assert_eq!(agents["mine"], mine["mine"], "raw command line: {raw}");
     assert!(agents.get("zygo-code").is_some());
 }
+
+#[test]
+fn opencode_2_is_refused_before_any_session_file() {
+    let rig = rig();
+    let r = launch(&rig, &opencode(&rig), "2.4.3", |_| {});
+    assert_eq!(r.code, 1, "{}", r.stderr);
+    let want = "zygo: OpenCode 2.4.3 is not supported; zygo supports OpenCode 1.18.16 up to but not including 2.0.0; \
+                OpenCode 2 support is planned";
+    assert!(r.stderr.contains(want), "{}", r.stderr);
+    assert!(r.cap.argv.is_empty(), "the agent ran: {:?}", r.cap.argv);
+    let sessions = std::fs::read_dir(&rig.paths.sessions_dir).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(sessions, 0, "a session directory was written");
+}
