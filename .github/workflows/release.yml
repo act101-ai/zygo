@@ -2,6 +2,10 @@ name: release
 on:
   push:
     tags: ['v*']
+  # Start a manual run from a v* tag ref (gh workflow run release.yml --ref vX.Y.Z): the "Tag matches the crate version"
+  # step compares GITHUB_REF_NAME with the Cargo.toml version. A tag push does not start this workflow when the tagged
+  # commit message contains a skip-CI marker.
+  workflow_dispatch:
 permissions:
   contents: read
 defaults:
