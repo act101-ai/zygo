@@ -50,8 +50,9 @@ jobs:
   # is scoped by its diff from the base branch. A push to main is scoped by its diff from the commit that main had
   # before the push (github.event.before), because the pull request already ran the tests for the change. When that
   # commit is not known (empty, all zeros, or not in the checkout, for example after a force push), and for any other
-  # event, the job selects all. The test matrix starts only when this job selects crates or the install scripts. The
-  # premises job starts only when a file it reads changed (premises=true).
+  # event, the job selects all. The test job starts only when this job selects crates. The install job starts only
+  # when this job selects the install scripts (install=true). The premises job starts only when a file it reads changed
+  # (premises=true).
   scope:
     runs-on: ubuntu-latest
     outputs:
@@ -113,7 +114,7 @@ jobs:
             echo "install=$install"
             echo "premises=$premises"
           } >> "$GITHUB_OUTPUT"
-  # The scope-script tests run in their own job, so their failure does not stop the test matrix. They run on every
+  # The scope-script tests run in their own job, so their failure does not stop the test job. They run on every
   # workflow start (a few seconds), with no `needs`, so they run also when the scope job fails:
   # test_table_covers_every_outside_read scans the crate sources, so a change in crates/ can make OUTSIDE_READS
   # incomplete.
@@ -125,9 +126,32 @@ jobs:
           persist-credentials: false
       - name: Scope script tests
         run: python3 scripts/ci/scope_test.py
+  # The cargo tests run on Linux only (operator decision 2026-11-30). No job runs them on macOS or Windows.
   test:
     needs: scope
-    if: needs.scope.outputs.sel != 'none' || needs.scope.outputs.install == 'true'
+    if: needs.scope.outputs.sel != 'none'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Keeps the cargo registry and the dependency builds between runs; with no cache, cargo test compiles for 5 to 6
+      # minutes.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install libdbus (keyring Secret Service)
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Test
+        shell: bash
+        env:
+          ARGS: ${{ needs.scope.outputs.args }}
+        # ARGS is unquoted on purpose: it holds several `-p <crate>` words.
+        run: cargo test --locked --no-fail-fast $ARGS
+  # The install-script test runs on the three operating systems, because each one has its own install script
+  # (install.sh on Linux and macOS, install.ps1 on Windows). The job has no Rust step: the test scripts make a stub
+  # zygo and a release fixture of their own, so they need no built zygo, no cargo and no Rust cache.
+  install:
+    needs: scope
+    if: needs.scope.outputs.install == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -137,25 +161,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # Keeps the cargo registry and the dependency builds between runs; with no cache, cargo test compiles for 5 to 6
-      # minutes.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: needs.scope.outputs.sel != 'none'
-      - name: Install libdbus (keyring Secret Service)
-        if: matrix.os == 'ubuntu-latest' && needs.scope.outputs.sel != 'none'
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
-      - name: Test
-        if: needs.scope.outputs.sel != 'none'
-        shell: bash
-        env:
-          ARGS: ${{ needs.scope.outputs.args }}
-        # ARGS is unquoted on purpose: it holds several `-p <crate>` words.
-        run: cargo test --locked --no-fail-fast $ARGS
       - name: Install script (sh)
-        if: matrix.os != 'windows-latest' && needs.scope.outputs.install == 'true'
+        if: matrix.os != 'windows-latest'
         run: sh scripts/test-install.sh
       - name: Install script (PowerShell)
-        if: matrix.os == 'windows-latest' && needs.scope.outputs.install == 'true'
+        if: matrix.os == 'windows-latest'
         run: pwsh scripts/test-install.ps1
   # The premise test scripts (TF-2): POSIX sh, python3, cc; unix only, so no Windows. They use stubs
   # and 127.0.0.1 only; no real agent runs. No case passes or fails by wall-clock time; the job
