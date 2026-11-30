@@ -14,14 +14,20 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use zygo_config::{Catalog, ModelRow};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
+use zygo_core::Dialect;
 use zygo_proxy::client::{ClientError, SessionClient, SessionStatus, WindowArg};
+use zygo_proxy::forward::strip_1m;
+use zygo_proxy::passthrough::CredentialType;
+use zygo_proxy::session::MODEL_NAME_MAX;
+use zygo_proxy::window::context_window;
 use zygo_usage::Store;
 use zygo_work::repo::{hud_git, HudGit};
 
-use super::render::{HudData, Outcome};
+use super::render::{display_model, HudData, Outcome};
 use super::width::terminal_width;
 
 /// The cache file in the session directory (H§7.7).
@@ -141,7 +147,7 @@ impl StatusPart {
         } else {
             s.threshold.zip(window).filter(|(t, w)| t < w).map(|(t, _)| WindowArg::Tokens(t))
         };
-        let model = s.model.as_deref().map(|m| m.strip_prefix("claude-").unwrap_or(m)).filter(|m| !m.is_empty());
+        let model = s.model.as_deref().map(display_model).filter(|m| !m.is_empty());
         StatusPart {
             at: now,
             model: model.map(str::to_string),
@@ -403,6 +409,8 @@ struct Input {
     cwd: Option<String>,
     /// `effort`: a string, or an object with a string `level` (PH5); another shape drops the effort part.
     effort: Option<String>,
+    /// `model.id`: a string that is not empty (AU10; passthrough only).
+    model: Option<String>,
 }
 
 impl Input {
@@ -410,7 +418,139 @@ impl Input {
         let text = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         let cwd = text(o.get("cwd")).or_else(|| text(o.get("workspace").and_then(|w| w.get("current_dir"))));
         let effort = text(o.get("effort")).or_else(|| text(o.get("effort").and_then(|e| e.get("level"))));
-        Input { cwd, effort }
+        let model = text(o.get("model").and_then(|m| m.get("id")));
+        Input { cwd, effort, model }
+    }
+}
+
+/// The first row with a provider whose `dialects` holds `dialect` and whose `upstream_model` is `name` (the match of
+/// `PassthroughStage::on_request`, `crates/zygo-proxy/src/passthrough.rs`).
+fn passthrough_row<'a>(catalog: &'a Catalog, dialect: Dialect, name: &str) -> Option<&'a ModelRow> {
+    catalog.0.iter().find(|row| row.provider.iter().any(|p| p.dialects.contains(&dialect) && p.upstream_model == name))
+}
+
+/// `name` as the proxy stores it: cut to `MODEL_NAME_MAX` bytes on a character boundary (`Session::set_main_loop`).
+fn served_cut(name: &str) -> &str {
+    &name[..name.floor_char_boundary(MODEL_NAME_MAX)]
+}
+
+/// AU10: in passthrough the stdin `model.id` is the model id that Claude Code sends, and the proxy reports the model
+/// of a request in its own terms: the `id` of the catalog row whose provider on `dialect` has the id without `[1m]`
+/// as `upstream_model`, else that name; cut to `MODEL_NAME_MAX` bytes (`PassthroughStage::on_request`,
+/// `Session::set_main_loop`). The stdin id is compared with the status `model` in these terms, both without one
+/// leading `claude-`. When they differ, the status takes the resolved name, the `context_window` of the row whose `id`
+/// is the resolved name (`Catalog::get`, as the proxy takes the windows in `forward.rs`; unknown with no such row), and
+/// no `threshold` and no `effective_window` (they belong to the old model).
+///
+/// `status` is returned unchanged outside passthrough, with no `dialect`, with no stdin `model.id`, with an empty
+/// display name, with the same model, and when `catalog` gives `None` (the load was not in by the deadline; the next
+/// run tries again). A stdin name of at most `MODEL_NAME_MAX` bytes that already equals the status `model` never calls
+/// `catalog` (a longer name always does, as the cut cannot tell two such names apart): with a crossover
+/// catalog or a name that equals another row's id without `claude-`, the old model stays until the next status fetch
+/// (known limit, AU10).
+pub fn follow_stdin_model(
+    status: SessionStatus,
+    stdin: &Map<String, Value>,
+    dialect: Option<Dialect>,
+    catalog: impl FnOnce() -> Option<Catalog>,
+) -> SessionStatus {
+    let (Some(true), Some(dialect), Some(id)) = (status.passthrough, dialect, Input::of(stdin).model) else {
+        return status;
+    };
+    let base = strip_1m(&id);
+    let shown = status.model.as_deref().map(display_model);
+    let same = |name: &str| {
+        let d = display_model(served_cut(name));
+        d.is_empty() || shown == Some(d)
+    };
+    // The fast path, with no catalog read. A name longer than the cut skips it: two such names with the same first
+    // `MODEL_NAME_MAX` bytes can be served as different rows, which only the catalog shows.
+    if base.len() <= MODEL_NAME_MAX && same(&base) {
+        return status;
+    }
+    let Some(cat) = catalog() else {
+        return status;
+    };
+    let row = passthrough_row(&cat, dialect, &base);
+    let resolved = row.map_or(base.as_str(), |r| r.id.as_str());
+    if same(resolved) {
+        return status;
+    }
+    SessionStatus {
+        model: Some(served_cut(resolved).to_string()),
+        context_window: cat.get(resolved).and_then(context_window),
+        threshold: None,
+        effective_window: None,
+        ..status
+    }
+}
+
+/// AU10: the load of the catalog of the launcher's local proxy, the only passthrough proxy (a server refuses
+/// passthrough, `crates/zygo-proxy/src/routes.rs`): `zygo_config::load` with no repository and no team layer. The
+/// launcher loads with the repository top (`launcher.rs` `launch_checkout`), but the repository layer keeps only
+/// `[guards]`, `[navigation]`, `[limits]` and `[work]` (`crates/zygo-config/src/layers.rs` `load_with_repo_reader`,
+/// `repo_file.rs` `KEPT`), so `repo: None` gives the same catalog with no git call. A config that does not load gives
+/// the built-in catalog. The hook reads the config on each run that loads, while the proxy keeps its launch-time
+/// catalog (known limit, AU10).
+fn catalog_loader(paths: &Paths) -> impl FnOnce() -> Catalog + Send + 'static {
+    let paths = paths.clone();
+    move || {
+        zygo_config::load(&zygo_config::LoadContext { paths, repo: None, team: None })
+            .map(|m| m.config.catalog)
+            .unwrap_or_else(|_| zygo_config::builtin::defaults().catalog)
+    }
+}
+
+/// `load` on a worker, as the other slow sources of `collect`: its answer when it is in by `until`, else `None` (AU10).
+fn catalog_by(load: impl FnOnce() -> Catalog + Send + 'static, until: Instant) -> Option<Catalog> {
+    wait(&worker("catalog", load), until)
+}
+
+/// The status of one render (AU10): the cached status part, with the stdin model applied by `follow_stdin_model` on
+/// the dialect of the passthrough login of the client in `view` (none with no view). It reads `cache` only, so the
+/// stdin never reaches the cache (AU4); `collect` calls it after the cache write.
+fn hud_status(
+    cache: &Cache,
+    stdin: &Map<String, Value>,
+    view: Option<&SessionView>,
+    catalog: impl FnOnce() -> Option<Catalog>,
+) -> Option<SessionStatus> {
+    let dialect = view.and_then(|v| CredentialType::for_agent(v.agent)).map(|t| t.dialect);
+    cache.status.as_ref().map(StatusPart::to_status).map(|s| follow_stdin_model(s, stdin, dialect, catalog))
+}
+
+/// The `HudData` values of one call that come from the cache, the stdin and the view; `collect` takes each field into
+/// its `HudData` by name, with the values of the other sources.
+#[derive(Debug)]
+struct Composed {
+    status: Option<SessionStatus>,
+    stale: bool,
+    outcome: Outcome,
+    effort: Option<String>,
+    profile: Option<String>,
+    member_name: Option<String>,
+}
+
+/// The whole composition from the cache, the stdin and the view, at `now` (Unix seconds): the status (`hud_status`,
+/// AU10), `stale` (AU20), the outcome, the stdin `effort`, the profile of the view (AU12) and its member name, when
+/// valid (M§6, M§9a). The phase and the run time are not here: they come from a `workspace.json` read, not from the
+/// view. It reads `cache` only; `collect` calls it after the cache write, so the stdin never reaches the cache (AU4).
+fn compose(
+    cache: &Cache,
+    stdin: &Map<String, Value>,
+    view: Option<&SessionView>,
+    now: u64,
+    catalog: impl FnOnce() -> Option<Catalog>,
+) -> Composed {
+    Composed {
+        status: hud_status(cache, stdin, view, catalog),
+        stale: cache.status.as_ref().is_some_and(|s| now.saturating_sub(s.at) > STALE_SECS),
+        outcome: cache.outcome,
+        effort: Input::of(stdin).effort,
+        profile: view.and_then(|v| v.profile.clone()),
+        member_name: view
+            .and_then(|v| v.workspace.as_ref()?.member.name.clone())
+            .filter(|n| zygo_core::ids::valid_member_name(n)),
     }
 }
 
@@ -562,7 +702,9 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 
 /// Everything one render shows (H§7), within `deadline`.
 ///
-/// Fresh on each call: the stdin object (at most 64 KiB, 200 ms; `stdin` moves into a detached thread), `view.json`,
+/// Fresh on each call: the stdin object (at most 64 KiB, 200 ms; `stdin` moves into a detached thread), the stdin
+/// `model.id` in passthrough (AU10, `hud_status`: applied after the cache write and never stored, AU4; on a switch the
+/// catalog loads on a worker by the deadline, and a load that is not in leaves the served model), `view.json`,
 /// `ZYGO_WORK` and `ZYGO_URL` through `env`, the trimmed count from `paths.usage_db` for the session of
 /// `view.json`, the workspace phase and the run-time start from one read of `paths.workspaces_dir()` (AU25, session run time design T§2.6; never cached), and the member name and the unread count (M§9a, never cached). From the cache `statusline.json` in `session_dir`, refreshed under the lease `statusline.lock` when a
 /// part is due: the status part and the git part. The call writes the cache before it returns and nothing after.
@@ -588,10 +730,6 @@ pub fn collect(
     let cwd: PathBuf = input.cwd.map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
     let cwd_key = cwd.to_string_lossy().into_owned();
     let work_end = deadline.checked_sub(WRITE_RESERVE).unwrap_or(deadline);
-    let member_name = view
-        .as_ref()
-        .and_then(|v| v.workspace.as_ref()?.member.name.clone())
-        .filter(|n| zygo_core::ids::valid_member_name(n));
 
     let cache_path = session_dir.join(CACHE_FILE);
     let mut cache = load_cache(&cache_path).unwrap_or_default();
@@ -690,17 +828,20 @@ pub fn collect(
     }
     drop(lease);
 
+    // After the cache write: the stdin never reaches the cache (AU4).
+    let Composed { status, stale, outcome, effort, profile, member_name } =
+        compose(&cache, &object, view.as_ref(), now, || catalog_by(catalog_loader(paths), work_end));
     HudData {
-        status: cache.status.as_ref().map(StatusPart::to_status),
-        stale: cache.status.as_ref().is_some_and(|s| now.saturating_sub(s.at) > STALE_SECS),
-        outcome: cache.outcome,
+        status,
+        stale,
+        outcome,
         work: var(env, "ZYGO_WORK"),
         worktree: git.worktree.filter(|_| git.linked),
         ahead: git.ahead,
         behind: git.behind,
         branch: git.branch,
-        profile: view.and_then(|v| v.profile),
-        effort: input.effort,
+        profile,
+        effort,
         trimmed_bytes,
         phase: member.phase,
         member_name,
@@ -739,4 +880,166 @@ pub fn log_width(dir: &SessionDir, source: &str, width: u16) {
     }
     write_atomic(&file, state.as_bytes());
     dir.append_log(&format!("statusline: width source {source}, width {width}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use zygo_config::{Facts, Provider};
+    use zygo_core::Agent;
+
+    /// A client with a passthrough login, the one thing these tests need of the registry; no client is named. The
+    /// path of a client with no login is tested at the seam that takes the dialect, with `None`.
+    fn agent() -> Agent {
+        *Agent::ALL.iter().find(|a| CredentialType::for_agent(**a).is_some()).expect("a client with a passthrough login")
+    }
+
+    fn view() -> SessionView {
+        SessionView { session: "S1".into(), agent: agent(), ..Default::default() }
+    }
+
+    /// The dialect of the client with a passthrough login.
+    fn dialect() -> Dialect {
+        CredentialType::for_agent(agent()).expect("a login").dialect
+    }
+
+    fn small_catalog() -> Catalog {
+        Catalog(vec![ModelRow {
+            id: "claude-t-small".into(),
+            facts: Some(Facts { context_window: 200_000, ..Default::default() }),
+            provider: vec![Provider { dialects: vec![dialect()], upstream_model: "claude-t-small".into(), ..Default::default() }],
+            ..Default::default()
+        }])
+    }
+
+    /// The cache after a fetch in passthrough: served `claude-t-big`, window 1m, `⇣600k`.
+    fn cache() -> Cache {
+        let s = SessionStatus {
+            session: "S1".into(),
+            model: Some("claude-t-big".into()),
+            used_context: Some(150_000),
+            context_window: Some(1_000_000),
+            effective_window: Some(600_000),
+            threshold: Some(600_000),
+            passthrough: Some(true),
+            team_session: Some(false),
+            ..Default::default()
+        };
+        Cache { status: Some(StatusPart::of(&s, 7)), ..Default::default() }
+    }
+
+    fn switch() -> Map<String, Value> {
+        json!({ "model": { "id": "claude-t-small" } }).as_object().expect("an object").clone()
+    }
+
+    fn cached(c: &Cache) -> Option<SessionStatus> {
+        c.status.as_ref().map(StatusPart::to_status)
+    }
+
+    #[test]
+    fn hud_status_takes_the_dialect_from_the_view_agent() {
+        let c = cache();
+        let s = hud_status(&c, &switch(), Some(&view()), || Some(small_catalog())).expect("a status");
+        assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("claude-t-small"), Some(200_000), None));
+    }
+
+    #[test]
+    fn hud_status_with_no_view_or_no_cached_status_keeps_the_status() {
+        let c = cache();
+        let never = || -> Option<Catalog> { panic!("no dialect: the catalog is not read") };
+        assert_eq!(hud_status(&c, &switch(), None, never), cached(&c));
+        assert_eq!(hud_status(&Cache::default(), &switch(), Some(&view()), never), None);
+    }
+
+    #[test]
+    fn no_passthrough_login_gives_no_dialect_and_keeps_the_status() {
+        // A client with no passthrough login has no dialect (`hud_status`); the seam that takes the dialect keeps the
+        // status and reads no catalog.
+        let s = cached(&cache()).expect("a status");
+        assert_eq!(follow_stdin_model(s.clone(), &switch(), None, || panic!("no dialect: the catalog is not read")), s);
+    }
+
+    #[test]
+    fn compose_builds_the_render_values_of_the_cache_the_stdin_and_the_view() {
+        let c = Cache { outcome: Outcome::Offline, ..cache() };
+        let stdin = json!({ "model": { "id": "claude-t-small" }, "effort": "high" }).as_object().expect("an object").clone();
+        let member = |name: &str| zygo_core::session_view::ViewWorkspace {
+            member: zygo_core::session_view::Member { name: Some(name.into()), ..Default::default() },
+            ..Default::default()
+        };
+        let v = SessionView { profile: Some("p1".into()), workspace: Some(member("mia")), ..view() };
+        // The status part was fetched at 7; one second past the stale age.
+        let Composed { status, stale, outcome, effort, profile, member_name } =
+            compose(&c, &stdin, Some(&v), 7 + STALE_SECS + 1, || Some(small_catalog()));
+        let s = status.expect("a status");
+        assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("claude-t-small"), Some(200_000), None));
+        assert_eq!(
+            (stale, outcome, effort.as_deref(), profile.as_deref(), member_name.as_deref()),
+            (true, Outcome::Offline, Some("high"), Some("p1"), Some("mia"))
+        );
+        assert!(!compose(&c, &stdin, Some(&v), 7 + STALE_SECS, || Some(small_catalog())).stale);
+        // A member name that is not valid is none (M§6).
+        let bad = SessionView { workspace: Some(member("Mia")), ..view() };
+        assert_eq!(compose(&c, &stdin, Some(&bad), 7, || Some(small_catalog())).member_name, None);
+        // With no view: no status switch, no profile and no member name.
+        let none = compose(&c, &stdin, None, 7, || -> Option<Catalog> { panic!("no dialect: the catalog is not read") });
+        assert_eq!((none.status, none.profile, none.member_name), (cached(&c), None, None));
+    }
+
+    #[test]
+    fn catalog_load_not_in_by_the_deadline_keeps_the_status() {
+        let c = cache();
+        // A loader that never returns while the test runs: nobody sends on `rx`, and `_tx` lives to the end.
+        let (_tx, rx) = mpsc::channel::<()>();
+        let load = move || {
+            let _ = rx.recv();
+            small_catalog()
+        };
+        // `until` is already past when the wait starts.
+        let until = Instant::now();
+        assert_eq!(hud_status(&c, &switch(), Some(&view()), || catalog_by(load, until)), cached(&c));
+    }
+
+    fn paths(t: &Path) -> Paths {
+        let (cache_dir, data_dir) = (t.join("cache"), t.join("data"));
+        Paths {
+            config_file: t.join("config.toml"),
+            sessions_dir: t.join("sessions"),
+            marketplaces_dir: cache_dir.join("m"),
+            plugin_store: data_dir.join("p"),
+            approvals_file: data_dir.join("a.toml"),
+            usage_db: data_dir.join("usage.db"),
+            cache_dir,
+            data_dir,
+        }
+    }
+
+    #[test]
+    fn catalog_loader_gives_the_builtin_rows_when_the_user_config_does_not_load() {
+        let t = tempfile::tempdir().expect("a temp dir");
+        let p = paths(t.path());
+        std::fs::write(&p.config_file, "[[[").expect("written");
+        let cat = catalog_loader(&p)();
+        assert!(!cat.0.is_empty());
+        assert_eq!(cat, zygo_config::builtin::defaults().catalog);
+    }
+
+    #[test]
+    fn catalog_loader_gives_the_alias_row_of_the_user_config() {
+        let t = tempfile::tempdir().expect("a temp dir");
+        let p = paths(t.path());
+        // The row is on the dialect of the picked client's passthrough login, written in its config form.
+        let d = serde_json::to_string(&dialect()).expect("the dialect serializes");
+        let row = format!("[[model]]\nid = \"mine\"\n[model.facts]\ncontext_window = 500000\n[[model.provider]]\nname = \"p\"\nbase_url = \"https://example.invalid\"\ndialects = [{d}]\nupstream_model = \"claude-mine-1\"\n");
+        std::fs::write(&p.config_file, row).expect("written");
+        let cat = catalog_loader(&p)();
+        let r = passthrough_row(&cat, dialect(), "claude-mine-1").expect("the alias row");
+        assert_eq!((r.id.as_str(), context_window(r)), ("mine", Some(500_000)));
+        // Through the switch: the alias row id shows, with its window.
+        let s = hud_status(&cache(), &json!({ "model": { "id": "claude-mine-1" } }).as_object().expect("an object").clone(),
+            Some(&view()), || Some(catalog_loader(&p)()))
+        .expect("a status");
+        assert_eq!((s.model.as_deref(), s.context_window), (Some("mine"), Some(500_000)));
+    }
 }

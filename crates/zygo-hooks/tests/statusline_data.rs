@@ -642,7 +642,7 @@ impl Read for Stall {
 }
 
 /// H§14 #22: each stdin case prints a HUD within the bound; at most 64 KiB is parsed; a stdin string that the HUD
-/// uses prints escaped; a stalled writer is parsed as empty at 200 ms; the stdin `model.id` never shows.
+/// uses prints escaped; a stalled writer is parsed as empty at 200 ms; outside passthrough the stdin `model.id` never shows (AU10).
 #[test]
 #[ignore = "timing: asserts elapsed time and races a 200 ms stdin wait"]
 fn h14_22_stdin_is_bounded_and_never_breaks_the_hud() {
@@ -678,7 +678,7 @@ fn h14_22_stdin_is_bounded_and_never_breaks_the_hud() {
     assert!(fits.len() < 64 * 1024);
     assert_eq!(run(fits.into_bytes()).0.effort.as_deref(), Some("max"));
 
-    // The stdin `model` is a role name: never shown (AU10).
+    // Outside passthrough (op13 has passthrough false) the stdin `model` is a role name: the served model shows (AU10).
     let (_, row) = run(json!({ "effort": "high", "cwd": cwd, "model": { "id": "role-lead", "display_name": "Lead" } }).to_string().into_bytes());
     assert!(row.contains(&format!("{CPU} opus-4.7 · high")) && !row.contains("role-lead") && !row.contains("Lead"), "{row}");
 
