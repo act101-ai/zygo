@@ -1,7 +1,7 @@
 name: ci
-# A push to main runs no CI for docs-only and README-only changes. Every pull request starts the workflow; its scope job
-# selects the jobs the change needs (a docs-only change runs only the scope and scope-test jobs, plus the premises job
-# when it changes a file that job reads). Branch pushes run CI through their pull request only.
+# Docs-only, README-only and CLAUDE.md-only changes start no CI, on a push to main or on a pull request, except for the
+# docs files listed below as read by the tests. When the workflow starts, its scope job selects the jobs the change
+# needs. Branch pushes run CI through their pull request only.
 on:
   push:
     branches: [main]
@@ -10,6 +10,7 @@ on:
       - '!docs/**'
       - '!LICENSE'
       - '!README.md'
+      - '!CLAUDE.md'
       # Read by the tests (cargo test), so they still run CI:
       - 'docs/passthrough.md'
       - 'docs/premises.md'
@@ -20,6 +21,21 @@ on:
       - 'docs/conformance.json'
       - 'docs/live-checks.md'
   pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!LICENSE'
+      - '!README.md'
+      - '!CLAUDE.md'
+      # Read by the tests (cargo test), so they still run CI:
+      - 'docs/passthrough.md'
+      - 'docs/premises.md'
+      - 'docs/specs/2026-11-18-zygo-design.md'
+      - 'docs/specs/2026-11-20-workspaces-design.md'
+      - 'docs/conformance/**'
+      - 'docs/conformance.md'
+      - 'docs/conformance.json'
+      - 'docs/live-checks.md'
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
