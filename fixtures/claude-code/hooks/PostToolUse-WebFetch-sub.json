@@ -4,7 +4,7 @@
   "cwd": "/repo",
   "prompt_id": "00000000-0000-4000-8000-000000000002",
   "permission_mode": "bypassPermissions",
-  "agent_id": "a1a80dd100f197242",
+  "agent_id": "a590dc80aeb0c1e6b",
   "agent_type": "claude",
   "effort": {
     "level": "medium"
@@ -12,7 +12,7 @@
   "hook_event_name": "PostToolUse",
   "tool_name": "WebFetch",
   "tool_input": {
-    "url": "https://127.0.0.1:52941/page.html",
+    "url": "https://127.0.0.1:34969/page.html",
     "prompt": "Give the heading."
   },
   "tool_response": {
@@ -20,9 +20,9 @@
     "code": 200,
     "codeText": "OK",
     "result": "ok",
-    "durationMs": 7,
-    "url": "https://127.0.0.1:52941/page.html"
+    "durationMs": 46,
+    "url": "https://127.0.0.1:34969/page.html"
   },
   "tool_use_id": "toolu_p3_sub_07_webfetch",
-  "duration_ms": 7
+  "duration_ms": 46
 }

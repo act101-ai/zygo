@@ -525,7 +525,7 @@ fn trim_trimmed_line_goes_to_the_subagent_log() {
     let mut v = fixture("PostToolUse-Bash-sub");
     v["tool_response"]["stdout"] = json!(lines(5000));
     run_trim(&v, &e).unwrap();
-    assert_eq!(log_lines(&e, "a1a80dd100f197242").len(), 1);
+    assert_eq!(log_lines(&e, "a590dc80aeb0c1e6b").len(), 1);
     assert!(log_lines(&e, "main").is_empty());
 }
 #[test]
@@ -754,7 +754,7 @@ fn lead_log_allowed_actions_append_none() {
         assert_eq!(lead_out(&e, &v), (String::new(), 0));
     }
     assert!(log_lines(&e, "main").is_empty());
-    assert!(log_lines(&e, "a1a80dd100f197242").is_empty());
+    assert!(log_lines(&e, "a590dc80aeb0c1e6b").is_empty());
 }
 #[test]
 fn lead_log_full_log_still_denies() {

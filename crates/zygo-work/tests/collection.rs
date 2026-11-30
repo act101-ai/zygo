@@ -19,8 +19,8 @@ use zygo_work::hooks::{self, HookCtx};
 use zygo_work::log::{self, Begin, CheckResult, Kind, LogLine};
 use zygo_work::{join, report, WorkItem};
 
-const SUB: &str = "a1a80dd100f197242"; // agent_id of the *-sub.json fixtures (N2)
-const ZSUB: &str = "acfd66ba917fc3494"; // agent_id of SubagentStop-zygo-code-sub.json
+const SUB: &str = "a590dc80aeb0c1e6b"; // agent_id of the *-sub.json fixtures (N2)
+const ZSUB: &str = "a9dd8e7caa16a9e70"; // agent_id of SubagentStop-zygo-code-sub.json
 const ZC: Option<(&str, &str)> = Some((SUB, "zygo-code"));
 const U1: &str = "beads:bd-a1b2";
 const U2: &str = "beads:bd-c3d4";

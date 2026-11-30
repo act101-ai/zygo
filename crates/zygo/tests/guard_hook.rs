@@ -122,7 +122,7 @@ fn binary_guard_scope_enforce_denies_and_exempts_tmpdir() {
     assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
     let sub = |tool: &str, tin: Value| {
         let mut v = fixture("PreToolUse-Bash-sub.json");
-        v["agent_id"] = json!("acfd66ba917fc3494");
+        v["agent_id"] = json!("a9dd8e7caa16a9e70");
         v["agent_type"] = json!("zygo-code");
         v["cwd"] = json!(home.to_str().unwrap());
         v["tool_name"] = json!(tool);
@@ -238,7 +238,7 @@ fn d2(p: Probe) -> [(Option<i32>, String, String); 2] {
     let path = format!("{}:{}", home.join("bin").display(), std::env::var("PATH").unwrap_or_default());
     let sub = |tool: &str, tin: Value| {
         let mut v = fixture("PreToolUse-Bash-sub.json");
-        v["agent_id"] = json!("acfd66ba917fc3494");
+        v["agent_id"] = json!("a9dd8e7caa16a9e70");
         v["agent_type"] = json!("zygo-code");
         v["cwd"] = json!(home.to_str().unwrap());
         v["tool_name"] = json!(tool);

@@ -2,5 +2,5 @@ Claude Code doesn't recognize the model "lead", so it assumes a context window o
 ## Context Usage
 
 **Model:** lead  
-**Tokens:** 2.2k / 1m (0%)
+**Tokens:** 2.3k / 1m (0%)
 

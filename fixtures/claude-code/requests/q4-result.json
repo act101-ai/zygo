@@ -126,7 +126,7 @@
           "filenames": [
             "Q4-REPLACED-Glob.txt"
           ],
-          "durationMs": 17,
+          "durationMs": 4,
           "numFiles": 1,
           "truncated": false,
           "totalMatches": 2,
@@ -148,8 +148,8 @@
           "code": 200,
           "codeText": "OK",
           "result": "Q4-REPLACED-WebFetch",
-          "durationMs": 140,
-          "url": "https://127.0.0.1:52984/page.html"
+          "durationMs": 124,
+          "url": "https://127.0.0.1:45075/page.html"
         }
       }
     },

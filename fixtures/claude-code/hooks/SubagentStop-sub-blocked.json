@@ -4,14 +4,14 @@
   "cwd": "/repo",
   "prompt_id": "00000000-0000-4000-8000-000000000002",
   "permission_mode": "bypassPermissions",
-  "agent_id": "a891b77280a9ce5bf",
+  "agent_id": "a4582bb5cae343671",
   "agent_type": "claude",
   "effort": {
     "level": "medium"
   },
   "hook_event_name": "SubagentStop",
   "stop_hook_active": false,
-  "agent_transcript_path": "/home/user/.claude/projects/-repo/00000000-0000-4000-8000-000000000001/subagents/agent-a891b77280a9ce5bf.jsonl",
+  "agent_transcript_path": "/home/user/.claude/projects/-repo/00000000-0000-4000-8000-000000000001/subagents/agent-a4582bb5cae343671.jsonl",
   "last_assistant_message": "q1 sub first report",
   "background_tasks": [],
   "session_crons": []

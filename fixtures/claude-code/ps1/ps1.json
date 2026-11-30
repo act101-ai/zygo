@@ -1,0 +1,67 @@
+{
+  "claude_code_version": "2.1.332",
+  "keys": {
+    "settings keys": [
+      "autoMemoryEnabled",
+      "disableAllHooks",
+      "hooks",
+      "permissions"
+    ],
+    "permissions in the settings": {
+      "denyInsteadOfPrompting": true
+    },
+    "hook inputs by event": {
+      "SessionStart": 1,
+      "UserPromptSubmit": 1,
+      "PreToolUse": 8,
+      "Stop": 1
+    },
+    "settings file loaded (a hook of the file ran)": true,
+    "main requests": 9,
+    "Bash calls the mock asked for (of 8 scripted)": 8,
+    "PostToolUse inputs (calls that ran)": 0,
+    "file made by the command": false,
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "num_turns": 9,
+      "stop_reason": "end_turn",
+      "terminal_reason": "completed"
+    },
+    "permission_denials in the result": 8,
+    "result text": "ps1 keys done",
+    "first tool_result text": "\"Permission for this tool use was denied. It requires approval, and this session has no approval surface \\u2014 nobody can answer a permission prompt here \\u2014 so it was denied automatically. The action was NOT performed; do not claim it succeeded, and do not retry it: this action, and anything else that requires approval, will be denied the same way for the rest of this session. Tell the user w",
+    "last tool_result text": "\"Permission for this tool use was denied. It requires approval, and this session has no approval surface \\u2014 nobody can answer a permission prompt here \\u2014 so it was denied automatically. The action was NOT performed; do not claim it succeeded, and do not retry it: this action, and anything else that requires approval, will be denied the same way for the rest of this session. Tell the user w",
+    "stderr": ""
+  },
+  "control": {
+    "settings keys": [
+      "disableAllHooks",
+      "hooks"
+    ],
+    "permissions in the settings": null,
+    "hook inputs by event": {
+      "SessionStart": 1,
+      "UserPromptSubmit": 1,
+      "PreToolUse": 8,
+      "Stop": 1
+    },
+    "settings file loaded (a hook of the file ran)": true,
+    "main requests": 9,
+    "Bash calls the mock asked for (of 8 scripted)": 8,
+    "PostToolUse inputs (calls that ran)": 0,
+    "file made by the command": false,
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "num_turns": 9,
+      "stop_reason": "end_turn",
+      "terminal_reason": "completed"
+    },
+    "permission_denials in the result": 8,
+    "result text": "ps1 control done",
+    "first tool_result text": "\"touch in '/repo/ps1-control.txt' needs approval. The path is inside the working directories for this session ('/repo'), and Claude Code asks before a shell command creates, changes or removes files there",
+    "last tool_result text": "\"touch in '/repo/ps1-control.txt' needs approval. The path is inside the working directories for this session ('/repo'), and Claude Code asks before a shell command creates, changes or removes files there",
+    "stderr": ""
+  }
+}

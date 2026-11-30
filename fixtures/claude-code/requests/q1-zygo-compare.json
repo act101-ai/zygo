@@ -2,32 +2,32 @@
   "SubagentStop inputs, matcher *": [
     [
       "zygo-code",
-      "acfd66ba917fc3494"
+      "a9dd8e7caa16a9e70"
     ],
     [
       "zygo-code",
-      "acfd66ba917fc3494"
+      "a9dd8e7caa16a9e70"
     ],
     [
       "claude",
-      "a2f18d1a250a40eed"
+      "a28132326ad0091d5"
     ]
   ],
   "SubagentStop inputs, matcher ^zygo-": [
     [
       "zygo-code",
-      "acfd66ba917fc3494"
+      "a9dd8e7caa16a9e70"
     ],
     [
       "zygo-code",
-      "acfd66ba917fc3494"
+      "a9dd8e7caa16a9e70"
     ]
   ],
   "zygo-code hook agent_id values": [
-    "acfd66ba917fc3494"
+    "a9dd8e7caa16a9e70"
   ],
   "x-claude-code-agent-id of the zygo-code requests": [
-    "acfd66ba917fc3494"
+    "a9dd8e7caa16a9e70"
   ],
   "x-claude-code-agent-type of the zygo-code requests": [
     "custom"

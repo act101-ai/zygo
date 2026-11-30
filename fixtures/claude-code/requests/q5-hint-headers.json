@@ -33,7 +33,7 @@
           ]
         },
         "x-claude-code-prompt-id": {
-          "present_in": 56,
+          "present_in": 60,
           "values": [
             "<id>"
           ]

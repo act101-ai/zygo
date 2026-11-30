@@ -248,7 +248,7 @@ fn stop_with_no_start_leaves_another_running_id() {
     let mut a = Activity::default();
     a.subagent_start("agent-id-1", "pw-sub");
     let before = a.clone();
-    assert!(!a.subagent_stop("a47a5756291c7f553"));
+    assert!(!a.subagent_stop("a9314f29c01ff9e99"));
     assert_eq!(a, before);
 }
 
