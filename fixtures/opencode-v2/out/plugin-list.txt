@@ -1,0 +1,3 @@
+ID          VERSION  SOURCE
+-           local    /tmp/run/ocdir/plugins/zygo.js
+zygo-probe  local    /tmp/run/ocdir/plugins/zygo-probe

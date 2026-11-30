@@ -1,0 +1,25 @@
+parent event:session.created
+parent session.prompt
+parent session.context
+parent session.title
+parent event:session.execution.started
+parent event:session.renamed
+parent event:session.tool.called
+parent tool.execute.before subagent
+parent event:session.tool.failed
+parent session.context
+parent event:session.tool.called
+parent tool.execute.before subagent
+parent permission.evaluate
+child  session.prompt
+parent tool.execute.after subagent
+child  event:session.created
+parent event:session.tool.success
+child  session.context
+child  event:session.execution.started
+parent session.context
+parent event:session.execution.succeeded
+child  event:session.execution.succeeded
+parent session.context
+parent event:session.execution.started
+parent event:session.execution.succeeded

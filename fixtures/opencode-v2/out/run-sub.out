@@ -1,0 +1,10 @@
+> build · lead
+✗ denied child failed
+Error: tracer-v2-deny-reason
+> build · lead
+✓ probe child Zygo-Code Agent
+> build · lead
+sub launched
+waiting for 1 background job
+> build · lead
+ok

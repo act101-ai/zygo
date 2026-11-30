@@ -1,0 +1,39 @@
+{
+  "source": "https://opencode.ai/config.json",
+  "retrieved": "2026-11-30",
+  "top-level keys zygo writes today (V1 names) in the schema": {
+    "model": true,
+    "small_model": true,
+    "enabled_providers": true,
+    "disabled_providers": true,
+    "provider": true,
+    "agent": true,
+    "default_agent": true,
+    "mcp": true,
+    "command": true,
+    "permission": true,
+    "plugin": true
+  },
+  "V1 names marked deprecated in the schema": [
+    "agent",
+    "command",
+    "disabled_providers",
+    "enabled_providers",
+    "permission",
+    "plugin",
+    "provider",
+    "small_model"
+  ],
+  "V2 names in the schema": {
+    "providers": true,
+    "agents": true,
+    "commands": true,
+    "permissions": true,
+    "policies": true,
+    "plugins": true,
+    "skills": true
+  },
+  "mcp.servers in the schema": true,
+  "codemode in the schema": true,
+  "top-level key count": 50
+}

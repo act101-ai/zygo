@@ -1,0 +1,15 @@
+{"method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": {"name": "opencode", "version": "2.4.3"}, "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}, "url": {}}, "roots": {}, "extensions": {"io.modelcontextprotocol/events": {}}}}}, "argv": [], "env": {"N2_OC_MARK": "server-env"}}
+{"method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"elicitation": {"form": {}, "url": {}}, "roots": {}, "extensions": {"io.modelcontextprotocol/events": {}}}, "clientInfo": {"name": "opencode", "version": "2.4.3"}}, "argv": [], "env": {"N2_OC_MARK": "server-env"}}
+{"method": "notifications/initialized", "params": null, "argv": [], "env": {"N2_OC_MARK": "server-env"}}
+{"method": "tools/list", "params": null, "argv": [], "env": {"N2_OC_MARK": "server-env"}}
+{"method": "tools/call", "params": {"name": "probe_tool", "arguments": {}, "_meta": {"ai.opencode/sessionID": "ses-12", "progressToken": 0}}, "argv": [], "env": {"N2_OC_MARK": "server-env"}}
+{"method": "tools/call", "params": {"name": "probe_tool", "arguments": {}, "_meta": {"ai.opencode/sessionID": "ses-12", "progressToken": 0}}, "argv": [], "env": {"N2_OC_MARK": "server-env"}}
+{"method": "tools/call", "params": {"name": "result_view", "arguments": {"lines": 400}, "_meta": {"ai.opencode/sessionID": "ses-12", "progressToken": 0}}, "argv": [], "env": {"N2_OC_MARK": "server-env"}}
+{"method": "tools/call", "params": {"name": "result_view", "arguments": {"lines": 40}, "_meta": {"ai.opencode/sessionID": "ses-12", "progressToken": 0}}, "argv": [], "env": {"N2_OC_MARK": "server-env"}}
+# native shape run (codemode false, protocol legacy)
+{"method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"elicitation": {"form": {}, "url": {}}, "roots": {}, "extensions": {"io.modelcontextprotocol/events": {}}}, "clientInfo": {"name": "opencode", "version": "2.4.3"}}, "argv": [], "env": {"N2_OC_MARK": "native-env"}}
+{"method": "notifications/initialized", "params": null, "argv": [], "env": {"N2_OC_MARK": "native-env"}}
+{"method": "tools/list", "params": null, "argv": [], "env": {"N2_OC_MARK": "native-env"}}
+{"method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"elicitation": {"form": {}, "url": {}}, "roots": {}, "extensions": {"io.modelcontextprotocol/events": {}}}, "clientInfo": {"name": "opencode", "version": "2.4.3"}}, "argv": [], "env": {"N2_OC_MARK": "native-env"}}
+{"method": "notifications/initialized", "params": null, "argv": [], "env": {"N2_OC_MARK": "native-env"}}
+{"method": "tools/list", "params": null, "argv": [], "env": {"N2_OC_MARK": "native-env"}}

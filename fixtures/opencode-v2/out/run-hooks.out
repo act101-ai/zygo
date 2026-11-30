@@ -1,0 +1,24 @@
+> build · lead
+$ echo tracer-v2-shell-original
+tracer-v2-shell-original
+> build · lead
+$ echo tracer-v2-replace-me
+V2-REPLACED-output
+> build · lead
+✗ echo tracer-v2-deny-me failed
+Error: tracer-v2-deny-reason
+> build · lead
+✗ echo tracer-v2-permdeny-me failed
+Error: tracer-v2-permdeny-reason
+> build · lead
+$ echo tracer-v2-rewrite-me
+tracer-v2-rewritten-by-hook
+> build · lead
+$ printf "out-line\n"; printf "err-line\n" >&2
+out-line
+err-line
+> build · lead
+$ echo sid=$OPENCODE_SESSION_ID
+sid=ses-2
+> build · lead
+hooks done

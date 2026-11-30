@@ -1,0 +1,19 @@
+[
+  {
+    "id": "zygo",
+    "name": "zygo",
+    "activation": "enabled",
+    "package": "@opencode/ai/providers/anthropic",
+    "settings": {
+      "apiKey": "[session key omitted]",
+      "baseURL": "http://127.0.0.1:PORT/v1"
+    },
+    "headers": {
+      "X-Layer": "inline",
+      "X-Layer-configdir": "1",
+      "X-Layer-project": "1",
+      "X-Layer-inline": "1",
+      "X-Zygo-Session": "tracer-v2-header"
+    }
+  }
+]

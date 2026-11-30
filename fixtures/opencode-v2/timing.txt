@@ -1,0 +1,6 @@
+serve: start to 'server listening' (s) 1.9
+run --server: one prompt with six tool calls (s) 2.3
+serve: SIGTERM to exit (s) 0.2
+run --standalone: one prompt, start to exit (s) 2.0
+run --standalone with a plugin setup that waits 6 s (s) 8.8
+TUI --standalone: start to the prompt box (s) 1.1
