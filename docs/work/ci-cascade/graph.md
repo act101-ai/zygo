@@ -81,7 +81,7 @@ Source: `CLAUDE.md` "Work graphs"; planning decisions D-20 and D-21 in `decision
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| CI-1 | Premise probes on a pull request: P1 cases 1 and 2, alias independence, P2, P3 by a stand-in; the one owner of the store and its methods | — | TODO | judgment | — |
+| CI-1 | Premise probes on a pull request: P1 cases 1 and 2, alias independence, P2, P3 by a stand-in; the one owner of the store and its methods | — | DONE | judgment | a1db4792, 58ff1ec9; acceptance: 8 result lines, no probe ref; run 46388848188 |
 | CI-2 | The scan test becomes the test target of the new workspace member `zygo-scan` | — | TODO | implementation | — |
 | CI-3 | `scope.py`: unit hashes, the record read and the plan output, with the tests of C§11.1 | CI-1, CI-2 | TODO | judgment | — |
 | CI-4 | `ci-prune.yml`: the daily deletion of old records, with a local test | CI-1 | TODO | judgment | — |
@@ -99,3 +99,4 @@ Source: `CLAUDE.md` "Work graphs"; planning decisions D-20 and D-21 in `decision
 |------|-------|
 | 2026-11-30 | Graph created from `docs/specs/2026-11-29-ci-result-cascade-design.md`. Planning decisions and author's calls: `decisions.md`. |
 | 2026-11-30 | Audit (pull request #302) applied: decisions G1 to G13, rows D-20 to D-27 of `decisions.md`. Three nodes added for the checks after the merge (CI-9, CI-10, CI-11). |
+| 2026-11-30 | CI-1 DONE (run 46388848188): GraphQL does not see refs below `refs/ci/`; write_method=push, read_method=rest, p1_case2=yes, p3=yes, store=refs. `origin/main` merged into the work branch. |

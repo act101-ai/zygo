@@ -23,3 +23,11 @@ This section is part of the contract.
 - The evidence of a line is `run <id> attempt <n>`, then the words of the log that show the outcome; or `not-run: <reason>`.
 
 ## Plan
+
+- [x] 1. Make commit X (parent: the head of `main`; one changed docs file) as the head of the scratch branch `ci/cascade--CI-1-scratch`, and push it.
+- [x] 2. Push the ref for the read probe, `refs/ci/probe/p2/<hash>`, from the checkout to commit X.
+- [x] 3. Make the carrier `ci/cascade--CI-1-live` with two temporary workflow files: the probe workflow (jobs `write`, `read`, `standin`, `after`, `report`) and the stand-in called workflow. One push, then the draft pull request into `ci/cascade`.
+- [x] 4. Cancel the `ci` run of the carrier head and confirm that it is cancelled.
+- [x] 5. Read each outcome from the probe logs and write the eight lines into `results.md`.
+- [x] 6. Delete each probe ref, the scratch branch and the carrier branch; close the carrier pull request without a merge.
+- [x] 7. Run the Acceptance commands and `cargo test -p zygo --test forbidden_content`.
