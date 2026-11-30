@@ -39,6 +39,10 @@ Configuration layers, lowest first (§6.1): built-in defaults, team config, user
 - `tools/test-edits`: crate `zygo-test-edits`, the one workspace member outside `crates/`; the helper of the per-node test-edit check. Run: `sh scripts/check-test-edits.sh <parent> <node file>`; the script builds the helper from `<parent>`. Tests of the script: `sh scripts/test-check-test-edits.sh`.
 - `docs/premises.md`, `docs/conformance.md`: results per agent premise and capability, with the pinned minimum versions. `docs/passthrough.md`: passthrough risk and limits.
 
+## Releases
+
+- Patch number: an odd number (for example 0.4.1, 0.4.3) is a release of the project's own changes. An even number (for example 0.4.2) is only for a release that corrects a defect that a person outside the project reported.
+
 ## Work graphs
 
 - Work programs live in `docs/work/<program>/`.

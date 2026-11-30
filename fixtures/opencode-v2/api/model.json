@@ -1,0 +1,192 @@
+[
+  {
+    "id": "configdir-model",
+    "modelID": "configdir-model",
+    "providerID": "zygo",
+    "name": "configdir-model",
+    "package": "@opencode/ai/providers/anthropic",
+    "settings": {
+      "apiKey": "[session key omitted]",
+      "baseURL": "http://127.0.0.1:PORT/v1"
+    },
+    "headers": {
+      "X-Layer": "inline",
+      "X-Layer-configdir": "1",
+      "X-Layer-project": "1",
+      "X-Layer-inline": "1",
+      "X-Zygo-Session": "tracer-v2-header"
+    },
+    "capabilities": {
+      "tools": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    },
+    "time": {
+      "released": 0
+    },
+    "cost": [],
+    "status": "active",
+    "enabled": true,
+    "limit": {
+      "context": 444444,
+      "output": 4000
+    }
+  },
+  {
+    "id": "lead",
+    "modelID": "lead",
+    "providerID": "zygo",
+    "name": "lead",
+    "package": "@opencode/ai/providers/anthropic",
+    "settings": {
+      "apiKey": "[session key omitted]",
+      "baseURL": "http://127.0.0.1:PORT/v1"
+    },
+    "headers": {
+      "X-Layer": "inline",
+      "X-Layer-configdir": "1",
+      "X-Layer-project": "1",
+      "X-Layer-inline": "1",
+      "X-Zygo-Session": "tracer-v2-header"
+    },
+    "capabilities": {
+      "tools": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    },
+    "time": {
+      "released": 0
+    },
+    "cost": [],
+    "status": "active",
+    "enabled": true,
+    "limit": {
+      "context": 333333,
+      "output": 4000
+    }
+  },
+  {
+    "id": "project-model",
+    "modelID": "project-model",
+    "providerID": "zygo",
+    "name": "project-model",
+    "package": "@opencode/ai/providers/anthropic",
+    "settings": {
+      "apiKey": "[session key omitted]",
+      "baseURL": "http://127.0.0.1:PORT/v1"
+    },
+    "headers": {
+      "X-Layer": "inline",
+      "X-Layer-configdir": "1",
+      "X-Layer-project": "1",
+      "X-Layer-inline": "1",
+      "X-Zygo-Session": "tracer-v2-header"
+    },
+    "capabilities": {
+      "tools": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    },
+    "time": {
+      "released": 0
+    },
+    "cost": [],
+    "status": "active",
+    "enabled": true,
+    "limit": {
+      "context": 222222,
+      "output": 4000
+    }
+  },
+  {
+    "id": "code",
+    "modelID": "code",
+    "providerID": "zygo",
+    "name": "code",
+    "package": "@opencode/ai/providers/anthropic",
+    "settings": {
+      "apiKey": "[session key omitted]",
+      "baseURL": "http://127.0.0.1:PORT/v1"
+    },
+    "headers": {
+      "X-Layer": "inline",
+      "X-Layer-configdir": "1",
+      "X-Layer-project": "1",
+      "X-Layer-inline": "1",
+      "X-Zygo-Session": "tracer-v2-header"
+    },
+    "capabilities": {
+      "tools": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    },
+    "time": {
+      "released": 0
+    },
+    "cost": [],
+    "status": "active",
+    "enabled": true,
+    "limit": {
+      "context": 333333,
+      "output": 4000
+    }
+  },
+  {
+    "id": "read",
+    "modelID": "read",
+    "providerID": "zygo",
+    "name": "read",
+    "package": "@opencode/ai/providers/anthropic",
+    "settings": {
+      "apiKey": "[session key omitted]",
+      "baseURL": "http://127.0.0.1:PORT/v1"
+    },
+    "headers": {
+      "X-Layer": "inline",
+      "X-Layer-configdir": "1",
+      "X-Layer-project": "1",
+      "X-Layer-inline": "1",
+      "X-Zygo-Session": "tracer-v2-header"
+    },
+    "capabilities": {
+      "tools": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    },
+    "time": {
+      "released": 0
+    },
+    "cost": [],
+    "status": "active",
+    "enabled": true,
+    "limit": {
+      "context": 333333,
+      "output": 4000
+    }
+  }
+]

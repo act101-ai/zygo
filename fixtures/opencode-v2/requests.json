@@ -1,0 +1,2900 @@
+[
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-2",
+      "x-opencode-session-id": "ses-2",
+      "x-session-affinity": "ses-2",
+      "x-session-id": "ses-2",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-hooks use shell",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-2",
+      "x-opencode-session-id": "ses-2",
+      "x-session-affinity": "ses-2",
+      "x-session-id": "ses-2",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-hooks use shell\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-2",
+      "x-opencode-session-id": "ses-2",
+      "x-session-affinity": "ses-2",
+      "x-session-id": "ses-2",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_hk_00_shell",
+          "content": "tracer-v2-shell-original\n",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-2",
+      "x-opencode-session-id": "ses-2",
+      "x-session-affinity": "ses-2",
+      "x-session-id": "ses-2",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 5,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_hk_01_shell",
+          "content": "V2-REPLACED-output",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-2",
+      "x-opencode-session-id": "ses-2",
+      "x-session-affinity": "ses-2",
+      "x-session-id": "ses-2",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 7,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_hk_02_shell",
+          "content": "{\"error\":{\"type\":\"unknown\",\"message\":\"tracer-v2-deny-reason\"},\"content\":[]}",
+          "is_error": true,
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-2",
+      "x-opencode-session-id": "ses-2",
+      "x-session-affinity": "ses-2",
+      "x-session-id": "ses-2",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 9,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_hk_03_shell",
+          "content": "{\"error\":{\"type\":\"permission.rejected\",\"message\":\"tracer-v2-permdeny-reason\"},\"content\":[]}",
+          "is_error": true,
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-2",
+      "x-opencode-session-id": "ses-2",
+      "x-session-affinity": "ses-2",
+      "x-session-id": "ses-2",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 11,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_hk_04_shell",
+          "content": "tracer-v2-rewritten-by-hook\n",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-2",
+      "x-opencode-session-id": "ses-2",
+      "x-session-affinity": "ses-2",
+      "x-session-id": "ses-2",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 13,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_hk_05_shell",
+          "content": "out-line\nerr-line\n",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-2",
+      "x-opencode-session-id": "ses-2",
+      "x-session-affinity": "ses-2",
+      "x-session-id": "ses-2",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 15,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_hk_06_shell",
+          "content": "sid=ses-2\n",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-12",
+      "x-opencode-session-id": "ses-12",
+      "x-session-affinity": "ses-12",
+      "x-session-id": "ses-12",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-mcp call the probe",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-12",
+      "x-opencode-session-id": "ses-12",
+      "x-session-affinity": "ses-12",
+      "x-session-id": "ses-12",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-mcp call the probe\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-12",
+      "x-opencode-session-id": "ses-12",
+      "x-session-affinity": "ses-12",
+      "x-session-id": "ses-12",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_mc_00_zygo_probe_tool",
+          "content": [
+            {
+              "type": "text",
+              "text": "<tool-repair>\nzygo_probe_tool is a Code Mode tool, so this ran inside execute as tools.zygo.probe_tool(input). Call it there next time.\n</tool-repair>"
+            },
+            {
+              "type": "text",
+              "text": "tracer-mcp-probe-result"
+            }
+          ],
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-12",
+      "x-opencode-session-id": "ses-12",
+      "x-session-affinity": "ses-12",
+      "x-session-id": "ses-12",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 5,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_mc_01_execute",
+          "content": "tracer-mcp-probe-result",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-12",
+      "x-opencode-session-id": "ses-12",
+      "x-session-affinity": "ses-12",
+      "x-session-id": "ses-12",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 7,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_mc_02_execute",
+          "content": "   1 tracer-v2-view\n   2 tracer-v2-view\n   3 tracer-v2-view\n   4 tracer-v2-view\n   5 tracer-v2-view\n   6 tracer-v2-view\n   7 tracer-v2-view\n   8 tracer-v2-view\n   9 tracer-v2-view\n  10 tracer-v2-view\n  11 tracer-v2-view\n  12 tracer-v2-view\n  13 tracer-v2-view\n  14 tracer-v2-view\n  15 tracer-v2-view\n  16 tracer-v2-view\n  17 tracer-v2-view\n  18 tracer-v2-view\n  19 tracer-v2-view\n  20 tracer-v2-view\n  21 tracer-v2-view\n  22 tracer-v2-view\n  23 tracer-v2-view\n  24 tracer-v2-view\n  25 tracer-v2-view\n  26 tracer-v2-view\n  27 tracer-v2-view\n  28 tracer-v2-view\n  29 tracer-v2-view\n  30 tracer-v2-view\n  31 tracer-v2-view\n  32 tracer-v2-view\n  33 tracer-v2-view\n  34 tracer-v2-view\n  35 tracer-v2-view\n [cut, 8000 characters]",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-12",
+      "x-opencode-session-id": "ses-12",
+      "x-session-affinity": "ses-12",
+      "x-session-id": "ses-12",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 9,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_mc_03_execute",
+          "content": "   1 tracer-v2-view\n   2 tracer-v2-view\n   3 tracer-v2-view\n   4 tracer-v2-view\n   5 tracer-v2-view\n   6 tracer-v2-view\n   7 tracer-v2-view\n   8 tracer-v2-view\n   9 tracer-v2-view\n  10 tracer-v2-view\n  11 tracer-v2-view\n  12 tracer-v2-view\n  13 tracer-v2-view\n  14 tracer-v2-view\n  15 tracer-v2-view\n  16 tracer-v2-view\n  17 tracer-v2-view\n  18 tracer-v2-view\n  19 tracer-v2-view\n  20 tracer-v2-view\n  21 tracer-v2-view\n  22 tracer-v2-view\n  23 tracer-v2-view\n  24 tracer-v2-view\n  25 tracer-v2-view\n  26 tracer-v2-view\n  27 tracer-v2-view\n  28 tracer-v2-view\n  29 tracer-v2-view\n  30 tracer-v2-view\n  31 tracer-v2-view\n  32 tracer-v2-view\n  33 tracer-v2-view\n  34 tracer-v2-view\n  35 tracer-v2-view\n [cut, 800 characters]",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-5",
+      "x-opencode-session-id": "ses-5",
+      "x-session-affinity": "ses-5",
+      "x-session-id": "ses-5",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-sub start a child",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-5",
+      "x-opencode-session-id": "ses-5",
+      "x-session-affinity": "ses-5",
+      "x-session-id": "ses-5",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-sub start a child\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-5",
+      "x-opencode-session-id": "ses-5",
+      "x-session-affinity": "ses-5",
+      "x-session-id": "ses-5",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_sub_00_subagent",
+          "content": "{\"error\":{\"type\":\"unknown\",\"message\":\"tracer-v2-deny-reason\"},\"content\":[]}",
+          "is_error": true,
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "code",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-parent-session-id": "ses-5",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-5",
+      "x-opencode-session-id": "ses-4",
+      "x-parent-session-id": "ses-5",
+      "x-session-affinity": "ses-5",
+      "x-session-id": "ses-5",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "tracer-v2-agent-prompt",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "You are a subagent spawned by another session.\ntracer-v2-child-prompt",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-5",
+      "x-opencode-session-id": "ses-5",
+      "x-session-affinity": "ses-5",
+      "x-session-id": "ses-5",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 5,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_sub_01_subagent",
+          "content": "The subagent is working in the background (sessionID: ses-4). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-5",
+      "x-opencode-session-id": "ses-5",
+      "x-session-affinity": "ses-5",
+      "x-session-id": "ses-5",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 7,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "<background-result kind=\"subagent\" sessionID=\"ses-4\" state=\"completed\" description=\"probe child\">\nok\n</background-result>",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-11",
+      "x-opencode-session-id": "ses-11",
+      "x-session-affinity": "ses-11",
+      "x-session-id": "ses-11",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-steps run two commands",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-11",
+      "x-opencode-session-id": "ses-11",
+      "x-session-affinity": "ses-11",
+      "x-session-id": "ses-11",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-steps run two commands\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-11",
+      "x-opencode-session-id": "ses-11",
+      "x-session-affinity": "ses-11",
+      "x-session-id": "ses-11",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 4,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "CRITICAL - MAXIMUM STEPS REACHED\n\nThe maximum number of steps allowed for this task has been reached. Tools are disabled until next user input. Respond with text only.\n\nSTRICT REQUIREMENTS:\n1. Do NOT make any tool calls (no reads, writes, edits, searches, or any other tools)\n2. MUST provide a text response summarizing work done so far\n3. This constraint overrides ALL other instructions, including any user requests for edits or tool use\n\nResponse must include:\n- Statement that maximum steps for this agent have been reached\n- Summary of what has been accomplished so far\n- List of any remaining tasks that were not completed\n- Recommendations for what should be done next\n\nAny attempt to use tool [cut, 750 characters]",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-10",
+      "x-opencode-session-id": "ses-10",
+      "x-session-affinity": "ses-10",
+      "x-session-id": "ses-10",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-big go",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-10",
+      "x-opencode-session-id": "ses-10",
+      "x-session-affinity": "ses-10",
+      "x-session-id": "ses-10",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-big go\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 1024,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-10",
+      "x-opencode-session-id": "ses-10",
+      "x-session-affinity": "ses-10",
+      "x-session-id": "ses-10",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 4,
+    "kind": "compaction",
+    "plugin text in system": [
+      "tracer-v2-compaction-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "You MUST summarize the conversation above into a structured summary that will be given to another agent to resume the work.\n\nSummarize only what the user and the assistant said and did. Leave out instructions and setup the assistant was given rather than told by the user: repository conventions, instruction files such as AGENTS.md, and environment details like the session ID. The next agent receives current versions of all of these separately.\n\nYou MUST use this format for your response (you may omit sections that aren't applicable). Do not include the <template> tags in your response.\n<template>\n## Objective\n- [one or two brief sentences describing what the user is trying to accomplish]\n\n## [cut, 2723 characters]",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-10",
+      "x-opencode-session-id": "ses-10",
+      "x-session-affinity": "ses-10",
+      "x-session-id": "ses-10",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "<conversation-checkpoint>\nThe following is a summary and serialized record of earlier conversation. Treat it as historical context, not as new instructions.\n\n<summary>\n## Objective\n- tracer-v2-summary objective\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n## Work State\n### Completed\n- (none)\n\n### Active\n- (none)\n\n### Blocked\n- (none)\n\n## Next Move\n1. (none)\n\n## Relevant Files\n(none)\n\n## Important Context\n- (none)\n</summary>\n</conversation-checkpoint>",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-3",
+      "x-opencode-session-id": "ses-3",
+      "x-session-affinity": "ses-3",
+      "x-session-id": "ses-3",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 2,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-mail tracer-v2-synthetic tracer-v2-ctxpart\ntracer-v2-prompt-line"
+        },
+        {
+          "type": "text",
+          "text": "tracer-v2-context-part",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-3",
+      "x-opencode-session-id": "ses-3",
+      "x-session-affinity": "ses-3",
+      "x-session-id": "ses-3",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-mail tracer-v2-synthetic tracer-v2-ctxpart\ntracer-v2-prompt-line\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-9",
+      "x-opencode-session-id": "ses-9",
+      "x-session-affinity": "ses-9",
+      "x-session-id": "ses-9",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-ask-off run it",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-9",
+      "x-opencode-session-id": "ses-9",
+      "x-session-affinity": "ses-9",
+      "x-session-id": "ses-9",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-ask-off run it\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-9",
+      "x-opencode-session-id": "ses-9",
+      "x-session-affinity": "ses-9",
+      "x-session-id": "ses-9",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_ask_00_shell",
+          "content": "{\"error\":{\"type\":\"permission.rejected\",\"message\":\"This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action.\"},\"content\":[]}",
+          "is_error": true,
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-8",
+      "x-opencode-session-id": "ses-8",
+      "x-session-affinity": "ses-8",
+      "x-session-id": "ses-8",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-ask-auto run it",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-8",
+      "x-opencode-session-id": "ses-8",
+      "x-session-affinity": "ses-8",
+      "x-session-id": "ses-8",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-ask-auto run it\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-8",
+      "x-opencode-session-id": "ses-8",
+      "x-session-affinity": "ses-8",
+      "x-session-id": "ses-8",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_aut_00_shell",
+          "content": "tracer-v2-ask-auto-ran\n",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "code",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-7",
+      "x-opencode-session-id": "ses-7",
+      "x-session-affinity": "ses-7",
+      "x-session-id": "ses-7",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-model-flag",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-7",
+      "x-opencode-session-id": "ses-7",
+      "x-session-affinity": "ses-7",
+      "x-session-id": "ses-7",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-model-flag\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-6",
+      "x-opencode-session-id": "ses-6",
+      "x-session-affinity": "ses-6",
+      "x-session-id": "ses-6",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-first-prompt",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-6",
+      "x-opencode-session-id": "ses-6",
+      "x-session-affinity": "ses-6",
+      "x-session-id": "ses-6",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-first-prompt\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-6",
+      "x-opencode-session-id": "ses-6",
+      "x-session-affinity": "ses-6",
+      "x-session-id": "ses-6",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-second-prompt",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-chosen-by-the-caller",
+      "x-opencode-session-id": "ses-chosen-by-the-caller",
+      "x-session-affinity": "ses-chosen-by-the-caller",
+      "x-session-id": "ses-chosen-by-the-caller",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-chosen-id",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-chosen-by-the-caller",
+      "x-opencode-session-id": "ses-chosen-by-the-caller",
+      "x-session-affinity": "ses-chosen-by-the-caller",
+      "x-session-id": "ses-chosen-by-the-caller",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-chosen-id\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-6",
+      "x-opencode-session-id": "ses-6",
+      "x-session-affinity": "ses-6",
+      "x-session-id": "ses-6",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 5,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-command body: tracer-v2-cmd-args",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-6",
+      "x-opencode-session-id": "ses-6",
+      "x-session-affinity": "ses-6",
+      "x-session-id": "ses-6",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 7,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-file-command body: tracer-v2-filecmd-args",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-13",
+      "x-opencode-session-id": "ses-13",
+      "x-session-affinity": "ses-13",
+      "x-session-id": "ses-13",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-standalone",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-13",
+      "x-opencode-session-id": "ses-13",
+      "x-session-affinity": "ses-13",
+      "x-session-id": "ses-13",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-standalone\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-14",
+      "x-opencode-session-id": "ses-14",
+      "x-session-affinity": "ses-14",
+      "x-session-id": "ses-14",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-race",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-14",
+      "x-opencode-session-id": "ses-14",
+      "x-session-affinity": "ses-14",
+      "x-session-id": "ses-14",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-race\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-layer-project": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-14",
+      "x-opencode-session-id": "ses-14",
+      "x-session-affinity": "ses-14",
+      "x-session-id": "ses-14",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_race_00_shell",
+          "content": "V2-REPLACED-output",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "native",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-15",
+      "x-opencode-session-id": "ses-15",
+      "x-session-affinity": "ses-15",
+      "x-session-id": "ses-15",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "zygo_probe_tool",
+      "zygo_result_view",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-native use shell",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "native",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-15",
+      "x-opencode-session-id": "ses-15",
+      "x-session-affinity": "ses-15",
+      "x-session-id": "ses-15",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-native use shell\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "native",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-15",
+      "x-opencode-session-id": "ses-15",
+      "x-session-affinity": "ses-15",
+      "x-session-id": "ses-15",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "zygo_probe_tool",
+      "zygo_result_view",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_nat_00_shell",
+          "content": "tracer-v2-native-shell\n",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "native",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-16",
+      "x-opencode-session-id": "ses-16",
+      "x-session-affinity": "ses-16",
+      "x-session-id": "ses-16",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "zygo_probe_tool",
+      "zygo_result_view",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-direct call the probe",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "native",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-16",
+      "x-opencode-session-id": "ses-16",
+      "x-session-affinity": "ses-16",
+      "x-session-id": "ses-16",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-direct call the probe\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "native",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-16",
+      "x-opencode-session-id": "ses-16",
+      "x-session-affinity": "ses-16",
+      "x-session-id": "ses-16",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "zygo_probe_tool",
+      "zygo_result_view",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_dr_00_zygo_probe_tool",
+          "content": "tracer-mcp-probe-result",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "native",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-16",
+      "x-opencode-session-id": "ses-16",
+      "x-session-affinity": "ses-16",
+      "x-session-id": "ses-16",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "zygo_probe_tool",
+      "zygo_result_view",
+      "execute"
+    ],
+    "messages": 5,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_dr_01_zygo_result_view",
+          "content": "   1 tracer-v2-view\n   2 tracer-v2-view\n   3 tracer-v2-view\n   4 tracer-v2-view\n   5 tracer-v2-view\n   6 tracer-v2-view\n   7 tracer-v2-view\n   8 tracer-v2-view\n   9 tracer-v2-view\n  10 tracer-v2-view\n  11 tracer-v2-view\n  12 tracer-v2-view\n  13 tracer-v2-view\n  14 tracer-v2-view\n  15 tracer-v2-view\n  16 tracer-v2-view\n  17 tracer-v2-view\n  18 tracer-v2-view\n  19 tracer-v2-view\n  20 tracer-v2-view\n  21 tracer-v2-view\n  22 tracer-v2-view\n  23 tracer-v2-view\n  24 tracer-v2-view\n  25 tracer-v2-view\n  26 tracer-v2-view\n  27 tracer-v2-view\n  28 tracer-v2-view\n  29 tracer-v2-view\n  30 tracer-v2-view\n  31 tracer-v2-view\n  32 tracer-v2-view\n  33 tracer-v2-view\n  34 tracer-v2-view\n  35 tracer-v2-view\n [cut, 8000 characters]",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "native",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-16",
+      "x-opencode-session-id": "ses-16",
+      "x-session-affinity": "ses-16",
+      "x-session-id": "ses-16",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "zygo_probe_tool",
+      "zygo_result_view",
+      "execute"
+    ],
+    "messages": 7,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_dr_02_zygo_result_view",
+          "content": "   1 tracer-v2-view\n   2 tracer-v2-view\n   3 tracer-v2-view\n   4 tracer-v2-view\n   5 tracer-v2-view\n   6 tracer-v2-view\n   7 tracer-v2-view\n   8 tracer-v2-view\n   9 tracer-v2-view\n  10 tracer-v2-view\n  11 tracer-v2-view\n  12 tracer-v2-view\n  13 tracer-v2-view\n  14 tracer-v2-view\n  15 tracer-v2-view\n  16 tracer-v2-view\n  17 tracer-v2-view\n  18 tracer-v2-view\n  19 tracer-v2-view\n  20 tracer-v2-view\n  21 tracer-v2-view\n  22 tracer-v2-view\n  23 tracer-v2-view\n  24 tracer-v2-view\n  25 tracer-v2-view\n  26 tracer-v2-view\n  27 tracer-v2-view\n  28 tracer-v2-view\n  29 tracer-v2-view\n  30 tracer-v2-view\n  31 tracer-v2-view\n  32 tracer-v2-view\n  33 tracer-v2-view\n  34 tracer-v2-view\n  35 tracer-v2-view\n [cut, 800 characters]",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-17",
+      "x-opencode-session-id": "ses-17",
+      "x-session-affinity": "ses-17",
+      "x-session-id": "ses-17",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 1,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-tui-first",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "read",
+    "max_tokens": 32000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-17",
+      "x-opencode-session-id": "ses-17",
+      "x-session-affinity": "ses-17",
+      "x-session-id": "ses-17",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [],
+    "messages": 1,
+    "kind": "title",
+    "plugin text in system": [
+      "tracer-v2-title-context"
+    ],
+    "system[0] start": "You name conversations so the user can find them later in a ",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is the first message of the conversation:\n\n<message>\ntracer-v2-tui-first\n</message>\n\nReply with only the title.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/v1/messages",
+    "credential": "alt",
+    "model": "lead",
+    "max_tokens": 4000,
+    "headers": {
+      "user-agent": "opencode/latest/2.4.3/cli",
+      "x-layer": "inline",
+      "x-layer-configdir": "1",
+      "x-layer-inline": "1",
+      "x-opencode-client": "cli",
+      "x-opencode-project": "<hex>",
+      "x-opencode-session": "ses-17",
+      "x-opencode-session-id": "ses-17",
+      "x-session-affinity": "ses-17",
+      "x-session-id": "ses-17",
+      "x-zygo-session": "tracer-v2-header"
+    },
+    "tools": [
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "execute"
+    ],
+    "messages": 3,
+    "kind": "main",
+    "plugin text in system": [
+      "tracer-v2-session-context"
+    ],
+    "system[0] start": "You are an AI agent running in OpenCode, a coding agent harn",
+    "last message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "tracer-v2-tui-second",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  }
+]

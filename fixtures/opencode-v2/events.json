@@ -1,0 +1,846 @@
+{
+  "agent.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-1",
+      "created": 0,
+      "type": "agent.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "artifact.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-2",
+      "created": 0,
+      "type": "artifact.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "command.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-3",
+      "created": 0,
+      "type": "command.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "experimental.job.updated": {
+    "count": 10,
+    "first": {
+      "id": "evt-4",
+      "created": 0,
+      "type": "experimental.job.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "info": {
+          "kind": "shell",
+          "id": "sh-1",
+          "sessionID": "ses-2",
+          "status": "completed",
+          "title": "echo tracer-v2-shell-original",
+          "time": {
+            "started": 0,
+            "completed": 0
+          },
+          "shellID": "sh-1",
+          "command": "echo tracer-v2-shell-original"
+        }
+      }
+    }
+  },
+  "integration.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-5",
+      "created": 0,
+      "type": "integration.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "location.shutdown": {
+    "count": 1,
+    "first": {
+      "id": "evt-6",
+      "created": 0,
+      "type": "location.shutdown",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "mcp.resources.changed": {
+    "count": 3,
+    "first": {
+      "id": "evt-7",
+      "created": 0,
+      "type": "mcp.resources.changed",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "server": "project-mcp"
+      }
+    }
+  },
+  "mcp.status.changed": {
+    "count": 6,
+    "first": {
+      "id": "evt-8",
+      "created": 0,
+      "type": "mcp.status.changed",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "server": "configdir-mcp"
+      }
+    }
+  },
+  "model.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-9",
+      "created": 0,
+      "type": "model.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "permission.asked": {
+    "count": 2,
+    "first": {
+      "id": "evt-10",
+      "created": 0,
+      "type": "permission.asked",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "id": "per-1",
+        "sessionID": "ses-9",
+        "action": "shell",
+        "resources": [
+          "echo tracer-v2-ask-off-ran"
+        ],
+        "save": [
+          "echo *"
+        ],
+        "source": {
+          "type": "tool",
+          "messageID": "msg-8",
+          "id": "toolu_ask_00_shell"
+        }
+      }
+    }
+  },
+  "permission.replied": {
+    "count": 2,
+    "first": {
+      "id": "evt-11",
+      "created": 0,
+      "type": "permission.replied",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-9",
+        "requestID": "per-1",
+        "reply": "reject"
+      }
+    }
+  },
+  "plugin.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-12",
+      "created": 0,
+      "type": "plugin.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "provider.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-13",
+      "created": 0,
+      "type": "provider.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "reference.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-14",
+      "created": 0,
+      "type": "reference.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "session.compaction.delta": {
+    "count": 1,
+    "first": {
+      "id": "evt-15",
+      "created": 0,
+      "type": "session.compaction.delta",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-10",
+        "text": "## Objective\n- tracer-v2-summary objective\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n## Work State\n### Completed\n- (none)\n\n### Active\n- (none)\n\n### Blocked\n- (none)\n\n## Next Move\n1. (none)\n\n## Relevant Files\n(none)\n\n## Important Context\n- (none)"
+      }
+    }
+  },
+  "session.compaction.ended": {
+    "count": 1,
+    "first": {
+      "id": "evt-16",
+      "created": 0,
+      "type": "session.compaction.ended",
+      "durable": {
+        "aggregateID": "ses-10",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-10",
+        "reason": "auto",
+        "model": {
+          "id": "lead",
+          "providerID": "zygo"
+        },
+        "text": "## Objective\n- tracer-v2-summary objective\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n## Work State\n### Completed\n- (none)\n\n### Active\n- (none)\n\n### Blocked\n- (none)\n\n## Next Move\n1. (none)\n\n## Relevant Files\n(none)\n\n## Important Context\n- (none)",
+        "cost": 0,
+        "tokens": {
+          "input": 10,
+          "output": 5,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        }
+      }
+    }
+  },
+  "session.compaction.started": {
+    "count": 1,
+    "first": {
+      "id": "evt-17",
+      "created": 0,
+      "type": "session.compaction.started",
+      "durable": {
+        "aggregateID": "ses-10",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-10",
+        "reason": "auto"
+      }
+    }
+  },
+  "session.created": {
+    "count": 12,
+    "first": {
+      "id": "evt-18",
+      "created": 0,
+      "type": "session.created",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "projectID": "<hex>",
+        "location": {
+          "directory": "/repo"
+        },
+        "subpath": "",
+        "slug": "<slug>",
+        "version": "2.4.3"
+      }
+    }
+  },
+  "session.execution.started": {
+    "count": 16,
+    "first": {
+      "id": "evt-19",
+      "created": 0,
+      "type": "session.execution.started",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "data": {
+        "sessionID": "ses-2"
+      }
+    }
+  },
+  "session.execution.succeeded": {
+    "count": 16,
+    "first": {
+      "id": "evt-20",
+      "created": 0,
+      "type": "session.execution.succeeded",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "data": {
+        "sessionID": "ses-2"
+      }
+    }
+  },
+  "session.inbox.delivered": {
+    "count": 17,
+    "first": {
+      "id": "evt-21",
+      "created": 0,
+      "type": "session.inbox.delivered",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "inboxID": "msg-3"
+      }
+    }
+  },
+  "session.inbox.enqueued": {
+    "count": 17,
+    "first": {
+      "id": "evt-22",
+      "created": 0,
+      "type": "session.inbox.enqueued",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "inboxID": "msg-3",
+        "item": {
+          "type": "user",
+          "payload": {
+            "text": "tracer-v2-hooks use shell",
+            "files": []
+          },
+          "delivery": "steer"
+        }
+      }
+    }
+  },
+  "session.instructions.updated": {
+    "count": 12,
+    "first": {
+      "id": "evt-23",
+      "created": 0,
+      "metadata": {
+        "instructions": {
+          "initial": true
+        }
+      },
+      "type": "session.instructions.updated",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 2
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "delta": {
+          "core/codemode": "<hex>",
+          "core/skill-guidance": "<hex>",
+          "core/date": "<hex>",
+          "core/environment": "<hex>"
+        }
+      }
+    }
+  },
+  "session.renamed": {
+    "count": 11,
+    "first": {
+      "id": "evt-24",
+      "created": 0,
+      "type": "session.renamed",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "title": "ok"
+      }
+    }
+  },
+  "session.step.ended": {
+    "count": 33,
+    "first": {
+      "id": "evt-25",
+      "created": 0,
+      "type": "session.step.ended",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-2",
+        "finish": "tool-calls",
+        "rawFinish": "tool_use",
+        "cost": 0,
+        "tokens": {
+          "input": 10,
+          "output": 5,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        },
+        "snapshot": "<hex>",
+        "files": []
+      }
+    }
+  },
+  "session.step.first-token": {
+    "count": 33,
+    "first": {
+      "id": "evt-26",
+      "created": 0,
+      "type": "session.step.first-token",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-2"
+      }
+    }
+  },
+  "session.step.started": {
+    "count": 33,
+    "first": {
+      "id": "evt-27",
+      "created": 0,
+      "type": "session.step.started",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-2",
+        "agent": "build",
+        "model": {
+          "id": "lead",
+          "providerID": "zygo"
+        },
+        "snapshot": "<hex>",
+        "started": 0
+      }
+    }
+  },
+  "session.step.streamed": {
+    "count": 33,
+    "first": {
+      "id": "evt-28",
+      "created": 0,
+      "type": "session.step.streamed",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-2"
+      }
+    }
+  },
+  "session.text.delta": {
+    "count": 16,
+    "first": {
+      "id": "evt-29",
+      "created": 0,
+      "type": "session.text.delta",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-9",
+        "ordinal": 0,
+        "delta": "hooks done"
+      }
+    }
+  },
+  "session.text.ended": {
+    "count": 16,
+    "first": {
+      "id": "evt-30",
+      "created": 0,
+      "type": "session.text.ended",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-9",
+        "ordinal": 0,
+        "text": "hooks done"
+      }
+    }
+  },
+  "session.text.started": {
+    "count": 16,
+    "first": {
+      "id": "evt-31",
+      "created": 0,
+      "type": "session.text.started",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-9",
+        "ordinal": 0
+      }
+    }
+  },
+  "session.tool.called": {
+    "count": 17,
+    "first": {
+      "id": "evt-32",
+      "created": 0,
+      "type": "session.tool.called",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-2",
+        "id": "toolu_hk_00_shell",
+        "input": {
+          "command": "echo tracer-v2-shell-original",
+          "description": "echo"
+        },
+        "executed": false
+      }
+    }
+  },
+  "session.tool.failed": {
+    "count": 4,
+    "first": {
+      "id": "evt-33",
+      "created": 0,
+      "type": "session.tool.failed",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 2
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-1",
+        "id": "toolu_hk_02_shell",
+        "error": {
+          "type": "unknown",
+          "message": "tracer-v2-deny-reason"
+        },
+        "executed": false
+      }
+    }
+  },
+  "session.tool.input.ended": {
+    "count": 17,
+    "first": {
+      "id": "evt-34",
+      "created": 0,
+      "type": "session.tool.input.ended",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-2",
+        "id": "toolu_hk_00_shell",
+        "text": "{\"command\": \"echo tracer-v2-shell-original\", \"description\": \"echo\"}"
+      }
+    }
+  },
+  "session.tool.input.started": {
+    "count": 17,
+    "first": {
+      "id": "evt-35",
+      "created": 0,
+      "type": "session.tool.input.started",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-2",
+        "id": "toolu_hk_00_shell",
+        "name": "shell"
+      }
+    }
+  },
+  "session.tool.progress": {
+    "count": 12,
+    "first": {
+      "id": "evt-36",
+      "created": 0,
+      "type": "session.tool.progress",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-2",
+        "id": "toolu_hk_00_shell",
+        "metadata": {
+          "shellID": "sh-1"
+        }
+      }
+    }
+  },
+  "session.tool.success": {
+    "count": 13,
+    "first": {
+      "id": "evt-37",
+      "created": 0,
+      "type": "session.tool.success",
+      "durable": {
+        "aggregateID": "ses-2",
+        "seq": 0,
+        "version": 2
+      },
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "sessionID": "ses-2",
+        "assistantMessageID": "msg-2",
+        "id": "toolu_hk_00_shell",
+        "content": [
+          {
+            "type": "text",
+            "text": "tracer-v2-shell-original\n"
+          }
+        ],
+        "metadata": {
+          "status": "completed",
+          "truncated": false,
+          "exit": 0
+        },
+        "executed": false
+      }
+    }
+  },
+  "session.usage.updated": {
+    "count": 45,
+    "first": {
+      "id": "evt-38",
+      "created": 0,
+      "type": "session.usage.updated",
+      "data": {
+        "sessionID": "ses-2",
+        "cost": 0,
+        "tokens": {
+          "input": 10,
+          "output": 1,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        }
+      }
+    }
+  },
+  "shell.created": {
+    "count": 8,
+    "first": {
+      "id": "evt-39",
+      "created": 0,
+      "type": "shell.created",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "info": {
+          "id": "sh-1",
+          "status": "running",
+          "command": "echo tracer-v2-shell-original",
+          "cwd": "/repo",
+          "shell": "/usr/bin/bash",
+          "file": "/home/user/.local/share/opencode/shell/<hex>/sh-1.out",
+          "pid": 0,
+          "metadata": {
+            "sessionID": "ses-2",
+            "callID": "toolu_hk_00_shell"
+          },
+          "time": {
+            "started": 0
+          }
+        }
+      }
+    }
+  },
+  "shell.exited": {
+    "count": 8,
+    "first": {
+      "id": "evt-40",
+      "created": 0,
+      "type": "shell.exited",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "id": "sh-1",
+        "exit": 0,
+        "status": "exited"
+      }
+    }
+  },
+  "skill.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-41",
+      "created": 0,
+      "type": "skill.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  },
+  "vcs.branch.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-42",
+      "created": 0,
+      "type": "vcs.branch.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {
+        "branch": "master"
+      }
+    }
+  },
+  "websearch.updated": {
+    "count": 1,
+    "first": {
+      "id": "evt-43",
+      "created": 0,
+      "type": "websearch.updated",
+      "location": {
+        "directory": "/repo"
+      },
+      "data": {}
+    }
+  }
+}

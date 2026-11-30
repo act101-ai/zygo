@@ -1,0 +1,10 @@
+> build · lead
+⚙ zygo_probe_tool Unknown
+> build · lead
+⚙ execute {"code":"return await tools.zygo.probe_tool({})"}
+> build · lead
+⚙ execute {"code":"return await tools.zygo.result_view({lines: 400})"}
+> build · lead
+⚙ execute {"code":"return await tools.zygo.result_view({lines: 40})"}
+> build · lead
+mcp done

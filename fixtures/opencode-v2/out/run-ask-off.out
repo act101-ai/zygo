@@ -1,0 +1,6 @@
+> zygo-ask · lead
+! permission requested: shell (echo tracer-v2-ask-off-ran); auto-rejecting
+✗ echo tracer-v2-ask-off-ran failed
+Error: This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action.
+> zygo-ask · lead
+ask off done

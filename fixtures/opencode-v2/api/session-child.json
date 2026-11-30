@@ -1,0 +1,32 @@
+{
+  "id": "ses-4",
+  "parentID": "ses-5",
+  "projectID": "<hex>",
+  "agent": "zygo-code",
+  "model": {
+    "id": "code",
+    "providerID": "zygo",
+    "variant": "default"
+  },
+  "cost": 0,
+  "tokens": {
+    "input": 10,
+    "output": 1,
+    "reasoning": 0,
+    "cache": {
+      "read": 0,
+      "write": 0
+    }
+  },
+  "outcome": "succeeded",
+  "time": {
+    "created": 0,
+    "updated": 0,
+    "busy": 0,
+    "idle": 0
+  },
+  "title": "probe child",
+  "location": {
+    "directory": "/repo"
+  }
+}

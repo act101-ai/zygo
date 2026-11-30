@@ -527,7 +527,8 @@ class OutsideReads(unittest.TestCase):
             self.assertEqual(not_changed & got, set(), f)
         # Each tracked top-level folder of fixtures/ has a case here or in the test of the unread folders.
         tracked = {t.split("/")[1] for t in self.tracked if t.startswith("fixtures/") and t.count("/") > 1}
-        self.assertEqual(tracked - folders, {"tmux", "mail-sync"})
+        # opencode-v2: the OpenCode 2.x premise capture (P5-33); no crate reads it until P5-38.
+        self.assertEqual(tracked - folders, {"tmux", "mail-sync", "opencode-v2"})
 
     def test_conformance_reads_each_client_fixtures_folder(self):
         # zygo-core's conformance test checks fixtures/<client id> for each client of `Agent::ALL` (the `id` of each
