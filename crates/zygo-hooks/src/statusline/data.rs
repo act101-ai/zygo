@@ -506,6 +506,13 @@ fn catalog_by(load: impl FnOnce() -> Catalog + Send + 'static, until: Instant) -
     wait(&worker("catalog", load), until)
 }
 
+/// The catalog loader of `collect` (AU10): `catalog_loader(paths)` on a worker by `until` (`catalog_by`). It loads only
+/// when it is called, which `follow_stdin_model` does only off its fast path.
+fn switch_loader(paths: &Paths, until: Instant) -> impl FnOnce() -> Option<Catalog> {
+    let load = catalog_loader(paths);
+    move || catalog_by(load, until)
+}
+
 /// The status of one render (AU10): the cached status part, with the stdin model applied by `follow_stdin_model` on
 /// the dialect of the passthrough login of the client in `view` (none with no view). It reads `cache` only, so the
 /// stdin never reaches the cache (AU4); `collect` calls it after the cache write.
@@ -703,8 +710,10 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 /// Everything one render shows (H§7), within `deadline`.
 ///
 /// Fresh on each call: the stdin object (at most 64 KiB, 200 ms; `stdin` moves into a detached thread), the stdin
-/// `model.id` in passthrough (AU10, `hud_status`: applied after the cache write and never stored, AU4; on a switch the
-/// catalog loads on a worker by the deadline, and a load that is not in leaves the served model), `view.json`,
+/// `model.id` in passthrough (AU10, `hud_status`: applied after the cache write and never stored, AU4), and the config
+/// through `switch_loader` on a worker by the work end, only on a run where `follow_stdin_model` leaves its fast path:
+/// the stdin name has a display form that is not empty and differs from the status `model`, or the stdin base is longer than `MODEL_NAME_MAX` bytes
+/// (a load that is not in leaves the served model), `view.json`,
 /// `ZYGO_WORK` and `ZYGO_URL` through `env`, the trimmed count from `paths.usage_db` for the session of
 /// `view.json`, the workspace phase and the run-time start from one read of `paths.workspaces_dir()` (AU25, session run time design T§2.6; never cached), and the member name and the unread count (M§9a, never cached). From the cache `statusline.json` in `session_dir`, refreshed under the lease `statusline.lock` when a
 /// part is due: the status part and the git part. The call writes the cache before it returns and nothing after.
@@ -830,7 +839,7 @@ pub fn collect(
 
     // After the cache write: the stdin never reaches the cache (AU4).
     let Composed { status, stale, outcome, effort, profile, member_name } =
-        compose(&cache, &object, view.as_ref(), now, || catalog_by(catalog_loader(paths), work_end));
+        compose(&cache, &object, view.as_ref(), now, switch_loader(paths, work_end));
     HudData {
         status,
         stale,
@@ -1003,6 +1012,15 @@ mod tests {
         assert_eq!(hud_status(&c, &switch(), Some(&view()), || catalog_by(load, until)), cached(&c));
     }
 
+    #[test]
+    fn catalog_load_in_by_the_deadline_is_used() {
+        // The only time dependency is a generous upper bound: the deadline is one hour ahead. No duration is asserted.
+        let until = Instant::now() + Duration::from_secs(3600);
+        let cat = catalog_by(small_catalog, until).expect("the load is in by the deadline");
+        let r = passthrough_row(&cat, dialect(), "claude-t-small").expect("the row");
+        assert_eq!((r.id.as_str(), context_window(r)), ("claude-t-small", Some(200_000)));
+    }
+
     fn paths(t: &Path) -> Paths {
         let (cache_dir, data_dir) = (t.join("cache"), t.join("data"));
         Paths {
@@ -1041,6 +1059,25 @@ mod tests {
         // Through the switch: the alias row id shows, with its window.
         let s = hud_status(&cache(), &json!({ "model": { "id": "claude-mine-1" } }).as_object().expect("an object").clone(),
             Some(&view()), || Some(catalog_loader(&p)()))
+        .expect("a status");
+        assert_eq!((s.model.as_deref(), s.context_window), (Some("mine"), Some(500_000)));
+    }
+
+    #[test]
+    fn switch_loader_gives_the_alias_row_of_the_user_config() {
+        // The loader that `collect` passes to `compose`: the user config read on a worker, used when it is in by
+        // `until` (one hour ahead, a generous upper bound; no duration is asserted).
+        let t = tempfile::tempdir().expect("a temp dir");
+        let p = paths(t.path());
+        let d = serde_json::to_string(&dialect()).expect("the dialect serializes");
+        let row = format!("[[model]]\nid = \"mine\"\n[model.facts]\ncontext_window = 500000\n[[model.provider]]\nname = \"p\"\nbase_url = \"https://example.invalid\"\ndialects = [{d}]\nupstream_model = \"claude-mine-1\"\n");
+        std::fs::write(&p.config_file, row).expect("written");
+        let until = Instant::now() + Duration::from_secs(3600);
+        let cat = switch_loader(&p, until)().expect("the load is in by the deadline");
+        let r = passthrough_row(&cat, dialect(), "claude-mine-1").expect("the alias row");
+        assert_eq!((r.id.as_str(), context_window(r)), ("mine", Some(500_000)));
+        let s = hud_status(&cache(), &json!({ "model": { "id": "claude-mine-1" } }).as_object().expect("an object").clone(),
+            Some(&view()), switch_loader(&p, until))
         .expect("a status");
         assert_eq!((s.model.as_deref(), s.context_window), (Some("mine"), Some(500_000)));
     }
