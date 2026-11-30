@@ -1,135 +1,65 @@
 name: ci
-# Docs-only, README-only and CLAUDE.md-only changes start no CI, on a push to main or on a pull request, except for the
-# docs files listed below as read by the tests. When the workflow starts, its scope job selects the jobs the change
-# needs. A push to main is scoped the same as a pull request: by its diff from the commit that main had before the
-# push. Branch pushes run CI through their pull request only.
+# Each change starts this workflow: a pull request, a push to main and a release (release.yml calls it). No paths
+# filter exists; a docs-only change starts it too. The plan decides what runs
+# (docs/specs/2026-11-29-ci-result-cascade-design.md): the `scope` job gives each unit (a workspace crate, `install`,
+# `premises`) a hash of its inputs and reads the pass records of these hashes. A unit with a record passed on the same
+# inputs in an earlier run, and does not run again. The `record` job writes a record for each unit that ran and passed.
+# Branch pushes run CI through their pull request only.
 on:
   push:
     branches: [main]
-    paths:
-      - '**'
-      - '!docs/**'
-      - '!LICENSE'
-      - '!README.md'
-      - '!CLAUDE.md'
-      # Read by the tests (cargo test), so they still run CI:
-      - 'docs/passthrough.md'
-      - 'docs/premises.md'
-      - 'docs/specs/2026-11-18-zygo-design.md'
-      - 'docs/specs/2026-11-20-workspaces-design.md'
-      - 'docs/conformance/**'
-      - 'docs/conformance.md'
-      - 'docs/conformance.json'
-      - 'docs/live-checks.md'
   pull_request:
-    paths:
-      - '**'
-      - '!docs/**'
-      - '!LICENSE'
-      - '!README.md'
-      - '!CLAUDE.md'
-      # Read by the tests (cargo test), so they still run CI:
-      - 'docs/passthrough.md'
-      - 'docs/premises.md'
-      - 'docs/specs/2026-11-18-zygo-design.md'
-      - 'docs/specs/2026-11-20-workspaces-design.md'
-      - 'docs/conformance/**'
-      - 'docs/conformance.md'
-      - 'docs/conformance.json'
-      - 'docs/live-checks.md'
-# A pull request has one group, by its number: a new commit cancels the run of the old one. A push has one group for
-# each commit: a push is scoped by its diff from the commit before it, so no push run can be cancelled or replaced by
-# a later one.
+  workflow_call:
+# A pull request has one group, by its number: a new commit cancels the run of the old one. Each other run has one
+# group for each commit. In a called workflow, github.workflow is the name of the calling workflow, so the call from
+# release.yml and the push run of the same commit are in different groups: they cannot block or cancel each other.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
-  # Selects the crates the change touches plus their dependents (scripts/ci/scope.py), once, on Linux. A pull request
-  # is scoped by its diff from the base branch. A push to main is scoped by its diff from the commit that main had
-  # before the push (github.event.before), because the pull request already ran the tests for the change. When that
-  # commit is not known (empty, all zeros, or not in the checkout, for example after a force push), and for any other
-  # event, the job selects all. The test job starts only when this job selects crates. The install job starts only
-  # when this job selects the install scripts (install=true). The premises job starts only when a file it reads changed
-  # (premises=true).
+  # Computes the unit hashes of the checked-out tree, reads the pass records with one `git fetch` and gives the plan:
+  # the units that have no record (scripts/ci/scope.py). The job needs no history. A failed record read gives a plan
+  # with each unit. The test job starts only when the plan holds a crate; the install and premises jobs start only
+  # for the systems whose plan holds that unit.
   scope:
     runs-on: ubuntu-latest
     outputs:
-      sel: ${{ steps.scope.outputs.sel }}
-      args: ${{ steps.scope.outputs.args }}
-      install: ${{ steps.scope.outputs.install }}
-      premises: ${{ steps.scope.outputs.premises }}
+      plan: ${{ steps.plan.outputs.plan }}
+      test_os: ${{ steps.plan.outputs.test_os }}
+      install_os: ${{ steps.plan.outputs.install_os }}
+      premises_os: ${{ steps.plan.outputs.premises_os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          # The diff against the base branch, or against the commit before the push, needs the history.
-          fetch-depth: 0
-      - name: Scope
-        id: scope
-        shell: bash
+      - name: Plan
+        id: plan
         env:
-          EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          # base: the commit that the change is compared with. Empty: not known, so the job selects all.
-          base=
-          if [ "$EVENT" = pull_request ]; then
-            base="origin/$BASE_REF"
-          elif [ "$EVENT" = push ]; then
-            # BEFORE is 40 hex digits; all zeros when the push made the branch. After a force push it can be a
-            # commit that the checkout does not have.
-            if grep -Eq '^[0-9a-f]{40}$' <<<"$BEFORE" && ! grep -Eq '^0+$' <<<"$BEFORE" \
-              && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-              base=$BEFORE
-            fi
-          fi
-          if [ -n "$base" ]; then
-            # scope.py and the list below read the same diff: <base>...HEAD.
-            sel=$(python3 scripts/ci/scope.py "$base")
-            # core.quotePath=false: a non-ASCII name is printed as it is, not C-quoted, so the greps below match it.
-            changed=$(git -c core.quotePath=false diff --name-only --no-renames "$base...HEAD")
-            install=false
-            # scripts/test-install.* exercise scripts/install.*, so a change to either runs them.
-            if grep -Eq '^scripts/(test-)?install\.(sh|ps1)$' <<<"$changed"; then install=true; fi
-            premises=false
-            # The files the premises job reads: its scripts (check-premises.sh, test-check-premises.sh,
-            # scripts/premises/), docs/premises.md, the fixtures, the specs, the work node files that rows cite,
-            # docs/live-checks.md and docs/conformance.md (N38 scan), and this workflow.
-            if grep -Eq '^(\.github/workflows/ci\.yml|scripts/(test-)?check-premises\.sh|scripts/premises/|fixtures/|docs/premises\.md|docs/specs/|docs/work/[^/]+/nodes/|docs/live-checks\.md|docs/conformance\.md)' <<<"$changed"; then premises=true; fi
-          else
-            sel=all
-            install=true
-            premises=true
-          fi
-          case " $sel " in " all "|*" -p zygo "*) install=true ;; esac
-          if [ "$sel" = all ]; then args=--workspace; else args=$sel; fi
-          echo "selection: $sel"
-          {
-            echo "sel=$sel"
-            echo "args=$args"
-            echo "install=$install"
-            echo "premises=$premises"
-          } >> "$GITHUB_OUTPUT"
-  # The scope-script tests run in their own job, so their failure does not stop the test job. They run on every
-  # workflow start (a few seconds), with no `needs`, so they run also when the scope job fails:
+          # The token of the record read (contents: read). scope.py gives it to git as a header and does not print it.
+          GH_TOKEN: ${{ github.token }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 scripts/ci/scope.py plan
+  # The tests of the scripts in scripts/ci/ run in their own job, so their failure does not stop the test job. They
+  # run on every workflow start, with no `needs`, so they run also when the scope job fails:
   # test_table_covers_every_outside_read scans the crate sources, so a change in crates/ can make OUTSIDE_READS
-  # incomplete.
+  # incomplete. After a failure of this job, the record job writes no record.
   scope-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Scope script tests
-        run: python3 scripts/ci/scope_test.py
+      - name: Script tests
+        run: python3 -m unittest discover -s scripts/ci -p '*_test.py'
   # The cargo tests run on Linux only (operator decision 2026-11-30). No job runs them on macOS or Windows.
+  # One cargo call for each crate of the plan: a crate that fails does not discard the result of the other crates, and
+  # the features of a crate do not depend on the other crates of the plan. Each crate that passed gets a line in the
+  # result list. The job holds no write token.
   test:
     needs: scope
-    if: needs.scope.outputs.sel != 'none'
+    if: needs.scope.outputs.test_os != '[]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -143,19 +73,59 @@ jobs:
       - name: Test
         shell: bash
         env:
-          ARGS: ${{ needs.scope.outputs.args }}
-        # ARGS is unquoted on purpose: it holds several `-p <crate>` words.
-        run: cargo test --locked --no-fail-fast $ARGS
+          PLAN: ${{ needs.scope.outputs.plan }}
+          CI_RESULT_LIST: ${{ runner.temp }}/ci-result.txt
+        run: |
+          set -uo pipefail
+          # The crates of the plan: one line `<name> <hash>` for each. The job starts only when the plan holds a
+          # crate, so a plan that cannot be read, or that holds no crate, is a failure.
+          crates=$(jq -r '.["ubuntu-latest"].crates[] | "\(.name) \(.hash)"' <<<"$PLAN") || crates=
+          if [ -z "$crates" ]; then
+            echo "::error::the plan cannot be read, or it holds no crate"
+            exit 1
+          fi
+          failed=
+          # The list comes in on descriptor 3, so cargo and the tests cannot read it from stdin.
+          while read -r name hash <&3; do
+            echo "::group::cargo test --locked --no-fail-fast -p $name"
+            if cargo test --locked --no-fail-fast -p "$name"; then
+              status=0
+              printf 'ubuntu %s %s\n' "$name" "$hash" >>"$CI_RESULT_LIST"
+            else
+              status=$?
+              failed="$failed $name"
+            fi
+            echo "::endgroup::"
+            echo "cargo test -p $name: exit status $status"
+          done 3<<<"$crates"
+          if [ -n "$failed" ]; then
+            echo "::error::cargo test failed for:$failed"
+            {
+              echo "The cargo tests failed for:$failed."
+              echo 'To run them again, use "Re-run all jobs": each unit that passed has a record and does not run again.'
+              echo '"Re-run failed jobs" runs each crate of this job again.'
+            } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 1
+          fi
+      - name: Result list
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-result-test-ubuntu-latest-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-result.txt
+          if-no-files-found: ignore
+          retention-days: 1
   # The install-script test runs on the three operating systems, because each one has its own install script
   # (install.sh on Linux and macOS, install.ps1 on Windows). The job has no Rust step: the test scripts make a stub
-  # zygo and a release fixture of their own, so they need no built zygo, no cargo and no Rust cache.
+  # zygo and a release fixture of their own, so they need no built zygo, no cargo and no Rust cache. The matrix holds
+  # the systems whose plan holds `install`. The step `Result line` runs only when each step before it passed.
   install:
     needs: scope
-    if: needs.scope.outputs.install == 'true'
+    if: needs.scope.outputs.install_os != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.scope.outputs.install_os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -167,19 +137,34 @@ jobs:
       - name: Install script (PowerShell)
         if: matrix.os == 'windows-latest'
         run: pwsh scripts/test-install.ps1
+      - name: Result line
+        shell: bash
+        env:
+          LINE: ${{ fromJSON(needs.scope.outputs.plan)[matrix.os].system }} install ${{ fromJSON(needs.scope.outputs.plan)[matrix.os].install }}
+          CI_RESULT_LIST: ${{ runner.temp }}/ci-result.txt
+        run: printf '%s\n' "$LINE" >>"$CI_RESULT_LIST"
+      - name: Result list
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-result-install-${{ matrix.os }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-result.txt
+          if-no-files-found: ignore
+          retention-days: 1
   # The premise test scripts (TF-2): POSIX sh, python3, cc; unix only, so no Windows. They use stubs
   # and 127.0.0.1 only; no real agent runs. No case passes or fails by wall-clock time; the job
   # timeout is a backstop only. The step `Premise check tests` runs on Ubuntu only: the suite took about 60 minutes
   # on the macOS runner (19 minutes on Ubuntu) before check-premises.sh and the suite started fewer processes; its
   # time on the macOS runner is not measured since that change. All other steps, with `Premise check`, run on the two
-  # operating systems.
+  # operating systems. The matrix holds the systems whose plan holds `premises`. The step `Result line` runs only when
+  # each step before it passed.
   premises:
     needs: scope
-    if: needs.scope.outputs.premises == 'true'
+    if: needs.scope.outputs.premises_os != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.scope.outputs.premises_os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -202,3 +187,234 @@ jobs:
         env:
           N2_FORBIDDEN_NAMES: zzcinameq
         run: sh scripts/check-premises.sh
+      - name: Result line
+        shell: bash
+        env:
+          LINE: ${{ fromJSON(needs.scope.outputs.plan)[matrix.os].system }} premises ${{ fromJSON(needs.scope.outputs.plan)[matrix.os].premises }}
+          CI_RESULT_LIST: ${{ runner.temp }}/ci-result.txt
+        run: printf '%s\n' "$LINE" >>"$CI_RESULT_LIST"
+      - name: Result list
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-result-premises-${{ matrix.os }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-result.txt
+          if-no-files-found: ignore
+          retention-days: 1
+  # Writes the pass records: one git ref refs/ci/pass/<system>/<unit>/<hash>/r for each line of a result list that the
+  # plan also holds. The ref points to the evidence commit. This is the one job with a write token. It has no checkout
+  # and runs no file of the repository: its script is the inline text below, and scripts/ci/record_test.py runs the
+  # same text against a repository on the disk. The job does not start for a pull request from a fork. It never makes
+  # a run red: the job continues on an error, and the script exits 0 in each case; a problem is a warning. A record
+  # that is not written causes one more test run of its unit.
+  record:
+    needs: [scope, scope-test, test, install, premises]
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - name: Result lists
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ci-result-*
+          path: ${{ runner.temp }}/ci-result
+      - name: Write the pass records
+        shell: python3 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECORD_REMOTE: ${{ github.server_url }}/${{ github.repository }}
+          RECORD_PLAN: ${{ needs.scope.outputs.plan }}
+          RECORD_SCOPE: ${{ needs.scope.result }}
+          RECORD_SCOPE_TEST: ${{ needs.scope-test.result }}
+          # The evidence commit: the head commit of a pull request, the commit of each other run.
+          RECORD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          RECORD_LISTS: ${{ runner.temp }}/ci-result
+        run: |
+          # Each value comes in through the environment or as a file. This text holds no workflow expression.
+          import base64
+          import json
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+
+          SYSTEMS = ("ubuntu", "macos", "windows")
+          UNIT = re.compile(r"[a-z0-9-]+")
+          HASH = re.compile(r"[0-9a-f]{64}")
+          COMMIT = re.compile(r"[0-9a-f]{40}")
+          PREFIX = "refs/ci/pass/"
+          # The number of (unit, system) pairs: 16 crates on one system, install on three, premises on two.
+          MAX_LINES = 21
+          MAX_BYTES = 65536
+
+          counts = {"written": 0, "present": 0, "refused": 0, "dropped": 0}
+
+
+          def warn(text):
+              print("::warning::record: " + text, flush=True)
+
+
+          def drop(reason):
+              # The text of a dropped line is not printed: it comes from a job that runs code of the repository.
+              counts["dropped"] += 1
+              warn("a line is dropped: " + reason)
+
+
+          def planned(text):
+              """The (system, unit, hash) of each unit of the plan."""
+              pairs = set()
+              for leg in json.loads(text).values():
+                  for crate in leg["crates"]:
+                      pairs.add((leg["system"], crate["name"], crate["hash"]))
+                  for unit in ("install", "premises"):
+                      if leg[unit]:
+                          pairs.add((leg["system"], unit, leg[unit]))
+              return pairs
+
+
+          def lines_of(folder):
+              """Each line of each file below `folder` that is not empty."""
+              found = []
+              for path, folders, files in os.walk(folder):
+                  folders.sort()
+                  for name in sorted(files):
+                      with open(os.path.join(path, name), "rb") as f:
+                          data = f.read(MAX_BYTES + 1)
+                      try:
+                          if len(data) > MAX_BYTES:
+                              raise ValueError
+                          text = data.decode("ascii")
+                      except ValueError:
+                          drop("a result list is too large or is not ASCII text")
+                          continue
+                      found += [line for line in text.split("\n") if line]
+              return found
+
+
+          def check(line, pairs):
+              """None for a line that can become a record, or the reason to drop it."""
+              fields = line.split(" ")
+              if len(fields) != 3:
+                  return "it does not have three fields"
+              system, unit, digest = fields
+              if system not in SYSTEMS:
+                  return "the system is not known"
+              if not UNIT.fullmatch(unit):
+                  return "the unit name has a character that is not permitted"
+              if not HASH.fullmatch(digest):
+                  return "the hash is not 64 hex digits"
+              if (system, unit, digest) not in pairs:
+                  return "the plan does not hold this unit with this hash for this system"
+              return None
+
+
+          def write(remote, commit, valid):
+              work = tempfile.mkdtemp()
+              env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+              # The token goes to git as a header in the environment. It is in no argument and no URL, and it is not
+              # printed.
+              secret = env.pop("GH_TOKEN", "")
+              hidden = []
+              if secret:
+                  basic = base64.b64encode(("x-access-token:" + secret).encode()).decode()
+                  hidden = [secret, basic]
+                  env["GIT_CONFIG_COUNT"] = "1"
+                  env["GIT_CONFIG_KEY_0"] = "http.extraheader"
+                  env["GIT_CONFIG_VALUE_0"] = "AUTHORIZATION: basic " + basic
+
+              def git(*args):
+                  return subprocess.run(["git", "-C", work, *args], env=env, capture_output=True, text=True)
+
+              def show(result):
+                  text = result.stderr.strip()
+                  for word in hidden:
+                      text = text.replace(word, "***")
+                  if text:
+                      print(text, flush=True)
+
+              try:
+                  # An empty repository with one commit object and no file.
+                  result = git("init", "--quiet", "--bare", ".")
+                  if result.returncode == 0:
+                      result = git("fetch", "--depth=1", "--filter=tree:0", "--no-tags", "--quiet", remote, commit)
+                  if result.returncode != 0:
+                      show(result)
+                      counts["refused"] += len(valid)
+                      warn("the fetch of the evidence commit failed; no record is written")
+                      return
+                  names = [PREFIX + "/".join(fields) + "/r" for fields in valid]
+                  print("record write request: git push, %d refspecs" % len(names), flush=True)
+                  # One push, not atomic and with no force: a ref that the server rejects does not stop the others.
+                  result = git("push", "--porcelain", remote, *[commit + ":" + name for name in names])
+                  state = {}
+                  for row in result.stdout.splitlines():
+                      parts = row.split("\t")
+                      if len(parts) == 3 and ":" in parts[1]:
+                          state[parts[1].split(":", 1)[1]] = (parts[0], parts[2])
+                  if not state:
+                      show(result)
+                  for name in names:
+                      flag, summary = state.get(name, ("", "the push gave no status for this ref"))
+                      if flag in ("*", " "):
+                          counts["written"] += 1
+                      elif flag == "=":
+                          counts["present"] += 1
+                      elif flag == "!" and summary.startswith("[rejected]"):
+                          # A different run wrote this record first, with a different evidence commit. The record
+                          # exists and it is true. It is not moved.
+                          counts["present"] += 1
+                          print("record: %s exists at a different commit; it stays" % name, flush=True)
+                      else:
+                          counts["refused"] += 1
+                          warn("%s is not written: %s" % (name, summary))
+              finally:
+                  shutil.rmtree(work, ignore_errors=True)
+
+
+          def main():
+              e = os.environ
+              if e.get("RECORD_SCOPE") != "success" or e.get("RECORD_SCOPE_TEST") != "success":
+                  print("record: scope or scope-test did not pass; no record is written", flush=True)
+                  return
+              commit = e.get("RECORD_COMMIT", "")
+              remote = e.get("RECORD_REMOTE", "")
+              if not COMMIT.fullmatch(commit) or not remote:
+                  warn("the evidence commit is not 40 hex digits, or the address of the remote is empty; "
+                       "no record is written")
+                  return
+              try:
+                  pairs = planned(e.get("RECORD_PLAN", ""))
+              except (ValueError, KeyError, TypeError, AttributeError):
+                  warn("the plan cannot be read; no record is written")
+                  return
+              valid = []
+              for line in lines_of(e.get("RECORD_LISTS", "")) if e.get("RECORD_LISTS") else []:
+                  reason = check(line, pairs)
+                  if reason:
+                      drop(reason)
+                  elif tuple(line.split(" ")) not in valid:
+                      valid.append(tuple(line.split(" ")))
+              if len(valid) > MAX_LINES:
+                  warn("%d lines are more than the limit of %d; no record is written" % (len(valid), MAX_LINES))
+                  return
+              if not valid:
+                  print("record: no line to write", flush=True)
+                  return
+              write(remote, commit, valid)
+
+
+          try:
+              main()
+          except Exception as error:
+              warn("the script stopped (%s); a record that is not written causes a test in a later run"
+                   % type(error).__name__)
+          print("records written: %d" % counts["written"])
+          print("records present: %d" % counts["present"])
+          print("records refused: %d" % counts["refused"])
+          print("lines dropped: %d" % counts["dropped"], flush=True)
+          sys.exit(0)

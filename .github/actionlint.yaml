@@ -1,0 +1,6 @@
+# The configuration of actionlint, for a check by hand:
+# actionlint .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/ci-prune.yml
+# actionlint 1.7.7 does not know this label of a GitHub runner (release.yml).
+self-hosted-runner:
+  labels:
+    - windows-11-arm
