@@ -6,14 +6,18 @@
 #   Run `keys`: the hook settings of lib.sh plus the two keys. Run `control`: the hook settings alone.
 #   Each run is one print-mode turn on the mock upstream; the mock asks for the same Bash command
 #   (`touch ps1-<run>.txt`, which no allow rule covers) eight times, then answers with text.
-#   Writes fixtures/claude-code/ps1/ps1.json. Not in run-all.sh: run it by hand.
+#   Writes fixtures/claude-code/ps1/ps1-<version>.json for the claude that is first on PATH, so one run
+#   for each version leaves one file for each. Not in run-all.sh: run it by hand.
 # What this run does to the machine: a temporary HOME and config folder in the scratch folder, the dummy
 # key and the mock upstream of lib.sh: no login is read, no model request leaves the machine, nothing
 # under the real HOME is written.
 N2_AGENTS=claude
 . "$(dirname "$0")/lib.sh"
 OUT="$REPO_DIR/fixtures/claude-code/ps1"
-rm -rf "$OUT"; mkdir -p "$OUT"
+mkdir -p "$OUT"
+VER=$("$CLAUDE_BIN" --version | cut -d' ' -f1)
+case "$VER" in '' | *[!0-9.]*) echo "PS1: claude --version gave no dotted version"; exit 1 ;; esac
+EXTRA_ENV="DISABLE_AUTOUPDATER=1"
 new_run PS1
 mkdir -p "$RUN/sse"
 for v in keys control; do
@@ -36,7 +40,7 @@ for v in keys control; do
 done
 stop_mock
 
-python3 -I - "$RUN" "$("$CLAUDE_BIN" --version | cut -d' ' -f1)" >"$RUN/ps1.json" <<'PY'
+python3 -I - "$RUN" "$VER" >"$RUN/ps1.json" <<'PY'
 import json, os, sys
 run, ver = sys.argv[1:3]
 def one(v):
@@ -75,6 +79,6 @@ def one(v):
     }
 print(json.dumps({"claude_code_version": ver, "keys": one("keys"), "control": one("control")}, indent=1))
 PY
-scrub "$RUN/ps1.json" >"$OUT/ps1.json"
-cat "$OUT/ps1.json"
+scrub "$RUN/ps1.json" >"$OUT/ps1-$VER.json"
+cat "$OUT/ps1-$VER.json"
 echo "PS1 done"
