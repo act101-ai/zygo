@@ -674,9 +674,19 @@ fn role_guard_permits_a_small_edit_and_refuses_a_large_one() {
         out,
         r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: this edit is above the lead edit limit: the change that is not committed would be 41 changed lines (limit 40). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
     );
-    // The hook applied no call and wrote one `guard` line for the one refusal.
+    // zygo's own data, as the binary resolves the folders: the session directory, the cache root, the default config
+    // folder and the config file in use (`ZYGO_CONFIG`). Each is in no work tree, and each is refused.
+    let own = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead edit limit cannot be measured (the file is zygo's own data). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#;
+    let cache = if cfg!(windows) { home.join("zygo").join("cache") } else { home.join(".cache").join("zygo") };
+    let config = if cfg!(windows) { home.join("zygo") } else { home.join(".config").join("zygo") };
+    let targets = [sd.view_json(), cache.join("sessions").join("other").join("view.json"), config.join("config.toml"), home.join("config.toml")];
+    for target in &targets {
+        let (code, out, err) = role_guard(home, &sd, &write(target, "x\n"));
+        assert_eq!((code, out.as_str(), err.as_str()), (Some(0), own, ""), "{}", target.display());
+    }
+    // The hook applied no call and wrote one `guard` line for each refusal.
     assert!(!repo.join("new.txt").exists() && !outside.join("plan.md").exists());
     assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "one\ntwo\nthree\n");
     let log = std::fs::read_to_string(sd.work().join("main.jsonl")).unwrap();
-    assert_eq!(log.lines().count(), 1, "{log}");
+    assert_eq!(log.lines().count(), 1 + targets.len(), "{log}");
 }

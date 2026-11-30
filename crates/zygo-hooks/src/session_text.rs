@@ -38,7 +38,8 @@ fn lead_edit(v: &SessionView) -> Option<String> {
     Some(if v.lead_quick_edit() {
         format!(
             "Your file edits: in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {}, files {}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there.",
-            v.lead_edit_lines, v.lead_edit_files
+            v.lead_edit_limit()[0],
+            v.lead_edit_limit()[1]
         )
     } else {
         "Your file edits: each one is refused.".into()

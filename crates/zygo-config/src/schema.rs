@@ -857,7 +857,8 @@ pub const LEAD_EDIT_FILES_DEFAULT: u32 = 5;
 /// L§6.7: the two lead edit keys of `[limits]`, each with its highest value and its default. The repository file can
 /// only lower them.
 pub const LEAD_EDIT_KEYS: [(&str, u32, u32); 2] =
-    [("lead_edit_lines", 1000, LEAD_EDIT_LINES_DEFAULT), ("lead_edit_files", 50, LEAD_EDIT_FILES_DEFAULT)];
+    [("lead_edit_lines", LEAD_EDIT_LINES_MAX, LEAD_EDIT_LINES_DEFAULT), ("lead_edit_files", LEAD_EDIT_FILES_MAX, LEAD_EDIT_FILES_DEFAULT)];
+use zygo_core::session_view::{LEAD_EDIT_FILES_MAX, LEAD_EDIT_LINES_MAX};
 
 /// `[workspace]` (workspaces design W§11, AU10). User config only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

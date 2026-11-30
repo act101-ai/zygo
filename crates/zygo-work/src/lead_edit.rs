@@ -27,6 +27,10 @@ pub const NO_MEASURE: &str = "this tool has no measure";
 pub const UNREADABLE: &str = "the file cannot be read";
 pub const NOT_COMPUTED: &str = "the edit cannot be computed";
 pub const IGNORED: &str = "git ignores the file";
+/// L§6.4 step 3b: the target is in a folder that holds the limit, the role or the config of zygo.
+pub const OWN_DATA: &str = "the file is zygo's own data";
+/// L§6.2: a G3 row with no numbers for a file that is not binary by zygo's own test.
+pub const NO_LINE_COUNT: &str = "git gives no line count for a text file";
 /// The deadline passed in work that is not a git call: the read of the new files, or the replacement of an `Edit`.
 pub const TIMED_OUT: &str = "timed out";
 /// L§6.2: the one git message that means "the target is in no git work tree" (under `LC_ALL=C`).
@@ -130,6 +134,19 @@ struct Place {
 enum Found {
     Outside,
     In(Place),
+}
+
+/// `path` with the symbolic links of its nearest ancestor that exists resolved (the path itself, when it exists), and
+/// the rest of the path after it. None when no ancestor resolves (a relative path).
+fn resolved(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find_map(|a| Some(std::fs::canonicalize(a).ok()?.join(path.strip_prefix(a).ok()?)))
+}
+
+/// L§6.4 step 3b: true when `target` is one of `own` or is below one, with both sides resolved, so a link into a
+/// folder of zygo's own data is found too. A target that does not resolve counts as zygo's own data (fail closed).
+fn own_data(target: &Path, own: &[PathBuf]) -> bool {
+    let Some(target) = resolved(target) else { return true };
+    own.iter().filter_map(|root| resolved(root)).any(|root| target.starts_with(root))
 }
 
 /// A git call of the guard: the pinned runner (L-C2) without the caller's `GIT_CEILING_DIRECTORIES`. A ceiling stops
@@ -253,10 +270,16 @@ fn tree(top: &Path, deadline: Instant) -> Result<Tree, String> {
         // `<added>\t<removed>\t<path>`; a binary file has `-` for each number.
         let mut cells = row.splitn(3, |b| *b == b'\t');
         let (Some(added), Some(removed), Some(path)) = (cells.next(), cells.next(), cells.next()) else { return Err(failed("diff")) };
-        let number = |cell: &[u8]| match cell {
-            b"-" => Some(0u64),
-            _ => std::str::from_utf8(cell).ok()?.parse().ok(),
-        };
+        if added == b"-" && removed == b"-" {
+            // git gives no numbers (a binary file by git's test, or the attribute `-diff` or `binary`).
+            if Instant::now() >= deadline {
+                return Err(TIMED_OUT.into());
+            }
+            no_numbers_row(top, path)?;
+            tracked.push((path.to_vec(), 0));
+            continue;
+        }
+        let number = |cell: &[u8]| std::str::from_utf8(cell).ok()?.parse::<u64>().ok();
         let (Some(added), Some(removed)) = (number(added), number(removed)) else { return Err(failed("diff")) };
         tracked.push((path.to_vec(), added + removed));
     }
@@ -267,6 +290,28 @@ fn tree(top: &Path, deadline: Instant) -> Result<Tree, String> {
     // An entry that ends in `/` is a nested repository: not counted.
     let new = others.out.split(|b| *b == 0).filter(|e| !e.is_empty() && !e.ends_with(b"/")).map(<[u8]>::to_vec).collect();
     Ok(Tree { tracked, new })
+}
+
+/// L§6.2: a G3 row `-\t-`. The file is 1 file and 0 lines only when its working-tree content is binary by zygo's own
+/// test (a NUL byte in the first 8000 bytes). A text file, a file that is not there (deleted: its content cannot be
+/// tested without a read of the `HEAD` blob) and a file that is not a regular file give no count:
+/// [`NO_LINE_COUNT`]. A file that cannot be read: [`UNREADABLE`].
+fn no_numbers_row(top: &Path, rel: &[u8]) -> Result<(), String> {
+    let path = rel_path(rel).map(|r| top.join(r)).ok_or(NO_LINE_COUNT)?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(NO_LINE_COUNT.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(NO_LINE_COUNT.into()),
+        Err(_) => return Err(UNREADABLE.into()),
+    }
+    let mut head = Vec::new();
+    let file = std::fs::File::open(&path).map_err(|_| UNREADABLE)?;
+    file.take(BINARY_HEAD as u64).read_to_end(&mut head).map_err(|_| UNREADABLE)?;
+    if binary(&head) {
+        Ok(())
+    } else {
+        Err(NO_LINE_COUNT.into())
+    }
 }
 
 #[cfg(unix)]
@@ -386,12 +431,12 @@ fn present(target: &Path) -> Result<(Vec<u8>, bool), &'static str> {
 
 /// L§6.4 steps 2 to 13 for one lead call. `tool` is `Edit`, `Write` or `NotebookEdit` (compared without case);
 /// `input` is the tool input; `cwd` is the `cwd` of the hook input, for a relative target; `limit` has no 0 (step 1
-/// is the caller's). The call is not applied.
-pub fn decide(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit, deadline: Instant) -> Decision {
-    decide_in(tool, input, cwd, limit, deadline).unwrap_or_else(Decision::NoCount)
+/// is the caller's); `own` holds the folders and files of zygo's own data (step 3b). The call is not applied.
+pub fn decide(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit, own: &[PathBuf], deadline: Instant) -> Decision {
+    decide_in(tool, input, cwd, limit, own, deadline).unwrap_or_else(Decision::NoCount)
 }
 
-fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit, deadline: Instant) -> Result<Decision, String> {
+fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit, own: &[PathBuf], deadline: Instant) -> Result<Decision, String> {
     let notebook = tool.eq_ignore_ascii_case("NotebookEdit");
     let write = tool.eq_ignore_ascii_case("Write");
     let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
@@ -405,6 +450,14 @@ fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit,
     // Step 3: before G1, so that a link outside a repository cannot point into one.
     if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(SYMLINK.into());
+    }
+    // Step 3a: a `..` component (also a failure of G1 in `locate`; here it is before step 3b, which resolves the path).
+    if target.components().any(|c| c == Component::ParentDir) {
+        return Err(git_reason("rev-parse", RunError::Failed));
+    }
+    // Step 3b: before the "outside" permit. The limit and the role are read from files there.
+    if own_data(&target, own) {
+        return Err(OWN_DATA.into());
     }
     // Steps 4 and 5.
     let place = match locate(&target, deadline)? {

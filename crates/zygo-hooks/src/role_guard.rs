@@ -1,8 +1,10 @@
+use std::path::PathBuf;
 use std::time::Instant;
 
 use serde_json::Value;
 use zygo_config::Level;
 use zygo_core::hook::{HookInput, HookOutput, HookReply};
+use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_work::lead_edit::{self, Decision, Limit};
@@ -32,8 +34,15 @@ pub fn guard_in(input: &HookInput, dir: Option<&SessionDir>) -> anyhow::Result<H
     guard_at(input, dir, Instant::now() + lead_edit::BOUND)
 }
 
-/// `guard_in` with the deadline given, so no test waits on the bound.
+/// `guard_in` with the deadline given, so no test waits on the bound. The folders of zygo's own data are those of the
+/// environment (`Paths::own_data`).
 pub fn guard_at(input: &HookInput, dir: Option<&SessionDir>, deadline: Instant) -> anyhow::Result<HookOutput> {
+    guard_roots(input, dir, deadline, &Paths::from_env().own_data())
+}
+
+/// `guard_at` with the folders of zygo's own data given (`own`), so a test does not read them from the environment.
+/// The session directory `dir` is one more such folder (lead quick-edit design L§6.4 step 3b).
+pub fn guard_roots(input: &HookInput, dir: Option<&SessionDir>, deadline: Instant, own: &[PathBuf]) -> anyhow::Result<HookOutput> {
     let tool = input.tool_name.as_deref().filter(|t| EDIT_TOOLS.iter().any(|e| e.eq_ignore_ascii_case(t)));
     let Some(tool) = tool.filter(|_| !input.has_agent_id) else { return Ok(HookOutput::None) };
     // No session directory or no readable view: the limit is 0 (L§6.1, L-D8).
@@ -41,13 +50,16 @@ pub fn guard_at(input: &HookInput, dir: Option<&SessionDir>, deadline: Instant) 
     if view.as_ref().is_some_and(|v| v.effective_role.as_deref() != Some(v.main_role.as_str())) {
         return Ok(HookOutput::None);
     }
-    let limit = view.map_or(Limit { lines: 0, files: 0 }, |v| Limit { lines: v.lead_edit_lines, files: v.lead_edit_files });
+    // A view value above its range is read as 0 (L§6.7).
+    let [lines, files] = view.map_or([0, 0], |v| v.lead_edit_limit());
+    let limit = Limit { lines, files };
     let reason = if limit.lines == 0 || limit.files == 0 {
         // L§6.4 step 1: no git call.
         DENY_REASON.to_string()
     } else {
         let cwd = input.raw.get("cwd").and_then(Value::as_str);
-        match lead_edit::decide(tool, input.tool_input.as_ref(), cwd, limit, deadline) {
+        let own: Vec<PathBuf> = own.iter().cloned().chain(dir.map(|d| d.root.clone())).collect();
+        match lead_edit::decide(tool, input.tool_input.as_ref(), cwd, limit, &own, deadline) {
             Decision::Permit => return Ok(HookOutput::None),
             Decision::OverLines { lines, limit } => format!(
                 "zygo: this edit is above the lead edit limit: the change that is not committed would be {lines} changed lines (limit {limit}). {TAIL}"

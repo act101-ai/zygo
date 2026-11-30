@@ -1297,6 +1297,17 @@ fn lead_edit_sentence_follows_client_and_limit() {
 }
 
 #[test]
+fn lead_edit_value_above_the_range_reads_as_refused() {
+    // The hook reads a view value above the range as 0; the text says the same.
+    for (lines, files) in [(1001, 5), (40, 51)] {
+        let t = build(&SessionView { lead_edit_lines: lines, lead_edit_files: files, ..lead_view("claude-code") });
+        assert!(t.contains(&format!("{CAPS}\n\n{EDIT_OFF}\n\n{}", m())), "{lines} {files}: {t}");
+    }
+    let t = build(&SessionView { lead_edit_lines: 1000, lead_edit_files: 50, ..lead_view("claude-code") });
+    assert!(t.contains("(changed lines 1000, files 50)"), "{t}");
+}
+
+#[test]
 fn capabilities_clause_follows_quick_edit() {
     assert!(build(&lead_view("claude-code")).contains(CAPS_ON));
     // Today's clause: an OpenCode view, a limit of 0, a different effective role.

@@ -271,3 +271,47 @@ fn count_new_symbolic_link_is_one_line_and_is_not_followed() {
     std::os::unix::fs::symlink(w.join("nowhere"), w.join("dangling")).unwrap();
     assert_eq!(inside(&w.join("a")), c(2, 2));
 }
+
+// ---- rows with no line count (decision of the lead on pull request #318) ----
+
+/// [`repo`] with `.gitattributes` = `*.txt -diff` and `*.dat binary`, `notes.txt` (10 lines) and `text.dat` (3 lines).
+fn repo_with_attributes() -> (TempDir, PathBuf) {
+    let (t, w) = repo();
+    fs::write(w.join(".gitattributes"), "*.txt -diff\n*.dat binary\n").unwrap();
+    fs::write(w.join("notes.txt"), body(10)).unwrap();
+    fs::write(w.join("text.dat"), body(3)).unwrap();
+    git(&w, &["add", "-A"]);
+    git(&w, &["commit", "-q", "-m", "attributes"]);
+    (t, w)
+}
+
+#[test]
+fn count_text_file_with_no_line_count_is_a_failure() {
+    let no_count = Err("git gives no line count for a text file".to_string());
+    let (_t, w) = repo_with_attributes();
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+    // `-diff`: git gives `-\t-` for a text file, so its changed lines are not known.
+    fs::write(w.join("notes.txt"), body(500)).unwrap();
+    assert_eq!(count(&w.join("a"), far()), no_count);
+    // `binary` on a text file: the same.
+    let (_t, w) = repo_with_attributes();
+    fs::write(w.join("text.dat"), body(40)).unwrap();
+    assert_eq!(count(&w.join("a"), far()), no_count);
+    // A deleted file with a `-` row: its content is not there for the test.
+    let (_t, w) = repo_with_attributes();
+    fs::remove_file(w.join("notes.txt")).unwrap();
+    assert_eq!(count(&w.join("a"), far()), no_count);
+    let (_t, w) = repo_with_attributes();
+    fs::remove_file(w.join("bin")).unwrap();
+    assert_eq!(count(&w.join("a"), far()), no_count);
+}
+
+#[test]
+fn count_binary_file_with_an_attribute_is_one_file_no_lines() {
+    // A file that is binary by zygo's own test (a NUL byte in its first 8000 bytes) stays 1 file and 0 lines, with
+    // and without an attribute.
+    let (_t, w) = repo_with_attributes();
+    fs::write(w.join("text.dat"), [b'a', 0, b'\n', b'b', b'\n']).unwrap();
+    fs::write(w.join("bin"), [0u8, 9, 9, 9, b'\n', 7, b'\n']).unwrap();
+    assert_eq!(inside(&w.join("a")), c(0, 2));
+}

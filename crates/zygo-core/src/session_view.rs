@@ -133,6 +133,11 @@ fn default_statusline_style() -> String {
     "compact".into()
 }
 
+/// The highest `[limits] lead_edit_lines` (lead quick-edit design L§6.7).
+pub const LEAD_EDIT_LINES_MAX: u32 = 1000;
+/// The highest `[limits] lead_edit_files` (L§6.7).
+pub const LEAD_EDIT_FILES_MAX: u32 = 50;
+
 fn default_lead_edit_lines() -> u32 {
     40
 }
@@ -208,10 +213,15 @@ impl SessionView {
     /// Lead quick-edit design L§6.8: quick edit is on for this view when the client has the rule, the effective role
     /// is the main role, and the two limits are not 0.
     pub fn lead_quick_edit(&self) -> bool {
-        self.agent.spec().lead_quick_edit
-            && self.effective_role.as_deref() == Some(self.main_role.as_str())
-            && self.lead_edit_lines != 0
-            && self.lead_edit_files != 0
+        self.agent.spec().lead_quick_edit && self.effective_role.as_deref() == Some(self.main_role.as_str()) && !self.lead_edit_limit().contains(&0)
+    }
+
+    /// The lead edit limit that the hook and the session text use: `[lead_edit_lines, lead_edit_files]`, with a value
+    /// above its range (L§6.7: 1000 lines, 50 files) read as 0. The launcher writes values of a checked config, so a
+    /// value above the range is not the launcher's, and 0 refuses each lead edit.
+    pub fn lead_edit_limit(&self) -> [u32; 2] {
+        let in_range = |value: u32, max: u32| if value > max { 0 } else { value };
+        [in_range(self.lead_edit_lines, LEAD_EDIT_LINES_MAX), in_range(self.lead_edit_files, LEAD_EDIT_FILES_MAX)]
     }
 
     /// Reads `view.json`. A FIFO does not make the read wait: on unix the open is `O_NONBLOCK`, and a FIFO is the

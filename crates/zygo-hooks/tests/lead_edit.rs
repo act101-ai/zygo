@@ -568,3 +568,123 @@ fn new_file_that_cannot_be_read_is_a_refusal() {
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), "x\n")), t1(101, 40));
 }
+
+// ---- decisions of the lead on pull request #318: zygo's own data, the view range, rows with no line count ----
+
+/// [`out_in`] with the folders of zygo's own data given, in place of the folders of the environment.
+fn out_roots(dir: &SessionDir, v: &Value, roots: &[PathBuf]) -> String {
+    let bytes = serde_json::to_vec(v).unwrap();
+    let input = HookInput::parse("claude-code".parse::<Agent>().unwrap(), &bytes).unwrap();
+    role_guard::guard_roots(&input, Some(dir), far(), roots).unwrap().to_stdout()
+}
+
+#[test]
+fn session_directory_is_zygos_own_data() {
+    // The limit and the role are read from the session directory: one lead edit there could switch the guard off.
+    let fx = fx();
+    let own = t3("the file is zygo's own data");
+    // The session directory is in no work tree: the refusal is before the "outside" permit.
+    assert_eq!(out(&fx, &write(&fx.dir.view_json(), "{}")), own);
+    assert_eq!(out(&fx, &edit(&fx.dir.view_json(), "\"lead_edit_lines\":40", "\"lead_edit_lines\":1000", false)), own);
+    assert_eq!(out(&fx, &write(&fx.dir.root.join("overrides.json"), "{}")), own);
+    assert_eq!(out(&fx, &write(&fx.dir.root.join("new").join("deeper").join("x.txt"), "x\n")), own);
+    let notebook =
+        call("NotebookEdit", &fx.out, json!({"notebook_path": text(&fx.dir.root.join("nb.ipynb")), "new_source": "x", "edit_mode": "replace"}));
+    assert_eq!(out(&fx, &notebook), own);
+    // A relative target is joined to `cwd` first.
+    assert_eq!(out(&fx, &call("Write", &fx.dir.root, json!({"file_path": "view.json", "content": "{}"}))), own);
+    assert_eq!(log_lines(&fx.dir, "main").len(), 6);
+    // Control: a sibling of the session directory is the lead's own material.
+    assert_eq!(out(&fx, &write(&fx.out.join("note.md"), "x\n")), "");
+    // A session directory in a repository is refused before the count.
+    let inside = session(&fx.w, "s-in-repo", &view(40, 5));
+    assert_eq!(out_in(Some(&inside), &write(&inside.view_json(), "{}")), own);
+}
+
+#[test]
+fn config_and_cache_folders_are_zygos_own_data() {
+    let fx = fx();
+    let own = t3("the file is zygo's own data");
+    let config = fx.t.path().join("config");
+    fs::create_dir(&config).unwrap();
+    // The cache root does not exist yet: the nearest ancestor that exists is resolved, and the rest is compared.
+    let cache = fx.t.path().join("cache").join("zygo");
+    // A config file in use that is not in the config folder (`ZYGO_CONFIG`) is one protected file.
+    let file = fx.out.join("my-zygo.toml");
+    let roots = [config.clone(), cache.clone(), file.clone()];
+    let r = |v: &Value| out_roots(&fx.dir, v, &roots);
+    assert_eq!(r(&write(&config.join("config.toml"), "[limits]\nlead_edit_lines = 1000\n")), own);
+    assert_eq!(r(&write(&config.join("new").join("x.toml"), "x\n")), own);
+    assert_eq!(r(&write(&cache.join("sessions").join("other").join("view.json"), "{}")), own);
+    assert_eq!(r(&write(&file, "[limits]\nlead_edit_lines = 1000\n")), own);
+    // The session directory of the call is protected with each set of folders.
+    assert_eq!(r(&write(&fx.dir.view_json(), "{}")), own);
+    // Control: a file next to the protected file, a folder whose name starts with a protected name, a repository.
+    assert_eq!(r(&write(&fx.out.join("note.md"), "x\n")), "");
+    assert_eq!(r(&write(&fx.t.path().join("config-notes").join("x.md"), "x\n")), "");
+    assert_eq!(r(&write(&fx.w.join("new.txt"), "x\n")), "");
+    assert_eq!(r(&write(&fx.w.join("new.txt"), &body(41))), t1(41, 40));
+}
+
+#[cfg(unix)]
+#[test]
+fn link_into_zygos_own_data_is_refused() {
+    use std::os::unix::fs::symlink;
+    let fx = fx();
+    let own = t3("the file is zygo's own data");
+    let config = fx.t.path().join("config");
+    fs::create_dir(&config).unwrap();
+    fs::write(config.join("config.toml"), "").unwrap();
+    let roots = [config.clone()];
+    // A folder link to the session directory and one to the config folder: the path is resolved before the compare.
+    symlink(&fx.dir.root, fx.out.join("to-session")).unwrap();
+    symlink(&config, fx.out.join("to-config")).unwrap();
+    assert_eq!(out(&fx, &write(&fx.out.join("to-session").join("view.json"), "{}")), own);
+    assert_eq!(out(&fx, &write(&fx.out.join("to-session").join("new").join("x"), "x\n")), own);
+    assert_eq!(out_roots(&fx.dir, &write(&fx.out.join("to-config").join("config.toml"), "x\n"), &roots), own);
+    assert_eq!(out_roots(&fx.dir, &write(&fx.out.join("to-config").join("new.toml"), "x\n"), &roots), own);
+    // A link in a repository to the session directory: refused before the count.
+    symlink(&fx.dir.root, fx.w.join("to-session")).unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("to-session").join("view.json"), "{}")), own);
+    // A link that is the target itself is refused as a link (L§6.4 step 3).
+    symlink(fx.dir.view_json(), fx.out.join("view-link")).unwrap();
+    assert_eq!(out(&fx, &write(&fx.out.join("view-link"), "{}")), t3("the file is a symbolic link"));
+    // The protected folder is given through a link: both sides are resolved.
+    symlink(&config, fx.t.path().join("config-link")).unwrap();
+    let through = [fx.t.path().join("config-link")];
+    assert_eq!(out_roots(&fx.dir, &write(&config.join("config.toml"), "x\n"), &through), own);
+}
+
+#[test]
+fn view_value_above_the_range_is_read_as_zero() {
+    // A view is written by the launcher from a checked config; a value above the range is not the launcher's.
+    let fx = fx();
+    let small = write(&fx.w.join("new.txt"), "x\n");
+    let outside = write(&fx.out.join("note.md"), "x\n");
+    for (lines, files) in [(1001, 5), (40, 51), (u32::MAX, u32::MAX)] {
+        let dir = session(fx.t.path(), &format!("s-{lines}-{files}"), &view(lines, files));
+        assert_eq!(out_in(Some(&dir), &small), t0(), "{lines} {files}");
+        assert_eq!(out_in(Some(&dir), &outside), t0(), "{lines} {files}");
+    }
+    // The highest values of the range are a limit.
+    let top = session(fx.t.path(), "s-top", &view(1000, 50));
+    assert_eq!(out_in(Some(&top), &write(&fx.w.join("new.txt"), &body(1000))), "");
+    assert_eq!(out_in(Some(&top), &write(&fx.w.join("new.txt"), &body(1001))), t1(1001, 1000));
+}
+
+#[test]
+fn text_file_with_no_line_count_is_a_refusal() {
+    let fx = fx();
+    fs::write(fx.w.join(".gitattributes"), "*.txt -diff\n").unwrap();
+    fs::write(fx.w.join("notes.txt"), body(10)).unwrap();
+    git(&fx.w, &["add", "-A"]);
+    git(&fx.w, &["commit", "-q", "-m", "attributes"]);
+    assert_eq!(out(&fx, &write(&fx.w.join("new.md"), "x\n")), "");
+    // git gives `-` for the changed text file: 500 changed lines would count as 0.
+    fs::write(fx.w.join("notes.txt"), body(500)).unwrap();
+    assert_eq!(
+        out(&fx, &write(&fx.w.join("new.md"), "x\n")),
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead edit limit cannot be measured (git gives no line count for a text file). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
+    );
+    assert_eq!(out(&fx, &edit(&fx.w.join("notes.txt"), "line 4\n", "LINE 4\n", false)), t3("git gives no line count for a text file"));
+}

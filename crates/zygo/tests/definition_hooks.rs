@@ -6,7 +6,9 @@
 //! `zygo mcp`, in a repository with an approved `.zygo/` and in the same repository without it, with three checks per
 //! run: the fake `git` log (the output of each call, judged by a canary in each `.zygo/` file, and its arguments),
 //! the `repo_def` tripwire (`ZYGO_TEST_TRAP_REPO_DEF`, feature `test-hooks`) and, on Linux,
-//! an inotify watch of the working-tree `.zygo/`. No agent runs (R-C9), the built-in marketplace is off in the user
+//! an inotify watch of the working-tree `.zygo/`. The first two show a load of the definition. The watch shows each
+//! open of a file; it is asserted for each run but `hook role-guard`, whose lead edit count opens changed files for
+//! their lines and loads no definition (R-C8 as amended 2026-11-30). No agent runs (R-C9), the built-in marketplace is off in the user
 //! config (`Harness::config` adds `NO_MARKETPLACE`), no test asserts a time.
 mod common;
 
@@ -672,10 +674,6 @@ mod unix {
             trim_threshold_bytes: 16384,
             head_lines: 60,
             tail_lines: 20,
-            // A lead edit limit of 0: `role-guard` refuses each lead edit with no git call and no file read (lead
-            // quick-edit design L§6.4 step 1). With a limit that is not 0, the count of the checkout reads each
-            // changed file of the working tree for its lines, the files of `.zygo/` included.
-            lead_edit_lines: 0,
             workspace,
             ..Default::default()
         }
@@ -734,14 +732,28 @@ mod unix {
         }
     }
 
-    /// [`run_raw`] that asserts exit 0 (C6; `zygo mcp` at the end of its input), no tripwire line and no working-tree
-    /// event; a message names the run as `label`, else as its arguments. Returns stdout and the run's `bin/git` lines.
+    /// True for the one run that opens working-tree files for a purpose that is not the definition (R-C8 as amended
+    /// 2026-11-30): `zygo hook role-guard` measures the lead edit limit, and its `git diff HEAD` and its line count
+    /// open changed files of the checkout, the files of `.zygo/` included (lead quick-edit design L§6.2).
+    fn counts_lines(args: &[&str]) -> bool {
+        args.starts_with(&["hook", "role-guard"])
+    }
+
+    /// [`run_raw`] that asserts exit 0 (C6; `zygo mcp` at the end of its input) and that the workspace definition was
+    /// not loaded: no tripwire line (no entry point of the definition read ran; the caller checks the `bin/git`
+    /// lines, which show each read of a definition blob). It also asserts no working-tree event, except for a run
+    /// that [`counts_lines`]: an open of a file under `.zygo/` is not a load of the definition. A message names the
+    /// run as `label`, else as its arguments. Returns stdout and the run's `bin/git` lines.
     fn run_as(fx: &Fx, sd: &SessionDir, label: Option<&str>, args: &[&str], stdin: &[u8]) -> (String, Vec<String>) {
         let o = run_raw(fx, sd, args, stdin);
         let what = label.map_or_else(|| args.join(" "), str::to_string);
         assert_eq!(o.code, Some(0), "zygo {what}: {}", o.stderr);
         assert!(o.trap.is_empty(), "zygo {what}: the definition read ran: {:?}", o.trap);
-        assert!(o.events.is_empty(), "zygo {what}: the working-tree .zygo/ was opened or read: {:?}", o.events);
+        assert!(
+            counts_lines(args) || o.events.is_empty(),
+            "zygo {what}: the working-tree .zygo/ was opened or read by a run that measures nothing: {:?}",
+            o.events
+        );
         (o.stdout, o.git)
     }
 
