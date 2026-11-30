@@ -17,22 +17,21 @@ use zygo_workspace::mux::testing::PrivateServer;
 use zygo_workspace::mux::testing::{require_tmux, require_tmux_at, tmux_gate, SKIP_PREFIX};
 #[cfg(unix)]
 use zygo_workspace::mux::tmux::Tmux;
+use zygo_workspace::mux::{
+    check_path, format_escape, hook_command, is_gone_message, is_no_target_message, parse_pane_line, parse_version, vis_decode, MuxError, PaneRow,
+    ParseError, UnsafePath, WindowRow, MIN_VERSION, PANE_FIELDS, PANE_FORMAT, UNSAFE_PATH_MESSAGE,
+};
 #[cfg(unix)]
-use zygo_workspace::mux::{
-    window_target, HookScope, Multiplexer, NewSession, NewWindow, SessionAnswer, Split, CONTROL_TEXT_MESSAGE,
-};
-use zygo_workspace::mux::{
-    check_path, format_escape, hook_command, is_gone_message, is_no_target_message, parse_pane_line, parse_version,
-    vis_decode, MuxError, PaneRow, ParseError, UnsafePath, WindowRow, MIN_VERSION, PANE_FIELDS, PANE_FORMAT,
-    UNSAFE_PATH_MESSAGE,
-};
+use zygo_workspace::mux::{window_target, HookScope, Multiplexer, NewSession, NewWindow, SessionAnswer, Split, CONTROL_TEXT_MESSAGE};
 
 /// Held by every test that forks a process, from its first stub write or fork until its last program has ended, so no
 /// other test forks while a stub is open for writing (ETXTBSY).
 #[cfg(unix)]
 static STUBS: Mutex<()> = Mutex::new(());
 #[cfg(unix)]
-fn forks() -> std::sync::MutexGuard<'static, ()> { STUBS.lock().unwrap_or_else(|e| e.into_inner()) }
+fn forks() -> std::sync::MutexGuard<'static, ()> {
+    STUBS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Writes an executable `#!/bin/sh` program; the caller holds `forks()`.
 #[cfg(unix)]
@@ -139,10 +138,7 @@ fn parse_pane_line_last_field_takes_the_rest() {
             zoomed: false
         }
     );
-    assert_eq!(
-        p,
-        PaneRow { id: "%3".into(), index: 0, active: true, key: r"k\x".into(), cwd: PathBuf::from(r"/home/u/x|y \| z") }
-    );
+    assert_eq!(p, PaneRow { id: "%3".into(), index: 0, active: true, key: r"k\x".into(), cwd: PathBuf::from(r"/home/u/x|y \| z") });
     assert_eq!(parse_pane_line("0|zsh|1|c0de,80x24,0,0,0|80|24|1|0|%0|0|1||/tmp").unwrap().1.key, "");
 }
 
@@ -178,13 +174,9 @@ fn gone_messages_are_the_au87_answers() {
     ] {
         assert!(is_gone_message(m), "{m}");
     }
-    for m in [
-        "error connecting to /tmp/x/s (Permission denied)",
-        "can't find window: 9",
-        "no such window: =zygo-t:9",
-        "invalid option: @zygo-pane",
-        "",
-    ] {
+    for m in
+        ["error connecting to /tmp/x/s (Permission denied)", "can't find window: 9", "no such window: =zygo-t:9", "invalid option: @zygo-pane", ""]
+    {
         assert!(!is_gone_message(m), "{m}");
     }
 }
@@ -227,10 +219,8 @@ fn mux_error_kinds() {
 #[cfg(unix)]
 fn log_stub(dir: &Path) -> PathBuf {
     let log = dir.join("log");
-    let body = format!(
-        "printf '%s\\036' \"LC_ALL=${{LC_ALL-unset}} $*\" >> '{}'\ncase \"$*\" in *attach-session*) ;; *) echo 1;; esac",
-        log.display()
-    );
+    let body =
+        format!("printf '%s\\036' \"LC_ALL=${{LC_ALL-unset}} $*\" >> '{}'\ncase \"$*\" in *attach-session*) ;; *) echo 1;; esac", log.display());
     stub(dir, "tmux", &body);
     dir.join("tmux")
 }
@@ -247,10 +237,7 @@ fn log_lines(dir: &Path) -> Vec<String> {
 #[cfg(unix)]
 fn argv_stub(dir: &Path) -> PathBuf {
     let log = dir.join("log");
-    let body = format!(
-        "{{ printf '%s\\037' \"LC_ALL=${{LC_ALL-unset}}\" \"$@\"; printf '\\036'; }} >> '{}'\necho 1",
-        log.display()
-    );
+    let body = format!("{{ printf '%s\\037' \"LC_ALL=${{LC_ALL-unset}}\" \"$@\"; printf '\\036'; }} >> '{}'\necho 1", log.display());
     stub(dir, "tmux", &body);
     dir.join("tmux")
 }
@@ -270,7 +257,9 @@ fn send_keys_record(tail: &[&str]) -> Vec<String> {
 }
 
 #[cfg(unix)]
-fn os(v: &[&str]) -> Vec<OsString> { v.iter().map(OsString::from).collect() }
+fn os(v: &[&str]) -> Vec<OsString> {
+    v.iter().map(OsString::from).collect()
+}
 
 #[cfg(unix)]
 #[test]
@@ -639,11 +628,7 @@ fn send_keys_refuse_control_characters_before_any_spawn() {
     let dir = tempfile::tempdir().unwrap();
     let t = Tmux::new(log_stub(dir.path()), Some(PathBuf::from("/tmp/zygo-mux-x/s")));
     for text in ["a\nb", "\n", "a\rb", "\u{1b}[31m", "\u{1b}", "a\tb", "nul\u{0}", "\u{3}", "del\u{7f}", "c1\u{85}", "zygo: you have mail\n"] {
-        assert_eq!(
-            t.send_keys_literal("%1", text),
-            Err(MuxError::Failed { message: CONTROL_TEXT_MESSAGE.into() }),
-            "{text:?}"
-        );
+        assert_eq!(t.send_keys_literal("%1", text), Err(MuxError::Failed { message: CONTROL_TEXT_MESSAGE.into() }), "{text:?}");
     }
     assert_eq!(CONTROL_TEXT_MESSAGE, "send-keys text holds a control character");
     assert!(!dir.path().join("log").exists());
@@ -662,7 +647,7 @@ fn created_indexes_and_ids_are_read() {
     let argv = os(&["sleep", "600"]);
     let d = Path::new("/w");
     let ns = NewSession { name: "zygo-t", start_dir: d, width: 80, height: 24, env: &[], argv: &argv, owner: None };
-    let nw =NewWindow { session: "zygo-t", name: None, start_dir: d, argv: &argv, hold: false };
+    let nw = NewWindow { session: "zygo-t", name: None, start_dir: d, argv: &argv, hold: false };
     let sp = Split { target: "%1", start_dir: None, argv: &argv };
 
     let t = at("four", "printf '4\\n'");
@@ -732,7 +717,9 @@ fn env() -> Vec<(OsString, OsString)> {
 }
 
 #[cfg(unix)]
-fn argv() -> Vec<OsString> { os(&["sleep", "600"]) }
+fn argv() -> Vec<OsString> {
+    os(&["sleep", "600"])
+}
 
 #[cfg(unix)]
 fn sorted<S: Into<String>>(v: Vec<S>) -> Vec<String> {
@@ -743,8 +730,7 @@ fn sorted<S: Into<String>>(v: Vec<S>) -> Vec<String> {
 
 #[cfg(unix)]
 fn session(t: &Tmux, dir: &Path, w: u32, h: u32) -> u32 {
-    t.new_session(&NewSession { name: "zygo-t", start_dir: dir, width: w, height: h, env: &env(), argv: &argv(), owner: None })
-        .unwrap()
+    t.new_session(&NewSession { name: "zygo-t", start_dir: dir, width: w, height: h, env: &env(), argv: &argv(), owner: None }).unwrap()
 }
 
 /// Window index and name, one entry per window of `zygo-t`.
@@ -776,7 +762,8 @@ fn private_server_uses_its_own_socket() {
     let real = fs::canonicalize(srv.socket()).unwrap();
     assert_eq!(fs::canonicalize(t.socket_path("zygo-t").unwrap()).unwrap(), real);
     assert_eq!(fs::canonicalize(Tmux::new(srv.wrapper().into(), None).socket_path("zygo-t").unwrap()).unwrap(), real); // M6
-    assert_eq!(srv.run(&["show-options", "-g", "-v", "default-size"]).unwrap(), "80x24"); // -f /dev/null
+    assert_eq!(srv.run(&["show-options", "-g", "-v", "default-size"]).unwrap(), "80x24");
+    // -f /dev/null
 }
 
 #[cfg(unix)]
@@ -975,10 +962,7 @@ fn hooks_go_to_the_session_and_window_unlinked_follows_the_version() {
     assert_eq!(ev(&wl), if new_scope { Vec::<String>::new() } else { vec!["window-unlinked".to_string()] }, "{wl}");
     for l in s.lines().chain(wl.lines()) {
         let e = l.split('[').next().unwrap();
-        assert!(
-            l.starts_with(&format!("{e}[0] run-shell -b ")) && l.contains("/usr/bin/true") && l.contains(&format!("--event {e}")),
-            "{l}"
-        );
+        assert!(l.starts_with(&format!("{e}[0] run-shell -b ")) && l.contains("/usr/bin/true") && l.contains(&format!("--event {e}")), "{l}");
     }
 }
 
@@ -1067,9 +1051,7 @@ fn options_environment_and_panes() {
     t.select_layout("zygo-t", w0, &layout).unwrap();
     assert_eq!(t.display(&window_target("zygo-t", w0), "#{window_layout}").unwrap(), layout);
     t.resize_window("zygo-t", w1, 20, 6).unwrap();
-    let err = (0..20)
-        .find_map(|_| t.split_window(&Split { target: &window_target("zygo-t", w1), start_dir: None, argv: &argv() }).err())
-        .unwrap();
+    let err = (0..20).find_map(|_| t.split_window(&Split { target: &window_target("zygo-t", w1), start_dir: None, argv: &argv() }).err()).unwrap();
     assert!(err.is_no_space(), "{err}");
     t.kill_session("zygo-t").unwrap();
     assert_eq!(t.session_exists("zygo-t"), SessionAnswer::Gone);
@@ -1087,10 +1069,7 @@ fn missing_targets() {
     let t = srv.tmux();
     let w0 = session(&t, dir.path(), 100, 30);
     assert_eq!(t.resize_window("zygo-t", 9, 10, 10), Err(MuxError::NoTarget { message: "can't find window: 9".into() }));
-    assert_eq!(
-        t.set_window_option("=zygo-t:9", "remain-on-exit", "off"),
-        Err(MuxError::NoTarget { message: "no such window: =zygo-t:9".into() })
-    );
+    assert_eq!(t.set_window_option("=zygo-t:9", "remain-on-exit", "off"), Err(MuxError::NoTarget { message: "no such window: =zygo-t:9".into() }));
     assert_eq!(t.select_pane("%99"), Err(MuxError::NoTarget { message: "can't find pane: %99".into() }));
     assert_eq!(t.set_pane_option("%99", "@zygo-pane", "k"), Err(MuxError::NoTarget { message: "no such pane: %99".into() }));
     assert!(t.list_panes("zygo-nosuch").unwrap_err().is_gone());
@@ -1113,15 +1092,10 @@ fn send_keys_type_the_text_once_and_enter_submits_it() {
     let second = dir.path().join("second");
     let srv = PrivateServer::start();
     let t = srv.tmux();
-    let script = format!(
-        "read -r l; printf '%s' \"$l\" > '{}'; read -r s; printf '%s' \"$s\" > '{}'; sleep 600",
-        got.display(),
-        second.display()
-    );
+    let script = format!("read -r l; printf '%s' \"$l\" > '{}'; read -r s; printf '%s' \"$s\" > '{}'; sleep 600", got.display(), second.display());
     let argv = vec![OsString::from("sh"), OsString::from("-c"), OsString::from(script)];
-    let w0 = t
-        .new_session(&NewSession { name: "zygo-t", start_dir: dir.path(), width: 100, height: 30, env: &env(), argv: &argv, owner: None })
-        .unwrap();
+    let w0 =
+        t.new_session(&NewSession { name: "zygo-t", start_dir: dir.path(), width: 100, height: 30, env: &env(), argv: &argv, owner: None }).unwrap();
     let pane = t.display(&window_target("zygo-t", w0), "#{pane_id}").unwrap();
     assert!(pane.starts_with('%'), "{pane}");
     let screen = || srv.run(&["capture-pane", "-p", "-t", &pane]).unwrap();
@@ -1154,9 +1128,8 @@ fn send_keys_type_a_final_semicolon_literally() {
     let t = srv.tmux();
     let script = format!("while read -r l; do printf '%s\\n' \"$l\" >> '{}'; done; sleep 600", lines.display());
     let argv = vec![OsString::from("sh"), OsString::from("-c"), OsString::from(script)];
-    let w0 = t
-        .new_session(&NewSession { name: "zygo-t", start_dir: dir.path(), width: 100, height: 30, env: &env(), argv: &argv, owner: None })
-        .unwrap();
+    let w0 =
+        t.new_session(&NewSession { name: "zygo-t", start_dir: dir.path(), width: 100, height: 30, env: &env(), argv: &argv, owner: None }).unwrap();
     let pane = t.display(&window_target("zygo-t", w0), "#{pane_id}").unwrap();
     for text in ["semi;", "esc\\;"] {
         t.send_keys_literal(&pane, text).unwrap();
@@ -1323,15 +1296,16 @@ fn held_pipe_is_killed_under_sigchld_ignored() {
 
 /// The number of threads of this process.
 #[cfg(target_os = "linux")]
-fn threads() -> usize { fs::read_dir("/proc/self/task").unwrap().count() }
+fn threads() -> usize {
+    fs::read_dir("/proc/self/task").unwrap().count()
+}
 
 /// Run only by `held_pipe_is_killed_under_sigchld_ignored`, in a child process; passes when run alone.
 #[cfg(unix)]
 #[test]
 #[ignore = "run by held_pipe_is_killed_under_sigchld_ignored"]
 fn held_pipe_sigchld_child() {
-    let (Some(tmux), Some(bg), Some(mark)) =
-        (std::env::var_os("W3_HELD_TMUX"), std::env::var_os("W3_HELD_BG"), std::env::var_os("W3_HELD_MARK"))
+    let (Some(tmux), Some(bg), Some(mark)) = (std::env::var_os("W3_HELD_TMUX"), std::env::var_os("W3_HELD_BG"), std::env::var_os("W3_HELD_MARK"))
     else {
         return;
     };
@@ -1366,10 +1340,7 @@ fn rename_window_escapes_and_refuses() {
     let t = Tmux::new(log_stub(dir.path()), None);
     let _ = t.rename_window("zygo-t", 2, "a#b");
     for name in ["a\nb", "del\u{7f}"] {
-        assert_eq!(
-            t.rename_window("zygo-t", 2, name),
-            Err(MuxError::Failed { message: "window name holds a control character".into() })
-        );
+        assert_eq!(t.rename_window("zygo-t", 2, name), Err(MuxError::Failed { message: "window name holds a control character".into() }));
     }
     assert!(matches!(t.rename_window("bad", 2, "x"), Err(MuxError::Failed { .. })));
     assert_eq!(log_lines(dir.path()), ["LC_ALL=C -u rename-window -t =zygo-t:2 -- a##b"]);
@@ -1466,24 +1437,12 @@ fn held_panes_stay_dead_and_an_unheld_window_closes() {
     assert_eq!(srv.run(&["show-options", "-wv", "-t", "=zygo-t:0", "remain-on-exit"]).unwrap(), "on");
     assert_eq!(srv.run(&["show-options", "-gwv", "remain-on-exit"]).unwrap(), "off");
     assert_eq!(
-        t.new_window(&NewWindow {
-            session: "zygo-t",
-            name: Some("w"),
-            start_dir: dir.path(),
-            argv: &os(&["sh", "-c", "exit 4"]),
-            hold: true,
-        }),
+        t.new_window(&NewWindow { session: "zygo-t", name: Some("w"), start_dir: dir.path(), argv: &os(&["sh", "-c", "exit 4"]), hold: true }),
         Ok(1)
     );
     assert!(until(|| t.display("=zygo-t:1", "#{pane_dead}|#{pane_dead_status}|#{window_name}") == Ok("1|4|w".into())));
     assert_eq!(
-        t.new_window(&NewWindow {
-            session: "zygo-t",
-            name: None,
-            start_dir: dir.path(),
-            argv: &os(&["sh", "-c", "exit 5"]),
-            hold: false,
-        }),
+        t.new_window(&NewWindow { session: "zygo-t", name: None, start_dir: dir.path(), argv: &os(&["sh", "-c", "exit 5"]), hold: false }),
         Ok(2)
     );
     // The control: without a hold the window closes.

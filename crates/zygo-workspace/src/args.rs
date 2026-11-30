@@ -98,13 +98,7 @@ fn drops(class: ArgClass) -> bool {
 fn settle(flag: &ArgFlag, attached: Option<&str>, args: &[String], next: &mut usize, base: Option<&Path>) -> Outcome {
     if let Some(value) = attached {
         let saved = saved_value(flag.class, value, base);
-        return Outcome {
-            flag_kept: saved.is_some(),
-            dropped: drops(flag.class) && saved.is_none(),
-            attached: saved,
-            kept: vec![],
-            removed: vec![],
-        };
+        return Outcome { flag_kept: saved.is_some(), dropped: drops(flag.class) && saved.is_none(), attached: saved, kept: vec![], removed: vec![] };
     }
     let start = *next;
     match flag.arity {

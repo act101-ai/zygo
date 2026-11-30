@@ -1,5 +1,7 @@
 //! Shaping fixture checks (O§8.1, O§16 item 16): byte-exact files, format, size and secrets.
-mod common { pub mod shaping; }
+mod common {
+    pub mod shaping;
+}
 use common::shaping::{self, Case};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -29,7 +31,8 @@ fn gitattributes_keeps_shaping_bytes() {
     let auto = lines.iter().position(|l| *l == "* text=auto eol=lf").expect("* text=auto eol=lf");
     let raw = lines.iter().position(|l| *l == "fixtures/shaping/** -text").expect("fixtures/shaping/** -text");
     assert!(auto < raw, "the -text line must come after * text=auto eol=lf");
-    let out = Command::new("git").args(["check-attr", "text", "--", "fixtures/shaping/clean/c/stdout"]).current_dir(shaping::repo()).output().unwrap();
+    let out =
+        Command::new("git").args(["check-attr", "text", "--", "fixtures/shaping/clean/c/stdout"]).current_dir(shaping::repo()).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "fixtures/shaping/clean/c/stdout: text: unset\n");
 }
 
@@ -38,7 +41,15 @@ fn case(agent: &str, event: &str) -> Case {
     m["agent"] = json!(agent);
     m["event"] = json!(event);
     m["command"] = json!("cargo test -q");
-    Case { dir: PathBuf::new(), shaper: "libtest".into(), name: "x".into(), meta: m, stdout: b"out\n".to_vec(), stderr: b"err\n".to_vec(), must_keep: vec![] }
+    Case {
+        dir: PathBuf::new(),
+        shaper: "libtest".into(),
+        name: "x".into(),
+        meta: m,
+        stdout: b"out\n".to_vec(),
+        stderr: b"err\n".to_vec(),
+        must_keep: vec![],
+    }
 }
 fn keys(v: &Value) -> BTreeSet<String> {
     v.as_object().unwrap().keys().cloned().collect()
@@ -377,7 +388,15 @@ fn capture_script_writes_four_files_and_scrubs() {
     let script = shaping::repo().join("scripts/fixtures/capture-shaping.sh");
     let st = Command::new("sh")
         .arg(&script)
-        .args(["clean", "probe", "--", "sh", "-c", r#"printf '%s\n' "$1/a" "$2/b" "$3" "$4"; printf 'crlf\r\n'; printf '%s\n' "$1/e" >&2; exit 3"#, "x"])
+        .args([
+            "clean",
+            "probe",
+            "--",
+            "sh",
+            "-c",
+            r#"printf '%s\n' "$1/a" "$2/b" "$3" "$4"; printf 'crlf\r\n'; printf '%s\n' "$1/e" >&2; exit 3"#,
+            "x",
+        ])
         .arg(&home)
         .arg(&scratch)
         .arg("capuser")

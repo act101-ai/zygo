@@ -92,13 +92,9 @@ fn rule3(status: Result<&SessionStatus, &str>, now: SystemTime) -> Rule3 {
         return Rule3::Skipped;
     };
     match now.duration_since(SystemTime::from(end)) {
-        Ok(since) if since < REQUEST_QUIET => {
-            Rule3::Failed(format!("last model request ended {} s ago", since.as_secs()))
-        }
+        Ok(since) if since < REQUEST_QUIET => Rule3::Failed(format!("last model request ended {} s ago", since.as_secs())),
         Ok(_) => Rule3::Held,
-        Err(ahead) if ahead.duration() <= REQUEST_QUIET => {
-            Rule3::Failed("last model request ended after the poll time".to_string())
-        }
+        Err(ahead) if ahead.duration() <= REQUEST_QUIET => Rule3::Failed("last model request ended after the poll time".to_string()),
         Err(_) => Rule3::Skipped,
     }
 }

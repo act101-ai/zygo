@@ -36,9 +36,7 @@ impl SendError {
     /// The whole user line of the refusal.
     pub fn line(&self) -> String {
         match self {
-            SendError::NoSenderName => {
-                "zygo: remote mail needs a sender name; give this member a name in the loadout or with --name".into()
-            }
+            SendError::NoSenderName => "zygo: remote mail needs a sender name; give this member a name in the loadout or with --name".into(),
             SendError::SyncOff => "zygo: mail sync is off for this workspace".into(),
             SendError::Public => "zygo: the remote can be read without a login; mail sync refused".into(),
             SendError::UnknownAddress(k) if k.is_empty() => "zygo: unknown address; known addresses: none".into(),
@@ -190,9 +188,7 @@ fn real_dirs(dirs: &[&Path]) -> io::Result<bool> {
     for d in dirs {
         match fs::symlink_metadata(d) {
             Ok(m) if m.is_dir() => {}
-            Ok(_) => {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a folder", d.display())))
-            }
+            Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a folder", d.display()))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e),
         }
@@ -241,8 +237,7 @@ pub fn refused_count(sp: &SyncPaths) -> io::Result<usize> {
 /// wait on a FIFO. `Ok(None)` when it does not exist; a link or anything that is not a regular file is
 /// `InvalidInput`.
 fn read_capped(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let not_regular =
-        || io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a regular file", path.display()));
+    let not_regular = || io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a regular file", path.display()));
     let mut o = OpenOptions::new();
     o.read(true);
     #[cfg(unix)]
@@ -296,7 +291,9 @@ pub enum NoticeError {
 }
 
 impl From<io::Error> for NoticeError {
-    fn from(e: io::Error) -> NoticeError { NoticeError::Later(e) }
+    fn from(e: io::Error) -> NoticeError {
+        NoticeError::Later(e)
+    }
 }
 
 /// Calls `notify(sender, subject, body)` once when the sender is a member name (S§8.6 "At commit"; `cli` and `zygo`

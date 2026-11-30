@@ -2,16 +2,17 @@
 //! `api.anthropic.com` is resolved to a loopback fake through `upstream_test`, so no real port 443 is used.
 //! Sample credentials are built at run time or are not credential-shaped.
 #![allow(dead_code)]
+use axum::extract::Request;
+use axum::response::Response;
+use bytes::Bytes;
+use futures_util::StreamExt;
+use http::HeaderMap;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use axum::extract::Request;
-use axum::response::Response;
-use bytes::Bytes;
-use http::HeaderMap;
-use serde_json::{json, Value};
 use tempfile::TempDir;
 use zygo_config::keys::Secret;
 use zygo_config::{load, Dialect, KeyRef, LoadContext, Provider};
@@ -24,11 +25,10 @@ use zygo_proxy::provider::KeyResolver;
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::server::StartOpts;
 use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest};
-use zygo_proxy::{Proxy, ProxyHandle, Url};
 use zygo_proxy::tee::UsageHold;
+use zygo_proxy::{Proxy, ProxyHandle, Url};
 use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RedactionCount, RequestRow, Store, UpstreamErrorRow};
-use futures_util::StreamExt;
 
 const M: &str = "anthropic/v1/messages";
 const CT: &str = "anthropic/v1/messages/count_tokens";
@@ -39,7 +39,11 @@ const BEARER: &str = "Bearer sk-ant-oat-x";
 const FINAL: (&str, &str) = ("x-claude-code-agent-id", "final");
 
 #[derive(Debug, Clone)]
-struct Got { path: String, headers: HeaderMap, body: Vec<u8> }
+struct Got {
+    path: String,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
 
 /// The reply body of a new `Upstream`.
 const REPLY: &str = r#"{"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":11,"output_tokens":22}}"#;
@@ -117,7 +121,9 @@ impl Upstream {
         Upstream { addr, got, reply, status, headers, ctype, hang, reset, _stop: tx }
     }
     /// Every later request is answered with `body`.
-    fn reply(&self, body: &Value) { *self.reply.lock().unwrap() = body.to_string(); }
+    fn reply(&self, body: &Value) {
+        *self.reply.lock().unwrap() = body.to_string();
+    }
     /// Every later request is answered with `status`, `headers` (after `content-type`) and `body`.
     fn answer(&self, status: u16, headers: &[(&str, &str)], body: &Value) {
         *self.status.lock().unwrap() = status;
@@ -143,10 +149,16 @@ impl Upstream {
         self.answer_raw(status, "application/json", head);
         *self.reset.lock().unwrap() = true;
     }
-    fn port(&self) -> u16 { self.addr.port() }
-    fn got(&self) -> Vec<Got> { self.got.lock().unwrap().clone() }
+    fn port(&self) -> u16 {
+        self.addr.port()
+    }
+    fn got(&self) -> Vec<Got> {
+        self.got.lock().unwrap().clone()
+    }
     /// The last recorded request whose path starts with `prefix`.
-    fn at(&self, prefix: &str) -> Got { self.got().into_iter().rev().find(|g| g.path.starts_with(prefix)).expect("a recorded request") }
+    fn at(&self, prefix: &str) -> Got {
+        self.got().into_iter().rev().find(|g| g.path.starts_with(prefix)).expect("a recorded request")
+    }
 }
 
 /// The value of `keychain:k-space`: a key configured with a trailing space (RS-14 round 2 G2).
@@ -154,7 +166,9 @@ const SPACE_KEY: &str = "test-key-space-0123456789 ";
 
 /// Counts every key lookup; `keychain:k-same` and `keychain:k-space` resolve, every other name is absent.
 #[derive(Default)]
-struct CountKeys { calls: AtomicUsize }
+struct CountKeys {
+    calls: AtomicUsize,
+}
 impl KeyResolver for CountKeys {
     fn resolve(&self, r: &KeyRef) -> Option<Secret> {
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -166,12 +180,21 @@ impl KeyResolver for CountKeys {
     }
 }
 
-struct T { d: TempDir, up: Upstream, anth: Upstream, c: Arc<ManualClock>, keys: Arc<CountKeys>, h: ProxyHandle }
+struct T {
+    d: TempDir,
+    up: Upstream,
+    anth: Upstream,
+    c: Arc<ManualClock>,
+    keys: Arc<CountKeys>,
+    h: ProxyHandle,
+}
 
 fn prov(name: &str, url: &str, upstream: &str, more: &str) -> String {
     format!("[[model.provider]]\nname = \"{name}\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"{upstream}\"\n{more}\n")
 }
-fn model(id: &str, provs: &[String]) -> String { format!("[[model]]\nid = \"{id}\"\n{}\n", provs.concat()) }
+fn model(id: &str, provs: &[String]) -> String {
+    format!("[[model]]\nid = \"{id}\"\n{}\n", provs.concat())
+}
 
 /// The user config of the plan's harness; `extra` is appended last.
 fn config(u: &str, a: &str, extra: &str) -> String {
@@ -179,10 +202,13 @@ fn config(u: &str, a: &str, extra: &str) -> String {
     let mut t = String::from("[role.code]\nmodel = \"test-same\"\n\n");
     t += &model("test-same", &[prov("p-same", &format!("{u}/same"), "test-same", "key = \"keychain:k-same\"\n")]);
     t += &model("test-oai-dup", &[prov("p-oai", &format!("{u}/oai"), "claude-test-1", "").replace("[\"anthropic\"]", "[\"openai\"]")]);
-    t += &model("test-pt", &[
-        prov("p-other", &format!("{u}/other"), "claude-test-1", "key = \"keychain:k-same\"\n"),
-        prov("p-anth", a, "claude-test-1", &format!("key = \"keychain:k-absent\"\n{prices}")),
-    ]);
+    t += &model(
+        "test-pt",
+        &[
+            prov("p-other", &format!("{u}/other"), "claude-test-1", "key = \"keychain:k-same\"\n"),
+            prov("p-anth", a, "claude-test-1", &format!("key = \"keychain:k-absent\"\n{prices}")),
+        ],
+    );
     t += &model("test-pt-late", &[prov("p-late", &format!("{a}/late"), "claude-test-1", "")]);
     t += &model("test-elsewhere", &[prov("p-else", &format!("{u}/else"), "claude-else-1", "")]);
     t += &model("test-off", &[prov("p-off", &format!("{a}/off"), "claude-off-1", "enabled = false\n")]);
@@ -192,16 +218,26 @@ fn config(u: &str, a: &str, extra: &str) -> String {
 
 /// A pass that must finish never hits its deadline.
 fn generous() -> RedactLimits {
-    RedactLimits { secret: DeadlinePolicy { base: Duration::from_secs(60), per_mib: Duration::ZERO, expire_after_scans: None }, content_budget: Duration::from_secs(60), ..Default::default() }
+    RedactLimits {
+        secret: DeadlinePolicy { base: Duration::from_secs(60), per_mib: Duration::ZERO, expire_after_scans: None },
+        content_budget: Duration::from_secs(60),
+        ..Default::default()
+    }
 }
 
-fn setup(extra: &str) -> T { setup_with(extra, None) }
+fn setup(extra: &str) -> T {
+    setup_with(extra, None)
+}
 
 /// `setup`, with `pipeline` in place of the default stage list. `{UP}` in `extra` is the URL of `up`.
-fn setup_with(extra: &str, pipeline: Option<Pipeline>) -> T { setup_full(extra, pipeline, None) }
+fn setup_with(extra: &str, pipeline: Option<Pipeline>) -> T {
+    setup_full(extra, pipeline, None)
+}
 
 /// `setup_with`, and `hold` as the usage writer's hold: no row is written until `release`.
-fn setup_full(extra: &str, pipeline: Option<Pipeline>, hold: Option<Arc<UsageHold>>) -> T { setup_limits(extra, pipeline, hold, generous()) }
+fn setup_full(extra: &str, pipeline: Option<Pipeline>, hold: Option<Arc<UsageHold>>) -> T {
+    setup_limits(extra, pipeline, hold, generous())
+}
 
 /// `setup_full`, with `limits` as the redaction deadlines in place of `generous()`.
 fn setup_limits(extra: &str, pipeline: Option<Pipeline>, hold: Option<Arc<UsageHold>>, limits: RedactLimits) -> T {
@@ -210,14 +246,29 @@ fn setup_limits(extra: &str, pipeline: Option<Pipeline>, hold: Option<Arc<UsageH
     let p = d.path();
     let (u, a) = (format!("http://127.0.0.1:{}", up.port()), "http://api.anthropic.com".to_string());
     std::fs::write(p.join("config.toml"), config(&u, &a, &extra.replace("{UP}", &u))).unwrap();
-    let paths = Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"), sessions_dir: p.join("cache/sessions"),
-                        marketplaces_dir: p.join("cache/marketplaces"), plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"),
-                        usage_db: p.join("data/usage.db") };
+    let paths = Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    };
     let cfg = load(&LoadContext { paths, repo: None, team: None }).unwrap();
     let c = ManualClock::new();
     let keys = Arc::new(CountKeys::default());
-    let o = StartOpts { clock: c.clone(), keys: keys.clone(), usage_db: Some(p.join("data/usage.db")),
-                        upstream_test: Some(vec![("api.anthropic.com".into(), anth.addr)]), redact_limits: Some(limits), pipeline, usage_hold: hold, ..Default::default() };
+    let o = StartOpts {
+        clock: c.clone(),
+        keys: keys.clone(),
+        usage_db: Some(p.join("data/usage.db")),
+        upstream_test: Some(vec![("api.anthropic.com".into(), anth.addr)]),
+        redact_limits: Some(limits),
+        pipeline,
+        usage_hold: hold,
+        ..Default::default()
+    };
     let h = Proxy::start_local_with(Arc::new(cfg), o).unwrap();
     T { d, up, anth, c, keys, h }
 }
@@ -235,12 +286,28 @@ fn grant(t: &T, agent: Agent, passthrough: bool) -> SessionGrant {
     })
     .unwrap()
 }
-fn pt(g: &SessionGrant) -> Vec<(&str, &str)> { vec![("x-zygo-token", g.token.as_str()), ("x-zygo-session", g.session.as_str())] }
+fn pt(g: &SessionGrant) -> Vec<(&str, &str)> {
+    vec![("x-zygo-token", g.token.as_str()), ("x-zygo-session", g.session.as_str())]
+}
 /// A `RequestCtx` as stage 2 sees it.
 fn ctx(g: &SessionGrant, t: &T, b: Value) -> RequestCtx {
     let s = t.h.session(&g.session).unwrap();
-    RequestCtx { cfg: s.cfg.clone(), session: s, route: ModelRoute::Messages, dialect: Dialect::Anthropic, headers: HeaderMap::new(), raw: Bytes::new(), body: b,
-                 changed: false, resolved: None, candidates: vec![], adjustments: vec![], redactions: BTreeMap::new(), redacted: false, line_mode: false }
+    RequestCtx {
+        cfg: s.cfg.clone(),
+        session: s,
+        route: ModelRoute::Messages,
+        dialect: Dialect::Anthropic,
+        headers: HeaderMap::new(),
+        raw: Bytes::new(),
+        body: b,
+        changed: false,
+        resolved: None,
+        candidates: vec![],
+        adjustments: vec![],
+        redactions: BTreeMap::new(),
+        redacted: false,
+        line_mode: false,
+    }
 }
 fn hm(pairs: &[(&str, &str)]) -> HeaderMap {
     let mut h = HeaderMap::new();
@@ -254,15 +321,21 @@ fn sorted_names(h: &HeaderMap) -> Vec<String> {
     v.sort();
     v
 }
-fn hv<'a>(h: &'a HeaderMap, n: &str) -> &'a str { h.get(n).map(|v| v.to_str().unwrap()).unwrap_or("") }
-fn key_sample() -> String { ["sk-", "ant-api03-", &"Ab1_".repeat(24)].concat() }
+fn hv<'a>(h: &'a HeaderMap, n: &str) -> &'a str {
+    h.get(n).map(|v| v.to_str().unwrap()).unwrap_or("")
+}
+fn key_sample() -> String {
+    ["sk-", "ant-api03-", &"Ab1_".repeat(24)].concat()
+}
 fn rows(t: &T, g: &SessionGrant) -> Vec<RequestRow> {
     Store::open(&t.d.path().join("data/usage.db")).unwrap().requests_for_session(&g.session).unwrap()
 }
 fn errs(t: &T, g: &SessionGrant) -> Vec<UpstreamErrorRow> {
     Store::open(&t.d.path().join("data/usage.db")).unwrap().upstream_errors(&g.session).unwrap()
 }
-fn has(hay: &[u8], needle: &[u8]) -> bool { hay.windows(needle.len()).any(|w| w == needle) }
+fn has(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
 /// True when any recorded header value or body contains `OAT`.
 fn oat_seen(up: &Upstream) -> bool {
     up.got().iter().any(|g| has(&g.body, OAT.as_bytes()) || g.headers.values().any(|v| has(v.as_bytes(), OAT.as_bytes())))
@@ -303,7 +376,9 @@ fn send(t: &T, method: &str, path: &str, headers: &[(&str, &str)], body: Option<
     })
 }
 /// A messages body for `model`.
-fn mb(model: &str) -> Vec<u8> { serde_json::to_vec(&json!({"model": model, "max_tokens": 8, "messages": [{"role":"user","content":"hi"}]})).unwrap() }
+fn mb(model: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({"model": model, "max_tokens": 8, "messages": [{"role":"user","content":"hi"}]})).unwrap()
+}
 /// POST with `pt(g)` + `authorization: BEARER` + `extra`.
 fn post_pt(t: &T, g: &SessionGrant, path: &str, body: Vec<u8>, extra: &[(&str, &str)]) -> (u16, HeaderMap, Vec<u8>) {
     let mut hd = pt(g);
@@ -348,39 +423,93 @@ fn final_rows(t: &T, g: &SessionGrant, k: u64, statuses: &[u16]) -> (Vec<Request
 #[test] // §12.2 row; §12.4 allowlist; reading 6 host match
 fn unit_credential_type_row_and_allowlist() {
     assert_eq!(TYPES, &[CLAUDE_AI]);
-    assert_eq!((CLAUDE_AI.name, "claude-code".parse::<Agent>().unwrap().spec().passthrough_credential, CLAUDE_AI.upstream_host, CLAUDE_AI.dialect, CLAUDE_AI.header, CLAUDE_AI.scheme, CLAUDE_AI.prefix),
-               ("claude-ai", Some(CLAUDE_AI.name), "api.anthropic.com", Dialect::Anthropic, "authorization", "Bearer", "sk-ant-oat"));
+    assert_eq!(
+        (
+            CLAUDE_AI.name,
+            "claude-code".parse::<Agent>().unwrap().spec().passthrough_credential,
+            CLAUDE_AI.upstream_host,
+            CLAUDE_AI.dialect,
+            CLAUDE_AI.header,
+            CLAUDE_AI.scheme,
+            CLAUDE_AI.prefix
+        ),
+        ("claude-ai", Some(CLAUDE_AI.name), "api.anthropic.com", Dialect::Anthropic, "authorization", "Bearer", "sk-ant-oat")
+    );
     assert_eq!((CLAUDE_AI.refused, CLAUDE_AI.forwarded), (&["x-api-key"][..], &["authorization", "anthropic-beta"][..]));
-    assert_eq!((CredentialType::for_agent("claude-code".parse::<Agent>().unwrap()), CredentialType::for_agent("opencode".parse::<Agent>().unwrap())), (Some(&CLAUDE_AI), None));
-    for (h, ok) in [(hm(&[("authorization", BEARER)]), true), (hm(&[("authorization", "bearer sk-ant-oat-x")]), true),
-        (hm(&[]), false), (hm(&[("x-api-key", OAT)]), false), (hm(&[("authorization", BEARER), ("x-api-key", "k")]), false),
-        (hm(&[("authorization", "Bearer zyg_s_abc")]), false), (hm(&[("authorization", "Bearer other")]), false),
-        (hm(&[("authorization", "Basic sk-ant-oat-x")]), false), (hm(&[("authorization", BEARER), ("authorization", BEARER)]), false)] {
+    assert_eq!(
+        (CredentialType::for_agent("claude-code".parse::<Agent>().unwrap()), CredentialType::for_agent("opencode".parse::<Agent>().unwrap())),
+        (Some(&CLAUDE_AI), None)
+    );
+    for (h, ok) in [
+        (hm(&[("authorization", BEARER)]), true),
+        (hm(&[("authorization", "bearer sk-ant-oat-x")]), true),
+        (hm(&[]), false),
+        (hm(&[("x-api-key", OAT)]), false),
+        (hm(&[("authorization", BEARER), ("x-api-key", "k")]), false),
+        (hm(&[("authorization", "Bearer zyg_s_abc")]), false),
+        (hm(&[("authorization", "Bearer other")]), false),
+        (hm(&[("authorization", "Basic sk-ant-oat-x")]), false),
+        (hm(&[("authorization", BEARER), ("authorization", BEARER)]), false),
+    ] {
         assert_eq!(CLAUDE_AI.accepts(&h), ok, "{:?}", h.keys().collect::<Vec<_>>());
     }
-    for (u, ok) in [("https://api.anthropic.com/x", true), ("https://API.anthropic.com:443/x", true), ("http://api.anthropic.com:443/", true),
-        ("http://API.anthropic.com:9/", false), ("https://api.anthropic.com:8443/", false), ("http://api.anthropic.com/", false),
-        ("https://api.anthropic.com.evil.test/", false), ("https://xapi.anthropic.com/", false), ("https://evil-api.anthropic.com/", false),
-        ("http://127.0.0.1:9/", false)] {
+    for (u, ok) in [
+        ("https://api.anthropic.com/x", true),
+        ("https://API.anthropic.com:443/x", true),
+        ("http://api.anthropic.com:443/", true),
+        ("http://API.anthropic.com:9/", false),
+        ("https://api.anthropic.com:8443/", false),
+        ("http://api.anthropic.com/", false),
+        ("https://api.anthropic.com.evil.test/", false),
+        ("https://xapi.anthropic.com/", false),
+        ("https://evil-api.anthropic.com/", false),
+        ("http://127.0.0.1:9/", false),
+    ] {
         assert_eq!(CLAUDE_AI.host_matches(&Url::parse(u).unwrap()), ok, "{u}");
     }
     let (a, b) = (token_invalid(), no_login());
     assert_eq!((a.status.as_u16(), a.code, a.message.as_str()), (401, "zygo_passthrough_token_invalid", "relaunch zygo claude --passthrough"));
     assert_eq!((b.status.as_u16(), b.code, b.message.as_str()), (401, "zygo_passthrough_no_login", "passthrough needs a claude.ai login (/login)"));
-    assert_eq!(CLAUDE_AI.builtin_provider("m"), Provider { name: "claude-ai".into(), base_url: "https://api.anthropic.com".into(),
-        dialects: vec![Dialect::Anthropic], upstream_model: "m".into(), ..Default::default() });
+    assert_eq!(
+        CLAUDE_AI.builtin_provider("m"),
+        Provider {
+            name: "claude-ai".into(),
+            base_url: "https://api.anthropic.com".into(),
+            dialects: vec![Dialect::Anthropic],
+            upstream_model: "m".into(),
+            ..Default::default()
+        }
+    );
 }
 
 #[test] // §12.4 proxy; reading 9
 fn unit_outbound_headers() {
-    let c = hm(&[("authorization", BEARER), ("x-api-key", "k"), ("x-zygo-token", "z"), ("x-zygo-session", "s"), ("x-claude-code-agent-id", "a"),
-                 ("anthropic-beta", "b1"), ("anthropic-version", "2023-06-01"), ("content-type", "application/json"), ("cookie", "c=1"),
-                 ("accept-encoding", "gzip")]);
-    let p = Provider { name: "p".into(), base_url: "https://api.anthropic.com".into(), dialects: vec![Dialect::Anthropic], upstream_model: "m".into(),
-                       forward_headers: Some(vec!["content-type".into()]), ..Default::default() };
+    let c = hm(&[
+        ("authorization", BEARER),
+        ("x-api-key", "k"),
+        ("x-zygo-token", "z"),
+        ("x-zygo-session", "s"),
+        ("x-claude-code-agent-id", "a"),
+        ("anthropic-beta", "b1"),
+        ("anthropic-version", "2023-06-01"),
+        ("content-type", "application/json"),
+        ("cookie", "c=1"),
+        ("accept-encoding", "gzip"),
+    ]);
+    let p = Provider {
+        name: "p".into(),
+        base_url: "https://api.anthropic.com".into(),
+        dialects: vec![Dialect::Anthropic],
+        upstream_model: "m".into(),
+        forward_headers: Some(vec!["content-type".into()]),
+        ..Default::default()
+    };
     let o = CLAUDE_AI.outbound(&c, &p);
     assert_eq!(sorted_names(&o), ["anthropic-beta", "authorization", "content-type"]);
-    assert_eq!((o["authorization"].to_str().unwrap(), o["authorization"].is_sensitive(), o["anthropic-beta"].to_str().unwrap()), (BEARER, true, "b1"));
+    assert_eq!(
+        (o["authorization"].to_str().unwrap(), o["authorization"].is_sensitive(), o["anthropic-beta"].to_str().unwrap()),
+        (BEARER, true, "b1")
+    );
     let o = CLAUDE_AI.outbound(&c, &Provider { forward_headers: None, ..p });
     assert_eq!(sorted_names(&o), ["anthropic-beta", "anthropic-version", "authorization", "content-type"]);
     assert_eq!(o.get_all("anthropic-beta").iter().count(), 1);
@@ -402,8 +531,11 @@ fn run(t: &T, stage: &PassthroughStage, g: &SessionGrant, m: Value) -> Result<Re
 #[test] // §12.4 stage 2; readings 5, 7, 8
 fn stage_catalog_match_and_builtin() {
     // test-q: an on-host provider that does not speak the row dialect is not the candidate (mutant Q).
-    let q = format!("{}{}", prov("p-q-oai", "http://api.anthropic.com/qoai", "claude-q-1", "").replace("[\"anthropic\"]", "[\"openai\"]"),
-                    prov("p-q", "http://127.0.0.1:9/q", "claude-q-1", ""));
+    let q = format!(
+        "{}{}",
+        prov("p-q-oai", "http://api.anthropic.com/qoai", "claude-q-1", "").replace("[\"anthropic\"]", "[\"openai\"]"),
+        prov("p-q", "http://127.0.0.1:9/q", "claude-q-1", "")
+    );
     let t = setup(&format!("[[model]]\nid = \"test-q\"\n{q}\n"));
     let (p, n) = (grant(&t, "claude-code".parse::<Agent>().unwrap(), true), grant(&t, "claude-code".parse::<Agent>().unwrap(), false));
     let (prod, seam) = (PassthroughStage::new(), PassthroughStage::with_test_hosts(vec!["api.anthropic.com".into()]));
@@ -411,15 +543,20 @@ fn stage_catalog_match_and_builtin() {
     let r = c.resolved.as_ref().unwrap();
     assert_eq!((r.requested.as_str(), r.one_m, r.role.as_str(), r.model.as_str()), ("claude-test-1", true, "subscription", "test-pt"));
     let k = &c.candidates[0];
-    assert_eq!((k.provider.name.as_str(), k.provider.base_url.clone(), k.provider.upstream_model.as_str(), k.dialect, c.changed),
-               ("p-anth", "http://api.anthropic.com".to_string(), "claude-test-1[1m]", Dialect::Anthropic, false));
+    assert_eq!(
+        (k.provider.name.as_str(), k.provider.base_url.clone(), k.provider.upstream_model.as_str(), k.dialect, c.changed),
+        ("p-anth", "http://api.anthropic.com".to_string(), "claude-test-1[1m]", Dialect::Anthropic, false)
+    );
     // Without the test seam, `http://api.anthropic.com` (port 80) is not on the type's host (port 443): the built-in provider.
     let c = run(&t, &prod, &p, json!("claude-test-1")).unwrap();
     assert_eq!((c.resolved.as_ref().unwrap().model.as_str(), &c.candidates[0].provider), ("test-pt", &CLAUDE_AI.builtin_provider("claude-test-1")));
     let c = run(&t, &seam, &p, json!("claude-q-1")).unwrap();
     assert_eq!((c.resolved.as_ref().unwrap().model.as_str(), c.candidates[0].provider.name.as_str()), ("test-q", "claude-ai"));
     let c = run(&t, &prod, &p, json!("claude-unknown-9")).unwrap();
-    assert_eq!((c.resolved.as_ref().unwrap().model.as_str(), &c.candidates[0].provider), ("claude-unknown-9", &CLAUDE_AI.builtin_provider("claude-unknown-9")));
+    assert_eq!(
+        (c.resolved.as_ref().unwrap().model.as_str(), &c.candidates[0].provider),
+        ("claude-unknown-9", &CLAUDE_AI.builtin_provider("claude-unknown-9"))
+    );
     assert_eq!(run(&t, &seam, &p, json!("claude-unknown-9")).unwrap().candidates[0].provider.base_url, "http://api.anthropic.com");
     let c = run(&t, &prod, &p, json!("claude-else-1")).unwrap();
     assert_eq!((c.resolved.as_ref().unwrap().model.as_str(), c.candidates[0].provider.name.as_str()), ("test-elsewhere", "claude-ai"));
@@ -438,11 +575,18 @@ fn e2e_login_reaches_upstream_unchanged() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let b = br#"{"model":"claude-test-1","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}"#;
-    let r = post_pt(&t, &g, M, b.to_vec(), &[("anthropic-beta", "b1"), ("anthropic-version", "2023-06-01"),
-                                             ("x-claude-code-request-class", "main"), ("x-zygo-repo", "r")]);
+    let r = post_pt(
+        &t,
+        &g,
+        M,
+        b.to_vec(),
+        &[("anthropic-beta", "b1"), ("anthropic-version", "2023-06-01"), ("x-claude-code-request-class", "main"), ("x-zygo-repo", "r")],
+    );
     assert_eq!(r.0, 200);
     assert_eq!((hv(&r.1, "x-zygo-role"), hv(&r.1, "x-zygo-model")), ("subscription", "test-pt"));
-    let got = t.anth.got(); assert_eq!(got.len(), 1); assert!(t.up.got().is_empty());
+    let got = t.anth.got();
+    assert_eq!(got.len(), 1);
+    assert!(t.up.got().is_empty());
     assert_eq!((got[0].path.as_str(), got[0].body.as_slice()), ("/v1/messages", &b[..]));
     let h = &got[0].headers;
     assert_eq!(h.get_all("authorization").iter().collect::<Vec<_>>(), [BEARER]);
@@ -451,16 +595,27 @@ fn e2e_login_reaches_upstream_unchanged() {
     assert_eq!((hv(h, "anthropic-beta"), hv(h, "anthropic-version")), ("b1", "2023-06-01"));
     assert!(t.h.usage_written(1, Duration::from_secs(10)));
     let w = &rows(&t, &g)[0];
-    assert_eq!((w.role_requested.as_deref(), w.role_served.as_deref(), w.model.as_str(), w.provider.as_str(), w.passthrough, w.status),
-               (Some("claude-test-1"), Some("subscription"), "test-pt", "p-anth", true, 200));
-    assert_eq!((w.input_tokens, w.output_tokens, w.estimated_usd), (11, 22, 0.0)); // p-anth has prices: 0 is the passthrough rule
+    assert_eq!(
+        (w.role_requested.as_deref(), w.role_served.as_deref(), w.model.as_str(), w.provider.as_str(), w.passthrough, w.status),
+        (Some("claude-test-1"), Some("subscription"), "test-pt", "p-anth", true, 200)
+    );
+    assert_eq!((w.input_tokens, w.output_tokens, w.estimated_usd), (11, 22, 0.0));
+    // p-anth has prices: 0 is the passthrough rule
 }
 
 /// The Claude Code header set of a messages request (2.1.330), with `class` as `x-claude-code-request-class`.
 fn cc_headers(class: &str) -> Vec<(&str, &str)> {
-    vec![("anthropic-beta", "oauth-2025-04-20"), ("anthropic-version", "2023-06-01"), ("accept", "application/json"),
-         ("user-agent", "claude-cli/2.1.330 (external, cli)"), ("x-app", "cli"), ("x-stainless-lang", "js"),
-         ("anthropic-dangerous-direct-browser-access", "true"), ("x-claude-code-session-id", "s1"), ("x-claude-code-request-class", class)]
+    vec![
+        ("anthropic-beta", "oauth-2025-04-20"),
+        ("anthropic-version", "2023-06-01"),
+        ("accept", "application/json"),
+        ("user-agent", "claude-cli/2.1.330 (external, cli)"),
+        ("x-app", "cli"),
+        ("x-stainless-lang", "js"),
+        ("anthropic-dangerous-direct-browser-access", "true"),
+        ("x-claude-code-session-id", "s1"),
+        ("x-claude-code-request-class", class),
+    ]
 }
 
 #[test] // FIX-8 (LIV-1 D8): stage 2 and the outbound headers have no branch on the request class (§12.4)
@@ -518,14 +673,16 @@ fn upstream_429_error_type_and_message_recorded() {
     assert!(t.h.usage_written(1, Duration::from_secs(10)), "usage row not written");
     let w = errs(&t, &g);
     assert_eq!(w.len(), 1);
-    assert_eq!((w[0].status, w[0].request_class.as_deref(), w[0].error_type.as_str(), w[0].error_message.as_str()),
-               (429, Some("auxiliary"), "rate_limit_error", "limit"));
+    assert_eq!(
+        (w[0].status, w[0].request_class.as_deref(), w[0].error_type.as_str(), w[0].error_message.as_str()),
+        (429, Some("auxiliary"), "rate_limit_error", "limit")
+    );
     let q = &rows(&t, &g)[0];
     assert_eq!((w[0].session.as_str(), w[0].model.as_str(), w[0].ts), (g.session.as_str(), q.model.as_str(), q.ts));
 }
 
 #[test] // RS-14 (K§6.4.4): the client's own login is no provider key: an answer that echoes it, in the body or a
-         // header, 2xx or not, reaches the client unchanged
+        // header, 2xx or not, reaches the client unchanged
 fn upstream_echo_of_the_login_reaches_the_client_unchanged() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
@@ -558,8 +715,7 @@ fn upstream_500_not_json_records_empty_fields() {
     assert!(t.h.usage_written(1, Duration::from_secs(10)), "usage row not written");
     let w = errs(&t, &g);
     assert_eq!(w.len(), 1);
-    assert_eq!((w[0].status, w[0].request_class.as_deref(), w[0].error_type.as_str(), w[0].error_message.as_str()),
-               (500, Some("main"), "", ""));
+    assert_eq!((w[0].status, w[0].request_class.as_deref(), w[0].error_type.as_str(), w[0].error_message.as_str()), (500, Some("main"), "", ""));
 }
 
 #[test] // FIX-10 (D2): at most 300 characters, each control character a space; the client gets the whole message
@@ -587,7 +743,8 @@ fn upstream_error_row_and_files_hold_no_unechoed_request_tracer_login_or_zygo_to
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let tracer = format!("FIXTENTRACER{}", 424242);
-    let b = serde_json::to_vec(&json!({"model": "claude-test-1", "max_tokens": 8, "messages": [{"role":"user","content": tracer.as_str()}]})).unwrap();
+    let b =
+        serde_json::to_vec(&json!({"model": "claude-test-1", "max_tokens": 8, "messages": [{"role":"user","content": tracer.as_str()}]})).unwrap();
     t.anth.answer(400, &[], &json!({"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}));
     assert_eq!(post_pt(&t, &g, M, b, &cc_headers("auxiliary")).0, 400);
     assert!(has(&t.anth.at("/v1/messages").body, tracer.as_bytes()));
@@ -645,7 +802,8 @@ fn upstream_large_error_body_does_not_wait_for_the_writer() {
     assert!(t.h.usage_written(1, Duration::from_secs(10)), "usage row not written");
     let w = errs(&t, &g);
     assert_eq!(w.len(), 1);
-    assert_eq!((w[0].status, w[0].error_type.as_str(), w[0].error_message.as_str()), (400, "", "")); // a 16 KiB head does not parse
+    assert_eq!((w[0].status, w[0].error_type.as_str(), w[0].error_message.as_str()), (400, "", ""));
+    // a 16 KiB head does not parse
 }
 
 #[test] // FIX-10 B2: error.type gets the scrub, the secret pass and the cap too
@@ -711,10 +869,16 @@ fn client_disconnect_before_the_body_ends_records_empty_fields() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let c = reqwest::Client::builder().no_proxy().build().unwrap();
-        let mut r = c.post(t.h.url().join(M).unwrap())
-            .header("x-zygo-token", g.token.as_str()).header("x-zygo-session", g.session.as_str())
-            .header("authorization", BEARER).header("content-type", "application/json")
-            .body(mb("claude-test-1")).send().await.unwrap();
+        let mut r = c
+            .post(t.h.url().join(M).unwrap())
+            .header("x-zygo-token", g.token.as_str())
+            .header("x-zygo-session", g.session.as_str())
+            .header("authorization", BEARER)
+            .header("content-type", "application/json")
+            .body(mb("claude-test-1"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(r.status().as_u16(), 500);
         assert!(r.chunk().await.unwrap().is_some());
         drop(r);
@@ -750,7 +914,11 @@ fn upstream_error_tokens_that_share_the_login_prefix_are_not_stored() {
     let login = ["sk-ant-", "oat01-", &l].concat();
     let other = ["sk-ant-", "oat01-", &b].concat();
     let refresh = ["sk-ant-", "ort01-", &c].concat();
-    t.anth.answer(401, &[], &json!({"type":"error","error":{"type":"authentication_error","message": format!("bad {login} and {other} and {refresh}")}}));
+    t.anth.answer(
+        401,
+        &[],
+        &json!({"type":"error","error":{"type":"authentication_error","message": format!("bad {login} and {other} and {refresh}")}}),
+    );
     let bearer = format!("Bearer {login}");
     let mut hd = pt(&g);
     hd.push(("authorization", bearer.as_str()));
@@ -772,7 +940,11 @@ fn upstream_error_tokens_that_share_the_login_prefix_are_not_stored() {
 fn upstream_error_fields_are_empty_when_the_secret_lock_is_held() {
     let hold = UsageHold::new();
     let base = Duration::from_millis(300);
-    let limits = RedactLimits { secret: DeadlinePolicy { base, per_mib: Duration::ZERO, expire_after_scans: None }, content_budget: Duration::from_secs(60), ..Default::default() };
+    let limits = RedactLimits {
+        secret: DeadlinePolicy { base, per_mib: Duration::ZERO, expire_after_scans: None },
+        content_budget: Duration::from_secs(60),
+        ..Default::default()
+    };
     let t = setup_limits("", None, Some(hold.clone()), limits);
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     t.anth.answer(429, &[], &json!({"type":"error","error":{"type":"rate_limit_error","message":"limit"}}));
@@ -801,10 +973,16 @@ fn upstream_read_error_after_a_complete_json_head_records_empty_fields() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let (got, failed) = rt.block_on(async {
         let c = reqwest::Client::builder().no_proxy().build().unwrap();
-        let mut r = c.post(t.h.url().join(M).unwrap())
-            .header("x-zygo-token", g.token.as_str()).header("x-zygo-session", g.session.as_str())
-            .header("authorization", BEARER).header("content-type", "application/json")
-            .body(mb("claude-test-1")).send().await.unwrap();
+        let mut r = c
+            .post(t.h.url().join(M).unwrap())
+            .header("x-zygo-token", g.token.as_str())
+            .header("x-zygo-session", g.session.as_str())
+            .header("authorization", BEARER)
+            .header("content-type", "application/json")
+            .body(mb("claude-test-1"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(r.status().as_u16(), 500);
         let mut got = Vec::new();
         loop {
@@ -998,7 +1176,8 @@ fn trimmed_key_echo_is_replaced() {
 #[test] // RS-14 round 3 H3, K§6.4.4: a translated stream (Responses client → anthropic upstream) with a key configured with a trailing space: an error event that echoes the trimmed key with a `\u` escape reaches the client without the key
 fn trimmed_key_escaped_in_translated_error_event_is_replaced() {
     let facts = "[model.facts]\nreasoning = \"none\"\nmax_output_tokens = 1024\ncontext_window = 200000\n";
-    let m = format!("[[model]]\nid = \"test-space-r\"\n{facts}\n{}", prov("p-space-r", "{UP}/space-r", "test-space-r", "key = \"keychain:k-space\"\n"));
+    let m =
+        format!("[[model]]\nid = \"test-space-r\"\n{facts}\n{}", prov("p-space-r", "{UP}/space-r", "test-space-r", "key = \"keychain:k-space\"\n"));
     let t = setup(&m);
     let g = grant(&t, "opencode".parse::<Agent>().unwrap(), false);
     let echo = SPACE_KEY.trim_ascii();
@@ -1010,7 +1189,13 @@ fn trimmed_key_escaped_in_translated_error_event_is_replaced() {
     t.up.answer_raw(200, "text/event-stream", &sse);
     let body = json!({"model":"test-space-r","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]});
     let bearer = format!("Bearer {}", g.token);
-    let r = send(&t, "POST", "openai/v1/responses", &[("authorization", bearer.as_str()), ("x-zygo-session", g.session.as_str())], Some(body.to_string().into_bytes()));
+    let r = send(
+        &t,
+        "POST",
+        "openai/v1/responses",
+        &[("authorization", bearer.as_str()), ("x-zygo-session", g.session.as_str())],
+        Some(body.to_string().into_bytes()),
+    );
     assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
     assert!(has(&r.2, b"response.failed"), "{}", String::from_utf8_lossy(&r.2));
     assert!(!has(&r.2, echo.as_bytes()), "{}", String::from_utf8_lossy(&r.2));
@@ -1036,9 +1221,15 @@ fn keyed_stream_client_disconnect_exact_counts() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let read = rt.block_on(async {
         let c = reqwest::Client::builder().no_proxy().build().unwrap();
-        let mut r = c.post(t.h.url().join(M).unwrap())
-            .header("x-api-key", g.token.as_str()).header("x-zygo-session", g.session.as_str())
-            .header("content-type", "application/json").body(mb("code")).send().await.unwrap();
+        let mut r = c
+            .post(t.h.url().join(M).unwrap())
+            .header("x-api-key", g.token.as_str())
+            .header("x-zygo-session", g.session.as_str())
+            .header("content-type", "application/json")
+            .body(mb("code"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(r.status().as_u16(), 200);
         // Read until the usage line came through (no timer), then leave.
         let mut read = Vec::new();
@@ -1099,8 +1290,10 @@ fn cover_secret_redaction_on_passthrough() {
     assert_eq!((r.0, hv(&r.1, "x-zygo-redacted")), (200, "1"));
     let a = t.anth.at("/v1/messages");
     let v: Value = serde_json::from_slice(&a.body).unwrap();
-    assert_eq!((v["messages"][0]["content"][0]["content"].as_str(), v["model"].as_str()),
-               (Some("env: [REDACTED:anthropic_api_key] end"), Some("claude-test-1")));
+    assert_eq!(
+        (v["messages"][0]["content"][0]["content"].as_str(), v["model"].as_str()),
+        (Some("env: [REDACTED:anthropic_api_key] end"), Some("claude-test-1"))
+    );
     assert!(!has(&a.body, key.as_bytes()));
     assert_eq!(hv(&a.headers, "authorization"), BEARER);
     assert!(t.h.usage_written(1, Duration::from_secs(10)));
@@ -1112,7 +1305,9 @@ fn cover_repeated_key_serialized() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let key = key_sample();
-    let raw = format!(r#"{{"model":"claude-test-1","max_tokens":8,"messages":[{{"role":"user","content":"{key}"}}],"messages":[{{"role":"user","content":"hi"}}]}}"#);
+    let raw = format!(
+        r#"{{"model":"claude-test-1","max_tokens":8,"messages":[{{"role":"user","content":"{key}"}}],"messages":[{{"role":"user","content":"hi"}}]}}"#
+    );
     assert_eq!(post_pt(&t, &g, M, raw.into_bytes(), &[]).0, 200);
     let a = t.anth.at("/v1/messages");
     assert!(!has(&a.body, key.as_bytes()));
@@ -1124,7 +1319,9 @@ fn cover_reserved_key_refused_400() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let key = key_sample();
-    let raw = format!(r#"{{"model":"claude-test-1","max_tokens":8,"messages":[{{"role":"user","content":"hi"}}],"metadata":{{"$serde_json::private::RawValue":"{{\"user_id\":\"{key}\",\"user_id\":\"u\"}}"}}}}"#);
+    let raw = format!(
+        r#"{{"model":"claude-test-1","max_tokens":8,"messages":[{{"role":"user","content":"hi"}}],"metadata":{{"$serde_json::private::RawValue":"{{\"user_id\":\"{key}\",\"user_id\":\"u\"}}"}}}}"#
+    );
     let before = t.anth.got().len();
     assert_eq!(st(&post_pt(&t, &g, M, raw.into_bytes(), &[])), (400, "zygo_bad_request".to_string()));
     assert_eq!(t.anth.got().len(), before);
@@ -1155,7 +1352,10 @@ fn cover_model_secret_not_in_row() {
     assert_eq!(st(&post_pt(&t, &b, M, mb(&blocked), &[])), (422, "zygo_redaction_block".to_string()));
     assert!(t.h.usage_written(2, Duration::from_secs(10)));
     let w = &rows(&t, &g)[0];
-    assert_eq!((w.model.as_str(), w.role_requested.as_deref()), ("password=[REDACTED:generic_secret_assignment]", Some("password=[REDACTED:generic_secret_assignment]")));
+    assert_eq!(
+        (w.model.as_str(), w.role_requested.as_deref()),
+        ("password=[REDACTED:generic_secret_assignment]", Some("password=[REDACTED:generic_secret_assignment]"))
+    );
     let w = &rows(&t, &b)[0];
     assert_eq!((w.model.as_str(), w.role_requested.as_deref(), w.status), ("", None, 422));
     assert!(read_all(t.d.path()).iter().all(|f| !has(f, pw.as_bytes()) && !has(f, blocked.as_bytes())));
@@ -1177,11 +1377,18 @@ fn cover_credential_never_written() {
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let bad = format!("zyg_s_{}", ulid());
     let block = serde_json::to_vec(&json!({"model": "claude-test-1", "max_tokens": 8,
-                                           "messages": [{"role":"user","content": format!("TRACERBLOCK_{}", 123456)}]})).unwrap();
+                                           "messages": [{"role":"user","content": format!("TRACERBLOCK_{}", 123456)}]}))
+    .unwrap();
     let mut resp = vec![
         post_pt(&t, &g, M, mb("claude-test-1"), &[]),
         post_pt(&t, &g, CT, br#"{"model":"claude-test-1","messages":[]}"#.to_vec(), &[]),
-        send(&t, "POST", M, &[("x-zygo-token", bad.as_str()), ("x-zygo-session", g.session.as_str()), ("authorization", BEARER)], Some(mb("claude-test-1"))),
+        send(
+            &t,
+            "POST",
+            M,
+            &[("x-zygo-token", bad.as_str()), ("x-zygo-session", g.session.as_str()), ("authorization", BEARER)],
+            Some(mb("claude-test-1")),
+        ),
         post_pt(&t, &g, M, mb("claude-test-1"), &[("x-api-key", OAT)]),
         post_pt(&t, &g, M, block, &[]),
         post_pt(&t, &g, M, mb("claude-off-1"), &[]),
@@ -1206,7 +1413,6 @@ fn cover_credential_never_written() {
     }
 }
 
-
 #[test] // §7.3: the production stage list (`Pipeline::new`) runs stage 2 (`PassthroughStage`) and stage 6 (`RedactStage`)
 fn unit_production_pipeline_passthrough_and_redaction() {
     let t = setup("");
@@ -1219,7 +1425,8 @@ fn unit_production_pipeline_passthrough_and_redaction() {
     assert_eq!((&c.candidates[0].provider, c.candidates[0].key.is_none()), (&CLAUDE_AI.builtin_provider("claude-unknown-9"), true));
     assert!(!c.redacted && !c.changed);
     let key = key_sample();
-    let mut c = ctx(&g, &t, json!({"model": "claude-unknown-9", "max_tokens": 8, "messages": [{"role":"user","content": format!("env: {key} end")}]}));
+    let mut c =
+        ctx(&g, &t, json!({"model": "claude-unknown-9", "max_tokens": 8, "messages": [{"role":"user","content": format!("env: {key} end")}]}));
     p.on_request(&mut c).unwrap();
     assert_eq!(c.resolved.as_ref().unwrap().role, "subscription");
     assert!(c.redacted && c.changed);
@@ -1249,8 +1456,16 @@ fn e2e_present_token_empty_or_not_utf8() {
     let n = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let v = |s: &str| http::HeaderValue::from_str(s).unwrap();
     let not_utf8 = http::HeaderValue::from_bytes(&[b"zyg_s_".as_slice(), &[0xff]].concat()).unwrap();
-    token_invalid_r(&send_hv(&t, vec![("x-zygo-token", v("")), ("x-zygo-session", v(&g.session)), ("authorization", v(BEARER))], mb("claude-test-1")));
-    token_invalid_r(&send_hv(&t, vec![("x-zygo-token", not_utf8), ("x-zygo-session", v(&g.session)), ("authorization", v(BEARER))], mb("claude-test-1")));
+    token_invalid_r(&send_hv(
+        &t,
+        vec![("x-zygo-token", v("")), ("x-zygo-session", v(&g.session)), ("authorization", v(BEARER))],
+        mb("claude-test-1"),
+    ));
+    token_invalid_r(&send_hv(
+        &t,
+        vec![("x-zygo-token", not_utf8), ("x-zygo-session", v(&g.session)), ("authorization", v(BEARER))],
+        mb("claude-test-1"),
+    ));
     token_invalid_r(&send_hv(&t, vec![("x-zygo-token", v("")), ("x-zygo-session", v(&n.session)), ("x-api-key", v(&n.token))], mb("code")));
     assert!(t.up.got().is_empty() && t.anth.got().is_empty());
 }
@@ -1282,7 +1497,9 @@ fn e2e_host_other_port_gets_no_login() {
 }
 
 /// Stage 2 through the test seam, then the candidate moved to `to` (a stage that yields an off-host candidate).
-struct OffHost { to: String }
+struct OffHost {
+    to: String,
+}
 impl Stage for OffHost {
     fn on_request(&self, ctx: &mut RequestCtx) -> Result<(), ZygoError> {
         PassthroughStage::with_test_hosts(vec!["api.anthropic.com".into()]).on_request(ctx)?;
@@ -1311,8 +1528,18 @@ fn docs_readme_and_passthrough_md() {
         assert!(readme.contains(s), "README.md: {s}");
     }
     let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/passthrough.md")).unwrap();
-    for s in ["claude-ai", "api.anthropic.com", "sk-ant-oat", "X-Zygo-Token", "zygo_passthrough_token_invalid", "zygo_passthrough_no_login",
-              "zygo_passthrough_local_only", "no idle expiry", "/model", "consumer terms"] {
+    for s in [
+        "claude-ai",
+        "api.anthropic.com",
+        "sk-ant-oat",
+        "X-Zygo-Token",
+        "zygo_passthrough_token_invalid",
+        "zygo_passthrough_no_login",
+        "zygo_passthrough_local_only",
+        "no idle expiry",
+        "/model",
+        "consumer terms",
+    ] {
         assert!(doc.contains(s), "docs/passthrough.md: {s}");
     }
 }

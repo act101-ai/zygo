@@ -10,13 +10,11 @@ use super::{Shaper, Step};
 
 /// The libtest "Summary that confirms": a line `^test result: (ok|FAILED)\. \d+ passed; \d+ failed;` (O§7.6).
 /// `(?m)` lets it test a whole text and one line.
-static SUMMARY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^test result: (ok|FAILED)\. \d+ passed; \d+ failed;").unwrap());
+static SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^test result: (ok|FAILED)\. \d+ passed; \d+ failed;").unwrap());
 
 /// The libtest hidden test forms `^test \S+ \.\.\. (ok|ignored)$` and `^test \S+ \.\.\. ignored, .*$` (O§7.6).
 /// Group 1 is `ok` for a passed test, else the test was ignored.
-static TEST_HIDDEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^test \S+ \.\.\. (ok|ignored|ignored, .*)$").unwrap());
+static TEST_HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^test \S+ \.\.\. (ok|ignored|ignored, .*)$").unwrap());
 
 /// The libtest line of a failed test: part of its failure section (O§7.6).
 static TEST_FAILED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^test \S+ \.\.\. FAILED$").unwrap());
@@ -24,9 +22,8 @@ static TEST_FAILED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^test \S+ \.
 /// The cargo progress form
 /// `^\s+(Compiling|Checking|Fresh|Downloaded|Downloading|Locking|Updating|Blocking) \S.*$` (O§7.6),
 /// with `\s` as ASCII space or tab.
-static PROGRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[ \t]+(Compiling|Checking|Fresh|Downloaded|Downloading|Locking|Updating|Blocking) \S.*$").unwrap()
-});
+static PROGRESS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[ \t]+(Compiling|Checking|Fresh|Downloaded|Downloading|Locking|Updating|Blocking) \S.*$").unwrap());
 
 /// A cargo test binary line `^\s+(Running|Doc-tests) ` (O§7.6): it ends the test lines of the binary before it.
 static BINARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]+(Running|Doc-tests) ").unwrap());
@@ -36,56 +33,45 @@ static COUNTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" \[repeated [0-9
 
 /// The pytest "Summary that confirms" `^=+ .*\b(passed|failed|error|errors|skipped)\b.* in [\d.]+s.* =+$` (O§7.6),
 /// tested on the last line of the text.
-static PY_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^=+ .*\b(passed|failed|error|errors|skipped)\b.* in [\d.]+s.* =+$").unwrap()
-});
+static PY_SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=+ .*\b(passed|failed|error|errors|skipped)\b.* in [\d.]+s.* =+$").unwrap());
 
 /// The pytest progress form (O§7.6): a file and only `.`, `s`, `x`, `X` (no `F`, no `E`), with an optional
 /// percent tail; `\s` as ASCII space or tab, `\d` as ASCII digit.
-static PY_PROGRESS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\S+\.py [.sxX]+[ \t]*(\[[ \t]*[0-9]+%\])?$").unwrap());
+static PY_PROGRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\S+\.py [.sxX]+[ \t]*(\[[ \t]*[0-9]+%\])?$").unwrap());
 
 /// The pytest `-v` form (O§7.6): a passed, skipped, xfailed or xpassed test. The word is followed by an ASCII
 /// space, a tab or the line end, so `XPASS(strict)` (a failed test) does not match.
-static PY_VERBOSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\S+::\S+ (PASSED|SKIPPED|XFAIL|XPASS)([ \t].*)?$").unwrap());
+static PY_VERBOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\S+::\S+ (PASSED|SKIPPED|XFAIL|XPASS)([ \t].*)?$").unwrap());
 
 /// The header that opens a pytest failure section, or the `-rP` `PASSES` section (O§7.6).
-static PY_FAILURE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^=+ (FAILURES|ERRORS|PASSES|short test summary info) =+$").unwrap());
+static PY_FAILURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=+ (FAILURES|ERRORS|PASSES|short test summary info) =+$").unwrap());
 
 /// The go test "Summary that confirms" `^(ok|FAIL|\?)\s+\S` (O§7.6), with `\s` as ASCII space or tab.
 /// `(?m)` lets it test a whole text and one line.
 static GO_SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(ok|FAIL|\?)[ \t]+\S").unwrap());
 
 /// The go test hidden form `^\?\s+\S+\s+\[no test files\]$` (O§7.6).
-static GO_NO_TESTS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\?[ \t]+\S+[ \t]+\[no test files\]$").unwrap());
+static GO_NO_TESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\?[ \t]+\S+[ \t]+\[no test files\]$").unwrap());
 
 /// A go test `=== RUN|PAUSE|CONT|NAME <name>` line (O§7.6 go test rule 1); group 2 is the test name.
-static GO_MARK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^=== (RUN|PAUSE|CONT|NAME)[ \t]+(\S+)$").unwrap());
+static GO_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=== (RUN|PAUSE|CONT|NAME)[ \t]+(\S+)$").unwrap());
 
 /// A go test result line `--- PASS|FAIL|SKIP: <name> (<time>)` at any indent (O§7.6 go test rule 2); group 1 is
 /// the result, group 2 the test name.
-static GO_RESULT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[ \t]*--- (PASS|FAIL|SKIP): (\S+) \(.*\)$").unwrap());
+static GO_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*--- (PASS|FAIL|SKIP): (\S+) \(.*\)$").unwrap());
 
 /// A go test package line (O§7.6 go test rule 4): `ok`, `FAIL`, `PASS`, `panic:` and `exit status` lines.
-static GO_PACKAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^((ok|FAIL|PASS)([ \t].*)?|panic:.*|exit status .*)$").unwrap());
+static GO_PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^((ok|FAIL|PASS)([ \t].*)?|panic:.*|exit status .*)$").unwrap());
 
 /// `TEST_FAILED` on a whole text: whether one of its lines is a libtest failed test line.
 static TEST_FAILED_ANY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^test \S+ \.\.\. FAILED$").unwrap());
 
 /// `PY_FAILURE` on a whole text: whether one of its lines opens a pytest failure section.
-static PY_FAILURE_ANY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^=+ (FAILURES|ERRORS|PASSES|short test summary info) =+$").unwrap());
+static PY_FAILURE_ANY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^=+ (FAILURES|ERRORS|PASSES|short test summary info) =+$").unwrap());
 
 /// `GO_MARK` or `GO_RESULT` on a whole text: whether one of its lines can give a go test line an owner.
-static GO_OWNER_ANY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^=== (RUN|PAUSE|CONT|NAME)[ \t]+\S+$|^[ \t]*--- (PASS|FAIL|SKIP): \S+ \(.*\)$").unwrap()
-});
+static GO_OWNER_ANY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^=== (RUN|PAUSE|CONT|NAME)[ \t]+\S+$|^[ \t]*--- (PASS|FAIL|SKIP): \S+ \(.*\)$").unwrap());
 
 /// The last line of `text`, without one final `\n` (O§7.6 "a last line"). A text that ends in a blank line
 /// has an empty last line.
@@ -129,9 +115,7 @@ fn section(r: Runner, text: &str) -> Vec<bool> {
             text.split_inclusive('\n')
                 .map(|line| {
                     let bare = line.strip_suffix('\n').unwrap_or(line);
-                    let name = bare
-                        .strip_prefix("    ")
-                        .is_some_and(|n| !n.is_empty() && !n.contains(char::is_whitespace));
+                    let name = bare.strip_prefix("    ").is_some_and(|n| !n.is_empty() && !n.contains(char::is_whitespace));
                     list = bare == "failures:" || (list && name);
                     if bare.starts_with("---- ") {
                         block = true;
@@ -182,10 +166,7 @@ fn may_have_section(r: Runner, text: &str) -> bool {
 /// empty when `may_have_section` is false for each of them.
 fn other_sections(r: Runner, text: &str) -> Vec<bool> {
     let mut keep = Vec::new();
-    for o in [Runner::Libtest, Runner::Pytest, Runner::Gotest]
-        .into_iter()
-        .filter(|&o| o != r && may_have_section(o, text))
-    {
+    for o in [Runner::Libtest, Runner::Pytest, Runner::Gotest].into_iter().filter(|&o| o != r && may_have_section(o, text)) {
         if keep.is_empty() {
             keep = vec![false; text.split_inclusive('\n').count()];
         }
@@ -198,9 +179,7 @@ fn other_sections(r: Runner, text: &str) -> Vec<bool> {
 
 /// For a line that matches `TEST_HIDDEN`: whether group 1 is `ok`.
 fn libtest_ok(bare: &str) -> bool {
-    bare.strip_prefix("test ")
-        .and_then(|r| r.strip_suffix(" ... ok"))
-        .is_some_and(|n| !n.is_empty() && !n.contains(char::is_whitespace))
+    bare.strip_prefix("test ").and_then(|r| r.strip_suffix(" ... ok")).is_some_and(|n| !n.is_empty() && !n.contains(char::is_whitespace))
 }
 
 /// `GO_SUMMARY.is_match(bare)`, with the first-byte pre-check.
@@ -443,9 +422,7 @@ fn go_lines(text: &str) -> Vec<GoLine> {
             let bare = line.strip_suffix('\n').unwrap_or(line);
             match o {
                 None => GoLine::Free,
-                Some(k) if passed.get(&k) == Some(&true) && !bare.ends_with('\r') && !COUNTED.is_match(bare) => {
-                    GoLine::Passed
-                }
+                Some(k) if passed.get(&k) == Some(&true) && !bare.ends_with('\r') && !COUNTED.is_match(bare) => GoLine::Passed,
                 Some(_) => GoLine::Kept,
             }
         })
@@ -522,21 +499,71 @@ mod tests {
     /// Edge lines of changes A, B and D (OS-47 triage): Unicode white space in names, `\r` endings, the dedup
     /// counted form, near-miss prefixes, indented results, and package lines.
     const LINES: &[&str] = &[
-        "test a ... ok", "test a ... ignored", "test a ... ignored, x ... ok", "test a ... ignored, ",
-        "test a ... ok ", "test  ... ok", "test ... ok", "test a b ... ok", "test b\u{2003}c ... ok",
-        "test d\u{a0}e ... ok", "test e\u{85}f ... ok", "test g\u{180e}h ... ok", "test i\u{200b}j ... ok",
-        "test f ... ok\r", "test g ... ok [repeated 3 times]", "test i ... okay", "test ok ... ok",
-        "test a ... FAILED", "   Compiling zygo v0.1.0", "test result: ok. 1 passed; 0 failed;",
-        "=== RUN\tTestX", "=== RUN   TestX", "=== RUNNER TestY", "=== RUN", "=== RUN ", "=== RUN   a b",
-        "=== RUN   a\u{2003}b", "=== PAUSE TestX", "=== CONT  TestX", "=== NAME  TestX", "=== RUN   TestZ\r",
-        " === RUN   TestX", "--- PASS: TestX (0.00s)", "--- PASSX: TestX (0.00s)",
-        "    --- PASS: TestX/sub (0.00s)", "\t--- FAIL: TestX (1.2s)", "--- SKIP: TestX (0.00s)",
-        "--- PASS: TestX\u{2003}(0.00s)", "--- PASS: TestX  (0.00s)", "--- PASS: TestX (0.00s) tail",
-        "--- FAIL: TestX (0.00s)\r", "--- PASS:  TestX (0.00s)", "--- PASS: \u{e9}t\u{e9} (0.00s)", "[stderr]",
-        "ok", "okay", "ok  \texample.com/x\t0.1s", "ok example.com/x", "FAIL", "FAIL\texample.com/x\t0.1s",
-        "FAILED", "PASS", "PASSED", "panic: boom", "exit status 1", "exit status",
-        "?   \texample.com/none\t[no test files]", "? ", "", "=== FAILURES ===",
-        "==== short test summary info ====", "= PASSES =", "failures:", "    boom", "---- boom stdout ----",
+        "test a ... ok",
+        "test a ... ignored",
+        "test a ... ignored, x ... ok",
+        "test a ... ignored, ",
+        "test a ... ok ",
+        "test  ... ok",
+        "test ... ok",
+        "test a b ... ok",
+        "test b\u{2003}c ... ok",
+        "test d\u{a0}e ... ok",
+        "test e\u{85}f ... ok",
+        "test g\u{180e}h ... ok",
+        "test i\u{200b}j ... ok",
+        "test f ... ok\r",
+        "test g ... ok [repeated 3 times]",
+        "test i ... okay",
+        "test ok ... ok",
+        "test a ... FAILED",
+        "   Compiling zygo v0.1.0",
+        "test result: ok. 1 passed; 0 failed;",
+        "=== RUN\tTestX",
+        "=== RUN   TestX",
+        "=== RUNNER TestY",
+        "=== RUN",
+        "=== RUN ",
+        "=== RUN   a b",
+        "=== RUN   a\u{2003}b",
+        "=== PAUSE TestX",
+        "=== CONT  TestX",
+        "=== NAME  TestX",
+        "=== RUN   TestZ\r",
+        " === RUN   TestX",
+        "--- PASS: TestX (0.00s)",
+        "--- PASSX: TestX (0.00s)",
+        "    --- PASS: TestX/sub (0.00s)",
+        "\t--- FAIL: TestX (1.2s)",
+        "--- SKIP: TestX (0.00s)",
+        "--- PASS: TestX\u{2003}(0.00s)",
+        "--- PASS: TestX  (0.00s)",
+        "--- PASS: TestX (0.00s) tail",
+        "--- FAIL: TestX (0.00s)\r",
+        "--- PASS:  TestX (0.00s)",
+        "--- PASS: \u{e9}t\u{e9} (0.00s)",
+        "[stderr]",
+        "ok",
+        "okay",
+        "ok  \texample.com/x\t0.1s",
+        "ok example.com/x",
+        "FAIL",
+        "FAIL\texample.com/x\t0.1s",
+        "FAILED",
+        "PASS",
+        "PASSED",
+        "panic: boom",
+        "exit status 1",
+        "exit status",
+        "?   \texample.com/none\t[no test files]",
+        "? ",
+        "",
+        "=== FAILURES ===",
+        "==== short test summary info ====",
+        "= PASSES =",
+        "failures:",
+        "    boom",
+        "---- boom stdout ----",
     ];
 
     /// The go test fixture texts (O§7.2 raw text; their `stderr` files are empty, so the raw text is `stdout`).
@@ -549,8 +576,7 @@ mod tests {
     /// The edge texts of the section guard test: each line of `LINES` alone, with `\n`, between two lines, and
     /// all of them joined by `\n` and by `\r\n`.
     fn edge_texts() -> Vec<String> {
-        let mut texts: Vec<String> =
-            LINES.iter().flat_map(|l| [l.to_string(), format!("{l}\n"), format!("x\n{l}\ny\n")]).collect();
+        let mut texts: Vec<String> = LINES.iter().flat_map(|l| [l.to_string(), format!("{l}\n"), format!("x\n{l}\ny\n")]).collect();
         texts.push(LINES.join("\n"));
         texts.push(LINES.join("\r\n"));
         texts
@@ -619,9 +645,7 @@ mod tests {
                 let bare = line.strip_suffix('\n').unwrap_or(line);
                 match o {
                     None => GoLine::Free,
-                    Some(k) if passed.get(&k) == Some(&true) && !bare.ends_with('\r') && !COUNTED.is_match(bare) => {
-                        GoLine::Passed
-                    }
+                    Some(k) if passed.get(&k) == Some(&true) && !bare.ends_with('\r') && !COUNTED.is_match(bare) => GoLine::Passed,
                     Some(_) => GoLine::Kept,
                 }
             })

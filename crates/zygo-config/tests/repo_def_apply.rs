@@ -17,10 +17,7 @@ fn def(ws: Option<&str>, profiles: &[(&str, &str)]) -> Definition {
         full_ref: Some("refs/remotes/origin/main".into()),
         commit: "a".repeat(40),
         workspace: ws.map(|t| t.as_bytes().to_vec()),
-        profiles: profiles
-            .iter()
-            .map(|(n, t)| (n.to_string(), t.as_bytes().to_vec()))
-            .collect::<BTreeMap<_, _>>(),
+        profiles: profiles.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())).collect::<BTreeMap<_, _>>(),
         ignored: vec![],
     })
     .unwrap()
@@ -188,10 +185,7 @@ fn show_labels_workspace_files() {
     let all = w.show(None, &|_| true);
     assert!(all.contains("profile.rust.disabled = [\"design\"]  # workspace-files .zygo/profiles/rust.toml\n"), "{all}");
     assert!(all.contains("profile.rust.overrides.review = \"gpt-6-sol\"  # workspace-files .zygo/profiles/rust.toml\n"), "{all}");
-    assert!(
-        all.lines().any(|l| l.starts_with("loadout.repository.window = ") && l.ends_with("  # workspace-files .zygo/workspace.toml")),
-        "{all}"
-    );
+    assert!(all.lines().any(|l| l.starts_with("loadout.repository.window = ") && l.ends_with("  # workspace-files .zygo/workspace.toml")), "{all}");
     assert_eq!(w.definition_file_of("profile.rust.overrides.review"), Some(".zygo/profiles/rust.toml"));
     assert_eq!(w.definition_file_of("loadout.repository.window"), Some(".zygo/workspace.toml"));
     assert_eq!(w.definition_file_of("results.head_lines"), None);
@@ -201,11 +195,7 @@ fn show_labels_workspace_files() {
 #[test]
 fn layer_filter_hides_workspace_files() {
     let d = tmp("repo");
-    let found = RepoFile::Found {
-        branch: "main".into(),
-        table: toml::from_str("version = 1\n[navigation]\nlines = 7\n").unwrap(),
-        ignored: vec![],
-    };
+    let found = RepoFile::Found { branch: "main".into(), table: toml::from_str("version = 1\n[navigation]\nlines = 7\n").unwrap(), ignored: vec![] };
     let m = load_with_repo_reader(&ctx(None, Some(d.to_path_buf()), None), toml::Table::new(), |_| found).unwrap();
     let w = m.with_definition(&def(Some("version = 1\n"), &[("rust", RUST)]));
     for l in [Layer::Builtin, Layer::Team, Layer::User, Layer::Repository, Layer::Profile, Layer::Flags, Layer::Session] {

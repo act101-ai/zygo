@@ -49,10 +49,8 @@ pub const NAMES: &[&str] = &[
 
 /// Programs that may print a file (O§7.1); `git show`, `git cat-file`, `git grep` and
 /// `git blame` are found by subcommand.
-const PRINTERS: &[&str] = &[
-    "cat", "head", "tail", "sed", "awk", "nl", "bat", "less", "more", "grep", "rg", "egrep",
-    "fgrep", "zcat", "gawk", "batcat", "tac",
-];
+const PRINTERS: &[&str] =
+    &["cat", "head", "tail", "sed", "awk", "nl", "bat", "less", "more", "grep", "rg", "egrep", "fgrep", "zcat", "gawk", "batcat", "tac"];
 
 /// Wrappers that are skipped before the program, with their options that take an argument
 /// and the number of operand words skipped after the options.
@@ -90,60 +88,31 @@ const WRAPPERS: &[(&str, &[&str], usize)] = &[
     ("nice", &["-n", "--adjustment"], 0),
     ("command", &[], 0),
     ("timeout", &["-k", "-s", "--kill-after", "--signal"], 1),
-    (
-        "stdbuf",
-        &["-i", "-o", "-e", "--input", "--output", "--error"],
-        0,
-    ),
+    ("stdbuf", &["-i", "-o", "-e", "--input", "--output", "--error"], 0),
     ("builtin", &[], 0),
     ("doas", &["-a", "-C", "-u"], 0),
     ("busybox", &[], 0),
     ("setsid", &[], 0),
-    (
-        "flock",
-        &["-w", "-E", "--wait", "--timeout", "--conflict-exit-code"],
-        1,
-    ),
+    ("flock", &["-w", "-E", "--wait", "--timeout", "--conflict-exit-code"], 1),
     ("exec", &["-a"], 0),
     ("nohup", &[], 0),
 ];
 
 /// The wrappers that O§7.2 lists; a stage behind any other skipped word gives no name or runner.
-const LISTED_WRAPPERS: &[&str] = &[
-    "env", "time", "sudo", "nice", "command", "timeout", "stdbuf", "builtin", "doas", "busybox",
-    "setsid", "flock",
-];
+const LISTED_WRAPPERS: &[&str] = &["env", "time", "sudo", "nice", "command", "timeout", "stdbuf", "builtin", "doas", "busybox", "setsid", "flock"];
 
 /// Reserved words that are skipped at the start of a stage, for file printers only.
-const RESERVED: &[&str] = &[
-    "!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until",
-];
+const RESERVED: &[&str] = &["!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"];
 
 /// `xargs` short options (GNU and BSD) that take a value: the rest of their word, or the next word.
 const XARGS_SHORT_TAKES: &[char] = &['I', 'n', 'P', 'L', 'd', 'a', 'E', 's', 'J', 'R', 'S'];
 /// GNU short options whose value is optional: only the rest of their word.
 const XARGS_SHORT_OPTIONAL: &[char] = &['e', 'l', 'i'];
 /// `xargs` long options that take the next word as their value (or a value after `=`).
-const XARGS_LONG_TAKES: &[&str] = &[
-    "--max-args",
-    "--max-chars",
-    "--max-procs",
-    "--delimiter",
-    "--arg-file",
-    "--process-slot-var",
-];
+const XARGS_LONG_TAKES: &[&str] = &["--max-args", "--max-chars", "--max-procs", "--delimiter", "--arg-file", "--process-slot-var"];
 /// GNU `xargs` long options that take no value.
-const XARGS_LONG_FLAGS: &[&str] = &[
-    "--null",
-    "--open-tty",
-    "--interactive",
-    "--no-run-if-empty",
-    "--verbose",
-    "--show-limits",
-    "--exit",
-    "--help",
-    "--version",
-];
+const XARGS_LONG_FLAGS: &[&str] =
+    &["--null", "--open-tty", "--interactive", "--no-run-if-empty", "--verbose", "--show-limits", "--exit", "--help", "--version"];
 
 /// How one `xargs` option word ends.
 enum XargsOpt {
@@ -316,8 +285,7 @@ const CARGO: &[&str] = &[
     "yank",
 ];
 const GO: &[&str] = &[
-    "bug", "build", "clean", "doc", "env", "fix", "fmt", "generate", "get", "install", "list",
-    "mod", "run", "test", "tool", "version", "vet", "work",
+    "bug", "build", "clean", "doc", "env", "fix", "fmt", "generate", "get", "install", "list", "mod", "run", "test", "tool", "version", "vet", "work",
 ];
 const NPM: &[&str] = &[
     "access",
@@ -347,10 +315,8 @@ const NPM: &[&str] = &[
     "view",
     "why",
 ];
-const PNPM: &[&str] = &[
-    "add", "audit", "dlx", "exec", "install", "list", "outdated", "publish", "remove", "run",
-    "start", "store", "test", "update", "why",
-];
+const PNPM: &[&str] =
+    &["add", "audit", "dlx", "exec", "install", "list", "outdated", "publish", "remove", "run", "start", "store", "test", "update", "why"];
 const YARN: &[&str] = &[
     "add",
     "audit",
@@ -374,9 +340,8 @@ const YARN: &[&str] = &[
     "workspaces",
 ];
 const DOCKER: &[&str] = &[
-    "attach", "build", "buildx", "compose", "cp", "create", "exec", "images", "info", "inspect",
-    "kill", "load", "login", "logout", "logs", "network", "ps", "pull", "push", "restart", "rm",
-    "rmi", "run", "save", "start", "stats", "stop", "system", "tag", "top", "version", "volume",
+    "attach", "build", "buildx", "compose", "cp", "create", "exec", "images", "info", "inspect", "kill", "load", "login", "logout", "logs",
+    "network", "ps", "pull", "push", "restart", "rm", "rmi", "run", "save", "start", "stats", "stop", "system", "tag", "top", "version", "volume",
 ];
 const KUBECTL: &[&str] = &[
     "annotate",
@@ -459,23 +424,13 @@ pub fn parse(cmd: &str) -> Parsed {
     while !cmd.is_char_boundary(cut) {
         cut -= 1;
     }
-    let mut acc = Acc {
-        unsure: cmd.len() > MAX_COMMAND_BYTES,
-        ..Acc::default()
-    };
+    let mut acc = Acc { unsure: cmd.len() > MAX_COMMAND_BYTES, ..Acc::default() };
     let script = lex(&cmd[..cut], 0, &mut acc.unsure);
     visit(&script, 0, Mode::Top, &mut acc);
     Parsed {
         file_printer: acc.file_printer || acc.unsure,
-        name: acc
-            .runner_name
-            .or(acc.list_name)
-            .unwrap_or_else(|| "other".into()),
-        runners: acc
-            .runners
-            .into_iter()
-            .filter(|&r| !(acc.live_pytest && r == Runner::Pytest))
-            .collect(),
+        name: acc.runner_name.or(acc.list_name).unwrap_or_else(|| "other".into()),
+        runners: acc.runners.into_iter().filter(|&r| !(acc.live_pytest && r == Runner::Pytest)).collect(),
         reuse: acc.reuse,
     }
 }
@@ -581,11 +536,7 @@ struct Lexer {
 
 /// Lexes `s` as a script at `depth`; sets `unsure` when the lex is unsure.
 fn lex(s: &str, depth: usize, unsure: &mut bool) -> Script {
-    let mut lx = Lexer {
-        c: s.chars().collect(),
-        i: 0,
-        unsure: false,
-    };
+    let mut lx = Lexer { c: s.chars().collect(), i: 0, unsure: false };
     let script = lx.script(depth, None);
     *unsure |= lx.unsure;
     script
@@ -808,10 +759,7 @@ impl Lexer {
             }
             Some(ch) if ch.is_ascii_alphabetic() || ch == '_' => {
                 self.i += 1;
-                while self
-                    .peek(0)
-                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-                {
+                while self.peek(0).is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
                     self.i += 1;
                 }
                 self.raw(b, start);
@@ -851,12 +799,10 @@ impl Lexer {
                 Some('$') => self.dollar(b, depth + 1, in_dq),
                 Some('`') => self.backtick(b, depth + 1),
                 Some('"') => self.dquote(b, depth + 1),
-                Some('\'') if !in_dq => {
-                    match self.c[self.i + 1..].iter().position(|&ch| ch == '\'') {
-                        Some(n) => self.i += n + 2,
-                        None => self.unsure = true,
-                    }
-                }
+                Some('\'') if !in_dq => match self.c[self.i + 1..].iter().position(|&ch| ch == '\'') {
+                    Some(n) => self.i += n + 2,
+                    None => self.unsure = true,
+                },
                 Some(_) => self.i += 1,
             }
         }
@@ -898,9 +844,7 @@ impl Lexer {
     /// are an IO number. `<( )` and `>( )` are looked into.
     fn redirect(&mut self, b: &mut Builder, depth: usize) {
         let c = self.c[self.i];
-        if b.word.as_ref().is_some_and(|w| {
-            !w.dynamic && !w.text.is_empty() && w.text.bytes().all(|x| x.is_ascii_digit())
-        }) {
+        if b.word.as_ref().is_some_and(|w| !w.dynamic && !w.text.is_empty() && w.text.bytes().all(|x| x.is_ascii_digit())) {
             b.word = None;
         }
         b.end_word();
@@ -947,17 +891,10 @@ impl Lexer {
         for (delim, strip) in take(&mut b.heredocs) {
             let mut body = String::new();
             while self.i < self.c.len() {
-                let end = self.c[self.i..]
-                    .iter()
-                    .position(|&ch| ch == '\n')
-                    .map_or(self.c.len(), |n| self.i + n);
+                let end = self.c[self.i..].iter().position(|&ch| ch == '\n').map_or(self.c.len(), |n| self.i + n);
                 let line: String = self.c[self.i..end].iter().collect();
                 self.i = (end + 1).min(self.c.len());
-                let check = if strip {
-                    line.trim_start_matches('\t')
-                } else {
-                    line.as_str()
-                };
+                let check = if strip { line.trim_start_matches('\t') } else { line.as_str() };
                 if check == delim {
                     break;
                 }
@@ -973,10 +910,7 @@ impl Lexer {
 /// The text of a `$( … )` or backtick starts, after blanks and newlines, with one `<`,
 /// optionally after `0` (not `<<` or `<(`): it prints the file (O§7.1).
 fn reads(c: &[char]) -> bool {
-    let mut k = c
-        .iter()
-        .position(|ch| !matches!(ch, ' ' | '\t' | '\n'))
-        .unwrap_or(c.len());
+    let mut k = c.iter().position(|ch| !matches!(ch, ' ' | '\t' | '\n')).unwrap_or(c.len());
     if c.get(k) == Some(&'0') {
         k += 1;
     }
@@ -994,9 +928,7 @@ fn is_assign(t: &str) -> bool {
         return false;
     };
     let mut cs = k.chars();
-    cs.next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// A stage's words after the leading `NAME=value` words, reserved words and wrappers.
@@ -1027,11 +959,7 @@ fn opt(env: bool, takes: &[&str], o: &str) -> Opt {
         if let Some(s) = o.strip_prefix("--split-string=").filter(|_| env) {
             return Opt::Split(Some(s.to_string()));
         }
-        return if takes.contains(&o) {
-            Opt::Arg
-        } else {
-            Opt::Flag
-        };
+        return if takes.contains(&o) { Opt::Arg } else { Opt::Flag };
     }
     // A short cluster: the first letter that takes an argument takes the rest of the word,
     // or the next word when it is the last letter.
@@ -1076,8 +1004,7 @@ fn argv(words: &[Word]) -> Argv<'_> {
             i += if t == "function" { 2 } else { 1 };
             continue;
         }
-        let Some(&(wrapper, takes, operands)) = WRAPPERS.iter().find(|(n, _, _)| *n == base(t))
-        else {
+        let Some(&(wrapper, takes, operands)) = WRAPPERS.iter().find(|(n, _, _)| *n == base(t)) else {
             break;
         };
         listed &= LISTED_WRAPPERS.contains(&wrapper);
@@ -1100,40 +1027,19 @@ fn argv(words: &[Word]) -> Argv<'_> {
                 Opt::Split(None) => match words.get(i) {
                     Some(w) => (w.text.clone(), &words[i + 1..]),
                     None => {
-                        return Argv {
-                            args: &[],
-                            split: None,
-                            listed,
-                        };
+                        return Argv { args: &[], split: None, listed };
                     }
                 },
             };
-            return Argv {
-                args: &[],
-                split: Some(split_command(text, later)),
-                listed,
-            };
+            return Argv { args: &[], split: Some(split_command(text, later)), listed };
         }
         i += operands;
         // `flock <file> -c <command>` runs `<command>` with `sh -c`.
-        if wrapper == "flock"
-            && matches!(
-                words.get(i).map(|w| w.text.as_str()),
-                Some("-c" | "--command")
-            )
-        {
-            return Argv {
-                args: &[],
-                split: words.get(i + 1).map(|w| w.text.clone()),
-                listed,
-            };
+        if wrapper == "flock" && matches!(words.get(i).map(|w| w.text.as_str()), Some("-c" | "--command")) {
+            return Argv { args: &[], split: words.get(i + 1).map(|w| w.text.clone()), listed };
         }
     }
-    Argv {
-        args: &words[i.min(words.len())..],
-        split: None,
-        listed,
-    }
+    Argv { args: &words[i.min(words.len())..], split: None, listed }
 }
 
 /// The subcommand: the first word in `list`, skipping options and the word after an option.
@@ -1192,20 +1098,12 @@ fn runners_of(name: &str, rest: &[Word]) -> &'static [Runner] {
         "cargo" if sub(rest, CARGO) == Some("test") => &[Runner::Libtest],
         "go" if sub(rest, GO) == Some("test") => &[Runner::Gotest],
         "pytest" | "py.test" => &[Runner::Pytest],
-        "python" | "python3"
-            if rest
-                .iter()
-                .position(|w| w.text == "-m")
-                .and_then(|k| rest.get(k + 1))
-                .is_some_and(|w| w.text == "pytest") =>
-        {
+        "python" | "python3" if rest.iter().position(|w| w.text == "-m").and_then(|k| rest.get(k + 1)).is_some_and(|w| w.text == "pytest") => {
             &[Runner::Pytest]
         }
         "uv" | "poetry" if has("run", "pytest") => &[Runner::Pytest],
         "make" | "just" if sub(rest, &["test"]).is_some() => ALL_RUNNERS,
-        "npm" | "pnpm" | "yarn" if subs_of(name).and_then(|l| sub(rest, l)) == Some("test") => {
-            ALL_RUNNERS
-        }
+        "npm" | "pnpm" | "yarn" if subs_of(name).and_then(|l| sub(rest, l)) == Some("test") => ALL_RUNNERS,
         _ => &[],
     }
 }
@@ -1224,18 +1122,10 @@ fn pytest_live(rest: &[Word]) -> bool {
             return true;
         }
         if let Some(v) = t.strip_prefix("--capture") {
-            return if v.is_empty() {
-                matches!(next(), "no" | "tee-sys")
-            } else {
-                matches!(v, "=no" | "=tee-sys")
-            };
+            return if v.is_empty() { matches!(next(), "no" | "tee-sys") } else { matches!(v, "=no" | "=tee-sys") };
         }
         if let Some(v) = t.strip_prefix("--override-ini") {
-            return if v.is_empty() {
-                addopts(next())
-            } else {
-                v.strip_prefix('=').is_some_and(addopts)
-            };
+            return if v.is_empty() { addopts(next()) } else { v.strip_prefix('=').is_some_and(addopts) };
         }
         t.strip_prefix('-').filter(|c| !c.starts_with('-')).is_some_and(|c| {
             let lead = c.find(|ch| "kmrpcoWn".contains(ch)).unwrap_or(c.len());
@@ -1255,9 +1145,7 @@ fn pytest_live(rest: &[Word]) -> bool {
 /// A word that sets `PYTEST_ADDOPTS` (`PYTEST_ADDOPTS=…` or `PYTEST_ADDOPTS+=…`): pytest reads live-output
 /// flags from it, and its value is not parsed (O§7.6, O-C9).
 fn sets_pytest_addopts(words: &[Word]) -> bool {
-    words.iter().any(|w| {
-        w.text.strip_prefix("PYTEST_ADDOPTS").is_some_and(|r| r.starts_with('=') || r.starts_with("+="))
-    })
+    words.iter().any(|w| w.text.strip_prefix("PYTEST_ADDOPTS").is_some_and(|r| r.starts_with('=') || r.starts_with("+=")))
 }
 
 #[derive(Default)]
@@ -1367,20 +1255,14 @@ fn stage(words: &[Word], here: &[String], depth: usize, mode: Mode, pos: usize, 
                 if t == "--" || !(t.starts_with('-') || t.starts_with('+')) {
                     break;
                 }
-                lead += if matches!(t, "-o" | "+o" | "-O" | "+O") {
-                    2
-                } else {
-                    1
-                };
+                lead += if matches!(t, "-o" | "+o" | "-O" | "+O") { 2 } else { 1 };
             }
             let lead = lead.min(rest.len());
             let flag = rest[..lead].iter().position(|w| {
                 let t = &w.text;
                 t.starts_with('-') && !t.starts_with("--") && t.contains('c')
             });
-            if let Some(w) =
-                flag.and_then(|k| rest[k + 1..].iter().find(|w| !w.text.starts_with('-')))
-            {
+            if let Some(w) = flag.and_then(|k| rest[k + 1..].iter().find(|w| !w.text.starts_with('-'))) {
                 nest(&w.text, depth, mode, acc);
             }
             for h in here {
@@ -1395,11 +1277,7 @@ fn stage(words: &[Word], here: &[String], depth: usize, mode: Mode, pos: usize, 
                 Some(w) if w.text == "--" => &rest[1..],
                 _ => rest,
             };
-            let text = words
-                .iter()
-                .map(|w| w.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
             nest(&text, depth, mode, acc);
         }
         "xargs" => {
@@ -1410,15 +1288,9 @@ fn stage(words: &[Word], here: &[String], depth: usize, mode: Mode, pos: usize, 
         "find" => {
             let mut i = 0;
             while i < rest.len() {
-                if matches!(
-                    rest[i].text.as_str(),
-                    "-exec" | "-execdir" | "-ok" | "-okdir"
-                ) {
+                if matches!(rest[i].text.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") {
                     let from = i + 1;
-                    let end = rest[from..]
-                        .iter()
-                        .position(|w| w.text == ";" || w.text == "+")
-                        .map_or(rest.len(), |n| from + n);
+                    let end = rest[from..].iter().position(|w| w.text == ";" || w.text == "+").map_or(rest.len(), |n| from + n);
                     inner(&rest[from..end], depth, mode, acc);
                     i = end;
                 }

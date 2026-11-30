@@ -78,33 +78,52 @@ fn t2_due_at_1000_commits_over_100000_entries_or_forced() {
 /// The injected fixed clock (S-C9).
 struct Clock(u64);
 impl env::Clock for Clock {
-    fn now(&self) -> SystemTime { UNIX_EPOCH + Duration::from_secs(self.0) }
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(self.0)
+    }
 }
 
 struct Says(Verdict);
 impl env::Probe for Says {
-    fn probe(&self, _: &str) -> Verdict { self.0.clone() }
+    fn probe(&self, _: &str) -> Verdict {
+        self.0.clone()
+    }
 }
 
 type HookFn = Box<dyn FnMut(&'static str) -> Result<(), Crash> + Send>;
 /// The test seam: a closure called at each named point.
 struct Hook(Mutex<HookFn>);
 impl Hook {
-    fn none() -> Hook { Hook::new(|_| Ok(())) }
-    fn new(f: impl FnMut(&'static str) -> Result<(), Crash> + Send + 'static) -> Hook { Hook(Mutex::new(Box::new(f))) }
+    fn none() -> Hook {
+        Hook::new(|_| Ok(()))
+    }
+    fn new(f: impl FnMut(&'static str) -> Result<(), Crash> + Send + 'static) -> Hook {
+        Hook(Mutex::new(Box::new(f)))
+    }
     /// `Err(Crash(point))` at the first call at `point`.
     fn crash_at(point: &'static str) -> Hook {
         let mut done = false;
-        Hook::new(move |p| if p == point && !done { done = true; Err(Crash(p)) } else { Ok(()) })
+        Hook::new(move |p| {
+            if p == point && !done {
+                done = true;
+                Err(Crash(p))
+            } else {
+                Ok(())
+            }
+        })
     }
 }
 impl Seam for Hook {
-    fn at(&self, p: &'static str) -> Result<(), Crash> { (self.0.lock().unwrap())(p) }
+    fn at(&self, p: &'static str) -> Result<(), Crash> {
+        (self.0.lock().unwrap())(p)
+    }
 }
 
 struct NoSpawn;
 impl Spawner for NoSpawn {
-    fn spawn_sync(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// No wake: MS-13 tests the wake.
@@ -114,7 +133,9 @@ impl Wake for NoWake {
 }
 
 /// The default secret policy with an hour of budget.
-fn far_policy() -> DeadlinePolicy { DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() } }
+fn far_policy() -> DeadlinePolicy {
+    DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() }
+}
 
 /// The seams of machine `m`: `seam`, the clock fixed at `secs`, a private remote.
 fn env_at(m: &Machine, seam: Hook, secs: u64) -> Env {
@@ -130,7 +151,9 @@ fn env_at(m: &Machine, seam: Hook, secs: u64) -> Env {
 }
 
 /// One CLI sync of `m` at `T0`.
-fn sync(m: &Machine) -> Report { run(&env_at(m, Hook::none(), T0), WS_ID, Mode::Cli).unwrap() }
+fn sync(m: &Machine) -> Report {
+    run(&env_at(m, Hook::none(), T0), WS_ID, Mode::Cli).unwrap()
+}
 
 /// One CLI sync of `m` with `zygo mail sync --prune`, the clock at `secs`.
 fn prune_now(m: &Machine, secs: u64) -> Report {
@@ -140,19 +163,17 @@ fn prune_now(m: &Machine, secs: u64) -> Report {
 /// One message from member `from` to `to.0@to.1` through the send path (MS-9), at `T0` plus a counter.
 fn send(m: &Machine, from: &str, to: (&str, &str), body: &str) -> Ulid {
     static N: AtomicU64 = AtomicU64::new(1);
-    let cfg = zygo_config::load(&LoadContext { paths: m.paths.clone(), repo: Some(m.root.clone()), team: None })
-        .unwrap().config;
+    let cfg = zygo_config::load(&LoadContext { paths: m.paths.clone(), repo: Some(m.root.clone()), team: None }).unwrap().config;
     let s = zygo_config::sync_for(&cfg, "app");
     let to = Address { name: to.0.into(), host: to.1.into() };
     let at = UNIX_EPOCH + Duration::from_secs(T0 + N.fetch_add(1, Ordering::SeqCst));
-    zygo_mail_sync::outbox::send_remote_with(&m.sp(), s.as_ref(), Some(from), &to, "status", body, &cfg.redaction,
-        &m.root, at, &far_policy()).unwrap()
+    zygo_mail_sync::outbox::send_remote_with(&m.sp(), s.as_ref(), Some(from), &to, "status", body, &cfg.redaction, &m.root, at, &far_policy())
+        .unwrap()
 }
 
 /// `[mail]` with `host` and the lines `mail_extra`, then `[mail.workspace.app] sync = "zygo/mail"`.
 fn write_config(m: &Machine, host: &str, mail_extra: &str) {
-    fs::write(&m.paths.config_file,
-        format!("[mail]\nhost = \"{host}\"\n{mail_extra}[mail.workspace.app]\nsync = \"zygo/mail\"\n")).unwrap();
+    fs::write(&m.paths.config_file, format!("[mail]\nhost = \"{host}\"\n{mail_extra}[mail.workspace.app]\nsync = \"zygo/mail\"\n")).unwrap();
 }
 
 /// A remote and machine `a` (host `a`, member `alice`), synced once (the branch exists).
@@ -180,7 +201,9 @@ fn machines_with(a_extra: &str, b_extra: &str) -> (Remote, Machine, Machine) {
     (r, a, b)
 }
 
-fn pair() -> (Remote, Machine, Machine) { machines_with("", "") }
+fn pair() -> (Remote, Machine, Machine) {
+    machines_with("", "")
+}
 
 /// The `imported` array of the ack file `path` at the tip; empty when absent.
 fn imported(r: &Remote, path: &str) -> BTreeSet<String> {
@@ -196,7 +219,9 @@ fn new_ids(m: &Machine, key: &str) -> BTreeSet<String> {
 }
 
 /// Whether `<addr>/<id>.json` is at the remote tip.
-fn at_tip(r: &Remote, addr: &str, id: Ulid) -> bool { tip_file(r, BRANCH, &format!("{addr}/{id}.json")).is_some() }
+fn at_tip(r: &Remote, addr: &str, id: Ulid) -> bool {
+    tip_file(r, BRANCH, &format!("{addr}/{id}.json")).is_some()
+}
 
 /// The tip of `m`'s fetch of the side branch, with its objects in `m`'s repository.
 fn fetched(m: &Machine) -> String {
@@ -224,8 +249,8 @@ fn edit_tip(r: &Remote, adds: &[(&str, &str, &[u8])], removes: &[&str]) {
     if !removes.is_empty() {
         // Mode 0 removes the entry; `--force-remove` needs a work tree, which a bare repository has not.
         let info: String = removes.iter().map(|p| format!("0 {}\t{p}\n", "0".repeat(40))).collect();
-        let mut ch = plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--index-info"])
-            .stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut ch =
+            plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--index-info"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
         ch.stdin.take().unwrap().write_all(info.as_bytes()).unwrap();
         assert!(ch.wait().unwrap().success());
     }
@@ -631,13 +656,8 @@ fn t18_a_member_rename_does_not_keep_a_delivered_file_from_the_prune() {
 
 #[test] // S§9 Tree (MS-14 review F6, FX-27): a message file is a blob of mode 100644 or 100755
 fn t19_removable_is_a_message_file_blob_only() {
-    let e = |mode: &str, kind: &str| branch::Entry {
-        mode: mode.into(),
-        kind: kind.into(),
-        id: "0".repeat(40),
-        size: None,
-        path: "bob@b/x.json".into(),
-    };
+    let e =
+        |mode: &str, kind: &str| branch::Entry { mode: mode.into(), kind: kind.into(), id: "0".repeat(40), size: None, path: "bob@b/x.json".into() };
     assert!(prune::removable(&e("100644", "blob")));
     assert!(prune::removable(&e("100755", "blob")));
     assert!(!prune::removable(&e("120000", "blob")));

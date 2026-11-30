@@ -11,7 +11,7 @@ use zygo_config::valid_mail_host;
 use zygo_core::ids::valid_member_name;
 
 use crate::address::Address;
-use crate::state::{SyncPaths, write_atomic};
+use crate::state::{write_atomic, SyncPaths};
 
 /// The first check a registry or ack file failed: `mode`, `size`, `json`, `version`, `host`, `identity`,
 /// `members`, `member` (registry); `entries`, `entry` (ack). Each is a valid `state.json` `last_error`.
@@ -81,12 +81,7 @@ fn head(mode: &str, size: u64, bytes: &[u8], max: u64) -> Result<(), Check> {
     // The JSON is valid, so its first byte that is not whitespace tells an object; serde would also read the
     // array form of a struct.
     let object = bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{');
-    if !object
-        || !matches!(
-            serde_json::from_slice::<Head>(bytes),
-            Ok(Head { version: Some(1) })
-        )
-    {
+    if !object || !matches!(serde_json::from_slice::<Head>(bytes), Ok(Head { version: Some(1) })) {
         return Err(Check("version"));
     }
     Ok(())
@@ -105,12 +100,7 @@ fn owner(fh: &str, host: &str, identity: &str) -> Result<(), Check> {
 
 /// S§7.3 Validation: the registry `registry/<file_host>.json` of git mode `mode` and blob size `size`.
 /// Unknown keys are ignored.
-pub fn parse_registry(
-    file_host: &str,
-    mode: &str,
-    size: u64,
-    bytes: &[u8],
-) -> Result<Registry, Check> {
+pub fn parse_registry(file_host: &str, mode: &str, size: u64, bytes: &[u8]) -> Result<Registry, Check> {
     head(mode, size, bytes, REGISTRY_MAX)?;
     let f: RegistryFile = serde_json::from_slice(bytes).map_err(|_| Check("json"))?;
     owner(file_host, &f.host, &f.identity)?;
@@ -120,23 +110,14 @@ pub fn parse_registry(
     if !f.members.iter().all(|n| valid_member_name(n)) {
         return Err(Check("member"));
     }
-    Ok(Registry {
-        host: f.host,
-        identity: f.identity,
-        members: f.members,
-    })
+    Ok(Registry { host: f.host, identity: f.identity, members: f.members })
 }
 
 impl Registry {
     /// Compact JSON, keys `version, host, identity, members`, no trailing newline: the same value gives the
     /// same bytes (S§7.5).
     pub fn to_bytes(&self) -> Vec<u8> {
-        let f = RegistryFile {
-            version: 1,
-            host: self.host.clone(),
-            identity: self.identity.clone(),
-            members: self.members.clone(),
-        };
+        let f = RegistryFile { version: 1, host: self.host.clone(), identity: self.identity.clone(), members: self.members.clone() };
         serde_json::to_vec(&f).expect("a registry serializes")
     }
 }
@@ -150,16 +131,9 @@ pub fn parse_ack(file_host: &str, mode: &str, size: u64, bytes: &[u8]) -> Result
     if f.imported.len() > ACK_ENTRIES_MAX {
         return Err(Check("entries"));
     }
-    let imported = f
-        .imported
-        .iter()
-        .map(|e| crate::address::ulid_file(&format!("{e}.json")).ok_or(Check("entry")))
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    Ok(Ack {
-        host: f.host,
-        identity: f.identity,
-        imported,
-    })
+    let imported =
+        f.imported.iter().map(|e| crate::address::ulid_file(&format!("{e}.json")).ok_or(Check("entry"))).collect::<Result<BTreeSet<_>, _>>()?;
+    Ok(Ack { host: f.host, identity: f.identity, imported })
 }
 
 impl Ack {
@@ -186,17 +160,12 @@ pub struct MemberCache {
 impl MemberCache {
     /// Each `<name>@<host>`, in host order, then names as stored.
     pub fn addresses(&self) -> Vec<String> {
-        self.hosts
-            .iter()
-            .flat_map(|(h, ns)| ns.iter().map(move |n| format!("{n}@{h}")))
-            .collect()
+        self.hosts.iter().flat_map(|(h, ns)| ns.iter().map(move |n| format!("{n}@{h}"))).collect()
     }
 
     /// Whether `a` is a member of its host in the cache.
     pub fn knows(&self, a: &Address) -> bool {
-        self.hosts
-            .get(&a.host)
-            .is_some_and(|ns| ns.contains(&a.name))
+        self.hosts.get(&a.host).is_some_and(|ns| ns.contains(&a.name))
     }
 }
 
@@ -204,10 +173,7 @@ impl MemberCache {
 /// holds `mail/sync/lock` (S§15).
 pub fn write_cache(sp: &SyncPaths, c: &MemberCache) -> std::io::Result<()> {
     zygo_workspace::mail::ensure_mail_dir(&sp.mail)?;
-    write_atomic(
-        &sp.members,
-        &serde_json::to_vec(c).map_err(std::io::Error::other)?,
-    )
+    write_atomic(&sp.members, &serde_json::to_vec(c).map_err(std::io::Error::other)?)
 }
 
 /// The member cache. A missing, linked, unreadable or unparsable file is the empty cache. Only hosts in the host

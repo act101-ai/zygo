@@ -30,11 +30,7 @@ fn quiet() -> SessionStatus {
 }
 
 fn act(busy: bool, running: &[(&str, &str)]) -> Activity {
-    Activity {
-        busy,
-        running: running.iter().map(|(i, t)| (i.to_string(), t.to_string())).collect::<BTreeMap<_, _>>(),
-        ..Default::default()
-    }
+    Activity { busy, running: running.iter().map(|(i, t)| (i.to_string(), t.to_string())).collect::<BTreeMap<_, _>>(), ..Default::default() }
 }
 
 fn idle(a: &Activity, s: &SessionStatus) -> Idle {
@@ -60,7 +56,9 @@ fn rule_1_alone_is_a_turn_open() {
     assert_eq!(idle(&act(true, &[]), &quiet()), Idle::TurnOpen { rule_skipped: false });
 }
 
-fn tools(busy: bool, n: u32) -> Activity { Activity { tools_running: n, ..act(busy, &[]) } }
+fn tools(busy: bool, n: u32) -> Activity {
+    Activity { tools_running: n, ..act(busy, &[]) }
+}
 
 #[test] // W10 round 2 item 1: a long tool call (70 s and more, no model request) is never a turn open
 fn a_running_tool_is_busy_not_a_turn_open() {
@@ -175,14 +173,8 @@ fn skipped_rule_3_does_not_hide_rule_2() {
 
 #[test]
 fn a_proxy_status_read_error_is_busy_not_a_skip() {
-    assert_eq!(
-        drain::idle(Ok(&act(false, &[])), Err("connection refused"), now()),
-        busy("proxy status not read: connection refused")
-    );
-    assert_eq!(
-        drain::idle(Ok(&act(true, &[])), Err("connection refused"), now()),
-        busy("proxy status not read: connection refused")
-    );
+    assert_eq!(drain::idle(Ok(&act(false, &[])), Err("connection refused"), now()), busy("proxy status not read: connection refused"));
+    assert_eq!(drain::idle(Ok(&act(true, &[])), Err("connection refused"), now()), busy("proxy status not read: connection refused"));
 }
 
 #[test]
@@ -279,11 +271,7 @@ fn fifo_and_linked_activity_files_are_busy_without_a_wait() {
         });
         let got = rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("{case}: the drain read waited"));
         let why = if case.ends_with("link") { "is a link" } else { "is not a regular file" };
-        assert_eq!(
-            got,
-            Idle::Busy { reason: format!("activity file unreadable: {}: {why}", act.display()), rule_skipped: false },
-            "{case}"
-        );
+        assert_eq!(got, Idle::Busy { reason: format!("activity file unreadable: {}: {why}", act.display()), rule_skipped: false }, "{case}");
     }
 }
 

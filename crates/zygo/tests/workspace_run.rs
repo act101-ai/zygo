@@ -67,10 +67,7 @@ fn harness_seed_writes_where_the_binary_reads() {
 fn harness_new_starts_a_private_server() {
     let Some(h) = Harness::new() else { return };
     h.tmux(&["new-session", "-d", "-s", "zygo-app", "cat"]);
-    assert_eq!(
-        h.tmux(&["display-message", "-p", "-t", "=zygo-app:", "#{socket_path}"]),
-        h.socket().display().to_string()
-    );
+    assert_eq!(h.tmux(&["display-message", "-p", "-t", "=zygo-app:", "#{socket_path}"]), h.socket().display().to_string());
 }
 
 #[test]
@@ -284,11 +281,8 @@ fn w18_28_a_missing_cwd_opens_a_shell_in_the_main_worktree() {
             (_, true) => format!("CLAUDE_CONFIG_DIR='{}/c c'\\''d' zygo claude -- --resume='abc'", h.root().display()),
         };
         let g = zygo_core::esc(&gone.display().to_string());
-        let cd = if name == "it's gone" {
-            format!("cd '{}/it'\\''s gone'", h.repo().display())
-        } else {
-            format!("cd $'{}/a\\x0ab'", h.repo().display())
-        };
+        let cd =
+            if name == "it's gone" { format!("cd '{}/it'\\''s gone'", h.repo().display()) } else { format!("cd $'{}/a\\x0ab'", h.repo().display()) };
         assert!(
             text(&o.stderr).contains(&format!("zygo: {g} is gone; agent session {id} not resumed; to resume it: {cd} && {cmd}\n")),
             "{}",
@@ -301,7 +295,8 @@ fn w18_28_a_missing_cwd_opens_a_shell_in_the_main_worktree() {
 }
 
 #[test]
-fn w82_a_state_that_cannot_be_read_opens_a_shell_in_the_current_folder() { // D10; review round 2 finding 8
+fn w82_a_state_that_cannot_be_read_opens_a_shell_in_the_current_folder() {
+    // D10; review round 2 finding 8
     let h = Harness::no_tmux();
     one_pane(&h, &h.repo(), Some(fresh("claude-code".parse::<Agent>().unwrap(), &[])));
     let file = h.store(WS_ID).dir().join("workspace.json");
@@ -320,7 +315,8 @@ fn w82_a_state_that_cannot_be_read_opens_a_shell_in_the_current_folder() { // D1
 }
 
 #[test]
-fn w82_invalid_values_exit_1_and_a_missing_state_opens_a_shell() { // AU84, D10
+fn w82_invalid_values_exit_1_and_a_missing_state_opens_a_shell() {
+    // AU84, D10
     let h = Harness::no_tmux();
     let run = |id: &str, key: &str| Guarded::spawn(h.zygo(&["ws", "run", "--ws-id", id, "--pane", key], &[])).output("ws run");
     let o = run("XYZ", KEY);
@@ -352,10 +348,7 @@ fn stub_env(out: &Path) -> Value {
 /// Writes `h.bin/opencode` as a script: the version branch, then `body`.
 fn opencode_script(h: &Harness, body: &str) {
     let v = zygo_config::builtin::min_agent_version("opencode".parse::<Agent>().unwrap());
-    write_exe(
-        &h.bin.join("opencode"),
-        &format!("#!/bin/sh\nPATH=/usr/bin:/bin\nif [ \"$1\" = --version ]; then echo '{v}'; exit 0; fi\n{body}\n"),
-    );
+    write_exe(&h.bin.join("opencode"), &format!("#!/bin/sh\nPATH=/usr/bin:/bin\nif [ \"$1\" = --version ]; then echo '{v}'; exit 0; fi\n{body}\n"));
 }
 
 #[test]
@@ -404,7 +397,8 @@ fn w18_6_session_args_and_prompt_text_are_not_saved() {
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn w18_72_ws_run_does_no_tmux_detection() { // AU102: bin/tmux fails every call
+fn w18_72_ws_run_does_no_tmux_detection() {
+    // AU102: bin/tmux fails every call
     let h = Harness::no_tmux();
     one_pane(&h, &h.repo(), Some(fresh("claude-code".parse::<Agent>().unwrap(), &[])));
     let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
@@ -560,7 +554,9 @@ fn au11_au32_saved_overrides_and_compaction_reach_the_session() {
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn h1_a_resumed_view_carries_the_resume_id_and_a_fresh_one_none() {
-    for (m, want) in [(resumable("claude-code".parse::<Agent>().unwrap(), "abc"), Some("abc")), (fresh("claude-code".parse::<Agent>().unwrap(), &[]), None)] {
+    for (m, want) in
+        [(resumable("claude-code".parse::<Agent>().unwrap(), "abc"), Some("abc")), (fresh("claude-code".parse::<Agent>().unwrap(), &[]), None)]
+    {
         let h = Harness::no_tmux();
         let mut m = m;
         m.note_pending = true;
@@ -622,7 +618,8 @@ fn pw16_au61_claude_config_dir_is_set_for_claude_members_only() {
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn au61_the_saved_program_runs_when_path_has_none() {
-    for (kind, name, id) in [("claude-code".parse::<Agent>().unwrap(), "claude", "abc"), ("opencode".parse::<Agent>().unwrap(), "opencode", "ses_1")] {
+    for (kind, name, id) in [("claude-code".parse::<Agent>().unwrap(), "claude", "abc"), ("opencode".parse::<Agent>().unwrap(), "opencode", "ses_1")]
+    {
         let h = Harness::no_tmux();
         let saved = h.root().join("saved");
         std::fs::create_dir(&saved).unwrap();
@@ -641,7 +638,8 @@ fn au61_the_saved_program_runs_when_path_has_none() {
         assert!(out.join("argv.json").exists(), "{name}");
         assert_eq!(member(&h).program, Some(saved.join(name)), "{name}");
         let path = stub_env(&out)["PATH"].as_str().unwrap().to_string();
-        assert!(!std::env::split_paths(&path).any(|d| d == saved), "{name}: {path}"); // D8: the saved folder is not on PATH
+        assert!(!std::env::split_paths(&path).any(|d| d == saved), "{name}: {path}");
+        // D8: the saved folder is not on PATH
     }
 }
 
@@ -708,10 +706,7 @@ fn w18_27_the_first_session_start_commits_and_clears() {
     assert!(started(&c));
     let m = member(&h);
     assert_eq!(m.zygo_session.as_deref(), stub_env(&out)["ZYGO_SESSION"].as_str());
-    assert_eq!(
-        (m.pending.is_none(), m.state, m.clean_stop, m.closed_units.len(), m.note_pending),
-        (true, MemberState::Running, false, 0, false)
-    );
+    assert_eq!((m.pending.is_none(), m.state, m.clean_stop, m.closed_units.len(), m.note_pending), (true, MemberState::Running, false, 0, false));
     common::stub_control(&c, "exit 0").unwrap();
     assert!(child.wait("ws run").success());
 }
@@ -739,7 +734,8 @@ fn au73_an_ended_member_with_a_non_zero_exit_prints_the_resume_command() {
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn au61_the_exit_line_names_the_config_dir_quoted() { // review round 2 finding 2
+fn au61_the_exit_line_names_the_config_dir_quoted() {
+    // review round 2 finding 2
     let h = Harness::no_tmux();
     let dir = h.root().join("c c'd");
     std::fs::create_dir(&dir).unwrap();
@@ -778,7 +774,8 @@ fn au17_sigterm_to_ws_run_keeps_the_member_resumable() {
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn au17_an_agent_that_catches_sigterm_and_exits_with_a_code_stays_resumable() { // controller M3
+fn au17_an_agent_that_catches_sigterm_and_exits_with_a_code_stays_resumable() {
+    // controller M3
     let h = Harness::no_tmux();
     opencode_script(&h, &format!("trap 'exit 3' TERM\ntouch '{}'\nwhile :; do sleep 1; done", h.root().join("agent-up").display()));
     one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
@@ -830,7 +827,8 @@ fn au88_the_agent_starts_with_no_ignored_signal() {
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn w18_58_signals_while_the_agent_runs_do_not_stop_the_record_write() { // AU88 as rewritten (B1)
+fn w18_58_signals_while_the_agent_runs_do_not_stop_the_record_write() {
+    // AU88 as rewritten (B1)
     use std::os::unix::process::ExitStatusExt;
     let h = Harness::no_tmux();
     one_pane(&h, &h.repo(), Some(fresh("opencode".parse::<Agent>().unwrap(), &[])));
@@ -845,17 +843,15 @@ fn w18_58_signals_while_the_agent_runs_do_not_stop_the_record_write() { // AU88 
     }
     let st = child.wait("ws run");
     let m = member(&h);
-    assert_eq!(
-        (m.pending.is_none(), m.zygo_session.as_deref(), m.state),
-        (true, stub_env(&out)["ZYGO_SESSION"].as_str(), MemberState::Resumable)
-    );
+    assert_eq!((m.pending.is_none(), m.zygo_session.as_deref(), m.state), (true, stub_env(&out)["ZYGO_SESSION"].as_str(), MemberState::Resumable));
     assert_eq!(st.signal(), Some(libc::SIGHUP)); // the shell's own `kill -HUP $$`: default handling
     assert!(h.root().join("shell/cwd").exists() && !h.root().join("shell/alive").exists());
 }
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn h1_the_wrapper_commit_moves_pending_and_clears_nothing() { // H1 seam b, c; AU60 known limit
+fn h1_the_wrapper_commit_moves_pending_and_clears_nothing() {
+    // H1 seam b, c; AU60 known limit
     let h = Harness::no_tmux();
     let mut m = resumable("opencode".parse::<Agent>().unwrap(), "ses_OLD");
     m.closed_units = vec!["u1".into()];
@@ -1095,10 +1091,7 @@ fn w18_73_launch_and_pending_are_one_write_and_program_is_refreshed() {
     assert_eq!(renames.count("workspace.json"), 1);
     let a = member(&h);
     assert!(a.pending.as_ref().unwrap().agent_session.is_some());
-    assert_eq!(
-        (a.launch.args.clone(), a.dropped_flags.clone()),
-        (vec!["--model".to_string(), "lead".to_string()], vec!["--agents".to_string()])
-    );
+    assert_eq!((a.launch.args.clone(), a.dropped_flags.clone()), (vec!["--model".to_string(), "lead".to_string()], vec!["--agents".to_string()]));
     assert_eq!((a.config_dir.clone(), a.program.clone()), (Some(dir.clone()), Some(h.bin.join("claude"))));
     drop(hold);
     assert!(child.wait("ws run").success());
@@ -1115,7 +1108,8 @@ fn w18_73_launch_and_pending_are_one_write_and_program_is_refreshed() {
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn w18_27_an_exit_after_the_callback_removes_only_pending() { // exit 12: the --compact call finds no server
+fn w18_27_an_exit_after_the_callback_removes_only_pending() {
+    // exit 12: the --compact call finds no server
     let h = Harness::no_tmux();
     let (_d, srv, token) = team_server();
     let mut m = resumable("claude-code".parse::<Agent>().unwrap(), "abc");
@@ -1145,7 +1139,8 @@ fn w18_27_an_exit_after_the_callback_removes_only_pending() { // exit 12: the --
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn m2_a_slow_setup_then_a_fast_exit_is_still_a_failed_fast_resume() { // controller M2: "ran" counts from the spawn
+fn m2_a_slow_setup_then_a_fast_exit_is_still_a_failed_fast_resume() {
+    // controller M2: "ran" counts from the spawn
     let h = Harness::no_tmux();
     one_pane(&h, &h.repo(), Some(resumable("claude-code".parse::<Agent>().unwrap(), "abc")));
     let gate = h.root().join("gate");
@@ -1313,7 +1308,8 @@ fn minor2_the_exit_write_after_ws_forget_pane_makes_no_record() {
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn d5_an_exit_write_that_cannot_take_the_lock_prints_one_line() { // second review finding 8
+fn d5_an_exit_write_that_cannot_take_the_lock_prints_one_line() {
+    // second review finding 8
     let h = Harness::no_tmux();
     one_pane(&h, &h.repo(), Some(fresh("claude-code".parse::<Agent>().unwrap(), &[])));
     let gate = h.root().join("gate");
@@ -1348,9 +1344,7 @@ fn f1_a_start_write_that_cannot_take_the_lock_prints_one_line_and_the_agent_star
     drop(lock);
     let err = text(&o.stderr);
     assert!(
-        err.contains(&format!(
-            "zygo: could not record the launch of pane {KEY}: workspace state is locked; zygo cannot see this agent as live\n"
-        )),
+        err.contains(&format!("zygo: could not record the launch of pane {KEY}: workspace state is locked; zygo cannot see this agent as live\n")),
         "{err}"
     );
     assert!(out.join("argv.json").exists()); // the agent started

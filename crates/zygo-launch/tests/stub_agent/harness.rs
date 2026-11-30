@@ -14,9 +14,9 @@ use tempfile::TempDir;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_launch::client::claude_code::ClaudeCode;
+use zygo_launch::client::opencode::OpenCode;
 use zygo_launch::env::Env;
 use zygo_launch::launcher::LaunchOutcome;
-use zygo_launch::client::opencode::OpenCode;
 use zygo_launch::{AgentAdapter, LaunchOpts, Launcher};
 
 /// The minimum versions in each client's descriptor (`Agent::spec().min_version`), equal to the `docs/premises.md` header.
@@ -107,7 +107,10 @@ pub fn opencode(rig: &Rig) -> OpenCode {
 /// The shell the stub runs the generated commands in: `/bin/sh`, or Git Bash on Windows (the shell Claude Code uses there).
 pub fn shell() -> PathBuf {
     if cfg!(windows) {
-        let p = PathBuf::from(std::env::var_os("ProgramFiles").expect("ProgramFiles is unset; Git for Windows is required (the shell Claude Code uses on Windows)")).join(r"Git\bin\bash.exe");
+        let p = PathBuf::from(
+            std::env::var_os("ProgramFiles").expect("ProgramFiles is unset; Git for Windows is required (the shell Claude Code uses on Windows)"),
+        )
+        .join(r"Git\bin\bash.exe");
         assert!(p.exists(), "Git for Windows is required (the shell Claude Code uses on Windows)");
         p
     } else {
@@ -117,7 +120,11 @@ pub fn shell() -> PathBuf {
 
 /// The §8.5 note text: one shell word, written independently of `shell_quote`.
 pub fn spec_quote(p: &Path) -> String {
-    if cfg!(windows) { format!("\"{}\"", p.display()) } else { format!("'{}'", p.display().to_string().replace('\'', r"'\''")) }
+    if cfg!(windows) {
+        format!("\"{}\"", p.display())
+    } else {
+        format!("'{}'", p.display().to_string().replace('\'', r"'\''"))
+    }
 }
 
 pub struct Cap {
@@ -264,8 +271,16 @@ pub fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// A parent environment full of names the denylist must remove (§8.4); `MYPROVIDER_KEY` is named by a catalog provider, not by a prefix.
 pub fn denied_parent() -> Vec<(OsString, OsString)> {
     let names = [
-        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
-        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ZYGO_TEAM_TOKEN", "MYPROVIDER_KEY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "ZYGO_TEAM_TOKEN",
+        "MYPROVIDER_KEY",
     ];
     let mut v: Vec<(OsString, OsString)> = names.iter().enumerate().map(|(i, n)| ((*n).into(), format!("denied-value-{}", i + 1).into())).collect();
     v.push(("ANTHROPIC_BASE_URL".into(), "http://parent.invalid".into()));

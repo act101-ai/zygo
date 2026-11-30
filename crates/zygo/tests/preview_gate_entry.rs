@@ -47,11 +47,7 @@ fn other(a: Agent) -> Agent {
 /// The environment of a run with the update check on: no opt-out value, a terminal assumed, and a release server
 /// that refuses the connection, so a check that runs writes `update.json` (its `checked_at`) and nothing else.
 fn check_on() -> Vec<(&'static str, OsString)> {
-    vec![
-        ("ZYGO_NO_UPDATE_CHECK", OsString::new()),
-        ("ZYGO_TEST_ASSUME_TTY", "1".into()),
-        ("ZYGO_RELEASE_BASE", dead_port::closed_url().into()),
-    ]
+    vec![("ZYGO_NO_UPDATE_CHECK", OsString::new()), ("ZYGO_TEST_ASSUME_TTY", "1".into()), ("ZYGO_RELEASE_BASE", dead_port::closed_url().into())]
 }
 
 fn pairs<'a>(v: &'a [(&'static str, OsString)]) -> Vec<(&'a str, &'a OsStr)> {
@@ -84,10 +80,8 @@ fn the_verb_gate_comes_before_the_name_grammar_and_the_hand_start() {
         }
         // Control: the preview variable with its id, or another client below the bar, passes the gate; the M§6
         // refusal of `--name` outside a pane follows.
-        let passes: [Vec<(&'static str, OsString)>; 2] = [
-            vec![(BELOW_BAR, a.spec().id.into()), (PREVIEW, a.spec().id.into())],
-            vec![(BELOW_BAR, other(a).spec().id.into())],
-        ];
+        let passes: [Vec<(&'static str, OsString)>; 2] =
+            [vec![(BELOW_BAR, a.spec().id.into()), (PREVIEW, a.spec().id.into())], vec![(BELOW_BAR, other(a).spec().id.into())]];
         for extra in passes {
             let mut env = stub.clone();
             env.extend(extra.iter().cloned());
@@ -135,12 +129,7 @@ fn the_verb_gate_in_a_workspace_pane_prints_one_line_and_writes_nothing() {
         let before = std::fs::read(&state).unwrap();
         let (out, mut env) = h.stub(a, "a");
         let tmux = format!("{},1,0", h.socket().display());
-        env.extend([
-            ("TMUX", tmux.into()),
-            ("TMUX_PANE", "%1".into()),
-            ("ZYGO_WORKSPACE", WS_ID.into()),
-            (BELOW_BAR, a.spec().id.into()),
-        ]);
+        env.extend([("TMUX", tmux.into()), ("TMUX_PANE", "%1".into()), ("ZYGO_WORKSPACE", WS_ID.into()), (BELOW_BAR, a.spec().id.into())]);
         for args in [&[a.spec().verb][..], &[a.spec().verb, "--name", "elena"]] {
             let o = run(&h, args, &env);
             assert_eq!((o.status.code(), text(&o.stderr)), (Some(2), gate_line(a)), "{a} {args:?}");
@@ -221,7 +210,7 @@ fn program_dir(h: &Harness) -> PathBuf {
 }
 
 #[test] // F3, round 2 items 2-4: a pane below the bar takes the `ws run` failure path before the update check and the
-// program folder: the K§6.2.7 line, the step 7 exit line (exit 2), the shell of step 8, and no write
+        // program folder: the K§6.2.7 line, the step 7 exit line (exit 2), the shell of step 8, and no write
 fn a_ws_run_pane_below_the_bar_takes_the_failure_path_before_the_update_check() {
     let mut checked = 0;
     for a in clients() {
@@ -304,8 +293,8 @@ fn write_member(h: &Harness, m: &MemberRecord) {
 }
 
 #[test] // round 3 (c), K§6.2.7: the gate reads the record that `ws run` launches. A write at the `update` hold point
-// makes the record a client below the bar; `ws run` refuses it with the K§6.2.7 line and the step 7 line, before the
-// program folder of its resume, and writes nothing
+        // makes the record a client below the bar; `ws run` refuses it with the K§6.2.7 line and the step 7 line, before the
+        // program folder of its resume, and writes nothing
 fn a_ws_run_gates_the_record_that_it_launches() {
     let mut checked = 0;
     for a in clients() {
@@ -333,8 +322,8 @@ fn a_ws_run_gates_the_record_that_it_launches() {
 }
 
 #[test] // round 3 F1, W§8.2 step 1: a supported pane launches the record that step 1 reads after the update check (step
-// 1a). A `ws forget-pane` at the `update` hold point removes the record, so `ws run` prints the no-record line and
-// launches nothing
+        // 1a). A `ws forget-pane` at the `update` hold point removes the record, so `ws run` prints the no-record line and
+        // launches nothing
 fn a_ws_run_launches_the_record_read_after_the_update_check() {
     let mut checked = 0;
     for a in clients() {
@@ -358,8 +347,8 @@ fn a_ws_run_launches_the_record_read_after_the_update_check() {
 }
 
 #[test] // round 3 (b), W§8.2 step 1a, K§6.2.7: a pane whose saved client is below the bar when `ws run` starts runs no
-// update check. That first read refuses nothing: a write at the `update` hold point that makes the record a supported
-// client is launched (it stops at the program lookup, exit 13)
+        // update check. That first read refuses nothing: a write at the `update` hold point that makes the record a supported
+        // client is launched (it stops at the program lookup, exit 13)
 fn a_pane_below_the_bar_at_the_first_read_runs_no_update_check_and_refuses_nothing() {
     let mut checked = 0;
     for a in clients() {
@@ -388,8 +377,7 @@ fn unmappable(h: &Harness, a: Agent) -> Vec<(MemberRecord, String)> {
     let verb = a.spec().verb;
     let mut m = member_of(h, a, Start::Fresh);
     m.launch.compact = Some("12x".into());
-    let mut out =
-        vec![(m, format!("zygo {verb}: bad --compact value `12x`: use <tokens>, <n>k or <n>m from 100k to 10m, or off\n"))];
+    let mut out = vec![(m, format!("zygo {verb}: bad --compact value `12x`: use <tokens>, <n>k or <n>m from 100k to 10m, or off\n"))];
     if a.spec().config_dir_env.is_some() {
         let gone = h.root().join("gone-config");
         let mut m = member_of(h, a, Start::Fresh);
@@ -400,8 +388,8 @@ fn unmappable(h: &Harness, a: Agent) -> Vec<(MemberRecord, String)> {
 }
 
 #[test] // round 3 F2, K§6.2.7: the gate comes before the launch options (W§8.2 step 2). A pane below the bar whose saved
-// launch cannot be mapped prints the K§6.2.7 line and the step 7 line, as every refusal does; past the gate, the same
-// record prints the mapping error
+        // launch cannot be mapped prints the K§6.2.7 line and the step 7 line, as every refusal does; past the gate, the same
+        // record prints the mapping error
 fn a_ws_run_refusal_comes_before_the_launch_options() {
     let mut cases = 0;
     for a in clients() {
@@ -433,8 +421,8 @@ fn a_ws_run_refusal_comes_before_the_launch_options() {
 }
 
 #[test] // round 3 F3, AU61, D8: an OpenCode resume with a saved program makes the program folder only past the gate.
-// Refused, it makes none; with ZYGO_PREVIEW_CLIENT=opencode it passes and makes it (held at the `launch` point, before
-// the agent starts, then killed: a launch past the program lookup is a timing test)
+        // Refused, it makes none; with ZYGO_PREVIEW_CLIENT=opencode it passes and makes it (held at the `launch` point, before
+        // the agent starts, then killed: a launch past the program lookup is a timing test)
 fn an_opencode_resume_makes_the_program_folder_only_past_the_gate() {
     let a: Agent = "opencode".parse().unwrap();
     let h = Harness::no_tmux();
@@ -455,7 +443,7 @@ fn an_opencode_resume_makes_the_program_folder_only_past_the_gate() {
 }
 
 #[test] // PR #286 review round 1 F1, W§8.2 step 1a, K§6.2.7: `ws run --shell` starts no client, so a pane whose saved
-// client is below the bar runs the update check and opens the shell of step 8 in its cwd, with no gate text
+        // client is below the bar runs the update check and opens the shell of step 8 in its cwd, with no gate text
 fn ws_run_shell_on_a_pane_below_the_bar_runs_the_update_check_and_opens_the_shell() {
     let mut checked = 0;
     for a in clients() {
@@ -577,9 +565,7 @@ fn config_check_reports_a_repository_loadout_pane_below_the_bar() {
     let c = approved_files(&h);
     let a = Agent::DEFAULT;
     let o = config_check(&h, &c, &[(BELOW_BAR, a.spec().id.into())]);
-    let want: Vec<String> = (0..5)
-        .map(|i| format!("error: loadout.repository.window[0].pane[{i}].kind: {}", gate_line(a).trim_end()))
-        .collect();
+    let want: Vec<String> = (0..5).map(|i| format!("error: loadout.repository.window[0].pane[{i}].kind: {}", gate_line(a).trim_end())).collect();
     assert_eq!(repository_lines(&o), want, "{}{}", text(&o.stdout), text(&o.stderr));
     assert_eq!(o.status.code(), Some(11), "{}", text(&o.stderr));
     // The preview variable with its id clears it; another client below the bar is not in the loadout.

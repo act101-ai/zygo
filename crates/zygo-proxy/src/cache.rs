@@ -19,8 +19,7 @@ fn has_marker(v: &Value) -> bool {
 
 /// Appends the marker to the last element of the array `field` when that element is an object.
 fn mark_last(body: &mut Value, field: &str) -> bool {
-    let Some(last) = body.get_mut(field).and_then(Value::as_array_mut).and_then(|a| a.last_mut()).and_then(Value::as_object_mut)
-    else {
+    let Some(last) = body.get_mut(field).and_then(Value::as_array_mut).and_then(|a| a.last_mut()).and_then(Value::as_object_mut) else {
         return false;
     };
     last.insert("cache_control".into(), json!({ "type": "ephemeral", "ttl": "1h" }));
@@ -34,9 +33,7 @@ fn has_placed_marker(body: &Value) -> bool {
         v.and_then(Value::as_array).into_iter().flatten()
     }
     let marked = |v: &Value| v.get("cache_control").is_some();
-    all(body.get("system")).any(marked)
-        || all(body.get("tools")).any(marked)
-        || all(body.get("messages")).any(|m| all(m.get("content")).any(marked))
+    all(body.get("system")).any(marked) || all(body.get("tools")).any(marked) || all(body.get("messages")).any(|m| all(m.get("content")).any(marked))
 }
 
 /// A Messages body built for an Anthropic upstream (K§6.4.2, base §10.4): with no marker where Anthropic accepts one

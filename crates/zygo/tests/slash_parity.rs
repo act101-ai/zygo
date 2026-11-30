@@ -94,12 +94,7 @@ fn in_s<'a>(id: &'a str, dir: &'a Path) -> Env<'a> {
 
 fn zygo(home: &Path, args: &[&str], env: &Env, stdin: &[u8]) -> (i32, String, String) {
     let mut cmd = child(env!("CARGO_BIN_EXE_zygo"));
-    cmd.args(args)
-        .current_dir(home)
-        .env("HOME", home)
-        .env("LOCALAPPDATA", home)
-        .env("APPDATA", home)
-        .env("ZYGO_CONFIG", home.join("config.toml"));
+    cmd.args(args).current_dir(home).env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home).env("ZYGO_CONFIG", home.join("config.toml"));
     for (k, v) in [("ZYGO_SESSION", env.session.map(Path::new)), ("ZYGO_SESSION_DIR", env.dir), ("ZYGO_AGENT", env.agent.map(Path::new))] {
         match v {
             Some(v) => cmd.env(k, v),
@@ -141,7 +136,11 @@ fn cli_reply(home: &Path, env: &Env, line: &str) -> String {
 
 /// One form: `/zygo:<line>` or `zygo <line>`.
 fn said(slash: bool, home: &Path, env: &Env, line: &str) -> String {
-    if slash { slash_reply(home, env, &format!("/zygo:{line}")) } else { cli_reply(home, env, line) }
+    if slash {
+        slash_reply(home, env, &format!("/zygo:{line}"))
+    } else {
+        cli_reply(home, env, line)
+    }
 }
 
 fn home() -> TempDir {
@@ -295,9 +294,23 @@ const SAME: &[(&str, &str, bool, i32, &str, bool)] = &[
     ("profile", "list", false, 0, "no profiles", false),
     ("profile", "help", false, 0, "profile [<name>|none]\nDefault profile\nscope: next launch\nnow: none", false),
     ("profile", "show work", false, 1, "profile work: not found", false),
-    ("profile", "use work", false, 0, "default profile: work (applies at next launch)\nzygo profile: work is not defined in your config (it may be a team preset)", true),
+    (
+        "profile",
+        "use work",
+        false,
+        0,
+        "default profile: work (applies at next launch)\nzygo profile: work is not defined in your config (it may be a team preset)",
+        true,
+    ),
     ("profile", "none", false, 0, "default profile: none (applies at next launch)", true),
-    ("profile", "work", false, 0, "default profile: work (applies at next launch)\nzygo profile: work is not defined in your config (it may be a team preset)", true),
+    (
+        "profile",
+        "work",
+        false,
+        0,
+        "default profile: work (applies at next launch)\nzygo profile: work is not defined in your config (it may be a team preset)",
+        true,
+    ),
     ("compact-tool", "off", false, 0, "compact-tool off (applies at next launch)", true),
     ("compact-tool", "on", false, 0, "compact-tool on (applies at next launch)", true),
     ("statusline", "", false, 0, "statusline compact (default)", false),
@@ -409,7 +422,11 @@ const KEEP: &[(&str, &str, &str)] = &[
     ("results off", "results", "now: off, threshold 16384"),
     ("results threshold 32768", "results", "now: on, threshold 32768"),
     ("units off", "units", "now: off"),
-    ("guards claims enforce", "guards", "now: claims enforce, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce"),
+    (
+        "guards claims enforce",
+        "guards",
+        "now: claims enforce, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce",
+    ),
     ("redaction content off", "redaction", "now: secrets on, content off"),
 ];
 
@@ -434,10 +451,7 @@ fn session_change_is_gone_in_the_next_session_and_save_keeps_it() {
             let (_h2, id2, s2) = proxy(home);
             assert_eq!(now(home, &in_s(&id2, &s2), verb), before, "{change}: next session (slash {slash})");
             assert_eq!(std::fs::read_to_string(home.join("config.toml")).unwrap(), "", "{change}: no --save, no user config");
-            assert_eq!(
-                said(slash, home, &e1, &format!("{change} --save")),
-                format!("{change} for this session; saved to user config")
-            );
+            assert_eq!(said(slash, home, &e1, &format!("{change} --save")), format!("{change} for this session; saved to user config"));
             let (_h3, id3, s3) = proxy(home);
             assert_eq!(now(home, &in_s(&id3, &s3), verb), after, "{change}: saved (slash {slash})");
         }
@@ -565,7 +579,14 @@ fn shell_only_slash_forms_reply_with_the_command_and_change_nothing() {
     };
     let a = Arm::new(false, "", None);
     let before = tree(a.home.path());
-    for line in ["plugins sync", "marketplace add /x", "marketplace add /x --name n --ref v1.0.0", "marketplace update", "marketplace update --all --accept", "decision ls"] {
+    for line in [
+        "plugins sync",
+        "marketplace add /x",
+        "marketplace add /x --name n --ref v1.0.0",
+        "marketplace update",
+        "marketplace update --all --accept",
+        "decision ls",
+    ] {
         assert_eq!(a.slash(line), format!("run in your shell: zygo {line}"), "{line}");
         assert_eq!(tree(a.home.path()), before, "{line}: wrote a file");
     }

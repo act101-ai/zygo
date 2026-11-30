@@ -1,8 +1,12 @@
 use zygo_core::client::{ArgClass, Arity};
 use zygo_core::{Agent, ClientSpec};
 
-fn spec(id: &str) -> &'static ClientSpec { id.parse::<Agent>().unwrap().spec() }
-fn s(a: &[&str]) -> Vec<String> { a.iter().map(|t| t.to_string()).collect() }
+fn spec(id: &str) -> &'static ClientSpec {
+    id.parse::<Agent>().unwrap().spec()
+}
+fn s(a: &[&str]) -> Vec<String> {
+    a.iter().map(|t| t.to_string()).collect()
+}
 fn session_class(c: &ClientSpec) -> Vec<&'static str> {
     c.arg_flags.iter().filter(|f| f.class == ArgClass::Session).flat_map(|f| f.names.iter().copied()).collect()
 }
@@ -15,7 +19,10 @@ fn row(c: &ClientSpec, long: &str) -> (Arity, ArgClass) {
 fn client_specs_hold_the_concern_7_values() {
     let c = spec("claude-code");
     assert_eq!(c.arg_flags.len(), 116);
-    assert_eq!(session_class(c), ["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--cloud", "--teleport", "--remote"]);
+    assert_eq!(
+        session_class(c),
+        ["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--cloud", "--teleport", "--remote"]
+    );
     assert_eq!(row(c, "--bare"), (Arity::None, ArgClass::Keep));
     assert_eq!(row(c, "--settings"), (Arity::Required, ArgClass::PathOrInline));
     assert_eq!(row(c, "--mcp-config"), (Arity::Variadic, ArgClass::Content));

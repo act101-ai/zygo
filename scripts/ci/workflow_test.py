@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scope  # noqa: E402
 
 WORKFLOWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows")
-LEGS = ("scope", "scope-test", "test", "install", "premises", "cache")
+LEGS = ("scope", "scope-test", "fmt", "test", "install", "premises", "cache")
 HASH = "0123456789abcdef" * 4
 
 # A `cargo` that is first in PATH. It writes its arguments to STUB_LOG. Its exit status is 1 when the crate after
@@ -219,7 +219,7 @@ class Text(unittest.TestCase):
 
     def test_jobs(self):
         self.assertEqual(job_names(self.text),
-                         ["scope", "scope-test", "test", "install", "premises", "cache", "record"])
+                         ["scope", "scope-test", "fmt", "test", "install", "premises", "cache", "record"])
 
     def test_test_job_reads_the_shared_cache_and_does_not_save(self):
         text = job(self.text, "test")
@@ -273,8 +273,10 @@ class Text(unittest.TestCase):
 
     def test_cargo_tests_run_on_linux_only(self):
         for name in job_names(self.text):
-            if name not in ("test", "cache"):
+            if name not in ("test", "cache", "fmt"):
                 self.assertNotIn("cargo ", script_lines(job(self.text, name)), name)
+        # The fmt job runs the format check and no test.
+        self.assertNotIn("cargo test", script_lines(job(self.text, "fmt")))
         # The cache job builds the tests and runs none.
         self.assertIn("--no-run", script_lines(job(self.text, "cache")))
 
@@ -301,6 +303,17 @@ class Text(unittest.TestCase):
         self.assertIn("        run: python3 -m unittest discover -s scripts/ci -p '*_test.py'\n", text)
         self.assertNotIn("needs:", text)
         self.assertNotIn("if:", text)
+
+    def test_fmt_job_runs_on_each_start_and_is_no_unit(self):
+        text = job(self.text, "fmt")
+        self.assertTrue(text.startswith("  fmt:\n    runs-on: ubuntu-latest\n    steps:\n"))
+        self.assertIn("        run: cargo fmt --all --check\n", text)
+        # No plan decides the start of the job, and it gives no result list: the format check is not a unit.
+        self.assertNotIn("needs:", text)
+        self.assertNotIn("if:", text)
+        self.assertNotIn("ci-result", text)
+        # The record job does not wait for this job and does not read its result.
+        self.assertNotIn("fmt", job(self.text, "record"))
 
     def test_no_write_permission_in_the_legs(self):
         self.assertIn("\npermissions:\n  contents: read\njobs:\n", self.text)

@@ -43,10 +43,7 @@ impl AddrError {
 /// `<name>@<host>` with a member name not in [`RESERVED`] and a mail host form (S§5 Address).
 pub fn parse(s: &str) -> Option<Address> {
     let (name, host) = s.split_once('@')?;
-    (valid_member_name(name) && !RESERVED.contains(&name) && valid_mail_host(host)).then(|| Address {
-        name: name.into(),
-        host: host.into(),
-    })
+    (valid_member_name(name) && !RESERVED.contains(&name) && valid_mail_host(host)).then(|| Address { name: name.into(), host: host.into() })
 }
 
 /// Resolves a `to` value against the hosts of this workspace (S§5 Local address, S§7.2; M§8).
@@ -59,11 +56,7 @@ pub fn resolve_to(s: &str, own_hosts: &[String]) -> Result<To, AddrError> {
             return Err(AddrError::Reserved);
         }
         let pane_key = reserved_member_name(s) && !RESERVED_MEMBER_NAMES.contains(&s);
-        return if valid_member_name(s) || pane_key {
-            Ok(To::Local(s.into()))
-        } else {
-            Err(AddrError::BadForm)
-        };
+        return if valid_member_name(s) || pane_key { Ok(To::Local(s.into())) } else { Err(AddrError::BadForm) };
     };
     if !valid_mail_host(host) {
         return Err(AddrError::BadForm);
@@ -77,20 +70,15 @@ pub fn resolve_to(s: &str, own_hosts: &[String]) -> Result<To, AddrError> {
     if own_hosts.iter().any(|h| h == host) {
         Ok(To::Local(name.into()))
     } else {
-        Ok(To::Remote(Address {
-            name: name.into(),
-            host: host.into(),
-        }))
+        Ok(To::Remote(Address { name: name.into(), host: host.into() }))
     }
 }
 
 /// The ULID of a message file named `^[0-9A-HJKMNP-TV-Z]{26}\.json$` that decodes without loss (S§8.5 "Checks").
 pub fn ulid_file(name: &str) -> Option<ulid::Ulid> {
     let stem = name.strip_suffix(".json")?;
-    let crockford = stem.len() == 26
-        && stem.bytes().all(|c| {
-            matches!(c, b'0'..=b'9' | b'A'..=b'H' | b'J' | b'K' | b'M' | b'N' | b'P'..=b'T' | b'V'..=b'Z')
-        });
+    let crockford =
+        stem.len() == 26 && stem.bytes().all(|c| matches!(c, b'0'..=b'9' | b'A'..=b'H' | b'J' | b'K' | b'M' | b'N' | b'P'..=b'T' | b'V'..=b'Z'));
     if !crockford {
         return None;
     }

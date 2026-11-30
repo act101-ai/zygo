@@ -26,10 +26,7 @@ fn member(body: &str) -> String {
 
 #[test]
 fn parse_rules_of_r18_item_4() {
-    assert_eq!(
-        ws_err(&member("args = [\"x\"]")),
-        ".zygo/workspace.toml: members.a.args: not allowed in a repository file"
-    );
+    assert_eq!(ws_err(&member("args = [\"x\"]")), ".zygo/workspace.toml: members.a.args: not allowed in a repository file");
     let many: String = (0..33).map(|i| format!("[members.m{i}]\n")).collect();
     let ws: Vec<(String, &str)> = vec![
         (member("config_dir = \"/x\""), "members.a.config_dir: not allowed in a repository file"),
@@ -49,10 +46,7 @@ fn parse_rules_of_r18_item_4() {
             "members.b.job: at most one member can be the orchestrator",
         ),
         (format!("version = 1\n{many}"), "members: at most 32 members"),
-        (
-            member("kind = \"opencode\"\npool = true"),
-            "members.a.pool: only a claude-code member can take a pool directory",
-        ),
+        (member("kind = \"opencode\"\npool = true"), "members.a.pool: only a claude-code member can take a pool directory"),
         (member("cwd = \"/tmp\""), "members.a.cwd: must not be an absolute path"),
         (member("cwd = \"../x\""), "members.a.cwd: must not hold a . or .. part"),
         (member("cwd = \"~/x\""), "members.a.cwd: must not start with ~"),
@@ -81,18 +75,12 @@ fn allow_list_holds_at_every_depth() {
         ws_err("version = 1\nmembers = { a = { kind = \"claude-code\", args = [\"x\"] } }\n"),
         ".zygo/workspace.toml: members.a.args: not allowed in a repository file"
     );
-    assert_eq!(
-        ws_err(&member("[members.a.extra]\nx = 1")),
-        ".zygo/workspace.toml: members.a.extra: not allowed in a repository file"
-    );
+    assert_eq!(ws_err(&member("[members.a.extra]\nx = 1")), ".zygo/workspace.toml: members.a.extra: not allowed in a repository file");
     assert_eq!(
         prof_err("overrides = { review = { model = \"x\" } }\n"),
         ".zygo/profiles/rust.toml: overrides.review: must be 1-128 bytes of printable ASCII"
     );
-    assert_eq!(
-        prof_err("disabled = [[\"x\"]]\n"),
-        ".zygo/profiles/rust.toml: disabled[0]: a role name must be 1-32 of [a-z0-9-]"
-    );
+    assert_eq!(prof_err("disabled = [[\"x\"]]\n"), ".zygo/profiles/rust.toml: disabled[0]: a role name must be 1-32 of [a-z0-9-]");
 }
 
 #[test]
@@ -131,10 +119,7 @@ fn value_rules() {
         (format!("[overrides]\n{o17}"), "overrides: at most 16 entries"),
         ("overrides = { Review = \"m\" }\n".into(), "overrides.Review: a role name must be 1-32 of [a-z0-9-]"),
         ("overrides = { review = \"\" }\n".into(), "overrides.review: must be 1-128 bytes of printable ASCII"),
-        (
-            format!("overrides = {{ review = \"{}\" }}\n", "m".repeat(129)),
-            "overrides.review: must be 1-128 bytes of printable ASCII",
-        ),
+        (format!("overrides = {{ review = \"{}\" }}\n", "m".repeat(129)), "overrides.review: must be 1-128 bytes of printable ASCII"),
         ("disabled = \"design\"\n".into(), "disabled: must be an array"),
         (format!("disabled = [{d17}]\n"), "disabled: at most 16 entries"),
         ("disabled = [\"design\", \"x y\"]\n".into(), "disabled[1]: a role name must be 1-32 of [a-z0-9-]"),
@@ -153,10 +138,7 @@ fn value_rules() {
 #[test]
 fn toml_syntax_error_is_message_and_position_only() {
     let e = ws_err("version = 1\n\nfoo = \n");
-    assert_eq!(
-        e,
-        ".zygo/workspace.toml: TOML parse error at line 3, column 7: string values must be quoted, expected literal string"
-    );
+    assert_eq!(e, ".zygo/workspace.toml: TOML parse error at line 3, column 7: string values must be quoted, expected literal string");
     let e = prof_err("disabled = [\"design\"]\ntoken = sk-live-123\n");
     assert!(e.starts_with(".zygo/profiles/rust.toml: TOML parse error at line 2, column "), "{e}");
     assert!(!e.contains('\n') && !e.contains('|') && !e.contains("sk-live-123"), "{e}");
@@ -169,8 +151,7 @@ fn first_violation_wins_in_r6_4_order() {
         ".zygo/workspace.toml: version: must be the integer 1"
     );
     assert_eq!(
-        repo_def::parse(&files(Some("version = 1\n"), &[("b", "prompt = \"x\"\n"), ("a", "roles = 1\n")]))
-            .unwrap_err(),
+        repo_def::parse(&files(Some("version = 1\n"), &[("b", "prompt = \"x\"\n"), ("a", "roles = 1\n")])).unwrap_err(),
         ".zygo/profiles/a.toml: roles: not allowed in a repository file"
     );
     assert_eq!(ws_err("version = 1\nfoo = 1\nbar = 2\n"), ".zygo/workspace.toml: bar: not allowed in a repository file");
@@ -178,10 +159,7 @@ fn first_violation_wins_in_r6_4_order() {
 
 #[test]
 fn key_path_is_escaped() {
-    assert_eq!(
-        ws_err("version = 1\n[members.\"a\\u001b\"]\n"),
-        ".zygo/workspace.toml: members.a\\u{1b}: not a valid member name"
-    );
+    assert_eq!(ws_err("version = 1\n[members.\"a\\u001b\"]\n"), ".zygo/workspace.toml: members.a\\u{1b}: not a valid member name");
     assert_eq!(prof_err("\"x\\u202e\" = 1\n"), ".zygo/profiles/rust.toml: x\\u{202e}: not allowed in a repository file");
 }
 
@@ -206,25 +184,13 @@ fn valid_files_parse_to_the_typed_shape() {
                             cwd: Some("branch:feature-x".into()),
                         }
                     ),
-                    (
-                        "w".into(),
-                        MemberDef {
-                            kind: Some("opencode".into()),
-                            job: None,
-                            profile: None,
-                            pool: false,
-                            cwd: Some("crates/zygo".into()),
-                        }
-                    ),
+                    ("w".into(), MemberDef { kind: Some("opencode".into()), job: None, profile: None, pool: false, cwd: Some("crates/zygo".into()) }),
                 ]),
             }),
             profiles: BTreeMap::from([(
                 "rust".into(),
                 RepoProfile {
-                    overrides: BTreeMap::from([
-                        ("code".into(), "claude-sonnet-5-5".into()),
-                        ("review".into(), "gpt-6-sol".into()),
-                    ]),
+                    overrides: BTreeMap::from([("code".into(), "claude-sonnet-5-5".into()), ("review".into(), "gpt-6-sol".into()),]),
                     disabled: vec!["design".into()],
                 }
             )]),
@@ -264,11 +230,7 @@ fn pr3_deep_nesting_does_not_overflow_the_stack() {
 #[test]
 fn cwd_absolute_check_is_textual_on_every_os() {
     for cwd in ["/tmp", "C:/x", "C:x", "c:"] {
-        assert_eq!(
-            ws_err(&member(&format!("cwd = \"{cwd}\""))),
-            format!("{W}: members.a.cwd: must not be an absolute path"),
-            "cwd: {cwd}"
-        );
+        assert_eq!(ws_err(&member(&format!("cwd = \"{cwd}\""))), format!("{W}: members.a.cwd: must not be an absolute path"), "cwd: {cwd}");
     }
     let def = repo_def::parse(&files(Some(&member("cwd = \"ab:c\"")), &[])).unwrap();
     assert_eq!(def.workspace.unwrap().members["a"].cwd.as_deref(), Some("ab:c"));
@@ -277,11 +239,7 @@ fn cwd_absolute_check_is_textual_on_every_os() {
 #[test] // R§6.2 `cwd` (FX-39 D2): a `.git` part in any ASCII letter case is refused; names that start with `.git` stay
 fn cwd_refuses_a_dot_git_part() {
     for cwd in [".git", "a/.git", ".GIT/x", "x/.Git"] {
-        assert_eq!(
-            ws_err(&member(&format!("cwd = \"{cwd}\""))),
-            format!("{W}: members.a.cwd: must not hold a .git part"),
-            "cwd: {cwd}"
-        );
+        assert_eq!(ws_err(&member(&format!("cwd = \"{cwd}\""))), format!("{W}: members.a.cwd: must not hold a .git part"), "cwd: {cwd}");
     }
     for cwd in [".github", ".gitignore", "git"] {
         let def = repo_def::parse(&files(Some(&member(&format!("cwd = \"{cwd}\""))), &[])).unwrap();

@@ -63,7 +63,7 @@ fn mcp_names_each_client_id_when_agent_is_missing() {
 }
 
 #[test] // R§9.5, K§6.1.2 concern 8 (CC-1 row doctor.rs:352 at b324e1dc): doctor's pool members are the panes that
-// `zygo up` gives a pool directory (`up::pool_member`): each pool pane of a client that takes a pool, no other
+        // `zygo up` gives a pool directory (`up::pool_member`): each pool pane of a client that takes a pool, no other
 fn doctor_pool_members_are_the_kinds_that_take_a_pool() {
     let t = tempfile::tempdir().unwrap();
     let (root, cwd) = (t.path().join("root"), t.path().join("cwd"));
@@ -72,10 +72,8 @@ fn doctor_pool_members_are_the_kinds_that_take_a_pool() {
     let one = root.join("one");
     std::fs::create_dir_all(one.join("a")).unwrap();
     for kind in LOADOUT_KINDS {
-        let panes: String = ["x", "y"]
-            .iter()
-            .map(|n| format!("[[loadout.mine.window.pane]]\nkind = \"{kind}\"\nname = \"{n}\"\npool = true\n"))
-            .collect();
+        let panes: String =
+            ["x", "y"].iter().map(|n| format!("[[loadout.mine.window.pane]]\nkind = \"{kind}\"\nname = \"{n}\"\npool = true\n")).collect();
         let user = format!("[workspace]\npool = '{}'\ndefault_loadout = \"mine\"\n[[loadout.mine.window]]\n{panes}", one.display());
         let lines = definition_lines(&cwd, &merged(&root, &user), &root.join("approvals.toml"), &root.join("cache/workspaces"), &SystemGit);
         let mut want = vec![format!("pool: {}: 1 directories", one.display())];

@@ -71,8 +71,8 @@ fn both_shipped_clients_stay_listed() {
 }
 
 #[test] // K§6.2.7: `member::run_wrapped` (the member wrapper that `ws run` calls) with the options of a saved launch and
-// a descriptor below the bar: the launcher's gate refuses it with exit 2, not spawned, before a proxy session and before
-// any member write. The whole `ws run` path is in `preview_gate_entry.rs`.
+        // a descriptor below the bar: the launcher's gate refuses it with exit 2, not spawned, before a proxy session and before
+        // any member write. The whole `ws run` path is in `preview_gate_entry.rs`.
 fn run_wrapped_below_the_bar_exits_2_before_a_proxy_session() {
     let mut checked = 0;
     for a in Agent::ALL {
@@ -104,7 +104,8 @@ fn run_wrapped_below_the_bar_exits_2_before_a_proxy_session() {
         o.gate_spec = Some(below_bar(a));
         let buf: Arc<Mutex<Vec<u8>>> = Arc::default();
         o.stderr = Some(buf.clone());
-        let ctx = MemberCtx { ws_id: WS.into(), pane: PANE.into(), store: Store::open(&paths, WS), launch: rec.launch.clone(), hand: None, name: None };
+        let ctx =
+            MemberCtx { ws_id: WS.into(), pane: PANE.into(), store: Store::open(&paths, WS), launch: rec.launch.clone(), hand: None, name: None };
         let out = run_wrapped(adapter_for(a, PathBuf::from("zygo")).as_ref(), o, &ctx);
         assert_eq!((out.code, out.spawned), (2, false), "{a}");
         let err = String::from_utf8(buf.lock().unwrap().clone()).unwrap();

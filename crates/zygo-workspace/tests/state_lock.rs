@@ -12,9 +12,16 @@ use zygo_workspace::state::{Phase, Store, Workspace};
 const ID: &str = "0123456789abcdef";
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 /// The identity fields of a valid state (as tests/mail_wake.rs `ws`).
@@ -159,10 +166,12 @@ fn a_dropped_delivery_frees_mail_lock_while_a_spawning_child_holds_a_copy_of_its
     let t = tempfile::tempdir().unwrap();
     let p = paths(t.path());
     let store = Store::open(&p, ID);
-    store.update(Duration::ZERO, &mut |w| {
-        fill(w);
-        Ok(())
-    }).unwrap();
+    store
+        .update(Duration::ZERO, &mut |w| {
+            fill(w);
+            Ok(())
+        })
+        .unwrap();
     let mail_lock = store.dir().join("mail/lock");
     let d = Delivery::begin(&store, Duration::ZERO).unwrap();
     assert!(held(&mail_lock), "Delivery::begin must hold mail/lock");

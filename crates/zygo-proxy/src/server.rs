@@ -107,10 +107,7 @@ pub(crate) fn app(served: Served, opts: StartOpts, body_idle: Option<Duration>) 
     };
     #[cfg(not(feature = "test-hooks"))]
     let pipeline = Pipeline::new(opts.keys.clone());
-    let inflight_bytes = usize::try_from(cfg.config.proxy.max_inflight_mib)
-        .unwrap_or(usize::MAX)
-        .saturating_mul(1 << 20)
-        .min(Semaphore::MAX_PERMITS);
+    let inflight_bytes = usize::try_from(cfg.config.proxy.max_inflight_mib).unwrap_or(usize::MAX).saturating_mul(1 << 20).min(Semaphore::MAX_PERMITS);
     Ok(Arc::new(App {
         sessions: Sessions::new(cfg.config.proxy.redaction_cache_mib, opts.clock.clone(), usage_note),
         served: Arc::new(RwLock::new(Arc::new(served))),

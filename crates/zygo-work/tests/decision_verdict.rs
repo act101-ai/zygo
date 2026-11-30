@@ -44,9 +44,15 @@ fn out(dir: &Path, args: &[&str]) -> String {
 struct Far(ProcessRunner);
 
 impl GitRunner for Far {
-    fn run(&mut self, cmd: Command, deadline: Instant) -> Result<Whole, RunError> { self.0.run(cmd, deadline) }
-    fn batch(&mut self, cmd: Command, deadline: Instant) -> Result<Box<dyn BatchIo>, RunError> { self.0.batch(cmd, deadline) }
-    fn now(&self) -> Instant { Instant::now() + Duration::from_secs(3600) }
+    fn run(&mut self, cmd: Command, deadline: Instant) -> Result<Whole, RunError> {
+        self.0.run(cmd, deadline)
+    }
+    fn batch(&mut self, cmd: Command, deadline: Instant) -> Result<Box<dyn BatchIo>, RunError> {
+        self.0.batch(cmd, deadline)
+    }
+    fn now(&self) -> Instant {
+        Instant::now() + Duration::from_secs(3600)
+    }
 }
 
 /// [`Far`] with `HOME`, `XDG_CONFIG_HOME` (and `USERPROFILE`) set to an empty temp dir on each command, so no
@@ -75,7 +81,9 @@ impl GitRunner for Iso {
         let cmd = self.isolate(cmd);
         self.far.batch(cmd, deadline)
     }
-    fn now(&self) -> Instant { self.far.now() }
+    fn now(&self) -> Instant {
+        self.far.now()
+    }
 }
 
 fn far_git(root: &Path) -> ProcessGit {
@@ -90,9 +98,13 @@ const BODY: &str = "\n## Finding\n\nF.\n\n## Choice\n\nC.\n\n## Alternatives rej
 const AGENT: &str = "\n\nZygo-Session: s";
 
 /// The record id `DDR-0…0<c>`; `c` is never I, L, O or U.
-fn id(c: char) -> String { format!("DDR-{}{c}", "0".repeat(25)) }
+fn id(c: char) -> String {
+    format!("DDR-{}{c}", "0".repeat(25))
+}
 
-fn path(c: char) -> String { format!("docs/decisions/{}.md", id(c)) }
+fn path(c: char) -> String {
+    format!("docs/decisions/{}.md", id(c))
+}
 
 /// Record `id(c)`: an open `accepted-limit`, class `none`, title `T`, unit UNIT, round 3, role `code`, model
 /// `unknown`, commit C40, date 2026-11-24, reverse_cost `low`, `depends_on = []`, body BODY. Each `(key, value)` of
@@ -180,16 +192,12 @@ fn add(fx: &Fx, c: char, set: &[(&str, &str)]) -> String {
 }
 
 /// The usual `h`: an agent commit of `src.txt`.
-fn code(fx: &Fx) -> String { commit(&fx.n, &format!("code{AGENT}"), &[("src.txt", Some("1\n"))]) }
+fn code(fx: &Fx) -> String {
+    commit(&fx.n, &format!("code{AGENT}"), &[("src.txt", Some("1\n"))])
+}
 
 fn req(round: u32, head: Option<&str>, base: Option<&str>, ds: Option<Vec<Disposition>>) -> KeepRequest {
-    KeepRequest {
-        unit: UNIT.to_string(),
-        round,
-        head: head.map(str::to_string),
-        base: base.map(str::to_string),
-        dispositions: ds,
-    }
+    KeepRequest { unit: UNIT.to_string(), round, head: head.map(str::to_string), base: base.map(str::to_string), dispositions: ds }
 }
 
 /// `check_keep` with `far_git(&fx.w)`: the main checkout reads the node's commits (PD1).
@@ -209,7 +217,9 @@ fn recorded(l: &str, class: Class, c: char) -> Disposition {
     Disposition { finding: l.to_string(), class, proof: Proof::Recorded { record: id(c) } }
 }
 
-fn s(v: &[&str]) -> Vec<String> { v.iter().map(|x| x.to_string()).collect() }
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
 
 // ---- cycle 1: format_problems, steps 1 to 4 ----
 
@@ -278,10 +288,7 @@ fn fixed_commit_that_is_an_ancestor_of_base() {
     let fx = fixture();
     let h = code(&fx);
     let ds = vec![fixed("R1-1", &fx.root)];
-    assert_eq!(
-        keep(&fx, 1, Some(&h), Some(&fx.base), Some(ds)),
-        vec![format!("R1-1: commit {} is not in the node range", fx.root)]
-    );
+    assert_eq!(keep(&fx, 1, Some(&h), Some(&fx.base), Some(ds)), vec![format!("R1-1: commit {} is not in the node range", fx.root)]);
 }
 
 #[test]
@@ -298,10 +305,7 @@ fn recorded_in_round_2() {
 fn recorded_record_absent_at_head() {
     let fx = fixture();
     let h = code(&fx);
-    assert_eq!(
-        keep(&fx, 3, Some(&h), None, Some(vec![recorded("R3-1", Class::None, 'Z')])),
-        vec![format!("R3-1: {} is not at head", id('Z'))]
-    );
+    assert_eq!(keep(&fx, 3, Some(&h), None, Some(vec![recorded("R3-1", Class::None, 'Z')])), vec![format!("R3-1: {} is not at head", id('Z'))]);
 }
 
 #[test]
@@ -366,7 +370,9 @@ fn stop_class_recorded_in_round_1_stops_for_the_operator_not_the_round_limit() {
 // ---- cycle 3: steps 8 and 9 ----
 
 /// The record `P` (present at `base`) set ratified by the operator keys.
-fn ratified_p() -> String { record('P', &[("status", "ratified"), ("reviewed", "2026-11-25"), ("review_note", "")]) }
+fn ratified_p() -> String {
+    record('P', &[("status", "ratified"), ("reviewed", "2026-11-25"), ("review_note", "")])
+}
 
 #[test]
 fn new_open_contract_record_no_finding_names() {
@@ -397,10 +403,7 @@ fn agent_commit_sets_fixed_with_fixed_by_outside_the_range() {
     let fx = fixture();
     let p = record('P', &[("status", "fixed"), ("fixed_by", &fx.base)]);
     let h = commit(&fx.n, &format!("fix{AGENT}"), &[(&path('P'), Some(&p))]);
-    assert_eq!(
-        keep(&fx, 1, Some(&h), None, Some(vec![])),
-        vec![format!("{}: fixed_by {} is not in the node range", id('P'), fx.base)]
-    );
+    assert_eq!(keep(&fx, 1, Some(&h), None, Some(vec![])), vec![format!("{}: fixed_by {} is not in the node range", id('P'), fx.base)]);
 }
 
 #[test]
@@ -435,9 +438,15 @@ fn operator_ratify_or_overturn_without_zygo_session_passes_step_9() {
 struct FailLog(ProcessGit);
 
 impl VerdictGit for FailLog {
-    fn commit(&mut self, rev: &str) -> Result<Option<String>, GitFail> { self.0.commit(rev) }
-    fn record_blob(&mut self, rev: &str, name: &str) -> Result<Blob, GitFail> { self.0.record_blob(rev, name) }
-    fn merge_base(&mut self, a: &str, b: &str) -> Result<Option<String>, GitFail> { self.0.merge_base(a, b) }
+    fn commit(&mut self, rev: &str) -> Result<Option<String>, GitFail> {
+        self.0.commit(rev)
+    }
+    fn record_blob(&mut self, rev: &str, name: &str) -> Result<Blob, GitFail> {
+        self.0.record_blob(rev, name)
+    }
+    fn merge_base(&mut self, a: &str, b: &str) -> Result<Option<String>, GitFail> {
+        self.0.merge_base(a, b)
+    }
     fn rev_list(&mut self, base: &str, head: &str, max: usize) -> Result<Option<Vec<String>>, GitFail> {
         self.0.rev_list(base, head, max)
     }
@@ -516,11 +525,7 @@ fn indented_or_lower_case_zygo_session_line_is_an_agent_commit() {
     for msg in ["ratify\n\n    Zygo-Session: s", "ratify\n\nzygo-session: s"] {
         let fx = fixture();
         let h = commit(&fx.n, msg, &[(&path('P'), Some(&ratified_p()))]);
-        assert_eq!(
-            keep(&fx, 1, Some(&h), None, Some(vec![])),
-            vec![format!("{}: agent writes status ratified", id('P'))],
-            "{msg:?}"
-        );
+        assert_eq!(keep(&fx, 1, Some(&h), None, Some(vec![])), vec![format!("{}: agent writes status ratified", id('P'))], "{msg:?}");
     }
 }
 
@@ -597,11 +602,14 @@ fn one_checkout_with_base_runs_steps_7_to_9() {
     let h = commit(&fx.n, &format!("ratify{AGENT}"), &[(&path('P'), Some(&ratified_p()))]);
     let ds = vec![recorded("R3-1", Class::None, 'R'), recorded("R3-2", Class::None, 'Z')];
     let p = check_keep(&req(3, Some(&h), Some(&fx.base), Some(ds)), &mut far_git(&fx.n));
-    assert_eq!(p, vec![
-        format!("R3-2: {} is not at head", id('Z')),
-        format!("{0}: class contract stops for the operator: ratify or overturn {0}", id('N')),
-        format!("{}: agent writes status ratified", id('P')),
-    ]);
+    assert_eq!(
+        p,
+        vec![
+            format!("R3-2: {} is not at head", id('Z')),
+            format!("{0}: class contract stops for the operator: ratify or overturn {0}", id('N')),
+            format!("{}: agent writes status ratified", id('P')),
+        ]
+    );
     // Without base, the node checkout's HEAD is head.
     let p = check_keep(&req(3, Some(&h), None, Some(vec![])), &mut far_git(&fx.n));
     assert_eq!(p, s(&["head is already in HEAD: call before the merge, or give base"]));
@@ -657,7 +665,9 @@ impl GitRunner for Clocked {
         self.reads.borrow_mut().spawn = Some(deadline);
         Ok(Box::new(Timed { io, clock: self.clock.clone(), deadline, reads: self.reads.clone() }))
     }
-    fn now(&self) -> Instant { self.clock.get() }
+    fn now(&self) -> Instant {
+        self.clock.get()
+    }
 }
 
 /// The real `--batch-command` process judged on the test clock: a read at or past the deadline of its spawn is
@@ -671,12 +681,18 @@ struct Timed {
 
 impl Timed {
     fn due(&self) -> Result<(), RunError> {
-        if self.clock.get() >= self.deadline { Err(RunError::TimedOut) } else { Ok(()) }
+        if self.clock.get() >= self.deadline {
+            Err(RunError::TimedOut)
+        } else {
+            Ok(())
+        }
     }
 }
 
 impl BatchIo for Timed {
-    fn send(&mut self, line: &[u8]) -> Result<(), RunError> { self.io.send(line) }
+    fn send(&mut self, line: &[u8]) -> Result<(), RunError> {
+        self.io.send(line)
+    }
     fn read_line(&mut self, max: usize) -> Result<Vec<u8>, RunError> {
         self.due()?;
         self.io.read_line(max)
@@ -813,7 +829,9 @@ fn stub_log(records: usize, others: usize) -> Vec<LogCommit> {
     vec![LogCommit { id: H.into(), parents: vec![P1.into()], message: "x\n\nZygo-Session: s\n".into(), paths }]
 }
 
-fn stub_keep(stub: &mut Stub) -> Vec<String> { check_keep(&req(1, Some(H), None, Some(vec![])), stub) }
+fn stub_keep(stub: &mut Stub) -> Vec<String> {
+    check_keep(&req(1, Some(H), None, Some(vec![])), stub)
+}
 
 #[test]
 fn node_range_too_large() {
@@ -855,12 +873,18 @@ impl VerdictGit for Refs {
         let own = [H40, B40, C40X, OTHER].iter().find(|c| **c == rev).map(|c| c.to_string());
         Ok(self.0.iter().find(|(r, _)| *r == rev).map(|(_, id)| id.to_string()).or(own))
     }
-    fn record_blob(&mut self, _rev: &str, _name: &str) -> Result<Blob, GitFail> { Ok(Blob::Missing) }
-    fn merge_base(&mut self, _a: &str, _b: &str) -> Result<Option<String>, GitFail> { Ok(Some(B40.to_string())) }
+    fn record_blob(&mut self, _rev: &str, _name: &str) -> Result<Blob, GitFail> {
+        Ok(Blob::Missing)
+    }
+    fn merge_base(&mut self, _a: &str, _b: &str) -> Result<Option<String>, GitFail> {
+        Ok(Some(B40.to_string()))
+    }
     fn rev_list(&mut self, _base: &str, _head: &str, _max: usize) -> Result<Option<Vec<String>>, GitFail> {
         Ok(Some(vec![H40.to_string(), C40X.to_string()]))
     }
-    fn log(&mut self, _base: &str, _head: &str) -> Result<Vec<LogCommit>, GitFail> { Ok(vec![]) }
+    fn log(&mut self, _base: &str, _head: &str) -> Result<Vec<LogCommit>, GitFail> {
+        Ok(vec![])
+    }
 }
 
 #[test]
@@ -893,8 +917,7 @@ fn a_ref_named_like_a_short_fixed_commit_is_refused() {
 #[test]
 fn short_ids_that_resolve_to_themselves_pass() {
     let ds = vec![fixed("R1-1", "3333333")];
-    let p = check_keep(&req(1, Some("4444444"), Some("2222222"), Some(ds)),
-        &mut Refs(vec![("4444444", H40), ("2222222", B40), ("3333333", C40X)]));
+    let p = check_keep(&req(1, Some("4444444"), Some("2222222"), Some(ds)), &mut Refs(vec![("4444444", H40), ("2222222", B40), ("3333333", C40X)]));
     assert_eq!(p, Vec::<String>::new());
 }
 

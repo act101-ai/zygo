@@ -64,8 +64,7 @@ pub fn resolve(name: &str, dialect: Dialect, s: &SessionState, cfg: &Merged) -> 
     if !serves(row) {
         return Err(ZygoError::new(StatusCode::BAD_REQUEST, "zygo_no_provider", "no provider serves this model"));
     }
-    let mut candidates: Vec<Provider> =
-        row.provider.iter().filter(|pr| upstream_dialect(pr, dialect).is_some()).cloned().collect();
+    let mut candidates: Vec<Provider> = row.provider.iter().filter(|pr| upstream_dialect(pr, dialect).is_some()).cloned().collect();
     // §10.4: the pinned provider first.
     let pinned = s.pins.lock().unwrap_or_else(|e| e.into_inner()).get(&model).cloned();
     if let Some(i) = pinned.and_then(|n| candidates.iter().position(|pr| pr.name == n)) {
@@ -92,11 +91,7 @@ pub struct ResolveStage;
 
 impl Stage for ResolveStage {
     fn on_request(&self, ctx: &mut RequestCtx) -> Result<(), ZygoError> {
-        let name = ctx
-            .body
-            .get("model")
-            .and_then(Value::as_str)
-            .ok_or_else(|| ZygoError::bad_request("model must be a string"))?;
+        let name = ctx.body.get("model").and_then(Value::as_str).ok_or_else(|| ZygoError::bad_request("model must be a string"))?;
         let r = resolve(name, ctx.dialect, &ctx.session, &ctx.cfg)?;
         ctx.candidates = r
             .candidates

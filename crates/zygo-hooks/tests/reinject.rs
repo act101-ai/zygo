@@ -142,10 +142,7 @@ fn child_flag_blocked() {
 /// The command that runs `case` of `child_case` in a child process with `CHILD` = `root` (stdin null).
 fn child_cmd(root: &Path, case: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.args(["--ignored", "--exact", "child_case", "--nocapture", "--test-threads=1"])
-        .env(CHILD, root)
-        .env(CASE, case)
-        .stdin(Stdio::null());
+    cmd.args(["--ignored", "--exact", "child_case", "--nocapture", "--test-threads=1"]).env(CHILD, root).env(CASE, case).stdin(Stdio::null());
     cmd
 }
 
@@ -398,21 +395,14 @@ fn pre_compact_error_line_follows_the_text() {
     std::fs::write(d.reinject(), "").unwrap();
     let log = t.path().join("both.txt");
     let f = std::fs::File::create(&log).unwrap();
-    let o = child_cmd(t.path(), "entry")
-        .env("ZYGO_SESSION_DIR", &d.root)
-        .stdout(f.try_clone().unwrap())
-        .stderr(f)
-        .status()
-        .unwrap();
+    let o = child_cmd(t.path(), "entry").env("ZYGO_SESSION_DIR", &d.root).stdout(f.try_clone().unwrap()).stderr(f).status().unwrap();
     assert!(o.success(), "{o:?}");
     let both = std::fs::read_to_string(&log).unwrap();
     // The child's own output sits between `test child_case ... ` and `ok`.
     assert!(both.contains("test result: ok. 1 passed"), "{both:?}");
     let text = both.find(KEEP_NO_UNIT).unwrap_or_else(|| panic!("no text: {both:?}"));
     let flag = d.reinject().join(ID);
-    let line = both
-        .find(&format!("zygo hook: pre-compact: cannot create {}: ", flag.display()))
-        .unwrap_or_else(|| panic!("no line: {both:?}"));
+    let line = both.find(&format!("zygo hook: pre-compact: cannot create {}: ", flag.display())).unwrap_or_else(|| panic!("no line: {both:?}"));
     assert!(text < line, "{both:?}");
     assert_eq!(both.matches("zygo hook:").count(), 1, "{both:?}");
 }
@@ -651,10 +641,7 @@ fn trim_flag_remove_failure_gives_no_text() {
 /// variables of the child only.
 fn trim_child(root: &Path, case: &str, extra: &[(&str, &Path)]) -> String {
     let mut c = Command::new(std::env::current_exe().unwrap());
-    c.args(["--ignored", "--exact", "trim_child_case", "--nocapture", "--test-threads=1"])
-        .env(CHILD, root)
-        .env(CASE, case)
-        .stdin(Stdio::null());
+    c.args(["--ignored", "--exact", "trim_child_case", "--nocapture", "--test-threads=1"]).env(CHILD, root).env(CASE, case).stdin(Stdio::null());
     for (k, v) in extra {
         c.env(k, v);
     }

@@ -9,10 +9,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use zygo_core::{
-    Agent,
     hook::{guarded, HookInput},
     session_dir::SessionDir,
     session_view::SessionView,
+    Agent,
 };
 use zygo_hooks::trim::{self, TrimOpts};
 use zygo_results::shape::{self, command, ShapeInput, Shaper};

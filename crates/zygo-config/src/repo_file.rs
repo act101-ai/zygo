@@ -15,9 +15,18 @@ use crate::schema::Config;
 pub enum RepoFile {
     Absent,
     /// A `git` call did not finish: `why` is `git <call>: <reason>` (§13.5 note 2026-11-19). Counts as absent.
-    Unread { why: String },
-    Invalid { branch: String, why: String },
-    Found { branch: String, table: Table, ignored: Vec<String> },
+    Unread {
+        why: String,
+    },
+    Invalid {
+        branch: String,
+        why: String,
+    },
+    Found {
+        branch: String,
+        table: Table,
+        ignored: Vec<String>,
+    },
 }
 
 /// A multi-line error as one line.
@@ -43,13 +52,8 @@ pub const REPO_FILE_MAX: usize = 65536;
 
 /// The stderr messages (under `LC_ALL=C`) of a `git` call that exits non-zero because the thing asked for is not there:
 /// no repository, no `origin/HEAD` symbolic ref, no such branch, no `.zygo.toml` in it. Any other failure is a failed read.
-pub const GIT_ABSENT: [&str; 5] = [
-    "not a git repository (or any",
-    "is not a symbolic ref",
-    "invalid object name",
-    "does not exist in",
-    "exists on disk, but not in",
-];
+pub const GIT_ABSENT: [&str; 5] =
+    ["not a git repository (or any", "is not a symbolic ref", "invalid object name", "does not exist in", "exists on disk, but not in"];
 
 /// git's second line when repository discovery stops at a mount point (the first: `not a git repository (or any parent
 /// up to mount point <dir>)`).
@@ -69,15 +73,8 @@ pub fn git_absent(stderr: &str) -> bool {
 }
 
 /// The caller's repository-selecting variables: a `git` child never gets them, so `-C <dir>` alone picks the repository.
-pub const GIT_ENV_CLEARED: [&str; 7] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_NAMESPACE",
-    "GIT_COMMON_DIR",
-];
+pub const GIT_ENV_CLEARED: [&str; 7] =
+    ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_COMMON_DIR"];
 
 /// `git` with [`GIT_ENV_CLEARED`] and every `GIT_CONFIG*` variable removed and `LC_ALL=C` (the [`GIT_ABSENT`] messages
 /// are matched in English); environment on the child only.
@@ -110,11 +107,7 @@ pub fn kill_group(child: &std::process::Child) {
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
 }
 
@@ -132,9 +125,7 @@ pub fn kill_tree(child: &mut std::process::Child) {
 pub fn exited_unreaped(child: &std::process::Child) -> std::io::Result<bool> {
     // SAFETY: `siginfo_t` is plain data, valid when zeroed; `waitid` writes only into `info`.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    let r = unsafe {
-        libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT)
-    };
+    let r = unsafe { libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
     if r == -1 {
         return Err(std::io::Error::last_os_error());
     }
@@ -190,13 +181,7 @@ pub(crate) fn output_larger(cap: usize) -> String {
 /// when it does not start, does not finish by `deadline` (the child is killed and its pipe readers, which a grandchild
 /// may hold open, are left behind) or its stdout cannot be read. With `cap`, zygo keeps at most `cap` bytes of stdout:
 /// past that it stops the read, kills and reaps the child and gives [`output_larger`] (R§6.1 step 4).
-pub(crate) fn git_out_with(
-    git: Command,
-    repo: &Path,
-    args: &[&str],
-    deadline: Instant,
-    cap: Option<usize>,
-) -> Result<GitOut, String> {
+pub(crate) fn git_out_with(git: Command, repo: &Path, args: &[&str], deadline: Instant, cap: Option<usize>) -> Result<GitOut, String> {
     match run_capped(git, repo, args, deadline, cap)? {
         Ran::Done(o) => Ok(o),
         Ran::Larger(head) => Err(output_larger(head.len() - 1)),
@@ -204,13 +189,7 @@ pub(crate) fn git_out_with(
 }
 
 /// [`git_out_with`], with a stdout past `cap` given as [`Ran::Larger`] and its first `cap + 1` bytes.
-pub(crate) fn run_capped(
-    mut git: Command,
-    repo: &Path,
-    args: &[&str],
-    deadline: Instant,
-    cap: Option<usize>,
-) -> Result<Ran, String> {
+pub(crate) fn run_capped(mut git: Command, repo: &Path, args: &[&str], deadline: Instant, cap: Option<usize>) -> Result<Ran, String> {
     let timed_out = || "timed out".to_string();
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
@@ -420,7 +399,11 @@ mod process_tests {
 
     /// A fake `git` for [`read_with`]: `sh -c <script> sh -C <dir> <call> <arg>...` run by [`run_capped`] with `envs`
     /// set, so `$3` is the git call and `$4` its first argument.
-    fn fake<'a>(script: &'a str, dir: &'a Path, envs: Vec<(&'a str, std::path::PathBuf)>) -> impl Fn(&[&str], Instant, Option<usize>) -> Result<Ran, String> + 'a {
+    fn fake<'a>(
+        script: &'a str,
+        dir: &'a Path,
+        envs: Vec<(&'a str, std::path::PathBuf)>,
+    ) -> impl Fn(&[&str], Instant, Option<usize>) -> Result<Ran, String> + 'a {
         move |args: &[&str], deadline: Instant, cap: Option<usize>| {
             let mut c = Command::new("sh");
             c.args(["-c", script, "sh"]);
@@ -536,7 +519,7 @@ mod process_tests {
     }
 
     #[test] // §13.5 note 2026-11-19 (FX-43 review F1): the calls share the budget, so a slow first call leaves the
-            // second call only the rest of it
+    // second call only the rest of it
     #[ignore = "timing: two fake git calls of 0.6 s each against one 1 s deadline"]
     fn repo_file_calls_share_one_budget() {
         let dir = tempfile::tempdir().unwrap();

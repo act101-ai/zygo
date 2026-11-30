@@ -28,11 +28,7 @@ impl WorkItem {
     /// The §13.1 unit id: `<source>:<segment>`, each id character outside `[A-Za-z0-9._-]` is `-`.
     /// A segment over 48 characters keeps its first 39, then `-` and 8 hex of its SHA-256.
     pub fn unit(&self) -> String {
-        let mut seg: String = self
-            .id
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' })
-            .collect();
+        let mut seg: String = self.id.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).collect();
         if !seg.starts_with(|c: char| c.is_ascii_alphanumeric()) {
             seg.insert(0, 'x');
         }
@@ -174,8 +170,9 @@ pub fn clear_with_budget(repo: &Path, budget: Duration) -> Result<()> {
 pub fn stderr_lines(item: Option<&WorkItem>, notes: &[String]) -> Vec<String> {
     let mut v = notes.to_vec();
     if let Some(i) = item
-        && let Some(r) = &i.lookup_failed {
-            v.push(format!("zygo: work item lookup failed for {}: {r}", i.id));
-        }
+        && let Some(r) = &i.lookup_failed
+    {
+        v.push(format!("zygo: work item lookup failed for {}: {r}", i.id));
+    }
     v
 }

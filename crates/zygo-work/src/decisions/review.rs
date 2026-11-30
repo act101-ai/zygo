@@ -25,11 +25,7 @@ impl Queue {
         let inv = inverse_of(records, true);
         let mut pairs: Vec<(usize, String)> = records
             .iter()
-            .filter(|r| {
-                r.status == Status::Open
-                    && kind.is_none_or(|k| r.kind == k)
-                    && unit_prefix.is_none_or(|p| r.unit.starts_with(p))
-            })
+            .filter(|r| r.status == Status::Open && kind.is_none_or(|k| r.kind == k) && unit_prefix.is_none_or(|p| r.unit.starts_with(p)))
             .map(|r| (count_in(&inv, &r.id), r.id.clone()))
             .collect();
         pairs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));

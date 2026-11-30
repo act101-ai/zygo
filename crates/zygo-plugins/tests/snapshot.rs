@@ -59,7 +59,9 @@ fn embedded_has_one_command_per_verb() {
 #[test]
 fn embedded_plugin_passes_the_check_and_has_no_code() {
     let fx = Fx::new();
-    for (n, b) in embedded::files() { fx.write(&n, b); }
+    for (n, b) in embedded::files() {
+        fx.write(&n, b);
+    }
     let r = check_dir(&fx.0);
     assert!(r.ok(), "{}", r.render());
     assert_eq!(r.plugins[0].name, "zygo");
@@ -83,11 +85,23 @@ fn embedded_skill_covers_the_cli() {
 const CMD: &str = "---\ndescription: Go\n---\nGo.\n";
 const AGENT: &str = "---\nname: rev\ndescription: Reviews\n---\nReview.\n";
 
-fn code(name: &'static str) -> PluginSpec { PluginSpec::new(name).file("scripts/run.sh", "echo one\n") }
-fn approve_line(p: &str) -> String { format!("plugin team:{p}: code needs approval; run zygo plugins approve team:{p}") }
-fn empty_dir(fx: &Fx, name: &str) -> PathBuf { let d = fx.path(name); std::fs::create_dir_all(&d).unwrap(); d }
-fn user(fx: &Fx, plugins: &[&str]) -> String { mp("team", &origin_src(fx), "v1.0.0", None, plugins) }
-fn mcp(servers: serde_json::Value) -> String { serde_json::json!({ "mcpServers": servers }).to_string() }
+fn code(name: &'static str) -> PluginSpec {
+    PluginSpec::new(name).file("scripts/run.sh", "echo one\n")
+}
+fn approve_line(p: &str) -> String {
+    format!("plugin team:{p}: code needs approval; run zygo plugins approve team:{p}")
+}
+fn empty_dir(fx: &Fx, name: &str) -> PathBuf {
+    let d = fx.path(name);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+fn user(fx: &Fx, plugins: &[&str]) -> String {
+    mp("team", &origin_src(fx), "v1.0.0", None, plugins)
+}
+fn mcp(servers: serde_json::Value) -> String {
+    serde_json::json!({ "mcpServers": servers }).to_string()
+}
 fn keys(path: &std::path::Path) -> Vec<String> {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let m = v.get("mcpServers").unwrap_or(&v);
@@ -103,13 +117,24 @@ fn claude_snapshot_has_plugin_dirs_and_the_embedded_plugin() {
     let s = snap(&paths, &session, "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), None).unwrap();
     let mut want: std::collections::BTreeSet<String> = embedded::files().into_iter().map(|(n, _)| format!("plugins/zygo/{n}")).collect();
     assert_eq!(want.len(), 21);
-    want.extend(["plugins/demo/.claude-plugin/plugin.json", "plugins/demo/skills/hello/SKILL.md", "plugins/demo/commands/go.md", "plugins/demo/agents/rev.md"].map(String::from));
+    want.extend(
+        [
+            "plugins/demo/.claude-plugin/plugin.json",
+            "plugins/demo/skills/hello/SKILL.md",
+            "plugins/demo/commands/go.md",
+            "plugins/demo/agents/rev.md",
+        ]
+        .map(String::from),
+    );
     assert_eq!(tree(&session), want);
     assert_eq!(s.plugins.len(), 2);
     assert_eq!((s.plugins[0].name.as_str(), s.plugins[0].marketplace.as_str()), ("zygo", "embedded"));
     let d = &s.plugins[1];
     assert_eq!((d.marketplace.as_str(), d.name.as_str()), ("team", "demo"));
-    assert_eq!((d.skills.clone(), d.commands.clone(), d.agents.clone(), d.mcp.clone()), (vec!["hello".to_string()], vec!["go".to_string()], vec!["rev".to_string()], vec![]));
+    assert_eq!(
+        (d.skills.clone(), d.commands.clone(), d.agents.clone(), d.mcp.clone()),
+        (vec!["hello".to_string()], vec!["go".to_string()], vec!["rev".to_string()], vec![])
+    );
     assert_eq!(s.plugin_dirs(), vec![session.join("plugins/zygo"), session.join("plugins/demo")]);
     assert!(s.lines.is_empty() && s.details.is_empty());
 }
@@ -259,7 +284,9 @@ fn missing_mcp_command_is_left_out_with_one_line() {
     let plain = PluginSpec::new("plain").file(".mcp.json", mcp(serde_json::json!({"nav": {"command": "zygo-no-such-cmd"}})));
     let flat_p = PluginSpec::new("flat").file(".mcp.json", &flat);
     let (paths, cfg) = stored(&fx, &[demo, flat_p, plain], "");
-    for p in ["demo", "flat", "plain"] { approve(&paths, "team", p); }
+    for p in ["demo", "flat", "plain"] {
+        approve(&paths, "team", p);
+    }
     let sel = selection(&cfg, None);
     let empty = empty_dir(&fx, "empty");
     let s = snap(&paths, &fx.path("session"), "claude-code".parse::<Agent>().unwrap(), &sel, Some(empty.as_os_str())).unwrap();
@@ -267,11 +294,14 @@ fn missing_mcp_command_is_left_out_with_one_line() {
     assert_eq!(keys(&fx.path("session/plugins/demo/.mcp.json")), ["ok", "web"]);
     let d = s.plugins.iter().find(|p| p.name == "demo").unwrap();
     assert_eq!(d.mcp, ["ok", "web"]);
-    assert_eq!(s.lines, vec![
-        "plugin team:demo: zygo-no-such-cmd not found (https://example.test/nav)".to_string(),
-        "plugin team:flat: zygo-no-such-cmd not found".to_string(),
-        "plugin team:plain: zygo-no-such-cmd not found".to_string(),
-    ]);
+    assert_eq!(
+        s.lines,
+        vec![
+            "plugin team:demo: zygo-no-such-cmd not found (https://example.test/nav)".to_string(),
+            "plugin team:flat: zygo-no-such-cmd not found".to_string(),
+            "plugin team:plain: zygo-no-such-cmd not found".to_string(),
+        ]
+    );
     assert!(s.details.is_empty());
     let source = std::fs::read(fx.path("origin/plugins/demo/.mcp.json")).unwrap();
     assert_eq!(std::fs::read(paths.plugin_store.join("team/demo/1.0.0/.mcp.json")).unwrap(), source);
@@ -425,10 +455,8 @@ fn busy_store_lock_still_delivers_the_embedded_plugin() {
 fn launch_lines_are_only_the_spec_lines() {
     let fx = Fx::new();
     let mcpm = PluginSpec::new("mcpm").file(".mcp.json", mcp(serde_json::json!({"nav": {"command": "zygo-no-such-cmd"}})));
-    let (paths, _) = stored_multi(&fx, &[
-        ("team", &[PluginSpec::new("demo"), mcpm, code("needs"), code("tamper")]),
-        ("zz", &[PluginSpec::new("demo")]),
-    ], "");
+    let (paths, _) =
+        stored_multi(&fx, &[("team", &[PluginSpec::new("demo"), mcpm, code("needs"), code("tamper")]), ("zz", &[PluginSpec::new("demo")])], "");
     plant_zygo(&paths);
     approve(&paths, "team", "tamper");
     approve(&paths, "team", "mcpm");
@@ -436,20 +464,23 @@ fn launch_lines_are_only_the_spec_lines() {
     let mut b = std::fs::read(&f).unwrap();
     b.push(b'x');
     std::fs::write(&f, b).unwrap();
-    let cfg = merged(&fx, &(mp("team", &origin_src(&fx), "v1.0.0", None, &["demo", "mcpm", "needs", "tamper", "zygo"])
-        + &mp("zz", &fx.path("origin-zz").display().to_string(), "v1.0.0", None, &["demo"])), None);
+    let cfg = merged(
+        &fx,
+        &(mp("team", &origin_src(&fx), "v1.0.0", None, &["demo", "mcpm", "needs", "tamper", "zygo"])
+            + &mp("zz", &fx.path("origin-zz").display().to_string(), "v1.0.0", None, &["demo"])),
+        None,
+    );
     let empty = empty_dir(&fx, "empty");
     let s = snap(&paths, &fx.path("session"), "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), Some(empty.as_os_str())).unwrap();
-    assert_eq!(s.lines, vec![
-        approve_line("needs"),
-        "plugin team:mcpm: zygo-no-such-cmd not found".to_string(),
-        "plugins: partial".to_string(),
-    ]);
-    assert_eq!(s.details, vec![
-        "plugin team:tamper: store copy differs from its manifest; run zygo plugins sync".to_string(),
-        "plugin team:zygo: name zygo is reserved".to_string(),
-        "plugin zz:demo: name already delivered from team".to_string(),
-    ]);
+    assert_eq!(s.lines, vec![approve_line("needs"), "plugin team:mcpm: zygo-no-such-cmd not found".to_string(), "plugins: partial".to_string(),]);
+    assert_eq!(
+        s.details,
+        vec![
+            "plugin team:tamper: store copy differs from its manifest; run zygo plugins sync".to_string(),
+            "plugin team:zygo: name zygo is reserved".to_string(),
+            "plugin zz:demo: name already delivered from team".to_string(),
+        ]
+    );
 }
 
 // ---- Task 3: list ----
@@ -488,9 +519,11 @@ fn list_shows_needs_approval_changed_missing_and_details() {
 
     // team pre-approval counts only on the full triple
     let d = digest(&paths, "team", "demo");
-    let team = |plugin: &str, digest: &str| mp("team", &origin_src(&fx), "v1.0.0", None, &["demo"])
-        + &format!("approvals = [{{ plugin = \"{plugin}\", digest = \"{digest}\" }}]\n");
-    for (plugin, dg, want) in [("demo", d.as_str(), "approved"), ("demo", &"0".repeat(64), "needs approval"), ("other", d.as_str(), "needs approval")] {
+    let team = |plugin: &str, digest: &str| {
+        mp("team", &origin_src(&fx), "v1.0.0", None, &["demo"]) + &format!("approvals = [{{ plugin = \"{plugin}\", digest = \"{digest}\" }}]\n")
+    };
+    for (plugin, dg, want) in [("demo", d.as_str(), "approved"), ("demo", &"0".repeat(64), "needs approval"), ("other", d.as_str(), "needs approval")]
+    {
         let c = merged(&fx, "", Some(&team(plugin, dg)));
         assert_eq!(list(&c, None, &paths, p)[0], row(want), "{plugin} {dg}");
     }
@@ -529,7 +562,8 @@ const FORGED_ESC: &str = "\\nplugin team:demo: forged\\u{1b}[2K";
 
 fn forged_demo() -> PluginSpec {
     let pj = serde_json::json!({"name": "demo", "version": "1.0.0", "description": "Demo plugin", "license": "MIT",
-        "homepage": format!("https://example.test/nav{FORGED}")}).to_string();
+        "homepage": format!("https://example.test/nav{FORGED}")})
+    .to_string();
     let servers = serde_json::json!({ format!("nav{FORGED}"): {"command": format!("zygo-no-such-cmd{FORGED}")} });
     PluginSpec::new("demo").file(".claude-plugin/plugin.json", pj).file(".mcp.json", mcp(servers))
 }
@@ -637,7 +671,9 @@ fn mcp_rewrite_keeps_key_order_and_number_text() {
     let fx = Fx::new();
     let big = "123456789012345678901234567890";
     let exe = serde_json::to_string(&exe()).unwrap();
-    let text = format!(r#"{{"mcpServers":{{"zeta":{{"command":{exe},"timeout":{big}}},"gone":{{"command":"zygo-no-such-cmd"}},"alpha":{{"command":{exe},"args":["a"]}}}}}}"#);
+    let text = format!(
+        r#"{{"mcpServers":{{"zeta":{{"command":{exe},"timeout":{big}}},"gone":{{"command":"zygo-no-such-cmd"}},"alpha":{{"command":{exe},"args":["a"]}}}}}}"#
+    );
     let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo").file(".mcp.json", &text)], "");
     approve(&paths, "team", "demo");
     let empty = empty_dir(&fx, "empty");
@@ -687,7 +723,11 @@ fn a_leaf_that_already_exists_is_not_written_through() {
     let folds = paths.plugin_store.join("team/demo/1.0.0/skills/hello/skill.md").exists();
     let s = snap(&paths, &fx.path("session"), "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), None).unwrap();
     assert!(!fx.path("session/plugins/demo").exists());
-    let want = if folds { "plugin team:demo: cannot write the session snapshot" } else { "plugin team:demo: store copy differs from its manifest; run zygo plugins sync" };
+    let want = if folds {
+        "plugin team:demo: cannot write the session snapshot"
+    } else {
+        "plugin team:demo: store copy differs from its manifest; run zygo plugins sync"
+    };
     assert_eq!(s.details, vec![want]);
 }
 
@@ -695,7 +735,9 @@ fn a_leaf_that_already_exists_is_not_written_through() {
 fn stale_session_plugins_are_removed() {
     let fx = Fx::new();
     let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo")], "");
-    for f in ["session/plugins/demo/stale.txt", "session/plugins/gone/skills/old/SKILL.md", "session/plugins/zygo/old.md"] { fx.write(f, "x"); }
+    for f in ["session/plugins/demo/stale.txt", "session/plugins/gone/skills/old/SKILL.md", "session/plugins/zygo/old.md"] {
+        fx.write(f, "x");
+    }
     let session = fx.path("session");
     snap(&paths, &session, "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), None).unwrap();
     let mut want: std::collections::BTreeSet<String> = embedded::files().into_iter().map(|(n, _)| format!("plugins/zygo/{n}")).collect();
@@ -714,7 +756,9 @@ fn relative_path_entries_are_not_searched() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        for p in [root.join(fake), root.join("bin").join(fake)] { std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap(); }
+        for p in [root.join(fake), root.join("bin").join(fake)] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
     let joined = std::env::join_paths([".", "", "bin"]).unwrap();
     for p in [OsStr::new("."), OsStr::new(""), OsStr::new("bin"), joined.as_os_str()] {

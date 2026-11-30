@@ -18,8 +18,8 @@ mod unix {
     use zygo_workspace::mail::{mail_dir, store, BODY_MAX};
     use zygo_workspace::state::{MemberRecord, Workspace};
 
-    use crate::common::write_stdin;
     use crate::common::workspace::{Harness, WS_ID};
+    use crate::common::write_stdin;
     use crate::e2e::set_mtime;
 
     const KEY: &str = "kaaaaaaaa";
@@ -34,7 +34,8 @@ mod unix {
     fn ws(h: &Harness) -> Workspace {
         h.seed(WS_ID, &mut |w| {
             for (k, n) in [(KEY, "elena"), (KEY2, "bob")] {
-                w.members.insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
+                w.members
+                    .insert(k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
             }
         })
     }
@@ -45,8 +46,7 @@ mod unix {
 
     /// Fixture mail from `cli` at `T0 + n s`; returns the id.
     fn put(h: &Harness, w: &Workspace, to: &str, subject: &str, body: &str, n: u64) -> String {
-        let r = zygo_workspace::mail::send(&h.paths, w, None, to, subject, body, &MailConfig::default(), t0() + Duration::from_secs(n))
-            .unwrap();
+        let r = zygo_workspace::mail::send(&h.paths, w, None, to, subject, body, &MailConfig::default(), t0() + Duration::from_secs(n)).unwrap();
         assert!(r.refused.is_empty());
         r.sent[0].id.clone()
     }
@@ -87,10 +87,7 @@ mod unix {
         assert_eq!(o.status.code(), Some(0), "{}", err(&o));
         let m = store::read(&dir(&h), KEY, 10).unwrap();
         assert_eq!(m.len(), 1);
-        assert_eq!(
-            (m[0].from.as_str(), m[0].to.as_str(), m[0].subject.as_str(), m[0].body.as_str()),
-            ("cli", "elena", "hi", "line1\nline2")
-        );
+        assert_eq!((m[0].from.as_str(), m[0].to.as_str(), m[0].subject.as_str(), m[0].body.as_str()), ("cli", "elena", "hi", "line1\nline2"));
         assert_eq!(out(&o), format!("sent {} to elena\n", m[0].id));
         let o = run_in(&h, &["mail", "send", "elena", "-"], &[], b"from stdin");
         assert_eq!(o.status.code(), Some(0), "{}", err(&o));
@@ -301,7 +298,8 @@ mod unix {
         // Hand starts can give one name to two panes; the record holds nothing more than the name.
         let w = h.seed(WS_ID, &mut |w| {
             for k in [KEY, KEY2] {
-                w.members.insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
+                w.members
+                    .insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
             }
         });
         put(&h, &w, KEY, "s1", "b1", 1);
@@ -318,7 +316,8 @@ mod unix {
     fn twins(h: &Harness) -> (String, String) {
         let w = h.seed(WS_ID, &mut |w| {
             for k in [KEY, KEY2] {
-                w.members.insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
+                w.members
+                    .insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
             }
         });
         (put(h, &w, KEY, "s1", "b1", 1), put(h, &w, KEY2, "s2", "b2", 2))
@@ -540,8 +539,7 @@ mod unix {
         let h = Harness::no_tmux();
         let _w = ws(&h);
         let parse = |argv: &[&str]| {
-            MailArgs::from_arg_matches(&MailArgs::augment_args(clap::Command::new("mail")).try_get_matches_from(argv).unwrap())
-                .unwrap()
+            MailArgs::from_arg_matches(&MailArgs::augment_args(clap::Command::new("mail")).try_get_matches_from(argv).unwrap()).unwrap()
         };
         match parse(&["mail", "watch"]).sub {
             Some(MailCmd::Watch { name: None, timeout }) => {
@@ -665,7 +663,8 @@ mod unix {
         // Hand starts can give one name to two panes; the record holds nothing more than the name.
         h.seed(WS_ID, &mut |w| {
             for k in [KEY, KEY2] {
-                w.members.insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
+                w.members
+                    .insert(k.to_string(), MemberRecord { name: Some("twin".into()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
             }
         });
         let o = run(&h, &["mail", "watch", "twin", "--timeout", "0s"], &[]);

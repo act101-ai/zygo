@@ -81,17 +81,10 @@ fn read_unreadable_file_is_an_error_naming_the_file() {
 #[test]
 fn read_takes_known_fields_and_drops_unknown_ones() {
     let (_t, d) = dir();
-    fs::write(d.activity_json(), br#"{"version":1,"busy":true,"running":{"agent-id-1":"pw-sub"},"updated_at":7,"x":1}"#)
-        .unwrap();
+    fs::write(d.activity_json(), br#"{"version":1,"busy":true,"running":{"agent-id-1":"pw-sub"},"updated_at":7,"x":1}"#).unwrap();
     assert_eq!(
         activity::read(&d).unwrap(),
-        Activity {
-            version: 1,
-            busy: true,
-            running: BTreeMap::from([("agent-id-1".into(), "pw-sub".into())]),
-            updated_at: 7,
-            tools_running: 0
-        }
+        Activity { version: 1, busy: true, running: BTreeMap::from([("agent-id-1".into(), "pw-sub".into())]), updated_at: 7, tools_running: 0 }
     );
 }
 
@@ -99,10 +92,7 @@ fn read_takes_known_fields_and_drops_unknown_ones() {
 fn read_of_a_newer_version_reads_its_known_fields() {
     let (_t, d) = dir();
     fs::write(d.activity_json(), br#"{"version":2,"busy":true,"running":{},"updated_at":5,"phase":"x"}"#).unwrap();
-    assert_eq!(
-        activity::read(&d).unwrap(),
-        Activity { version: 2, busy: true, running: BTreeMap::new(), updated_at: 5, tools_running: 0 }
-    );
+    assert_eq!(activity::read(&d).unwrap(), Activity { version: 2, busy: true, running: BTreeMap::new(), updated_at: 5, tools_running: 0 });
 }
 
 #[test]
@@ -171,8 +161,7 @@ fn update_refuses_a_newer_version_and_writes_nothing() {
 #[test]
 fn update_gives_up_after_its_bound_when_the_lock_is_held() {
     let (_t, d) = dir();
-    let held =
-        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.activity_lock()).unwrap();
+    let held = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.activity_lock()).unwrap();
     fs4::FileExt::try_lock(&held).unwrap();
     let start = Instant::now();
     let e = activity::update(&d, Duration::from_millis(50), &mut |a| a.busy = true).unwrap_err();
@@ -326,20 +315,13 @@ fn read_of_a_newer_file_with_new_field_types_takes_its_known_fields() {
 fn read_of_a_version_that_is_not_an_integer_takes_the_known_fields_as_newest() {
     let (_t, d) = dir();
     fs::write(d.activity_json(), P2).unwrap();
-    assert_eq!(
-        activity::read(&d).unwrap(),
-        Activity { version: u32::MAX, busy: false, running: a1_pw_sub(), updated_at: 5, tools_running: 0 }
-    );
+    assert_eq!(activity::read(&d).unwrap(), Activity { version: u32::MAX, busy: false, running: a1_pw_sub(), updated_at: 5, tools_running: 0 });
 }
 
 #[test]
 fn read_of_a_newer_file_takes_fields_of_other_types_leniently() {
     let (_t, d) = dir();
-    fs::write(
-        d.activity_json(),
-        br#"{"version":3,"busy":"yes","running":{"a":"t","b":{"type":7},"c":[1]},"updated_at":"x"}"#,
-    )
-    .unwrap();
+    fs::write(d.activity_json(), br#"{"version":3,"busy":"yes","running":{"a":"t","b":{"type":7},"c":[1]},"updated_at":"x"}"#).unwrap();
     let running = BTreeMap::from([("a".into(), "t".into()), ("b".into(), String::new()), ("c".into(), String::new())]);
     assert_eq!(activity::read(&d).unwrap(), Activity { version: 3, busy: true, running, updated_at: 0, tools_running: 0 });
 }
@@ -436,7 +418,8 @@ fn update_refuses_a_result_larger_than_the_read_limit() {
     assert!(a.busy && a.tools_running == 1 && a.running.is_empty());
     // A result of exactly the limit is still written; one byte more is not. `updated_at` has 10 digits until 2286.
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    let probe = Activity { busy: true, tools_running: 1, updated_at: now, running: BTreeMap::from([("a".into(), "t".into())]), ..Activity::default() };
+    let probe =
+        Activity { busy: true, tools_running: 1, updated_at: now, running: BTreeMap::from([("a".into(), "t".into())]), ..Activity::default() };
     let n = (1 << 20) - serde_json::to_vec(&probe).unwrap().len() + 1;
     let over = "y".repeat(n + 1);
     assert!(activity::update(&d, S10, &mut |a| a.subagent_start(&over, "t")).is_err());
@@ -489,8 +472,7 @@ fn update_errors_of_the_files_are_file_conditions_and_the_others_are_not() {
     let id = "x".repeat(2 << 20);
     let e = activity::update(&d, S10, &mut |a| a.subagent_start(&id, "t")).unwrap_err();
     assert!(!e.is::<activity::FileCondition>(), "{e:#}");
-    let held =
-        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.activity_lock()).unwrap();
+    let held = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.activity_lock()).unwrap();
     fs4::FileExt::try_lock(&held).unwrap();
     let e = activity::update(&d, Duration::from_millis(50), &mut |a| a.busy = true).unwrap_err();
     assert!(!e.is::<activity::FileCondition>(), "{e:#}");
@@ -543,8 +525,7 @@ fn update_in_a_read_only_folder_is_a_file_condition() {
 #[test]
 #[ignore]
 fn writer_helper() {
-    let (Some(root), Ok(prefix)) = (std::env::var_os("ZYGO_W9_WRITER_DIR"), std::env::var("ZYGO_W9_WRITER_PREFIX"))
-    else {
+    let (Some(root), Ok(prefix)) = (std::env::var_os("ZYGO_W9_WRITER_DIR"), std::env::var("ZYGO_W9_WRITER_PREFIX")) else {
         return;
     };
     let root = PathBuf::from(root);
@@ -554,9 +535,7 @@ fn writer_helper() {
         std::thread::sleep(Duration::from_millis(1));
     }
     let d = SessionDir::new(root);
-    let ok = (0..100)
-        .filter(|i| activity::update(&d, Duration::MAX, &mut |a| a.subagent_start(&format!("{prefix}{i}"), "pw-sub")).is_ok())
-        .count();
+    let ok = (0..100).filter(|i| activity::update(&d, Duration::MAX, &mut |a| a.subagent_start(&format!("{prefix}{i}"), "pw-sub")).is_ok()).count();
     println!("W9_OK {prefix} {ok}");
 }
 
@@ -607,8 +586,7 @@ fn activity_fifo_and_link_are_errors_without_a_wait() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let r = activity::read(&d).map_err(|e| format!("{e:#}"));
-            let u = activity::update(&d, LOCK_BOUND, &mut |a| a.busy = true)
-                .map_err(|e| (e.is::<activity::FileCondition>(), format!("{e:#}")));
+            let u = activity::update(&d, LOCK_BOUND, &mut |a| a.busy = true).map_err(|e| (e.is::<activity::FileCondition>(), format!("{e:#}")));
             let _ = tx.send((r, u));
         });
         rx.recv_timeout(Duration::from_secs(5)).expect("read or update waited")
@@ -675,8 +653,7 @@ fn activity_socket_is_not_a_regular_file() {
 #[ignore = "timing: asserts each refusal takes under 500 ms"]
 fn update_refuses_a_link_or_fifo_before_the_lock() {
     let (t, d) = dir();
-    let held =
-        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.activity_lock()).unwrap();
+    let held = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.activity_lock()).unwrap();
     fs4::FileExt::try_lock(&held).unwrap();
     let act = d.activity_json().display().to_string();
     let outside = t.path().join("outside.json");
@@ -734,13 +711,7 @@ fn update_refuses_a_fifo_or_link_that_appears_while_it_waits_for_the_lock() {
     for case in ["fifo", "link"] {
         // A regular file at activity.json, so the check before the lock passes.
         fs::write(d.activity_json(), body).unwrap();
-        let held = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(d.activity_lock())
-            .unwrap();
+        let held = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.activity_lock()).unwrap();
         fs4::FileExt::try_lock(&held).unwrap();
         let called = Arc::new(AtomicBool::new(false));
         let (d2, called2) = (d.clone(), called.clone());

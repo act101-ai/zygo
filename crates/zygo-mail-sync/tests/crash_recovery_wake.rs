@@ -27,7 +27,9 @@ use zygo_workspace::state::Workspace;
 /// The tests of this file run one at a time: each runs git children and takes sync locks, and a child that another
 /// thread starts holds a copy of each open file description until its exec (see `sync_pass.rs`, `SPAWNS`).
 static ONE: Mutex<()> = Mutex::new(());
-fn one_at_a_time() -> MutexGuard<'static, ()> { ONE.lock().unwrap_or_else(|e| e.into_inner()) }
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// 2023-11-14T22:13:20Z.
 const T0: u64 = 1_700_000_000;
@@ -39,19 +41,27 @@ const WAKE_GAP: u64 = 30;
 /// The injected clock: `now()` gives `UNIX_EPOCH + secs`.
 struct Clock(Arc<AtomicU64>);
 impl env::Clock for Clock {
-    fn now(&self) -> SystemTime { UNIX_EPOCH + Duration::from_secs(self.0.load(Ordering::SeqCst)) }
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(self.0.load(Ordering::SeqCst))
+    }
 }
 
 struct Says(Verdict);
 impl env::Probe for Says {
-    fn probe(&self, _: &str) -> Verdict { self.0.clone() }
+    fn probe(&self, _: &str) -> Verdict {
+        self.0.clone()
+    }
 }
 
 /// The crash seam: `Err(Crash(point))` at the first call at `point`; `None` never stops.
 struct CrashAt(Option<&'static str>, Mutex<bool>);
 impl CrashAt {
-    fn none() -> CrashAt { CrashAt(None, Mutex::new(false)) }
-    fn at(point: &'static str) -> CrashAt { CrashAt(Some(point), Mutex::new(false)) }
+    fn none() -> CrashAt {
+        CrashAt(None, Mutex::new(false))
+    }
+    fn at(point: &'static str) -> CrashAt {
+        CrashAt(Some(point), Mutex::new(false))
+    }
 }
 impl Seam for CrashAt {
     fn at(&self, p: &'static str) -> Result<(), Crash> {
@@ -66,14 +76,20 @@ impl Seam for CrashAt {
 
 struct NoSpawn;
 impl Spawner for NoSpawn {
-    fn spawn_sync(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The idle rule of a wake: fixed, with the clock of the sync.
 struct Idle(bool, SystemTime);
 impl IdleProbe for Idle {
-    fn idle(&self, _: &Path) -> bool { self.0 }
-    fn now(&self) -> SystemTime { self.1 }
+    fn idle(&self, _: &Path) -> bool {
+        self.0
+    }
+    fn now(&self) -> SystemTime {
+        self.1
+    }
 }
 
 type Typed = Arc<Mutex<Vec<(String, String)>>>;
@@ -85,40 +101,94 @@ struct StubMux {
     typed: Typed,
 }
 impl Multiplexer for StubMux {
-    fn socket(&self) -> Option<&Path> { None }
-    fn version(&self) -> Result<(u32, u32), MuxError> { unreachable!() }
-    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> { unreachable!() }
-    fn session_exists(&self, _: &str) -> SessionAnswer { unreachable!() }
-    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> { unreachable!() }
-    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> { unreachable!() }
-    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn show_session_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> { Ok(Some(WS_ID.into())) }
-    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> { unreachable!() }
-    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> { unreachable!() }
-    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> { unreachable!() }
-    fn select_pane(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn zoom(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
+    fn socket(&self) -> Option<&Path> {
+        None
+    }
+    fn version(&self) -> Result<(u32, u32), MuxError> {
+        unreachable!()
+    }
+    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> {
+        unreachable!()
+    }
+    fn session_exists(&self, _: &str) -> SessionAnswer {
+        unreachable!()
+    }
+    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> {
+        unreachable!()
+    }
+    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn show_session_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> {
+        Ok(Some(WS_ID.into()))
+    }
+    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> {
+        unreachable!()
+    }
+    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> {
+        unreachable!()
+    }
+    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn select_pane(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn zoom(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
     fn list_panes(&self, _: &str) -> Result<Vec<String>, MuxError> {
         Ok(vec![format!("0|w|1|l|80|24|1|0|%3|0|1|{}|/srv/app", self.key)])
     }
-    fn show_pane_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> { Ok(Some(self.key.clone())) }
-    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> { unreachable!() }
-    fn kill_session(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn attach(&self, _: &str) -> Result<i32, MuxError> { unreachable!() }
-    fn switch_client(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
+    fn show_pane_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> {
+        Ok(Some(self.key.clone()))
+    }
+    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> {
+        unreachable!()
+    }
+    fn kill_session(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn attach(&self, _: &str) -> Result<i32, MuxError> {
+        unreachable!()
+    }
+    fn switch_client(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
     fn send_keys_literal(&self, pane: &str, text: &str) -> Result<(), MuxError> {
         self.typed.lock().unwrap().push((pane.to_string(), text.to_string()));
         Ok(())
     }
-    fn send_enter(&self, _: &str) -> Result<(), MuxError> { Ok(()) }
+    fn send_enter(&self, _: &str) -> Result<(), MuxError> {
+        Ok(())
+    }
 }
 
 /// The wake seam: the M§7.3 wake of each key through a [`StubMux`] and a fixed idle rule.
@@ -159,18 +229,28 @@ fn pass_with(m: &Machine, seam: Box<dyn Seam>, secs: u64, typed: &Typed) -> Resu
 }
 
 /// One CLI pass of `m` with no seam at `T0`, and a wake that records nowhere a test reads.
-fn sync(m: &Machine) -> Report { pass(m, CrashAt::none(), T0, &Typed::default()).unwrap() }
+fn sync(m: &Machine) -> Report {
+    pass(m, CrashAt::none(), T0, &Typed::default()).unwrap()
+}
 
 /// One message from `alice` on `a` to `bob@b`, through the send path of MS-9, at `secs`.
 fn send(a: &Machine, secs: u64) -> Ulid {
-    let cfg = zygo_config::load(&LoadContext { paths: a.paths.clone(), repo: Some(a.root.clone()), team: None })
-        .unwrap()
-        .config;
+    let cfg = zygo_config::load(&LoadContext { paths: a.paths.clone(), repo: Some(a.root.clone()), team: None }).unwrap().config;
     let s = zygo_config::sync_for(&cfg, "app");
     let to = Address { name: "bob".into(), host: "b".into() };
-    zygo_mail_sync::outbox::send_remote_with(&a.sp(), s.as_ref(), Some("alice"), &to, "status", "hello", &cfg.redaction,
-        &a.root, UNIX_EPOCH + Duration::from_secs(secs), &DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() })
-        .unwrap()
+    zygo_mail_sync::outbox::send_remote_with(
+        &a.sp(),
+        s.as_ref(),
+        Some("alice"),
+        &to,
+        "status",
+        "hello",
+        &cfg.redaction,
+        &a.root,
+        UNIX_EPOCH + Duration::from_secs(secs),
+        &DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() },
+    )
+    .unwrap()
 }
 
 /// A remote, machine `a` (host `a`, member `alice`) and machine `b` (host `b`, member `bob`); B, A and B sync, so
@@ -200,10 +280,14 @@ fn in_new(b: &Machine, id: Ulid) -> usize {
     d.filter(|e| e.as_ref().unwrap().file_name().to_str() == Some(&format!("{id}.json"))).count()
 }
 
-fn wake_once() -> Vec<(String, String)> { vec![("%3".to_string(), WAKE_TEXT.to_string())] }
+fn wake_once() -> Vec<(String, String)> {
+    vec![("%3".to_string(), WAKE_TEXT.to_string())]
+}
 
 /// `mail/sync/state.json` of `b` as JSON (read as JSON, so this file builds and runs on the code before FX-30).
-fn state_json(b: &Machine) -> serde_json::Value { serde_json::from_slice(&fs::read(b.sp().state).unwrap()).unwrap() }
+fn state_json(b: &Machine) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(b.sp().state).unwrap()).unwrap()
+}
 
 /// The `pending_wake` map of `b`'s state.json; empty when the key is missing.
 fn pending_wake(b: &Machine) -> serde_json::Map<String, serde_json::Value> {
@@ -242,16 +326,24 @@ fn crash_recovery_counts_and_wakes_once(point: &'static str) {
 }
 
 #[test]
-fn crash_after_incoming_is_counted_and_woken_once() { crash_recovery_counts_and_wakes_once("after_incoming") }
+fn crash_after_incoming_is_counted_and_woken_once() {
+    crash_recovery_counts_and_wakes_once("after_incoming")
+}
 
 #[test]
-fn crash_after_log_is_counted_and_woken_once() { crash_recovery_counts_and_wakes_once("after_log") }
+fn crash_after_log_is_counted_and_woken_once() {
+    crash_recovery_counts_and_wakes_once("after_log")
+}
 
 #[test]
-fn crash_after_new_is_counted_and_woken_once() { crash_recovery_counts_and_wakes_once("after_new") }
+fn crash_after_new_is_counted_and_woken_once() {
+    crash_recovery_counts_and_wakes_once("after_new")
+}
 
 #[test]
-fn crash_after_ack_is_counted_and_woken_once() { crash_recovery_counts_and_wakes_once("after_ack") }
+fn crash_after_ack_is_counted_and_woken_once() {
+    crash_recovery_counts_and_wakes_once("after_ack")
+}
 
 #[test] // FX-30 author's call 3: a pending entry whose message never arrived is dropped, not counted
 fn pending_entry_whose_message_never_arrived_is_dropped() {
@@ -414,8 +506,7 @@ fn push_stops_after_the_wake_wake_once() {
     let typed = Typed::default();
     for k in 0..3u64 {
         let _back = BareBack(r.bare.clone());
-        let e = pass_with(&b, Box::new(BreakPush { bare: r.bare.clone(), crash: false }), T0 + 1000 + 120 * k, &typed)
-            .unwrap_err();
+        let e = pass_with(&b, Box::new(BreakPush { bare: r.bare.clone(), crash: false }), T0 + 1000 + 120 * k, &typed).unwrap_err();
         assert!(matches!(e, SyncError::Stopped { check, .. } if check != "seam"), "pass {k}: {e:?}");
         // Only the first pass delivers and counts. A stopped pass gives no Report, so its count shows in the record
         // it leaves: the step 10 write removed the counted entry.
@@ -507,8 +598,7 @@ fn staged_delivery_keeps_its_entry_until_counted() {
     assert_eq!(rep.delivered, 0);
     assert!(typed.lock().unwrap().is_empty());
     assert_eq!(incoming(&b), vec![format!("{BOB}.{id}.json")]);
-    assert_eq!(pending_wake(&b).get(&id.to_string()), Some(&serde_json::json!(BOB)),
-        "the pass end removed the entry of a delivery still staged");
+    assert_eq!(pending_wake(&b).get(&id.to_string()), Some(&serde_json::json!(BOB)), "the pass end removed the entry of a delivery still staged");
     // Pass 2: step 5 moves the staged file into `new/`, then the fetch fails, before the first round.
     {
         let _bare = BareBack(r.bare.clone());

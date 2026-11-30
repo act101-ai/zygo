@@ -341,8 +341,16 @@ fn claim(claimed: &mut BTreeMap<(&'static str, String), String>, d: &mut Deliver
     }
 }
 
-fn install_skills(dir: &Path, id: &str, plugin: &str, files: &Files, claimed: &mut BTreeMap<(&'static str, String), String>, d: &mut Delivery) -> anyhow::Result<()> {
-    let skills: BTreeSet<&str> = files.iter().filter_map(|(r, _, _)| r.strip_prefix("skills/")?.strip_suffix("/SKILL.md")).filter(|s| !s.contains('/')).collect();
+fn install_skills(
+    dir: &Path,
+    id: &str,
+    plugin: &str,
+    files: &Files,
+    claimed: &mut BTreeMap<(&'static str, String), String>,
+    d: &mut Delivery,
+) -> anyhow::Result<()> {
+    let skills: BTreeSet<&str> =
+        files.iter().filter_map(|(r, _, _)| r.strip_prefix("skills/")?.strip_suffix("/SKILL.md")).filter(|s| !s.contains('/')).collect();
     for skill in skills {
         let key = format!("{plugin}-{skill}");
         if !claim(claimed, d, "skill", &key, id) {
@@ -371,7 +379,11 @@ fn install_plugin(
     install_skills(dir, id, plugin, files, claimed, d)?;
     for (kind, folder) in [("agent", "agents"), ("command", "commands")] {
         for (rel, bytes, _) in files {
-            let Some(name) = rel.strip_prefix(folder).and_then(|r| r.strip_prefix('/')).and_then(|f| f.strip_suffix(".md")).filter(|n| !n.contains('/')) else { continue };
+            let Some(name) =
+                rel.strip_prefix(folder).and_then(|r| r.strip_prefix('/')).and_then(|f| f.strip_suffix(".md")).filter(|n| !n.contains('/'))
+            else {
+                continue;
+            };
             let key = format!("{plugin}-{name}");
             if !claim(claimed, d, kind, &key, id) {
                 continue;
@@ -420,8 +432,12 @@ fn install_plugin(
             continue;
         }
         let args = s.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-        let mut e = Map::from_iter([("type".to_string(), json!("local")), ("command".to_string(), json!(std::iter::once(command).chain(args).map(&sub).collect::<Vec<_>>()))]);
-        let env: Map<String, Value> = s.get("env").and_then(Value::as_object).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), json!(sub(v.as_str()?))))).collect();
+        let mut e = Map::from_iter([
+            ("type".to_string(), json!("local")),
+            ("command".to_string(), json!(std::iter::once(command).chain(args).map(&sub).collect::<Vec<_>>())),
+        ]);
+        let env: Map<String, Value> =
+            s.get("env").and_then(Value::as_object).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), json!(sub(v.as_str()?))))).collect();
         if !env.is_empty() {
             e.insert("environment".into(), Value::Object(env));
         }
@@ -533,8 +549,28 @@ impl AgentAdapter for OpenCode {
 
 /// OpenCode 1.18.16 subcommands other than `run` and their aliases (`opencode --help`); none accepts `--auto`.
 const NO_AUTO: [&str; 22] = [
-    "completion", "acp", "mcp", "attach", "debug", "providers", "auth", "agent", "upgrade", "uninstall", "serve", "web", "models", "stats",
-    "export", "import", "github", "pr", "session", "plugin", "plug", "db",
+    "completion",
+    "acp",
+    "mcp",
+    "attach",
+    "debug",
+    "providers",
+    "auth",
+    "agent",
+    "upgrade",
+    "uninstall",
+    "serve",
+    "web",
+    "models",
+    "stats",
+    "export",
+    "import",
+    "github",
+    "pr",
+    "session",
+    "plugin",
+    "plug",
+    "db",
 ];
 
 /// Puts `--auto` where OpenCode 1.18.16 accepts it: after `run`; first for the TUI; nowhere for any other subcommand or
@@ -641,9 +677,12 @@ fn conflict(v: &Value, names: &AgentNames) -> Option<String> {
         }
     }
     let agent = |n: &String, tail: &str| v.pointer(&format!("/agent/{n}{tail}")).is_some();
-    names.all.iter().find(|n| agent(n, "/model")).map(|n| format!("agent.{n}.model")).or_else(|| {
-        names.edit_deny.iter().find(|n| agent(n, "/permission/edit")).map(|n| format!("agent.{n}.permission.edit"))
-    })
+    names
+        .all
+        .iter()
+        .find(|n| agent(n, "/model"))
+        .map(|n| format!("agent.{n}.model"))
+        .or_else(|| names.edit_deny.iter().find(|n| agent(n, "/permission/edit")).map(|n| format!("agent.{n}.permission.edit")))
 }
 
 /// `text` without `//` and `/* */` comments and trailing commas, both outside strings.
@@ -668,9 +707,7 @@ fn strip_jsonc(text: &str) -> String {
                 in_str = true;
                 out.push(c);
             }
-            '/' if chars.peek() == Some(&'/') => {
-                while chars.next_if(|n| *n != '\n').is_some() {}
-            }
+            '/' if chars.peek() == Some(&'/') => while chars.next_if(|n| *n != '\n').is_some() {},
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
                 let mut prev = ' ';

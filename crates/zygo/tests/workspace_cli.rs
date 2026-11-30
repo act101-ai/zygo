@@ -102,12 +102,7 @@ fn w12_rows_parse_and_reach_the_library() {
     ];
     for (args, code, out, err) in rows {
         let o = zygo_in(h.path(), common::NO_MARKETPLACE, path.as_os_str(), args, &[]);
-        assert_eq!(
-            (o.status.code(), text(&o.stdout), text(&o.stderr)),
-            (Some(*code), out.to_string(), err.to_string()),
-            "zygo {}",
-            args.join(" ")
-        );
+        assert_eq!((o.status.code(), text(&o.stdout), text(&o.stderr)), (Some(*code), out.to_string(), err.to_string()), "zygo {}", args.join(" "));
     }
     common::assert_no_marketplace_sync(h.path());
 }
@@ -119,10 +114,7 @@ fn w12_down_refuses_a_bad_timeout_a_name_with_all_and_a_dash_name() {
     let h = tempfile::tempdir().unwrap();
     let path = empty_path(h.path());
     let o = zygo_in(h.path(), "", path.as_os_str(), &["down", "--timeout", "5x"], &[]);
-    assert_eq!(
-        (o.status.code(), text(&o.stderr)),
-        (Some(2), "zygo: bad --timeout value 5x: use <n>s, <n>m, <n>h or <n>d\n".to_string())
-    );
+    assert_eq!((o.status.code(), text(&o.stderr)), (Some(2), "zygo: bad --timeout value 5x: use <n>s, <n>m, <n>h or <n>d\n".to_string()));
     for args in [&["down", "--all", "app"][..], &["down", "-x"]] {
         let o = zygo_in(h.path(), "", path.as_os_str(), args, &[]);
         assert_eq!(o.status.code(), Some(2), "zygo {}", args.join(" "));
@@ -146,12 +138,7 @@ fn w12_names_reach_the_library_also_after_double_dash() {
     ];
     for (args, name) in rows {
         let o = zygo_in(h.path(), common::NO_MARKETPLACE, &path, args, &[]);
-        assert_eq!(
-            (o.status.code(), text(&o.stderr)),
-            (Some(1), format!("zygo: no workspace named {name}\n")),
-            "zygo {}",
-            args.join(" ")
-        );
+        assert_eq!((o.status.code(), text(&o.stderr)), (Some(1), format!("zygo: no workspace named {name}\n")), "zygo {}", args.join(" "));
     }
     common::assert_no_marketplace_sync(h.path());
 }
@@ -168,12 +155,7 @@ fn fix16_double_dash_names_reach_the_library() {
     for name in ["--", "-x"] {
         for args in [&["down", "--now", "--", name][..], &["up", "--no-attach", "--", name], &["ws", "forget", "--", name]] {
             let o = zygo_in(h.path(), common::NO_MARKETPLACE, &path, args, &[]);
-            assert_eq!(
-                (o.status.code(), text(&o.stderr)),
-                (Some(1), format!("zygo: no workspace named {name}\n")),
-                "zygo {}",
-                args.join(" ")
-            );
+            assert_eq!((o.status.code(), text(&o.stderr)), (Some(1), format!("zygo: no workspace named {name}\n")), "zygo {}", args.join(" "));
         }
     }
     common::assert_no_marketplace_sync(h.path());
@@ -252,10 +234,7 @@ fn ws_snapshot_with_an_invalid_id_prints_one_line_and_exits_0() {
     let h = tempfile::tempdir().unwrap();
     let path = empty_path(h.path());
     let o = zygo_in(h.path(), "", path.as_os_str(), &["ws", "snapshot", "--ws-id", "../x\u{1b}"], &[]);
-    assert_eq!(
-        (o.status.code(), text(&o.stdout), text(&o.stderr)),
-        (Some(0), String::new(), "zygo: invalid workspace id ../x\\u{1b}\n".to_string())
-    );
+    assert_eq!((o.status.code(), text(&o.stdout), text(&o.stderr)), (Some(0), String::new(), "zygo: invalid workspace id ../x\\u{1b}\n".to_string()));
 }
 
 /// `zygo ws forget-pane <key> [--name <n>]` run in a folder that the child removes after its `chdir`, so

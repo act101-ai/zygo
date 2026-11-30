@@ -8,50 +8,81 @@ fn def(name: &str) -> ToolDef {
 }
 struct Echo;
 impl Tool for Echo {
-    fn def(&self) -> ToolDef { def("echo") }
-    fn call(&self, args: Value) -> Result<Value, ToolError> { Ok(args) }
+    fn def(&self) -> ToolDef {
+        def("echo")
+    }
+    fn call(&self, args: Value) -> Result<Value, ToolError> {
+        Ok(args)
+    }
 }
 struct Boom;
 impl Tool for Boom {
-    fn def(&self) -> ToolDef { def("boom") }
-    fn call(&self, _: Value) -> Result<Value, ToolError> { Err(ToolError::Failed("it broke".into())) }
+    fn def(&self) -> ToolDef {
+        def("boom")
+    }
+    fn call(&self, _: Value) -> Result<Value, ToolError> {
+        Err(ToolError::Failed("it broke".into()))
+    }
 }
 struct Bad;
 impl Tool for Bad {
-    fn def(&self) -> ToolDef { def("bad") }
-    fn call(&self, _: Value) -> Result<Value, ToolError> { Err(ToolError::InvalidParams("need x".into())) }
+    fn def(&self) -> ToolDef {
+        def("bad")
+    }
+    fn call(&self, _: Value) -> Result<Value, ToolError> {
+        Err(ToolError::InvalidParams("need x".into()))
+    }
 }
 struct Text;
 impl Tool for Text {
-    fn def(&self) -> ToolDef { def("text") }
-    fn call(&self, _: Value) -> Result<Value, ToolError> { Ok(json!("plain")) }
+    fn def(&self) -> ToolDef {
+        def("text")
+    }
+    fn call(&self, _: Value) -> Result<Value, ToolError> {
+        Ok(json!("plain"))
+    }
 }
 struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 impl Tool for Counting {
-    fn def(&self) -> ToolDef { self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst); def("count") }
-    fn call(&self, _: Value) -> Result<Value, ToolError> { Ok(json!("c")) }
+    fn def(&self) -> ToolDef {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        def("count")
+    }
+    fn call(&self, _: Value) -> Result<Value, ToolError> {
+        Ok(json!("c"))
+    }
 }
 
 struct Panics;
 impl Tool for Panics {
-    fn def(&self) -> ToolDef { def("panics") }
-    fn call(&self, _: Value) -> Result<Value, ToolError> { panic!("tool bug") }
+    fn def(&self) -> ToolDef {
+        def("panics")
+    }
+    fn call(&self, _: Value) -> Result<Value, ToolError> {
+        panic!("tool bug")
+    }
 }
 
-fn tools() -> Vec<Box<dyn Tool>> { vec![Box::new(Echo), Box::new(Boom), Box::new(Bad), Box::new(Text), Box::new(Panics)] }
+fn tools() -> Vec<Box<dyn Tool>> {
+    vec![Box::new(Echo), Box::new(Boom), Box::new(Bad), Box::new(Text), Box::new(Panics)]
+}
 
 fn run(input: &[u8]) -> Vec<Value> {
     let mut out = Vec::new();
     serve("claude-code".parse::<Agent>().unwrap(), &tools(), input, &mut out).unwrap();
     out.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect()
 }
-fn one(line: Value) -> Value { run(format!("{line}\n").as_bytes()).remove(0) }
+fn one(line: Value) -> Value {
+    run(format!("{line}\n").as_bytes()).remove(0)
+}
 const PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}";
 
 #[test]
 fn initialize_echoes_a_supported_version() {
     for v in ["2025-06-18", "2024-11-05"] {
-        let r = one(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":v,"capabilities":{},"clientInfo":{"name":"c","version":"1"}}}));
+        let r = one(
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":v,"capabilities":{},"clientInfo":{"name":"c","version":"1"}}}),
+        );
         assert_eq!(r["id"], 1);
         assert_eq!(r["result"]["protocolVersion"], v);
         assert!(r["result"]["capabilities"]["tools"].is_object());
@@ -77,7 +108,8 @@ fn initialize_without_a_version_is_invalid_params() {
 
 #[test]
 fn newer_revision_is_not_served() {
-    let r = one(json!({"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}));
+    let r =
+        one(json!({"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}));
     assert_eq!(r["error"]["code"], -32601);
 }
 
@@ -94,7 +126,7 @@ fn tools_list_and_call_shapes() {
     let c = one(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"a":1}}}));
     assert_eq!(c["result"]["content"][0]["text"], "{\"a\":1}");
     let c = one(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo"}}));
-    assert_eq!(c["result"]["content"][0]["text"], "{}");   // missing arguments → {}
+    assert_eq!(c["result"]["content"][0]["text"], "{}"); // missing arguments → {}
 }
 
 #[test]
@@ -115,14 +147,19 @@ fn tool_errors_map_to_protocol_error_or_is_error() {
 
 #[test]
 fn defs_are_read_once_per_server() {
-    use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
     let n = Arc::new(AtomicUsize::new(0));
     let t: Vec<Box<dyn Tool>> = vec![Box::new(Counting(n.clone()))];
     let mut out = Vec::new();
-    let input = format!("{}\n{}\n{}\n",
+    let input = format!(
+        "{}\n{}\n{}\n",
         json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
-        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"count"}}));
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"count"}})
+    );
     serve("claude-code".parse::<Agent>().unwrap(), &t, input.as_bytes(), &mut out).unwrap();
     assert_eq!(n.load(Ordering::SeqCst), 1);
 }
@@ -149,7 +186,7 @@ fn malformed_line_gives_parse_error_and_server_keeps_running() {
     let mut input = b"{not json\n".to_vec();
     input.extend_from_slice(b"\xff\xfe\n");
     input.extend_from_slice(b"\n");
-    input.extend_from_slice(PING.as_bytes());          // no trailing newline
+    input.extend_from_slice(PING.as_bytes()); // no trailing newline
     let out = run(&input);
     assert_eq!(out.len(), 3);
     assert_eq!(out[0]["error"]["code"], -32700);
@@ -226,7 +263,7 @@ fn arguments_that_are_not_an_object_are_invalid_params() {
 fn line_of_exactly_4_mib_is_accepted_and_one_byte_more_is_refused() {
     const MAX: usize = 4 * 1024 * 1024;
     let mut ok = PING.as_bytes().to_vec();
-    ok.resize(MAX, b' ');                               // valid JSON padded to exactly 4 MiB
+    ok.resize(MAX, b' '); // valid JSON padded to exactly 4 MiB
     ok.push(b'\n');
     let out = run(&ok);
     assert_eq!(out.len(), 1);
@@ -256,13 +293,19 @@ fn ctx(agent: Agent, f: impl FnOnce(&mut Features)) -> McpCtx {
     f(&mut features);
     McpCtx { agent, features, session_dir: None }
 }
-fn names(t: &[Box<dyn Tool>]) -> Vec<String> { t.iter().map(|t| t.def().name).collect() }
+fn names(t: &[Box<dyn Tool>]) -> Vec<String> {
+    t.iter().map(|t| t.def().name).collect()
+}
 fn fake(name: &'static str) -> impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>> {
     move |_| {
         struct F(&'static str);
         impl Tool for F {
-            fn def(&self) -> ToolDef { def(self.0) }
-            fn call(&self, _: Value) -> Result<Value, ToolError> { Ok(json!("ok")) }
+            fn def(&self) -> ToolDef {
+                def(self.0)
+            }
+            fn call(&self, _: Value) -> Result<Value, ToolError> {
+                Ok(json!("ok"))
+            }
         }
         vec![Box::new(F(name))]
     }
@@ -314,22 +357,45 @@ fn compact_absent_for_opencode() {
 #[test]
 fn feature_switches_remove_their_tools_and_skip_their_seams() {
     let called = Cell::new((false, false));
-    let on = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |_| {}),
-        |c| { called.set((true, called.get().1)); fake("result_view")(c) },
-        |c| { called.set((called.get().0, true)); fake("work_begin")(c) }).unwrap();
+    let on = tools::build_with(
+        &ctx("claude-code".parse::<Agent>().unwrap(), |_| {}),
+        |c| {
+            called.set((true, called.get().1));
+            fake("result_view")(c)
+        },
+        |c| {
+            called.set((called.get().0, true));
+            fake("work_begin")(c)
+        },
+    )
+    .unwrap();
     assert_eq!(names(&on), ["compact", "result_view", "work_begin"]);
     assert_eq!(called.get(), (true, true));
 
     called.set((false, false));
-    let off = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| { f.compact_tool = false; f.results = false; f.work_units = false; }),
-        |c| { called.set((true, called.get().1)); fake("result_view")(c) },
-        |c| { called.set((called.get().0, true)); fake("work_begin")(c) }).unwrap();
+    let off = tools::build_with(
+        &ctx("claude-code".parse::<Agent>().unwrap(), |f| {
+            f.compact_tool = false;
+            f.results = false;
+            f.work_units = false;
+        }),
+        |c| {
+            called.set((true, called.get().1));
+            fake("result_view")(c)
+        },
+        |c| {
+            called.set((called.get().0, true));
+            fake("work_begin")(c)
+        },
+    )
+    .unwrap();
     assert!(names(&off).is_empty());
     assert_eq!(called.get(), (false, false));
 
     let t = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.results = false), fake("result_view"), fake("work_begin")).unwrap();
     assert_eq!(names(&t), ["compact", "work_begin"]);
-    let t = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.compact_tool = false), fake("result_view"), fake("work_begin")).unwrap();
+    let t = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.compact_tool = false), fake("result_view"), fake("work_begin"))
+        .unwrap();
     assert_eq!(names(&t), ["result_view", "work_begin"]);
 }
 
@@ -348,16 +414,38 @@ fn paths(root: &Path, config: &str) -> Paths {
     let config_file = root.join("config.toml");
     std::fs::write(&config_file, config).unwrap();
     Paths {
-        config_file, cache_dir: root.join("cache"), data_dir: root.join("data"),
-        sessions_dir: root.join("cache/sessions"), marketplaces_dir: root.join("cache/marketplaces"),
-        plugin_store: root.join("data/plugins"), approvals_file: root.join("data/approvals.toml"), usage_db: root.join("data/usage.db"),
+        config_file,
+        cache_dir: root.join("cache"),
+        data_dir: root.join("data"),
+        sessions_dir: root.join("cache/sessions"),
+        marketplaces_dir: root.join("cache/marketplaces"),
+        plugin_store: root.join("data/plugins"),
+        approvals_file: root.join("data/approvals.toml"),
+        usage_db: root.join("data/usage.db"),
     }
 }
 fn view(results: bool, compact_tool: bool, work_units: bool) -> SessionView {
-    SessionView { session: "s".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: None,
-        role_prompt: None, user_prompt: None, profile: None, profile_prompt: None, work_item: None,
-        legend: vec![], disabled_roles: vec![], work_units, results, compact_tool, navigation: false,
-        trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }
+    SessionView {
+        session: "s".into(),
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        main_role: "lead".into(),
+        effective_role: None,
+        role_prompt: None,
+        user_prompt: None,
+        profile: None,
+        profile_prompt: None,
+        work_item: None,
+        legend: vec![],
+        disabled_roles: vec![],
+        work_units,
+        results,
+        compact_tool,
+        navigation: false,
+        trim_threshold_bytes: 16384,
+        head_lines: 60,
+        tail_lines: 20,
+        ..Default::default()
+    }
 }
 fn resolve(p: &Paths, sd: Option<SessionDir>) -> (anyhow::Result<McpCtx>, String) {
     let mut warn = Vec::new();
@@ -379,24 +467,25 @@ fn outside_a_session_config_decides() {
     assert!(!c.features.compact_tool && !c.features.results && c.features.work_units);
     assert!(c.session_dir.is_none());
     assert_eq!(warn, "");
-    assert!(tools::build_with(&c, fake("result_view"), |_| vec![]).unwrap().is_empty());   // both switches off
+    assert!(tools::build_with(&c, fake("result_view"), |_| vec![]).unwrap().is_empty());
+    // both switches off
 }
 
 #[test]
 fn session_view_outranks_config_and_removes_the_tools() {
     let d = tempfile::tempdir().unwrap();
-    let p = paths(d.path(), "");                        // config: everything on
+    let p = paths(d.path(), ""); // config: everything on
     let sd = session(d.path());
-    view(true, false, true).save(&sd).unwrap();         // view: compact_tool off
+    view(true, false, true).save(&sd).unwrap(); // view: compact_tool off
     let c = resolve(&p, Some(sd.clone())).0.unwrap();
     assert!(!c.features.compact_tool && c.features.results);
     let t = tools::build_with(&c, fake("result_view"), |_| vec![]).unwrap();
-    assert_eq!(names(&t), ["result_view"]);             // `compact` removed
-    view(false, true, true).save(&sd).unwrap();         // view: results off
+    assert_eq!(names(&t), ["result_view"]); // `compact` removed
+    view(false, true, true).save(&sd).unwrap(); // view: results off
     let c = resolve(&p, Some(sd.clone())).0.unwrap();
     let t = tools::build_with(&c, fake("result_view"), |_| vec![]).unwrap();
-    assert_eq!(names(&t), ["compact"]);                 // result tools removed
-    // the view says off while config says on, and the reverse
+    assert_eq!(names(&t), ["compact"]); // result tools removed
+                                        // the view says off while config says on, and the reverse
     let p2 = paths(d.path(), "[features]\nresults = false\ncompact_tool = false\n");
     view(true, true, true).save(&sd).unwrap();
     let c = resolve(&p2, Some(sd.clone())).0.unwrap();
@@ -425,7 +514,7 @@ fn corrupt_view_warns_once_and_config_stays() {
     assert!(!c.features.compact_tool && c.features.results);
     assert_eq!(warn.lines().count(), 1, "{warn:?}");
     assert!(warn.contains("session view"), "{warn:?}");
-    assert!(!warn.contains("broken"));                  // no file content in the message
+    assert!(!warn.contains("broken")); // no file content in the message
 }
 
 #[test]
@@ -455,7 +544,13 @@ fn broken() -> std::process::Stdio {
 fn child_closed_stderr() {
     let Ok(case) = std::env::var("ZYGO_MCP_CASE") else { return };
     let input: Vec<u8> = match case.as_str() {
-        "long" => { let mut v = vec![b'x'; 4 * 1024 * 1024 + 1]; v.push(b'\n'); v.extend_from_slice(PING.as_bytes()); v.push(b'\n'); v }
+        "long" => {
+            let mut v = vec![b'x'; 4 * 1024 * 1024 + 1];
+            v.push(b'\n');
+            v.extend_from_slice(PING.as_bytes());
+            v.push(b'\n');
+            v
+        }
         "notjson" => format!("not json\n{PING}\n").into_bytes(),
         "panic" => format!("{}\n{PING}\n", json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"panics"}})).into_bytes(),
         other => panic!("unknown case {other}"),
@@ -469,7 +564,9 @@ fn child_closed_stderr() {
 /// Held by every test that writes a stub or forks a process, from its first stub write or fork until its last
 /// program has ended. Thus no other test forks while a stub is open for writing (ETXTBSY).
 static STUBS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-fn forks() -> std::sync::MutexGuard<'static, ()> { STUBS.lock().unwrap_or_else(|e| e.into_inner()) }
+fn forks() -> std::sync::MutexGuard<'static, ()> {
+    STUBS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn run_child(case: &str) {
     let _forks = forks();
@@ -482,9 +579,18 @@ fn run_child(case: &str) {
     assert_eq!(o.status.code(), Some(0), "case {case}: {}", String::from_utf8_lossy(&o.stdout));
 }
 
-#[test] fn closed_stderr_line_over_4_mib_keeps_serving() { run_child("long"); }
-#[test] fn closed_stderr_not_json_keeps_serving() { run_child("notjson"); }
-#[test] fn closed_stderr_tool_panic_keeps_serving() { run_child("panic"); }
+#[test]
+fn closed_stderr_line_over_4_mib_keeps_serving() {
+    run_child("long");
+}
+#[test]
+fn closed_stderr_not_json_keeps_serving() {
+    run_child("notjson");
+}
+#[test]
+fn closed_stderr_tool_panic_keeps_serving() {
+    run_child("panic");
+}
 
 // ---- workspace_down (W11; AU65, W§18 #78) ----
 
@@ -499,16 +605,29 @@ use zygo_workspace::state::Store;
 const WS_ID: &str = "0123456789abcdef";
 
 fn member_view() -> SessionView {
-    SessionView { workspace: Some(ViewWorkspace { member: Member { ws_id: WS_ID.into(), pane: "kabcdefgh".into(), ..Default::default() }, resume_note: None, ..Default::default() }),
-        ..view(true, true, true) }
+    SessionView {
+        workspace: Some(ViewWorkspace {
+            member: Member { ws_id: WS_ID.into(), pane: "kabcdefgh".into(), ..Default::default() },
+            resume_note: None,
+            ..Default::default()
+        }),
+        ..view(true, true, true)
+    }
 }
 /// A valid `workspace.json` for `WS_ID` with the name `app`.
 fn workspace_state(p: &Paths) {
     Store::open(p, WS_ID)
-        .update(Duration::from_secs(1), &mut |ws| { ws.name = "app".into(); ws.tmux_session = "zygo-app".into(); Ok(()) })
+        .update(Duration::from_secs(1), &mut |ws| {
+            ws.name = "app".into();
+            ws.tmux_session = "zygo-app".into();
+            Ok(())
+        })
         .unwrap();
 }
-fn in_session(mut c: McpCtx, sd: &SessionDir) -> McpCtx { c.session_dir = Some(sd.clone()); c }
+fn in_session(mut c: McpCtx, sd: &SessionDir) -> McpCtx {
+    c.session_dir = Some(sd.clone());
+    c
+}
 /// An executable `/bin/sh` script `zygo-stub` in `dir`; the caller holds `forks()`.
 #[cfg(unix)]
 fn stub(dir: &Path, body: &str) -> PathBuf {
@@ -524,8 +643,7 @@ fn stub(dir: &Path, body: &str) -> PathBuf {
 fn gone(pid: &str) -> bool {
     let end = Instant::now() + Duration::from_secs(2);
     loop {
-        let alive = std::process::Command::new("kill").args(["-0", pid])
-            .stderr(std::process::Stdio::null()).status().unwrap().success();
+        let alive = std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success();
         if !alive {
             return true;
         }
@@ -547,12 +665,12 @@ fn workspace_down_listed_only_with_the_toggle_and_a_member_marker() {
         assert_eq!(names(&workspace_down::tools(&c)), ["workspace_down"]);
         assert!(has(&tools::build_with(&c, |_| vec![], |_| vec![]).unwrap()));
     }
-    let off = in_session(ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), &sd);       // the default: off
+    let off = in_session(ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), &sd); // the default: off
     assert!(!off.features.workspace_tool);
     assert!(workspace_down::tools(&off).is_empty());
     assert!(!has(&tools::build_with(&off, |_| vec![], |_| vec![]).unwrap()));
-    assert!(workspace_down::tools(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.workspace_tool = true)).is_empty());   // no session
-    view(true, true, true).save(&sd).unwrap();                       // not a member
+    assert!(workspace_down::tools(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.workspace_tool = true)).is_empty()); // no session
+    view(true, true, true).save(&sd).unwrap(); // not a member
     let plain = in_session(ctx("claude-code".parse::<Agent>().unwrap(), |f| f.workspace_tool = true), &sd);
     assert!(workspace_down::tools(&plain).is_empty());
     assert!(!has(&tools::build_with(&plain, |_| vec![], |_| vec![]).unwrap()));
@@ -591,17 +709,20 @@ fn workspace_down_runs_down_with_the_name_and_zygo_session() {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path(), "");
     workspace_state(&p);
-    let prog = stub(d.path(), r#"dir=$(dirname "$0")
+    let prog = stub(
+        d.path(),
+        r#"dir=$(dirname "$0")
 printf '%s\n' "$@" > "$dir/argv"
 printf '%s' "$ZYGO_SESSION" > "$dir/session"
 cat > "$dir/stdin"
-echo 'zygo: down started; end your turn'"#);
+echo 'zygo: down started; end your turn'"#,
+    );
     let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
     let read = |f: &str| std::fs::read_to_string(d.path().join(f)).unwrap();
     assert_eq!(t.call(json!({})), Ok(json!("zygo: down started; end your turn")));
     assert_eq!(read("argv"), "down\n--\napp\n");
     assert_eq!(read("session"), "s");
-    assert_eq!(read("stdin"), "");                                   // stdin is /dev/null
+    assert_eq!(read("stdin"), ""); // stdin is /dev/null
     assert_eq!(t.call(json!({"now": true})), Ok(json!("zygo: down started; end your turn")));
     assert_eq!(read("argv"), "down\n--now\n--\napp\n");
     assert_eq!(t.call(json!({"now": false})), Ok(json!("zygo: down started; end your turn")));
@@ -635,11 +756,14 @@ fn workspace_down_that_does_not_return_in_5_s_is_killed() {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path(), "");
     workspace_state(&p);
-    let prog = stub(d.path(), r#"dir=$(dirname "$0")
+    let prog = stub(
+        d.path(),
+        r#"dir=$(dirname "$0")
 echo $$ > "$dir/shell"
 sleep 10 &
 echo $! > "$dir/child"
-wait"#);
+wait"#,
+    );
     let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
     let start = Instant::now();
     assert_eq!(t.call(json!({})), Err(ToolError::Failed("zygo: down did not return within 5 s".into())));
@@ -662,11 +786,14 @@ fn workspace_down_whose_child_keeps_stdout_open_is_killed() {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path(), "");
     workspace_state(&p);
-    let prog = stub(d.path(), r#"dir=$(dirname "$0")
+    let prog = stub(
+        d.path(),
+        r#"dir=$(dirname "$0")
 sleep 10 &
 echo $! > "$dir/child"
 echo 'zygo: down started; end your turn'
-exit 0"#);
+exit 0"#,
+    );
     let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
     let start = Instant::now();
     assert_eq!(t.call(json!({})), Ok(json!(format!("zygo: down started; end your turn\n{HELD_STOPPED}"))));
@@ -703,7 +830,7 @@ fn workspace_down_without_workspace_json_names_the_id() {
     let prog = stub(d.path(), "touch \"$(dirname \"$0\")/ran\"");
     let t = WorkspaceDown::new(prog.clone(), paths(d.path(), ""), WS_ID.into(), "s".into());
     assert_eq!(t.call(json!({})), Err(ToolError::Failed(format!("zygo: workspace {WS_ID} has no state"))));
-    assert!(!d.path().join("ran").exists());                         // nothing ran
+    assert!(!d.path().join("ran").exists()); // nothing ran
     let bad = WorkspaceDown::new(prog, paths(d.path(), ""), "bad".into(), "s".into());
     match bad.call(json!({})) {
         Err(ToolError::Failed(m)) => assert!(m.starts_with("zygo: workspace bad: "), "{m}"),
@@ -721,7 +848,11 @@ const HELD_STOPPED: &str = "zygo: a process of down still held its output after 
 #[cfg(unix)]
 fn workspace_named(p: &Paths, name: &str) {
     Store::open(p, WS_ID)
-        .update(Duration::from_secs(1), &mut |ws| { ws.name = name.into(); ws.tmux_session = format!("zygo-{name}"); Ok(()) })
+        .update(Duration::from_secs(1), &mut |ws| {
+            ws.name = name.into();
+            ws.tmux_session = format!("zygo-{name}");
+            Ok(())
+        })
         .unwrap();
 }
 
@@ -735,11 +866,14 @@ fn workspace_down_non_zero_exit_with_a_held_pipe_reports_the_output() {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path(), "");
     workspace_state(&p);
-    let prog = stub(d.path(), r#"dir=$(dirname "$0")
+    let prog = stub(
+        d.path(),
+        r#"dir=$(dirname "$0")
 sleep 10 &
 echo $! > "$dir/child"
 echo 'zygo: workspace app is not up'
-exit 3"#);
+exit 3"#,
+    );
     let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
     let start = Instant::now();
     assert_eq!(t.call(json!({})), Err(ToolError::Failed(format!("zygo: workspace app is not up\n{HELD_STOPPED}"))));
@@ -790,8 +924,11 @@ fn workspace_down_passes_a_name_that_starts_with_a_dash_after_double_dash() {
     let _forks = forks();
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path(), "");
-    let prog = stub(d.path(), r#"printf '%s\n' "$@" > "$(dirname "$0")/argv"
-echo 'zygo: down started; end your turn'"#);
+    let prog = stub(
+        d.path(),
+        r#"printf '%s\n' "$@" > "$(dirname "$0")/argv"
+echo 'zygo: down started; end your turn'"#,
+    );
     let t = WorkspaceDown::new(prog, p.clone(), WS_ID.into(), "s".into());
     let read = || std::fs::read_to_string(d.path().join("argv")).unwrap();
     for name in ["-x", "--all", "-", "--"] {
@@ -812,8 +949,11 @@ fn workspace_down_caps_stdout_and_stderr_at_64_kib() {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path(), "");
     workspace_state(&p);
-    let prog = stub(d.path(), r"head -c 100000 /dev/zero | tr '\0' a
-head -c 100000 /dev/zero | tr '\0' b >&2");
+    let prog = stub(
+        d.path(),
+        r"head -c 100000 /dev/zero | tr '\0' a
+head -c 100000 /dev/zero | tr '\0' b >&2",
+    );
     let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
     let start = Instant::now();
     assert_eq!(t.call(json!({})), Ok(json!(format!("{}\n{}", "a".repeat(64 * 1024), "b".repeat(64 * 1024)))));
@@ -832,7 +972,7 @@ fn workspace_down_with_a_corrupt_workspace_json_names_the_id() {
         Err(ToolError::Failed(m)) => {
             assert!(m.starts_with(&format!("zygo: workspace {WS_ID}: ")), "{m}");
             assert!(m.contains("workspace.json: "), "{m}");
-            assert!(!m.contains("broken"), "{m}");                   // no file content in the message
+            assert!(!m.contains("broken"), "{m}"); // no file content in the message
         }
         other => panic!("{other:?}"),
     }
@@ -844,7 +984,11 @@ fn workspace_down_with_a_workspace_json_of_another_id_is_refused() {
     let p = paths(d.path(), "");
     let other = "fedcba9876543210";
     Store::open(&p, other)
-        .update(Duration::from_secs(1), &mut |ws| { ws.name = "app".into(); ws.tmux_session = "zygo-app".into(); Ok(()) })
+        .update(Duration::from_secs(1), &mut |ws| {
+            ws.name = "app".into();
+            ws.tmux_session = "zygo-app".into();
+            Ok(())
+        })
         .unwrap();
     let dir = p.workspaces_dir().join(WS_ID);
     std::fs::create_dir_all(&dir).unwrap();
@@ -867,8 +1011,11 @@ fn workspace_down_tools_call_success_is_not_an_error() {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path(), "");
     workspace_state(&p);
-    let prog = stub(d.path(), r#"printf '%s ' "$@" > "$(dirname "$0")/argv"
-echo 'zygo: down started; end your turn'"#);
+    let prog = stub(
+        d.path(),
+        r#"printf '%s ' "$@" > "$(dirname "$0")/argv"
+echo 'zygo: down started; end your turn'"#,
+    );
     let listed: Vec<Box<dyn Tool>> = vec![Box::new(WorkspaceDown::new(prog, p, WS_ID.into(), "s".into()))];
     let mut out = Vec::new();
     let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"workspace_down\",\"arguments\":{\"now\":true}}}\n";

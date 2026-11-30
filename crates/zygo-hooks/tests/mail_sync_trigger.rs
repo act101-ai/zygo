@@ -42,9 +42,16 @@ const OFF: &str = "[mail]\nhost = \"studio\"\n";
 
 /// `data_dir` = `<p>/data` is not under `$HOME`, so the state folder is `<p>/data/state`.
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 struct Fx {
@@ -62,9 +69,7 @@ fn fx(agent: Agent, config: &str) -> Fx {
     let dir = SessionDir::new(paths.sessions_dir.join(SID));
     dir.create().unwrap();
     let marker = ViewWorkspace { member: Member { ws_id: ID.into(), pane: KEY.into(), ..Default::default() }, ..Default::default() };
-    SessionView { session: SID.into(), agent, main_role: "lead".into(), workspace: Some(marker), ..Default::default() }
-        .save(&dir)
-        .unwrap();
+    SessionView { session: SID.into(), agent, main_role: "lead".into(), workspace: Some(marker), ..Default::default() }.save(&dir).unwrap();
     let mut rec = MemberRecord::new(agent);
     rec.zygo_session = Some(SID.into());
     let root = t.path().to_path_buf();
@@ -102,7 +107,11 @@ impl Spawner for Spawns {
     fn spawn_sync(&self, _ws_id: &str) -> io::Result<()> {
         self.n.fetch_add(1, Ordering::SeqCst);
         self.seen.lock().unwrap().push(read_last_start(&self.sp));
-        if self.fail { Err(io::Error::other("refused")) } else { Ok(()) }
+        if self.fail {
+            Err(io::Error::other("refused"))
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -142,8 +151,15 @@ fn at(secs: u64) -> SystemTime {
 }
 
 fn env_at(f: &Fx, secs: u64, s: &Spawns) -> Env {
-    Env { paths: f.paths.clone(), clock: Box::new(At(at(secs))), probe: Box::new(NoGit), seam: Box::new(NoSeam), spawner: Box::new(s.clone()),
-        wake: Box::new(TmuxWake { tmux: "/dev/null/tmux".into() }), secret_policy: Default::default() }
+    Env {
+        paths: f.paths.clone(),
+        clock: Box::new(At(at(secs))),
+        probe: Box::new(NoGit),
+        seam: Box::new(NoSeam),
+        spawner: Box::new(s.clone()),
+        wake: Box::new(TmuxWake { tmux: "/dev/null/tmux".into() }),
+        secret_policy: Default::default(),
+    }
 }
 
 fn hook(f: &Fx, event: &str, payload: &Value, sync: &Env) -> anyhow::Result<Option<String>> {
@@ -224,8 +240,7 @@ fn session_start(f: &Fx, payload: &Value, sync: &Env) -> (Option<String>, Vec<u8
 /// Puts resume note inputs into the view of `f` (W§9.4).
 fn note_on(f: &Fx) {
     let mut v = SessionView::load(&f.dir).unwrap();
-    v.workspace.as_mut().unwrap().resume_note =
-        Some(ResumeNote { clean_stop: true, closed_units: vec!["u1".into()], ..Default::default() });
+    v.workspace.as_mut().unwrap().resume_note = Some(ResumeNote { clean_stop: true, closed_units: vec!["u1".into()], ..Default::default() });
     v.save(&f.dir).unwrap();
 }
 
@@ -257,9 +272,11 @@ fn ten_tool_end_events_start_one_child() {
 
 #[test] // S§8.1 rows 1 and 2, S§8.4
 fn session_prompt_and_stop_start_a_child_by_the_same_gap() {
-    for (event, payload, agent) in
-        [("session", session(), "opencode".parse::<Agent>().unwrap()), ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap()), ("stop", stop(), "claude-code".parse::<Agent>().unwrap())]
-    {
+    for (event, payload, agent) in [
+        ("session", session(), "opencode".parse::<Agent>().unwrap()),
+        ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap()),
+        ("stop", stop(), "claude-code".parse::<Agent>().unwrap()),
+    ] {
         let f = fx(agent, ON);
         let s = spawns(&f, false);
         hook(&f, event, &payload, &env_at(&f, T, &s)).unwrap();

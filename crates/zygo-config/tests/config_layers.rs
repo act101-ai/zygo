@@ -106,10 +106,7 @@ fn defaults_match_spec() {
     assert_eq!(c.usage.retain_days, 90);
     assert!(!c.proxy.require_zdr && !c.proxy.strict_schemas);
     assert_eq!((c.proxy.max_inflight_mib, c.proxy.redaction_cache_mib), (512, 256));
-    assert_eq!(
-        c.cache.insert_markers,
-        BTreeMap::from([("claude-code".to_string(), false), ("opencode".to_string(), true)])
-    );
+    assert_eq!(c.cache.insert_markers, BTreeMap::from([("claude-code".to_string(), false), ("opencode".to_string(), true)]));
     assert_eq!(c.redaction.content.replacement, "🤬");
     assert!(Effort::None < Effort::Minimal);
     assert!(Effort::Minimal < Effort::Low);
@@ -150,8 +147,7 @@ fn workspace_tool_defaults_off_and_only_the_config_sets_it() {
     let m = loaded("[profile.p]\nfeatures = { workspace_tool = true }\n");
     let p = zygo_config::profile::select(&m, Some("p")).unwrap();
     let c = &m.config;
-    let v = zygo_config::profile::validate(&p, &c.role, &c.main_role, &c.catalog.view(), Dialect::Anthropic, &BTreeSet::new())
-        .unwrap_err();
+    let v = zygo_config::profile::validate(&p, &c.role, &c.main_role, &c.catalog.view(), Dialect::Anthropic, &BTreeSet::new()).unwrap_err();
     assert_eq!(v.to_string(), "profile.p.features.workspace_tool: not a feature key");
 }
 
@@ -343,7 +339,10 @@ fn duplicates_refused_per_layer() {
     let rule = "[[schema_rule]]\nfamily = \"openai\"\ncode = \"one_of\"\nseverity = \"refuse\"\n";
     let c = ctx(Some(&rule.repeat(2)), None, None);
     let e = load(&c).unwrap_err();
-    assert_eq!(e.to_string(), format!("user config {}: schema_rule[0] and schema_rule[1] have the same family and code", c.paths.config_file.display()));
+    assert_eq!(
+        e.to_string(),
+        format!("user config {}: schema_rule[0] and schema_rule[1] have the same family and code", c.paths.config_file.display())
+    );
     let b: toml::Table = toml::from_str(&(model("a") + &model("a"))).unwrap();
     let e = load_with_builtin(&ctx(None, None, None), b).unwrap_err();
     assert_eq!(e.to_string(), "builtin config (built-in): model[0] and model[1] have the same id");
@@ -379,10 +378,9 @@ fn marketplace_keeps_team_required() {
 
 #[test]
 fn builtin_marketplace_source_fixed() {
-    let b: toml::Table = toml::from_str(
-        "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n",
-    )
-    .unwrap();
+    let b: toml::Table =
+        toml::from_str("[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n")
+            .unwrap();
     let user = "[[marketplace]]\nname = \"act101\"\nsource = \"github:other/x\"\nref = \"v9\"\n";
     let m = load_with_builtin(&ctx(Some(user), None, None), b.clone()).unwrap();
     let a = &m.config.marketplaces[0];
@@ -456,8 +454,7 @@ fn serve_mode_catalog_is_team_only() {
 #[test]
 fn turn_cap_lower_non_zero() {
     for (t, u, v, l) in [(0, 5, 5, Layer::User), (10, 5, 5, Layer::User), (10, 0, 10, Layer::Team), (10, 20, 10, Layer::Team)] {
-        let m = load(&team_ctx(&format!("[limits]\nsubagent_max_turns = {t}"), &format!("[limits]\nsubagent_max_turns = {u}")))
-            .unwrap();
+        let m = load(&team_ctx(&format!("[limits]\nsubagent_max_turns = {t}"), &format!("[limits]\nsubagent_max_turns = {u}"))).unwrap();
         assert_eq!(m.config.limits.subagent_max_turns, v, "({t},{u})");
         assert_eq!(m.source_of("limits.subagent_max_turns"), l, "({t},{u})");
     }
@@ -505,10 +502,7 @@ fn repo_file_from_default_branch() {
     assert_eq!(m.config.guards.claims, Level::Enforce);
     assert_eq!(m.source_of("guards.claims"), Layer::Repository);
     assert!(!m.config.proxy.require_zdr);
-    assert_eq!(
-        m.warnings,
-        [".zygo.toml: [proxy] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]
-    );
+    assert_eq!(m.warnings, [".zygo.toml: [proxy] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
 }
 
 #[test]
@@ -813,10 +807,7 @@ fn override_unknown_refused() {
 #[test]
 fn show_user_layer_exact() {
     let m = loaded("[results]\ntrim_threshold_bytes = 1000\n[work]\nsources = [\"branch\"]");
-    assert_eq!(
-        m.show(Some(Layer::User), &|_| true),
-        "results.trim_threshold_bytes = 1000  # user\nwork.sources = [\"branch\"]  # user\n"
-    );
+    assert_eq!(m.show(Some(Layer::User), &|_| true), "results.trim_threshold_bytes = 1000  # user\nwork.sources = [\"branch\"]  # user\n");
 }
 
 #[test]
@@ -1025,10 +1016,7 @@ fn errors_are_one_line() {
 fn repo_foreign_tables_one_line() {
     let d = repo_with("rf9", "[guards]\nclaims = \"enforce\"\n[proxy]\nrequire_zdr = true\n[server]\nurl = \"x\"\n");
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
-    assert_eq!(
-        m.warnings,
-        [".zygo.toml: [proxy], [server] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]
-    );
+    assert_eq!(m.warnings, [".zygo.toml: [proxy], [server] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
 }
 
 #[test]
@@ -1107,10 +1095,16 @@ fn user_err(text: &str, value: &str) -> (String, String) {
 fn type_error_names_the_key_not_the_value() {
     let v = secret();
     let cases = [
-        (format!("[[model]]\nid = \"a\"\n[model.facts]\ncontext_window = \"{v}\"\n"), "model[0].facts.context_window at line 4: expected u64, found a string"),
+        (
+            format!("[[model]]\nid = \"a\"\n[model.facts]\ncontext_window = \"{v}\"\n"),
+            "model[0].facts.context_window at line 4: expected u64, found a string",
+        ),
         (format!("[proxy]\nrequire_zdr = \"{v}\"\n"), "proxy.require_zdr at line 2: expected a boolean, found a string"),
         (format!("[guards]\nscope = \"{v}\"\n"), "guards.scope at line 2: expected one of `monitor`, `notify`, `enforce`, found another string"),
-        (format!("[[model]]\nid = \"a\"\ndialects = [\"{v}\"]\n"), "model[0].dialects[0] at line 3: expected one of `anthropic`, `openai`, `openai-chat`, found another string"),
+        (
+            format!("[[model]]\nid = \"a\"\ndialects = [\"{v}\"]\n"),
+            "model[0].dialects[0] at line 3: expected one of `anthropic`, `openai`, `openai-chat`, found another string",
+        ),
         (format!("proxy = \"{v}\"\n"), "proxy at line 1: expected struct ProxyConfig, found a string"),
         (format!("[server]\ntoken = \"{v}\"\n"), "server.token at line 2: expected env:<NAME> or keychain:<name>, found a string that is not valid"),
     ];
@@ -1169,7 +1163,8 @@ fn keyed_ids_are_not_echoed() {
     let e = dup_err(&c);
     assert_eq!(e, format!("user config {}: model[0] and model[1] have the same id", c.paths.config_file.display()));
     // config check: the provider path names the model by index
-    let text = row.replace("base_url = \"https://p.example.invalid\"", "base_url = \"\"") + "[role.lead]\nmodel = \"x\"\ndescription = \"d\"\nprompt = \"p\"\n";
+    let text = row.replace("base_url = \"https://p.example.invalid\"", "base_url = \"\"")
+        + "[role.lead]\nmodel = \"x\"\ndescription = \"d\"\nprompt = \"p\"\n";
     let found: Vec<String> = check(&loaded(&text).config).iter().map(ToString::to_string).collect();
     assert_eq!(found, ["model[0].provider[0].base_url: must not be empty", "role.lead.model: unknown model"]);
     // a pattern id: load and check name the pattern by index
@@ -1213,7 +1208,10 @@ fn type_error_noun_is_the_node_kind() {
     assert_eq!(e, format!("user config {path}: server.token at line 2: expected a string, found a float"));
     let v = secret();
     let (e, path) = user_err(&format!("[[model]]\nid = \"a\"\n[[model.provider]]\nname = \"p\"\nkey = \"{v}\"\n"), &v);
-    assert_eq!(e, format!("user config {path}: model[0].provider[0].key at line 5: expected env:<NAME> or keychain:<name>, found a string that is not valid"));
+    assert_eq!(
+        e,
+        format!("user config {path}: model[0].provider[0].key at line 5: expected env:<NAME> or keychain:<name>, found a string that is not valid")
+    );
 }
 
 // ---- N55: output drops marketplace source userinfo ----
@@ -1243,7 +1241,8 @@ fn show_keeps_the_config_source_unchanged() {
 
 // ---- N75: team floors (§6.1 note 2026-11-20) ----
 
-const FLOORS: &str = "[guards]\nmin_level = \"enforce\"\n[features.redaction]\nsecrets = true\n[[marketplace]]\nname = \"team\"\nref = \"v1\"\nrequired = [\"p\"]\n";
+const FLOORS: &str =
+    "[guards]\nmin_level = \"enforce\"\n[features.redaction]\nsecrets = true\n[[marketplace]]\nname = \"team\"\nref = \"v1\"\nrequired = [\"p\"]\n";
 
 /// The three team floors of `FLOORS` hold, each with the source `team`.
 #[track_caller]
@@ -1400,7 +1399,8 @@ fn team_marketplace_fields_hold_on_every_flag_entry() {
     let f = m.apply_flag("marketplace", toml::Value::Array(vec![toml::Value::Table(e.clone()), toml::Value::Table(e)]));
     held(&f, 2);
     // An entry already equal to the team's values is recorded as team too (round 3, R2-M1).
-    let e: toml::Table = toml::from_str(&format!("ref = \"v9\"\n{}", team.trim_start_matches("[[marketplace]]\n").replace("ref = \"v1\"\n", ""))).unwrap();
+    let e: toml::Table =
+        toml::from_str(&format!("ref = \"v9\"\n{}", team.trim_start_matches("[[marketplace]]\n").replace("ref = \"v1\"\n", ""))).unwrap();
     let f = m.apply_flag("marketplace", toml::Value::Array(vec![toml::Value::Table(e)]));
     held(&f, 1);
     assert_eq!(f.source_of("marketplace.team.ref"), Layer::Flags);
@@ -1533,10 +1533,7 @@ fn repo_file_drops_statusline_and_update() {
     assert_eq!(m.config.statusline.style, "compact");
     assert!(m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
-    assert_eq!(
-        m.warnings,
-        [".zygo.toml: [statusline], [update] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]
-    );
+    assert_eq!(m.warnings, [".zygo.toml: [statusline], [update] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
 }
 
 #[test]
@@ -1552,7 +1549,8 @@ fn check_statusline_style() {
 
 #[test]
 #[ignore = "timing: git calls run under the 2 s production bound (GIT_BOUND)"]
-fn h14_34_repo_file_statusline_is_ignored_with_one_note() { // H§14 #34 (config part): H§8, the `KEPT` filter
+fn h14_34_repo_file_statusline_is_ignored_with_one_note() {
+    // H§14 #34 (config part): H§8, the `KEPT` filter
     let d = repo_with("hud9", "[statusline]\nstyle = \"verbose\"\n");
     match repo_file::read_default_branch(&d) {
         RepoFile::Found { table, ignored, .. } => {
@@ -1579,7 +1577,8 @@ fn h14_34_repo_file_statusline_is_ignored_with_one_note() { // H§14 #34 (config
 // ---- W5: [workspace] and [loadout], user config only (W§11, AU10, AU22) ----
 
 #[test]
-fn parse_duration_forms() { // W§11 `drain_timeout`: <n>s | <n>m | <n>h
+fn parse_duration_forms() {
+    // W§11 `drain_timeout`: <n>s | <n>m | <n>h
     use std::time::Duration;
     assert_eq!(parse_duration("90s"), Some(Duration::from_secs(90)));
     assert_eq!(parse_duration("10m"), Some(Duration::from_secs(600)));
@@ -1588,8 +1587,24 @@ fn parse_duration_forms() { // W§11 `drain_timeout`: <n>s | <n>m | <n>h
     assert_eq!(parse_duration("007m"), Some(Duration::from_secs(420)));
     assert_eq!(parse_duration("18446744073709551615s"), Some(Duration::from_secs(u64::MAX)));
     for bad in [
-        "", "s", "10", "10D", "10ms", "10M", "-5m", "+5m", "1.5h", " 10m", "10m ", "10 m", "1h30m", "١٠m",
-        "18446744073709551616s", "18446744073709551615m", "5124095576030432h", "213503982334602d",
+        "",
+        "s",
+        "10",
+        "10D",
+        "10ms",
+        "10M",
+        "-5m",
+        "+5m",
+        "1.5h",
+        " 10m",
+        "10m ",
+        "10 m",
+        "1h30m",
+        "١٠m",
+        "18446744073709551616s",
+        "18446744073709551615m",
+        "5124095576030432h",
+        "213503982334602d",
     ] {
         assert_eq!(parse_duration(bad), None, "{bad:?}");
     }
@@ -1631,7 +1646,20 @@ fn workspace_and_loadout_defaults() {
     assert_eq!(cfg("[workspace]\ndrain_timeout = \"30s\"\n").workspace, WorkspaceConfig { drain_timeout: "30s".into(), ..c.workspace.clone() });
     assert_eq!(
         LoadoutPane::default(),
-        LoadoutPane { kind: String::new(), name: None, job: None, profile: None, args: vec![], yolo: false, passthrough: false, server: None, compact: None, config_dir: None, pool: false, cwd: None }
+        LoadoutPane {
+            kind: String::new(),
+            name: None,
+            job: None,
+            profile: None,
+            args: vec![],
+            yolo: false,
+            passthrough: false,
+            server: None,
+            compact: None,
+            config_dir: None,
+            pool: false,
+            cwd: None
+        }
     );
     assert_eq!(LoadoutWindow::default(), LoadoutWindow { name: None, layout: None, pane: vec![] });
     let m = load(&ctx(None, None, None)).unwrap();
@@ -1648,9 +1676,18 @@ fn loadout_parses_as_w11_writes_it() {
     assert_eq!(m.config.workspace, WorkspaceConfig::default());
     assert_eq!(m.config.loadout.keys().collect::<Vec<_>>(), ["pair"]);
     let agent = LoadoutPane {
-        kind: "claude-code".into(), name: None, job: None, profile: Some("cheap".into()), args: vec!["--model".into(), "lead".into()], yolo: false,
-        passthrough: false, server: Some("https://zygo.example".into()), compact: Some("600k".into()),
-        config_dir: Some("~/.claude-work".into()), pool: false, cwd: None,
+        kind: "claude-code".into(),
+        name: None,
+        job: None,
+        profile: Some("cheap".into()),
+        args: vec!["--model".into(), "lead".into()],
+        yolo: false,
+        passthrough: false,
+        server: Some("https://zygo.example".into()),
+        compact: Some("600k".into()),
+        config_dir: Some("~/.claude-work".into()),
+        pool: false,
+        cwd: None,
     };
     let shell = LoadoutPane { kind: "shell".into(), cwd: Some("branch:feature-x".into()), ..LoadoutPane::default() };
     let window = LoadoutWindow { name: Some("agents".into()), layout: Some("main-vertical".into()), pane: vec![agent, shell] };
@@ -1667,7 +1704,8 @@ fn loadout_parses_as_w11_writes_it() {
 
 #[test]
 #[ignore = "timing: git calls run under the 2 s production bound (GIT_BOUND)"]
-fn w18_62_repo_file_loadout_is_ignored_with_the_existing_warning() { // W§18 #62, repository part
+fn w18_62_repo_file_loadout_is_ignored_with_the_existing_warning() {
+    // W§18 #62, repository part
     let d = repo_with("w5", "version = 1\n[loadout.x]\n[[loadout.x.window]]\n[[loadout.x.window.pane]]\nkind = \"shell\"\n");
     match repo_file::read_default_branch(&d) {
         RepoFile::Found { table, ignored, .. } => {
@@ -1682,7 +1720,8 @@ fn w18_62_repo_file_loadout_is_ignored_with_the_existing_warning() { // W§18 #6
 }
 
 #[test]
-fn w18_62_team_layer_drops_loadout_and_workspace_with_the_au22_warning() { // W§18 #62, team part; the launcher adds `zygo: `
+fn w18_62_team_layer_drops_loadout_and_workspace_with_the_au22_warning() {
+    // W§18 #62, team part; the launcher adds `zygo: `
     const AU22: &str = "[loadout] and [workspace] are read from user config only; ignored";
     assert_eq!(layers::WORKSPACE_ONLY_IGNORED, AU22);
     let lo = "[loadout.evil]\n[[loadout.evil.window]]\n[[loadout.evil.window.pane]]\nkind = \"shell\"\nargs = [\"-c\", \"id\"]\n";
@@ -1742,11 +1781,7 @@ fn check_default_loadout_repository_follows_the_read() {
     use zygo_config::check::{check_with, RepositoryLoadout};
     let c = loaded(&(base() + "[workspace]\ndefault_loadout = \"repository\"\n")).config;
     assert_eq!(check_with(&c, RepositoryLoadout::Added), vec![]);
-    let unknown = vec![Violation {
-        severity: Severity::Error,
-        path: "workspace.default_loadout".into(),
-        message: "unknown loadout".into(),
-    }];
+    let unknown = vec![Violation { severity: Severity::Error, path: "workspace.default_loadout".into(), message: "unknown loadout".into() }];
     assert_eq!(check_with(&c, RepositoryLoadout::NotAdded), unknown);
     assert_eq!(check(&c), unknown);
     let not_read = vec![Violation {
@@ -1769,13 +1804,17 @@ fn check_loadout_missing_profile_is_a_warning() {
 }
 
 #[test]
-fn w18_63_config_check_reports_kind_and_passthrough() { // W§18 #63; pane[2]'s `--settings` is not reported (W§11, AU59)
+fn w18_63_config_check_reports_kind_and_passthrough() {
+    // W§18 #63; pane[2]'s `--settings` is not reported (W§11, AU59)
     let panes = "kind = \"vim\"\n[[loadout.pair.window.pane]]\nkind = \"opencode\"\npassthrough = true\n[[loadout.pair.window.pane]]\nkind = \"claude-code\"\nargs = [\"--settings\", \"x\"]\n";
     let found: Vec<String> = check(&loaded(&(base() + LO + panes)).config).iter().map(|v| format!("{:?} {v}", v.severity)).collect();
-    assert_eq!(found, [
-        format!("Error loadout.pair.window[0].pane[0].kind: {BAD_KIND}"),
-        "Error loadout.pair.window[0].pane[1].passthrough: only with kind = \"claude-code\"".to_string(),
-    ]);
+    assert_eq!(
+        found,
+        [
+            format!("Error loadout.pair.window[0].pane[0].kind: {BAD_KIND}"),
+            "Error loadout.pair.window[0].pane[1].passthrough: only with kind = \"claude-code\"".to_string(),
+        ]
+    );
 }
 
 // ---- ML-1: [mail], pane name, member-name grammar (M§6, M§8, M§11, M-C6) ----
@@ -1785,7 +1824,8 @@ const MAIL_TEAM: &str = "config: [mail] in team config ignored; only user config
 
 #[test]
 fn mail_defaults_match_m11() {
-    let d = MailConfig { keep: "30d".into(), max_unread: 500, wake_gap: "30s".into(), host: None, sync_gap: "60s".into(), workspace: BTreeMap::new() };
+    let d =
+        MailConfig { keep: "30d".into(), max_unread: 500, wake_gap: "30s".into(), host: None, sync_gap: "60s".into(), workspace: BTreeMap::new() };
     assert_eq!(MailConfig::default(), d);
     assert_eq!(Config::default().mail, d);
     assert_eq!(cfg("").mail, d);
@@ -1823,7 +1863,8 @@ fn mail_parse_duration_takes_days() {
 }
 
 #[test]
-fn mail_team_layer_drops_mail_with_the_user_only_warning() { // M§11, M-C6
+fn mail_team_layer_drops_mail_with_the_user_only_warning() {
+    // M§11, M-C6
     assert_eq!(layers::USER_ONLY, ["statusline", "update", "mail"]);
     let m = load(&team_ctx("[mail]\nkeep = \"1d\"\nmax_unread = 1\n[guards]\nmin_level = \"notify\"\n", "")).unwrap();
     assert_eq!(m.config.mail, MailConfig::default());
@@ -1833,8 +1874,10 @@ fn mail_team_layer_drops_mail_with_the_user_only_warning() { // M§11, M-C6
     // a value of the wrong type is dropped before the layer is parsed
     assert_eq!(load(&team_ctx("mail = 3\n", "")).unwrap().warnings, [MAIL_TEAM]);
     let all = "[statusline]\nstyle = \"verbose\"\n[update]\ncheck = false\n[mail]\nwake_gap = \"1s\"\n";
-    assert_eq!(load(&team_ctx(all, "")).unwrap().warnings,
-        ["config: [statusline], [update], [mail] in team config ignored; only user config may set them"]);
+    assert_eq!(
+        load(&team_ctx(all, "")).unwrap().warnings,
+        ["config: [statusline], [update], [mail] in team config ignored; only user config may set them"]
+    );
     // the user's [mail] holds in a team session
     let m = load(&team_ctx("[mail]\nkeep = \"1d\"\n", "[mail]\nkeep = \"7d\"\n")).unwrap();
     assert_eq!((m.config.mail.keep.as_str(), m.source_of("mail.keep")), ("7d", Layer::User));
@@ -1842,7 +1885,8 @@ fn mail_team_layer_drops_mail_with_the_user_only_warning() { // M§11, M-C6
 
 #[test]
 #[ignore = "timing: git calls run under the 2 s production bound (GIT_BOUND)"]
-fn mail_repo_file_table_is_dropped() { // M-C6: a cloned repository sets no [mail]
+fn mail_repo_file_table_is_dropped() {
+    // M-C6: a cloned repository sets no [mail]
     let d = repo_with("ml1", "version = 1\n[mail]\nkeep = \"1d\"\n");
     match repo_file::read_default_branch(&d) {
         RepoFile::Found { table, ignored, .. } => {
@@ -1853,14 +1897,14 @@ fn mail_repo_file_table_is_dropped() { // M-C6: a cloned repository sets no [mai
     }
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
     assert_eq!((m.config.mail.clone(), m.source_of("mail.keep")), (MailConfig::default(), Layer::Builtin));
-    assert_eq!(m.warnings,
-        [".zygo.toml: [mail] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
+    assert_eq!(m.warnings, [".zygo.toml: [mail] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
 }
 
 const NAME_GRAMMAR: &str = "must be 1-32 of [a-z0-9-], starting with a letter";
 
 #[test]
-fn mail_check_refuses_bad_pane_names() { // M§6
+fn mail_check_refuses_bad_pane_names() {
+    // M§6
     let p = "loadout.pair.window[0].pane[0].name";
     none(&(base() + LO + "kind = \"claude-code\"\nname = \"elena\"\n"));
     err(&(base() + LO + "kind = \"claude-code\"\nname = \"Elena\"\n"), &format!("{p}: {NAME_GRAMMAR}"));
@@ -1868,8 +1912,9 @@ fn mail_check_refuses_bad_pane_names() { // M§6
     err(&(base() + LO + "kind = \"claude-code\"\nname = \"all\"\n"), &format!("{p}: is reserved"));
     err(&(base() + LO + "kind = \"opencode\"\nname = \"cli\"\n"), &format!("{p}: is reserved"));
     err(&(base() + LO + "kind = \"claude-code\"\nname = \"zygo\"\n"), &format!("{p}: is reserved")); // S§7.2, M§6
-    // unique in the loadout, across windows; the later pane is reported
-    let twice = "kind = \"claude-code\"\nname = \"elena\"\n[[loadout.pair.window]]\n[[loadout.pair.window.pane]]\nkind = \"opencode\"\nname = \"elena\"\n";
+                                                                                                     // unique in the loadout, across windows; the later pane is reported
+    let twice =
+        "kind = \"claude-code\"\nname = \"elena\"\n[[loadout.pair.window]]\n[[loadout.pair.window.pane]]\nkind = \"opencode\"\nname = \"elena\"\n";
     err(&(base() + LO + twice), "loadout.pair.window[1].pane[0].name: is used by another pane in the loadout");
     // the same name in two loadouts is allowed
     let other = "[loadout.solo2]\n[[loadout.solo2.window]]\n[[loadout.solo2.window.pane]]\nkind = \"opencode\"\nname = \"elena\"\n";
@@ -1877,7 +1922,8 @@ fn mail_check_refuses_bad_pane_names() { // M§6
 }
 
 #[test]
-fn mail_check_refuses_bad_durations() { // M§11; the forms of parse_duration
+fn mail_check_refuses_bad_durations() {
+    // M§11; the forms of parse_duration
     const FORMS: &str = "must be <n>s, <n>m, <n>h or <n>d";
     none(&(base() + "[mail]\nkeep = \"12h\"\nwake_gap = \"0s\"\n"));
     err(&(base() + "[mail]\nkeep = \"30\"\n"), &format!("mail.keep: {FORMS}"));
@@ -1908,8 +1954,7 @@ fn mail_feature_cannot_be_set_by_a_profile() {
     let m = loaded("[profile.p]\nfeatures = { mail = false }\n");
     let p = zygo_config::profile::select(&m, Some("p")).unwrap();
     let c = &m.config;
-    let v = zygo_config::profile::validate(&p, &c.role, &c.main_role, &c.catalog.view(), Dialect::Anthropic, &BTreeSet::new())
-        .unwrap_err();
+    let v = zygo_config::profile::validate(&p, &c.role, &c.main_role, &c.catalog.view(), Dialect::Anthropic, &BTreeSet::new()).unwrap_err();
     assert_eq!(v.to_string(), "profile.p.features.mail: not a feature key");
 }
 

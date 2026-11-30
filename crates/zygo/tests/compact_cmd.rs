@@ -109,12 +109,7 @@ fn zygo(home: &Path, args: &[&str], env: &Env, stdin: &[u8]) -> (i32, String, St
 /// `zygo <args>` in `home` with `env`, all three streams piped; the caller feeds stdin.
 fn spawn_zygo(home: &Path, args: &[&str], env: &Env) -> std::process::Child {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-    cmd.args(args)
-        .current_dir(home)
-        .env("HOME", home)
-        .env("LOCALAPPDATA", home)
-        .env("APPDATA", home)
-        .env("ZYGO_CONFIG", home.join("config.toml"));
+    cmd.args(args).current_dir(home).env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home).env("ZYGO_CONFIG", home.join("config.toml"));
     for (k, v) in [("ZYGO_SESSION", env.session.map(Path::new)), ("ZYGO_SESSION_DIR", env.dir), ("ZYGO_AGENT", env.agent.map(Path::new))] {
         match v {
             Some(v) => cmd.env(k, v),
@@ -188,13 +183,8 @@ fn compact_of(h: &ProxyHandle, id: &str) -> Option<WindowArg> {
 /// `write_stdin` ignores. The child is reaped before the write, so the write cannot race the exit.
 #[test]
 fn stdin_write_to_an_exited_child_is_not_an_error() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_zygo"))
-        .arg("--version")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child =
+        Command::new(env!("CARGO_BIN_EXE_zygo")).arg("--version").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
     child.wait().unwrap();
     common::write_stdin(stdin, &vec![b'x'; 1 << 20]);
@@ -516,14 +506,8 @@ fn h14_05_hud_keeps_the_launch_time_item_after_zygo_work() {
 fn statusline_ends_within_the_bound_when_the_workers_block() {
     let d = home();
     let dir = dead_session(d.path(), "S4");
-    let env = Env {
-        dir: Some(&dir),
-        block_fetch: true,
-        hud: true,
-        no_color: true,
-        vars: &[("ZYGO_TEST_GIT_DELAY_MS", "20000")],
-        ..Default::default()
-    };
+    let env =
+        Env { dir: Some(&dir), block_fetch: true, hud: true, no_color: true, vars: &[("ZYGO_TEST_GIT_DELAY_MS", "20000")], ..Default::default() };
     // The bound is 3 s from the start of the hook; 700 ms covers process start and exit.
     let limit = std::time::Duration::from_millis(3700);
     let t = std::time::Instant::now();
@@ -694,4 +678,3 @@ fn au105_compact_outside_a_workspace_keeps_todays_reply() {
     assert_eq!(zygo(h, &["compact", "600k"], &env, b""), (0, "compact 600k for this session\n".into(), String::new()));
     assert!(!h.join(".local/state").exists());
 }
-

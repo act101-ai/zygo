@@ -31,7 +31,10 @@ static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/zygo:([a-z][a-z0-9-
 /// ends within its 5 s bound (§17.1; round 4 follow-up F1). Without `ZYGO_WORKSPACE` nothing else is read: a launch
 /// that is not a member keeps its v1 behaviour.
 pub fn run_in_env(
-    input: &HookInput, dispatch: Option<SlashDispatch>, deadline: Duration, paths: &Paths,
+    input: &HookInput,
+    dispatch: Option<SlashDispatch>,
+    deadline: Duration,
+    paths: &Paths,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> anyhow::Result<HookOutput> {
     let start = Instant::now();
@@ -282,7 +285,17 @@ mod tests {
         fn p(_: &str, _: &str) -> anyhow::Result<String> {
             panic!("verb panicked")
         }
-        let lines = ["hello", " /zygo:compact", "/zygo:Compact", "/zygo:", "/zygo:compact 600k\nmore", "/zygo:status", "/zygo:status \n", "/zygo:frob a", "/zygo:compact\nmore"];
+        let lines = [
+            "hello",
+            " /zygo:compact",
+            "/zygo:Compact",
+            "/zygo:",
+            "/zygo:compact 600k\nmore",
+            "/zygo:status",
+            "/zygo:status \n",
+            "/zygo:frob a",
+            "/zygo:compact\nmore",
+        ];
         for dispatch in [Some(d as SlashDispatch), Some(e as SlashDispatch), None] {
             for line in lines {
                 let blocked = matches!(run_with(&input(Some(line)), dispatch, NO_DEADLINE).unwrap(), HookOutput::Json(_));
@@ -372,11 +385,8 @@ mod tests {
     /// restore its own values.
     #[test]
     fn with_verb_deadline_is_per_thread() {
-        let (a, b, c) = (
-            Instant::now() + Duration::from_secs(60),
-            Instant::now() + Duration::from_secs(30),
-            Instant::now() + Duration::from_secs(10),
-        );
+        let (a, b, c) =
+            (Instant::now() + Duration::from_secs(60), Instant::now() + Duration::from_secs(30), Instant::now() + Duration::from_secs(10));
         with_verb_deadline(a, || {
             std::thread::spawn(move || {
                 assert_eq!(verb_time_left(), None, "another thread sees this thread's deadline");
@@ -442,13 +452,9 @@ mod tests {
         assert!(err.is::<VerbPanicked>());
         assert_eq!(format!("{err:#}"), "prompt: verb `status` ended without a reply");
         let bytes = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "/zygo:status" }).to_string();
-        let out = guarded(
-            &|b| run_with(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, Some(d), NO_DEADLINE),
-            bytes.as_bytes(),
-        );
+        let out = guarded(&|b| run_with(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, Some(d), NO_DEADLINE), bytes.as_bytes());
         assert_eq!(out, (String::new(), 0));
     }
-
 
     #[test]
     fn error_reason_is_escaped_unless_escaped_lines() {

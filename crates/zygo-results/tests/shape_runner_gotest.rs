@@ -2,20 +2,17 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use zygo_results::Kind;
-use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
 use zygo_results::shape::command::parse;
+use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
 use zygo_results::shape::runner::{gotest, gotest_passed_lines, hidden_by, view};
 use zygo_results::shape::{self, ShapeInput, Shaped, Shaper, Step};
+use zygo_results::Kind;
 use Step::PassedTestsHidden as Passed;
 
-static PASSED_COUNT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[zygo: (\d+) lines of passed tests hidden\]$").unwrap());
-static NO_TESTS_COUNT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[zygo: (\d+) packages with no test files hidden\]$").unwrap());
+static PASSED_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[zygo: (\d+) lines of passed tests hidden\]$").unwrap());
+static NO_TESTS_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[zygo: (\d+) packages with no test files hidden\]$").unwrap());
 /// The O§7.6 go test rule 4 package lines.
-static PACKAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^((ok|FAIL|PASS)([ \t].*)?|panic:.*|exit status .*)$").unwrap());
+static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^((ok|FAIL|PASS)([ \t].*)?|panic:.*|exit status .*)$").unwrap());
 
 const CASES: [&str; 3] = ["failing-parallel", "panic", "passing-verbose"];
 
@@ -36,9 +33,15 @@ fn case_in(dir: &str, name: &str) -> (String, Vec<String>) {
     assert!(keep.iter().all(|l| !l.is_empty()), "{dir}/{name}: an empty must_keep line is invalid");
     (raw, keep)
 }
-fn case(name: &str) -> (String, Vec<String>) { case_in("gotest", name) }
-fn bare(l: &str) -> &str { l.strip_suffix('\n').unwrap_or(l) }
-fn is_count(l: &str) -> bool { PASSED_COUNT.is_match(l) || NO_TESTS_COUNT.is_match(l) }
+fn case(name: &str) -> (String, Vec<String>) {
+    case_in("gotest", name)
+}
+fn bare(l: &str) -> &str {
+    l.strip_suffix('\n').unwrap_or(l)
+}
+fn is_count(l: &str) -> bool {
+    PASSED_COUNT.is_match(l) || NO_TESTS_COUNT.is_match(l)
+}
 /// The raw lines the view removed, with their 1-based line numbers (O§8.3 item 5): one cursor over the view lines
 /// that are not count lines; a raw line equal to the line at the cursor is kept, any other raw line is removed.
 fn removed(raw: &str, view: &str) -> Vec<(usize, String)> {
@@ -57,7 +60,9 @@ fn removed(raw: &str, view: &str) -> Vec<(usize, String)> {
 fn count(view: &str, re: &Regex) -> Vec<usize> {
     view.lines().filter_map(|l| re.captures(l)).map(|c| c[1].parse().unwrap()).collect()
 }
-fn saving(raw: &str, view: &str) -> f64 { 1.0 - view.len() as f64 / raw.len() as f64 }
+fn saving(raw: &str, view: &str) -> f64 {
+    1.0 - view.len() as f64 / raw.len() as f64
+}
 
 /// `failing-parallel` through the view: only `TestGroup`, `TestGroup/fail_fetch` and package lines stay.
 const FP_VIEW: &str = concat!(
@@ -215,7 +220,9 @@ fn failing_parallel_keeps_the_failing_test_and_hides_the_passing_ones() {
     assert_eq!(steps, vec![Passed]);
     assert_eq!((raw.len(), v.len()), (9900, 689));
     assert!(saving(&raw, &v) >= 0.30, "{}", saving(&raw, &v));
-    for k in &keep { assert!(v.lines().any(|x| x == k), "{k}"); }
+    for k in &keep {
+        assert!(v.lines().any(|x| x == k), "{k}");
+    }
     let r: Vec<&str> = raw.lines().collect();
     let mut after = 0;
     for i in 0..r.len() {
@@ -225,7 +232,9 @@ fn failing_parallel_keeps_the_failing_test_and_hides_the_passing_ones() {
         }
     }
     assert_eq!(after, 4);
-    for l in v.lines() { assert!(!l.contains("pass_") && !l.contains("TestField"), "{l}"); }
+    for l in v.lines() {
+        assert!(!l.contains("pass_") && !l.contains("TestField"), "{l}");
+    }
 }
 
 #[test]
@@ -249,7 +258,9 @@ fn a_test_with_no_result_line_keeps_all_its_lines() {
     assert_eq!(steps, vec![Passed]);
     let tail = &raw[raw.find("=== RUN   TestWorker\n").unwrap()..];
     assert!(v.ends_with(tail));
-    for k in &keep { assert!(v.lines().any(|x| x == k), "{k}"); }
+    for k in &keep {
+        assert!(v.lines().any(|x| x == k), "{k}");
+    }
     assert_eq!(gotest(T), Some((T_VIEW.to_string(), vec![Passed])));
 }
 
@@ -297,7 +308,9 @@ fn removed_lines_are_passed_lines_or_hidden_forms() {
         let gone = removed(&raw, &v);
         let by_test: Vec<usize> = gone.iter().filter(|(n, _)| passed.contains(n)).map(|(n, _)| *n).collect();
         assert_eq!(by_test, passed);
-        for (n, l) in &gone { assert!(passed.contains(n) || hidden_by(Gotest, l), "{n}: {l:?}"); }
+        for (n, l) in &gone {
+            assert!(passed.contains(n) || hidden_by(Gotest, l), "{n}: {l:?}");
+        }
         assert_eq!(count(&v, &PASSED_COUNT), vec![passed.len()]);
         assert_eq!(count(&v, &NO_TESTS_COUNT).iter().sum::<usize>(), gone.len() - passed.len());
     }
@@ -336,11 +349,23 @@ fn hidden_by_takes_only_the_go_form() {
         assert!(!hidden_by(Libtest, l) && !hidden_by(Pytest, l), "{l:?}");
     }
     for l in [
-        " ?   \tx\t[no test files]", "?   \tx\t[no test files]\r", "?   \tx\t[no test files] [repeated 3 times]",
-        "?\u{a0}x [no test files]", "?   \tx\t[no test files] extra", "?   \tx\t0.005s", "?   \tx",
-        "ok  \texample.com/gotestfix/parse\t0.005s", "FAIL\texample.com/gotestfix/group\t0.037s", "FAIL", "PASS",
-        "=== RUN   TestGroup", "--- PASS: TestGroup (0.00s)", "    --- PASS: TestGroup/pass_01 (0.03s)",
-        "test t::a ... ok", "tests/test_a.py ....", "",
+        " ?   \tx\t[no test files]",
+        "?   \tx\t[no test files]\r",
+        "?   \tx\t[no test files] [repeated 3 times]",
+        "?\u{a0}x [no test files]",
+        "?   \tx\t[no test files] extra",
+        "?   \tx\t0.005s",
+        "?   \tx",
+        "ok  \texample.com/gotestfix/parse\t0.005s",
+        "FAIL\texample.com/gotestfix/group\t0.037s",
+        "FAIL",
+        "PASS",
+        "=== RUN   TestGroup",
+        "--- PASS: TestGroup (0.00s)",
+        "    --- PASS: TestGroup/pass_01 (0.03s)",
+        "test t::a ... ok",
+        "tests/test_a.py ....",
+        "",
     ] {
         assert!(!hidden_by(Gotest, l), "{l:?}");
     }
@@ -360,9 +385,15 @@ fn view_dispatches_go_output_to_gotest() {
             assert_eq!(view(&raw, rs), None, "{name} {rs:?}");
         }
     }
-    for (dir, name) in [("libtest", "passing"), ("libtest", "failing-nocapture"), ("libtest", "signal-crash"),
-                        ("libtest", "compile-error"), ("pytest", "passing"), ("pytest", "failing-verbose"),
-                        ("pytest", "collection-error")] {
+    for (dir, name) in [
+        ("libtest", "passing"),
+        ("libtest", "failing-nocapture"),
+        ("libtest", "signal-crash"),
+        ("libtest", "compile-error"),
+        ("pytest", "passing"),
+        ("pytest", "failing-verbose"),
+        ("pytest", "collection-error"),
+    ] {
         let (raw, _) = case_in(dir, name);
         assert_eq!(gotest(&raw), None, "{dir}/{name}");
         assert_eq!(view(&raw, &[Gotest]), None, "{dir}/{name}");
@@ -373,8 +404,7 @@ fn view_dispatches_go_output_to_gotest() {
 fn text_without_a_summary_line_gives_none() {
     // O§7.6 "A parse that does not find the summary gives no change"
     let (raw, _) = case("failing-parallel");
-    let body: String = raw.split_inclusive('\n')
-        .filter(|l| !l.starts_with("ok") && !l.starts_with("FAIL\t") && !l.starts_with('?')).collect();
+    let body: String = raw.split_inclusive('\n').filter(|l| !l.starts_with("ok") && !l.starts_with("FAIL\t") && !l.starts_with('?')).collect();
     for t in [
         String::new(),
         body,
@@ -399,8 +429,12 @@ fn summary_with_nothing_hidden_or_no_saving_gives_none() {
 #[test]
 fn pipeline_uses_the_gotest_view() {
     // O§7.3 step 3 with the `go test` command form and the wrapper `make test`
-    for (name, cmd) in [("failing-parallel", "go test -v ./..."), ("panic", "go test -v ./..."),
-                        ("passing-verbose", "go test -v ./..."), ("failing-parallel", "make test")] {
+    for (name, cmd) in [
+        ("failing-parallel", "go test -v ./..."),
+        ("panic", "go test -v ./..."),
+        ("passing-verbose", "go test -v ./..."),
+        ("failing-parallel", "make test"),
+    ] {
         let (raw, _) = case(name);
         let out = shape::run(&raw, &ShapeInput { parsed: Some(parse(cmd)), kind: Kind::Text, threshold: 16384 });
         let want = Shaped { text: gotest(&raw).unwrap().0, steps: vec![Passed], shaper: Some(Shaper::Gotest), size_view: false };
@@ -418,7 +452,9 @@ fn last_line_without_newline_stays_verbatim() {
 /// The view of `raw` keeps each of `keep`, and the lines it removes are exactly `gotest_passed_lines(raw)`.
 fn keeps_and_hides_only_passed(raw: &str, keep: &[&str]) {
     let v = gotest(raw).expect("a view").0;
-    for k in keep { assert!(v.lines().any(|x| x == *k), "{k:?} not in view:\n{v}"); }
+    for k in keep {
+        assert!(v.lines().any(|x| x == *k), "{k:?} not in view:\n{v}");
+    }
     let gone: Vec<usize> = removed(raw, &v).into_iter().map(|(n, _)| n).collect();
     assert_eq!(gone, gotest_passed_lines(raw));
 }

@@ -119,7 +119,9 @@ const WINDOW_KILL_HOOK: (u32, u32) = (3, 8);
 const ACTIVE_PANE_HOOK: (u32, u32) = (3, 8);
 
 /// The tmux version of the harness server (`tmux -V`).
-fn tmux_version(h: &Harness) -> (u32, u32) { h.server.as_ref().expect("a tmux server").tmux().version().unwrap() }
+fn tmux_version(h: &Harness) -> (u32, u32) {
+    h.server.as_ref().expect("a tmux server").tmux().version().unwrap()
+}
 
 /// The message of a stub that did not start: the pane text of `key` when the pane exists.
 fn no_start(h: &Harness, ws: &Workspace, key: &str) -> String {
@@ -566,9 +568,7 @@ fn w18_24_closed_agent_panes_are_detached_while_another_session_is_current() {
     let tk = tmux_keys(&h, &s);
     assert!(!tk.contains(&a) && !tk.contains(&b), "{tk:?}");
     for (k, i) in [(&a, &ia), (&b, &ib)] {
-        let line = format!(
-            "zygo: claude-code agent session {i} is detached (its pane was closed); resume it by hand or run zygo ws forget-pane {k}"
-        );
+        let line = format!("zygo: claude-code agent session {i} is detached (its pane was closed); resume it by hand or run zygo ws forget-pane {k}");
         assert!(err.contains(&line), "{line}\n{err}");
     }
     let o = cli(&h, &["ws", "forget-pane", &a], &[]);
@@ -591,7 +591,10 @@ fn w18_77_closed_shell_panes_while_another_session_is_current() {
     let s4 = key_at(&ws, 3, 0);
     let s5 = key_at(&ws, 3, 1);
     let p = rows(&h, &s).into_iter().find(|r| r.window == win(&ws, 2) && r.active).expect("an active pane in window 2").key;
-    let gone = |ks: &[&String]| { let k = keys(&state(&h, &id)); ks.iter().all(|x| !k.contains(*x)) };
+    let gone = |ks: &[&String]| {
+        let k = keys(&state(&h, &id));
+        ks.iter().all(|x| !k.contains(*x))
+    };
     let v = tmux_version(&h);
     h.tmux(&["kill-window", "-t", &format!("={s}:{}", win(&ws, 3))]);
     if v >= WINDOW_KILL_HOOK {
@@ -729,8 +732,7 @@ fn w18_26_a_resume_that_fails_at_once_stays_resumable() {
 
 /// The sorted entry names of `dir`.
 fn names_in(dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> =
-        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     v.sort();
     v
 }
@@ -922,15 +924,7 @@ fn w18_34_the_saved_socket_reaches_the_server_and_must_be_private() {
     let mut a_srv = ServerAt { tmux: server.program().to_path_buf(), socket: sock.clone(), pid: None };
     let a = key_at(&ws, 0, 0);
     assert!(wait_starts(&h, &a, 1), "stub A did not start");
-    let on_a = |args: &[&str]| {
-        std::process::Command::new(server.program())
-            .arg("-S")
-            .arg(&sock)
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
-    };
+    let on_a = |args: &[&str]| std::process::Command::new(server.program()).arg("-S").arg(&sock).args(args).stdin(Stdio::null()).output().unwrap();
     let b: [(&str, &OsStr); 1] = [("TMUX_TMPDIR", tb.as_os_str())];
     let o = run_in(&h, &repo, &["ls"], &b, true);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
@@ -1105,10 +1099,7 @@ fn pw11_ws_run_leaves_a_working_interactive_shell() {
         #[cfg(target_os = "linux")]
         {
             let (ign, blk, cgt) = sig_masks(r.pid);
-            assert!(
-                ign & SIGINT_BIT == 0 && blk & SIGINT_BIT == 0,
-                "{xs}: SigIgn {ign:016x} SigBlk {blk:016x} SigCgt {cgt:016x}"
-            );
+            assert!(ign & SIGINT_BIT == 0 && blk & SIGINT_BIT == 0, "{xs}: SigIgn {ign:016x} SigBlk {blk:016x} SigCgt {cgt:016x}");
         }
         // Interrupt.
         send(&h, &r.id, "/bin/sleep 30");
@@ -1177,9 +1168,7 @@ fn approved_repo(h: &Harness, toml: &str) -> (PathBuf, String) {
     fx14_git(&root, &["clone", "-q", "o.git", "app"]);
     let app = root.join("app");
     let id = zygo_workspace::identity::workspace_id(&app.join(".git").canonicalize().unwrap());
-    let Use::NotApproved { digest, .. } = check_default(&app, &id, &h.paths.approvals_file, &SystemGit) else {
-        panic!("not NotApproved")
-    };
+    let Use::NotApproved { digest, .. } = check_default(&app, &id, &h.paths.approvals_file, &SystemGit) else { panic!("not NotApproved") };
     approve_workspace_in(&h.paths.approvals_file, &id, &digest).unwrap();
     (app, id)
 }

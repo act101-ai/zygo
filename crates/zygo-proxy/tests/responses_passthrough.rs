@@ -9,9 +9,9 @@ mod support;
 use http::HeaderMap;
 use serde_json::{json, Value};
 use support::{codex_request, Harness, MODEL, PROVIDER, UPSTREAM_MODEL};
-use zygo_proxy::tee::HOLD_MAX;
 use zygo_config::Dialect;
 use zygo_core::Agent;
+use zygo_proxy::tee::HOLD_MAX;
 use zygo_usage::RequestRow;
 
 const R: &str = "openai/v1/responses";

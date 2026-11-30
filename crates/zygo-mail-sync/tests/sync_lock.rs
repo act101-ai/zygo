@@ -142,12 +142,16 @@ impl env::Clock for Steps {
 
 struct Local;
 impl env::Probe for Local {
-    fn probe(&self, _: &str) -> Verdict { Verdict::Local }
+    fn probe(&self, _: &str) -> Verdict {
+        Verdict::Local
+    }
 }
 
 struct NoSpawn;
 impl env::Spawner for NoSpawn {
-    fn spawn_sync(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 struct NoWake;

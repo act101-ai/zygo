@@ -6,16 +6,16 @@
 use std::ffi::OsString;
 
 use serde_json::Value;
+use zygo_core::paths::Paths;
+use zygo_core::session_dir::SessionDir;
+use zygo_core::session_view::SessionView;
+use zygo_hooks::statusline::data::collect;
+use zygo_hooks::statusline::render::run_time_text;
 use zygo_hooks::statusline::render::{
     color_mode, glyphs, icon_set, icon_set_on, render, spend_text, ColorMode, HudData, IconSet, Outcome, RenderEnv, Style,
 };
 use zygo_hooks::statusline::width::{cells, status_width, terminal_width, truncate, STATUS_INDENT, STATUS_RIGHT_GAP};
 use zygo_proxy::client::{SessionStatus, WindowArg};
-use zygo_hooks::statusline::render::run_time_text;
-use zygo_core::paths::Paths;
-use zygo_core::session_dir::SessionDir;
-use zygo_core::session_view::SessionView;
-use zygo_hooks::statusline::data::collect;
 
 // ---- the reference bytes of the spec (H§6.3 OP13 as amended by OP14; H§6.4 examples 1 and 3) ----
 
@@ -106,8 +106,7 @@ fn width_all() -> HudData {
 
 /// The fixture environment with `extra` on top; an empty value in `extra` removes the key.
 fn env_of(v: &Value, extra: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + use<> {
-    let mut vars: Vec<(String, String)> =
-        v["env"].as_object().unwrap().iter().map(|(k, x)| (k.clone(), x.as_str().unwrap().to_string())).collect();
+    let mut vars: Vec<(String, String)> = v["env"].as_object().unwrap().iter().map(|(k, x)| (k.clone(), x.as_str().unwrap().to_string())).collect();
     for (k, x) in extra {
         vars.retain(|(have, _)| have != k);
         if !x.is_empty() {
@@ -223,14 +222,16 @@ fn grid(s: &str) -> Vec<(usize, usize, char, Sty)> {
 
 /// The text of `s` with every SGR sequence removed.
 fn strip(s: &str) -> String {
-    grid(s).iter().fold((String::new(), 0), |(mut t, row), cell| {
-        if cell.0 != row {
-            t.push('\n');
-        }
-        t.push(cell.2);
-        (t, cell.0)
-    })
-    .0
+    grid(s)
+        .iter()
+        .fold((String::new(), 0), |(mut t, row), cell| {
+            if cell.0 != row {
+                t.push('\n');
+            }
+            t.push(cell.2);
+            (t, cell.0)
+        })
+        .0
 }
 
 #[test]
@@ -997,7 +998,20 @@ fn h14_18_trimmed_bytes_show_as_estimated_tokens() {
     assert!(plain(&d, V).ends_with("   trimmed 23k tok"), "{}", plain(&d, V));
     assert!(render(&d, &nerd(C)).ends_with("  ✂ 23k\x1b[0m") && render(&d, &nerd(V)).ends_with("   trimmed 23k tok\x1b[0m"));
     assert_eq!(zygo_core::tokens::BYTES_PER_TOKEN, 4);
-    let cases = [(0, "0"), (1, "1"), (4, "1"), (5, "2"), (3_996, "999"), (3_997, "1k"), (92_157, "23k"), (4_000_000, "1m"), (4_800_001, "1.2m"), (3_999_999_996, "999.9m"), (4_000_000_000, "1b"), (4_800_000_001, "1.2b")];
+    let cases = [
+        (0, "0"),
+        (1, "1"),
+        (4, "1"),
+        (5, "2"),
+        (3_996, "999"),
+        (3_997, "1k"),
+        (92_157, "23k"),
+        (4_000_000, "1m"),
+        (4_800_001, "1.2m"),
+        (3_999_999_996, "999.9m"),
+        (4_000_000_000, "1b"),
+        (4_800_000_001, "1.2b"),
+    ];
     for (bytes, want) in cases {
         let d = trimmed(bytes);
         assert!(compact_text(&d).ends_with(&format!("  ✂ {want}")), "{bytes}: {}", compact_text(&d));
@@ -1037,10 +1051,7 @@ fn failure_markers_and_stale_dimming() {
         render(&offline, &nerd(C)),
         format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2m✂ 23k\x1b[0m  \x1b[31moffline\x1b[0m")
     );
-    assert_eq!(
-        verbose_text(&offline),
-        format!("{LOGO}  {BRANCH} main {TREE} hud-work ↑1   {PROFILE} fast\n{REFLECTION}  trimmed 23k tok   offline")
-    );
+    assert_eq!(verbose_text(&offline), format!("{LOGO}  {BRANCH} main {TREE} hud-work ↑1   {PROFILE} fast\n{REFLECTION}  trimmed 23k tok   offline"));
     // A failed fetch with status data 90 s old or less: no marker.
     let fresh = HudData { outcome: Outcome::Offline, ..op13() };
     assert_eq!(render(&fresh, &nerd(C)), op13_compact());

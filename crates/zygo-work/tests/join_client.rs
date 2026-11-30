@@ -7,8 +7,15 @@ fn wu(unit: &str, session: &str, agent: &str, began: i64) -> WorkUnitRow {
     WorkUnitRow { unit: unit.into(), round: 1, session: session.into(), agent_id: agent.into(), began_at: began, ..Default::default() }
 }
 fn rq(session: &str, agent: &str, agent_id: Option<&str>, ts: i64) -> RequestRow {
-    RequestRow { ts, session: session.into(), agent: agent.into(), agent_id: agent_id.map(String::from), model: "m1".into(),
-                 role_served: Some("lead".into()), ..Default::default() }
+    RequestRow {
+        ts,
+        session: session.into(),
+        agent: agent.into(),
+        agent_id: agent_id.map(String::from),
+        model: "m1".into(),
+        role_served: Some("lead".into()),
+        ..Default::default()
+    }
 }
 
 #[test]

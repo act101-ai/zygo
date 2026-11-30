@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use zygo_results::shape::{
-    Step::{self, *},
     clean::clean,
+    Step::{self, *},
 };
 
 /// Runs clean and checks the line count on every input (acceptance: lines kept).
@@ -86,18 +86,12 @@ fn crlf_becomes_lf() {
 #[test]
 fn carriage_return_keeps_text_after_last() {
     assert_eq!(got("10%\r50%\r100%", false), ("100%".into(), vec![ProgressLinesRemoved]));
-    assert_eq!(
-        got("start\n10%\r50%\r100%\nend\n", false),
-        ("start\n100%\nend\n".into(), vec![ProgressLinesRemoved])
-    );
+    assert_eq!(got("start\n10%\r50%\r100%\nend\n", false), ("start\n100%\nend\n".into(), vec![ProgressLinesRemoved]));
 }
 
 #[test]
 fn reuse_keeps_each_carriage_return() {
-    assert_eq!(
-        got("\x1b[32m+a\x1b[m\r\n10%\r100%\r\n", true),
-        ("+a\r\n10%\r100%\r\n".into(), vec![ColorCodesRemoved])
-    );
+    assert_eq!(got("\x1b[32m+a\x1b[m\r\n10%\r100%\r\n", true), ("+a\r\n10%\r100%\r\n".into(), vec![ColorCodesRemoved]));
     assert_eq!(got("a\x1b\r\nb", true), ("a\r\nb".into(), vec![ColorCodesRemoved])); // Decision 2
     assert_eq!(run("a\r\nb", true), None);
     assert_eq!(run("10%\r50%\r100%", true), None);
@@ -105,19 +99,13 @@ fn reuse_keeps_each_carriage_return() {
 
 #[test]
 fn both_steps_in_order() {
-    assert_eq!(
-        got("\x1b[32mok\x1b[0m\r\n", false),
-        ("ok\n".into(), vec![ColorCodesRemoved, ProgressLinesRemoved])
-    );
+    assert_eq!(got("\x1b[32mok\x1b[0m\r\n", false), ("ok\n".into(), vec![ColorCodesRemoved, ProgressLinesRemoved]));
 }
 
 #[test]
 fn escapes_go_before_carriage_returns() {
     // Decision 1, diff fixture form
-    assert_eq!(
-        got("+x\x1b[41m\r\x1b[m\n", false),
-        ("+x\n".into(), vec![ColorCodesRemoved, ProgressLinesRemoved])
-    );
+    assert_eq!(got("+x\x1b[41m\r\x1b[m\n", false), ("+x\n".into(), vec![ColorCodesRemoved, ProgressLinesRemoved]));
 }
 
 #[test]
@@ -201,20 +189,14 @@ fn osc_stops_at_carriage_return() {
     let input = "a\x1b]0;t\rb\x07c\r\n";
     assert_eq!(got(input, true), ("a0;t\rb\x07c\r\n".into(), vec![ColorCodesRemoved]));
     // FX-42: an escape was removed from the line, so the line is unsure: only the `\r` goes, the text stays in order.
-    assert_eq!(
-        got(input, false),
-        ("a0;tb\x07c\n".into(), vec![ColorCodesRemoved, ProgressLinesRemoved])
-    );
+    assert_eq!(got(input, false), ("a0;tb\x07c\n".into(), vec![ColorCodesRemoved, ProgressLinesRemoved]));
 }
 
 #[test]
 fn trailing_carriage_return_overwrites_nothing() {
     // F3
     assert_eq!(got("progress 100%\r", false), ("progress 100%".into(), vec![ProgressLinesRemoved]));
-    assert_eq!(
-        got("line one\r\r\nline two\r\n", false),
-        ("line one\nline two\n".into(), vec![ProgressLinesRemoved])
-    );
+    assert_eq!(got("line one\r\r\nline two\r\n", false), ("line one\nline two\n".into(), vec![ProgressLinesRemoved]));
     assert_eq!(got("a\rb\r\n", false), ("b\n".into(), vec![ProgressLinesRemoved]));
 }
 
@@ -342,10 +324,7 @@ fn cr_overwrite_keeps_the_columns_a_terminal_shows() {
     // A shorter last segment does not cover the error text: nothing of it goes.
     assert_eq!(
         got("error[E0425]: cannot find value `x` in this scope at src/main.rs:10\r   \n", false),
-        (
-            "error[E0425]: cannot find value `x` in this scope at src/main.rs:10   \n".into(),
-            vec![ProgressLinesRemoved]
-        )
+        ("error[E0425]: cannot find value `x` in this scope at src/main.rs:10   \n".into(), vec![ProgressLinesRemoved])
     );
     assert_eq!(got("50%\r100%\n", false), ("100%\n".into(), vec![ProgressLinesRemoved]));
     // A character of unsure width (a wide character, a tab, a combining mark) makes the line unsure.
@@ -387,10 +366,7 @@ fn cr_equal_width_tqdm_frames_give_the_last_frame() {
         " 95%|\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{258c}| 9/10\r",
         "100%|\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}| 10/10\n",
     ];
-    assert_eq!(
-        got(&frames.concat(), false).0,
-        "100%|\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}| 10/10\n"
-    );
+    assert_eq!(got(&frames.concat(), false).0, "100%|\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}| 10/10\n");
     // pip / rich bars draw with box-drawing characters.
     assert_eq!(got("\u{2501}\u{2501}  2/4\r\u{2501}\u{2501}\u{2501}\u{2501} 4/4\n", false).0, "\u{2501}\u{2501}\u{2501}\u{2501} 4/4\n");
 }
@@ -398,10 +374,7 @@ fn cr_equal_width_tqdm_frames_give_the_last_frame() {
 // Review F4: a spinner whose last frame is narrower is kept in order, never reordered.
 #[test]
 fn cr_braille_spinner_is_never_reordered() {
-    assert_eq!(
-        got("\u{280b} Compiling a\r\u{2819} error: b\r\u{2839} done\n", false).0,
-        "\u{280b} Compiling a\u{2819} error: b\u{2839} done\n"
-    );
+    assert_eq!(got("\u{280b} Compiling a\r\u{2819} error: b\r\u{2839} done\n", false).0, "\u{280b} Compiling a\u{2819} error: b\u{2839} done\n");
     assert_eq!(got("\u{280b} 1/3\r\u{2819} 2/3\r\u{2839} 3/3\n", false).0, "\u{2839} 3/3\n");
 }
 

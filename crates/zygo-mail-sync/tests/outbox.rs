@@ -35,14 +35,24 @@ fn paths(p: &Path) -> Paths {
     }
 }
 
-fn now() -> SystemTime { UNIX_EPOCH + Duration::from_secs(1_800_000_000) } // 2027-01-15T08:00:00Z
-fn far() -> DeadlinePolicy { DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() } }
-fn aws() -> String { ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat() }
-fn builtin() -> RedactionConfig { RedactionConfig { pattern: builtin_patterns(), ..Default::default() } }
+fn now() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_800_000_000)
+} // 2027-01-15T08:00:00Z
+fn far() -> DeadlinePolicy {
+    DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() }
+}
+fn aws() -> String {
+    ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat()
+}
+fn builtin() -> RedactionConfig {
+    RedactionConfig { pattern: builtin_patterns(), ..Default::default() }
+}
 fn on() -> SyncSettings {
     SyncSettings { branch: "zygo/mail".into(), remote: "origin".into(), host: "a".into(), sync_gap: Duration::from_secs(60) }
 }
-fn addr(name: &str, host: &str) -> Address { Address { name: name.into(), host: host.into() } }
+fn addr(name: &str, host: &str) -> Address {
+    Address { name: name.into(), host: host.into() }
+}
 
 #[cfg(unix)]
 fn mode(p: &Path) -> u32 {
@@ -52,22 +62,28 @@ fn mode(p: &Path) -> u32 {
 
 /// A workspace on host `a` whose member cache holds `bob@b` and `carol@c`, and a main worktree with no
 /// act-lite store (regex patterns only).
-struct Fx { _t: TempDir, sp: SyncPaths, root: PathBuf }
+struct Fx {
+    _t: TempDir,
+    sp: SyncPaths,
+    root: PathBuf,
+}
 
 fn fx() -> Fx {
     let t = TempDir::new().unwrap();
     let sp = SyncPaths::new(&paths(t.path()), ID).unwrap();
     let root = t.path().join("repo");
     // The workspace exists (MS-21 review R2-1) with a state: a remote send is an M§5 taker of mail/lock (FX-28).
-    Store::open(&paths(t.path()), ID).update(Duration::from_secs(10), &mut |w| {
-        w.name = "app".into();
-        w.common_dir = root.join(".git");
-        w.main_root = root.clone();
-        w.tmux_session = "zygo-app".into();
-        w.loadout = "solo".into();
-        w.phase = Phase::Up;
-        Ok(())
-    }).unwrap();
+    Store::open(&paths(t.path()), ID)
+        .update(Duration::from_secs(10), &mut |w| {
+            w.name = "app".into();
+            w.common_dir = root.join(".git");
+            w.main_root = root.clone();
+            w.tmux_session = "zygo-app".into();
+            w.loadout = "solo".into();
+            w.phase = Phase::Up;
+            Ok(())
+        })
+        .unwrap();
     let mut c = MemberCache::default();
     c.hosts.insert("b".into(), vec!["bob".into()]);
     c.hosts.insert("c".into(), vec!["carol".into()]);
@@ -118,7 +134,9 @@ fn refused_line(f: &Fx) -> String {
 }
 
 /// The state folder of `f`.
-fn state_dir(f: &Fx) -> PathBuf { f.sp.mail.parent().unwrap().to_path_buf() }
+fn state_dir(f: &Fx) -> PathBuf {
+    f.sp.mail.parent().unwrap().to_path_buf()
+}
 
 /// Clears the hook of `point` for the state folder `dir` when dropped, also when the test panics, so no hook (and
 /// nothing that it holds) outlives its test.
@@ -151,10 +169,14 @@ fn send_refused_when_the_state_goes_before_begin() {
     let dir = state_dir(&f);
     let _clear = HookGuard { dir: &dir, point: "remote_send_before_begin" };
     let file = dir.clone();
-    hook(&dir, "remote_send_before_begin", Some(Box::new(move || {
-        fs::remove_dir_all(&file).map_err(|e| e.to_string())?;
-        fs::write(&file, b"x").map_err(|e| e.to_string())
-    })));
+    hook(
+        &dir,
+        "remote_send_before_begin",
+        Some(Box::new(move || {
+            fs::remove_dir_all(&file).map_err(|e| e.to_string())?;
+            fs::write(&file, b"x").map_err(|e| e.to_string())
+        })),
+    );
     assert_eq!(refused_line(&f), format!("zygo: mail: {} is not a folder", dir.display()));
     assert_eq!(fs::read(&dir).unwrap(), b"x");
 }
@@ -171,17 +193,20 @@ fn send_refusals_under_mail_lock_name_the_cause_and_write_no_outbox_file() {
     let dir = state_dir(&f);
     let _clear = HookGuard { dir: &dir, point: "mail_delivery_after_lock" };
     let (hl, hm) = (lock.clone(), moved.clone());
-    hook(&dir, "mail_delivery_after_lock", Some(Box::new(move || {
-        fs::rename(&hl, &hm).map_err(|e| e.to_string())?;
-        fs::write(&hl, b"").map_err(|e| e.to_string())
-    })));
+    hook(
+        &dir,
+        "mail_delivery_after_lock",
+        Some(Box::new(move || {
+            fs::rename(&hl, &hm).map_err(|e| e.to_string())?;
+            fs::write(&hl, b"").map_err(|e| e.to_string())
+        })),
+    );
     assert_eq!(refused_line(&f), "zygo: the workspace has no state; nothing sent");
     assert!(lock.is_file() && moved.is_file());
     // A corrupt or newer workspace.json (BadState): mail/ and mail/lock are made, and stay.
-    for (bytes, want) in [
-        (&b"x"[..], None),
-        (&br#"{"version": 2}"#[..], Some("zygo: mail: workspace state is from a newer zygo; run zygo update".to_string())),
-    ] {
+    for (bytes, want) in
+        [(&b"x"[..], None), (&br#"{"version": 2}"#[..], Some("zygo: mail: workspace state is from a newer zygo; run zygo update".to_string()))]
+    {
         let f = fx();
         let file = state_dir(&f).join("workspace.json");
         fs::write(&file, bytes).unwrap();
@@ -255,8 +280,19 @@ fn two_findings_name_both_ids() {
     let f = fx();
     let mut cfg = builtin();
     cfg.pattern.push(RedactionPattern { id: "ship_word".into(), pattern: "zz-forbidden-zz".into(), action: Action::Block, description: "d".into() });
-    let e = send_remote_with(&f.sp, Ok(&on()), Some("alice"), &addr("bob", "b"), "status",
-        &format!("say zz-forbidden-zz with {}", aws()), &cfg, &f.root, now(), &far()).unwrap_err();
+    let e = send_remote_with(
+        &f.sp,
+        Ok(&on()),
+        Some("alice"),
+        &addr("bob", "b"),
+        "status",
+        &format!("say zz-forbidden-zz with {}", aws()),
+        &cfg,
+        &f.root,
+        now(),
+        &far(),
+    )
+    .unwrap_err();
     assert_eq!(e.line(), "zygo: message not sent: it holds a secret (aws_access_key_id, ship_word)");
     assert!(!f.sp.outbox.exists());
 }
@@ -335,7 +371,8 @@ fn unknown_address_is_refused_with_the_known_addresses() {
 #[test] // M§5 limits stay; nothing is written
 fn subject_over_the_limit_is_refused() {
     let f = fx();
-    let e = send_remote_with(&f.sp, Ok(&on()), Some("alice"), &addr("bob", "b"), &"s".repeat(201), "hi", &builtin(), &f.root, now(), &far()).unwrap_err();
+    let e =
+        send_remote_with(&f.sp, Ok(&on()), Some("alice"), &addr("bob", "b"), &"s".repeat(201), "hi", &builtin(), &f.root, now(), &far()).unwrap_err();
     assert_eq!(e, SendError::Io("zygo: subject is longer than 200 bytes".into()));
     assert_eq!(e.line(), "zygo: subject is longer than 200 bytes");
     assert!(!f.sp.outbox.exists());
@@ -377,7 +414,9 @@ fn failed_write_leaves_no_outbox_file() {
 fn pending_is_ulid_ordered_regular_files_only() {
     let f = fx();
     let (a, b, c) = (Ulid::from_parts(1, 1), Ulid::from_parts(2, 1), Ulid::from_parts(3, 1));
-    for u in [b, a] { put(&f.sp.outbox.join(format!("{u}.json")), 0); }
+    for u in [b, a] {
+        put(&f.sp.outbox.join(format!("{u}.json")), 0);
+    }
     put(&f.sp.outbox.join("notes.txt"), 0);
     put(&f.sp.outbox.join(format!("{}.json", a.to_string().to_lowercase())), 0);
     put(&f.sp.outbox_tmp.join(format!("{c}.json")), 0);
@@ -395,7 +434,9 @@ fn no_outbox_is_empty() {
     assert_eq!((count(&f.sp).unwrap(), refused_count(&f.sp).unwrap()), (0, 0));
 }
 
-fn aws_ids() -> Vec<String> { vec!["aws_access_key_id".to_string()] }
+fn aws_ids() -> Vec<String> {
+    vec!["aws_access_key_id".to_string()]
+}
 
 #[test] // S§8.6 "At commit" finding
 fn refuse_moves_the_file_and_notifies_the_sender_once() {
@@ -403,10 +444,17 @@ fn refuse_moves_the_file_and_notifies_the_sender_once() {
     let id = outbox_file(&f, "alice@a");
     let before = fs::read(f.sp.outbox.join(format!("{id}.json"))).unwrap();
     let mut calls: Vec<(String, String, String)> = Vec::new();
-    refuse(&f.sp, id, &aws_ids(), &mut |to: &str, subject: &str, body: &str| {
-        calls.push((to.into(), subject.into(), body.into()));
-        Ok(())
-    }, now()).unwrap();
+    refuse(
+        &f.sp,
+        id,
+        &aws_ids(),
+        &mut |to: &str, subject: &str, body: &str| {
+            calls.push((to.into(), subject.into(), body.into()));
+            Ok(())
+        },
+        now(),
+    )
+    .unwrap();
     assert_eq!(calls, vec![(
         "alice".to_string(),
         format!("not sent: {id}"),
@@ -424,7 +472,17 @@ fn refuse_for_cli_sends_no_notice() {
     let f = fx();
     let id = outbox_file(&f, "cli@a");
     let mut n = 0;
-    refuse(&f.sp, id, &aws_ids(), &mut |_: &str, _: &str, _: &str| { n += 1; Ok(()) }, now()).unwrap();
+    refuse(
+        &f.sp,
+        id,
+        &aws_ids(),
+        &mut |_: &str, _: &str, _: &str| {
+            n += 1;
+            Ok(())
+        },
+        now(),
+    )
+    .unwrap();
     assert_eq!(n, 0);
     assert_eq!((count(&f.sp).unwrap(), refused_count(&f.sp).unwrap()), (0, 1));
 }
@@ -433,10 +491,17 @@ fn refuse_for_cli_sends_no_notice() {
 fn notify_can_deliver_the_notice_from_zygo() {
     let f = fx();
     let id = outbox_file(&f, "alice@a");
-    refuse(&f.sp, id, &aws_ids(), &mut |to: &str, subject: &str, body: &str| {
-        let m = Message::new("zygo", to, subject, body, now()).map_err(std::io::Error::other)?;
-        Ok(deliver(&f.sp.mail, KEY, to, &m, 500).map_err(std::io::Error::other)?)
-    }, now()).unwrap();
+    refuse(
+        &f.sp,
+        id,
+        &aws_ids(),
+        &mut |to: &str, subject: &str, body: &str| {
+            let m = Message::new("zygo", to, subject, body, now()).map_err(std::io::Error::other)?;
+            Ok(deliver(&f.sp.mail, KEY, to, &m, 500).map_err(std::io::Error::other)?)
+        },
+        now(),
+    )
+    .unwrap();
     let l = list(&f.sp.mail, KEY).unwrap();
     assert_eq!(l.len(), 1);
     assert_eq!((l[0].from.as_str(), l[0].subject.clone()), ("zygo", format!("not sent: {id}")));
@@ -449,7 +514,17 @@ fn refuse_again_after_a_partial_move_notifies_once() {
     fs::create_dir_all(&f.sp.refused).unwrap();
     fs::hard_link(f.sp.outbox.join(format!("{id}.json")), f.sp.refused.join(format!("{id}.json"))).unwrap();
     let mut n = 0;
-    refuse(&f.sp, id, &aws_ids(), &mut |_: &str, _: &str, _: &str| { n += 1; Ok(()) }, now()).unwrap();
+    refuse(
+        &f.sp,
+        id,
+        &aws_ids(),
+        &mut |_: &str, _: &str, _: &str| {
+            n += 1;
+            Ok(())
+        },
+        now(),
+    )
+    .unwrap();
     assert_eq!(n, 1);
     assert_eq!((count(&f.sp).unwrap(), refused_count(&f.sp).unwrap()), (0, 1));
 }
@@ -458,7 +533,17 @@ fn refuse_again_after_a_partial_move_notifies_once() {
 fn refuse_of_a_missing_file_changes_nothing() {
     let f = fx();
     let mut n = 0;
-    let e = refuse(&f.sp, Ulid::from_parts(1, 1), &aws_ids(), &mut |_: &str, _: &str, _: &str| { n += 1; Ok(()) }, now()).unwrap_err();
+    let e = refuse(
+        &f.sp,
+        Ulid::from_parts(1, 1),
+        &aws_ids(),
+        &mut |_: &str, _: &str, _: &str| {
+            n += 1;
+            Ok(())
+        },
+        now(),
+    )
+    .unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
     assert_eq!((n, refused_count(&f.sp).unwrap()), (0, 0));
 }
@@ -505,7 +590,10 @@ fn sweep_with_no_outbox_does_nothing() {
 }
 
 fn no_notice(n: &mut u32) -> impl FnMut(&str, &str, &str) -> Result<(), NoticeError> + '_ {
-    move |_: &str, _: &str, _: &str| { *n += 1; Ok(()) }
+    move |_: &str, _: &str, _: &str| {
+        *n += 1;
+        Ok(())
+    }
 }
 
 fn set_age(p: &Path, age_secs: u64) {
@@ -616,7 +704,20 @@ fn notify_error_keeps_the_message_in_the_outbox_for_the_next_pass() {
     assert_eq!((count(&f.sp).unwrap(), refused_count(&f.sp).unwrap()), (1, 0));
     assert_eq!(fs::read(f.sp.outbox.join(format!("{id}.json"))).unwrap(), before);
     let mut n = 0;
-    assert_eq!(refuse(&f.sp, id, &aws_ids(), &mut |_: &str, _: &str, _: &str| { n += 1; Ok(()) }, now()).unwrap(), None);
+    assert_eq!(
+        refuse(
+            &f.sp,
+            id,
+            &aws_ids(),
+            &mut |_: &str, _: &str, _: &str| {
+                n += 1;
+                Ok(())
+            },
+            now()
+        )
+        .unwrap(),
+        None
+    );
     assert_eq!(n, 1);
     assert_eq!((count(&f.sp).unwrap(), refused_count(&f.sp).unwrap()), (0, 1));
 }

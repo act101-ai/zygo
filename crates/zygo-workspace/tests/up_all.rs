@@ -26,17 +26,23 @@ use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, St
 use zygo_workspace::up::{self, UpOpts};
 
 const S5: Duration = Duration::from_secs(5);
-const AU54: &str =
-    "zygo: the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
+const AU54: &str = "zygo: the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
 const NO_TMUX: &str = "zygo: workspaces need tmux; install tmux 3.2 or later";
 const NOTHING: &str = "zygo: up --all found no workspace to restore\n";
 
 // ---- helpers (step 1) ----
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 /// Every path of `p` lies in the test folder `t`: no test reads or deletes the operator's own state.
@@ -47,14 +53,20 @@ fn assert_temp(p: &Paths, t: &Path) {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").current_dir(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1")
-        .output().unwrap();
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-fn canon(p: &Path) -> PathBuf { p.canonicalize().unwrap() }
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap()
+}
 
 /// `<parent>/<name>`: a repository on `main` with one commit; returns the canonical path.
 fn repo(parent: &Path, name: &str) -> PathBuf {
@@ -100,7 +112,9 @@ exit 1"#;
 
 /// The stand-in tmux of step 1: it logs each call and answers from the files `exists-<s>`, `error-<s>`, `ws-<s>` and
 /// `clients-<s>` of `dir`; every other call gets "no server running".
-fn answer_tmux(dir: &Path) -> PathBuf { script(dir, "atmux", &ANSWER_BODY.replace("@D", &dir.display().to_string())) }
+fn answer_tmux(dir: &Path) -> PathBuf {
+    script(dir, "atmux", &ANSWER_BODY.replace("@D", &dir.display().to_string()))
+}
 
 /// The `-t` value of each logged `has-session` call, in log order.
 fn has_sessions(dir: &Path) -> Vec<String> {
@@ -133,7 +147,9 @@ fn put_raw(dir: &Path, v: &Value) {
 }
 
 static LIVE: Mutex<()> = Mutex::new(());
-fn serial() -> std::sync::MutexGuard<'static, ()> { LIVE.lock().unwrap_or_else(|e| e.into_inner()) }
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn hold(path: PathBuf) -> fs::File {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -205,7 +221,9 @@ fn opts(t: &Path, tmux: &Path) -> UpOpts {
     o
 }
 
-fn text(b: Vec<u8>) -> String { String::from_utf8(b).unwrap() }
+fn text(b: Vec<u8>) -> String {
+    String::from_utf8(b).unwrap()
+}
 
 fn run_all(o: &UpOpts) -> (i32, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -220,22 +238,32 @@ fn restorable(ws: &mut Workspace) {
 }
 
 /// The lines of `err` that hold ` skipped`.
-fn skipped(err: &str) -> Vec<String> { err.lines().filter(|l| l.contains(" skipped")).map(str::to_string).collect() }
+fn skipped(err: &str) -> Vec<String> {
+    err.lines().filter(|l| l.contains(" skipped")).map(str::to_string).collect()
+}
 
-fn state_bytes(p: &Paths, id: &str) -> Vec<u8> { fs::read(p.workspaces_dir().join(id).join("workspace.json")).unwrap() }
+fn state_bytes(p: &Paths, id: &str) -> Vec<u8> {
+    fs::read(p.workspaces_dir().join(id).join("workspace.json")).unwrap()
+}
 
 /// A raw state that fails AU84 (`"name": "a b"`), at `e100000000000001`.
 fn raw_invalid(p: &Paths) -> PathBuf {
     let dir = p.workspaces_dir().join("e100000000000001");
-    put_raw(&dir, &json!({"version": 1, "id": "e100000000000001", "name": "a b", "common_dir": "/x/.git", "main_root": "/x",
-        "tmux_session": "zygo-a b", "loadout": "solo", "phase": "down", "phase_since": 1}));
+    put_raw(
+        &dir,
+        &json!({"version": 1, "id": "e100000000000001", "name": "a b", "common_dir": "/x/.git", "main_root": "/x",
+        "tmux_session": "zygo-a b", "loadout": "solo", "phase": "down", "phase_since": 1}),
+    );
     dir.join("workspace.json")
 }
 
 /// A raw state of a newer zygo (`"version": 2`), at `e200000000000002`.
 fn raw_newer(p: &Paths) {
-    put_raw(&p.workspaces_dir().join("e200000000000002"), &json!({"version": 2, "id": "e200000000000002", "name": "e",
-        "common_dir": "/x/.git", "main_root": "/x", "tmux_session": "zygo-e", "loadout": "solo", "phase": "down", "phase_since": 1}));
+    put_raw(
+        &p.workspaces_dir().join("e200000000000002"),
+        &json!({"version": 2, "id": "e200000000000002", "name": "e",
+        "common_dir": "/x/.git", "main_root": "/x", "tmux_session": "zygo-e", "loadout": "solo", "phase": "down", "phase_since": 1}),
+    );
 }
 
 // ---- step 2 ----
@@ -271,10 +299,7 @@ fn up_all_refusals() {
     assert!(tmux_log(t).is_empty());
     assert_eq!(state_bytes(&p, "a000000000000001"), before);
     let old = script(t, "tmux31", "printf '%s\\n' 'tmux 3.1'");
-    assert_eq!(
-        run_all(&opts(t, &old)),
-        (2, String::new(), "zygo: tmux 3.1 is too old; workspaces need tmux 3.2 or later\n".to_string())
-    );
+    assert_eq!(run_all(&opts(t, &old)), (2, String::new(), "zygo: tmux 3.1 is too old; workspaces need tmux 3.2 or later\n".to_string()));
     assert_eq!(state_bytes(&p, "a000000000000001"), before);
 
     // No tmux program: `tmux_check` gives `Spawn` before any `session_exists`.
@@ -360,7 +385,8 @@ fn up_all_selects_and_skips() {
     assert_eq!(made, ["zygo-a", "zygo-b"]);
     let asked = has_sessions(t);
     for s in ["=zygo-d:", "=zygo-g:"] {
-        assert_eq!(asked.iter().filter(|a| a.as_str() == s).count(), 1, "{asked:?}"); // the D2 checks only
+        assert_eq!(asked.iter().filter(|a| a.as_str() == s).count(), 1, "{asked:?}");
+        // the D2 checks only
     }
     assert!(asked.iter().any(|a| a == "=zygo-b:")); // D2, then W7 steps 6 and 9 ask again
     assert!(!tmux_log(t).iter().any(|l| l.contains("zygo-c") || l.contains("zygo-h")));
@@ -383,10 +409,7 @@ fn up_all_with_nothing_chosen() {
     assert_eq!(run_all(&o), (0, String::new(), NOTHING.to_string()));
     assert_eq!(tmux_log(t), ["-u -V"]); // the D4 tmux check, no session check
     let e1 = raw_invalid(&o.paths);
-    assert_eq!(
-        run_all(&o),
-        (1, String::new(), format!("zygo: workspace e100000000000001 skipped: {}: invalid name\n{NOTHING}", e1.display()))
-    );
+    assert_eq!(run_all(&o), (1, String::new(), format!("zygo: workspace e100000000000001 skipped: {}: invalid name\n{NOTHING}", e1.display())));
 }
 
 // ---- step 5 ----

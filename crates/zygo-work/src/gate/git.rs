@@ -299,11 +299,7 @@ fn exit_why(err: &[u8]) -> String {
 /// no `..` and no trailing `.` (which would make `<base>..<head>` into `<base>...<head>`).
 fn good_rev(rev: &str) -> bool {
     let b = rev.as_bytes();
-    (1..=256).contains(&b.len())
-        && b[0] != b'-'
-        && b.iter().all(|c| (0x21..=0x7e).contains(c))
-        && !rev.contains("..")
-        && !rev.ends_with('.')
+    (1..=256).contains(&b.len()) && b[0] != b'-' && b.iter().all(|c| (0x21..=0x7e).contains(c)) && !rev.contains("..") && !rev.ends_with('.')
 }
 
 /// A file name in one tree: 1 to 255 bytes, no `/`, `\n` or NUL.
@@ -329,12 +325,8 @@ fn parse_log(out: &[u8]) -> Option<Vec<LogCommit>> {
             break; // the NUL that ends the output
         }
         let id = hex_id(id)?;
-        let parents = std::str::from_utf8(t.next()?)
-            .ok()?
-            .split(' ')
-            .filter(|p| !p.is_empty())
-            .map(|p| hex_id(p.as_bytes()))
-            .collect::<Option<Vec<_>>>()?;
+        let parents =
+            std::str::from_utf8(t.next()?).ok()?.split(' ').filter(|p| !p.is_empty()).map(|p| hex_id(p.as_bytes())).collect::<Option<Vec<_>>>()?;
         let message = String::from_utf8_lossy(t.next()?).into_owned();
         let mut paths = Vec::new();
         while let Some(s) = t.peek().and_then(|s| status(s)) {

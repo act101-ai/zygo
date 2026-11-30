@@ -9,16 +9,15 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use zygo_work::gate::git::{
-    BatchIo, Blob, GitFail, GitRunner, LogCommit, ProcessGit, ProcessRunner, VerdictGit, GIT_PROCESSES, GIT_STEP,
-    GIT_TOTAL,
-};
+use zygo_work::gate::git::{BatchIo, Blob, GitFail, GitRunner, LogCommit, ProcessGit, ProcessRunner, VerdictGit, GIT_PROCESSES, GIT_STEP, GIT_TOTAL};
 use zygo_work::repo::{run_piped, RunError, Whole};
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 /// A deadline one hour away: a test not about time never times out under machine load.
-fn far() -> Instant { Instant::now() + Duration::from_secs(3600) }
+fn far() -> Instant {
+    Instant::now() + Duration::from_secs(3600)
+}
 
 /// `git -C <dir> <args>` with no global or system config, a fixed identity and `LC_ALL=C`.
 fn git_in(dir: &Path, args: &[&str]) -> Command {
@@ -43,10 +42,14 @@ fn out(dir: &Path, args: &[&str]) -> String {
 }
 
 /// The record file name `DDR-0…0<c>.md` (26 characters after `DDR-`).
-fn rec(c: char) -> String { format!("DDR-{}{c}.md", "0".repeat(25)) }
+fn rec(c: char) -> String {
+    format!("DDR-{}{c}.md", "0".repeat(25))
+}
 
 /// `c` 40 times: an object id.
-fn hex(c: char) -> String { c.to_string().repeat(40) }
+fn hex(c: char) -> String {
+    c.to_string().repeat(40)
+}
 
 /// `<tmp>/w` on `main` with one commit that holds the file `a`.
 fn repo() -> (TempDir, PathBuf) {
@@ -99,7 +102,11 @@ fn piped_drop_kills_the_process_group() {
     unsafe {
         c.pre_exec(move || {
             let r = if w == 3 { libc::fcntl(3, libc::F_SETFD, 0) } else { libc::dup2(w, 3) };
-            if r == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+            if r == -1 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
         });
     }
     let mut p = run_piped(c, far()).unwrap();
@@ -152,7 +159,9 @@ impl GitRunner for Stub {
         let (clock, tick, data) = (self.clock.clone(), self.tick.clone(), std::mem::take(&mut self.canned));
         Ok(Box::new(Canned { log: self.log.clone(), clock, tick, deadline, data, at: 0 }))
     }
-    fn now(&self) -> Instant { self.clock.get() }
+    fn now(&self) -> Instant {
+        self.clock.get()
+    }
 }
 
 /// A `--batch` process that gives canned stdout and `Failed` at its end. As `Piped` does at its spawn deadline, a read
@@ -168,12 +177,18 @@ struct Canned {
 
 impl Canned {
     fn due(&self) -> Result<(), RunError> {
-        if self.clock.get() >= self.deadline { Err(RunError::TimedOut) } else { Ok(()) }
+        if self.clock.get() >= self.deadline {
+            Err(RunError::TimedOut)
+        } else {
+            Ok(())
+        }
     }
 }
 
 impl Drop for Canned {
-    fn drop(&mut self) { self.log.borrow_mut().drops += 1; }
+    fn drop(&mut self) {
+        self.log.borrow_mut().drops += 1;
+    }
 }
 
 impl BatchIo for Canned {
@@ -218,9 +233,13 @@ fn rig(whole: Vec<Result<Whole, RunError>>, canned: Vec<u8>) -> Rig {
     Rig { g: ProcessGit::with_runner(Path::new("/zygo-dr11-no-such-dir"), Box::new(stub)), t0, clock, tick, log }
 }
 
-fn ok(out: &str) -> Result<Whole, RunError> { Ok(Whole { ok: true, out: out.as_bytes().to_vec(), err: Vec::new() }) }
+fn ok(out: &str) -> Result<Whole, RunError> {
+    Ok(Whole { ok: true, out: out.as_bytes().to_vec(), err: Vec::new() })
+}
 
-fn failed(step: &'static str, why: &str) -> GitFail { GitFail::Failed { step, why: why.into() } }
+fn failed(step: &'static str, why: &str) -> GitFail {
+    GitFail::Failed { step, why: why.into() }
+}
 
 const S: fn(u64) -> Duration = Duration::from_secs;
 
@@ -320,11 +339,14 @@ fn log_output_parses_into_commits() {
     let (a, b, m, p1, p2) = (hex('a'), hex('b'), hex('c'), hex('d'), hex('e'));
     let out = format!("{a}\0{p1}\0del\n\0\nD\0docs/decisions/A.md\0{m}\0{p1} {p2}\0merge\n\0{b}\0\0\0\nM\0docs/decisions/B.md\0A\0docs/other\0");
     let Rig { mut g, .. } = rig(vec![ok(&out)], Vec::new());
-    assert_eq!(g.log("x", "y").unwrap(), vec![
-        LogCommit { id: a, parents: vec![p1.clone()], message: "del\n".into(), paths: vec![('D', "docs/decisions/A.md".into())] },
-        LogCommit { id: m, parents: vec![p1, p2], message: "merge\n".into(), paths: vec![] },
-        LogCommit { id: b, parents: vec![], message: String::new(), paths: vec![('M', "docs/decisions/B.md".into())] },
-    ]);
+    assert_eq!(
+        g.log("x", "y").unwrap(),
+        vec![
+            LogCommit { id: a, parents: vec![p1.clone()], message: "del\n".into(), paths: vec![('D', "docs/decisions/A.md".into())] },
+            LogCommit { id: m, parents: vec![p1, p2], message: "merge\n".into(), paths: vec![] },
+            LogCommit { id: b, parents: vec![], message: String::new(), paths: vec![('M', "docs/decisions/B.md".into())] },
+        ]
+    );
     assert_eq!(rig(vec![ok(&out[1..])], Vec::new()).g.log("x", "y"), Err(failed("git log", "bad output")));
 }
 
@@ -399,7 +421,9 @@ fn reply(id: char, kind: &str, body: &[u8]) -> Vec<u8> {
 }
 
 /// The `info` reply of one object: its header only.
-fn info(id: char, kind: &str, size: usize) -> Vec<u8> { format!("{} {kind} {size}\n", hex(id)).into_bytes() }
+fn info(id: char, kind: &str, size: usize) -> Vec<u8> {
+    format!("{} {kind} {size}\n", hex(id)).into_bytes()
+}
 
 /// The replies to `info` and `contents` of the tree `<rev>:docs/decisions`.
 fn tree(id: char, body: &[u8]) -> Vec<u8> {
@@ -409,7 +433,9 @@ fn tree(id: char, body: &[u8]) -> Vec<u8> {
 }
 
 /// The lines `sent` as bytes.
-fn lines(sent: &[String]) -> Vec<Vec<u8>> { sent.iter().map(|l| format!("{l}\n").into_bytes()).collect() }
+fn lines(sent: &[String]) -> Vec<Vec<u8>> {
+    sent.iter().map(|l| format!("{l}\n").into_bytes()).collect()
+}
 
 #[test]
 fn record_blob_reads_and_counts_each_tree_once() {
@@ -427,8 +453,14 @@ fn record_blob_reads_and_counts_each_tree_once() {
     assert_eq!(g.record_blob("r", "A.md"), Ok(Blob::Data(a)));
     assert_eq!(g.record_blob("r", "B.md"), Ok(Blob::Data(b)));
     let (ha, hb) = (hex('a'), hex('b'));
-    let sent = lines(&["info r:docs/decisions".into(), "contents r:docs/decisions".into(), format!("info {ha}"),
-        format!("contents {ha}"), format!("info {hb}"), format!("contents {hb}")]);
+    let sent = lines(&[
+        "info r:docs/decisions".into(),
+        "contents r:docs/decisions".into(),
+        format!("info {ha}"),
+        format!("contents {ha}"),
+        format!("info {hb}"),
+        format!("contents {hb}"),
+    ]);
     assert_eq!(log.borrow().sent, sent);
     assert_eq!(g.commit("d"), Ok(Some(hex('d'))));
     assert_eq!(g.commit("d"), Err(GitFail::TooMuch));
@@ -511,16 +543,15 @@ fn the_10_s_total_ending_between_a_blob_info_and_its_contents_times_out() {
     canned.extend(reply('a', "blob", b"x"));
     let Rig { mut g, t0, clock, tick, log } = rig(vec![ok(&format!("{}\n", hex('a')))], canned);
     assert_eq!(g.merge_base("a", "b"), Ok(Some(hex('a')))); // the first process starts at t0
-    // The `--batch-command` process starts at t0 + 9.25 s: its deadline is the 10 s total, not 2 s on. Each reply
-    // line takes 0.25 s: the tree `info` and `contents` end at t0 + 9.75 s, the blob `info` at t0 + 10 s, so its
-    // `contents` reply is past the deadline.
+                                                            // The `--batch-command` process starts at t0 + 9.25 s: its deadline is the 10 s total, not 2 s on. Each reply
+                                                            // line takes 0.25 s: the tree `info` and `contents` end at t0 + 9.75 s, the blob `info` at t0 + 10 s, so its
+                                                            // `contents` reply is past the deadline.
     clock.set(t0 + Duration::from_millis(9_250));
     tick.set(Duration::from_millis(250));
     assert_eq!(g.record_blob("r", "A.md"), Err(failed("git cat-file", "timed out")));
     assert_eq!(log.borrow().runs[1], ("cat-file", t0 + S(10)));
     let ha = hex('a');
-    let sent = lines(&["info r:docs/decisions".into(), "contents r:docs/decisions".into(), format!("info {ha}"),
-        format!("contents {ha}")]);
+    let sent = lines(&["info r:docs/decisions".into(), "contents r:docs/decisions".into(), format!("info {ha}"), format!("contents {ha}")]);
     assert_eq!(log.borrow().sent, sent);
 }
 
@@ -535,8 +566,13 @@ fn record_blob_over_64_kib_is_too_large_with_no_contents_request() {
     assert_eq!(g.record_blob("r", "A.md"), Ok(Blob::TooLarge));
     assert_eq!(g.record_blob("r", "B.md"), Ok(Blob::Data(b)));
     let (ha, hb) = (hex('a'), hex('b'));
-    let sent = lines(&["info r:docs/decisions".into(), "contents r:docs/decisions".into(), format!("info {ha}"),
-        format!("info {hb}"), format!("contents {hb}")]);
+    let sent = lines(&[
+        "info r:docs/decisions".into(),
+        "contents r:docs/decisions".into(),
+        format!("info {ha}"),
+        format!("info {hb}"),
+        format!("contents {hb}"),
+    ]);
     assert_eq!(log.borrow().sent, sent);
 }
 
@@ -633,9 +669,15 @@ fn piped_send_then_read_fails_with_a_foreign_reader() {
 struct Far(ProcessRunner);
 
 impl GitRunner for Far {
-    fn run(&mut self, cmd: Command, deadline: Instant) -> Result<Whole, RunError> { self.0.run(cmd, deadline) }
-    fn batch(&mut self, cmd: Command, deadline: Instant) -> Result<Box<dyn BatchIo>, RunError> { self.0.batch(cmd, deadline) }
-    fn now(&self) -> Instant { Instant::now() + S(3600) }
+    fn run(&mut self, cmd: Command, deadline: Instant) -> Result<Whole, RunError> {
+        self.0.run(cmd, deadline)
+    }
+    fn batch(&mut self, cmd: Command, deadline: Instant) -> Result<Box<dyn BatchIo>, RunError> {
+        self.0.batch(cmd, deadline)
+    }
+    fn now(&self) -> Instant {
+        Instant::now() + S(3600)
+    }
 }
 
 /// [`Far`] with `HOME`, `XDG_CONFIG_HOME` (and `USERPROFILE`) set to an empty temp dir on each command, so no
@@ -664,7 +706,9 @@ impl GitRunner for Iso {
         let cmd = self.isolate(cmd);
         self.far.batch(cmd, deadline)
     }
-    fn now(&self) -> Instant { self.far.now() }
+    fn now(&self) -> Instant {
+        self.far.now()
+    }
 }
 
 fn far_git(root: &Path) -> ProcessGit {
@@ -718,12 +762,18 @@ fn pd1_main_checkout_reads_linked_checkout_commits_before_merge() {
     assert_eq!(g.record_blob(&fx.c2, &rec('A')), Ok(Blob::Data(b"a2\n".to_vec())));
     assert_eq!(g.merge_base(&fx.base, &fx.c2), Ok(Some(fx.base.clone())));
     assert_eq!(g.rev_list(&fx.base, &fx.c2, 10_000), Ok(Some(vec![fx.c2.clone(), fx.c1.clone()])));
-    assert_eq!(g.log(&fx.base, &fx.c2), Ok(vec![
-        LogCommit { id: fx.c2.clone(), parents: vec![fx.c1.clone()], message: "c2\n\nZygo-Session: s\n".into(),
-                    paths: vec![('M', d('A')), ('A', d('L')), ('A', d('S'))] },
-        LogCommit { id: fx.c1.clone(), parents: vec![fx.base.clone()], message: "c1\n".into(),
-                    paths: vec![('A', d('A')), ('A', d('X'))] },
-    ]));
+    assert_eq!(
+        g.log(&fx.base, &fx.c2),
+        Ok(vec![
+            LogCommit {
+                id: fx.c2.clone(),
+                parents: vec![fx.c1.clone()],
+                message: "c2\n\nZygo-Session: s\n".into(),
+                paths: vec![('M', d('A')), ('A', d('L')), ('A', d('S'))]
+            },
+            LogCommit { id: fx.c1.clone(), parents: vec![fx.base.clone()], message: "c1\n".into(), paths: vec![('A', d('A')), ('A', d('X'))] },
+        ])
+    );
 }
 
 #[test]
@@ -810,7 +860,8 @@ fn log_lists_the_paths_of_a_merge_against_its_first_parent() {
     git(&n, &["add", &d]); // only the new file: the fixture's index-only entries of c2 stay as they are
     git(&n, &["commit", "-q", "-m", "merge"]);
     let m = out(&n, &["rev-parse", "HEAD"]);
-    assert_eq!(far_git(&w).log(&fx.c2, &m), Ok(vec![
-        LogCommit { id: m, parents: vec![fx.c2.clone(), side], message: "merge\n".into(), paths: vec![('A', d)] },
-    ]));
+    assert_eq!(
+        far_git(&w).log(&fx.c2, &m),
+        Ok(vec![LogCommit { id: m, parents: vec![fx.c2.clone(), side], message: "merge\n".into(), paths: vec![('A', d)] },])
+    );
 }

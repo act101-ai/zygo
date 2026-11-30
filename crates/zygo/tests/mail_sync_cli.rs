@@ -19,8 +19,8 @@ use zygo_redact::secret::DeadlinePolicy;
 use zygo_workspace::mail::{mail_dir, store};
 use zygo_workspace::state::MemberRecord;
 
-use common::write_stdin;
 use common::workspace::{Harness, WS_ID};
+use common::write_stdin;
 use e2e::set_mtime;
 
 const ALICE: &str = "kaaaaaaaa";
@@ -42,13 +42,20 @@ fn git_cmd() -> std::process::Command {
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = git_cmd()
         .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "commit.gpgSign=false"])
-        .args(args).current_dir(dir).output().unwrap();
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
     assert!(o.status.success(), "git {args:?}: {}", err(&o));
     out(&o).trim_end().to_string()
 }
 
 /// A bare repository `bare.git` with one commit on `main` (pushed from a seed clone), and its `file://` URL.
-struct Remote { _t: tempfile::TempDir, bare: PathBuf, url: String }
+struct Remote {
+    _t: tempfile::TempDir,
+    bare: PathBuf,
+    url: String,
+}
 fn remote() -> Remote {
     let t = tempfile::tempdir().unwrap();
     let p = t.path().canonicalize().unwrap();
@@ -97,8 +104,12 @@ fn zygo(h: &Harness, args: &[&str], extra: &[(&str, &OsStr)], input: Option<&[u8
     write_stdin(child.stdin.take().unwrap(), bytes);
     child.wait_with_output().unwrap()
 }
-fn out(o: &Output) -> String { String::from_utf8_lossy(&o.stdout).into_owned() }
-fn err(o: &Output) -> String { String::from_utf8_lossy(&o.stderr).into_owned() }
+fn out(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
 
 /// `zygo mail sync`, which must exit 0.
 fn sync(h: &Harness) -> Output {
@@ -107,7 +118,9 @@ fn sync(h: &Harness) -> Output {
     o
 }
 
-fn sp(h: &Harness) -> SyncPaths { SyncPaths::new(&h.paths, WS_ID).unwrap() }
+fn sp(h: &Harness) -> SyncPaths {
+    SyncPaths::new(&h.paths, WS_ID).unwrap()
+}
 
 /// One message from `from` on host `own` to `to` in the outbox of `h`; the secret pass has a 1 h base, so no clock
 /// decides the test. Returns the ULID.
@@ -121,27 +134,37 @@ fn send(h: &Harness, own: &str, from: &str, to: (&str, &str)) -> String {
 
 /// The paths at the tip of `refs/heads/zygo/mail` of the bare repository; empty when the branch does not exist.
 fn tip_paths(r: &Remote) -> Vec<String> {
-    let o = git_cmd().args(["ls-tree", "-r", "--name-only", "refs/heads/zygo/mail"])
-        .current_dir(&r.bare).output().unwrap();
-    if !o.status.success() { return Vec::new(); }
+    let o = git_cmd().args(["ls-tree", "-r", "--name-only", "refs/heads/zygo/mail"]).current_dir(&r.bare).output().unwrap();
+    if !o.status.success() {
+        return Vec::new();
+    }
     out(&o).lines().map(String::from).collect()
 }
-fn commits(r: &Remote) -> String { git(&r.bare, &["rev-list", "--count", "refs/heads/zygo/mail"]) }
-fn errors(h: &Harness) -> String { std::fs::read_to_string(h.store(WS_ID).dir().join("errors.log")).unwrap_or_default() }
+fn commits(r: &Remote) -> String {
+    git(&r.bare, &["rev-list", "--count", "refs/heads/zygo/mail"])
+}
+fn errors(h: &Harness) -> String {
+    std::fs::read_to_string(h.store(WS_ID).dir().join("errors.log")).unwrap_or_default()
+}
 
 /// A dead session folder `<sessions_dir>/<name>` with `token`, `pid` and `results/f0`, each entry 25 h old (no lock on
 /// `pid`, so not live; as `tests/results_sweep.rs:27-36`).
 fn stale(h: &Harness, name: &str) -> PathBuf {
     let d = h.paths.sessions_dir.join(name);
     std::fs::create_dir_all(d.join("results")).unwrap();
-    for (f, b) in [("results/f0", "x"), ("token", "t"), ("pid", "1")] { std::fs::write(d.join(f), b).unwrap(); }
+    for (f, b) in [("results/f0", "x"), ("token", "t"), ("pid", "1")] {
+        std::fs::write(d.join(f), b).unwrap();
+    }
     let t = SystemTime::now() - Duration::from_secs(25 * 3600);
-    for p in [d.join("results/f0"), d.join("token"), d.join("pid"), d.join("results"), d.clone()] { set_mtime(&p, t); }
+    for p in [d.join("results/f0"), d.join("token"), d.join("pid"), d.join("results"), d.clone()] {
+        set_mtime(&p, t);
+    }
     d
 }
 
 #[test] // S§8.3 steps 13-16, S§19 #1 (CLI part), S§9 When: pushed; no commit with no change; --prune
-fn sync_pushes_the_outbox_message_and_a_second_run_commits_nothing() { // T1
+fn sync_pushes_the_outbox_message_and_a_second_run_commits_nothing() {
+    // T1
     let r = remote();
     let (a, b) = (machine(&r, "a", &[(ALICE, "alice")]), machine(&r, "b", &[(BOB, "bob")]));
     sync(&a);
@@ -166,7 +189,8 @@ fn sync_pushes_the_outbox_message_and_a_second_run_commits_nothing() { // T1
 }
 
 #[test] // AU44, D6: --name picks the workspace by name; no name and no checkout gives the mail verbs' line
-fn name_option_picks_the_workspace_by_name() { // T2
+fn name_option_picks_the_workspace_by_name() {
+    // T2
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     let o = a.zygo(&["mail", "sync"], &[]).output().unwrap();
@@ -185,8 +209,10 @@ fn name_option_refuses_a_shared_name_and_ignores_a_linked_state_folder() {
     const OTHER: &str = "fedcba9876543210";
     a.seed(OTHER, &mut |_| {});
     let o = a.zygo(&["mail", "sync", "--name", "app"], &[]).output().unwrap();
-    assert_eq!((o.status.code(), out(&o), err(&o)),
-        (Some(1), String::new(), "zygo: more than one workspace has the name app; run in its checkout\n".to_string()));
+    assert_eq!(
+        (o.status.code(), out(&o), err(&o)),
+        (Some(1), String::new(), "zygo: more than one workspace has the name app; run in its checkout\n".to_string())
+    );
     assert!(tip_paths(&r).is_empty());
     let moved = a.root().join("elsewhere");
     std::fs::rename(a.paths.workspaces_dir().join(OTHER), &moved).unwrap();
@@ -197,15 +223,25 @@ fn name_option_refuses_a_shared_name_and_ignores_a_linked_state_folder() {
 }
 
 #[test] // S§8.3 step 1, D3: sync off exits 1 with its reason, prints nothing on stdout and writes nothing
-fn sync_off_exits_1_with_its_reason() { // T3
+fn sync_off_exits_1_with_its_reason() {
+    // T3
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     for (cfg, line) in [
         ("", "zygo: mail sync is off for workspace app; set sync in [mail.workspace.app] of the user config"),
         ("[mail.workspace.app]\nsync = \"zygo/mail\"\n", "zygo: mail sync is off: no mail host; set host in [mail] of the user config"),
-        ("[mail]\nhost = \"-a\"\n[mail.workspace.app]\nsync = \"zygo/mail\"\n", "zygo: mail sync is off: the mail host is not 1 to 32 of a-z, 0-9 and -, starting with a letter or a digit"),
-        ("[mail]\nhost = \"a\"\n[mail.workspace.app]\nsync = \"main\"\n", "zygo: mail sync is off: sync in [mail.workspace.app] is not zygo/ and 1 to 32 of a-z, 0-9 and -"),
-        ("[mail]\nhost = \"a\"\nsync_gap = \"x\"\n[mail.workspace.app]\nsync = \"zygo/mail\"\n", "zygo: mail sync is off: sync_gap in [mail] is not <n>s, <n>m or <n>h"),
+        (
+            "[mail]\nhost = \"-a\"\n[mail.workspace.app]\nsync = \"zygo/mail\"\n",
+            "zygo: mail sync is off: the mail host is not 1 to 32 of a-z, 0-9 and -, starting with a letter or a digit",
+        ),
+        (
+            "[mail]\nhost = \"a\"\n[mail.workspace.app]\nsync = \"main\"\n",
+            "zygo: mail sync is off: sync in [mail.workspace.app] is not zygo/ and 1 to 32 of a-z, 0-9 and -",
+        ),
+        (
+            "[mail]\nhost = \"a\"\nsync_gap = \"x\"\n[mail.workspace.app]\nsync = \"zygo/mail\"\n",
+            "zygo: mail sync is off: sync_gap in [mail] is not <n>s, <n>m or <n>h",
+        ),
     ] {
         a.config(cfg);
         let o = zygo(&a, &["mail", "sync"], &[], None);
@@ -216,7 +252,8 @@ fn sync_off_exits_1_with_its_reason() { // T3
 }
 
 #[test] // S§8.2 (as rewritten), D1, D12: the unknown line is printed; no URL user info on the terminal or in a file
-fn printed_urls_carry_no_userinfo() { // T4
+fn printed_urls_carry_no_userinfo() {
+    // T4
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     sync(&a);
@@ -230,11 +267,14 @@ fn printed_urls_carry_no_userinfo() { // T4
 }
 
 #[test] // S§8.3 steps 1-3, S§8.1 child row: the child is silent and exits 0 when the lock is held, when off, for a bad id
-fn background_is_silent_and_exits_0_when_the_lock_is_held() { // T6
+fn background_is_silent_and_exits_0_when_the_lock_is_held() {
+    // T6
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     let s = sp(&a);
-    for d in [&s.mail, &s.sync] { zygo_workspace::mail::ensure_mail_root(d).unwrap(); }
+    for d in [&s.mail, &s.sync] {
+        zygo_workspace::mail::ensure_mail_root(d).unwrap();
+    }
     let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&s.lock).unwrap();
     fs4::FileExt::try_lock(&f).unwrap();
     let o = zygo(&a, &["mail", "sync", "--ws-id", WS_ID, "--background"], &[], None);
@@ -251,7 +291,8 @@ fn background_is_silent_and_exits_0_when_the_lock_is_held() { // T6
 }
 
 #[test] // S§8.3, S-C2: a child's stop goes to errors.log as its check name; the CLI prints the line
-fn background_errors_go_to_errors_log_as_check_names() { // T7
+fn background_errors_go_to_errors_log_as_check_names() {
+    // T7
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     config(&a, Some("a"), "remote = \"nope\"\n");
@@ -265,7 +306,8 @@ fn background_errors_go_to_errors_log_as_check_names() { // T7
 }
 
 #[test] // S§17 row cmd/mod.rs, AU71: no results sweep for mail sync --background; zygo mail sync sweeps
-fn results_sweep_skips_the_background_form_only() { // T11
+fn results_sweep_skips_the_background_form_only() {
+    // T11
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     a.config("");
@@ -279,7 +321,8 @@ fn results_sweep_skips_the_background_form_only() { // T11
 }
 
 #[test] // review focus 53, AU71, AU44, C6: a panic in the child prints nothing, skips the sweep, logs one check name
-fn background_panic_prints_nothing_and_skips_the_results_sweep() { // T12
+fn background_panic_prints_nothing_and_skips_the_results_sweep() {
+    // T12
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     let old = stale(&a, "old-s");
@@ -292,13 +335,16 @@ fn background_panic_prints_nothing_and_skips_the_results_sweep() { // T12
 }
 
 #[test] // S§7.6, S§19 #20 (drop part), D5: the count and the question; n deletes nothing; --yes deletes
-fn drop_host_counts_asks_and_yes_deletes() { // T8
+fn drop_host_counts_asks_and_yes_deletes() {
+    // T8
     let r = remote();
     let (a, b) = (machine(&r, "a", &[(ALICE, "alice")]), machine(&r, "b", &[(BOB, "bob")]));
     sync(&a);
     sync(&b);
     sync(&a);
-    for _ in 0..3 { send(&a, "a", "alice", ("bob", "b")); }
+    for _ in 0..3 {
+        send(&a, "a", "alice", ("bob", "b"));
+    }
     sync(&a);
     let prompt = "zygo: 3 messages wait for host b; they will be deleted. Delete them? [y/N]";
     let before = tip_paths(&r);
@@ -306,14 +352,18 @@ fn drop_host_counts_asks_and_yes_deletes() { // T8
     assert_eq!((o.status.code(), out(&o), err(&o)), (Some(0), "zygo: host b not dropped\n".to_string(), format!("{prompt} ")));
     assert_eq!(tip_paths(&r), before);
     let o = zygo(&a, &["mail", "sync", "--drop-host", "b", "--yes"], &[], None);
-    assert_eq!((o.status.code(), out(&o), err(&o)), (Some(0), "zygo: host b dropped; 3 messages deleted\n".to_string(), format!("{prompt} y (--yes)\n")));
+    assert_eq!(
+        (o.status.code(), out(&o), err(&o)),
+        (Some(0), "zygo: host b dropped; 3 messages deleted\n".to_string(), format!("{prompt} y (--yes)\n"))
+    );
     let after = tip_paths(&r);
     assert!(after.iter().all(|p| !p.starts_with("bob@b/") && p != "registry/b.json" && p != "ack/b.json"), "{after:?}");
     assert!(after.contains(&"registry/a.json".to_string()));
 }
 
 #[test] // S§7.6, S§19 #9 (CLI part): the collision line; --take-host syncs; --new-identity with a new host syncs
-fn take_host_and_new_identity_run_the_sync() { // T9
+fn take_host_and_new_identity_run_the_sync() {
+    // T9
     let r = remote();
     let x1 = machine(&r, "x", &[(ALICE, "alice")]);
     sync(&x1);
@@ -332,7 +382,8 @@ fn take_host_and_new_identity_run_the_sync() { // T9
 }
 
 #[test] // S§8.1 row 4, AU44: the user options are in the help, the hidden form is not; zygo mail lists sync
-fn help_shows_the_options_and_hides_the_child_form() { // T5
+fn help_shows_the_options_and_hides_the_child_form() {
+    // T5
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     let help = out(&a.zygo(&["mail", "sync", "--help"], &[]).output().unwrap());
@@ -345,7 +396,8 @@ fn help_shows_the_options_and_hides_the_child_form() { // T5
 }
 
 #[test] // S§6.6 (as rewritten): the note at the first zygo mail sync of a workspace only; a child does not use it up
-fn ci_note_prints_at_the_first_cli_sync_only() { // T10
+fn ci_note_prints_at_the_first_cli_sync_only() {
+    // T10
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     let o = zygo(&a, &["mail", "sync", "--ws-id", WS_ID, "--background"], &[], None);
@@ -362,14 +414,21 @@ fn ci_note_prints_at_the_first_cli_sync_only() { // T10
 }
 
 #[test] // S§9 last paragraph, D9: the command-start sweep deletes old refused/ and tmp/ files, never queued ones
-fn mail_sweep_deletes_old_refused_and_tmp_files_at_command_start() { // T14
+fn mail_sweep_deletes_old_refused_and_tmp_files_at_command_start() {
+    // T14
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     a.config("[mail]\nhost = \"a\"\nkeep = \"1d\"\n");
     let s = sp(&a);
-    for d in [&s.refused, &s.outbox_tmp] { std::fs::create_dir_all(d).unwrap(); }
+    for d in [&s.refused, &s.outbox_tmp] {
+        std::fs::create_dir_all(d).unwrap();
+    }
     let now = SystemTime::now();
-    let file = |p: PathBuf, age: Duration| { std::fs::write(&p, "{}").unwrap(); set_mtime(&p, now - age); p };
+    let file = |p: PathBuf, age: Duration| {
+        std::fs::write(&p, "{}").unwrap();
+        set_mtime(&p, now - age);
+        p
+    };
     let old_refused = file(s.refused.join("01J00000000000000000000000.json"), Duration::from_secs(2 * 86400));
     let new_refused = file(s.refused.join("01J00000000000000000000001.json"), Duration::from_secs(3600));
     let old_tmp = file(s.outbox_tmp.join("t1"), Duration::from_secs(2 * 3600));
@@ -382,11 +441,14 @@ fn mail_sweep_deletes_old_refused_and_tmp_files_at_command_start() { // T14
 
 #[test]
 #[ignore = "timing: the CLI waits 30 s for the lock (S§8.3 step 3)"]
-fn cli_waits_for_a_held_lock_then_exits_1() { // T13
+fn cli_waits_for_a_held_lock_then_exits_1() {
+    // T13
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     let s = sp(&a);
-    for d in [&s.mail, &s.sync] { zygo_workspace::mail::ensure_mail_root(d).unwrap(); }
+    for d in [&s.mail, &s.sync] {
+        zygo_workspace::mail::ensure_mail_root(d).unwrap();
+    }
     let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&s.lock).unwrap();
     fs4::FileExt::try_lock(&f).unwrap();
     let t = std::time::Instant::now();

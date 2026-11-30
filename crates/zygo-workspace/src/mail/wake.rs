@@ -79,7 +79,11 @@ pub trait Probe {
     /// knows no quiet window: `idle` gives `Idle`, else `Busy`.
     fn ready(&self, session_dir: &Path, now: SystemTime) -> Ready {
         let _ = now;
-        if self.idle(session_dir) { Ready::Idle } else { Ready::Busy }
+        if self.idle(session_dir) {
+            Ready::Idle
+        } else {
+            Ready::Busy
+        }
     }
 }
 
@@ -110,21 +114,24 @@ pub struct RealProbe;
 
 impl Probe for RealProbe {
     /// [`Probe::ready`] at the system time is `Idle`.
-    fn idle(&self, session_dir: &Path) -> bool { self.ready(session_dir, self.now()) == Ready::Idle }
+    fn idle(&self, session_dir: &Path) -> bool {
+        self.ready(session_dir, self.now()) == Ready::Idle
+    }
 
-    fn now(&self) -> SystemTime { SystemTime::now() }
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
 
-    fn ready(&self, session_dir: &Path, now: SystemTime) -> Ready { ready_at(session_dir, now, STATUS_BOUND) }
+    fn ready(&self, session_dir: &Path, now: SystemTime) -> Ready {
+        ready_at(session_dir, now, STATUS_BOUND)
+    }
 }
 
 /// Wakes the member `key` when it is idle (M§7.3): checks the key, the member and its maildir, applies the AU26 rule
 /// at `probe.now()`, waits at most `lock_bound` for the wake lock of the maildir, checks `wake_gap` at the same time,
 /// `@zygo-ws` and `@zygo-pane`, types [`WAKE_TEXT`] and Enter, then writes `wake.json`. It returns at the first check
 /// that fails; a member in the quiet window gives `Quiet` before the lock. Only `Failed` writes an `errors.log` line.
-pub fn wake(
-    store: &Store, ws: &Workspace, mux: &dyn Multiplexer, key: &str, gap: Duration, probe: &dyn Probe,
-    lock_bound: Duration,
-) -> Outcome {
+pub fn wake(store: &Store, ws: &Workspace, mux: &dyn Multiplexer, key: &str, gap: Duration, probe: &dyn Probe, lock_bound: Duration) -> Outcome {
     let fail = |e: &dyn std::fmt::Display| {
         store.log_error(&format!("mail wake {key}: {e}"));
         Outcome::Failed(e.to_string())
@@ -199,9 +206,9 @@ impl Defer for TmuxDefer {
     /// executable regular file, else no job is queued and the error names the path. The job's own output goes to
     /// `/dev/null`, so this check is what makes a program that cannot start visible.
     fn defer(&self, ws: &Workspace, session_dir: &Path, after: Duration, try_no: u8) -> anyhow::Result<()> {
-        let zygo = resolve_program(&self.zygo).filter(|p| p.is_absolute() && executable(p)).ok_or_else(|| {
-            anyhow::anyhow!("the zygo program {} is not an executable file", esc(&self.zygo.to_string_lossy()))
-        })?;
+        let zygo = resolve_program(&self.zygo)
+            .filter(|p| p.is_absolute() && executable(p))
+            .ok_or_else(|| anyhow::anyhow!("the zygo program {} is not an executable file", esc(&self.zygo.to_string_lossy())))?;
         let command = deferred_command(&zygo, session_dir, after, try_no)?;
         Tmux::new(self.tmux.clone(), ws.tmux_socket.clone()).run_shell_background(&command)?;
         Ok(())
@@ -221,7 +228,9 @@ pub fn deferred_command(zygo: &Path, session_dir: &Path, after: Duration, try_no
 }
 
 /// `d` rounded up to whole seconds.
-fn whole_secs(d: Duration) -> u64 { d.as_secs() + u64::from(d.subsec_nanos() > 0) }
+fn whole_secs(d: Duration) -> u64 {
+    d.as_secs() + u64::from(d.subsec_nanos() > 0)
+}
 
 /// True for an executable file (unix: an execute bit; other systems: any file).
 fn executable(p: &Path) -> bool {
@@ -243,10 +252,7 @@ fn executable(p: &Path) -> bool {
 /// with one `errors.log` line. A deferral that fails gives `Failed` with one line; a member whose launcher is no longer
 /// live gives `NotLive`. Every other outcome is returned as it is.
 #[allow(clippy::too_many_arguments)]
-pub fn settle(
-    store: &Store, ws: &Workspace, key: &str, out: Outcome, defer: &dyn Defer, try_no: u8, gap: Duration,
-    now: SystemTime,
-) -> Outcome {
+pub fn settle(store: &Store, ws: &Workspace, key: &str, out: Outcome, defer: &dyn Defer, try_no: u8, gap: Duration, now: SystemTime) -> Outcome {
     let left = match out {
         Outcome::Quiet(left) => left,
         Outcome::Gap if valid_pane_key(key) => {
@@ -256,9 +262,7 @@ pub fn settle(
         _ => return out,
     };
     if try_no >= MAX_TRIES {
-        store.log_error(&format!(
-            "mail wake {key}: try {try_no} of {MAX_TRIES} met the quiet window or wake_gap; no retry left"
-        ));
+        store.log_error(&format!("mail wake {key}: try {try_no} of {MAX_TRIES} met the quiet window or wake_gap; no retry left"));
         return out;
     }
     let Some(dir) = ws.members.get(key).and_then(|m| store.live_session(m)) else {
@@ -371,9 +375,7 @@ pub fn after_send(paths: &Paths, ws: &Workspace, tmux: &Path, keys: &[String], c
 /// Wakes each of `keys` after a send at `now` (M§7.3): [`after_send_with`] through the tmux program `tmux` with
 /// [`RealProbe`], then [`settle`] as try 1 with [`TmuxDefer`] for the sender's own zygo program, so a member in the
 /// quiet window or inside `wake_gap` gets a retry. Returns each key with its settled outcome.
-pub fn after_send_at(
-    paths: &Paths, ws: &Workspace, tmux: &Path, keys: &[String], cfg: &MailConfig, now: SystemTime,
-) -> Vec<(String, Outcome)> {
+pub fn after_send_at(paths: &Paths, ws: &Workspace, tmux: &Path, keys: &[String], cfg: &MailConfig, now: SystemTime) -> Vec<(String, Outcome)> {
     if keys.is_empty() {
         return Vec::new();
     }
@@ -398,9 +400,15 @@ struct Clocked<'a, P> {
 }
 
 impl<P: Probe> Probe for Clocked<'_, P> {
-    fn idle(&self, session_dir: &Path) -> bool { self.probe.idle(session_dir) }
-    fn now(&self) -> SystemTime { self.now }
-    fn ready(&self, session_dir: &Path, now: SystemTime) -> Ready { self.probe.ready(session_dir, now) }
+    fn idle(&self, session_dir: &Path) -> bool {
+        self.probe.idle(session_dir)
+    }
+    fn now(&self) -> SystemTime {
+        self.now
+    }
+    fn ready(&self, session_dir: &Path, now: SystemTime) -> Ready {
+        self.probe.ready(session_dir, now)
+    }
 }
 
 /// Wakes each of `keys` after a send (M§7.3), each on its own thread, and returns when all are done, so one slow
@@ -422,22 +430,13 @@ pub fn after_send_with<P: Probe + Sync, M: Multiplexer + Sync>(
     }
     let store = Store::open(paths, &ws.id);
     let gap = parse_duration(&cfg.wake_gap).unwrap_or_else(|| {
-        store.log_error(&format!(
-            "mail wake: [mail] wake_gap \"{}\" is not <n>s, <n>m, <n>h or <n>d; using 30s",
-            esc(&cfg.wake_gap)
-        ));
+        store.log_error(&format!("mail wake: [mail] wake_gap \"{}\" is not <n>s, <n>m, <n>h or <n>d; using 30s", esc(&cfg.wake_gap)));
         DEFAULT_GAP
     });
     let probe = Clocked { probe, now };
     let (store, probe) = (&store, &probe);
     std::thread::scope(|s| {
-        let handles: Vec<_> =
-            keys.iter().map(|key| (key, s.spawn(move || wake(store, ws, mux, key, gap, probe, Duration::MAX)))).collect();
-        handles
-            .into_iter()
-            .map(|(key, h)| {
-                (key.clone(), h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
-            })
-            .collect()
+        let handles: Vec<_> = keys.iter().map(|key| (key, s.spawn(move || wake(store, ws, mux, key, gap, probe, Duration::MAX)))).collect();
+        handles.into_iter().map(|(key, h)| (key.clone(), h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))).collect()
     })
 }

@@ -38,8 +38,7 @@ fn rs_files(dir: &Path) -> Vec<PathBuf> {
 /// The line indexes of the one item whose line, trimmed at the start, starts with `head`, through the first later
 /// line that is its indentation and `}`.
 fn body(lines: &[&str], head: &str) -> RangeInclusive<usize> {
-    let starts: Vec<usize> =
-        lines.iter().enumerate().filter(|(_, l)| l.trim_start().starts_with(head)).map(|(i, _)| i).collect();
+    let starts: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.trim_start().starts_with(head)).map(|(i, _)| i).collect();
     assert_eq!(starts.len(), 1, "`{head}` at {starts:?}");
     let s = starts[0];
     let close = format!("{}}}", &lines[s][..lines[s].len() - lines[s].trim_start().len()]);
@@ -59,10 +58,8 @@ fn zygo_deps(name: &str) -> BTreeSet<String> {
 
 /// The crates of the hooks and the MCP server, and each crate they link except `zygo-config` (p4) and
 /// `zygo-workspace` (p3).
-const SCANNED: [&str; 10] = [
-    "zygo-core", "zygo-hooks", "zygo-mail-sync", "zygo-mcp", "zygo-plugins", "zygo-proxy", "zygo-redact",
-    "zygo-results", "zygo-usage", "zygo-work",
-];
+const SCANNED: [&str; 10] =
+    ["zygo-core", "zygo-hooks", "zygo-mail-sync", "zygo-mcp", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-results", "zygo-usage", "zygo-work"];
 /// `zygo hook` (the HUD is `statusline_hud`), `zygo mcp` and the `zygo statusline` verb.
 const CMD_FILES: [&str; 3] = ["crates/zygo/src/cmd/hook.rs", "crates/zygo/src/cmd/mcp.rs", "crates/zygo/src/cmd/statusline.rs"];
 /// Names of the definition read (R§6.1, R§7.3, R§7.4), of its apply step (R§8) and of the code that calls them.
@@ -72,8 +69,7 @@ const READ_WORDS: &str = r"\b(check_default|check_pinned|read_default|read_at)\b
 /// The paths that the slash verb files name and that read no definition, removed from a line before the scan of p2:
 /// the client of `zygo serve` (scanned itself, `verb_files`) and two items of `zygo_workspace::up` that are not
 /// `up`/`up_all` (p3: only `up`/`up_all` reach the read).
-const VERB_ALLOWED: [&str; 3] =
-    ["zygo_launch::serve_client::", "zygo_workspace::up::{find_checkout, GIT_BOUND}", "zygo_workspace::up::GIT_BOUND"];
+const VERB_ALLOWED: [&str; 3] = ["zygo_launch::serve_client::", "zygo_workspace::up::{find_checkout, GIT_BOUND}", "zygo_workspace::up::GIT_BOUND"];
 
 /// The files of the slash verbs that `zygo hook prompt` runs in the hook process (`cmd/mod.rs` `slash` → `run_verb`
 /// → `VERBS`): `cmd/verbs.rs`, the module of each `VERBS` handler, and `zygo-launch/src/serve_client.rs`, the one
@@ -94,15 +90,15 @@ fn verb_files() -> Vec<PathBuf> {
 /// Every source file the hooks, the slash verbs and the MCP server run: the `SCANNED` crates, `CMD_FILES` and
 /// `verb_files`, sorted, each once.
 fn hook_files() -> Vec<PathBuf> {
-    let mut files: BTreeSet<PathBuf> =
-        SCANNED.iter().flat_map(|c| rs_files(&ws_root().join("crates").join(c).join("src"))).collect();
+    let mut files: BTreeSet<PathBuf> = SCANNED.iter().flat_map(|c| rs_files(&ws_root().join("crates").join(c).join("src"))).collect();
     files.extend(CMD_FILES.iter().map(|f| ws_root().join(f)));
     files.extend(verb_files());
     files.into_iter().collect()
 }
 
 #[test]
-fn p1_hook_and_mcp_crates_link_only_the_scanned_crates() { // R-C8; drift 9
+fn p1_hook_and_mcp_crates_link_only_the_scanned_crates() {
+    // R-C8; drift 9
     let mut seen = BTreeSet::new();
     let mut todo = vec!["zygo-hooks".to_string(), "zygo-mcp".to_string()];
     while let Some(c) = todo.pop() {
@@ -113,8 +109,16 @@ fn p1_hook_and_mcp_crates_link_only_the_scanned_crates() { // R-C8; drift 9
         }
     }
     let expect: BTreeSet<String> = [
-        "zygo-config", "zygo-core", "zygo-mail-sync", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-results",
-        "zygo-usage", "zygo-work", "zygo-workspace",
+        "zygo-config",
+        "zygo-core",
+        "zygo-mail-sync",
+        "zygo-plugins",
+        "zygo-proxy",
+        "zygo-redact",
+        "zygo-results",
+        "zygo-usage",
+        "zygo-work",
+        "zygo-workspace",
     ]
     .map(String::from)
     .into();
@@ -122,7 +126,8 @@ fn p1_hook_and_mcp_crates_link_only_the_scanned_crates() { // R-C8; drift 9
 }
 
 #[test]
-fn p2_no_hook_verb_or_mcp_source_names_the_definition_read() { // R-C8; R§10 row; R§18 item 20; review F3
+fn p2_no_hook_verb_or_mcp_source_names_the_definition_read() {
+    // R-C8; R§10 row; R§18 item 20; review F3
     let brace_up = regex::Regex::new(r"zygo_workspace::\{[^}]*\bup\b").unwrap();
     let reads = regex::Regex::new(READ_WORDS).unwrap();
     let files = hook_files();
@@ -144,7 +149,8 @@ fn p2_no_hook_verb_or_mcp_source_names_the_definition_read() { // R-C8; R§10 ro
 }
 
 #[test]
-fn p3_zygo_workspace_reads_the_definition_only_in_up_choose() { // R-C8; R§10 `zygo up` rows; drift 8
+fn p3_zygo_workspace_reads_the_definition_only_in_up_choose() {
+    // R-C8; R§10 `zygo up` rows; drift 8
     let src = ws_root().join("crates/zygo-workspace/src");
     let rel = |f: &Path| f.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
     // Each public read entry of `repo_def` (review F5: `read_default` and `read_at` too), by whole word.
@@ -172,7 +178,8 @@ fn p3_zygo_workspace_reads_the_definition_only_in_up_choose() { // R-C8; R§10 `
 }
 
 #[test]
-fn p4_load_reads_no_definition_and_repo_def_is_only_in_with_definition() { // R§8 "Not a layer"; R-C8; review focus 38
+fn p4_load_reads_no_definition_and_repo_def_is_only_in_with_definition() {
+    // R§8 "Not a layer"; R-C8; review focus 38
     let text = read(&ws_root().join("crates/zygo-config/src/layers.rs"));
     let lines: Vec<&str> = text.lines().collect();
     for head in ["pub fn load(", "pub fn load_with_builtin(", "pub fn load_with_repo_reader("] {
@@ -183,18 +190,11 @@ fn p4_load_reads_no_definition_and_repo_def_is_only_in_with_definition() { // R�
         }
     }
     assert!(lines[body(&lines, "pub fn load(")].iter().any(|l| l.contains("load_with_builtin(ctx, builtin_layer())")));
-    assert!(lines[body(&lines, "pub fn load_with_builtin(")]
-        .iter()
-        .any(|l| l.contains("load_with_repo_reader(ctx, builtin, read_default_branch)")));
+    assert!(lines[body(&lines, "pub fn load_with_builtin(")].iter().any(|l| l.contains("load_with_repo_reader(ctx, builtin, read_default_branch)")));
     let with = body(&lines, "pub fn with_definition(");
     let at: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.contains("repo_def")).map(|(i, _)| i).collect();
     for &i in &at {
-        assert!(
-            lines[i] == "use crate::repo_def::{self, Definition};" || with.contains(&i),
-            "layers.rs:{}: {}",
-            i + 1,
-            lines[i]
-        );
+        assert!(lines[i] == "use crate::repo_def::{self, Definition};" || with.contains(&i), "layers.rs:{}: {}", i + 1, lines[i]);
     }
     assert!(at.iter().any(|i| with.contains(i)));
     // No other file of zygo-config outside `repo_def/` reaches the read, by name or by a renamed re-export
@@ -224,7 +224,8 @@ fn p4_load_reads_no_definition_and_repo_def_is_only_in_with_definition() { // R�
 }
 
 #[test]
-fn p5_no_hook_source_names_an_absolute_git() { // R§18 item 20; review F7
+fn p5_no_hook_source_names_an_absolute_git() {
+    // R§18 item 20; review F7
     // `bin/git` logs only a `git` found on `PATH`; an absolute path to git would run git unlogged.
     let abs = regex::Regex::new(r#""/[^"\s]*/git(\.exe)?"|Command::new\(\s*"/[^"]*git"#).unwrap();
     let mut files = hook_files();
@@ -260,8 +261,8 @@ mod unix {
     use zygo_workspace::identity::workspace_id;
     use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind};
 
-    use crate::common::write_stdin;
     use crate::common::workspace::{ready_exe, wait_child, Guarded, Harness, CHILD_BOUND, WS_ID};
+    use crate::common::write_stdin;
 
     const RUST: &str = "overrides = { code = \"claude-haiku-5-5\" }\ndisabled = [\"design\"]\n";
     /// The user config body: the `workspace_down` MCP tool on (review F6; `crates/zygo-mcp/src/tools/workspace_down.rs:39`).
@@ -307,9 +308,8 @@ mod unix {
         }
         if let Some(x) = line.strip_prefix(STDIN) {
             let obj = x.split_whitespace().last().unwrap_or_default();
-            let root_path = obj
-                .split_once(':')
-                .is_some_and(|(_, p)| p.is_empty() || p.starts_with('/') || p.split('/').any(|c| c == "." || c == ".."));
+            let root_path =
+                obj.split_once(':').is_some_and(|(_, p)| p.is_empty() || p.starts_with('/') || p.split('/').any(|c| c == "." || c == ".."));
             return names_zygo(x) || obj.contains("^{tree}") || root_path || defs.contains(obj);
         }
         let args: Vec<&str> = line.split(' ').collect();
@@ -679,16 +679,18 @@ mod unix {
         .unwrap();
         if member {
             let app = fx.app.clone();
-            let kind = if agent == "opencode".parse::<Agent>().unwrap() { PaneKind::Agent("opencode".parse::<Agent>().unwrap()) } else { PaneKind::Agent("claude-code".parse::<Agent>().unwrap()) };
+            let kind = if agent == "opencode".parse::<Agent>().unwrap() {
+                PaneKind::Agent("opencode".parse::<Agent>().unwrap())
+            } else {
+                PaneKind::Agent("claude-code".parse::<Agent>().unwrap())
+            };
             fx.h.seed(WS_ID, &mut |w| {
                 w.common_dir = app.join(".git");
                 w.main_root = app.clone();
                 w.panes = vec![Pane { key: KEY.into(), cwd: app.clone(), kind, ..Default::default() }];
                 w.members.clear();
-                w.members.insert(
-                    KEY.into(),
-                    MemberRecord { zygo_session: Some(SID.into()), state: MemberState::Running, ..MemberRecord::new(agent) },
-                );
+                w.members
+                    .insert(KEY.into(), MemberRecord { zygo_session: Some(SID.into()), state: MemberState::Running, ..MemberRecord::new(agent) });
             });
         }
         sd
@@ -839,14 +841,8 @@ mod unix {
 
     /// `zygo hook prompt` with each `/zygo:profile` form (WD-16 plan call 2; review F2): the CLI form of `list` and
     /// `show` shows the approved workspace files; no slash form reads any, whether it lists, shows or fails.
-    const PROFILE_FORMS: [&str; 6] = [
-        "/zygo:profile",
-        "/zygo:profile list",
-        "/zygo:profile show",
-        "/zygo:profile show rust",
-        "/zygo:profile show x y",
-        "/zygo:profile --bad",
-    ];
+    const PROFILE_FORMS: [&str; 6] =
+        ["/zygo:profile", "/zygo:profile list", "/zygo:profile show", "/zygo:profile show rust", "/zygo:profile show x y", "/zygo:profile --bad"];
 
     fn profile_rows(fx: &Fx) -> Vec<Row> {
         let base: Value = serde_json::from_slice(&cc(fx, "UserPromptSubmit-main.json")).unwrap();
@@ -1052,11 +1048,8 @@ mod unix {
 
     /// The path of the capture `<name>.<ext>` (`out`: stdout, `err`: stderr) of the one `bin/git` call in `git.out`.
     fn capture_path(fx: &Fx, ext: &str) -> PathBuf {
-        let caps: Vec<PathBuf> = std::fs::read_dir(fx.h.root().join("git.out"))
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_none())
-            .collect();
+        let caps: Vec<PathBuf> =
+            std::fs::read_dir(fx.h.root().join("git.out")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_none()).collect();
         assert_eq!(caps.len(), 1, "{caps:?}");
         caps[0].with_extension(ext)
     }
@@ -1124,7 +1117,8 @@ mod unix {
     }
 
     #[test]
-    fn h0_the_log_predicate_and_the_tripwire_see_a_definition_read() { // R§18 item 20: the control of h1-h4
+    fn h0_the_log_predicate_and_the_tripwire_see_a_definition_read() {
+        // R§18 item 20: the control of h1-h4
         let fx = fx(true);
         match check_default(&fx.app, &ws_id(&fx.app), &fx.h.paths.approvals_file, &LogGit(fx.h.bin.join("git"))) {
             Use::Approved { def, .. } => assert!(def.profiles.contains_key("rust")),
@@ -1193,8 +1187,8 @@ mod unix {
             assert!(lines.iter().any(|l| l.starts_with(OUTPUT)), "{label}: {lines:?}");
         }
         // The output check passes the `load` read of `.zygo.toml` and reads of other paths.
-        for args in ["show origin/main:.zygo.toml", "ls-tree --name-only origin/main -- .zygo.toml", "ls-tree HEAD -- README",
-            "cat-file -p HEAD", "log -1"]
+        for args in
+            ["show origin/main:.zygo.toml", "ls-tree --name-only origin/main -- .zygo.toml", "ls-tree HEAD -- README", "cat-file -p HEAD", "log -1"]
         {
             let a: Vec<String> = args.split(' ').map(String::from).collect();
             assert!(fake_call(&fx, &a, None), "{args}");
@@ -1214,7 +1208,8 @@ mod unix {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn h5_the_working_tree_trap_sees_an_open_of_zygo() { // review F1: the control of the watch in h1-h4
+    fn h5_the_working_tree_trap_sees_an_open_of_zygo() {
+        // review F1: the control of the watch in h1-h4
         let fx = fx(true);
         assert_eq!(take_events(&fx), Vec::<String>::new());
         assert_eq!(std::fs::read_to_string(fx.app.join(".zygo/profiles/rust.toml")).unwrap(), format!("{CANARY_LINE}{RUST}"));
@@ -1227,7 +1222,8 @@ mod unix {
     }
 
     #[test]
-    fn h6_the_capture_holds_each_reply_before_zygo_gets_it() { // R§18 item 20 check 2; CC-19: the control of the capture
+    fn h6_the_capture_holds_each_reply_before_zygo_gets_it() {
+        // R§18 item 20 check 2; CC-19: the control of the capture
         let fx = fx(true);
         let root_tree = git(&fx.app, &["rev-parse", "HEAD^{tree}"]);
         let (first, second) = (format!("contents {}\n", fx.head), format!("contents {root_tree}\n"));
@@ -1288,7 +1284,8 @@ mod unix {
     const ERR_ALIAS: &str = "alias.cc19err=!read a; printf '%0600d\\n' 1 >&2; read b; printf '%0600d\\n' 2 >&2";
 
     #[test]
-    fn h7_the_capture_holds_each_stderr_part_before_zygo_gets_it() { // R§18 item 20 check 2; CC-19 review round 2 F1
+    fn h7_the_capture_holds_each_stderr_part_before_zygo_gets_it() {
+        // R§18 item 20 check 2; CC-19 review round 2 F1
         let fx = fx(false);
         clear_logs(fx.h.root());
         let what = "bin/git -c <alias> cc19err";
@@ -1329,7 +1326,8 @@ mod unix {
     }
 
     #[test]
-    fn h1_claude_code_hooks_and_slash_verbs_of_a_main_session_read_no_definition() { // R-C8; R§10 row; R§18 item 20; review focus 38, F3
+    fn h1_claude_code_hooks_and_slash_verbs_of_a_main_session_read_no_definition() {
+        // R-C8; R§10 row; R§18 item 20; review focus 38, F3
         let ran = compare(&|fx| {
             let sd = session(fx, "s", "claude-code".parse::<Agent>().unwrap(), false);
             let mut rows = cc_main(fx);
@@ -1369,7 +1367,8 @@ mod unix {
     }
 
     #[test]
-    fn h2_claude_code_hooks_of_a_member_read_no_definition() { // R-C8; R§10 row; R§18 item 20; review focus 38
+    fn h2_claude_code_hooks_of_a_member_read_no_definition() {
+        // R-C8; R§10 row; R§18 item 20; review focus 38
         let ran = compare(&|fx| {
             let sd = session(fx, "m", "claude-code".parse::<Agent>().unwrap(), true);
             let mut rows = cc_main(fx);
@@ -1384,7 +1383,8 @@ mod unix {
     }
 
     #[test]
-    fn h3_opencode_plugin_calls_read_no_definition() { // R-C8; R§10 row; R§18 item 20; review focus 38, F6
+    fn h3_opencode_plugin_calls_read_no_definition() {
+        // R-C8; R§10 row; R§18 item 20; review focus 38, F6
         let ran = compare(&|fx| {
             let sd = session(fx, "o", "opencode".parse::<Agent>().unwrap(), true);
             let ran = run_rows(fx, &sd, oc_member());
@@ -1425,7 +1425,8 @@ mod unix {
     }
 
     #[test]
-    fn h4_mcp_server_and_tools_read_no_definition() { // R-C8; R§10 row; R§18 item 20; review focus 38, F6
+    fn h4_mcp_server_and_tools_read_no_definition() {
+        // R-C8; R§10 row; R§18 item 20; review focus 38, F6
         let ran = compare(&|fx| {
             let mut out = Vec::new();
             for (name, agent, member) in [("s", "claude-code", false), ("m", "claude-code", true), ("o", "opencode", true)] {

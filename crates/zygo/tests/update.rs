@@ -100,11 +100,7 @@ fn setup() -> Setup {
 
 fn run_env(s: &Setup, base: &str, args: &[&str], extra: &[(&str, String)]) -> Output {
     let mut cmd = Command::new(&s.copy);
-    cmd.args(args)
-        .env("ZYGO_RELEASE_BASE", base)
-        .env("HOME", s.dir.path())
-        .env("LOCALAPPDATA", s.dir.path())
-        .stdin(Stdio::null());
+    cmd.args(args).env("ZYGO_RELEASE_BASE", base).env("HOME", s.dir.path()).env("LOCALAPPDATA", s.dir.path()).stdin(Stdio::null());
     for (k, v) in extra {
         cmd.env(k, v);
     }
@@ -153,10 +149,7 @@ fn version_file(v: &str) -> (String, Vec<u8>) {
 }
 
 fn release(v: &str, bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
-    vec![
-        (format!("/download/v{v}/SHA256SUMS"), sums(&asset(), bytes).into_bytes()),
-        (format!("/download/v{v}/{}", asset()), bytes.to_vec()),
-    ]
+    vec![(format!("/download/v{v}/SHA256SUMS"), sums(&asset(), bytes).into_bytes()), (format!("/download/v{v}/{}", asset()), bytes.to_vec())]
 }
 
 #[test]
@@ -332,12 +325,7 @@ fn system_proxy_is_not_used() {
     let port = dead_port::closed_port();
     let proxy = format!("http://127.0.0.1:{port}");
     let s = setup();
-    let o = run_env(
-        &s,
-        &f.base(),
-        &["update", "--check"],
-        &[("HTTP_PROXY", proxy.clone()), ("http_proxy", proxy.clone()), ("ALL_PROXY", proxy)],
-    );
+    let o = run_env(&s, &f.base(), &["update", "--check"], &[("HTTP_PROXY", proxy.clone()), ("http_proxy", proxy.clone()), ("ALL_PROXY", proxy)]);
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     assert!(out(&o).starts_with("update available:"), "{}", out(&o));
 }
@@ -976,8 +964,8 @@ mod workspace_check {
         }
         let srv = h.server.as_ref().unwrap();
         locked(|| srv.kill_server()); // both stay `up` in their state: `--all` restores both
-        // The launchers of the killed panes end shortly after the server, and while one is live `up` refuses the
-        // restore (AU87). So the test waits until none is live.
+                                      // The launchers of the killed panes end shortly after the server, and while one is live `up` refuses the
+                                      // restore (AU87). So the test waits until none is live.
         let live = || {
             let d = std::fs::read_dir(&h.paths.sessions_dir);
             d.map(|d| d.flatten().filter(|e| zygo_core::session_dir::live(&e.path())).count()).unwrap_or(0)
@@ -1065,7 +1053,8 @@ mod workspace_check {
         assert_eq!(f.requests(), vec!["/latest/download/VERSION"]);
         assert!(update_json(&h).is_file());
         let env = std::fs::read_to_string(h.root().join("shell/env")).unwrap();
-        assert!(env.lines().any(|l| l == format!("ZYGO_WORKSPACE={WS_ID}")), "{env}"); // AU93
+        assert!(env.lines().any(|l| l == format!("ZYGO_WORKSPACE={WS_ID}")), "{env}");
+        // AU93
     }
 
     /// The pane key of the `ws run` tests.
@@ -1083,7 +1072,8 @@ mod workspace_check {
     /// stays. `exe` is a `setup()` copy for each answer that can install.
     fn ws_run_member(h: &Harness, exe: &Path, base: &OsStr, check: bool, answer: &[u8], extra: &[(&str, &OsStr)]) -> Run {
         h.seed(WS_ID, &mut |w| {
-            w.panes = vec![Pane { key: KEY.into(), cwd: h.repo(), kind: PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), ..Default::default() }];
+            w.panes =
+                vec![Pane { key: KEY.into(), cwd: h.repo(), kind: PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), ..Default::default() }];
             w.members.clear();
             w.members.insert(KEY.into(), loadout_member());
         });
@@ -1169,10 +1159,8 @@ mod workspace_check {
         // The `test-hooks` seam: the relaunch execs a path that does not exist.
         let r = ws_run_member(&h, &s.copy, OsStr::new(&f.base()), true, b"y\n", &[("ZYGO_TEST_RELAUNCH_FAIL", OsStr::new("1"))]);
         let e = err(&r.o);
-        let head = format!(
-            "{} updated to {NEW}; relaunch zygo\nzygo: cannot relaunch zygo ws run: No such file or directory (os error 2)\n",
-            prompt(NEW)
-        );
+        let head =
+            format!("{} updated to {NEW}; relaunch zygo\nzygo: cannot relaunch zygo ws run: No such file or directory (os error 2)\n", prompt(NEW));
         assert!(e.starts_with(&head), "{e}");
         assert_member_ran(&h, &r);
         assert_eq!(f.requests(), check_and_install());

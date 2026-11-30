@@ -1,11 +1,11 @@
+use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use serde_json::{json, Value};
 use tempfile::TempDir;
+use zygo_config::repo_def::Pin;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
-use zygo_config::repo_def::Pin;
 use zygo_workspace::loadout::{PaneKind as PlanKind, PlanPane};
 use zygo_workspace::state::*;
 
@@ -14,14 +14,26 @@ const KEY: &str = "kabcdefgh";
 const S5: Duration = Duration::from_secs(5);
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 /// The identity fields that `up` sets at creation.
 fn identity(ws: &mut Workspace) -> anyhow::Result<()> {
-    ws.name = "app".into(); ws.common_dir = "/srv/app/.git".into(); ws.main_root = "/srv/app".into();
-    ws.tmux_session = "zygo-app".into(); ws.loadout = "solo".into(); ws.phase = Phase::Building; ws.phase_since = 1_700_000_000;
+    ws.name = "app".into();
+    ws.common_dir = "/srv/app/.git".into();
+    ws.main_root = "/srv/app".into();
+    ws.tmux_session = "zygo-app".into();
+    ws.loadout = "solo".into();
+    ws.phase = Phase::Building;
+    ws.phase_since = 1_700_000_000;
     Ok(())
 }
 /// A valid version 1 file as JSON; a test changes one field and writes it with `put`.
@@ -33,7 +45,9 @@ fn put(store: &Store, v: &Value) {
     fs::create_dir_all(store.dir()).unwrap();
     fs::write(store.dir().join("workspace.json"), serde_json::to_vec(v).unwrap()).unwrap();
 }
-fn raw(store: &Store) -> Vec<u8> { fs::read(store.dir().join("workspace.json")).unwrap() }
+fn raw(store: &Store) -> Vec<u8> {
+    fs::read(store.dir().join("workspace.json")).unwrap()
+}
 
 fn full() -> Workspace {
     let mut ws = Workspace::new(ID);
@@ -41,14 +55,33 @@ fn full() -> Workspace {
     ws.phase = Phase::Up;
     ws.tmux_socket = Some("/tmp/tmux-1000/default".into());
     ws.snapshot_at = Some(1_700_000_050);
-    ws.windows.push(Window { index: 0, name: Some("main".into()), layout: "b25d,200x50,0,0,0".into(), width: 200, height: 50,
-        active: true, zoomed: false, ..Default::default() });
-    ws.panes.push(Pane { key: KEY.into(), window: 0, index: 0, active: true, cwd: "/srv/app".into(), kind: PaneKind::Agent("claude-code".parse::<Agent>().unwrap()),
-        ..Default::default() });
+    ws.windows.push(Window {
+        index: 0,
+        name: Some("main".into()),
+        layout: "b25d,200x50,0,0,0".into(),
+        width: 200,
+        height: 50,
+        active: true,
+        zoomed: false,
+        ..Default::default()
+    });
+    ws.panes.push(Pane {
+        key: KEY.into(),
+        window: 0,
+        index: 0,
+        active: true,
+        cwd: "/srv/app".into(),
+        kind: PaneKind::Agent("claude-code".parse::<Agent>().unwrap()),
+        ..Default::default()
+    });
     let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     m.zygo_session = Some("01JD0000000000000000000000".into());
-    m.pending = Some(Pending { zygo_session: "01JD0000000000000000000001".into(), agent_session: Some("a-2".into()),
-        started_at: 1_700_000_100, ..Default::default() });
+    m.pending = Some(Pending {
+        zygo_session: "01JD0000000000000000000001".into(),
+        agent_session: Some("a-2".into()),
+        started_at: 1_700_000_100,
+        ..Default::default()
+    });
     m.agent_session = Some("a-1".into());
     m.state = MemberState::Running;
     m.launch.profile = Some("fast".into());
@@ -98,8 +131,11 @@ fn json_has_the_fields_of_w7_2() {
 #[test] // W§7.2: a value that is none or absent is not written; a short file reads with the defaults
 fn none_is_absent_and_absent_reads_as_default() {
     let v = serde_json::to_value(MemberRecord::new("opencode".parse::<Agent>().unwrap())).unwrap();
-    assert_eq!(v, json!({"state": "ended", "launch": {"kind": "opencode", "passthrough": false, "yolo": false, "args": []},
-        "interrupted": [], "closed_units": [], "dropped_flags": [], "clean_stop": false, "note_pending": false}));
+    assert_eq!(
+        v,
+        json!({"state": "ended", "launch": {"kind": "opencode", "passthrough": false, "yolo": false, "args": []},
+        "interrupted": [], "closed_units": [], "dropped_flags": [], "clean_stop": false, "note_pending": false})
+    );
     let m: MemberRecord = serde_json::from_value(json!({"state": "resumable", "launch": {"kind": "opencode"}})).unwrap();
     assert_eq!(m, MemberRecord { state: MemberState::Resumable, ..MemberRecord::new("opencode".parse::<Agent>().unwrap()) });
     let ws: Workspace = serde_json::from_value(doc()).unwrap();
@@ -108,13 +144,19 @@ fn none_is_absent_and_absent_reads_as_default() {
 
 #[test] // W§7.2 value sets
 fn enums_use_the_spec_words() {
-    for (p, s) in [(Phase::Building, "building"), (Phase::Up, "up"), (Phase::Draining, "draining"), (Phase::Stopping, "stopping"), (Phase::Down, "down")] {
+    for (p, s) in
+        [(Phase::Building, "building"), (Phase::Up, "up"), (Phase::Draining, "draining"), (Phase::Stopping, "stopping"), (Phase::Down, "down")]
+    {
         assert_eq!(serde_json::to_value(p).unwrap(), json!(s));
     }
     for (m, s) in [(MemberState::Running, "running"), (MemberState::Resumable, "resumable"), (MemberState::Ended, "ended")] {
         assert_eq!(serde_json::to_value(m).unwrap(), json!(s));
     }
-    for (k, s) in [(PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), "claude-code"), (PaneKind::Agent("opencode".parse::<Agent>().unwrap()), "opencode"), (PaneKind::Shell, "shell")] {
+    for (k, s) in [
+        (PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), "claude-code"),
+        (PaneKind::Agent("opencode".parse::<Agent>().unwrap()), "opencode"),
+        (PaneKind::Shell, "shell"),
+    ] {
         assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
     }
     assert_eq!(serde_json::to_value(CompactOverride::Cleared).unwrap(), json!("cleared"));
@@ -130,8 +172,16 @@ fn every_struct_keeps_unknown_fields() {
     let mut ws = full();
     ws.members.get_mut(KEY).unwrap().launch.definition = Some(Pin::new(COMMIT.into(), DIGEST.into()));
     let mut v = serde_json::to_value(ws).unwrap();
-    for at in ["", "/windows/0", "/panes/0", "/members/kabcdefgh", "/members/kabcdefgh/pending", "/members/kabcdefgh/launch",
-        "/members/kabcdefgh/launch/definition", "/members/kabcdefgh/interrupted/0"] {
+    for at in [
+        "",
+        "/windows/0",
+        "/panes/0",
+        "/members/kabcdefgh",
+        "/members/kabcdefgh/pending",
+        "/members/kabcdefgh/launch",
+        "/members/kabcdefgh/launch/definition",
+        "/members/kabcdefgh/interrupted/0",
+    ] {
         v.pointer_mut(at).unwrap().as_object_mut().unwrap().insert("future".into(), json!({"n": [1, "x"]}));
     }
     let ws: Workspace = serde_json::from_value(v.clone()).unwrap();
@@ -241,8 +291,18 @@ fn update_creates_then_reads_modifies_and_writes() {
     let made = store.update(S5, &mut identity).unwrap();
     assert_eq!((made.version, made.id.as_str(), made.phase), (1, ID, Phase::Building));
     assert_eq!(store.read().unwrap().unwrap(), made);
-    store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), MemberRecord::new("claude-code".parse::<Agent>().unwrap())); Ok(()) }).unwrap();
-    let got = store.update(S5, &mut |ws| { ws.snapshot_at = Some(7); Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.members.insert(KEY.into(), MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
+            Ok(())
+        })
+        .unwrap();
+    let got = store
+        .update(S5, &mut |ws| {
+            ws.snapshot_at = Some(7);
+            Ok(())
+        })
+        .unwrap();
     assert!(got.members.contains_key(KEY)); // the second writer kept the first writer's change
     assert_eq!(got.snapshot_at, Some(7));
     assert_eq!(store.read().unwrap().unwrap(), got);
@@ -253,7 +313,12 @@ fn update_refuses_a_result_larger_than_the_read_limit() {
     let t = TempDir::new().unwrap();
     let store = Store::open(&paths(t.path()), ID);
     store.update(S5, &mut identity).unwrap();
-    store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), MemberRecord::new("claude-code".parse::<Agent>().unwrap())); Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.members.insert(KEY.into(), MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
+            Ok(())
+        })
+        .unwrap();
     let before = raw(&store);
     let r = store.update(S5, &mut |ws| {
         ws.members.get_mut(KEY).unwrap().zygo_session = Some("x".repeat(2 * 1024 * 1024));
@@ -296,7 +361,12 @@ fn update_keeps_unknown_fields() {
     v["members"] = json!({KEY: {"state": "resumable", "launch": {"kind": "opencode", "tier": 3}, "badge": [1],
         "pending": {"zygo_session": "s1", "started_at": 5, "why": "w"}, "interrupted": [{"agent_id": "a", "agent_type": "b", "depth": 2}]}});
     put(&store, &v);
-    store.update(S5, &mut |ws| { ws.phase = Phase::Down; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
     let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
     assert_eq!(after["phase"], json!("down"));
     assert_eq!(after["future"], json!({"a": 1}));
@@ -316,7 +386,12 @@ fn first_started_at_absent_in_an_old_record_reads_as_none_and_a_write_keeps_ever
     assert!(v["members"][KEY].get("first_started_at").is_none());
     put(&store, &v);
     assert_eq!(store.read().unwrap().unwrap().members[KEY].first_started_at, None);
-    store.update(S5, &mut |ws| { ws.phase = Phase::Down; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
     let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
     assert_eq!(after["phase"], json!("down"));
     assert_eq!(after["members"][KEY], v["members"][KEY]); // every other field unchanged, no key added
@@ -332,7 +407,12 @@ fn first_started_at_set_is_written_as_unix_seconds_and_kept_by_a_write() {
     v["members"][KEY]["first_started_at"] = json!(1_700_000_100u64);
     put(&store, &v);
     assert_eq!(store.read().unwrap().unwrap().members[KEY].first_started_at, Some(1_700_000_100));
-    store.update(S5, &mut |ws| { ws.phase = Phase::Down; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
     let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
     assert_eq!(after["members"][KEY]["first_started_at"], json!(1_700_000_100u64));
     assert_eq!(after["members"][KEY], v["members"][KEY]);
@@ -359,7 +439,12 @@ fn launch_definition_and_job_set_are_written_and_kept_by_a_write() {
     assert_eq!(read.members[KEY].launch.job, Some("worker".to_string()));
     assert_eq!(read.members[KEY].launch.definition, Some(Pin::new(COMMIT.into(), DIGEST.into())));
     assert!(read.members[KEY].launch.extra.is_empty()); // typed fields, not unknown keys
-    store.update(S5, &mut |w| { w.phase = Phase::Down; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |w| {
+            w.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
     let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
     assert_eq!(after["members"][KEY], v["members"][KEY]);
     assert_eq!(serde_json::from_value::<MemberRecord>(v["members"][KEY].clone()).unwrap(), ws.members[KEY]);
@@ -375,22 +460,41 @@ fn launch_definition_and_job_absent_read_as_none_and_are_not_written() {
     put(&store, &v);
     let read = store.read().unwrap().unwrap();
     assert_eq!((read.members[KEY].launch.job.clone(), read.members[KEY].launch.definition.clone()), (None, None));
-    store.update(S5, &mut |w| { w.phase = Phase::Down; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |w| {
+            w.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
     let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
     assert!(after["members"][KEY]["launch"].get("job").is_none());
     assert!(after["members"][KEY]["launch"].get("definition").is_none());
     assert_eq!(after["members"][KEY], v["members"][KEY]);
     let l = Launch::new("opencode".parse::<Agent>().unwrap());
     assert_eq!((l.job, l.definition), (None, None));
-    assert_eq!(serde_json::to_value(Launch::new("opencode".parse::<Agent>().unwrap())).unwrap(),
-        json!({"kind": "opencode", "passthrough": false, "yolo": false, "args": []}));
+    assert_eq!(
+        serde_json::to_value(Launch::new("opencode".parse::<Agent>().unwrap())).unwrap(),
+        json!({"kind": "opencode", "passthrough": false, "yolo": false, "args": []})
+    );
 }
 
 #[test] // M§6: up copies the loadout pane name into the fresh member record
 fn member_name_fresh_member_takes_the_plan_pane_name() {
-    let pp = |name: Option<&str>| PlanPane { kind: PlanKind::Agent("claude-code".parse::<Agent>().unwrap()), name: name.map(String::from), cwd: "/srv/app".into(),
-        profile: None, args: vec![], yolo: false, passthrough: false, server: None, compact: None, config_dir: None,
-        job: None, pool: false, definition: None };
+    let pp = |name: Option<&str>| PlanPane {
+        kind: PlanKind::Agent("claude-code".parse::<Agent>().unwrap()),
+        name: name.map(String::from),
+        cwd: "/srv/app".into(),
+        profile: None,
+        args: vec![],
+        yolo: false,
+        passthrough: false,
+        server: None,
+        compact: None,
+        config_dir: None,
+        job: None,
+        pool: false,
+        definition: None,
+    };
     let lead = zygo_workspace::up::testing::fresh_member("claude-code".parse::<Agent>().unwrap(), &pp(Some("lead")));
     assert_eq!(lead.name.as_deref(), Some("lead"));
     assert_eq!(lead.valid_name(), Some("lead"));
@@ -412,16 +516,28 @@ fn member_name_absent_reads_as_none_and_a_write_keeps_unknown_fields() {
     put(&store, &v);
     let ws = store.read().unwrap().unwrap();
     assert_eq!((ws.panes[0].name.as_deref(), ws.members[KEY].name.as_deref()), (None, None));
-    store.update(S5, &mut |ws| { ws.phase = Phase::Down; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
     let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
     assert!(after["panes"][0].get("name").is_none());
     assert!(after["members"][KEY].get("name").is_none());
-    store.update(S5, &mut |ws| {
-        ws.panes[0].name = Some("lead".into());
-        ws.members.get_mut(KEY).unwrap().name = Some("lead".into());
-        Ok(())
-    }).unwrap();
-    store.update(S5, &mut |ws| { ws.phase = Phase::Up; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.panes[0].name = Some("lead".into());
+            ws.members.get_mut(KEY).unwrap().name = Some("lead".into());
+            Ok(())
+        })
+        .unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Up;
+            Ok(())
+        })
+        .unwrap();
     let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
     assert_eq!((&after["panes"][0]["name"], &after["members"][KEY]["name"]), (&json!("lead"), &json!("lead")));
     assert_eq!(after["panes"][0]["title"], json!("t"));
@@ -436,8 +552,19 @@ fn member_name_that_fails_the_grammar_reads_as_no_name() {
     let store = Store::open(&paths(t.path()), ID);
     let long_ok = "a".repeat(32);
     let too_long = "a".repeat(33);
-    for (n, want) in [("lead-2", Some("lead-2")), (long_ok.as_str(), Some(long_ok.as_str())), ("Lead", None), ("9lead", None),
-        ("-lead", None), ("", None), ("lead_2", None), ("all", None), ("cli", None), ("kabcdefgh", None), (too_long.as_str(), None)] {
+    for (n, want) in [
+        ("lead-2", Some("lead-2")),
+        (long_ok.as_str(), Some(long_ok.as_str())),
+        ("Lead", None),
+        ("9lead", None),
+        ("-lead", None),
+        ("", None),
+        ("lead_2", None),
+        ("all", None),
+        ("cli", None),
+        ("kabcdefgh", None),
+        (too_long.as_str(), None),
+    ] {
         let mut v = doc();
         v["members"] = json!({KEY: {"state": "running", "launch": {"kind": "claude-code"}, "name": n}});
         put(&store, &v);
@@ -483,12 +610,27 @@ fn member_name_of_the_wrong_json_type_reads_as_none() {
 
 #[test] // M§6, ML-3 review round 1: the panes[] entry of a loadout up takes the name of an agent pane; a shell pane and an AU98 pane get none
 fn member_name_loadout_pane_entry_takes_the_name_of_an_agent_pane_only() {
-    let pp = |kind: PlanKind, server: Option<&str>| PlanPane { kind, name: Some("lead".into()), cwd: "/srv/app".into(),
-        profile: None, args: vec![], yolo: false, passthrough: false, server: server.map(String::from), compact: None, config_dir: None,
-        job: None, pool: false, definition: None };
+    let pp = |kind: PlanKind, server: Option<&str>| PlanPane {
+        kind,
+        name: Some("lead".into()),
+        cwd: "/srv/app".into(),
+        profile: None,
+        args: vec![],
+        yolo: false,
+        passthrough: false,
+        server: server.map(String::from),
+        compact: None,
+        config_dir: None,
+        job: None,
+        pool: false,
+        definition: None,
+    };
     let entry = |p: &PlanPane| zygo_workspace::up::testing::loadout_pane(p);
     let agent = entry(&pp(PlanKind::Agent("claude-code".parse::<Agent>().unwrap()), Some("https://zygo.example")));
-    assert_eq!((agent.kind, agent.name.as_deref(), agent.valid_name()), (PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), Some("lead"), Some("lead")));
+    assert_eq!(
+        (agent.kind, agent.name.as_deref(), agent.valid_name()),
+        (PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), Some("lead"), Some("lead"))
+    );
     let shell = entry(&pp(PlanKind::Shell, None));
     assert_eq!((shell.kind, shell.name), (PaneKind::Shell, None));
     let au98 = entry(&pp(PlanKind::Agent("opencode".parse::<Agent>().unwrap()), Some("https://u:p@zygo.example")));
@@ -525,7 +667,13 @@ fn update_changes_no_file_it_cannot_read() {
         put(&store, &v);
         let before = raw(&store);
         let mut calls = 0;
-        let e = store.update(S5, &mut |ws| { calls += 1; ws.phase = Phase::Down; Ok(()) }).unwrap_err();
+        let e = store
+            .update(S5, &mut |ws| {
+                calls += 1;
+                ws.phase = Phase::Down;
+                Ok(())
+            })
+            .unwrap_err();
         assert_eq!(matches!(e, StateError::Newer { .. }), is_newer);
         assert_eq!(matches!(e, StateError::Invalid { .. }), !is_newer);
         assert_eq!(calls, 0);
@@ -538,7 +686,12 @@ fn update_refuses_an_invalid_result_and_a_closure_error() {
     let t = TempDir::new().unwrap();
     let store = Store::open(&paths(t.path()), ID);
     // a member write for a workspace with no state creates none (design call b)
-    let e = store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), MemberRecord::new("claude-code".parse::<Agent>().unwrap())); Ok(()) }).unwrap_err();
+    let e = store
+        .update(S5, &mut |ws| {
+            ws.members.insert(KEY.into(), MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
+            Ok(())
+        })
+        .unwrap_err();
     assert!(matches!(e, StateError::Invalid { reason, .. } if reason == "invalid name"));
     assert!(!store.dir().join("workspace.json").exists());
     store.update(S5, &mut identity).unwrap();
@@ -550,14 +703,26 @@ fn update_refuses_an_invalid_result_and_a_closure_error() {
         ("invalid name", |ws| ws.name = "a b".into()),
         ("invalid tmux_session", |ws| ws.tmux_session = "other".into()),
         ("invalid pane key", |ws| ws.panes.push(Pane { key: "k$(x)".into(), ..Default::default() })),
-        ("invalid pane key", |ws| { ws.members.insert("#{pane_id}".into(), MemberRecord::new("opencode".parse::<Agent>().unwrap())); }),
+        ("invalid pane key", |ws| {
+            ws.members.insert("#{pane_id}".into(), MemberRecord::new("opencode".parse::<Agent>().unwrap()));
+        }),
     ];
     for (reason, change) in hostile {
-        let e = store.update(S5, &mut |ws| { change(ws); Ok(()) }).unwrap_err();
+        let e = store
+            .update(S5, &mut |ws| {
+                change(ws);
+                Ok(())
+            })
+            .unwrap_err();
         assert!(matches!(&e, StateError::Invalid { reason: r, .. } if r == reason), "{reason}: {e}");
         assert_eq!(raw(&store), before);
     }
-    let e = store.update(S5, &mut |ws| { ws.phase = Phase::Down; anyhow::bail!("pane gone") }).unwrap_err();
+    let e = store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Down;
+            anyhow::bail!("pane gone")
+        })
+        .unwrap_err();
     assert!(matches!(e, StateError::Refused(_)));
     assert_eq!(e.to_string(), "pane gone");
     assert_eq!(raw(&store), before);
@@ -587,7 +752,10 @@ fn update_waits_for_the_lock_up_to_the_bound() {
     let held = hold(store.dir().join("lock"));
     let mut calls = 0;
     let start = Instant::now();
-    let r = store.update(Duration::from_millis(100), &mut |_| { calls += 1; Ok(()) });
+    let r = store.update(Duration::from_millis(100), &mut |_| {
+        calls += 1;
+        Ok(())
+    });
     let waited = start.elapsed();
     assert!(matches!(r, Err(StateError::Busy)));
     assert!(waited >= Duration::from_millis(100) && waited < Duration::from_secs(2), "{waited:?}");
@@ -606,19 +774,31 @@ fn concurrent_writers_keep_both_changes() {
     Store::open(&p, ID).update(S5, &mut identity).unwrap();
     let start = std::sync::Barrier::new(2);
     std::thread::scope(|s| {
-        s.spawn(|| { // the snapshot kind: windows[]
+        s.spawn(|| {
+            // the snapshot kind: windows[]
             let store = Store::open(&p, ID);
             start.wait();
             for i in 0..25u32 {
-                store.update(Duration::MAX, &mut |ws| { ws.windows.push(Window { index: i, ..Default::default() }); Ok(()) }).unwrap();
+                store
+                    .update(Duration::MAX, &mut |ws| {
+                        ws.windows.push(Window { index: i, ..Default::default() });
+                        Ok(())
+                    })
+                    .unwrap();
             }
         });
-        s.spawn(|| { // the member kind: members{}
+        s.spawn(|| {
+            // the member kind: members{}
             let store = Store::open(&p, ID);
             start.wait();
             for i in 0..25u8 {
                 let key = format!("kaaaaaaa{}", (b'a' + i) as char);
-                store.update(Duration::MAX, &mut |ws| { ws.members.insert(key.clone(), MemberRecord::new("claude-code".parse::<Agent>().unwrap())); Ok(()) }).unwrap();
+                store
+                    .update(Duration::MAX, &mut |ws| {
+                        ws.members.insert(key.clone(), MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
+                        Ok(())
+                    })
+                    .unwrap();
             }
         });
     });
@@ -645,7 +825,12 @@ fn a_killed_write_leaves_the_state_whole_and_the_next_write_removes_old_tmp_file
     assert_eq!(raw(&store), before); // the old workspace.json is unchanged
     assert_eq!(store.read().unwrap().unwrap(), whole); // and readable
     assert!(old.exists()); // a read deletes nothing
-    store.update(S5, &mut |ws| { ws.phase = Phase::Up; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Up;
+            Ok(())
+        })
+        .unwrap();
     assert!(!old.exists()); // older than 1 min: gone after the next write
     assert!(young.exists()); // it can be a live writer's file
     assert!(other.exists()); // only `.tmp*`
@@ -723,7 +908,8 @@ fn errors_log_has_one_line_per_call_and_at_most_64_kib() {
     let text = fs::read_to_string(&log).unwrap();
     assert!(text.ends_with(&format!(" line 1499 {}\n", "x".repeat(90))));
     assert!(text.lines().count() > 200 && text.len() > 30 * 1024); // the limit cuts old lines; it does not empty the file
-    for l in text.lines() { // no line is cut in two
+    for l in text.lines() {
+        // no line is cut in two
         let (secs, rest) = l.split_once(' ').unwrap();
         assert!(secs.parse::<u64>().is_ok() && rest.starts_with("line ") && rest.ends_with(&"x".repeat(90)), "{l:?}");
     }
@@ -738,9 +924,15 @@ fn live_launcher_reads_committed_and_pending_sessions() {
     let session = |name: &str, token: bool, locked: bool| -> Option<fs::File> {
         let dir = p.sessions_dir.join(name);
         fs::create_dir_all(&dir).unwrap();
-        if token { fs::write(dir.join("token"), "t").unwrap(); }
+        if token {
+            fs::write(dir.join("token"), "t").unwrap();
+        }
         let pid = hold(dir.join("pid"));
-        if locked { Some(pid) } else { None } // dropping the file ends the lock
+        if locked {
+            Some(pid)
+        } else {
+            None
+        } // dropping the file ends the lock
     };
     let _live = session("01LIVE", true, true);
     session("01DEAD", true, false);
@@ -768,8 +960,14 @@ fn live_launcher_reads_committed_and_pending_sessions() {
     assert_eq!(store.live_launcher(&ws(vec![("kaaaaaaaa", member(Some("01DEAD"), Some("01LIVE")))])), Some("kaaaaaaaa".into()));
     assert_eq!(store.live_launcher(&ws(vec![("kaaaaaaaa", member(None, Some("01LIVE")))])), Some("kaaaaaaaa".into()));
     // the first live member in key order
-    assert_eq!(store.live_launcher(&ws(vec![("kccccccca", member(Some("01LIVE"), None)), ("kaaaaaaaa", member(Some("01DEAD"), None)),
-        ("kbbbbbbbb", member(None, Some("01LIVE")))])), Some("kbbbbbbbb".into()));
+    assert_eq!(
+        store.live_launcher(&ws(vec![
+            ("kccccccca", member(Some("01LIVE"), None)),
+            ("kaaaaaaaa", member(Some("01DEAD"), None)),
+            ("kbbbbbbbb", member(None, Some("01LIVE")))
+        ])),
+        Some("kbbbbbbbb".into())
+    );
     // hostile ids name no path
     for bad in ["..", "../sessions/01LIVE", "", "01LIVE/", "/"] {
         assert_eq!(store.live_launcher(&ws(vec![("kaaaaaaaa", member(Some(bad), Some(bad)))])), None, "{bad:?}");
@@ -862,7 +1060,12 @@ fn linked_state_folder_is_refused_and_not_changed() {
     let e = store.op_lock().unwrap_err();
     assert!(link_err(&e), "op_lock: {e}");
     let mut ran = false;
-    let e = store.update(S5, &mut |_| { ran = true; Ok(()) }).unwrap_err();
+    let e = store
+        .update(S5, &mut |_| {
+            ran = true;
+            Ok(())
+        })
+        .unwrap_err();
     assert!(link_err(&e) && !ran, "update: {e}");
     let e = store.read().unwrap_err();
     assert!(link_err(&e), "read: {e}");
@@ -906,9 +1109,8 @@ fn state_file_over_1_mib_is_too_large() {
         fs::write(store.dir().join("workspace.json"), &body).unwrap();
         let file = store.dir().join("workspace.json");
         let text = format!("{}: state file too large; it may be from a newer zygo, so zygo does not change it", file.display());
-        let too_large = |r: &Result<Workspace, StateError>| {
-            matches!(r, Err(e @ StateError::TooLarge { path }) if path == &file && e.to_string() == text)
-        };
+        let too_large =
+            |r: &Result<Workspace, StateError>| matches!(r, Err(e @ StateError::TooLarge { path }) if path == &file && e.to_string() == text);
         let r = store.read().map(|w| w.unwrap());
         assert!(too_large(&r), "{len}: read {r:?}");
         let all = list_all(&p);
@@ -927,7 +1129,12 @@ fn state_file_of_1_mib_reads() {
     fs::create_dir_all(store.dir()).unwrap();
     fs::write(store.dir().join("workspace.json"), padded(MIB)).unwrap();
     assert_eq!(store.read().unwrap().unwrap().name, "app");
-    let ws = store.update(S5, &mut |w| { w.loadout = "pair".into(); Ok(()) }).unwrap();
+    let ws = store
+        .update(S5, &mut |w| {
+            w.loadout = "pair".into();
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(ws.loadout, "pair");
     assert_eq!(store.read().unwrap().unwrap().loadout, "pair");
 }
@@ -1079,12 +1286,24 @@ fn update_existing_makes_nothing_when_the_state_is_gone() {
     let t = TempDir::new().unwrap();
     let store = Store::open(&paths(t.path()), ID);
     let mut calls = 0;
-    assert!(matches!(store.update_existing(S5, &mut |_| { calls += 1; Ok(()) }), Ok(None)));
+    assert!(matches!(
+        store.update_existing(S5, &mut |_| {
+            calls += 1;
+            Ok(())
+        }),
+        Ok(None)
+    ));
     assert_eq!(calls, 0);
     assert!(!store.dir().exists());
     assert!(!store.dir().parent().unwrap().exists());
     fs::create_dir_all(store.dir()).unwrap();
-    assert!(matches!(store.update_existing(S5, &mut |_| { calls += 1; Ok(()) }), Ok(None)));
+    assert!(matches!(
+        store.update_existing(S5, &mut |_| {
+            calls += 1;
+            Ok(())
+        }),
+        Ok(None)
+    ));
     assert_eq!(calls, 0);
     assert_eq!(names(store.dir()), ["lock"]);
 }
@@ -1098,7 +1317,13 @@ fn update_existing_changes_an_existing_state() {
     let before = raw(&store);
     assert!(matches!(store.update_existing(S5, &mut |_| anyhow::bail!("no record")), Err(StateError::Refused(_))));
     assert_eq!(raw(&store), before);
-    let got = store.update_existing(S5, &mut |w| { w.loadout = "other".into(); Ok(()) }).unwrap().unwrap();
+    let got = store
+        .update_existing(S5, &mut |w| {
+            w.loadout = "other".into();
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
     assert_eq!(got.loadout, "other");
     assert_eq!(store.read().unwrap().unwrap().loadout, "other");
 }
@@ -1149,6 +1374,11 @@ fn launch_events_off_defaults_to_false_and_is_left_out_when_false() {
     store.update(S5, &mut identity).unwrap();
     let mut m = MemberRecord::new("opencode".parse::<Agent>().unwrap());
     m.launch.events_off = true;
-    store.update(S5, &mut |ws| { ws.members.insert(KEY.into(), m.clone()); Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.members.insert(KEY.into(), m.clone());
+            Ok(())
+        })
+        .unwrap();
     assert!(store.read().unwrap().unwrap().members[KEY].launch.events_off);
 }

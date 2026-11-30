@@ -20,10 +20,15 @@ use crate::store::{self, StoreState};
 
 /// `<marketplace>:<plugin>`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PluginId { pub marketplace: String, pub plugin: String }
+pub struct PluginId {
+    pub marketplace: String,
+    pub plugin: String,
+}
 
 impl fmt::Display for PluginId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}:{}", self.marketplace, self.plugin) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.marketplace, self.plugin)
+    }
 }
 
 impl FromStr for PluginId {
@@ -37,7 +42,12 @@ impl FromStr for PluginId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status { Required, Default, Optional, Disabled }
+pub enum Status {
+    Required,
+    Default,
+    Optional,
+    Disabled,
+}
 
 impl Status {
     pub fn as_str(&self) -> &'static str {
@@ -68,7 +78,11 @@ impl Selection {
         if self.required.contains(id) {
             Status::Required
         } else if self.selected.contains(id) {
-            if self.default_on.contains(id) { Status::Default } else { Status::Optional }
+            if self.default_on.contains(id) {
+                Status::Default
+            } else {
+                Status::Optional
+            }
         } else if self.default_on.contains(id) || self.disabled.contains(id) {
             Status::Disabled
         } else {
@@ -100,7 +114,9 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         s.required.extend(of(&m.required));
         if cfg.source_of(&format!("marketplace.{}.approvals", seg(&m.name))) == Layer::Team {
             s.pre_approved.extend(m.approvals.iter().map(|a| PreApproval {
-                marketplace: m.name.clone(), plugin: a.plugin.clone(), digest: a.digest.clone(),
+                marketplace: m.name.clone(),
+                plugin: a.plugin.clone(),
+                digest: a.digest.clone(),
             }));
         }
         if cfg.source_of(&format!("marketplace.{}", seg(&m.name))) == Layer::Builtin {
@@ -142,7 +158,9 @@ pub fn set_enabled(config_file: &Path, cfg: &Merged, id: &PluginId, on: bool) ->
         return Err(Refusal::Required { plugin: id.to_string() }.into());
     }
     edit_user_config(config_file, |doc| {
-        if doc.get("plugins").is_none() { doc["plugins"] = toml_edit::table(); }
+        if doc.get("plugins").is_none() {
+            doc["plugins"] = toml_edit::table();
+        }
         let plugins = doc["plugins"].as_table_like_mut().ok_or_else(|| anyhow!("user config: plugins is not a table"))?;
         let s = id.to_string();
         let (add, drop_from) = if on { ("enable", "disable") } else { ("disable", "enable") };
@@ -150,10 +168,13 @@ pub fn set_enabled(config_file: &Path, cfg: &Merged, id: &PluginId, on: bool) ->
             let a = item.as_array_mut().ok_or_else(|| anyhow!("user config: plugins.{drop_from} is not an array"))?;
             a.retain(|v| v.as_str() != Some(s.as_str()));
         }
-        if plugins.get(add).is_none() { plugins.insert(add, toml_edit::value(toml_edit::Array::new())); }
-        let a = plugins.get_mut(add).and_then(toml_edit::Item::as_array_mut)
-            .ok_or_else(|| anyhow!("user config: plugins.{add} is not an array"))?;
-        if !a.iter().any(|v| v.as_str() == Some(s.as_str())) { a.push(s.as_str()); }
+        if plugins.get(add).is_none() {
+            plugins.insert(add, toml_edit::value(toml_edit::Array::new()));
+        }
+        let a = plugins.get_mut(add).and_then(toml_edit::Item::as_array_mut).ok_or_else(|| anyhow!("user config: plugins.{add} is not an array"))?;
+        if !a.iter().any(|v| v.as_str() == Some(s.as_str())) {
+            a.push(s.as_str());
+        }
         Ok(())
     })
 }
@@ -163,7 +184,9 @@ pub fn set_user_key(config_file: &Path, path: &[&str], v: impl Into<toml_edit::V
     let (last, parents) = path.split_last().ok_or_else(|| anyhow!("user config: empty key"))?;
     let v = v.into();
     edit_user_config(config_file, |doc| {
-        if let Some(top) = parents.first() && doc.get(top).is_none() {
+        if let Some(top) = parents.first()
+            && doc.get(top).is_none()
+        {
             // A new table goes at the end; the text after the last item (a closing comment) stays ahead of it.
             let mut t = toml_edit::Table::new();
             t.decor_mut().set_prefix(doc.trailing().clone());
@@ -172,8 +195,12 @@ pub fn set_user_key(config_file: &Path, path: &[&str], v: impl Into<toml_edit::V
         }
         let mut t: &mut dyn toml_edit::TableLike = doc.as_table_mut();
         for (i, seg) in parents.iter().enumerate() {
-            if t.get(seg).is_none() { t.insert(seg, toml_edit::table()); }
-            t = t.get_mut(seg).and_then(toml_edit::Item::as_table_like_mut)
+            if t.get(seg).is_none() {
+                t.insert(seg, toml_edit::table());
+            }
+            t = t
+                .get_mut(seg)
+                .and_then(toml_edit::Item::as_table_like_mut)
                 .ok_or_else(|| anyhow!("user config: {} is not a table", parents[..=i].join(".")))?;
         }
         // F2: a replaced value keeps its decor (the comment after it).
@@ -183,7 +210,9 @@ pub fn set_user_key(config_file: &Path, path: &[&str], v: impl Into<toml_edit::V
                 *old = v;
                 *old.decor_mut() = decor;
             }
-            None => { t.insert(last, toml_edit::value(v)); }
+            None => {
+                t.insert(last, toml_edit::value(v));
+            }
         }
         Ok(())
     })
@@ -191,14 +220,18 @@ pub fn set_user_key(config_file: &Path, path: &[&str], v: impl Into<toml_edit::V
 
 /// `f` applied to the parsed user config at `config_file` (every other byte kept); exclusive lock on
 /// `<file>.lock`, temp file plus rename. Nothing is written when `f` fails.
-pub(crate) fn edit_user_config<T>(config_file: &Path,
-    f: impl FnOnce(&mut toml_edit::DocumentMut) -> anyhow::Result<T>) -> anyhow::Result<T> {
+pub(crate) fn edit_user_config<T>(config_file: &Path, f: impl FnOnce(&mut toml_edit::DocumentMut) -> anyhow::Result<T>) -> anyhow::Result<T> {
     let target = std::fs::canonicalize(config_file).unwrap_or_else(|_| config_file.to_path_buf());
     let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lock_path = dir.join(format!("{name}.lock"));
-    let lock_file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path)
+    let lock_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
         .with_context(|| lock_path.display().to_string())?;
     let lock = FileLock::lock(lock_file, Mode::Exclusive).with_context(|| lock_path.display().to_string())?;
 
@@ -207,7 +240,8 @@ pub(crate) fn edit_user_config<T>(config_file: &Path,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| target.display().to_string()),
     };
-    let mut doc = text.parse::<toml_edit::DocumentMut>()
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
         .map_err(|e| anyhow!("user config {}: {}", target.display(), zygo_config::repo_file::syntax_error(&text, e.message(), e.span())))?;
     let out = f(&mut doc)?;
     // F3 (N49): a file with CRLF line ends keeps them.
@@ -221,7 +255,9 @@ pub(crate) fn edit_user_config<T>(config_file: &Path,
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(body.as_bytes())?;
         f.sync_all()?;
-        if let Ok(m) = std::fs::metadata(&target) { std::fs::set_permissions(&tmp, m.permissions())?; }
+        if let Ok(m) = std::fs::metadata(&target) {
+            std::fs::set_permissions(&tmp, m.permissions())?;
+        }
         std::fs::rename(&tmp, &target)
     })();
     if let Err(e) = res {
@@ -248,15 +284,21 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
     for sp in &state.plugins {
         let e = &sp.entry;
         let id = PluginId { marketplace: e.marketplace.clone(), plugin: e.plugin.clone() };
-        if sel.sources.get(&id.marketplace) != Some(&sp.source) { continue; }
+        if sel.sources.get(&id.marketplace) != Some(&sp.source) {
+            continue;
+        }
         let (skills, _, _) = parts(e.files.keys().map(String::as_str));
         let mut mcp: Vec<String> = vec![];
         let mut missing: Vec<String> = vec![];
         // `.mcp.json` only as the manifest lists it, read and checked like the snapshot reads it.
-        if sp.intact && let Ok(b) = store::read_verified(&paths.plugin_store, e, ".mcp.json") {
+        if sp.intact
+            && let Ok(b) = store::read_verified(&paths.plugin_store, e, ".mcp.json")
+        {
             mcp = server_names(&b);
             for (_, c) in filter_mcp(&b, &sp.dir, search_path).missing {
-                if !missing.contains(&c) { missing.push(c); }
+                if !missing.contains(&c) {
+                    missing.push(c);
+                }
             }
         }
         let code = if !sp.intact {
@@ -269,8 +311,17 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
             "needs approval"
         };
         let dash = |v: Vec<String>| if v.is_empty() { "-".to_string() } else { v.iter().map(|s| zygo_core::esc(s)).collect::<Vec<_>>().join(", ") };
-        rows.insert(id.clone(), format!("{id} {} ({}) skills: {} · mcp: {} · code: {code} · missing: {}",
-            e.version, sel.status(&id).as_str(), dash(skills), dash(mcp), dash(missing)));
+        rows.insert(
+            id.clone(),
+            format!(
+                "{id} {} ({}) skills: {} · mcp: {} · code: {code} · missing: {}",
+                e.version,
+                sel.status(&id).as_str(),
+                dash(skills),
+                dash(mcp),
+                dash(missing)
+            ),
+        );
     }
     for id in &sel.selected {
         rows.entry(id.clone()).or_insert_with(|| format!("{id} (not synced)"));

@@ -69,7 +69,10 @@ pub fn sniff(data: &[u8]) -> Kind {
             Err(_) => {}
         }
     }
-    let diff = lines.iter().enumerate().any(|(i, l)| l.starts_with("diff --git ") || (l.starts_with("--- ") && lines.get(i + 1).is_some_and(|n| n.starts_with("+++ "))));
+    let diff = lines
+        .iter()
+        .enumerate()
+        .any(|(i, l)| l.starts_with("diff --git ") || (l.starts_with("--- ") && lines.get(i + 1).is_some_and(|n| n.starts_with("+++ "))));
     if diff {
         return Kind::Diff;
     }
@@ -91,7 +94,14 @@ pub fn tree(s: &Stored) -> Result<String, String> {
         Kind::Json => json_tree(&s.data),
         Kind::Diff => Ok(diff_files(&s.text())),
         Kind::Tree => Ok(dir_tree(&s.text(), s.data.len())),
-        Kind::Text => Ok(s.text().lines().enumerate().filter(|(_, l)| HEADING.is_match(l)).map(|(i, l)| format!("{}: {l}", i + 1)).collect::<Vec<_>>().join("\n")),
+        Kind::Text => Ok(s
+            .text()
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| HEADING.is_match(l))
+            .map(|(i, l)| format!("{}: {l}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n")),
         Kind::Log | Kind::Jsonl => Ok(String::new()),
     }
 }

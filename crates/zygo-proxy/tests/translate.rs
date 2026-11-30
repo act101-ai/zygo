@@ -30,12 +30,10 @@ use zygo_proxy::translate::reasoning::{decode, decode_thinking, encode, without_
 use zygo_proxy::translate::responses_client::{response, Calls, Encoder};
 use zygo_proxy::translate::schema::{NullMap, RestoreFilter, Seg};
 use zygo_proxy::translate::sse::INPUT_DELTA_MAX;
+use zygo_proxy::translate::{message_events, translate_error, translate_request, translate_response, SseEvent, StreamMapper, Target, DOC_OMITTED};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RequestRow, Store};
-use zygo_proxy::translate::{
-    message_events, translate_error, translate_request, translate_response, SseEvent, StreamMapper, Target, DOC_OMITTED,
-};
 
 fn tgt() -> Target {
     Target { provider: "p-oai".into(), upstream_model: "up-oai".into() }
@@ -137,32 +135,44 @@ fn req_oai_signature_codec() {
 #[test]
 fn req_oai_anthropic_target_drops_zygo_thinking() {
     let t = tgt();
-    let body = req(json!([user(json!("hi")),
+    let body = req(json!([
+        user(json!("hi")),
         assistant(json!([thinking("a", &encode(&t, "rs_1", "ENC1")), thinking("m", "zygo1:!!!"), thinking("b", "native"),
             {"type":"redacted_thinking","data":"R"}, {"type":"text","text":"ok"}])),
         user(json!("go on")),
-        assistant(json!([thinking("c", &encode(&t, "rs_2", "ENC2"))]))]));
+        assistant(json!([thinking("c", &encode(&t, "rs_2", "ENC2"))]))
+    ]));
     let (out, n) = without_zygo_thinking(&body).unwrap();
     assert_eq!(n, 3);
-    assert_eq!(out["messages"], json!([user(json!("hi")),
-        assistant(json!([thinking("b", "native"), {"type":"redacted_thinking","data":"R"}, {"type":"text","text":"ok"}])),
-        user(json!("go on"))]));
+    assert_eq!(
+        out["messages"],
+        json!([
+            user(json!("hi")),
+            assistant(json!([thinking("b", "native"), {"type":"redacted_thinking","data":"R"}, {"type":"text","text":"ok"}])),
+            user(json!("go on"))
+        ])
+    );
     assert_eq!(out["max_tokens"], json!(8));
-    let clean = req(json!([user(json!("hi")),
-        assistant(json!([thinking("b", "native"), {"type":"redacted_thinking","data":"R"}, {"type":"text","text":"ok"}]))]));
+    let clean = req(json!([
+        user(json!("hi")),
+        assistant(json!([thinking("b", "native"), {"type":"redacted_thinking","data":"R"}, {"type":"text","text":"ok"}]))
+    ]));
     assert_eq!(without_zygo_thinking(&clean), None);
 }
 
 #[test]
 fn req_oai_fields() {
     let (out, adj) = tr(TOP(), Openai);
-    assert_eq!(out, json!({"model":"up-oai","instructions":"S1\n\nS2",
+    assert_eq!(
+        out,
+        json!({"model":"up-oai","instructions":"S1\n\nS2",
         "input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],
         "max_output_tokens":1024,"temperature":0.5,"top_p":0.9,"stream":true,
         "tools":[{"type":"function","name":"get","description":"d","parameters":{"type":"object","properties":{"a":{"type":"string"}}},"strict":false}],
         "tool_choice":"auto","parallel_tool_calls":false,
         "text":{"format":{"type":"json_schema","name":"output","schema":{"type":"object"}}},
-        "store":false,"include":["reasoning.encrypted_content"]}));
+        "store":false,"include":["reasoning.encrypted_content"]})
+    );
     assert_eq!(codes(&adj), Vec::<&str>::new());
 }
 
@@ -188,14 +198,17 @@ fn req_oai_tool_choice() {
 #[test]
 fn req_oai_tool_loop_and_blocks() {
     let (out, adj) = tr(req(LOOP()), Openai);
-    assert_eq!(out["input"], json!([{"type":"message","role":"user","content":[{"type":"input_text","text":"look"},{"type":"input_image","image_url":"data:image/png;base64,iVBO"},{"type":"input_image","image_url":"https://example.com/a.png"}]},
+    assert_eq!(
+        out["input"],
+        json!([{"type":"message","role":"user","content":[{"type":"input_text","text":"look"},{"type":"input_image","image_url":"data:image/png;base64,iVBO"},{"type":"input_image","image_url":"https://example.com/a.png"}]},
         {"type":"message","role":"assistant","content":[{"type":"output_text","text":"calling"}]},
         {"type":"function_call","call_id":"call_1","name":"get","arguments":"{\"a\":\"x\"}"},
         {"type":"function_call_output","call_id":"call_1","output":[{"type":"input_text","text":"r1"},{"type":"input_image","image_url":"data:image/png;base64,iVBO"}]},
         {"type":"function_call_output","call_id":"call_2","output":"plain"},
         {"type":"message","role":"user","content":[{"type":"input_text","text":"next"}]},
         {"type":"message","role":"developer","content":[{"type":"input_text","text":"be brief"}]},
-        {"type":"message","role":"developer","content":[{"type":"input_text","text":"s-a"},{"type":"input_text","text":"s-b"}]}]));
+        {"type":"message","role":"developer","content":[{"type":"input_text","text":"s-a"},{"type":"input_text","text":"s-b"}]}])
+    );
     assert_eq!(codes(&adj), Vec::<&str>::new());
 }
 
@@ -204,15 +217,23 @@ fn req_oai_reasoning_in_original_position() {
     let t = tgt();
     let other_model = Target { provider: "p-oai".into(), upstream_model: "up-other".into() };
     let other_provider = Target { provider: "p-x".into(), upstream_model: "up-oai".into() };
-    let (out, adj) = tr(req(json!([user(json!("hi")),
-        assistant(json!([thinking("plan", &encode(&t, "rs_1", "ENC1")), {"type":"tool_use","id":"call_1","name":"get","input":{}}])),
-        user(json!([{"type":"tool_result","tool_use_id":"call_1","content":"ok"}])),
-        assistant(json!([thinking("", &encode(&other_model, "rs_2", "ENC2")), thinking("", &encode(&other_provider, "rs_3", "ENC3")),
-            thinking("", "zygo1:!!!"), thinking("t", "native"), {"type":"redacted_thinking","data":"R"}, {"type":"text","text":"done"}]))])), Openai);
-    assert_eq!(out["input"], json!([user_msg("hi"), reasoning_item("rs_1", "ENC1"),
+    let (out, adj) = tr(
+        req(json!([
+            user(json!("hi")),
+            assistant(json!([thinking("plan", &encode(&t, "rs_1", "ENC1")), {"type":"tool_use","id":"call_1","name":"get","input":{}}])),
+            user(json!([{"type":"tool_result","tool_use_id":"call_1","content":"ok"}])),
+            assistant(json!([thinking("", &encode(&other_model, "rs_2", "ENC2")), thinking("", &encode(&other_provider, "rs_3", "ENC3")),
+            thinking("", "zygo1:!!!"), thinking("t", "native"), {"type":"redacted_thinking","data":"R"}, {"type":"text","text":"done"}]))
+        ])),
+        Openai,
+    );
+    assert_eq!(
+        out["input"],
+        json!([user_msg("hi"), reasoning_item("rs_1", "ENC1"),
         {"type":"function_call","call_id":"call_1","name":"get","arguments":"{}"},
         {"type":"function_call_output","call_id":"call_1","output":"ok"},
-        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]));
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}])
+    );
     assert_eq!(codes(&adj), ["thinking_dropped:5"]);
 }
 
@@ -226,14 +247,21 @@ fn req_oai_blocks_without_counterpart() {
             {"type":"container_upload","file_id":"f"}])),
         assistant(json!([{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"q"}},
             {"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]},
-            {"type":"text","text":"found"}]))]));
+            {"type":"text","text":"found"}]))
+    ]));
     r["tools"] = json!([{"name":"get","input_schema":{"type":"object"}}, {"type":"custom","name":"c2","input_schema":{"type":"object"}},
         {"type":"web_search_20250305","name":"web_search","max_uses":3}]);
     let (out, adj) = tr(r, Openai);
-    assert_eq!(out["tools"], json!([{"type":"function","name":"get","parameters":{"type":"object"},"strict":false},
-        {"type":"function","name":"c2","parameters":{"type":"object"},"strict":false}]));
-    assert_eq!(out["input"], json!([{"type":"message","role":"user","content":[{"type":"input_file","filename":"document.pdf","file_data":"data:application/pdf;base64,JVBE"},{"type":"input_text","text":DOC_OMITTED}]},
-        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"found"}]}]));
+    assert_eq!(
+        out["tools"],
+        json!([{"type":"function","name":"get","parameters":{"type":"object"},"strict":false},
+        {"type":"function","name":"c2","parameters":{"type":"object"},"strict":false}])
+    );
+    assert_eq!(
+        out["input"],
+        json!([{"type":"message","role":"user","content":[{"type":"input_file","filename":"document.pdf","file_data":"data:application/pdf;base64,JVBE"},{"type":"input_text","text":DOC_OMITTED}]},
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"found"}]}])
+    );
     assert_eq!(codes(&adj), ["server_tools_dropped:3", "documents_dropped:1", "blocks_dropped:container_upload:1", "blocks_dropped:search_result:2"]);
 }
 
@@ -244,7 +272,9 @@ fn req_chat_fields_and_messages() {
     let mut r = TOP();
     r["messages"] = LOOP();
     let (out, adj) = tr(r, OpenaiChat);
-    assert_eq!(out, json!({"model":"up-oai","max_tokens":1024,"temperature":0.5,"top_p":0.9,"stop":["X"],"stream":true,"stream_options":{"include_usage":true},
+    assert_eq!(
+        out,
+        json!({"model":"up-oai","max_tokens":1024,"temperature":0.5,"top_p":0.9,"stop":["X"],"stream":true,"stream_options":{"include_usage":true},
         "tools":[{"type":"function","function":{"name":"get","description":"d","parameters":{"type":"object","properties":{"a":{"type":"string"}}}}}],
         "tool_choice":"auto","parallel_tool_calls":false,
         "response_format":{"type":"json_schema","json_schema":{"name":"output","schema":{"type":"object"}}},
@@ -255,10 +285,14 @@ fn req_chat_fields_and_messages() {
          {"role":"tool","tool_call_id":"call_2","content":"plain"},
          {"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBO"}},{"type":"text","text":"next"}]},
          {"role":"system","content":"be brief"},
-         {"role":"system","content":"s-a\n\ns-b"}]}));
+         {"role":"system","content":"s-a\n\ns-b"}]})
+    );
     assert_eq!(codes(&adj), Vec::<&str>::new());
     let (out, _) = tr(req(json!([user(json!("hi")), assistant(json!([{"type":"tool_use","id":"call_1","name":"get","input":{}}]))])), OpenaiChat);
-    assert_eq!(out["messages"][1], json!({"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"get","arguments":"{}"}}]}));
+    assert_eq!(
+        out["messages"][1],
+        json!({"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"get","arguments":"{}"}}]})
+    );
 }
 
 #[test]
@@ -290,12 +324,19 @@ fn req_chat_tool_choice() {
 
 #[test]
 fn req_chat_drops_all_thinking_and_documents() {
-    let (out, adj) = tr(req(json!([
-        user(json!([{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBE"}},
+    let (out, adj) = tr(
+        req(json!([
+            user(json!([{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBE"}},
             {"type":"document","source":{"type":"text","media_type":"text/plain","data":"abc"}}])),
-        assistant(json!([thinking("", &encode(&tgt(), "rs_1", "ENC1")), {"type":"redacted_thinking","data":"R"}, {"type":"text","text":"ok"}]))])), OpenaiChat);
-    assert_eq!(out["messages"], json!([{"role":"user","content":[{"type":"text","text":DOC_OMITTED},{"type":"text","text":DOC_OMITTED}]},
-        {"role":"assistant","content":"ok"}]));
+            assistant(json!([thinking("", &encode(&tgt(), "rs_1", "ENC1")), {"type":"redacted_thinking","data":"R"}, {"type":"text","text":"ok"}]))
+        ])),
+        OpenaiChat,
+    );
+    assert_eq!(
+        out["messages"],
+        json!([{"role":"user","content":[{"type":"text","text":DOC_OMITTED},{"type":"text","text":DOC_OMITTED}]},
+        {"role":"assistant","content":"ok"}])
+    );
     assert_eq!(codes(&adj), ["thinking_dropped:2", "documents_dropped:2"]);
 }
 
@@ -372,7 +413,10 @@ fn res_json_responses_to_message() {
 #[test]
 fn res_json_chat_to_message() {
     let r = json!({"id":"chatcmpl-1","object":"chat.completion","model":"up-chat","choices":[{"index":0,"message":{"role":"assistant","content":"hi","tool_calls":[{"id":"call_1","type":"function","function":{"name":"get","arguments":"{\"a\":1}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":50,"prompt_tokens_details":{"cached_tokens":10},"completion_tokens":5,"total_tokens":55}});
-    assert_eq!(translate_response(&r, OpenaiChat, &tgt()), json!({"id":"chatcmpl-1","type":"message","role":"assistant","model":"up-chat","content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"call_1","name":"get","input":{"a":1}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":40,"cache_read_input_tokens":10,"cache_creation_input_tokens":0,"output_tokens":5}}));
+    assert_eq!(
+        translate_response(&r, OpenaiChat, &tgt()),
+        json!({"id":"chatcmpl-1","type":"message","role":"assistant","model":"up-chat","content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"call_1","name":"get","input":{"a":1}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":40,"cache_read_input_tokens":10,"cache_creation_input_tokens":0,"output_tokens":5}})
+    );
     let r = json!({"id":"chatcmpl-2","model":"up-chat","choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"stop"}]});
     let out = translate_response(&r, OpenaiChat, &tgt());
     assert_eq!(out["content"], json!([]));
@@ -427,7 +471,8 @@ fn err(t: &str, m: &str) -> Value {
 
 /// Anthropic's other overflow text: input plus `max_tokens` over the context window. Claude Code parses it to retry
 /// with a smaller `max_tokens`, so an `anthropic` client gets it unchanged (RS-3 review round 2, G1).
-const ANTH_LIMIT: &str = "input length and `max_tokens` exceed context limit: 180000 + 32000 > 200000, decrease input length or `max_tokens` and try again";
+const ANTH_LIMIT: &str =
+    "input length and `max_tokens` exceed context limit: 180000 + 32000 > 200000, decrease input length or `max_tokens` and try again";
 /// The part Claude Code's pattern reads.
 const ANTH_LIMIT_CORE: &str = "input length and `max_tokens` exceed context limit: 180000 + 32000 > 200000";
 
@@ -447,9 +492,24 @@ fn res_json_context_errors() {
     let cases = [
         (400, CTX_CHAT(), 10, "prompt is too long: 130532 tokens > 128000 maximum"),
         (400, CTX_RESP(), 5000, "prompt is too long: 5000 tokens > 4999 maximum"),
-        (400, json!({"error":{"message":"This model's maximum context length is 8192 tokens.","code":"context_length_exceeded"}}), 9000, "prompt is too long: 9000 tokens > 8192 maximum"),
-        (400, json!({"object":"error","message":"This model's maximum context length is 32768 tokens. However, you requested 33000 tokens (32000 in the messages, 1000 in the completion). Please reduce the length of the messages or completion.","type":"BadRequestError","param":null,"code":400}), 1, "prompt is too long: 33000 tokens > 32768 maximum"),
-        (400, json!({"error":{"code":400,"message":"the request exceeds the available context size, try increasing it","type":"exceed_context_size_error","n_prompt_tokens":5000,"n_ctx":4096}}), 1, "prompt is too long: 5000 tokens > 4096 maximum"),
+        (
+            400,
+            json!({"error":{"message":"This model's maximum context length is 8192 tokens.","code":"context_length_exceeded"}}),
+            9000,
+            "prompt is too long: 9000 tokens > 8192 maximum",
+        ),
+        (
+            400,
+            json!({"object":"error","message":"This model's maximum context length is 32768 tokens. However, you requested 33000 tokens (32000 in the messages, 1000 in the completion). Please reduce the length of the messages or completion.","type":"BadRequestError","param":null,"code":400}),
+            1,
+            "prompt is too long: 33000 tokens > 32768 maximum",
+        ),
+        (
+            400,
+            json!({"error":{"code":400,"message":"the request exceeds the available context size, try increasing it","type":"exceed_context_size_error","n_prompt_tokens":5000,"n_ctx":4096}}),
+            1,
+            "prompt is too long: 5000 tokens > 4096 maximum",
+        ),
         (413, CTX_RESP(), 5000, "prompt is too long: 5000 tokens > 4999 maximum"),
     ];
     for (status, body, estimate, m) in cases {
@@ -461,7 +521,10 @@ fn res_json_context_errors() {
 #[test]
 fn res_json_context_n_above_max() {
     let cases = [
-        (json!({"error":{"message":"Input exceeds the maximum context length is 128000 tokens","code":"context_length_exceeded"}}), "prompt is too long: 128001 tokens > 128000 maximum"),
+        (
+            json!({"error":{"message":"Input exceeds the maximum context length is 128000 tokens","code":"context_length_exceeded"}}),
+            "prompt is too long: 128001 tokens > 128000 maximum",
+        ),
         (json!({"error":{"type":"exceed_context_size_error","n_prompt_tokens":100,"n_ctx":4096}}), "prompt is too long: 4097 tokens > 4096 maximum"),
     ];
     for (body, m) in cases {
@@ -474,7 +537,13 @@ fn res_json_context_n_above_max() {
 fn res_json_other_errors() {
     let same = |m: &str| json!({"error":{"message":m}}).to_string();
     let cases: Vec<(u16, String, Option<&str>, &str, &str)> = vec![
-        (401, json!({"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}).to_string(), None, "authentication_error", "Incorrect API key provided"),
+        (
+            401,
+            json!({"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}).to_string(),
+            None,
+            "authentication_error",
+            "Incorrect API key provided",
+        ),
         (401, same("Incorrect API key provided: test-key-q7"), Some("test-key-q7"), "authentication_error", "Incorrect API key provided: [REDACTED]"),
         (400, same("bad param"), None, "invalid_request_error", "bad param"),
         (403, same("bad param"), None, "permission_error", "bad param"),
@@ -520,7 +589,10 @@ fn feed(m: &mut StreamMapper, s: &str) -> Vec<SseEvent> {
 }
 
 fn msg_start(id: &str, model: &str) -> SseEvent {
-    ev("message_start", json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","model":model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}))
+    ev(
+        "message_start",
+        json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","model":model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}),
+    )
 }
 
 fn block_start(i: u32, b: Value) -> SseEvent {
@@ -548,8 +620,11 @@ fn block_stop(i: u32) -> SseEvent {
 }
 
 fn msg_delta(stop: &str, usage: [u64; 4]) -> SseEvent {
-    ev("message_delta", json!({"type":"message_delta","delta":{"stop_reason":stop,"stop_sequence":null},
-        "usage":{"input_tokens":usage[0],"cache_read_input_tokens":usage[1],"cache_creation_input_tokens":usage[2],"output_tokens":usage[3]}}))
+    ev(
+        "message_delta",
+        json!({"type":"message_delta","delta":{"stop_reason":stop,"stop_sequence":null},
+        "usage":{"input_tokens":usage[0],"cache_read_input_tokens":usage[1],"cache_creation_input_tokens":usage[2],"output_tokens":usage[3]}}),
+    )
 }
 
 fn msg_stop() -> SseEvent {
@@ -571,11 +646,17 @@ fn resp_sse_events() -> Vec<(&'static str, Value)> {
         ("response.output_text.delta", json!({"output_index":1,"content_index":0,"delta":"lo"})),
         ("response.content_part.done", json!({"output_index":1,"content_index":0,"part":{"type":"output_text","text":"Hello"}})),
         ("response.output_item.done", json!({"output_index":1,"item":{"type":"message"}})),
-        ("response.output_item.added", json!({"output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"call_9","name":"get","arguments":""}})),
+        (
+            "response.output_item.added",
+            json!({"output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"call_9","name":"get","arguments":""}}),
+        ),
         ("response.function_call_arguments.delta", json!({"output_index":2,"delta":"{\"a\""})),
         ("response.function_call_arguments.delta", json!({"output_index":2,"delta":":1}"})),
         ("response.output_item.done", json!({"output_index":2,"item":{"type":"function_call","call_id":"call_9","arguments":"{\"a\":1}"}})),
-        ("response.completed", json!({"response":{"id":"resp_1","status":"completed","model":"up-oai-2026","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":40},"output_tokens":7}}})),
+        (
+            "response.completed",
+            json!({"response":{"id":"resp_1","status":"completed","model":"up-oai-2026","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":40},"output_tokens":7}}}),
+        ),
     ]
 }
 
@@ -712,10 +793,15 @@ fn res_sse_terminal_variants() {
         ("response.output_item.added", json!({"output_index":0,"item":{"type":"message","role":"assistant","content":[]}})),
         ("response.content_part.added", json!({"output_index":0,"content_index":0,"part":{"type":"output_text","text":""}})),
         ("response.output_text.delta", json!({"output_index":0,"content_index":0,"delta":"x"})),
-        ("response.incomplete", json!({"response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":5,"output_tokens":2}}})),
+        (
+            "response.incomplete",
+            json!({"response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":5,"output_tokens":2}}}),
+        ),
     ]);
-    assert_eq!(feed(&mut oai(), &s), [msg_start("resp_1", "up-oai-2026"), text_start(0), text_d(0, "x"), block_stop(0),
-        msg_delta("max_tokens", [5, 0, 0, 2]), msg_stop()]);
+    assert_eq!(
+        feed(&mut oai(), &s),
+        [msg_start("resp_1", "up-oai-2026"), text_start(0), text_d(0, "x"), block_stop(0), msg_delta("max_tokens", [5, 0, 0, 2]), msg_stop()]
+    );
     // (b)
     let s = sse(&[created.clone(), ("response.failed", json!({"response":{"status":"failed","error":{"code":"server_error","message":"boom"}}}))]);
     let mut m = oai();
@@ -737,14 +823,21 @@ fn res_sse_terminal_variants() {
 fn res_sse_in_stream_context_error() {
     let s = sse(&[
         ("response.created", json!({"response":{"id":"resp_1","model":"up-oai-2026"}})),
-        ("response.failed", json!({"response":{"error":{"code":"context_length_exceeded","message":"Your input exceeds the context window of this model."}}})),
+        (
+            "response.failed",
+            json!({"response":{"error":{"code":"context_length_exceeded","message":"Your input exceeds the context window of this model."}}}),
+        ),
     ]);
-    assert_eq!(feed(&mut oai().errors(5000, None), &s), [msg_start("resp_1", "up-oai-2026"),
-        err_ev("invalid_request_error", "prompt is too long: 5000 tokens > 4999 maximum")]);
+    assert_eq!(
+        feed(&mut oai().errors(5000, None), &s),
+        [msg_start("resp_1", "up-oai-2026"), err_ev("invalid_request_error", "prompt is too long: 5000 tokens > 4999 maximum")]
+    );
     let s = chat_delta(json!({"role":"assistant","content":""}), Value::Null)
         + "data: {\"error\":{\"message\":\"This model's maximum context length is 128000 tokens. However, your messages resulted in 130532 tokens.\",\"code\":\"context_length_exceeded\"}}\n\n";
-    assert_eq!(feed(&mut chat().errors(10, None), &s), [msg_start("chatcmpl-1", "up-chat"),
-        err_ev("invalid_request_error", "prompt is too long: 130532 tokens > 128000 maximum")]);
+    assert_eq!(
+        feed(&mut chat().errors(10, None), &s),
+        [msg_start("chatcmpl-1", "up-chat"), err_ev("invalid_request_error", "prompt is too long: 130532 tokens > 128000 maximum")]
+    );
 }
 
 /// Inside a translated stream, Anthropic's limit text reaches the Messages client unchanged (RS-3 review round 2, G1).
@@ -766,9 +859,17 @@ fn res_sse_chat_stop_with_tool_call() {
             DONE.into(),
         ]
         .concat();
-        assert_eq!(feed(&mut chat(), &s), [msg_start("chatcmpl-1", "up-chat"),
-            block_start(0, json!({"type":"tool_use","id":"call_chatcmpl-1_0","name":"get","input":{}})),
-            json_d(0, "{}"), block_stop(0), msg_delta(want, [0, 0, 0, 0]), msg_stop()]);
+        assert_eq!(
+            feed(&mut chat(), &s),
+            [
+                msg_start("chatcmpl-1", "up-chat"),
+                block_start(0, json!({"type":"tool_use","id":"call_chatcmpl-1_0","name":"get","input":{}})),
+                json_d(0, "{}"),
+                block_stop(0),
+                msg_delta(want, [0, 0, 0, 0]),
+                msg_stop()
+            ]
+        );
     }
 }
 
@@ -776,17 +877,30 @@ fn res_sse_chat_stop_with_tool_call() {
 fn res_sse_chat_tool_calls_without_index() {
     // Gemini's OpenAI-compatible endpoint omits `index` on streamed tool calls: the position in the array is the index.
     let s = [
-        chat_delta(json!({"tool_calls":[
+        chat_delta(
+            json!({"tool_calls":[
             {"id":"c1","type":"function","function":{"name":"a","arguments":"{\"x\":1}"}},
-            {"id":"c2","type":"function","function":{"name":"b","arguments":"{\"y\":2}"}}]}), Value::Null),
+            {"id":"c2","type":"function","function":{"name":"b","arguments":"{\"y\":2}"}}]}),
+            Value::Null,
+        ),
         chat_delta(json!({}), json!("tool_calls")),
         DONE.into(),
     ]
     .concat();
-    assert_eq!(feed(&mut chat(), &s), [msg_start("chatcmpl-1", "up-chat"),
-        block_start(0, json!({"type":"tool_use","id":"c1","name":"a","input":{}})), json_d(0, "{\"x\":1}"), block_stop(0),
-        block_start(1, json!({"type":"tool_use","id":"c2","name":"b","input":{}})), json_d(1, "{\"y\":2}"), block_stop(1),
-        msg_delta("tool_use", [0, 0, 0, 0]), msg_stop()]);
+    assert_eq!(
+        feed(&mut chat(), &s),
+        [
+            msg_start("chatcmpl-1", "up-chat"),
+            block_start(0, json!({"type":"tool_use","id":"c1","name":"a","input":{}})),
+            json_d(0, "{\"x\":1}"),
+            block_stop(0),
+            block_start(1, json!({"type":"tool_use","id":"c2","name":"b","input":{}})),
+            json_d(1, "{\"y\":2}"),
+            block_stop(1),
+            msg_delta("tool_use", [0, 0, 0, 0]),
+            msg_stop()
+        ]
+    );
 }
 
 #[test]
@@ -799,17 +913,30 @@ fn res_sse_chat_interleaved_tool_indices() {
         DONE.into(),
     ]
     .concat();
-    assert_eq!(feed(&mut chat(), &s), [msg_start("chatcmpl-1", "up-chat"),
-        block_start(0, json!({"type":"tool_use","id":"c1","name":"a","input":{}})), json_d(0, "{\"x\":1}"), block_stop(0),
-        block_start(1, json!({"type":"tool_use","id":"c2","name":"b","input":{}})), json_d(1, "{}"), block_stop(1),
-        msg_delta("tool_use", [0, 0, 0, 0]), msg_stop()]);
+    assert_eq!(
+        feed(&mut chat(), &s),
+        [
+            msg_start("chatcmpl-1", "up-chat"),
+            block_start(0, json!({"type":"tool_use","id":"c1","name":"a","input":{}})),
+            json_d(0, "{\"x\":1}"),
+            block_stop(0),
+            block_start(1, json!({"type":"tool_use","id":"c2","name":"b","input":{}})),
+            json_d(1, "{}"),
+            block_stop(1),
+            msg_delta("tool_use", [0, 0, 0, 0]),
+            msg_stop()
+        ]
+    );
 }
 
 #[test]
 fn res_sse_responses_done_only_and_refusal() {
     let s = sse(&[
         ("response.created", json!({"response":{"id":"r8","model":"m8"}})),
-        ("response.output_item.added", json!({"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_2","name":"get","arguments":""}})),
+        (
+            "response.output_item.added",
+            json!({"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_2","name":"get","arguments":""}}),
+        ),
         ("response.output_item.done", json!({"output_index":0,"item":{"type":"function_call","call_id":"call_2","arguments":"{\"a\":2}"}})),
         ("response.output_item.added", json!({"output_index":1,"item":{"type":"message","role":"assistant","content":[]}})),
         ("response.content_part.added", json!({"output_index":1,"content_index":0,"part":{"type":"output_text","text":""}})),
@@ -822,20 +949,23 @@ fn res_sse_responses_done_only_and_refusal() {
         ("response.in_progress", json!({"response":{}})),
         ("response.completed", json!({"response":{"status":"completed","usage":{"input_tokens":3,"output_tokens":1}}})),
     ]);
-    assert_eq!(feed(&mut oai(), &s), [
-        msg_start("r8", "m8"),
-        block_start(0, json!({"type":"tool_use","id":"call_2","name":"get","input":{}})),
-        json_d(0, "{\"a\":2}"),
-        block_stop(0),
-        text_start(1),
-        text_d(1, "late"),
-        block_stop(1),
-        text_start(2),
-        text_d(2, "no"),
-        block_stop(2),
-        msg_delta("tool_use", [3, 0, 0, 1]),
-        msg_stop(),
-    ]);
+    assert_eq!(
+        feed(&mut oai(), &s),
+        [
+            msg_start("r8", "m8"),
+            block_start(0, json!({"type":"tool_use","id":"call_2","name":"get","input":{}})),
+            json_d(0, "{\"a\":2}"),
+            block_stop(0),
+            text_start(1),
+            text_d(1, "late"),
+            block_stop(1),
+            text_start(2),
+            text_d(2, "no"),
+            block_stop(2),
+            msg_delta("tool_use", [3, 0, 0, 1]),
+            msg_stop(),
+        ]
+    );
 }
 
 #[test]
@@ -946,13 +1076,8 @@ async fn upstream_handler(st: Arc<UpState>, req: Request) -> Response {
     let r = st.script.lock().unwrap().get_mut(&p).and_then(|q| q.pop_front()).unwrap_or_else(|| sse_reply(ANTH_SSE));
     let b = r.body.into_bytes();
     let (a, c) = (b.len() / 3, 2 * b.len() / 3);
-    let parts: Vec<Result<Bytes, std::io::Error>> =
-        [&b[..a], &b[a..c], &b[c..]].iter().map(|s| Ok(Bytes::copy_from_slice(s))).collect();
-    Response::builder()
-        .status(r.status)
-        .header("content-type", r.ctype)
-        .body(Body::from_stream(futures_util::stream::iter(parts)))
-        .unwrap()
+    let parts: Vec<Result<Bytes, std::io::Error>> = [&b[..a], &b[a..c], &b[c..]].iter().map(|s| Ok(Bytes::copy_from_slice(s))).collect();
+    Response::builder().status(r.status).header("content-type", r.ctype).body(Body::from_stream(futures_util::stream::iter(parts))).unwrap()
 }
 
 impl Upstream {
@@ -1241,7 +1366,10 @@ fn wire_tool_calls_and_usage_streamed() {
     let got = t.up.at("/oai");
     assert_eq!(got.path, "/oai/v1/responses");
     let b = body_json(&got);
-    assert_eq!((&b["model"], &b["store"], &b["include"], &b["stream"]), (&json!("up-oai"), &json!(false), &json!(["reasoning.encrypted_content"]), &json!(true)));
+    assert_eq!(
+        (&b["model"], &b["store"], &b["include"], &b["stream"]),
+        (&json!("up-oai"), &json!(false), &json!(["reasoning.encrypted_content"]), &json!(true))
+    );
     assert_eq!(b["tools"][0]["strict"], json!(false));
     let rw = rows(&t, &g, 1);
     let x = &rw[0];
@@ -1255,8 +1383,14 @@ fn wire_non_anthropic_headers() {
     let g = grant(&t, false);
     t.up.script("/oai", vec![sse_reply(&RESP_SSE())]);
     let mut hd = auth(&g);
-    hd.extend_from_slice(&[("authorization", "Bearer client-bearer-x"), ("anthropic-beta", "b1"), ("anthropic-version", "2023-06-01"),
-        ("x-claude-code-request-class", "main"), ("x-claude-code-agent-id", "a1"), ("x-zygo-extra", "z")]);
+    hd.extend_from_slice(&[
+        ("authorization", "Bearer client-bearer-x"),
+        ("anthropic-beta", "b1"),
+        ("anthropic-version", "2023-06-01"),
+        ("x-claude-code-request-class", "main"),
+        ("x-claude-code-agent-id", "a1"),
+        ("x-zygo-extra", "z"),
+    ]);
     let r = send(&t.h, "POST", M, &hd, Some(msgs("code", json!([user(json!("hi"))])).to_string().into_bytes()));
     assert_eq!(r.0, 200);
     let h = t.up.at("/oai").headers;
@@ -1278,13 +1412,23 @@ fn wire_round_trip_tool_loop() {
     assert_eq!(c[0]["type"], json!("thinking"));
     assert!(c[0]["signature"].as_str().unwrap().starts_with("zygo1:"));
     assert_eq!(c[2], json!({"type":"tool_use","id":"call_9","name":"get","input":{"a":1}}));
-    let r = post(&t, &g, &msgs("code", json!([user(json!("hi")), {"role":"assistant","content":c},
-        user(json!([{"type":"tool_result","tool_use_id":"call_9","content":"42"}]))])));
+    let r = post(
+        &t,
+        &g,
+        &msgs(
+            "code",
+            json!([user(json!("hi")), {"role":"assistant","content":c},
+        user(json!([{"type":"tool_result","tool_use_id":"call_9","content":"42"}]))]),
+        ),
+    );
     assert_eq!(r.0, 200);
-    assert_eq!(body_json(&t.up.at("/oai"))["input"], json!([user_msg("hi"), reasoning_item("rs_1", "ENC1"),
+    assert_eq!(
+        body_json(&t.up.at("/oai"))["input"],
+        json!([user_msg("hi"), reasoning_item("rs_1", "ENC1"),
         {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello"}]},
         {"type":"function_call","call_id":"call_9","name":"get","arguments":"{\"a\":1}"},
-        {"type":"function_call_output","call_id":"call_9","output":"42"}]));
+        {"type":"function_call_output","call_id":"call_9","output":"42"}])
+    );
     assert!(!adj(&r.1).contains("thinking_dropped"));
 }
 
@@ -1328,8 +1472,9 @@ fn wire_thinking_dropped_for_other_target() {
     let t = setup();
     let g = grant(&t, false);
     let z1 = encode(&Target { provider: "p-oai".into(), upstream_model: "up-oai".into() }, "rs_1", "ENC1");
-    let a_msgs = |model: &str| msgs(model, json!([user(json!("hi")),
-        assistant(json!([thinking("x", &z1), thinking("y", "sig-native"), {"type":"text","text":"ok"}]))]));
+    let a_msgs = |model: &str| {
+        msgs(model, json!([user(json!("hi")), assistant(json!([thinking("x", &z1), thinking("y", "sig-native"), {"type":"text","text":"ok"}]))]))
+    };
     // (a)
     let r = post(&t, &g, &a_msgs("test-anth"));
     assert_eq!(r.0, 200);
@@ -1479,11 +1624,14 @@ fn wire_bad_response_502() {
     let g = grant(&t, false);
     let want = err("zygo_upstream_bad_response", "upstream response could not be translated");
     // An SSE body without the SSE content type (some local servers), JSON that is no response body, and no JSON.
-    t.up.script("/oai", vec![
-        Reply { status: 200, ctype: "text/plain", body: RESP_SSE() },
-        json_reply(200, json!({"foo":1})),
-        Reply { status: 200, ctype: "application/json", body: "not json".into() },
-    ]);
+    t.up.script(
+        "/oai",
+        vec![
+            Reply { status: 200, ctype: "text/plain", body: RESP_SSE() },
+            json_reply(200, json!({"foo":1})),
+            Reply { status: 200, ctype: "application/json", body: "not json".into() },
+        ],
+    );
     let plain = json!({"model":"test-oai","max_tokens":64,"messages":[{"role":"user","content":"hi"}]});
     for body in [msgs("test-oai", json!([user(json!("hi"))])), plain.clone(), plain] {
         let r = post(&t, &g, &body);
@@ -1533,7 +1681,13 @@ fn res_sse_held_calls_bound_counts_names_and_ids() {
     let big = "n".repeat(1 << 20);
     let mut out = Vec::new();
     for i in 0..8u64 {
-        out.extend(feed(&mut m, &chat_delta(json!({"tool_calls":[{"index":i,"id":format!("c{i}"),"type":"function","function":{"name":big,"arguments":""}}]}), Value::Null)));
+        out.extend(feed(
+            &mut m,
+            &chat_delta(
+                json!({"tool_calls":[{"index":i,"id":format!("c{i}"),"type":"function","function":{"name":big,"arguments":""}}]}),
+                Value::Null,
+            ),
+        ));
     }
     assert!(m.ended(), "8 MiB of held tool calls must hit the 4 MiB bound");
     assert_eq!(out.last().map(|e| (e.event.as_str(), e.data["error"]["message"].as_str())), Some(("error", Some("upstream tool call too long"))));
@@ -1559,7 +1713,13 @@ fn res_sse_many_empty_calls_bounded() {
 fn res_sse_held_calls_and_partial_line_share_bound() {
     // 3 MiB of held arguments, then a 2 MiB partial line: together over 4 MiB.
     let mut m = chat();
-    let mut out = feed(&mut m, &chat_delta(json!({"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"a","arguments":"x".repeat(3 << 20)}}]}), Value::Null));
+    let mut out = feed(
+        &mut m,
+        &chat_delta(
+            json!({"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"a","arguments":"x".repeat(3 << 20)}}]}),
+            Value::Null,
+        ),
+    );
     assert!(!m.ended());
     out.extend(m.push(format!("data: {}", "y".repeat(2 << 20)).as_bytes()));
     assert!(m.ended(), "held calls plus the partial line must share the 4 MiB bound");
@@ -1577,10 +1737,20 @@ fn res_sse_no_index_calls_in_separate_chunks() {
     ]
     .concat();
     let out = feed(&mut chat(), &s);
-    assert_eq!(out, [msg_start("chatcmpl-1", "up-chat"),
-        block_start(0, json!({"type":"tool_use","id":"c1","name":"a","input":{}})), json_d(0, "{\"x\":1}"), block_stop(0),
-        block_start(1, json!({"type":"tool_use","id":"c2","name":"b","input":{}})), json_d(1, "{\"y\":2}"), block_stop(1),
-        msg_delta("tool_use", [0, 0, 0, 0]), msg_stop()]);
+    assert_eq!(
+        out,
+        [
+            msg_start("chatcmpl-1", "up-chat"),
+            block_start(0, json!({"type":"tool_use","id":"c1","name":"a","input":{}})),
+            json_d(0, "{\"x\":1}"),
+            block_stop(0),
+            block_start(1, json!({"type":"tool_use","id":"c2","name":"b","input":{}})),
+            json_d(1, "{\"y\":2}"),
+            block_stop(1),
+            msg_delta("tool_use", [0, 0, 0, 0]),
+            msg_stop()
+        ]
+    );
 }
 
 /// A Messages body with `content`, as an Anthropic upstream sends it.
@@ -1604,8 +1774,19 @@ fn message_events_keeps_redacted_thinking() {
     let m = msg_body(json!([red.clone(), {"type":"text","text":"hi"}]));
     let evs = message_events(&m);
     let names: Vec<&str> = evs.iter().map(|e| e.event.as_str()).collect();
-    assert_eq!(names, ["message_start", "content_block_start", "content_block_stop", "content_block_start",
-        "content_block_delta", "content_block_stop", "message_delta", "message_stop"]);
+    assert_eq!(
+        names,
+        [
+            "message_start",
+            "content_block_start",
+            "content_block_stop",
+            "content_block_start",
+            "content_block_delta",
+            "content_block_stop",
+            "message_delta",
+            "message_stop"
+        ]
+    );
     assert_eq!(evs[1].data, json!({"type":"content_block_start","index":0,"content_block":red}));
     assert_eq!(evs[2].data, json!({"type":"content_block_stop","index":0}));
     assert_eq!(evs[3].data["content_block"], json!({"type":"text","text":""}));
@@ -1673,8 +1854,11 @@ fn message_events_cuts_tool_input_on_char_boundaries() {
         let input = json!({"a": c.to_string().repeat(n)});
         let m = msg_body(json!([{"type":"tool_use","id":"toolu_1","name":"exec_command","input":input}]));
         let evs = message_events(&m);
-        assert_eq!(evs[1].data, json!({"type":"content_block_start","index":0,
-            "content_block":{"type":"tool_use","id":"toolu_1","name":"exec_command","input":{}}}));
+        assert_eq!(
+            evs[1].data,
+            json!({"type":"content_block_start","index":0,
+            "content_block":{"type":"tool_use","id":"toolu_1","name":"exec_command","input":{}}})
+        );
         let deltas: Vec<&Value> = evs.iter().filter(|e| e.event == "content_block_delta").map(|e| &e.data).collect();
         assert!(deltas.iter().all(|d| d["index"] == 0 && d["delta"]["type"] == "input_json_delta"), "{c}");
         let pieces: Vec<&str> = deltas.iter().map(|d| d["delta"]["partial_json"].as_str().unwrap()).collect();
@@ -1692,10 +1876,13 @@ fn message_events_empty_tool_input_one_piece() {
     let m = msg_body(json!([{"type":"tool_use","id":"toolu_1","name":"exec_command","input":{}},
         {"type":"tool_use","id":"toolu_2","name":"exec_command"}]));
     let deltas: Vec<Value> = message_events(&m).into_iter().filter(|e| e.event == "content_block_delta").map(|e| e.data).collect();
-    assert_eq!(deltas, [
-        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
-        json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
-    ]);
+    assert_eq!(
+        deltas,
+        [
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
+        ]
+    );
 }
 
 #[test] // RS-13, K§6.4.3 stream obligations 8 and 9: 1.5 MiB of `"` passes the encoder; each event stays under 2 × INPUT_DELTA_MAX plus framing
@@ -1874,18 +2061,22 @@ fn text_deltas_within_event_max() {
 fn message_events_short_text_one_delta() {
     let m = msg_body(json!([{"type":"thinking","thinking":"","signature":"sig"},{"type":"text","text":""},{"type":"text","text":"hi"}]));
     let d: Vec<Value> = message_events(&m).into_iter().filter(|e| e.event == "content_block_delta").map(|e| e.data["delta"].clone()).collect();
-    assert_eq!(d, [
-        json!({"type":"thinking_delta","thinking":""}),
-        json!({"type":"signature_delta","signature":"sig"}),
-        json!({"type":"text_delta","text":""}),
-        json!({"type":"text_delta","text":"hi"}),
-    ]);
+    assert_eq!(
+        d,
+        [
+            json!({"type":"thinking_delta","thinking":""}),
+            json!({"type":"signature_delta","signature":"sig"}),
+            json!({"type":"text_delta","text":""}),
+            json!({"type":"text_delta","text":"hi"}),
+        ]
+    );
 }
 
 #[test] // RS-15 round 1 review F3: a thinking block cut into pieces sends its signature_delta after all of them
 fn thinking_signature_after_all_pieces() {
     let m = msg_body(json!([thinking(&"x".repeat(3 * INPUT_DELTA_MAX), "sig")]));
-    let d: Vec<Value> = message_events(&m).into_iter().filter(|e| e.event == "content_block_delta").map(|e| e.data["delta"]["type"].clone()).collect();
+    let d: Vec<Value> =
+        message_events(&m).into_iter().filter(|e| e.event == "content_block_delta").map(|e| e.data["delta"]["type"].clone()).collect();
     assert_eq!(d, ["thinking_delta", "thinking_delta", "thinking_delta", "signature_delta"]);
 }
 

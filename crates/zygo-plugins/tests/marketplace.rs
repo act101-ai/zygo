@@ -9,7 +9,11 @@ use zygo_core::paths::Paths;
 use zygo_plugins::marketplace::*;
 use zygo_plugins::sync::SyncOpts;
 
-struct T { fx: Fx, paths: Paths, git: SyncOpts }
+struct T {
+    fx: Fx,
+    paths: Paths,
+    git: SyncOpts,
+}
 
 impl T {
     fn new() -> T {
@@ -22,7 +26,9 @@ impl T {
         std::fs::create_dir_all(self.paths.config_file.parent().unwrap()).unwrap();
         std::fs::write(&self.paths.config_file, text).unwrap();
     }
-    fn config(&self) -> String { std::fs::read_to_string(&self.paths.config_file).unwrap_or_default() }
+    fn config(&self) -> String {
+        std::fs::read_to_string(&self.paths.config_file).unwrap_or_default()
+    }
 }
 
 fn cfg(t: &T, builtin: toml::Table, team: Option<&str>) -> anyhow::Result<Merged> {
@@ -30,7 +36,9 @@ fn cfg(t: &T, builtin: toml::Table, team: Option<&str>) -> anyhow::Result<Merged
     Ok(load_with_builtin(&ctx, builtin)?)
 }
 
-fn table(s: &str) -> toml::Table { s.parse().unwrap() }
+fn table(s: &str) -> toml::Table {
+    s.parse().unwrap()
+}
 
 /// `f` with an `Env` over `t` with the given built-in and team layers.
 fn with_layers<R>(t: &T, builtin: &str, team: Option<&str>, f: impl FnOnce(&Env) -> R) -> R {
@@ -39,7 +47,9 @@ fn with_layers<R>(t: &T, builtin: &str, team: Option<&str>, f: impl FnOnce(&Env)
     f(&Env { paths: &t.paths, load: &load, git: &t.git })
 }
 
-fn with_env<R>(t: &T, f: impl FnOnce(&Env) -> R) -> R { with_layers(t, "", None, f) }
+fn with_env<R>(t: &T, f: impl FnOnce(&Env) -> R) -> R {
+    with_layers(t, "", None, f)
+}
 
 /// A marketplace `team` with plugins `demo` and `plain` at 1.0.0, tagged `v1.0.0`; `demo` has code.
 fn market(t: &T) -> Repo {
@@ -60,9 +70,13 @@ fn release(r: &Repo, ver: &str, demo_script: &str) {
     r.tag(&format!("v{ver}"));
 }
 
-fn user_entries(t: &T) -> Vec<zygo_config::Marketplace> { cfg(t, toml::Table::new(), None).unwrap().config.marketplaces }
+fn user_entries(t: &T) -> Vec<zygo_config::Marketplace> {
+    cfg(t, toml::Table::new(), None).unwrap().config.marketplaces
+}
 
-fn rev(r: &Repo, spec: &str) -> String { git(&r.dir, &["rev-parse", &format!("{spec}^{{commit}}")]) }
+fn rev(r: &Repo, spec: &str) -> String {
+    git(&r.dir, &["rev-parse", &format!("{spec}^{{commit}}")])
+}
 
 const A: fn() -> AddOpts = || AddOpts { sync: false, ..Default::default() };
 
@@ -123,7 +137,9 @@ mod listing {
 mod removing {
     use super::*;
 
-    fn entry(name: &str, r: &str) -> String { mp(name, "/x/repo", r, None, &[]) }
+    fn entry(name: &str, r: &str) -> String {
+        mp(name, "/x/repo", r, None, &[])
+    }
 
     #[test]
     fn deletes_only_the_named_user_entry() {
@@ -143,8 +159,14 @@ mod removing {
         let builtin = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act\"\nref = \"v1\"\n";
         let team = "[[marketplace]]\nname = \"corp\"\nsource = \"/x/corp\"\nref = \"v1\"\n";
         let err = |n: &str| with_layers(&t, builtin, Some(team), |env| remove_in(env, n)).unwrap_err().to_string();
-        assert_eq!(err("act101"), "marketplace act101 is built in and cannot be removed; disable its plugins instead: zygo plugins disable act101:<plugin>");
-        assert_eq!(err("corp"), "marketplace corp is from the team config and cannot be removed; disable its plugins instead: zygo plugins disable corp:<plugin>");
+        assert_eq!(
+            err("act101"),
+            "marketplace act101 is built in and cannot be removed; disable its plugins instead: zygo plugins disable act101:<plugin>"
+        );
+        assert_eq!(
+            err("corp"),
+            "marketplace corp is from the team config and cannot be removed; disable its plugins instead: zygo plugins disable corp:<plugin>"
+        );
         assert_eq!(t.config(), "# cfg\n");
     }
 
@@ -194,19 +216,26 @@ fn bare_repo(t: &T, dir: &str, tags: &[&str]) -> Repo {
     market_json(&r, &[("demo", "1.0.0")]);
     plugin_files(&r, "plugins/demo", "demo", "1.0.0");
     r.commit("first");
-    for tag in tags { r.tag(tag); }
+    for tag in tags {
+        r.tag(tag);
+    }
     r
 }
 
 /// The names in the marketplaces dir other than lock files.
 fn cache_entries(t: &T) -> Vec<String> {
-    std::fs::read_dir(&t.paths.marketplaces_dir).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.ends_with(".lock")).collect()).unwrap_or_default()
+    std::fs::read_dir(&t.paths.marketplaces_dir)
+        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with(".lock")).collect())
+        .unwrap_or_default()
 }
 
-fn add_plain(t: &T, src: &str) -> anyhow::Result<AddReport> { with_env(t, |env| add_in(env, src, &A())) }
+fn add_plain(t: &T, src: &str) -> anyhow::Result<AddReport> {
+    with_env(t, |env| add_in(env, src, &A()))
+}
 
-fn manifest(t: &T) -> zygo_plugins::store::Manifest { zygo_plugins::store::read_manifest(&t.paths.plugin_store).unwrap().unwrap() }
+fn manifest(t: &T) -> zygo_plugins::store::Manifest {
+    zygo_plugins::store::read_manifest(&t.paths.plugin_store).unwrap().unwrap()
+}
 
 mod adding {
     use super::*;
@@ -231,7 +260,8 @@ mod adding {
         assert_eq!(rep.git_ref, "v1.10.0");
         assert_eq!(rep.commit, rev(&r, "v1.10.0"));
         assert_ne!(rep.commit, git(&r.dir, &["rev-parse", "v1.10.0"]));
-        let want = zygo_config::Marketplace { name: "team".into(), source: src, git_ref: "v1.10.0".into(), commit: Some(rep.commit), ..Default::default() };
+        let want =
+            zygo_config::Marketplace { name: "team".into(), source: src, git_ref: "v1.10.0".into(), commit: Some(rep.commit), ..Default::default() };
         assert_eq!(user_entries(&t), [want]);
     }
 
@@ -550,7 +580,9 @@ mod adding {
         let r = market(&t);
         let probe = || t.paths.marketplaces_dir.join(format!(".probe-{}", zygo_core::ids::ulid()));
         let (old, fresh) = (probe(), probe());
-        for d in [&old, &fresh] { std::fs::create_dir_all(d).unwrap(); }
+        for d in [&old, &fresh] {
+            std::fs::create_dir_all(d).unwrap();
+        }
         let ago = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
         let mut o = std::fs::OpenOptions::new();
         // Windows opens a directory handle only with FILE_FLAG_BACKUP_SEMANTICS, and sets its time only for write.
@@ -583,9 +615,13 @@ mod updating {
     use super::*;
     use zygo_plugins::sync::sync_with;
 
-    fn all() -> AddOpts { AddOpts { enable: Enable::All, sync: true, ..Default::default() } }
+    fn all() -> AddOpts {
+        AddOpts { enable: Enable::All, sync: true, ..Default::default() }
+    }
 
-    fn added(t: &T, r: &Repo) -> AddReport { with_env(t, |env| add_in(env, &r.src(), &all())).unwrap() }
+    fn added(t: &T, r: &Repo) -> AddReport {
+        with_env(t, |env| add_in(env, &r.src(), &all())).unwrap()
+    }
 
     fn upd(t: &T, name: Option<&str>, accept: bool) -> UpdateReport {
         with_env(t, |env| update_in(env, name, accept, true)).unwrap()
@@ -607,7 +643,8 @@ mod updating {
         tagged(&r, "v1.1.0");
         r.tag("v0.9.0");
         let rep = upd(&t, Some("team"), false);
-        let want = Move { name: "team".into(), from_ref: "v1.0.0".into(), to_ref: "v1.1.0".into(), from_commit: first.commit, to_commit: rev(&r, "v1.1.0") };
+        let want =
+            Move { name: "team".into(), from_ref: "v1.0.0".into(), to_ref: "v1.1.0".into(), from_commit: first.commit, to_commit: rev(&r, "v1.1.0") };
         assert_eq!(rep.moves, std::slice::from_ref(&want));
         let e = &user_entries(&t)[0];
         assert_eq!((e.git_ref.as_str(), e.commit.as_deref()), ("v1.1.0", Some(want.to_commit.as_str())));
@@ -720,7 +757,8 @@ mod updating {
     fn builtin_entry_moves_ref_and_commit_only() {
         let t = T::new();
         let r = market(&t);
-        let builtin = format!("[[marketplace]]\nname = \"act101\"\nsource = {}\nref = \"v1.0.0\"\ndefault_on = [\"demo\"]\n", toml::Value::String(r.src()));
+        let builtin =
+            format!("[[marketplace]]\nname = \"act101\"\nsource = {}\nref = \"v1.0.0\"\ndefault_on = [\"demo\"]\n", toml::Value::String(r.src()));
         release(&r, "1.1.0", "echo two\n");
         with_layers(&t, &builtin, None, |env| update_in(env, Some("act101"), false, true)).unwrap();
         let to = rev(&r, "v1.1.0");
@@ -762,13 +800,19 @@ mod updating {
 mod output {
     use super::*;
 
-    fn token() -> String { format!("tk{}", zygo_core::ids::ulid()) }
+    fn token() -> String {
+        format!("tk{}", zygo_core::ids::ulid())
+    }
 
     #[test]
     fn row_line_shows_the_source_without_userinfo() {
         let t = token();
-        let row = |source: String| Row { name: "m".into(), source, git_ref: "v1.0.0".into(), commit: "a".repeat(40), origin: "user", plugins: vec![] };
-        assert_eq!(row(format!("git+https://bob:{t}@h/o/r.git")).line(), format!("m git+https://h/o/r.git v1.0.0 {} user plugins: -", "a".repeat(40)));
+        let row =
+            |source: String| Row { name: "m".into(), source, git_ref: "v1.0.0".into(), commit: "a".repeat(40), origin: "user", plugins: vec![] };
+        assert_eq!(
+            row(format!("git+https://bob:{t}@h/o/r.git")).line(),
+            format!("m git+https://h/o/r.git v1.0.0 {} user plugins: -", "a".repeat(40))
+        );
         let nl = row(format!("https://bob:{t}@h/o\nx")).line();
         assert!(nl.contains("https://h/o\\nx") && !nl.contains(&t) && nl.lines().count() == 1, "{nl}");
     }
@@ -782,7 +826,9 @@ mod output {
         t.write_config(&text);
         let rows = with_env(&t, list_in).unwrap();
         assert_eq!(rows.len(), 2);
-        for r in rows { assert!(!r.line().contains(&tk), "{}", r.line()); }
+        for r in rows {
+            assert!(!r.line().contains(&tk), "{}", r.line());
+        }
         assert_eq!(t.config(), text);
     }
 

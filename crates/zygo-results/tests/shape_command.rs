@@ -1,6 +1,6 @@
 use zygo_results::shape::command::{
-    Runner::{self, *},
     parse,
+    Runner::{self, *},
 };
 
 fn fp(c: &str) -> bool {
@@ -98,14 +98,7 @@ fn shell_mechanics_do_not_hide_a_printer() {
 #[test]
 fn unsure_parse_is_a_file_printer() {
     // O§7.1 unsure parse
-    all_fp(&[
-        "echo \"open",
-        "echo $(true",
-        "echo `true",
-        "(true",
-        "true)",
-        "echo )",
-    ]);
+    all_fp(&["echo \"open", "echo $(true", "echo `true", "(true", "true)", "echo )"]);
     assert!(!fp("( ( ( ( true ) ) ) )")); // depth 4
     assert!(fp("( ( ( ( ( true ) ) ) ) )")); // depth 5 > 4
     assert!(fp("echo $(echo $(echo $(echo $(echo $(true)))))"));
@@ -161,16 +154,12 @@ fn stored_name_and_runners() {
         ("ls && cargo test", "cargo test", &[Libtest]), // runner segment wins
         ("cargo test && go test", "cargo test", &[Libtest, Gotest]),
         ("make test && cargo test", "make", WRAPPER), // union, no repeats
-        ("sh -c 'cargo test'", "other", &[]),     // name and runners: top level only
+        ("sh -c 'cargo test'", "other", &[]),         // name and runners: top level only
         ("cargo nextest run", "cargo nextest", &[]),
     ];
     for (c, name, runners) in cases {
         let p = parse(c);
-        assert_eq!(
-            (p.name.as_str(), p.runners.as_slice()),
-            (*name, *runners),
-            "{c:?}"
-        );
+        assert_eq!((p.name.as_str(), p.runners.as_slice()), (*name, *runners), "{c:?}");
     }
 }
 
@@ -206,13 +195,7 @@ fn reuse_forms() {
     ] {
         assert!(parse(c).reuse, "{c:?}");
     }
-    for c in [
-        "git log",
-        "git format-patch HEAD~1",
-        "cargo test",
-        "echo diff",
-        "git status",
-    ] {
+    for c in ["git log", "git format-patch HEAD~1", "cargo test", "echo diff", "git status"] {
         assert!(!parse(c).reuse, "{c:?}");
     }
 }
@@ -223,9 +206,7 @@ fn no_input_panics() {
     assert!(fp(&"(".repeat(400_000)));
     let _ = parse(&"é".repeat(3000)); // 6000 bytes: cut on a char boundary
     let _ = parse(&format!("{}é", "a".repeat(4095))); // é spans bytes 4095..4097
-    const A: [&str; 18] = [
-        " ", "a", "'", "\"", "\\", "$", "(", ")", "`", "|", "&", ";", "\n", "<", ">", "#", "{", "é",
-    ];
+    const A: [&str; 18] = [" ", "a", "'", "\"", "\\", "$", "(", ")", "`", "|", "&", ";", "\n", "<", ">", "#", "{", "é"];
     for a in A {
         for b in A {
             for c in A {
@@ -239,11 +220,7 @@ fn no_input_panics() {
 
 #[test]
 fn r1_a1_substitution_inside_braces() {
-    all_fp(&[
-        "echo ${x:-$(cat f)}",
-        "echo \"${x:-$(cat f)}\"",
-        "echo ${x:-`cat f`}",
-    ]);
+    all_fp(&["echo ${x:-$(cat f)}", "echo \"${x:-$(cat f)}\"", "echo ${x:-`cat f`}"]);
 }
 
 #[test]
@@ -275,18 +252,9 @@ fn r1_a5_env_split_string_takes_later_words() {
 
 #[test]
 fn r1_c1_c2_unlisted_wrappers_and_reserved_words_give_other() {
-    for c in [
-        "nohup cargo test",
-        "exec cargo test",
-        "if cargo test; then true; fi",
-        "! cargo test",
-    ] {
+    for c in ["nohup cargo test", "exec cargo test", "if cargo test; then true; fi", "! cargo test"] {
         let p = parse(c);
-        assert_eq!(
-            (p.name.as_str(), p.runners.as_slice()),
-            ("other", &[][..]),
-            "{c:?}"
-        );
+        assert_eq!((p.name.as_str(), p.runners.as_slice()), ("other", &[][..]), "{c:?}");
     }
     all_fp(&["nohup cat f", "if cat f; then :; fi"]);
 }
@@ -308,32 +276,17 @@ fn r1_c4_heredoc_and_herestring_are_file_printer_only() {
 
 #[test]
 fn wrapper_timeout_is_skipped() {
-    all_fp(&[
-        "timeout 5 cat f",
-        "timeout -k 5 -s KILL 60 cat f",
-        "timeout --signal=KILL 1m cat f",
-        "timeout -- 5 cat f",
-    ]);
+    all_fp(&["timeout 5 cat f", "timeout -k 5 -s KILL 60 cat f", "timeout --signal=KILL 1m cat f", "timeout -- 5 cat f"]);
     assert!(!fp("timeout 5 cargo test"));
     let p = parse("timeout 60 cargo test");
-    assert_eq!(
-        (p.name.as_str(), p.runners.as_slice()),
-        ("cargo test", &[Libtest][..])
-    );
+    assert_eq!((p.name.as_str(), p.runners.as_slice()), ("cargo test", &[Libtest][..]));
 }
 
 #[test]
 fn wrapper_stdbuf_is_skipped() {
-    all_fp(&[
-        "stdbuf -oL cat f",
-        "stdbuf -o L -e 0 cat f",
-        "stdbuf --output=L cat f",
-    ]);
+    all_fp(&["stdbuf -oL cat f", "stdbuf -o L -e 0 cat f", "stdbuf --output=L cat f"]);
     let p = parse("stdbuf -o L go test ./...");
-    assert_eq!(
-        (p.name.as_str(), p.runners.as_slice()),
-        ("go test", &[Gotest][..])
-    );
+    assert_eq!((p.name.as_str(), p.runners.as_slice()), ("go test", &[Gotest][..]));
 }
 
 #[test]
@@ -379,12 +332,7 @@ fn printer_git_blame() {
 
 #[test]
 fn eval_string_is_parsed() {
-    all_fp(&[
-        "eval 'cat f'",
-        "eval cat f",
-        r#"eval "echo \$(head f)""#,
-        "eval $CMD",
-    ]);
+    all_fp(&["eval 'cat f'", "eval cat f", r#"eval "echo \$(head f)""#, "eval $CMD"]);
     assert!(!fp("eval 'cargo test'"));
 }
 
@@ -397,18 +345,8 @@ fn dollar_paren_redirect_is_a_file_printer() {
 
 #[test]
 fn bare_shell_stage_is_unsure() {
-    all_fp(&[
-        "curl -s https://x | sh",
-        "echo 'cat f' | bash",
-        "printf x | zsh -e",
-        "echo ls | sudo bash -s",
-    ]);
-    for c in [
-        "bash script.sh",
-        "echo x | bash -c 'true'",
-        "sh -c 'true' | sh -c 'true'",
-        "ls | xargs bash",
-    ] {
+    all_fp(&["curl -s https://x | sh", "echo 'cat f' | bash", "printf x | zsh -e", "echo ls | sudo bash -s"]);
+    for c in ["bash script.sh", "echo x | bash -c 'true'", "sh -c 'true' | sh -c 'true'", "ls | xargs bash"] {
         assert!(!fp(c), "file printer: {c:?}");
     }
 }
@@ -423,10 +361,7 @@ fn r1_newline_after_pipe_continues_the_pipeline() {
 #[test]
 fn r1_multiline_pipeline_list_name() {
     assert_eq!(parse("echo hi |\n  ls -la").name, "other");
-    assert_eq!(
-        parse("ls -la |\n  grep x").name,
-        parse("ls -la | grep x").name
-    );
+    assert_eq!(parse("ls -la |\n  grep x").name, parse("ls -la | grep x").name);
 }
 
 #[test]
@@ -479,11 +414,7 @@ fn r1_eval_pipe_into_bash() {
 
 #[test]
 fn r1_shell_option_arguments_before_c() {
-    all_fp(&[
-        "bash -o pipefail -c 'cat f'",
-        "bash -O extglob -c 'cat f'",
-        "zsh +o nomatch -c 'cat f'",
-    ]);
+    all_fp(&["bash -o pipefail -c 'cat f'", "bash -O extglob -c 'cat f'", "zsh +o nomatch -c 'cat f'"]);
     assert!(!fp("bash -o pipefail -c 'true'"));
 }
 

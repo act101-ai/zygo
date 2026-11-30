@@ -192,10 +192,7 @@ fn block_and_redact_matches_report_both_ids() {
     let mut cfg = builtin();
     cfg.pattern.push(RedactionPattern { id: "ship_word".into(), pattern: "zz-forbidden-zz".into(), action: Action::Block, description: "d".into() });
     let m = msg(&format!("say zz-forbidden-zz with {}", aws()));
-    assert_eq!(
-        check_with(&m, &cfg, &root, &far(), &lookup),
-        Outcome::Finding(vec!["aws_access_key_id".to_string(), "ship_word".to_string()])
-    );
+    assert_eq!(check_with(&m, &cfg, &root, &far(), &lookup), Outcome::Finding(vec!["aws_access_key_id".to_string(), "ship_word".to_string()]));
 }
 
 /// A dangling symlink at the store path fails closed: an implementation that follows the link would see "no store".
@@ -217,7 +214,9 @@ fn compile_failure_caused_by_the_store_is_a_store_failure() {
     let (_t, root, lookup) = fixture();
     write_store(&root, &lookup, "TOKEN=some-stored-value-1\n");
     let cfg = RedactionConfig {
-        pattern: (0..65535).map(|i| RedactionPattern { id: format!("p{i}"), pattern: "zq".into(), action: Action::Redact, description: String::new() }).collect(),
+        pattern: (0..65535)
+            .map(|i| RedactionPattern { id: format!("p{i}"), pattern: "zq".into(), action: Action::Redact, description: String::new() })
+            .collect(),
         ..Default::default()
     };
     assert_eq!(check_with(&msg("the build is green"), &cfg, &root, &far(), &lookup), Outcome::CouldNotRun("act_lite_store"));

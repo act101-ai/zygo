@@ -14,8 +14,10 @@ use crate::identity::{self, read_meta, TipMeta};
 use crate::prune;
 use crate::registry::{Ack, Registry, MEMBERS_MAX};
 use crate::state;
-use crate::sync::{self, forget_old_hosts, own_blobs, own_names, promote, stop, Ctx, Fail, Mode, Opts, Report, SyncError, MARKER_LINE,
-    MAX_ATTEMPTS, MOVED_LINE, PASS_DEADLINE};
+use crate::sync::{
+    self, forget_old_hosts, own_blobs, own_names, promote, stop, Ctx, Fail, Mode, Opts, Report, SyncError, MARKER_LINE, MAX_ATTEMPTS, MOVED_LINE,
+    PASS_DEADLINE,
+};
 
 /// S§8.3 steps 6-7: the fetched tip, in the worktree, with its registries and acks; `None` when there is no branch.
 /// A tip without the marker stops with [`MARKER_LINE`].
@@ -42,8 +44,12 @@ fn fetch_tip(c: &Ctx, deadline: Instant) -> Result<Option<(String, TipMeta)>, Fa
 /// write after the push keeps no key of a host that is not an own host at the commit ([`forget_old_hosts`]). A pending blob
 /// at the fetched tip is recorded as pushed first, as the pass does. A moved branch fetches and builds again, at
 /// most [`MAX_ATTEMPTS`] times, then [`MOVED_LINE`]. No branch writes nothing.
-fn write(c: &Ctx, identity: &str, deadline: Instant,
-    build: &mut dyn FnMut(&str, &TipMeta) -> Result<Option<(String, Vec<Change>)>, Fail>) -> Result<(), Fail> {
+fn write(
+    c: &Ctx,
+    identity: &str,
+    deadline: Instant,
+    build: &mut dyn FnMut(&str, &TipMeta) -> Result<Option<(String, Vec<Change>)>, Fail>,
+) -> Result<(), Fail> {
     let wt = &c.sp.worktree;
     for _ in 0..MAX_ATTEMPTS {
         let Some((tip, meta)) = fetch_tip(c, deadline)? else { return Ok(()) };
@@ -51,14 +57,11 @@ fn write(c: &Ctx, identity: &str, deadline: Instant,
         identity::twin(&meta, identity, &st).map_err(|s| Fail::Stop { line: s.line(), check: s.check_name() })?;
         let Some((base, changes)) = build(&tip, &meta)? else { return Ok(()) };
         let commit = branch::commit(wt, &base, Some(&tip), &changes, deadline)?;
-        let added: BTreeSet<&str> = changes.iter()
-            .filter_map(|ch| if let Change::Add { path, .. } = ch { Some(path.as_str()) } else { None })
-            .collect();
+        let added: BTreeSet<&str> =
+            changes.iter().filter_map(|ch| if let Change::Add { path, .. } = ch { Some(path.as_str()) } else { None }).collect();
         promote(&mut st, &meta, identity);
         let commit_meta = read_meta(wt, &commit, deadline, &mut |_| {})?;
-        st.pending = own_blobs(&commit_meta, identity).into_iter()
-            .filter(|(path, _)| added.contains(path.as_str()))
-            .collect();
+        st.pending = own_blobs(&commit_meta, identity).into_iter().filter(|(path, _)| added.contains(path.as_str())).collect();
         state::save(&c.sp, &st).map_err(|_| stop("state"))?;
         match branch::push(wt, &c.s.remote, &c.s.branch, &commit, None, deadline)? {
             Pushed::Accepted => {
@@ -104,10 +107,10 @@ pub fn take_host(env: &Env, ws_id: &str) -> Result<Report, SyncError> {
             let reg = Registry { host: host.into(), identity: identity.clone(), members }.to_bytes();
             let imported = ack.map(|a| a.imported.clone()).unwrap_or_default();
             let ack = Ack { host: host.into(), identity: identity.clone(), imported }.to_bytes();
-            Ok(Some((tip.to_string(), vec![
-                Change::Add { path: format!("registry/{host}.json"), bytes: reg },
-                Change::Add { path: format!("ack/{host}.json"), bytes: ack },
-            ])))
+            Ok(Some((
+                tip.to_string(),
+                vec![Change::Add { path: format!("registry/{host}.json"), bytes: reg }, Change::Add { path: format!("ack/{host}.json"), bytes: ack }],
+            )))
         })
     })?;
     sync::run_with(env, ws_id, Mode::Cli, &Opts::default())
@@ -144,16 +147,13 @@ fn host_folders(wt: &Path, tip: &str, host: &str, deadline: Instant) -> Result<V
 /// D3, S§7.6 `--drop-host`: the message files (S§9 "Tree", [`prune::removable`]) `<addr>/<ULID>.json` directly
 /// under the folders of `host` at `tip` that the valid `ack/<host>.json` does not list (an invalid or missing ack
 /// lists none). A link, a submodule or a tree is not counted.
-fn waiting(wt: &Path, tip: &str, meta: &TipMeta, host: &str, deadline: Instant)
-    -> Result<BTreeSet<String>, BranchError> {
-    let acked: BTreeSet<Ulid> = meta.acks.get(host).and_then(|r| r.value.as_ref().ok())
-        .map(|a| a.imported.clone()).unwrap_or_default();
+fn waiting(wt: &Path, tip: &str, meta: &TipMeta, host: &str, deadline: Instant) -> Result<BTreeSet<String>, BranchError> {
+    let acked: BTreeSet<Ulid> = meta.acks.get(host).and_then(|r| r.value.as_ref().ok()).map(|a| a.imported.clone()).unwrap_or_default();
     let mut out = BTreeSet::new();
     for folder in host_folders(wt, tip, host, deadline)? {
         let prefix = format!("{folder}/");
         branch::ls(wt, tip, Some(&prefix), deadline, &mut |e| {
-            let unlisted = e.path.strip_prefix(&prefix).and_then(address::ulid_file)
-                .is_some_and(|u| !acked.contains(&u));
+            let unlisted = e.path.strip_prefix(&prefix).and_then(address::ulid_file).is_some_and(|u| !acked.contains(&u));
             if prune::removable(&e) && unlisted {
                 out.insert(e.path);
             }
@@ -226,8 +226,7 @@ pub fn waiting_for(env: &Env, ws_id: &str, host: &str) -> Result<usize, SyncErro
 /// one commit deletes `registry/<host>.json`, `ack/<host>.json` and everything under the `*@<host>/` folders; when
 /// they differ, nothing is deleted and it asks again with the new count (S-G5). `Ok(None)`: an answer was no and
 /// nothing changed; `Ok(Some(n))`: deleted, `n` the count of the answer that deleted.
-pub fn drop_host(env: &Env, ws_id: &str, host: &str, ask: &mut dyn FnMut(&str) -> bool)
-    -> Result<Option<usize>, SyncError> {
+pub fn drop_host(env: &Env, ws_id: &str, host: &str, ask: &mut dyn FnMut(&str) -> bool) -> Result<Option<usize>, SyncError> {
     let mut counted = waiting_set(env, ws_id, host)?;
     loop {
         if !ask(&drop_prompt(counted.len(), host)) {

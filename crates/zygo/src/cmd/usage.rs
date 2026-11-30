@@ -74,7 +74,11 @@ fn sync(ctx: &VerbCtx) -> anyhow::Result<String> {
 /// no provider; a passthrough provider has no price); the `long_context` tier when the prompt is over its `above`.
 fn rates(catalog: &Catalog, model: &str, provider: &str, prompt: u64) -> Option<Rates> {
     let row = catalog.get(model)?;
-    let p = row.provider.iter().find(|p| p.name == provider).and_then(|p| p.price_usd_per_mtok.as_ref())
+    let p = row
+        .provider
+        .iter()
+        .find(|p| p.name == provider)
+        .and_then(|p| p.price_usd_per_mtok.as_ref())
         .or_else(|| row.provider.iter().find_map(|p| p.price_usd_per_mtok.as_ref()))?;
     Some(match &p.long_context {
         Some(l) if prompt > l.above => Rates { input: l.input, cache_read: l.cache_read, write: l.cache_write_5m.unwrap_or(l.cache_write) },
@@ -86,7 +90,11 @@ fn rates(catalog: &Catalog, model: &str, provider: &str, prompt: u64) -> Option<
 /// decimals (`-0.00004` prints `≈$0.0000`).
 fn usd(v: f64) -> String {
     let a = format!("{:.4}", v.abs());
-    if v < 0.0 && a != "0.0000" { format!("≈-${a}") } else { format!("≈${a}") }
+    if v < 0.0 && a != "0.0000" {
+        format!("≈-${a}")
+    } else {
+        format!("≈${a}")
+    }
 }
 
 /// O§6.6: the net figures, the ratio and the breakdown; `priced` is false when the config does not load, and every
@@ -114,7 +122,13 @@ fn savings_lines(o: &mut String, v: &Savings, priced: bool) {
         let _ = writeln!(
             o,
             "  {} {} {}: {}, {}, {} bytes kept out, {}",
-            esc(&k.tool), esc(&k.command), esc(&k.shaper), n(k.views, "view"), n(k.readbacks, "read-back"), k.kept_out_bytes, amount
+            esc(&k.tool),
+            esc(&k.command),
+            esc(&k.shaper),
+            n(k.views, "view"),
+            n(k.readbacks, "read-back"),
+            k.kept_out_bytes,
+            amount
         );
     }
 }
@@ -122,9 +136,7 @@ fn savings_lines(o: &mut String, v: &Savings, priced: bool) {
 pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow::Result<String> {
     let a = parse(args)?;
     let since = match &a.since {
-        Some(s) => Some(parse_since(s).map_err(|_| {
-            UsageError(format!("zygo usage: --since takes a date YYYY-MM-DD, not `{}`", esc(s)))
-        })?),
+        Some(s) => Some(parse_since(s).map_err(|_| UsageError(format!("zygo usage: --since takes a date YYYY-MM-DD, not `{}`", esc(s))))?),
         None => None,
     };
     if a.sync {
@@ -148,10 +160,13 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
     };
     let mut o = String::new();
     let share = if s.input_tokens + s.cache_read_tokens + s.cache_write_tokens > 0 { Some(s.cache_read_share) } else { None };
-    let events: Vec<String> =
-        s.guard_events.iter().flat_map(|(g, ls)| ls.iter().map(move |(l, n)| format!("{} {} {n}", esc(g), esc(l)))).collect();
+    let events: Vec<String> = s.guard_events.iter().flat_map(|(g, ls)| ls.iter().map(move |(l, n)| format!("{} {} {n}", esc(g), esc(l)))).collect();
     let _ = writeln!(o, "scope: {scope}\nrequests: {}", s.requests);
-    let _ = writeln!(o, "tokens: {} in, {} out, {} cache read, {} cache write", s.input_tokens, s.output_tokens, s.cache_read_tokens, s.cache_write_tokens);
+    let _ = writeln!(
+        o,
+        "tokens: {} in, {} out, {} cache read, {} cache write",
+        s.input_tokens, s.output_tokens, s.cache_read_tokens, s.cache_write_tokens
+    );
     let _ = writeln!(o, "cache read share: {}\nestimated cost: ${:.4}", pct(share), s.estimated_usd);
     // AU26: the exact byte count stays; the estimate is `ceil(bytes ÷ BYTES_PER_TOKEN)` (H§6.6), as the status line shows it.
     let _ = writeln!(o, "bytes trimmed: {}\ntokens trimmed (estimate): {}", s.bytes_trimmed, s.bytes_trimmed.div_ceil(BYTES_PER_TOKEN));
@@ -167,7 +182,13 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
             let _ = write!(
                 o,
                 "\n  {role} {}: {} requests, {} in, {} out, {} cache read, {} cache write, ${:.4}",
-                esc(&r.model), r.requests, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens, r.estimated_usd
+                esc(&r.model),
+                r.requests,
+                r.input_tokens,
+                r.output_tokens,
+                r.cache_read_tokens,
+                r.cache_write_tokens,
+                r.estimated_usd
             );
         }
     }

@@ -44,12 +44,21 @@ fn invalid(r: &str, why: &str) -> String {
 // ---- helpers (from tests/up.rs) ----
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
-fn canon(p: &Path) -> PathBuf { p.canonicalize().unwrap() }
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap()
+}
 
 /// An executable `#!/bin/sh` program `<dir>/<name>`.
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
@@ -93,17 +102,23 @@ exit 1"#;
 
 /// The stand-in tmux of `tests/up_all.rs`: it logs each call and answers from the files `exists-<s>`, `error-<s>`,
 /// `ws-<s>` and `clients-<s>` of `dir`; every other call gets "no server running".
-fn answer_tmux(dir: &Path) -> PathBuf { script(dir, "atmux", &ANSWER_BODY.replace("@D", &dir.display().to_string())) }
+fn answer_tmux(dir: &Path) -> PathBuf {
+    script(dir, "atmux", &ANSWER_BODY.replace("@D", &dir.display().to_string()))
+}
 
 fn tmux_log(dir: &Path) -> Vec<String> {
     let s = fs::read_to_string(dir.join("tmux.log")).unwrap_or_default();
     s.split('\u{1e}').filter(|l| !l.is_empty()).map(str::to_string).collect()
 }
 
-fn text(b: Vec<u8>) -> String { String::from_utf8(b).unwrap() }
+fn text(b: Vec<u8>) -> String {
+    String::from_utf8(b).unwrap()
+}
 
 static LIVE: Mutex<()> = Mutex::new(());
-fn serial() -> std::sync::MutexGuard<'static, ()> { LIVE.lock().unwrap_or_else(|e| e.into_inner()) }
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn member(kind: Agent, state: MemberState, session: Option<&str>) -> MemberRecord {
     let mut m = MemberRecord::new(kind);
@@ -153,9 +168,11 @@ fn set(store: &Store, f: impl Fn(&mut Workspace)) {
 /// `git -C <dir> <args>` with no user or system config, no signing and a fixed identity.
 fn git_cmd(dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new("git");
-    c.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1")
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-               "-c", "core.autocrlf=false", "-C"]).arg(dir).args(args);
+    c.env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", "-C"])
+        .arg(dir)
+        .args(args);
     c
 }
 
@@ -169,7 +186,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// `hash-object -w --stdin` of `bytes` in `dir`; returns the blob id.
 fn blob(dir: &Path, bytes: &[u8]) -> String {
     let mut child = git_cmd(dir, &["hash-object", "-w", "--stdin"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("git on PATH");
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("git on PATH");
     child.stdin.take().unwrap().write_all(bytes).unwrap();
     let o = child.wait_with_output().unwrap();
     assert!(o.status.success(), "hash-object: {}", String::from_utf8_lossy(&o.stderr));
@@ -210,8 +231,12 @@ impl GitRunner for Counting {
 
 impl Counting {
     /// The default-branch reads: each read starts with `symbolic-ref` (R§6.1).
-    fn reads(&self) -> usize { self.calls.lock().unwrap().iter().filter(|c| c.starts_with("symbolic-ref ")).count() }
-    fn calls(&self) -> Vec<String> { self.calls.lock().unwrap().clone() }
+    fn reads(&self) -> usize {
+        self.calls.lock().unwrap().iter().filter(|c| c.starts_with("symbolic-ref ")).count()
+    }
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
     fn clear(&self) {
         self.calls.lock().unwrap().clear();
         self.phases.lock().unwrap().clear();
@@ -222,7 +247,9 @@ impl Counting {
 struct Failing;
 
 impl GitRunner for Failing {
-    fn git(&self, _top: &Path, _args: &[&str], _deadline: Instant) -> Result<Output, String> { Err("failed".into()) }
+    fn git(&self, _top: &Path, _args: &[&str], _deadline: Instant) -> Result<Output, String> {
+        Err("failed".into())
+    }
 }
 
 // ---- the fixture ----
@@ -280,16 +307,14 @@ fn fx(ents: &[(&str, &[u8])]) -> Fx {
         git: Some(runner),
     };
     let planned = t.join("planned.json");
-    up::testing::hook(
-        store.dir(),
-        "before_undo",
-        Some(Box::new(move || fs::copy(&state, &planned).map(|_| ()).map_err(|e| e.to_string()))),
-    );
+    up::testing::hook(store.dir(), "before_undo", Some(Box::new(move || fs::copy(&state, &planned).map(|_| ()).map_err(|e| e.to_string()))));
     Fx { _t: td, t, w, c, o: opts, git: counting, store }
 }
 
 impl Fx {
-    fn id(&self) -> String { workspace_id(&canon(&self.c.join(".git"))) }
+    fn id(&self) -> String {
+        workspace_id(&canon(&self.c.join(".git")))
+    }
 
     /// A commit of `ents` on `main` in `w`, pushed, then fetched in `c`.
     fn push(&self, ents: &[(&str, &[u8])]) {
@@ -298,7 +323,9 @@ impl Fx {
         git(&self.c, &["fetch", "-q", "origin"]);
     }
 
-    fn read(&self) -> Use { check_default(&self.c, &self.id(), &self.o.paths.approvals_file, &SystemGit) }
+    fn read(&self) -> Use {
+        check_default(&self.c, &self.id(), &self.o.paths.approvals_file, &SystemGit)
+    }
 
     /// Approves the digest of the current read; returns its pin.
     fn approve(&self) -> Pin {
@@ -323,11 +350,17 @@ impl Fx {
         serde_json::from_slice(&fs::read(self.t.join("planned.json")).expect("a step 8 write")).unwrap()
     }
 
-    fn head(&self, r: &str) -> String { git(&self.c, &["rev-parse", r]) }
+    fn head(&self, r: &str) -> String {
+        git(&self.c, &["rev-parse", r])
+    }
 
-    fn state_file(&self) -> PathBuf { self.store.dir().join("workspace.json") }
+    fn state_file(&self) -> PathBuf {
+        self.store.dir().join("workspace.json")
+    }
 
-    fn no_new_session(&self) -> bool { tmux_log(&self.t).iter().all(|l| !l.contains("new-session")) }
+    fn no_new_session(&self) -> bool {
+        tmux_log(&self.t).iter().all(|l| !l.contains("new-session"))
+    }
 }
 
 fn one_pane(kind: &str, name: Option<&str>) -> Loadout {
@@ -335,7 +368,9 @@ fn one_pane(kind: &str, name: Option<&str>) -> Loadout {
     Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane] }] }
 }
 
-fn gone() -> (i32, String, String) { (1, String::new(), GONE.to_string()) }
+fn gone() -> (i32, String, String) {
+    (1, String::new(), GONE.to_string())
+}
 
 // ---- tests ----
 
@@ -556,7 +591,13 @@ fn member_maximum_refuses_before_any_write() {
 fn saved_member(f: &Fx, pin: Pin) {
     let mut m = member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("s1"));
     m.launch.definition = Some(pin);
-    saved(&f.store, &f.c, vec![win(0, None, "tiled", 200, 50)], vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &f.c)], vec![("kaaaaaaaa", m)]);
+    saved(
+        &f.store,
+        &f.c,
+        vec![win(0, None, "tiled", 200, 50)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &f.c)],
+        vec![("kaaaaaaaa", m)],
+    );
 }
 
 #[test] // R§10 restore row, AU10: a restore and `up --all` make no default-branch read
@@ -605,8 +646,8 @@ fn au67_repair_reads_nothing_and_the_taken_back_plan_reads_once() {
 }
 
 #[test] // R§10 AU67 row: with the session present, the repair of a repository build stops at its first tmux write (the
-// stand-in answers "no server running" to `set-environment -r`, `mux/tmux.rs:376`); it reads nothing before it stops
-// and keeps the panes. A repair that completes is not driven: no stand-in answers the session setup.
+        // stand-in answers "no server running" to `set-environment -r`, `mux/tmux.rs:376`); it reads nothing before it stops
+        // and keeps the panes. A repair that completes is not driven: no stand-in answers the session setup.
 fn au67_repair_with_the_session_present_reads_nothing_before_it_stops() {
     let _g = serial();
     let mut f = fx(&[(WS, b"version = 1\n")]);
@@ -733,7 +774,9 @@ fn pool_records(ws: &Workspace) -> BTreeMap<String, (Option<PathBuf>, Option<Str
 }
 
 /// `zygo: <names> run in passthrough on pool <dir>`, the R§9.5 line.
-fn pool_line(names: &str, dir: &Path) -> String { format!("zygo: {names} run in passthrough on pool {}", esc(&dir.to_string_lossy())) }
+fn pool_line(names: &str, dir: &Path) -> String {
+    format!("zygo: {names} run in passthrough on pool {}", esc(&dir.to_string_lossy()))
+}
 
 const POOL_ALL: &str = "orchestrator, worker-1, worker-2, worker-3, worker-4";
 const POOL_AB: [(&str, &str); 5] = [("orchestrator", "a"), ("worker-1", "b"), ("worker-2", "a"), ("worker-3", "b"), ("worker-4", "a")];
@@ -776,10 +819,7 @@ fn pool_profile_adds_the_does_not_apply_note() {
     let ws = b"version = 1\n[members.orchestrator]\njob = \"orchestrator\"\npool = true\n[members.worker-1]\nprofile = \"rust\"\npool = true\n";
     let f = pool_fx_with(ws, Some("~/pool"));
     let p = pool_dirs(&f.t.join("home"), "pool", &["a", "b"]);
-    assert_eq!(
-        f.up().2,
-        format!("{}; profile rust of worker-1 does not apply in passthrough\n{GONE}", pool_line("orchestrator, worker-1", &p))
-    );
+    assert_eq!(f.up().2, format!("{}; profile rust of worker-1 does not apply in passthrough\n{GONE}", pool_line("orchestrator, worker-1", &p)));
     let ws = f.planned();
     let key = &ws.panes.iter().find(|p| p.name.as_deref() == Some("worker-1")).unwrap().key;
     // the record keeps the profile name; the launcher decides (WD-13)
@@ -842,9 +882,12 @@ fn pool_broken_exits_1_and_writes_nothing() {
     let none = f.t.join("none").to_str().unwrap().to_string();
     let file = f.t.join("file").to_str().unwrap().to_string();
     let empty = f.t.join("empty").to_str().unwrap().to_string();
-    for (text, reason) in
-        [(none.as_str(), "not a directory"), (file.as_str(), "not a directory"), (empty.as_str(), "no subdirectory"), ("rel", "must be absolute after ~ expansion")]
-    {
+    for (text, reason) in [
+        (none.as_str(), "not a directory"),
+        (file.as_str(), "not a directory"),
+        (empty.as_str(), "no subdirectory"),
+        ("rel", "must be absolute after ~ expansion"),
+    ] {
         f.o.config.workspace.pool = Some(text.into());
         assert_eq!(f.up(), (1, String::new(), format!("zygo: pool {}: {reason}; nothing started\n", esc(text))), "{text}");
         assert!(!f.state_file().exists(), "{text}");
@@ -1005,7 +1048,8 @@ fn pool_user_loadout_with_server_url_refuses() {
 #[test] // review F2d, D3: an unnamed pool member is `pane <n>` (1-based in the plan), after the named ones
 fn pool_unnamed_member_is_pane_n() {
     let _g = serial();
-    let panes = vec![pool_pane("shell", None, false, None), pool_pane("claude-code", None, true, None), pool_pane("claude-code", Some("z"), true, None)];
+    let panes =
+        vec![pool_pane("shell", None, false, None), pool_pane("claude-code", None, true, None), pool_pane("claude-code", Some("z"), true, None)];
     let (mut f, p) = pool_user(None, panes);
     f.o.loadout = Some("pair".into());
     assert_eq!(f.up(), (1, String::new(), format!("{}\n{GONE}", pool_line("z, pane 2", &p))));
@@ -1016,7 +1060,7 @@ fn pool_unnamed_member_is_pane_n() {
 }
 
 #[test] // review F2e, R§9.5 "not readable": a pool that cannot be read or searched refuses; a closed subdirectory is
-// listed (names and types only, R-C6)
+        // listed (names and types only, R-C6)
 fn pool_unreadable_root_exits_1() {
     let _g = serial();
     let (mut f, p) = pool_user(None, pool_xy());
@@ -1071,17 +1115,11 @@ fn first_worktree_deleted_reads_the_definition_at_the_current_checkout() {
     fs::remove_dir_all(f.t.join("one")).unwrap();
     let id = workspace_id(&b);
     // The bare clone has no `origin/HEAD`, so the read is `refs/heads/main` (R§6.1 step 2).
-    let Use::NotApproved { digest, .. } = check_default(&two, &id, &f.o.paths.approvals_file, &SystemGit) else {
-        panic!("not approved")
-    };
+    let Use::NotApproved { digest, .. } = check_default(&two, &id, &f.o.paths.approvals_file, &SystemGit) else { panic!("not approved") };
     approve_workspace_in(&f.o.paths.approvals_file, &id, &digest).unwrap();
     let store = Store::open(&f.o.paths, &id);
     let (state, planned) = (store.dir().join("workspace.json"), f.t.join("planned.json"));
-    up::testing::hook(
-        store.dir(),
-        "before_undo",
-        Some(Box::new(move || fs::copy(&state, &planned).map(|_| ()).map_err(|e| e.to_string()))),
-    );
+    up::testing::hook(store.dir(), "before_undo", Some(Box::new(move || fs::copy(&state, &planned).map(|_| ()).map_err(|e| e.to_string()))));
     f.o.cwd = two;
     // Stderr is only the tmux line: no not-approved and no unread line.
     assert_eq!(f.up(), gone());
@@ -1100,17 +1138,11 @@ fn two_worktrees(f: &Fx) -> (PathBuf, PathBuf, PathBuf, Store) {
     git(&b, &["worktree", "add", "-q", "--detach", "../two", "main"]);
     let (one, two) = (canon(&f.t.join("one")), canon(&f.t.join("two")));
     let id = workspace_id(&b);
-    let Use::NotApproved { digest, .. } = check_default(&two, &id, &f.o.paths.approvals_file, &SystemGit) else {
-        panic!("not approved")
-    };
+    let Use::NotApproved { digest, .. } = check_default(&two, &id, &f.o.paths.approvals_file, &SystemGit) else { panic!("not approved") };
     approve_workspace_in(&f.o.paths.approvals_file, &id, &digest).unwrap();
     let store = Store::open(&f.o.paths, &id);
     let (state, planned) = (store.dir().join("workspace.json"), f.t.join("planned.json"));
-    up::testing::hook(
-        store.dir(),
-        "before_undo",
-        Some(Box::new(move || fs::copy(&state, &planned).map(|_| ()).map_err(|e| e.to_string()))),
-    );
+    up::testing::hook(store.dir(), "before_undo", Some(Box::new(move || fs::copy(&state, &planned).map(|_| ()).map_err(|e| e.to_string()))));
     (b, one, two, store)
 }
 
@@ -1133,10 +1165,7 @@ fn first_worktree_deleted_saves_an_existing_main_root_and_pane_folders() {
     f.o.cwd = two.clone();
     assert_eq!(f.up(), gone());
     let ws = f.planned();
-    assert_eq!(
-        (ws.loadout.as_str(), ws.common_dir.clone(), ws.main_root.clone(), ws.name.as_str()),
-        ("repository", b, two.clone(), "two")
-    );
+    assert_eq!((ws.loadout.as_str(), ws.common_dir.clone(), ws.main_root.clone(), ws.name.as_str()), ("repository", b, two.clone(), "two"));
     assert_eq!(ws.panes.len(), 5);
     for p in &ws.panes {
         assert_eq!(p.cwd, two, "{:?}", p.name);
@@ -1263,7 +1292,9 @@ fn saved_down_by_name(f: &mut Fx) -> (Store, Workspace, PathBuf, PathBuf) {
 }
 
 /// The D4 line of `up <name>` for the saved `main_root` `one`.
-fn no_checkout_line(one: &Path) -> String { format!("zygo: no checkout at the main worktree {}", esc(&one.to_string_lossy())) }
+fn no_checkout_line(one: &Path) -> String {
+    format!("zygo: no checkout at the main worktree {}", esc(&one.to_string_lossy()))
+}
 
 /// The tmux calls of the stand-in log of `f` that check the session on the saved socket `<t>/sock/s`.
 fn session_checks(f: &Fx) -> usize {
@@ -1364,7 +1395,9 @@ fn list_git(dir: &Path, sub: &str, list: &str) -> (PathBuf, PathBuf) {
 }
 
 /// The `worktree list` calls that the stub of [`list_git`] logged.
-fn list_calls(log: &Path) -> usize { fs::read_to_string(log).unwrap_or_default().lines().count() }
+fn list_calls(log: &Path) -> usize {
+    fs::read_to_string(log).unwrap_or_default().lines().count()
+}
 
 /// FX-25 close (W§8.1 step 3, R§10 `zygo up` row): with the stub `git`, whose `worktree list` in the saved `common_dir`
 /// fails or does not end, `zygo down <name>` and `zygo attach <name>` use the saved state, run no list and reach their

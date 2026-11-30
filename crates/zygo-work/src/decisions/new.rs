@@ -84,7 +84,15 @@ fn template(id: &str, a: &NewArgs, model: &str, commit: &str, date: &str) -> Str
         "+++\nid = \"{id}\"\nkind = \"{}\"\nstatus = \"open\"\nclass = \"{}\"\ntitle = {}\nunit = {}\nround = {}\nrole = {}\n\
          model = {}\ncommit = {}\ndate = {}\ndepends_on = [{}]\n# {FILL_MARKER} reverse_cost = \"low\", \"medium\" or \"high\" \
          (low: one node or less; high: a public contract, a stored format, a migration or data)\n",
-        a.kind.name(), a.class.name(), q(&a.title), q(&a.unit), a.round, q(&a.role), q(model), q(commit), q(date),
+        a.kind.name(),
+        a.class.name(),
+        q(&a.title),
+        q(&a.unit),
+        a.round,
+        q(&a.role),
+        q(model),
+        q(commit),
+        q(date),
         deps.join(", ")
     );
     if let Some(s) = &a.supersedes {

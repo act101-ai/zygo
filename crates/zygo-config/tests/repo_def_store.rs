@@ -3,9 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use zygo_config::repo_def::{
-    self, Files, Stored, approve_workspace_in as approve, is_workspace_approved_in as approved,
-};
+use zygo_config::repo_def::{self, approve_workspace_in as approve, is_workspace_approved_in as approved, Files, Stored};
 
 const ID: &str = "3f9a1c0d5e7b2a46";
 const ID2: &str = "0123456789abcdef";
@@ -34,10 +32,7 @@ fn entry(id: &str, digest: &str) -> String {
 
 /// Sorted file names in `dir`.
 fn names(dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
+    let mut v: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     v.sort();
     v
 }
@@ -55,10 +50,7 @@ fn approve_writes_one_entry_to_a_new_store() {
     assert_eq!(fs::read_to_string(&f).unwrap(), entry(ID, &dg));
     assert!(approved(&f, ID, &dg));
     // The lock file stays; no temp file.
-    assert_eq!(
-        names(f.parent().unwrap()),
-        ["approvals.toml", "approvals.toml.lock"]
-    );
+    assert_eq!(names(f.parent().unwrap()), ["approvals.toml", "approvals.toml.lock"]);
 }
 
 #[test]
@@ -73,10 +65,7 @@ fn approve_keeps_every_earlier_byte() {
     );
     fs::write(&f, &before).unwrap();
     assert_eq!(approve(&f, ID, &dg2).unwrap(), Stored::Added);
-    assert_eq!(
-        fs::read_to_string(&f).unwrap(),
-        format!("{before}\n\n{}", entry(ID, &dg2))
-    );
+    assert_eq!(fs::read_to_string(&f).unwrap(), format!("{before}\n\n{}", entry(ID, &dg2)));
     // The earlier entry stays (R§7.2 "never removed").
     assert!(approved(&f, ID2, &dg) && approved(&f, ID, &dg2));
 }

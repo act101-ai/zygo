@@ -1,8 +1,12 @@
 use zygo_core::Agent;
 use zygo_workspace::args::{session_args_at, subcommand};
 
-fn agent(id: &str) -> Agent { id.parse().unwrap() }
-fn s(a: &[&str]) -> Vec<String> { a.iter().map(|t| t.to_string()).collect() }
+fn agent(id: &str) -> Agent {
+    id.parse().unwrap()
+}
+fn s(a: &[&str]) -> Vec<String> {
+    a.iter().map(|t| t.to_string()).collect()
+}
 
 #[test]
 fn session_args_at_reads_the_descriptor() {

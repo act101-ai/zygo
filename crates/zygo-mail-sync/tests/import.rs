@@ -18,8 +18,12 @@ use zygo_mail_sync::state::{imported_append, imported_load, SyncPaths};
 use zygo_workspace::state::{MemberRecord, Phase, Store};
 
 const KEY: &str = "kbbbbbbbb"; // bob's pane key
-fn u(n: u64) -> Ulid { Ulid::from_parts(1_764_000_000_000 + n, n as u128) }
-fn file(id: Ulid) -> String { format!("{id}.json") }
+fn u(n: u64) -> Ulid {
+    Ulid::from_parts(1_764_000_000_000 + n, n as u128)
+}
+fn file(id: Ulid) -> String {
+    format!("{id}.json")
+}
 /// A valid message from alice@a.
 fn msg(id: Ulid, to: &str) -> Vec<u8> {
     format!(r#"{{"version":1,"id":"{id}","from":"alice@a","to":"{to}","sent_at":"2026-11-25T10:00:00Z","subject":"s","body":"b"}}"#).into_bytes()
@@ -68,14 +72,17 @@ fn check_message_names_the_first_failed_check() {
     }
     assert_eq!(check_message("bob@b", &f, "100644", "blob", 8388609, &m), Err("size"));
     assert_eq!(check_message("bob@b", &f, "100644", "blob", 8388608, &m), Ok(()));
-    for bad in [&b"{bad"[..], b"", b"[1]", b"null",
-        br#"[1,"01ARZ3NDEKTSV4RRFFQ69G5FAV","alice@a","bob@b","2026-11-25T10:00:00Z","s","b"]"#] {
+    for bad in [&b"{bad"[..], b"", b"[1]", b"null", br#"[1,"01ARZ3NDEKTSV4RRFFQ69G5FAV","alice@a","bob@b","2026-11-25T10:00:00Z","s","b"]"#] {
         assert_eq!(check(u(1), bad), Err("json"), "{:?}", String::from_utf8_lossy(bad));
     }
     let mut missing: serde_json::Value = serde_json::from_slice(&m).unwrap();
     missing.as_object_mut().unwrap().remove("body");
     assert_eq!(check(u(1), &serde_json::to_vec(&missing).unwrap()), Err("json"));
-    let dup = format!(r#"{{"version":1,"id":"{}","id":"{}","from":"alice@a","to":"bob@b","sent_at":"2026-11-25T10:00:00Z","subject":"s","body":"b"}}"#, u(1), u(1));
+    let dup = format!(
+        r#"{{"version":1,"id":"{}","id":"{}","from":"alice@a","to":"bob@b","sent_at":"2026-11-25T10:00:00Z","subject":"s","body":"b"}}"#,
+        u(1),
+        u(1)
+    );
     assert_eq!(check(u(1), dup.as_bytes()), Err("json"));
     assert_eq!(check(u(1), &with("version", 2.into())), Err("version"));
     assert_eq!(check(u(1), &with("version", "1".into())), Err("json"));
@@ -99,15 +106,33 @@ fn check_message_limits_are_bytes_not_characters() {
 
 #[test]
 fn check_message_refuses_a_hostile_sent_at() {
-    for good in ["2026-11-25T10:00:00Z", "2026-11-25t10:00:00z", "2026-11-25T10:00:00.123456789+05:30",
-        "2024-02-29T23:59:60-00:00", "2000-02-29T00:00:00Z"] {
+    for good in
+        ["2026-11-25T10:00:00Z", "2026-11-25t10:00:00z", "2026-11-25T10:00:00.123456789+05:30", "2024-02-29T23:59:60-00:00", "2000-02-29T00:00:00Z"]
+    {
         assert_eq!(check(u(1), &with("sent_at", good.into())), Ok(()), "{good}");
     }
-    for bad in ["", "2026-11-25T10:00:00", "2026-11-25 10:00:00Z", "2026-02-29T10:00:00Z", "1900-02-29T00:00:00Z",
-        "2026-13-01T00:00:00Z", "2026-00-10T00:00:00Z", "2026-11-31T00:00:00Z", "2026-11-00T00:00:00Z",
-        "2026-11-25T24:00:00Z", "2026-11-25T10:60:00Z", "2026-11-25T10:00:61Z", "2026-11-25T10:00:00+24:00",
-        "2026-11-25T10:00:00+05:60", "2026-11-25T10:00:00.Z", "+2026-11-25T10:00:00Z", "２026-11-25T10:00:00Z",
-        "2026-11-25T10:00:00Z\n", "2026-11-25T10:00:00ZZ", "26-11-25T10:00:00Z"] {
+    for bad in [
+        "",
+        "2026-11-25T10:00:00",
+        "2026-11-25 10:00:00Z",
+        "2026-02-29T10:00:00Z",
+        "1900-02-29T00:00:00Z",
+        "2026-13-01T00:00:00Z",
+        "2026-00-10T00:00:00Z",
+        "2026-11-31T00:00:00Z",
+        "2026-11-00T00:00:00Z",
+        "2026-11-25T24:00:00Z",
+        "2026-11-25T10:60:00Z",
+        "2026-11-25T10:00:61Z",
+        "2026-11-25T10:00:00+24:00",
+        "2026-11-25T10:00:00+05:60",
+        "2026-11-25T10:00:00.Z",
+        "+2026-11-25T10:00:00Z",
+        "２026-11-25T10:00:00Z",
+        "2026-11-25T10:00:00Z\n",
+        "2026-11-25T10:00:00ZZ",
+        "26-11-25T10:00:00Z",
+    ] {
         assert_eq!(check(u(1), &with("sent_at", bad.into())), Err("sent-at"), "{bad:?}");
     }
 }
@@ -127,21 +152,23 @@ fn paths(p: &Path) -> Paths {
 /// The state `app` of workspace [`WS_ID`] under `p` (identity fields as `Machine::workspace`), with exactly the member
 /// records `(pane key, name)` (M§5: a delivery needs one).
 fn record(p: &Paths, members: &[(&str, &str)]) {
-    Store::open(p, WS_ID).update(Duration::from_secs(10), &mut |ws| {
-        ws.name = "app".into();
-        ws.common_dir = "/srv/app/.git".into();
-        ws.main_root = "/srv/app".into();
-        ws.tmux_session = "zygo-app".into();
-        ws.loadout = "solo".into();
-        ws.phase = Phase::Up;
-        ws.members.clear();
-        for (key, name) in members {
-            let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
-            m.name = Some(name.to_string());
-            ws.members.insert(key.to_string(), m);
-        }
-        Ok(())
-    }).unwrap();
+    Store::open(p, WS_ID)
+        .update(Duration::from_secs(10), &mut |ws| {
+            ws.name = "app".into();
+            ws.common_dir = "/srv/app/.git".into();
+            ws.main_root = "/srv/app".into();
+            ws.tmux_session = "zygo-app".into();
+            ws.loadout = "solo".into();
+            ws.phase = Phase::Up;
+            ws.members.clear();
+            for (key, name) in members {
+                let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
+                m.name = Some(name.to_string());
+                ws.members.insert(key.to_string(), m);
+            }
+            Ok(())
+        })
+        .unwrap();
 }
 /// `sp` and the workspace store on a fresh TempDir (no git): bob's record, and `mail/`, `mail/sync/` and `incoming/`
 /// made.
@@ -181,8 +208,12 @@ fn sync_paths(m: &Machine) -> SyncPaths {
     assert_eq!(sp.mail, Store::open(&m.paths, WS_ID).dir().join("mail"));
     sp
 }
-fn new_dir(sp: &SyncPaths) -> PathBuf { sp.mail.join(KEY).join("new") }
-fn bob() -> Vec<Target> { vec![Target { name: "bob".into(), pane_key: KEY.into() }] }
+fn new_dir(sp: &SyncPaths) -> PathBuf {
+    sp.mail.join(KEY).join("new")
+}
+fn bob() -> Vec<Target> {
+    vec![Target { name: "bob".into(), pane_key: KEY.into() }]
+}
 /// The tip whose tree is `ZYGO-MAIL` plus each `(folder, tree id)` (given in name order); the worktree points at it.
 fn tip(m: &Machine, folders: &[(&str, String)]) -> String {
     let mark = blob(&m.root, b"1\n");
@@ -201,16 +232,31 @@ fn folder(m: &Machine, to: &str, ids: &[Ulid]) -> String {
 }
 struct CrashAt(&'static str);
 impl Seam for CrashAt {
-    fn at(&self, p: &'static str) -> Result<(), Crash> { if p == self.0 { Err(Crash(p)) } else { Ok(()) } }
+    fn at(&self, p: &'static str) -> Result<(), Crash> {
+        if p == self.0 {
+            Err(Crash(p))
+        } else {
+            Ok(())
+        }
+    }
 }
 /// `run` with host list `hosts`, targets `bob()`, deadline `far()`; returns the result and the log lines. It checks
 /// that `read` is there exactly when a message was delivered and holds the record of each delivered key (no test
 /// changes the records during a run), then sets it to `None` so a test compares the rest.
-fn go(m: &Machine, sp: &SyncPaths, tip: &str, hosts: &[&str], ack: &BTreeSet<Ulid>, max: u32, seam: &dyn Seam)
-    -> (Result<Imported, Crash>, Vec<String>) {
+fn go(
+    m: &Machine,
+    sp: &SyncPaths,
+    tip: &str,
+    hosts: &[&str],
+    ack: &BTreeSet<Ulid>,
+    max: u32,
+    seam: &dyn Seam,
+) -> (Result<Imported, Crash>, Vec<String>) {
     let hosts: Vec<String> = hosts.iter().map(|h| h.to_string()).collect();
     let mut lines = Vec::new();
-    let r = run(sp, &Store::open(&m.paths, WS_ID), &m.wt, tip, &hosts, &bob(), ack, &mut BTreeSet::new(), max, far(), seam, &mut |l| lines.push(l.to_string()));
+    let r = run(sp, &Store::open(&m.paths, WS_ID), &m.wt, tip, &hosts, &bob(), ack, &mut BTreeSet::new(), max, far(), seam, &mut |l| {
+        lines.push(l.to_string())
+    });
     let r = r.map(|mut i| {
         let read = i.read.take();
         assert_eq!(read.is_some(), !i.delivered.is_empty(), "read {read:?}");
@@ -233,11 +279,16 @@ fn all_files(dir: &Path) -> BTreeSet<PathBuf> {
     }
     out
 }
-fn log_line(id: Ulid, check: &str) -> String { format!("mail sync: import {id}: {check}") }
+fn log_line(id: Ulid, check: &str) -> String {
+    format!("mail sync: import {id}: {check}")
+}
 
 #[test]
-fn delivers_the_blob_bytes_unchanged() { // S§6.2, S§19 #1 delivery part
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+fn delivers_the_blob_bytes_unchanged() {
+    // S§6.2, S§19 #1 delivery part
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let b = odd(u(1));
     let f = tree_literally(&m.root, &[("100644", file(u(1)).as_bytes(), &blob(&m.root, &b))]);
     let t = tip(&m, &[("bob@b", f)]);
@@ -251,40 +302,66 @@ fn delivers_the_blob_bytes_unchanged() { // S§6.2, S§19 #1 delivery part
 }
 
 #[test]
-fn hostile_entries_are_acked_not_delivered() { // S§19 #12 delivery part, S-C5
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+fn hostile_entries_are_acked_not_delivered() {
+    // S§19 #12 delivery part, S-C5
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let ln = blob(&m.root, b"/etc/passwd");
     let big = blob(&m.root, &vec![b' '; 9 * 1024 * 1024]);
     let wrong_id = blob(&m.root, &msg(u(99), "bob@b"));
     let wrong_to = blob(&m.root, &msg(u(5), "eve@b"));
     let bad = blob(&m.root, b"{not json");
     let names_: Vec<String> = (1..=6).map(|n| file(u(n))).collect();
-    let f = tree_literally(&m.root, &[("120000", names_[0].as_bytes(), &ln),
-        ("160000", names_[1].as_bytes(), "0123456789abcdef0123456789abcdef01234567"),
-        ("100644", names_[2].as_bytes(), &big), ("100644", names_[3].as_bytes(), &wrong_id),
-        ("100644", names_[4].as_bytes(), &wrong_to), ("100644", names_[5].as_bytes(), &bad)]);
+    let f = tree_literally(
+        &m.root,
+        &[
+            ("120000", names_[0].as_bytes(), &ln),
+            ("160000", names_[1].as_bytes(), "0123456789abcdef0123456789abcdef01234567"),
+            ("100644", names_[2].as_bytes(), &big),
+            ("100644", names_[3].as_bytes(), &wrong_id),
+            ("100644", names_[4].as_bytes(), &wrong_to),
+            ("100644", names_[5].as_bytes(), &bad),
+        ],
+    );
     let t = tip(&m, &[("bob@b", f)]);
     let before = all_files(m.root.parent().unwrap());
     let (res, lines) = go(&m, &sp, &t, &["b"], &BTreeSet::new(), 5000, &NoSeam);
     assert_eq!(res, Ok(Imported { read: None, delivered: vec![], acked: (1..=6).map(u).collect(), left: 0 }));
-    assert_eq!(lines, [log_line(u(1), "mode"), log_line(u(2), "mode"), log_line(u(3), "size"),
-        log_line(u(4), "id"), log_line(u(5), "to"), log_line(u(6), "json")]);
+    assert_eq!(
+        lines,
+        [log_line(u(1), "mode"), log_line(u(2), "mode"), log_line(u(3), "size"), log_line(u(4), "id"), log_line(u(5), "to"), log_line(u(6), "json")]
+    );
     assert!(!sp.mail.join(KEY).exists());
-    for p in all_files(m.root.parent().unwrap()).difference(&before) { // a new parent of mail/sync/ is allowed
+    for p in all_files(m.root.parent().unwrap()).difference(&before) {
+        // a new parent of mail/sync/ is allowed
         assert!(p.starts_with(&sp.sync) || sp.sync.starts_with(p), "{p:?}");
     }
     assert_eq!(imported_load(&sp).unwrap(), (1..=6).map(u).collect::<HashSet<_>>());
 }
 
 #[test]
-fn hostile_names_never_reach_a_path() { // review focus 8
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+fn hostile_names_never_reach_a_path() {
+    // review focus 8
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let ok = blob(&m.root, &msg(u(1), "bob@b"));
     let inner = tree_literally(&m.root, &[("100644", b"x", &ok)]);
     let long = [b'x'; 300];
-    let f = tree_literally(&m.root, &[("100644", file(u(1)).as_bytes(), &ok), ("40000", file(u(2)).as_bytes(), &inner),
-        ("100644", b"..", &ok), ("100644", b"a\tb", &ok), ("100644", b"a\nb", &ok), ("100644", &long, &ok),
-        ("100644", b"\xff\xfe", &ok), ("100644", b"01arz3ndektsv4rrffq69g5fav.json", &ok)]);
+    let f = tree_literally(
+        &m.root,
+        &[
+            ("100644", file(u(1)).as_bytes(), &ok),
+            ("40000", file(u(2)).as_bytes(), &inner),
+            ("100644", b"..", &ok),
+            ("100644", b"a\tb", &ok),
+            ("100644", b"a\nb", &ok),
+            ("100644", &long, &ok),
+            ("100644", b"\xff\xfe", &ok),
+            ("100644", b"01arz3ndektsv4rrffq69g5fav.json", &ok),
+        ],
+    );
     let t = tip(&m, &[("bob@b", f)]);
     let before = all_files(m.root.parent().unwrap());
     let (res, lines) = go(&m, &sp, &t, &["b"], &BTreeSet::new(), 5000, &NoSeam);
@@ -294,8 +371,7 @@ fn hostile_names_never_reach_a_path() { // review focus 8
     for p in all_files(m.root.parent().unwrap()).difference(&before) {
         let md = sp.mail.join(KEY);
         // `mail/lock`: the M§5 lock the delivery takes (FX-24); it names no remote value.
-        assert!(p.starts_with(&sp.sync) || p.starts_with(&md) || sp.sync.starts_with(p) || md.starts_with(p)
-            || *p == sp.mail.join("lock"), "{p:?}");
+        assert!(p.starts_with(&sp.sync) || p.starts_with(&md) || sp.sync.starts_with(p) || md.starts_with(p) || *p == sp.mail.join("lock"), "{p:?}");
     }
 }
 
@@ -306,7 +382,9 @@ fn hostile_names_never_reach_a_path() { // review focus 8
         // `crates/zygo/tests/mail_sync_no_content.rs` (#13) and `sync_pass.rs`
         // `one_pass_reads_at_most_500_candidates_across_moved_attempts`.
 fn the_cap_gives_cap_per_run_and_all_once_after_three() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let ids: Vec<Ulid> = (1..=12).map(u).collect();
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &ids))]);
     let others: BTreeSet<Ulid> = (5001..=5000 + CANDIDATE_CAP as u64 - 5).map(u).collect();
@@ -315,8 +393,10 @@ fn the_cap_gives_cap_per_run_and_all_once_after_three() {
     for (want, left) in [(5, 1), (5, 1), (2, 0)] {
         let mut taken = others.clone();
         let mut lines = Vec::new();
-        let res = run(&sp, &Store::open(&m.paths, WS_ID), &m.wt, &t, &["b".into()], &bob(), &ack, &mut taken, 5000,
-            far(), &NoSeam, &mut |l| lines.push(l.to_string())).unwrap();
+        let res = run(&sp, &Store::open(&m.paths, WS_ID), &m.wt, &t, &["b".into()], &bob(), &ack, &mut taken, 5000, far(), &NoSeam, &mut |l| {
+            lines.push(l.to_string())
+        })
+        .unwrap();
         assert_eq!((res.delivered.len(), res.acked.len(), res.left), (want, want, left));
         assert!(lines.is_empty(), "{lines:?}");
         assert_eq!(taken.len(), others.len() + want);
@@ -330,14 +410,19 @@ fn the_cap_gives_cap_per_run_and_all_once_after_three() {
 #[test] // FX-40 (S-F2), S§8.5: the ULIDs taken are one set for the pass; a later call of the same pass reads no ULID of
         // the set again and a new one only while the set holds fewer than CANDIDATE_CAP
 fn import_cap_is_kept_across_calls_of_one_pass() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let ids: Vec<Ulid> = (1..=10).map(u).collect();
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &ids))]);
     let mut taken: BTreeSet<Ulid> = (5001..=5000 + CANDIDATE_CAP as u64 - 2).map(u).collect();
     let call = |taken: &mut BTreeSet<Ulid>| {
         let mut lines = Vec::new();
-        let res = run(&sp, &Store::open(&m.paths, WS_ID), &m.wt, &t, &["b".into()], &bob(), &BTreeSet::new(), taken, 5000,
-            far(), &NoSeam, &mut |l| lines.push(l.to_string())).unwrap();
+        let res =
+            run(&sp, &Store::open(&m.paths, WS_ID), &m.wt, &t, &["b".into()], &bob(), &BTreeSet::new(), taken, 5000, far(), &NoSeam, &mut |l| {
+                lines.push(l.to_string())
+            })
+            .unwrap();
         assert!(lines.is_empty(), "{lines:?}");
         res
     };
@@ -353,7 +438,9 @@ fn import_cap_is_kept_across_calls_of_one_pass() {
 
 #[test]
 fn a_ulid_in_the_imported_log_is_acked_not_delivered() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
     imported_append(&sp, u(1)).unwrap();
     let (res, lines) = go(&m, &sp, &t, &["b"], &BTreeSet::new(), 5000, &NoSeam);
@@ -363,8 +450,11 @@ fn a_ulid_in_the_imported_log_is_acked_not_delivered() {
 }
 
 #[test]
-fn a_full_inbox_leaves_the_message_unacked() { // S§19 #15
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+fn a_full_inbox_leaves_the_message_unacked() {
+    // S§19 #15
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
     fs::create_dir_all(new_dir(&sp)).unwrap();
     fs::write(new_dir(&sp).join(file(u(90))), b"{}").unwrap();
@@ -380,11 +470,14 @@ fn a_full_inbox_leaves_the_message_unacked() { // S§19 #15
 }
 
 #[test]
-fn a_crash_after_each_delivery_step_gives_one_file() { // S§19 #14 delivery part
+fn a_crash_after_each_delivery_step_gives_one_file() {
+    // S§19 #14 delivery part
     for (point, staged) in [("after_incoming", true), ("after_log", true), ("after_new", false), ("after_ack", false)] {
         // FX-30: step 5 gives the key and ULID of the file it moves into `new/`.
         let finished: Vec<(String, Ulid)> = staged.then(|| (KEY.to_string(), u(1))).into_iter().collect();
-        let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+        let r = Remote::new();
+        let m = Machine::new(&r);
+        let sp = sync_paths(&m);
         let b = msg(u(1), "bob@b");
         let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
         assert_eq!(go(&m, &sp, &t, &["b"], &BTreeSet::new(), 5000, &CrashAt(point)).0, Err(Crash(point)));
@@ -399,7 +492,8 @@ fn a_crash_after_each_delivery_step_gives_one_file() { // S§19 #14 delivery par
 }
 
 #[test]
-fn finish_incoming_with_the_ulid_logged_and_the_target_present() { // review focus 17
+fn finish_incoming_with_the_ulid_logged_and_the_target_present() {
+    // review focus 17
     let (_t, sp, store) = local();
     let b = msg(u(1), "bob@b");
     staged(&sp, &format!("{KEY}.{}.json", u(1)), &b);
@@ -413,7 +507,8 @@ fn finish_incoming_with_the_ulid_logged_and_the_target_present() { // review foc
 }
 
 #[test]
-fn finish_incoming_after_a_torn_log() { // review focus 17, the MS-12 half
+fn finish_incoming_after_a_torn_log() {
+    // review focus 17, the MS-12 half
     let (_t, sp, store) = local();
     fs::write(&sp.imported, &u(2).to_string()[..20]).unwrap();
     staged(&sp, &format!("{KEY}.{}.json", u(1)), &msg(u(1), "bob@b"));
@@ -435,10 +530,15 @@ fn incoming_is_never_swept() {
 }
 
 #[test]
-fn own_hosts_dedupe_and_unknown_names() { // S§7.5 own hosts, S§13 limit 2, one delivery per ULID
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
-    let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)])), ("bob@b2", folder(&m, "bob@b2", &[u(1), u(2)])),
-        ("carol@b", folder(&m, "carol@b", &[u(3)]))]);
+fn own_hosts_dedupe_and_unknown_names() {
+    // S§7.5 own hosts, S§13 limit 2, one delivery per ULID
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
+    let t = tip(
+        &m,
+        &[("bob@b", folder(&m, "bob@b", &[u(1)])), ("bob@b2", folder(&m, "bob@b2", &[u(1), u(2)])), ("carol@b", folder(&m, "carol@b", &[u(3)]))],
+    );
     let (res, lines) = go(&m, &sp, &t, &["b", "b2"], &BTreeSet::new(), 5000, &NoSeam);
     assert_eq!(res, Ok(Imported { read: None, delivered: vec![(KEY.into(), u(1)), (KEY.into(), u(2))], acked: vec![u(1), u(2)], left: 0 }));
     assert!(lines.is_empty());
@@ -447,7 +547,9 @@ fn own_hosts_dedupe_and_unknown_names() { // S§7.5 own hosts, S§13 limit 2, on
 
 #[test]
 fn own_ack_entries_are_not_candidates() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
     let (res, _) = go(&m, &sp, &t, &["b"], &BTreeSet::from([u(1)]), 5000, &NoSeam);
     assert_eq!(res, Ok(Imported::default()));
@@ -456,16 +558,46 @@ fn own_ack_entries_are_not_candidates() {
 
 #[test]
 fn a_passed_deadline_or_a_bad_target_reads_nothing() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
     let mut lines = Vec::new();
-    let res = run(&sp, &Store::open(&m.paths, WS_ID), &m.wt, &t, &["b".into()], &bob(), &BTreeSet::new(), &mut BTreeSet::new(), 5000, Instant::now(), &NoSeam,
-        &mut |l| lines.push(l.to_string()));
+    let res = run(
+        &sp,
+        &Store::open(&m.paths, WS_ID),
+        &m.wt,
+        &t,
+        &["b".into()],
+        &bob(),
+        &BTreeSet::new(),
+        &mut BTreeSet::new(),
+        5000,
+        Instant::now(),
+        &NoSeam,
+        &mut |l| lines.push(l.to_string()),
+    );
     assert_eq!(res, Ok(Imported { read: None, delivered: vec![], acked: vec![], left: 1 }));
     assert!(lines.is_empty(), "{lines:?}"); // stopping at the deadline is normal: no error line
-    for (targets, host) in [(vec![Target { name: "bob".into(), pane_key: "../x".into() }], "b"),
-        (vec![Target { name: "cli".into(), pane_key: KEY.into() }], "b"), (bob(), "B!")] {
-        let res = run(&sp, &Store::open(&m.paths, WS_ID), &m.wt, &t, &[host.into()], &targets, &BTreeSet::new(), &mut BTreeSet::new(), 5000, far(), &NoSeam, &mut |_| {});
+    for (targets, host) in [
+        (vec![Target { name: "bob".into(), pane_key: "../x".into() }], "b"),
+        (vec![Target { name: "cli".into(), pane_key: KEY.into() }], "b"),
+        (bob(), "B!"),
+    ] {
+        let res = run(
+            &sp,
+            &Store::open(&m.paths, WS_ID),
+            &m.wt,
+            &t,
+            &[host.into()],
+            &targets,
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
+            5000,
+            far(),
+            &NoSeam,
+            &mut |_| {},
+        );
         assert_eq!(res, Ok(Imported::default()));
     }
     assert!(!sp.mail.join(KEY).exists() && !sp.incoming.exists());
@@ -491,7 +623,9 @@ fn check_message_refuses_values_the_reader_refuses() {
 
 #[test]
 fn a_delivered_message_reads_back_through_the_store() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let b = odd(u(1));
     let f = tree_literally(&m.root, &[("100644", file(u(1)).as_bytes(), &blob(&m.root, &b))]);
     let t = tip(&m, &[("bob@b", f)]);
@@ -499,8 +633,10 @@ fn a_delivered_message_reads_back_through_the_store() {
     let got = zygo_workspace::mail::store::read(&sp.mail, KEY, 10).unwrap();
     assert_eq!(got.len(), 1);
     let g = &got[0];
-    assert_eq!((g.version, g.id.as_str(), g.from.as_str(), g.to.as_str(), g.sent_at.as_str(), g.subject.as_str(), g.body.as_str()),
-        (1, u(1).to_string().as_str(), "alice@a", "bob@b", "2026-11-25T10:00:00Z", "s", "b"));
+    assert_eq!(
+        (g.version, g.id.as_str(), g.from.as_str(), g.to.as_str(), g.sent_at.as_str(), g.subject.as_str(), g.body.as_str()),
+        (1, u(1).to_string().as_str(), "alice@a", "bob@b", "2026-11-25T10:00:00Z", "s", "b")
+    );
     assert_eq!(g.extra.get("x-extra"), Some(&serde_json::json!([1, {"k": null}])));
 }
 
@@ -509,7 +645,9 @@ fn a_delivered_message_reads_back_through_the_store() {
 fn finish_incoming_deletes_a_torn_staged_file() {
     let full = msg(u(1), "bob@b");
     for torn in [Vec::new(), full[..full.len() / 2].to_vec()] {
-        let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+        let r = Remote::new();
+        let m = Machine::new(&r);
+        let sp = sync_paths(&m);
         let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
         for d in [&sp.mail, &sp.sync, &sp.incoming] {
             zygo_workspace::mail::ensure_mail_root(d).unwrap();
@@ -534,7 +672,9 @@ fn a_full_inbox_with_a_backlog_does_not_stop_the_others() {
     let targets = vec![Target { name: "bob".into(), pane_key: KEY.into() }, Target { name: "carol".into(), pane_key: CAROL.into() }];
     // bob's inbox room (max_unread 3) and the bob messages then delivered
     for (bob_unread, bob_got) in [(3u64, 0u64), (2, 1)] {
-        let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+        let r = Remote::new();
+        let m = Machine::new(&r);
+        let sp = sync_paths(&m);
         let ids: Vec<Ulid> = (1..=CANDIDATE_CAP as u64 + 1).map(u).collect();
         let bs = blobs(&m, &ids.iter().map(|id| msg(*id, "bob@b")).collect::<Vec<_>>());
         let fs_: Vec<String> = ids.iter().map(|id| file(*id)).collect();
@@ -546,8 +686,21 @@ fn a_full_inbox_with_a_backlog_does_not_stop_the_others() {
             fs::write(new_dir(&sp).join(file(u(9000 + n))), b"{}").unwrap();
         }
         let mut lines = Vec::new();
-        let res = run(&sp, &Store::open(&m.paths, WS_ID), &m.wt, &t, &["b".into()], &targets, &BTreeSet::new(), &mut BTreeSet::new(), 3, far(), &NoSeam,
-            &mut |l| lines.push(l.to_string())).unwrap();
+        let res = run(
+            &sp,
+            &Store::open(&m.paths, WS_ID),
+            &m.wt,
+            &t,
+            &["b".into()],
+            &targets,
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
+            3,
+            far(),
+            &NoSeam,
+            &mut |l| lines.push(l.to_string()),
+        )
+        .unwrap();
         let mut want: Vec<(String, Ulid)> = (1..=bob_got).map(|n| (KEY.to_string(), u(n))).collect();
         want.extend(carol.iter().map(|id| (CAROL.to_string(), *id)));
         assert_eq!(res.delivered, want, "bob room {}", 3 - bob_unread);
@@ -560,7 +713,9 @@ fn a_full_inbox_with_a_backlog_does_not_stop_the_others() {
 // Round 2, fix 4: a real ls-tree failure (not the deadline) is logged.
 #[test]
 fn a_failed_ls_tree_is_logged() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
     let missing = "0123456789abcdef0123456789abcdef01234567";
     let (res, lines) = go(&m, &sp, missing, &["b"], &BTreeSet::new(), 5000, &NoSeam);
@@ -574,15 +729,16 @@ fn a_failed_ls_tree_is_logged() {
 fn hold_mail_lock(sp: &SyncPaths) -> fs::File {
     use std::os::unix::fs::OpenOptionsExt;
     zygo_workspace::mail::ensure_mail_dir(&sp.mail).unwrap();
-    let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600)
-        .open(sp.mail.join("lock")).unwrap();
+    let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(sp.mail.join("lock")).unwrap();
     fs4::FileExt::try_lock(&f).unwrap();
     f
 }
 
 #[test] // d3, author's call 2: a candidate whose key has no record in the read under the lock waits on the branch
 fn import_to_a_key_with_no_record_stages_nothing() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
     m.workspace(&[("kcccccccc", "carol")]); // bob's record went; bob() is the older read of the gate
     let (res, lines) = go(&m, &sp, &t, &["b"], &BTreeSet::new(), 5000, &NoSeam);
@@ -597,7 +753,9 @@ fn import_to_a_key_with_no_record_stages_nothing() {
 
 #[test] // d3, author's calls 4 and 7: a mail/lock held for the whole bound stops the import for this pass
 fn import_stops_at_a_held_mail_lock() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1), u(2)]))]);
     let held = hold_mail_lock(&sp);
     let (res, lines) = go(&m, &sp, &t, &["b"], &BTreeSet::new(), 5000, &NoSeam);
@@ -612,7 +770,9 @@ fn import_stops_at_a_held_mail_lock() {
 
 #[test] // FX-24 review F6: a delivery that cannot begin logs its error kind, not `lock`, and stops the import
 fn import_logs_the_kind_of_a_delivery_that_cannot_begin() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1), u(2)]))]);
     let state = Store::open(&m.paths, WS_ID).dir().join("workspace.json");
     let good = fs::read(&state).unwrap();
@@ -661,7 +821,9 @@ fn finish_incoming_stops_at_a_held_mail_lock() {
 
 #[test] // FX-24 review F1: a record gone for a short time (up step 8 to its undo write) loses no logged staged message
 fn a_short_record_gap_keeps_a_logged_staged_message() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
     let store = Store::open(&m.paths, WS_ID);
     // the process stops between step 2 (log append) and step 3 (move into new/)
@@ -688,7 +850,9 @@ fn a_short_record_gap_keeps_a_logged_staged_message() {
 
 #[test] // FX-24 review F2: the folder name maps to the key of the read under mail/lock, not of the pass's first read
 fn import_delivers_by_the_name_to_key_map_under_the_lock() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
     m.workspace(&[(KEY, "robert"), ("kcccccccc", "bob")]); // bob() is the older read: bob was KEY
     let (res, lines) = go(&m, &sp, &t, &["b"], &BTreeSet::new(), 5000, &NoSeam);
@@ -717,7 +881,9 @@ fn finish_incoming_keeps_a_staged_file_while_its_maildir_exists() {
 
 #[test] // FX-24 review R2 F2, S§8.5: a link at mail/ is the kind `mail`, apart from `state`
 fn mail_that_is_a_link_is_logged_as_mail() {
-    let r = Remote::new(); let m = Machine::new(&r); let sp = sync_paths(&m);
+    let r = Remote::new();
+    let m = Machine::new(&r);
+    let sp = sync_paths(&m);
     let t = tip(&m, &[("bob@b", folder(&m, "bob@b", &[u(1)]))]);
     let _ = fs::remove_dir_all(&sp.mail);
     let elsewhere = m.root.parent().unwrap().join("elsewhere");

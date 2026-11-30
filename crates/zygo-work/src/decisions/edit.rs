@@ -69,9 +69,7 @@ pub fn allowed(r: &Record, outcome: &Outcome) -> Result<(), String> {
         return Err(format!("zygo decision: {} is promoted; remove the promotion by hand first", r.id));
     }
     match outcome {
-        Outcome::Ratify { promote: Some((_, text)), .. } if text.is_empty() => {
-            Err(format!("zygo decision: {}: the promotion text is empty", r.id))
-        }
+        Outcome::Ratify { promote: Some((_, text)), .. } if text.is_empty() => Err(format!("zygo decision: {}: the promotion text is empty", r.id)),
         Outcome::Overturn { reason } if reason.is_empty() => Err(format!("zygo decision: {}: the reason is empty", r.id)),
         _ => Ok(()),
     }
@@ -179,14 +177,12 @@ pub(crate) fn apply_with(
 ) -> Result<(), EditError> {
     let _lock = lock(lock_file)?;
     before_read();
-    let bytes = read_bytes(path)
-        .map_err(|f| EditError::Io(format!("zygo decision: cannot read {}: {}", path.display(), f.join("; "))))?;
+    let bytes = read_bytes(path).map_err(|f| EditError::Io(format!("zygo decision: cannot read {}: {}", path.display(), f.join("; "))))?;
     if bytes != shown {
         return Err(EditError::Changed);
     }
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-    let r = parse_record(stem, &bytes)
-        .map_err(|_| EditError::Refused(format!("zygo decision: {stem} is not a valid record")))?;
+    let r = parse_record(stem, &bytes).map_err(|_| EditError::Refused(format!("zygo decision: {stem} is not a valid record")))?;
     allowed(&r, outcome).map_err(EditError::Refused)?;
     let invalid = || EditError::Refused(format!("zygo decision: {} is not a valid record", r.id));
     let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
@@ -212,11 +208,7 @@ pub(crate) fn apply_with(
     }
     let new = format!("{}{rendered}{}", &text[..open], &text[close..]);
     if let Err(faults) = parse_record(stem, new.as_bytes()) {
-        return Err(EditError::Refused(format!(
-            "zygo decision: {}: the outcome would make the record malformed: {}",
-            r.id,
-            faults.join("; ")
-        )));
+        return Err(EditError::Refused(format!("zygo decision: {}: the outcome would make the record malformed: {}", r.id, faults.join("; "))));
     }
     write(path, &r.id, new.as_bytes(), before_rename)
 }

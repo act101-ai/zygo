@@ -122,7 +122,9 @@ fn claude_code_env_rows_and_agent_keys_have_evidence() {
     // `words` keeps a leading `--`, so a CLI flag `--disallowedTools` in help.txt is the word `--disallowedTools`.
     let corpus: BTreeSet<String> =
         ["claude-code/settings-schema.json", "claude-code/help.txt", "claude-code/q7/q7-claude.json", "claude-code/live/a20-tools.json"]
-            .iter().flat_map(|f| words(&fx(f))).collect();
+            .iter()
+            .flat_map(|f| words(&fx(f)))
+            .collect();
     for k in r.cap.settings["env"].as_object().unwrap().keys() {
         assert!(corpus.contains(k.as_str()), "env row {k}");
     }

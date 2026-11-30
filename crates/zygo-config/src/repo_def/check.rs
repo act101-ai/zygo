@@ -26,12 +26,31 @@ impl Pin {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Use {
-    Absent { full_ref: String },
-    Unread { why: String },
+    Absent {
+        full_ref: String,
+    },
+    Unread {
+        why: String,
+    },
     /// `workspace`: the read has `.zygo/workspace.toml` (as `Read::Invalid`; WD-16 review F4).
-    Invalid { full_ref: Option<String>, commit: String, why: String, workspace: bool },
-    NotApproved { full_ref: String, files: Files, digest: String, def: Definition },
-    Approved { full_ref: String, pin: Pin, files: Files, def: Definition },
+    Invalid {
+        full_ref: Option<String>,
+        commit: String,
+        why: String,
+        workspace: bool,
+    },
+    NotApproved {
+        full_ref: String,
+        files: Files,
+        digest: String,
+        def: Definition,
+    },
+    Approved {
+        full_ref: String,
+        pin: Pin,
+        files: Files,
+        def: Definition,
+    },
 }
 
 /// R§7.3: one read of the default branch; the digest and the definition both come from that one read.

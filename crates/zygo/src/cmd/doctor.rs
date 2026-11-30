@@ -1,5 +1,5 @@
-use std::ffi::{OsStr, OsString};
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -8,9 +8,7 @@ use std::time::{Duration, Instant};
 
 use semver::Version;
 use zygo_config::keys::{default_store, error_kind, resolve_with, SecretStore};
-use zygo_config::repo_def::{
-    repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT,
-};
+use zygo_config::repo_def::{repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
 use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, BUILTIN_LOADOUT};
 use zygo_core::exit::ExitCode;
 use zygo_core::paths::Paths;
@@ -58,8 +56,8 @@ pub struct Env<'a> {
 
 /// The `act_lite` version of the compiled language list, without the leading `v` (§10.5).
 pub fn compiled_act_lite_version() -> String {
-    let v: serde_json::Value = serde_json::from_str(include_str!("../../../../fixtures/act-lite/languages.json"))
-        .expect("the act-lite fixture is JSON");
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/act-lite/languages.json")).expect("the act-lite fixture is JSON");
     v["act_lite"].as_str().unwrap_or_default().trim_start_matches('v').to_string()
 }
 
@@ -77,7 +75,11 @@ const PROBE_CAP: usize = 4096;
 /// The absolute entries of `search_path`, rejoined; a relative or empty entry would resolve inside the current directory.
 pub fn absolute_entries(search_path: Option<&OsStr>) -> Option<OsString> {
     let v: Vec<PathBuf> = std::env::split_paths(search_path?).filter(|p| p.is_absolute()).collect();
-    if v.is_empty() { None } else { std::env::join_paths(v).ok() }
+    if v.is_empty() {
+        None
+    } else {
+        std::env::join_paths(v).ok()
+    }
 }
 
 /// Kills the child (on unix its whole process group, so no program it started survives) and reaps it; the exit status
@@ -238,8 +240,15 @@ pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
     });
     out.push(format!("secret store: {}", env.secrets.backend()));
     // The value is read to learn that it is present and is never printed.
-    let keys: BTreeMap<(String, String), Option<&KeyRef>> = merged.config.catalog.0.iter().flat_map(|m| &m.provider)
-        .filter(|p| p.enabled).map(|p| ((p.name.clone(), p.key.as_ref().map(ToString::to_string).unwrap_or_default()), p.key.as_ref())).collect();
+    let keys: BTreeMap<(String, String), Option<&KeyRef>> = merged
+        .config
+        .catalog
+        .0
+        .iter()
+        .flat_map(|m| &m.provider)
+        .filter(|p| p.enabled)
+        .map(|p| ((p.name.clone(), p.key.as_ref().map(ToString::to_string).unwrap_or_default()), p.key.as_ref()))
+        .collect();
     for ((name, key), r) in keys {
         let state = match r {
             None => "no key".to_string(),
@@ -272,8 +281,7 @@ pub fn definition_lines(cwd: &Path, merged: &Merged, approvals: &Path, cache: &P
     // error is the unread line with its reason (WD-16 review F1, `workspace_files::found`).
     let found = super::workspace_files::found(super::workspace_files::read_here(cwd, approvals, cache, git)).into_use();
     // R§10 `up` row: `[workspace] default_loadout` chooses only when the user config file sets it.
-    let user_default =
-        (merged.source_of("workspace.default_loadout") == Layer::User).then_some(&merged.config.workspace.default_loadout);
+    let user_default = (merged.source_of("workspace.default_loadout") == Layer::User).then_some(&merged.config.workspace.default_loadout);
     let c12 = |c: &str| c.get(..12).unwrap_or(c).to_string();
     let def = match &found {
         None => None,
@@ -352,11 +360,7 @@ pub fn definition_lines(cwd: &Path, merged: &Merged, approvals: &Path, cache: &P
         .flat_map(|w| &w.pane)
         .enumerate()
         .map(|(i, p)| {
-            let name = p.name.clone().filter(|n| {
-                p.kind.parse::<Agent>().is_ok()
-                    && zygo_core::ids::valid_member_name(n)
-                    && !seen.contains(n)
-            });
+            let name = p.name.clone().filter(|n| p.kind.parse::<Agent>().is_ok() && zygo_core::ids::valid_member_name(n) && !seen.contains(n));
             seen.extend(name.clone());
             (i, p, name)
         })
@@ -366,12 +370,7 @@ pub fn definition_lines(cwd: &Path, merged: &Merged, approvals: &Path, cache: &P
     let dir_of: Vec<(String, PathBuf)> = members
         .iter()
         .zip(pool::assign(&names, dirs.len()))
-        .map(|((i, _, n), k)| {
-            (
-                n.clone().unwrap_or_else(|| format!("pane {}", i + 1)),
-                dirs[k].clone(),
-            )
-        })
+        .map(|((i, _, n), k)| (n.clone().unwrap_or_else(|| format!("pane {}", i + 1)), dirs[k].clone()))
         .collect();
     out.extend(pool::shared_lines(&dir_of));
     out

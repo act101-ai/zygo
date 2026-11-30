@@ -45,9 +45,16 @@ const CRASH: &str = "zygo did not stop this session cleanly; the list of closed 
 
 /// `data_dir` = `<p>/data` is not under `$HOME`, so the state folder is `<p>/data/state`.
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 fn deny(reason: &str) -> Value {
@@ -104,7 +111,14 @@ fn dispatcher(_: &str, _: &str) -> anyhow::Result<String> {
 /// `ws` with the dispatcher `d` (R1).
 fn ws_d(f: &Fx, event: &str, payload: Value, d: Option<SlashDispatch>) -> anyhow::Result<Option<String>> {
     let sd = Some(f.dir.root.clone().into_os_string());
-    workspace::run_with(event, &serde_json::to_vec(&payload).unwrap(), &f.paths, &|k| if k == "ZYGO_SESSION_DIR" { sd.clone() } else { None }, &f.zygo, d)
+    workspace::run_with(
+        event,
+        &serde_json::to_vec(&payload).unwrap(),
+        &f.paths,
+        &|k| if k == "ZYGO_SESSION_DIR" { sd.clone() } else { None },
+        &f.zygo,
+        d,
+    )
 }
 
 /// `ws` in a thread: the answer must come within `S5`, so a hook that waits fails the test instead of hanging it.
@@ -157,7 +171,10 @@ fn oc_start() -> HookInput {
 
 /// `oc_start` for the OpenCode session `id` (`input.sessionID`, as OpenCode 1.19.6 sends it on each main request).
 fn oc_start_id(id: &str) -> HookInput {
-    hook("opencode".parse::<Agent>().unwrap(), &json!({"input": {"sessionID": id, "model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}))
+    hook(
+        "opencode".parse::<Agent>().unwrap(),
+        &json!({"input": {"sessionID": id, "model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}),
+    )
 }
 
 fn context(v: &Value) -> String {
@@ -720,7 +737,7 @@ fn session_start_read_errors_member_and_not() {
     assert_eq!(slog(&f), [format!("workspace hook session-start: {view}: is a link; not read")]);
     assert_eq!(member(&f), rec_pending());
     assert_eq!(view_note(&f), Some(note_iu())); // the copy still holds the note
-    // A member SessionStart whose view.json is a FIFO (FIX-22): no wait, one line, no output, no change.
+                                                // A member SessionStart whose view.json is a FIFO (FIX-22): no wait, one line, no output, no change.
     let f = fx_note();
     let missing = f.t.path().join("missing");
     ws_state(&f, Phase::Up, rec_pending());
@@ -910,7 +927,10 @@ fn session_start_prints_then_commits_and_clears_once() {
     let v: Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(v, json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": format!("{base_text}\n\n{I1}\n{U12}")}}));
     let m = member(&f);
-    assert_eq!((m.pending.clone(), m.zygo_session.as_deref(), m.agent_session.as_deref(), m.state), (None, Some(SID), Some(AS1), MemberState::Running));
+    assert_eq!(
+        (m.pending.clone(), m.zygo_session.as_deref(), m.agent_session.as_deref(), m.state),
+        (None, Some(SID), Some(AS1), MemberState::Running)
+    );
     assert_eq!((m.clean_stop, m.closed_units.len(), m.interrupted.len(), m.note_pending), (false, 0, 0, false));
     assert_eq!(member(&f).saved_for, None);
     assert_eq!(view_note(&f), None);
@@ -936,18 +956,31 @@ fn session_start_prints_then_commits_and_clears_once() {
         .unwrap();
     ss_text(&f, &ss(AS2), &f.zygo);
     let m = member(&f);
-    assert_eq!((m.agent_session.as_deref(), m.clean_stop, m.closed_units.clone(), m.state), (Some(AS2), true, vec!["u-9".to_string()], MemberState::Running));
+    assert_eq!(
+        (m.agent_session.as_deref(), m.clean_stop, m.closed_units.clone(), m.state),
+        (Some(AS2), true, vec!["u-9".to_string()], MemberState::Running)
+    );
     let pid = started(f.t.path());
     assert_eq!(child_args(f.t.path()), "ws snapshot --ws-id 0123456789abcdef\n");
     reap(pid);
     // A start with no session_id keeps the stored id.
     let before = raw(&f);
-    assert_eq!(ss_text(&f, &hook("claude-code".parse::<Agent>().unwrap(), &without(fixture("SessionStart-main"), "session_id")), &missing), base_text);
+    assert_eq!(
+        ss_text(&f, &hook("claude-code".parse::<Agent>().unwrap(), &without(fixture("SessionStart-main"), "session_id")), &missing),
+        base_text
+    );
     assert_eq!(raw(&f), before);
     assert_eq!(member(&f).agent_session.as_deref(), Some(AS2));
     // A subagent start changes nothing.
     assert!(matches!(
-        session_start::run_member(&hook("claude-code".parse::<Agent>().unwrap(), &fixture("SessionStart-sub")), &f.dir, &f.paths, &missing, &mut Vec::new()).unwrap(),
+        session_start::run_member(
+            &hook("claude-code".parse::<Agent>().unwrap(), &fixture("SessionStart-sub")),
+            &f.dir,
+            &f.paths,
+            &missing,
+            &mut Vec::new()
+        )
+        .unwrap(),
         HookOutput::None
     ));
     assert_eq!(raw(&f), before);
@@ -985,7 +1018,11 @@ fn first_start_without_an_id_keeps_the_stored_id() {
         };
         assert_eq!(ss_text(&g, &hook("claude-code".parse::<Agent>().unwrap(), &payload), &missing), format!("{}\n\n{I1}\n{U12}", base(&g)), "{id:?}");
         let m = member(&g);
-        assert_eq!((m.pending.clone(), m.zygo_session.as_deref(), m.agent_session.as_deref(), m.state), (None, Some(SID), Some("old-id"), MemberState::Running), "{id:?}");
+        assert_eq!(
+            (m.pending.clone(), m.zygo_session.as_deref(), m.agent_session.as_deref(), m.state),
+            (None, Some(SID), Some("old-id"), MemberState::Running),
+            "{id:?}"
+        );
         assert!(errors(&g).is_empty(), "{id:?}");
         assert!(!store.dir().join("snapshot.pending").exists(), "{id:?}"); // the id did not change: no spawn was tried
     }
@@ -997,7 +1034,14 @@ fn session_start_refusals() {
     // Another start's record.
     let g = fx_note();
     let missing = g.t.path().join("missing");
-    ws_state(&g, Phase::Up, MemberRecord { pending: Some(Pending { zygo_session: OTHER.into(), agent_session: None, started_at: 7, ..Default::default() }), ..rec_pending() });
+    ws_state(
+        &g,
+        Phase::Up,
+        MemberRecord {
+            pending: Some(Pending { zygo_session: OTHER.into(), agent_session: None, started_at: 7, ..Default::default() }),
+            ..rec_pending()
+        },
+    );
     let before = raw(&g);
     assert_eq!(ss_text(&g, &ss(AS1), &missing), format!("{}\n\n{I1}\n{U12}", base(&g)));
     assert_eq!(raw(&g), before);
@@ -1085,7 +1129,10 @@ fn first_started_at_is_kept_by_a_later_hook_commit() {
 #[test] // T§2.2 (0 is unknown), T§3.2, T§7 item 4; graph review focus 60
 fn first_started_at_stays_absent_for_a_zero_start_until_a_later_nonzero_hook_commit() {
     let _s = serial();
-    let zero = |at| MemberRecord { pending: Some(Pending { zygo_session: SID.into(), agent_session: None, started_at: at, ..Default::default() }), ..rec_pending() };
+    let zero = |at| MemberRecord {
+        pending: Some(Pending { zygo_session: SID.into(), agent_session: None, started_at: at, ..Default::default() }),
+        ..rec_pending()
+    };
     for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let f = fx(agent);
         let store = ws_state(&f, Phase::Up, zero(0));
@@ -1094,10 +1141,13 @@ fn first_started_at_stays_absent_for_a_zero_start_until_a_later_nonzero_hook_com
         assert_eq!((m.pending.clone(), m.zygo_session.as_deref(), m.first_started_at), (None, Some(SID), None), "{agent:?}");
         assert!(member_json(&f).get("first_started_at").is_none(), "{agent:?}");
         // a later start with a non-zero time: its commit sets the field
-        store.update(S5, &mut |w| {
-            w.members.get_mut(KEY).unwrap().pending = Some(Pending { zygo_session: SID.into(), agent_session: None, started_at: 11, ..Default::default() });
-            Ok(())
-        }).unwrap();
+        store
+            .update(S5, &mut |w| {
+                w.members.get_mut(KEY).unwrap().pending =
+                    Some(Pending { zygo_session: SID.into(), agent_session: None, started_at: 11, ..Default::default() });
+                Ok(())
+            })
+            .unwrap();
         commit_by_hook(&f, agent);
         assert_eq!(member(&f).first_started_at, Some(11), "{agent:?}");
         // a stored 0 counts as absent (T§3.2 "absent or 0")
@@ -1163,11 +1213,14 @@ fn opencode_session_commits_and_records() {
     set_act(&f, true, 2);
     assert_eq!(ws_with(&f, &missing, "session", json!({"cwd": "/repo"})).unwrap(), None);
     let m = member(&f);
-    assert_eq!((m.pending.clone(), m.zygo_session.as_deref(), m.agent_session.as_deref(), m.state), (None, Some(SID), Some("old-id"), MemberState::Running));
+    assert_eq!(
+        (m.pending.clone(), m.zygo_session.as_deref(), m.agent_session.as_deref(), m.state),
+        (None, Some(SID), Some("old-id"), MemberState::Running)
+    );
     assert_eq!(saved(&m), (vec![], 0, false, None, false));
     assert_eq!(bt(&f), (true, 2));
     assert!(errors(&f).is_empty() && !store.dir().join("snapshot.pending").exists()); // no id change: no spawn
-    // the same call again: nothing to change
+                                                                                      // the same call again: nothing to change
     let before = raw(&f);
     ws_with(&f, &missing, "session", json!({"cwd": "/repo"})).unwrap();
     assert_eq!(raw(&f), before);
@@ -1195,13 +1248,27 @@ fn opencode_session_commits_and_records() {
     reap(started(h.t.path()));
     // the pending start's own id is committed when the payload has none
     let p = fx("opencode".parse::<Agent>().unwrap());
-    ws_state(&p, Phase::Up, MemberRecord { pending: Some(Pending { zygo_session: SID.into(), agent_session: Some("ses_P".into()), started_at: 7, ..Default::default() }), ..rec_pending() });
+    ws_state(
+        &p,
+        Phase::Up,
+        MemberRecord {
+            pending: Some(Pending { zygo_session: SID.into(), agent_session: Some("ses_P".into()), started_at: 7, ..Default::default() }),
+            ..rec_pending()
+        },
+    );
     ws(&p, "session", json!({"cwd": "/repo"})).unwrap();
     assert_eq!(member(&p).agent_session.as_deref(), Some("ses_P"));
     reap(started(p.t.path()));
     // H6: another start's pending: nothing changes, one line
     let q = fx("opencode".parse::<Agent>().unwrap());
-    ws_state(&q, Phase::Up, MemberRecord { pending: Some(Pending { zygo_session: OTHER.into(), agent_session: None, started_at: 7, ..Default::default() }), ..rec_pending() });
+    ws_state(
+        &q,
+        Phase::Up,
+        MemberRecord {
+            pending: Some(Pending { zygo_session: OTHER.into(), agent_session: None, started_at: 7, ..Default::default() }),
+            ..rec_pending()
+        },
+    );
     let before = raw(&q);
     ws_with(&q, &q.t.path().join("missing"), "session", json!({"cwd": "/repo"})).unwrap();
     assert_eq!(raw(&q), before);
@@ -1250,7 +1317,15 @@ fn opencode_note_belongs_to_one_agent_session() {
     // H9: a resume of ses_X: the inputs are bound to it already
     let g = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(bound(note_iu(), "ses_X")))));
     let gm = g.t.path().join("missing");
-    ws_state(&g, Phase::Up, MemberRecord { agent_session: Some("ses_X".into()), pending: Some(Pending { zygo_session: SID.into(), agent_session: Some("ses_X".into()), started_at: 7, ..Default::default() }), ..rec_pending() });
+    ws_state(
+        &g,
+        Phase::Up,
+        MemberRecord {
+            agent_session: Some("ses_X".into()),
+            pending: Some(Pending { zygo_session: SID.into(), agent_session: Some("ses_X".into()), started_at: 7, ..Default::default() }),
+            ..rec_pending()
+        },
+    );
     ws_with(&g, &gm, "session", json!({"cwd": "/repo"})).unwrap();
     ws_with(&g, &gm, "session", oc("ses_X")).unwrap();
     assert_eq!(view_note(&g), Some(bound(note_iu(), "ses_X")));
@@ -1263,7 +1338,10 @@ fn opencode_note_belongs_to_one_agent_session() {
     assert!(!h.paths.state_dir().exists());
     let k = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     let ks = ws_state(&k, Phase::Up, rec_pending());
-    { let _h = hold_state(&ks); ws_with(&k, &k.t.path().join("missing"), "session", oc("ses_A")).unwrap(); }
+    {
+        let _h = hold_state(&ks);
+        ws_with(&k, &k.t.path().join("missing"), "session", oc("ses_A")).unwrap();
+    }
     assert_eq!(view_note(&k), Some(bound(note_iu(), "ses_A")));
     assert_eq!(member(&k), rec_pending());
 }
@@ -1295,7 +1373,8 @@ fn pending_snapshot_runs_in_a_detached_child() {
     // A file without force and no id change: the flag of the file alone.
     store
         .update(S5, &mut |w| {
-            w.members.get_mut(KEY).unwrap().pending = Some(Pending { zygo_session: SID.into(), agent_session: None, started_at: 8, ..Default::default() });
+            w.members.get_mut(KEY).unwrap().pending =
+                Some(Pending { zygo_session: SID.into(), agent_session: None, started_at: 8, ..Default::default() });
             Ok(())
         })
         .unwrap();
@@ -1383,7 +1462,7 @@ fn lock_bounds_write_one_line_and_change_nothing() {
     assert_eq!((member(&g).pending.is_some(), member(&g).agent_session.as_deref()), (true, Some("old-id")));
     assert_eq!(errors(&g), ["workspace hook session: workspace state is locked"]);
     assert!(!g.t.path().join("child.pid").exists() && !store.dir().join("snapshot.pending").exists()); // no write, no pending check
-    // Claude Code: the note is printed and cleared from the view; the record keeps `pending`.
+                                                                                                       // Claude Code: the note is printed and cleared from the view; the record keeps `pending`.
     let h = fx_with("claude-code".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(rn(true, vec![], &["u-1"])))));
     let store = ws_state(&h, Phase::Up, rec_pending());
     {
@@ -1481,7 +1560,10 @@ fn hostile_inputs_change_nothing() {
     let f = fx_with("claude-code".parse::<Agent>().unwrap(), None);
     fs::rename(f.dir.view_json(), f.t.path().join("v.json")).unwrap();
     std::os::unix::fs::symlink(f.t.path().join("v.json"), f.dir.view_json()).unwrap();
-    assert_eq!(ss_text(&f, &ss(AS1), &f.zygo), context(&serde_json::from_str(&session_start::run_in(&ss(AS1), &f.dir).unwrap().to_stdout()).unwrap()));
+    assert_eq!(
+        ss_text(&f, &ss(AS1), &f.zygo),
+        context(&serde_json::from_str(&session_start::run_in(&ss(AS1), &f.dir).unwrap().to_stdout()).unwrap())
+    );
     assert!(!f.dir.log().exists());
     // An activity.json that is a link, a FIFO, both it and session.log FIFOs, or of a newer zygo. A link and a FIFO
     // are persistent file conditions (round 3 S2, S4): `pre-tool`, `tool-end` and `stop` write no line, a `prompt`
@@ -1536,10 +1618,7 @@ fn hostile_inputs_change_nothing() {
     assert_eq!(ws(&f, "prompt", ups("hello")).unwrap(), None);
     assert_eq!(fs::read_to_string(f.t.path().join("outside.lock")).unwrap(), "x");
     assert!(!f.dir.activity_json().exists());
-    assert_eq!(
-        slog(&f),
-        [format!("workspace hook prompt: {lock_path}: is a link; it is not followed")]
-    );
+    assert_eq!(slog(&f), [format!("workspace hook prompt: {lock_path}: is a link; it is not followed")]);
     // A session folder made read-only: the write fails, a persistent condition (round 4 T3). The session log exists
     // before, so its lines can still be appended. Root writes in a read-only folder, so the case is skipped there.
     // SAFETY: `geteuid` takes no argument and cannot fail.
@@ -1594,7 +1673,17 @@ fn hostile_inputs_change_nothing() {
     // An activity.json over the read limit or one that does not parse is kept (F1): the drain counts it busy, and
     // a write from the default would end the open turn. The update error writes one line per turn (R3): the tool
     // events write none, a `prompt` writes one.
-    for (i, text) in [{ let mut b = br#"{"version":1,"busy":true,"running":{},"updated_at":1}"#.to_vec(); b.resize(2 << 20, b' '); b }, b"{not json".to_vec()].into_iter().enumerate() {
+    for (i, text) in [
+        {
+            let mut b = br#"{"version":1,"busy":true,"running":{},"updated_at":1}"#.to_vec();
+            b.resize(2 << 20, b' ');
+            b
+        },
+        b"{not json".to_vec(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let f = fx("claude-code".parse::<Agent>().unwrap());
         fs::write(f.dir.activity_json(), &text).unwrap();
         assert_eq!(ws(&f, "pre-tool", fixture("PreToolUse-Bash-main")).unwrap(), None);
@@ -1708,11 +1797,9 @@ fn a_link_or_fifo_activity_file_is_refused_before_the_lock() {
         // within LOCK_BOUND is a one-off failure that `change` logs on every event (`<activity.lock>: lock not taken
         // within 1000 ms`), while a persistent condition logs only on `prompt`, with the refusal text. So no line for
         // these events, and the one line of `prompt`, show that the refusal came before the lock (review round 2).
-        for (ev, payload) in [
-            ("pre-tool", fixture("PreToolUse-Bash-main")),
-            ("tool-end", fixture("PostToolUse-Bash-main")),
-            ("stop", fixture("Stop-main")),
-        ] {
+        for (ev, payload) in
+            [("pre-tool", fixture("PreToolUse-Bash-main")), ("tool-end", fixture("PostToolUse-Bash-main")), ("stop", fixture("Stop-main"))]
+        {
             assert_eq!(ws_bg(&f, ev, payload).unwrap(), None, "{case} {ev}");
             assert!(slog(&f).is_empty(), "{case} {ev}: {:?}", slog(&f));
         }
@@ -1762,11 +1849,8 @@ fn non_member_session_start_is_unchanged() {
         let mut out = Vec::new();
         let a = session_start::run_member(&ss(AS1), &dir, &paths, &zygo, &mut out);
         let b = session_start::run_in(&ss(AS1), &dir);
-        let _ = tx.send((
-            a.map(|o| o.to_stdout()).map_err(|e| format!("{e:#}")),
-            b.map(|o| o.to_stdout()).map_err(|e| format!("{e:#}")),
-            out.is_empty(),
-        ));
+        let _ =
+            tx.send((a.map(|o| o.to_stdout()).map_err(|e| format!("{e:#}")), b.map(|o| o.to_stdout()).map_err(|e| format!("{e:#}")), out.is_empty()));
     });
     let (a, b, quiet) = rx.recv_timeout(S5).expect("the hook waited");
     assert_eq!(a, Err(format!("{}: is a FIFO", g.dir.view_json().display())));
@@ -1795,10 +1879,7 @@ fn replying(_: &str, _: &str) -> anyhow::Result<String> {
 /// `prompt::run_in_env` as `zygo hook prompt` runs it, through `guarded`, with the environment `env`.
 fn prompt_hook(f: &Fx, p: &str, d: SlashDispatch, env: &dyn Fn(&str) -> Option<OsString>) -> (String, i32) {
     let bytes = serde_json::to_vec(&ups(p)).unwrap();
-    guarded(
-        &|b| prompt::run_in_env(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, Some(d), NO_DEADLINE, &f.paths, env),
-        &bytes,
-    )
+    guarded(&|b| prompt::run_in_env(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, Some(d), NO_DEADLINE, &f.paths, env), &bytes)
 }
 
 #[test] // W§9.1 `UserPromptSubmit` row, C6 (base spec N28), AU58; H1 attempt-2 review round 4 T2
@@ -1816,9 +1897,7 @@ fn panicking_verb_lets_the_line_pass_and_marks_only_a_member_busy() {
     };
     set_act(&f, false, 2);
     let input = hook("claude-code".parse::<Agent>().unwrap(), &ups("/zygo:status"));
-    let Err(e) = prompt::run_in_env(&input, Some(panicking), NO_DEADLINE, &f.paths, &env) else {
-        panic!("not an error")
-    };
+    let Err(e) = prompt::run_in_env(&input, Some(panicking), NO_DEADLINE, &f.paths, &env) else { panic!("not an error") };
     assert_eq!(format!("{e:#}"), text);
     assert_eq!(bt(&f), (true, 0));
     set_act(&f, false, 2);
@@ -1850,7 +1929,11 @@ fn panicking_verb_lets_the_line_pass_and_marks_only_a_member_busy() {
     // and no read or write in the session folder; the hook asks the environment for nothing else. A member view in
     // the folder does not change that.
     for (case, ws) in [("no marker, unset", None), ("marker, unset", None), ("marker, empty", Some(OsString::new()))] {
-        let h = if case.starts_with("no marker") { fx_with("claude-code".parse::<Agent>().unwrap(), None) } else { fx("claude-code".parse::<Agent>().unwrap()) };
+        let h = if case.starts_with("no marker") {
+            fx_with("claude-code".parse::<Agent>().unwrap(), None)
+        } else {
+            fx("claude-code".parse::<Agent>().unwrap())
+        };
         let hsd = h.dir.root.clone().into_os_string();
         let asked = Mutex::new(Vec::new());
         let henv = |k: &str| {
@@ -1912,10 +1995,7 @@ fn busy_mark_after_a_late_panic_keeps_the_hook_bound() {
     assert!(took < F1_DEADLINE + Duration::from_millis(500), "the hook took {took:?}");
     let Err(e) = r else { panic!("not an error") };
     let text = format!("{e:#}");
-    let head = format!(
-        "prompt: verb `status` ended without a reply; busy mark: {}: lock not taken within ",
-        f.dir.activity_lock().display()
-    );
+    let head = format!("prompt: verb `status` ended without a reply; busy mark: {}: lock not taken within ", f.dir.activity_lock().display());
     assert!(text.starts_with(&head) && text.ends_with(" ms") && !text.contains('\n'), "{text}");
     // The lock miss is in the one stderr line of C6, not in the session log; nothing changed.
     assert!(slog(&f).is_empty(), "{:?}", slog(&f));
@@ -1947,9 +2027,7 @@ fn busy_mark_needs_the_view_marker_and_keeps_one_stderr_line() {
     };
     let before = entries(&f.dir.root);
     let input = hook("claude-code".parse::<Agent>().unwrap(), &ups("/zygo:status"));
-    let Err(e) = prompt::run_in_env(&input, Some(panicking), NO_DEADLINE, &f.paths, &env) else {
-        panic!("not an error")
-    };
+    let Err(e) = prompt::run_in_env(&input, Some(panicking), NO_DEADLINE, &f.paths, &env) else { panic!("not an error") };
     assert_eq!(format!("{e:#}"), "prompt: verb `status` ended without a reply");
     assert_eq!(entries(&f.dir.root), before);
     assert!(!f.dir.activity_json().exists() && !f.dir.log().exists() && !f.paths.state_dir().exists());
@@ -2061,10 +2139,7 @@ fn mail_prompt_adds_the_line_and_the_stopping_block_wins() {
     assert_eq!(ws(&f, "prompt", ups("hello")).unwrap(), None); // no mail
     put_new(&f, 2);
     set_act(&f, false, 0);
-    assert_eq!(
-        parsed(ws(&f, "prompt", ups("hello"))),
-        json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": L2}})
-    );
+    assert_eq!(parsed(ws(&f, "prompt", ups("hello"))), json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": L2}}));
     assert_eq!(bt(&f), (true, 0));
     let store = ws_state(&f, Phase::Stopping, MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
     set_act(&f, false, 0);
@@ -2132,8 +2207,13 @@ impl Default for Wakes {
 
 impl workspace::TurnWake for Wakes {
     fn wake(
-        &self, _: &Paths, _: &zygo_workspace::state::Workspace, key: &str, _: &zygo_config::MailConfig,
-        _: std::time::SystemTime, try_no: u8,
+        &self,
+        _: &Paths,
+        _: &zygo_workspace::state::Workspace,
+        key: &str,
+        _: &zygo_config::MailConfig,
+        _: std::time::SystemTime,
+        try_no: u8,
     ) -> zygo_workspace::mail::wake::Outcome {
         // The wake that a turn end schedules is try 1 (M§7.3; FX-35).
         assert_eq!(try_no, 1);
@@ -2209,7 +2289,7 @@ fn opencode_turn_end_wake_that_is_not_sent_keeps_the_mail_unannounced() {
         ws_state(&o, Phase::Up, rec_live("opencode".parse::<Agent>().unwrap()));
         ws_wake(&o, &w, "prompt", oc("ses_A")).unwrap();
         put_new(&o, 2); // mail comes after the turn's message
-        // The turn ends within `wake_gap` of an earlier wake (or the member is not idle yet, ...): no wake is sent.
+                        // The turn ends within `wake_gap` of an earlier wake (or the member is not idle yet, ...): no wake is sent.
         w.answer(first);
         turn_end(&o, &w);
         assert_eq!(w.taken(), vec![vec![KEY.to_string()]], "{case}");
@@ -2238,7 +2318,7 @@ fn mail_opencode_message_event_gives_the_line() {
     assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), Some(L2.to_string()));
     assert_eq!(bt(&o), (false, 0)); // no turn change
     assert_eq!(ws(&o, "message", with(oc("ses_A"), "agent_id", json!("a1"))).unwrap(), None); // not the main loop
-    // No recorded main session, or no `workspace.json`: no line.
+                                                                                              // No recorded main session, or no `workspace.json`: no line.
     let n = fx("opencode".parse::<Agent>().unwrap());
     mail_on(&n);
     put_new(&n, 2);
@@ -2331,7 +2411,9 @@ fn opencode_turn_end_does_not_wake_without_new_mail() {
 /// 2023-11-14T22:13:20Z: the end of the member's last model request in the FX-35 tests.
 const T: u64 = 1_700_000_000;
 
-fn at(s: u64) -> std::time::SystemTime { std::time::UNIX_EPOCH + Duration::from_secs(s) }
+fn at(s: u64) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + Duration::from_secs(s)
+}
 
 /// A proxy status with no request in flight and the last request ended at `end` (RFC 3339, as the proxy reports it).
 fn ended_at(end: u64) -> zygo_proxy::client::SessionStatus {
@@ -2416,14 +2498,24 @@ struct PaneMux {
 }
 
 impl PaneMux {
-    fn taken(&self) -> Vec<String> { std::mem::take(&mut self.sends.lock().unwrap()) }
+    fn taken(&self) -> Vec<String> {
+        std::mem::take(&mut self.sends.lock().unwrap())
+    }
 }
 
 impl zygo_workspace::mux::Multiplexer for PaneMux {
-    fn socket(&self) -> Option<&Path> { panic!("not used by wake") }
-    fn version(&self) -> Result<(u32, u32), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
-    fn socket_path(&self, _: &str) -> Result<PathBuf, zygo_workspace::mux::MuxError> { panic!("not used by wake") }
-    fn session_exists(&self, _: &str) -> zygo_workspace::mux::SessionAnswer { panic!("not used by wake") }
+    fn socket(&self) -> Option<&Path> {
+        panic!("not used by wake")
+    }
+    fn version(&self) -> Result<(u32, u32), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn socket_path(&self, _: &str) -> Result<PathBuf, zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn session_exists(&self, _: &str) -> zygo_workspace::mux::SessionAnswer {
+        panic!("not used by wake")
+    }
     fn new_session(&self, _: &zygo_workspace::mux::NewSession<'_>) -> Result<u32, zygo_workspace::mux::MuxError> {
         panic!("not used by wake")
     }
@@ -2436,17 +2528,19 @@ impl zygo_workspace::mux::Multiplexer for PaneMux {
     fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
         panic!("not used by wake")
     }
-    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
-    fn hide_env(&self, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn hide_env(&self, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
     fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
         panic!("not used by wake")
     }
     fn show_session_option(&self, _: &str, _: &str) -> Result<Option<String>, zygo_workspace::mux::MuxError> {
         Ok(Some(ID.into()))
     }
-    fn set_hook(
-        &self, _: &str, _: zygo_workspace::mux::HookScope, _: &str, _: &str,
-    ) -> Result<(), zygo_workspace::mux::MuxError> {
+    fn set_hook(&self, _: &str, _: zygo_workspace::mux::HookScope, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
         panic!("not used by wake")
     }
     fn new_window(&self, _: &zygo_workspace::mux::NewWindow<'_>) -> Result<u32, zygo_workspace::mux::MuxError> {
@@ -2461,9 +2555,15 @@ impl zygo_workspace::mux::Multiplexer for PaneMux {
     fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
         panic!("not used by wake")
     }
-    fn select_window(&self, _: &str, _: u32) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
-    fn select_pane(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
-    fn zoom(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn select_window(&self, _: &str, _: u32) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn select_pane(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn zoom(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
     fn list_panes(&self, _: &str) -> Result<Vec<String>, zygo_workspace::mux::MuxError> {
         Ok(vec![format!("0|w|1|l|80|24|1|0|%3|0|1|{KEY}|/srv/app")])
     }
@@ -2473,10 +2573,18 @@ impl zygo_workspace::mux::Multiplexer for PaneMux {
     fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
         panic!("not used by wake")
     }
-    fn display(&self, _: &str, _: &str) -> Result<String, zygo_workspace::mux::MuxError> { panic!("not used by wake") }
-    fn kill_session(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
-    fn attach(&self, _: &str) -> Result<i32, zygo_workspace::mux::MuxError> { panic!("not used by wake") }
-    fn switch_client(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> { panic!("not used by wake") }
+    fn display(&self, _: &str, _: &str) -> Result<String, zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn kill_session(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn attach(&self, _: &str) -> Result<i32, zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
+    fn switch_client(&self, _: &str) -> Result<(), zygo_workspace::mux::MuxError> {
+        panic!("not used by wake")
+    }
     fn send_keys_literal(&self, pane: &str, text: &str) -> Result<(), zygo_workspace::mux::MuxError> {
         self.sends.lock().unwrap().push(format!("send_keys_literal {pane} {text}"));
         Ok(())
@@ -2492,16 +2600,16 @@ impl zygo_workspace::mux::Multiplexer for PaneMux {
 struct Defers(Mutex<Vec<(PathBuf, Duration, u8)>>);
 
 impl zygo_workspace::mail::wake::Defer for Defers {
-    fn defer(
-        &self, _: &zygo_workspace::state::Workspace, session_dir: &Path, after: Duration, try_no: u8,
-    ) -> anyhow::Result<()> {
+    fn defer(&self, _: &zygo_workspace::state::Workspace, session_dir: &Path, after: Duration, try_no: u8) -> anyhow::Result<()> {
         self.0.lock().unwrap().push((session_dir.to_path_buf(), after, try_no));
         Ok(())
     }
 }
 
 impl Defers {
-    fn taken(&self) -> Vec<(PathBuf, Duration, u8)> { std::mem::take(&mut self.0.lock().unwrap()) }
+    fn taken(&self) -> Vec<(PathBuf, Duration, u8)> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
 }
 
 /// The production turn-end wake (`turn_wake_with`: the real AU26 rule, the hook bounds, `settle`) with the stub
@@ -2514,8 +2622,13 @@ struct RealWake {
 
 impl workspace::TurnWake for RealWake {
     fn wake(
-        &self, paths: &Paths, ws: &zygo_workspace::state::Workspace, key: &str, cfg: &zygo_config::MailConfig,
-        now: std::time::SystemTime, try_no: u8,
+        &self,
+        paths: &Paths,
+        ws: &zygo_workspace::state::Workspace,
+        key: &str,
+        cfg: &zygo_config::MailConfig,
+        now: std::time::SystemTime,
+        try_no: u8,
     ) -> zygo_workspace::mail::wake::Outcome {
         workspace::turn_wake_with(paths, ws, key, cfg, now, &self.mux, &self.defers, try_no)
     }
@@ -2530,7 +2643,9 @@ impl workspace::TurnWake for RealWake {
 struct Fixed(std::time::SystemTime);
 
 impl zygo_mail_sync::env::Clock for Fixed {
-    fn now(&self) -> std::time::SystemTime { self.0 }
+    fn now(&self) -> std::time::SystemTime {
+        self.0
+    }
 }
 
 /// `ws_wake` with the clock fixed at `now` and the turn-end wake `w`.
@@ -2579,7 +2694,7 @@ fn opencode_turn_end_wake_with_the_real_idle_rule_reaches_the_member_once() {
     let w = RealWake::default();
     ws_at(&o, &w, "prompt", oc("ses_A"), at(T - 30)).unwrap();
     put_new(&o, 2); // mail comes while the member is busy
-    // The last model request of the turn ended at T, and the plugin's `stop` call runs at T.
+                    // The last model request of the turn ended at T, and the plugin's `stop` call runs at T.
     let _srv = StatusServer::start(&o, Some(ended_at(T)));
     // The stop only schedules try 1 with tmux, with no delay and no tmux call of the wake (FX-35 F4).
     assert_eq!(ws_at(&o, &w, "stop", oc("ses_A"), at(T)).unwrap(), None);
@@ -2622,7 +2737,7 @@ fn opencode_message_line_not_delivered_leaves_the_mail_unannounced() {
     turn_end(&o, &w);
     assert_eq!(w.taken(), vec![vec![KEY.to_string()]]);
     fs::remove_file(o.dir.root.join("mail-seen.json")).unwrap(); // the recording wake said `Woken`
-    // The next user message gets the line again.
+                                                                 // The next user message gets the line again.
     assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), Some(L2.to_string()));
     // `message-seen` of another session changes nothing.
     assert_eq!(ws(&o, "message-seen", oc("ses_CHILD")).unwrap(), None);
@@ -2702,7 +2817,11 @@ impl Drop for LockHolder {
 /// The hook `event` with `payload` of `o` at `now` with the production hook wake, in a thread: the elapsed time, the
 /// sends and the deferrals, or a panic when it has not returned after `guard` (a wait with no bound).
 fn timed_event(
-    o: &Fx, event: &str, payload: Value, now: std::time::SystemTime, guard: Duration,
+    o: &Fx,
+    event: &str,
+    payload: Value,
+    now: std::time::SystemTime,
+    guard: Duration,
 ) -> (Duration, Vec<String>, Vec<(PathBuf, Duration, u8)>) {
     std::thread::scope(|s| {
         let (tx, rx) = mpsc::channel();
@@ -2774,7 +2893,7 @@ fn opencode_stop_hook_waits_within_the_bounds() {
     assert!(sends.is_empty() && defers.is_empty());
     assert_eq!(mail_seen(&o), None);
     assert!(errors(&o).is_empty(), "{:?}", errors(&o)); // a status that cannot be read is busy (AU26)
-    // The status answers idle, the lock stays held: the wake fails after the 1 s lock bound with one line.
+                                                        // The status answers idle, the lock stays held: the wake fails after the 1 s lock bound with one line.
     srv.set(Some(ended_at(T - 100)));
     let (took, sends, defers) = timed_event(&o, "mail-wake", json!({"try": 1}), at(T), Duration::from_secs(10));
     assert!(took < Duration::from_secs(2), "{took:?}");
@@ -2805,7 +2924,7 @@ fn claude_code_mail_wake_wakes_only_with_unread_mail() {
     assert_eq!(ws_at(&c, &w, "mail-wake", json!({"try": 2}), at(T)).unwrap(), None);
     assert_eq!(w.mux.taken(), WAKE_SENDS);
     assert_eq!(bt(&c), (false, 0)); // no change in `activity.json`
-    // F1: a retry inside the gap of that wake defers to its end (T + 30 + 1 s) ...
+                                    // F1: a retry inside the gap of that wake defers to its end (T + 30 + 1 s) ...
     assert_eq!(ws_at(&c, &w, "mail-wake", json!({"try": 3}), at(T + 5)).unwrap(), None);
     assert!(w.mux.taken().is_empty());
     assert_eq!(w.defers.taken(), vec![(c.dir.root.clone(), Duration::from_secs(26), 4)]);
@@ -2851,8 +2970,7 @@ fn mail_wake_for_a_launch_that_is_not_live_does_nothing() {
     fs::write(other.token(), "t").unwrap();
     // The new launch is idle, so a retry that woke the live launch would type the text.
     let _other_srv = StatusServer::start_in(&other, Some(ended_at(T - 100)));
-    let other_pid =
-        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(other.root.join("pid")).unwrap();
+    let other_pid = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(other.root.join("pid")).unwrap();
     // SAFETY: `flock` on a descriptor that `other_pid` owns.
     assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&other_pid), libc::LOCK_EX | libc::LOCK_NB) }, 0);
     drop(pid); // the old launcher ended
@@ -2890,7 +3008,7 @@ fn opencode_note_bound_to_another_session_never_shows() {
     assert_eq!(ss_text(&f, &oc_start_id("ses_A"), &missing), format!("{}\n\n{I1}\n{U12}", base(&f)));
     assert_eq!(ss_text(&f, &oc_start_id("ses_B"), &missing), base(&f));
     assert_eq!(view_note(&f), Some(bound(note_iu(), "ses_A"))); // the request text removes nothing
-    // Inputs not bound yet show to any session.
+                                                                // Inputs not bound yet show to any session.
     let g = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     let missing = g.t.path().join("missing");
     assert_eq!(ss_text(&g, &oc_start_id("ses_B"), &missing), format!("{}\n\n{I1}\n{U12}", base(&g)));
@@ -3017,10 +3135,7 @@ fn mail_no_hook_opens_a_message_file() {
         fs::set_permissions(new.join(e), fs::Permissions::from_mode(0o000)).unwrap();
     }
     assert_eq!(parsed(ws(&f, "stop", fixture("Stop-main"))), json!({"decision": "block", "reason": L2})); // counted unopened
-    assert_eq!(
-        parsed(ws(&f, "prompt", ups("hello"))),
-        json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": L2}})
-    );
+    assert_eq!(parsed(ws(&f, "prompt", ups("hello"))), json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": L2}}));
     assert!(ss_text(&f, &ss(AS1), &missing).ends_with(&format!("\n\n{L2}")));
     // The watch needs readable message files: an open that fails gives no `IN_OPEN` event, so it would see nothing.
     #[cfg(target_os = "linux")]

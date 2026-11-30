@@ -56,8 +56,16 @@ fn validators_follow_au84() {
     assert!(valid_tmux_session("zygo-my-repo", "my-repo"));
     assert!(valid_tmux_session(&format!("zygo-{a32}"), &a32));
     let s33 = format!("zygo-{a33}");
-    for (s, name) in [("other", "my-repo"), ("zygo-other", "my-repo"), ("my-repo", "my-repo"), ("zygo-", ""), ("zygo-a b", "a b"),
-        ("zygo-my-repo\n", "my-repo"), ("ZYGO-my-repo", "my-repo"), (s33.as_str(), a33.as_str())] {
+    for (s, name) in [
+        ("other", "my-repo"),
+        ("zygo-other", "my-repo"),
+        ("my-repo", "my-repo"),
+        ("zygo-", ""),
+        ("zygo-a b", "a b"),
+        ("zygo-my-repo\n", "my-repo"),
+        ("ZYGO-my-repo", "my-repo"),
+        (s33.as_str(), a33.as_str()),
+    ] {
         assert!(!valid_tmux_session(s, name), "{s:?} {name:?}");
     }
 }
@@ -74,13 +82,19 @@ const GIT: Duration = Duration::from_secs(3600);
 
 fn git(dir: &Path, args: &[&str]) {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let out = Command::new("git").current_dir(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args)
-        .env("GIT_CONFIG_GLOBAL", null).env("GIT_CONFIG_NOSYSTEM", "1")
-        .output().unwrap();
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
-fn canon(p: &Path) -> PathBuf { p.canonicalize().unwrap() }
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap()
+}
 /// `<parent>/<name>`: a repository on `main` with one commit; `parent` is made first. The path is not canonical
 /// (a canonical Windows path has the `\\?\` prefix; the `git` helper gets plain paths, as in `hud_git.rs`).
 fn repo(parent: &Path, name: &str) -> PathBuf {
@@ -90,8 +104,12 @@ fn repo(parent: &Path, name: &str) -> PathBuf {
     parent.join(name)
 }
 /// A cache folder that holds no worktree of these tests.
-fn no_cache() -> PathBuf { PathBuf::from("/nonexistent/zygo-cache/workspaces") }
-fn co(dir: &Path) -> Checkout { checkout(dir, Instant::now() + GIT).unwrap() }
+fn no_cache() -> PathBuf {
+    PathBuf::from("/nonexistent/zygo-cache/workspaces")
+}
+fn co(dir: &Path) -> Checkout {
+    checkout(dir, Instant::now() + GIT).unwrap()
+}
 /// Beside `w`: worktree `a` on branch `feat` and worktree `b` detached.
 fn two_linked(w: &Path) -> (PathBuf, PathBuf) {
     git(w, &["worktree", "add", "-q", "-b", "feat", "../a"]);
@@ -128,10 +146,13 @@ fn worktrees_lists_the_main_worktree_first() {
     assert_eq!(list[0], Worktree { path: canon(&w), branch: Some("main".into()), bare: false, prunable: false });
     assert_eq!(main_worktree(&list, &no_cache()), Some(&list[0]));
     list[1..].sort_by(|x, y| x.path.cmp(&y.path));
-    assert_eq!(list[1..], [
-        Worktree { path: canon(&a), branch: Some("feat".into()), bare: false, prunable: false },
-        Worktree { path: canon(&b), branch: None, bare: false, prunable: false },
-    ]);
+    assert_eq!(
+        list[1..],
+        [
+            Worktree { path: canon(&a), branch: Some("feat".into()), bare: false, prunable: false },
+            Worktree { path: canon(&b), branch: None, bare: false, prunable: false },
+        ]
+    );
 }
 
 #[test] // AU77: the bare entry is skipped; with no other entry there is no main worktree
@@ -225,13 +246,7 @@ fn worktrees_tells_not_a_repository_from_a_failure() {
             ListError::TimedOut,
         ]
         .map(|e| e.to_string()),
-        [
-            "not a git repository",
-            "git not found",
-            "git worktree list failed",
-            "git worktree list failed: fatal: x",
-            "git worktree list timed out",
-        ]
+        ["not a git repository", "git not found", "git worktree list failed", "git worktree list failed: fatal: x", "git worktree list timed out",]
     );
 }
 

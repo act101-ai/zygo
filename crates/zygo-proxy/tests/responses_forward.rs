@@ -641,23 +641,32 @@ fn namespaced_call_mapped_back() {
         assert_eq!((&fc["name"], &fc["namespace"]), (&json!("spawn_agent"), &json!("multi_agent_v1")), "{fc}");
         assert_eq!(serde_json::from_str::<Value>(fc["arguments"].as_str().unwrap()).unwrap(), args);
     };
-    h.reply_with(200, SSE, msg_sse(&[
-        message_start(),
-        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_ns","name":flat,"input":{}}}),
-        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":args.to_string()}}),
-        stop(0),
-        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":42}}),
-        json!({"type":"message_stop"}),
-    ]));
+    h.reply_with(
+        200,
+        SSE,
+        msg_sse(&[
+            message_start(),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_ns","name":flat,"input":{}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":args.to_string()}}),
+            stop(0),
+            json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":42}}),
+            json!({"type":"message_stop"}),
+        ]),
+    );
     let (s, _, b) = h.post(R, &body);
     assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
     let evs = events(&b);
     assert_eq!(terminals(&evs)[0].0, "response.completed");
     want(&done_items(&evs));
 
-    h.reply_with(200, JSON, serde_json::to_vec(&json!({"id":"msg_up","type":"message","role":"assistant","model":"up-rs",
+    h.reply_with(
+        200,
+        JSON,
+        serde_json::to_vec(&json!({"id":"msg_up","type":"message","role":"assistant","model":"up-rs",
         "content":[{"type":"tool_use","id":"toolu_ns","name":flat,"input":args}],"stop_reason":"tool_use","stop_sequence":null,
-        "usage":{"input_tokens":100,"cache_read_input_tokens":30,"cache_creation_input_tokens":5,"output_tokens":42}})).unwrap());
+        "usage":{"input_tokens":100,"cache_read_input_tokens":30,"cache_creation_input_tokens":5,"output_tokens":42}}))
+        .unwrap(),
+    );
     let (s, _, b) = h.post(R, &with_stream(body, false));
     assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
     let r: Value = serde_json::from_slice(&b).unwrap();
@@ -850,7 +859,8 @@ fn streamed_chat_restore_keeps_large_text() {
     let b = "\"".repeat(3 << 19);
     let text = json!({"a":null,"b":b}).to_string();
     let want = json!({"b":b}).to_string();
-    let mut chunks: Vec<Value> = text.as_bytes().chunks(60_000).map(|p| chunk(json!({"content":std::str::from_utf8(p).unwrap()}), Value::Null)).collect();
+    let mut chunks: Vec<Value> =
+        text.as_bytes().chunks(60_000).map(|p| chunk(json!({"content":std::str::from_utf8(p).unwrap()}), Value::Null)).collect();
     chunks.push(chunk(json!({}), json!("stop")));
     h.reply_with(200, SSE, chat_sse(&chunks));
     let mut req = codex_request("first-turn");
@@ -927,8 +937,5 @@ fn bad_2xx_body_is_502_openai_shape() {
     h.reply_with(200, JSON, br#"{"output":[]}"#.to_vec());
     let (s, _, b) = h.post(R, &with_stream(codex_request("after-custom-tool-call-output"), false));
     assert_eq!(s, 502);
-    assert_eq!(
-        oai_err(&b),
-        json!({"type":"zygo_upstream_bad_response","message":"upstream response could not be translated"})
-    );
+    assert_eq!(oai_err(&b), json!({"type":"zygo_upstream_bad_response","message":"upstream response could not be translated"}));
 }

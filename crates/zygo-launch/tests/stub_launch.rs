@@ -12,9 +12,17 @@ use zygo_launch::launcher::LaunchOutcome;
 use zygo_launch::AgentAdapter;
 
 const SET: [&str; 11] = [
-    "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
-    "CLAUDE_CODE_GATEWAY_HINT_HEADERS", "ANTHROPIC_CUSTOM_HEADERS", "DISABLE_LOGIN_COMMAND", "DISABLE_LOGOUT_COMMAND",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "CLAUDE_CODE_SUBAGENT_MODEL",
+    "CLAUDE_CODE_GATEWAY_HINT_HEADERS",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "DISABLE_LOGIN_COMMAND",
+    "DISABLE_LOGOUT_COMMAND",
 ];
 
 /// A branch work source and a catalog provider whose key variable (`MYPROVIDER_KEY`) is named by no denylist prefix.
@@ -57,7 +65,10 @@ fn claude_code_child_environment_has_the_spec_rows_and_no_denylisted_name() {
         ("DISABLE_LOGOUT_COMMAND", "1".into()),
         (
             "ANTHROPIC_CUSTOM_HEADERS",
-            format!("X-Zygo-Session: {}\nX-Zygo-Agent-Version: 2.1.328\nX-Zygo-Repo: example.com/acme/widgets\nX-Zygo-Work: branch:main", e["ZYGO_SESSION"]),
+            format!(
+                "X-Zygo-Session: {}\nX-Zygo-Agent-Version: 2.1.328\nX-Zygo-Repo: example.com/acme/widgets\nX-Zygo-Work: branch:main",
+                e["ZYGO_SESSION"]
+            ),
         ),
     ];
     for (k, v) in &want {
@@ -93,8 +104,10 @@ fn claude_code_child_environment_has_the_spec_rows_and_no_denylisted_name() {
 }
 
 #[test]
-fn non_member_child_has_neither_workspace_name_nor_a_marker() { // AU58, AU64, W-C6
-    const GONE: [&str; 6] = ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_BRIDGE_SESSION_ID", "ZYGO_WORKSPACE", "ZYGO_PANE"];
+fn non_member_child_has_neither_workspace_name_nor_a_marker() {
+    // AU58, AU64, W-C6
+    const GONE: [&str; 6] =
+        ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_BRIDGE_SESSION_ID", "ZYGO_WORKSPACE", "ZYGO_PANE"];
     let rig = rig();
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.env.0.extend(GONE.map(|n| (n.into(), "parent-1".into()))));
     assert_eq!(r.code, 0, "{}", r.stderr);
@@ -108,7 +121,8 @@ fn non_member_child_has_neither_workspace_name_nor_a_marker() { // AU58, AU64, W
 }
 
 #[test]
-fn member_launch_saves_the_member_and_the_note_and_sets_both_names() { // AU58, AU72
+fn member_launch_saves_the_member_and_the_note_and_sets_both_names() {
+    // AU58, AU72
     use zygo_core::session_view::{Member, ResumeNote, SessionView, SubagentRef, ViewWorkspace};
     let rig = rig();
     let member = Member { ws_id: "ws-1".into(), pane: "p-1".into(), ..Default::default() };
@@ -174,7 +188,9 @@ fn unreadable_user_settings_launch_with_only_zygos_file() {
     std::fs::write(&bad, "not json").unwrap();
     let missing = rig.cwd.join("missing.json").display().to_string();
     let bad = bad.display().to_string();
-    for (value, line) in [(missing.as_str(), NO_FILE.to_string()), (bad.as_str(), unreadable(&bad, "syntax error at line 1 column 2")), ("[1]", NO_FILE.to_string())] {
+    for (value, line) in
+        [(missing.as_str(), NO_FILE.to_string()), (bad.as_str(), unreadable(&bad, "syntax error at line 1 column 2")), ("[1]", NO_FILE.to_string())]
+    {
         let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.args = vec!["--settings".into(), value.into()]);
         assert_eq!(r.code, 0, "{value}: {}", r.stderr);
         assert!(r.stderr.lines().any(|l| l == line), "{value}: {}", r.stderr);
@@ -184,7 +200,8 @@ fn unreadable_user_settings_launch_with_only_zygos_file() {
 }
 
 #[test]
-fn member_with_readable_user_settings_stays_a_member_and_merges() { // AU58, AU59 (FIX-21 round 3)
+fn member_with_readable_user_settings_stays_a_member_and_merges() {
+    // AU58, AU59 (FIX-21 round 3)
     use zygo_core::session_view::Member;
     let rig = rig();
     let user = rig.cwd.join("user-settings.json");
@@ -208,7 +225,8 @@ fn member_with_readable_user_settings_stays_a_member_and_merges() { // AU58, AU5
 }
 
 #[test]
-fn member_with_unreadable_user_settings_stays_a_member() { // AU58, AU59 (FIX-21 round 3)
+fn member_with_unreadable_user_settings_stays_a_member() {
+    // AU58, AU59 (FIX-21 round 3)
     use zygo_core::session_view::Member;
     let rig = rig();
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
@@ -226,7 +244,8 @@ fn member_with_unreadable_user_settings_stays_a_member() { // AU58, AU59 (FIX-21
 }
 
 #[test]
-fn member_with_settings_after_double_dash_stays_a_member() { // AU58, review minor 1
+fn member_with_settings_after_double_dash_stays_a_member() {
+    // AU58, review minor 1
     use zygo_core::session_view::Member;
     let rig = rig();
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
@@ -241,7 +260,8 @@ fn member_with_settings_after_double_dash_stays_a_member() { // AU58, review min
 }
 
 #[test]
-fn session_callback_gets_the_member_with_or_without_settings() { // AU34, AU59 (FIX-21 round 3)
+fn session_callback_gets_the_member_with_or_without_settings() {
+    // AU34, AU59 (FIX-21 round 3)
     use std::sync::{Arc, Mutex};
     use zygo_core::session_view::Member;
     let member = Member { ws_id: "ws-1".into(), pane: "p-1".into(), ..Default::default() };
@@ -271,7 +291,8 @@ fn session_callback_gets_the_member_with_or_without_settings() { // AU34, AU59 (
 }
 
 #[test]
-fn agent_session_args_go_before_the_users_args_and_after_opencode_run() { // W§8.3, AU3, L2 round 2 item 8
+fn agent_session_args_go_before_the_users_args_and_after_opencode_run() {
+    // W§8.3, AU3, L2 round 2 item 8
     use zygo_launch::launcher::AgentSession;
     let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
     let rig = rig();
@@ -315,10 +336,13 @@ fn agent_session_args_go_before_the_users_args_and_after_opencode_run() { // W§
 }
 
 #[test]
-fn stub_reads_the_one_token_session_args_of_a_claude_code_launch() { // AU3, FIX-13
+fn stub_reads_the_one_token_session_args_of_a_claude_code_launch() {
+    // AU3, FIX-13
     use zygo_launch::launcher::AgentSession;
     let rig = rig();
-    for (session, flag, source) in [(AgentSession::Preassign("U1".into()), "--session-id", "startup"), (AgentSession::Resume("U1".into()), "--resume", "resume")] {
+    for (session, flag, source) in
+        [(AgentSession::Preassign("U1".into()), "--session-id", "startup"), (AgentSession::Resume("U1".into()), "--resume", "resume")]
+    {
         let ctl = rig.root.join(format!("ctl{flag}"));
         stub_control(&ctl, "exit 0").unwrap();
         let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
@@ -329,14 +353,16 @@ fn stub_reads_the_one_token_session_args_of_a_claude_code_launch() { // AU3, FIX
         assert_eq!(r.code, 0, "{}", r.stderr);
         assert!(r.cap.argv.contains(&format!("{flag}=U1")), "{:?}", r.cap.argv);
         assert_eq!(r.cap.session_arg, Some((flag.to_string(), "U1".to_string())), "{:?}", r.cap.argv);
-        let h: Vec<Value> = std::fs::read_to_string(rig.root.join("out/hooks.jsonl")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let h: Vec<Value> =
+            std::fs::read_to_string(rig.root.join("out/hooks.jsonl")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(h.len(), 1, "{h:?}");
         assert_eq!((&h[0]["event"], &h[0]["input"]["session_id"], &h[0]["input"]["source"]), (&json!("SessionStart"), &json!("U1"), &json!(source)));
     }
 }
 
 #[test]
-fn session_callback_runs_after_the_session_dir_exists_and_before_the_agent_starts() { // AU34
+fn session_callback_runs_after_the_session_dir_exists_and_before_the_agent_starts() {
+    // AU34
     use std::sync::{Arc, Mutex};
     let rig = rig();
     /// Session directory, session id, program, "the directory is complete", "the agent ran".
@@ -345,7 +371,8 @@ fn session_callback_runs_after_the_session_dir_exists_and_before_the_agent_start
     let (s2, out) = (seen.clone(), rig.root.join("out"));
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
         o.on_session = Some(Box::new(move |sd, session, program, _member, _env| {
-            *s2.lock().unwrap() = Some((sd.root.clone(), session.to_string(), program.to_path_buf(), sd.url().is_file(), out.join("argv.json").exists()));
+            *s2.lock().unwrap() =
+                Some((sd.root.clone(), session.to_string(), program.to_path_buf(), sd.url().is_file(), out.join("argv.json").exists()));
             std::fs::write(sd.root.join("from-callback"), "1")?;
             Ok(())
         }));
@@ -361,13 +388,19 @@ fn session_callback_runs_after_the_session_dir_exists_and_before_the_agent_start
 }
 
 #[test]
-fn a_session_callback_error_is_logged_and_the_launch_goes_on() { // AU34, C6
+fn a_session_callback_error_is_logged_and_the_launch_goes_on() {
+    // AU34, C6
     let rig = rig();
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
         o.env.0.push(("ZYGO_STUB_EXIT".into(), "7".into()));
         o.on_session = Some(Box::new(|_, _, _, _, _| Err(anyhow::anyhow!("no results link\nline two"))));
     });
-    assert_eq!(LaunchOutcome { ran: None, ..r.outcome }, LaunchOutcome { code: 7, signal: None, spawned: true, received: false, ran: None }, "{}", r.stderr);
+    assert_eq!(
+        LaunchOutcome { ran: None, ..r.outcome },
+        LaunchOutcome { code: 7, signal: None, spawned: true, received: false, ran: None },
+        "{}",
+        r.stderr
+    );
     assert!(r.outcome.ran.is_some());
     let log = &r.cap.session["session.log"];
     assert!(log.lines().any(|l| l == "session callback: no results link\\nline two"), "{log}");
@@ -376,7 +409,8 @@ fn a_session_callback_error_is_logged_and_the_launch_goes_on() { // AU34, C6
 
 #[cfg(unix)]
 #[test]
-fn death_by_signal_sets_signal_and_an_exit_code_does_not() { // AU73
+fn death_by_signal_sets_signal_and_an_exit_code_does_not() {
+    // AU73
     let rig = rig();
     let control = |ctl: &std::path::Path| {
         let ctl = ctl.to_path_buf();
@@ -386,7 +420,12 @@ fn death_by_signal_sets_signal_and_an_exit_code_does_not() { // AU73
     let ctl = rig.root.join("ctl-exit");
     stub_control(&ctl, "exit 137").unwrap();
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, control(&ctl));
-    assert_eq!(LaunchOutcome { ran: None, ..r.outcome }, LaunchOutcome { code: 137, signal: None, spawned: true, received: false, ran: None }, "{}", r.stderr);
+    assert_eq!(
+        LaunchOutcome { ran: None, ..r.outcome },
+        LaunchOutcome { code: 137, signal: None, spawned: true, received: false, ran: None },
+        "{}",
+        r.stderr
+    );
     assert!(r.outcome.ran.is_some());
     // SIGKILL to the agent: the same code, and the signal.
     let ctl = rig.root.join("ctl-kill");
@@ -400,7 +439,12 @@ fn death_by_signal_sets_signal_and_an_exit_code_does_not() { // AU73
         assert!(pid.is_some(), "the stub did not start: {}", r.stderr);
         r
     });
-    assert_eq!(LaunchOutcome { ran: None, ..r.outcome }, LaunchOutcome { code: 137, signal: Some(libc::SIGKILL), spawned: true, received: false, ran: None }, "{}", r.stderr);
+    assert_eq!(
+        LaunchOutcome { ran: None, ..r.outcome },
+        LaunchOutcome { code: 137, signal: Some(libc::SIGKILL), spawned: true, received: false, ran: None },
+        "{}",
+        r.stderr
+    );
     assert!(r.outcome.ran.is_some());
 }
 
@@ -432,8 +476,7 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     assert_eq!(s["apiKeyHelper"], format!("{q} hook token"));
     assert_eq!(s["model"], "lead");
     assert_eq!(s["availableModels"], json!(roles.keys().collect::<Vec<_>>()));
-    let rows: Vec<Value> =
-        roles.iter().map(|(k, x)| json!({"model": k, "label": k, "description": x.description, "behavesAs": x.model})).collect();
+    let rows: Vec<Value> = roles.iter().map(|(k, x)| json!({"model": k, "label": k, "description": x.description, "behavesAs": x.model})).collect();
     assert_eq!(s["modelPicker"], json!({"options": rows}));
     assert_eq!(s["statusLine"], json!({"type": "command", "command": format!("{q} hook statusline"), "refreshInterval": 30}));
     let h = |m: Option<&str>, c: &str| {
@@ -492,7 +535,16 @@ fn every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell() {
     assert_eq!(r.code, 0, "{}", r.stderr);
     let q = spec_quote(&rig.zygo);
     let cmds: BTreeSet<String> = [
-        "token", "statusline", "role-guard", "guard", "work --event begin", "work --event verdict", "trim", "work", "session-start", "prompt",
+        "token",
+        "statusline",
+        "role-guard",
+        "guard",
+        "work --event begin",
+        "work --event verdict",
+        "trim",
+        "work",
+        "session-start",
+        "prompt",
         "pre-compact",
     ]
     .iter()
@@ -556,13 +608,8 @@ fn claude_code_session_token_stays_in_the_token_file_and_in_passthrough_in_setti
             .map(|(k, _)| k)
             .collect();
         assert!(files.is_empty(), "passthrough {passthrough}: the token is in {files:?}");
-        let vars: Vec<&String> = r
-            .cap
-            .env
-            .iter()
-            .filter(|(k, v)| !(passthrough && *k == "ANTHROPIC_CUSTOM_HEADERS") && v.contains(&token))
-            .map(|(k, _)| k)
-            .collect();
+        let vars: Vec<&String> =
+            r.cap.env.iter().filter(|(k, v)| !(passthrough && *k == "ANTHROPIC_CUSTOM_HEADERS") && v.contains(&token)).map(|(k, _)| k).collect();
         assert!(vars.is_empty(), "passthrough {passthrough}: the token is in {vars:?}");
         assert_eq!(r.cap.env["ANTHROPIC_CUSTOM_HEADERS"].lines().any(|l| l == line), passthrough);
         assert_eq!(r.cap.settings["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap().lines().any(|l| l == line), passthrough);

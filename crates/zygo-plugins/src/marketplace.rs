@@ -11,23 +11,44 @@ use crate::check::{check_dir_modes, esc, git_modes_by, valid_name, CheckReport, 
 use crate::select::{edit_user_config, selection, set_enabled, PluginId};
 use crate::store;
 use crate::sync::{
-    check_failed, clone_url, hex40, key_seg, lock_marketplace, remove_old_caches, resolve, rewrite_config, sync_with, Git, SyncOpts,
-    SyncReport, TOTAL,
+    check_failed, clone_url, hex40, key_seg, lock_marketplace, remove_old_caches, resolve, rewrite_config, sync_with, Git, SyncOpts, SyncReport,
+    TOTAL,
 };
 
 /// The roots one command works in: paths, the config loader and the git seam.
-pub struct Env<'a> { pub paths: &'a Paths, pub load: &'a dyn Fn() -> anyhow::Result<Merged>, pub git: &'a SyncOpts }
+pub struct Env<'a> {
+    pub paths: &'a Paths,
+    pub load: &'a dyn Fn() -> anyhow::Result<Merged>,
+    pub git: &'a SyncOpts,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Enable { #[default] None, All, Plugins(Vec<String>) }
+pub enum Enable {
+    #[default]
+    None,
+    All,
+    Plugins(Vec<String>),
+}
 
 #[derive(Debug, Clone, Default)]
-pub struct AddOpts { pub name: Option<String>, pub git_ref: Option<String>, pub enable: Enable, pub sync: bool }
+pub struct AddOpts {
+    pub name: Option<String>,
+    pub git_ref: Option<String>,
+    pub enable: Enable,
+    pub sync: bool,
+}
 
 #[derive(Debug)]
 pub struct AddReport {
-    pub name: String, pub source: String, pub git_ref: String, pub commit: String, pub replaced: bool,
-    pub plugins: Vec<PluginReport>, pub skipped: Vec<String>, pub enabled: Vec<PluginId>, pub sync: Option<SyncReport>,
+    pub name: String,
+    pub source: String,
+    pub git_ref: String,
+    pub commit: String,
+    pub replaced: bool,
+    pub plugins: Vec<PluginReport>,
+    pub skipped: Vec<String>,
+    pub enabled: Vec<PluginId>,
+    pub sync: Option<SyncReport>,
 }
 
 /// `f` over the paths, config loader and git seam of the process environment.
@@ -37,16 +58,25 @@ fn process_env<R>(f: impl FnOnce(&Env) -> R) -> R {
     f(&Env { paths: &paths, load: &load, git: &SyncOpts::default() })
 }
 
-pub fn add(src: &str, opts: AddOpts) -> anyhow::Result<AddReport> { process_env(|env| add_in(env, src, &opts)) }
+pub fn add(src: &str, opts: AddOpts) -> anyhow::Result<AddReport> {
+    process_env(|env| add_in(env, src, &opts))
+}
 
 /// A git error as an `anyhow` error.
-fn g<T>(r: Result<T, String>) -> anyhow::Result<T> { r.map_err(anyhow::Error::msg) }
+fn g<T>(r: Result<T, String>) -> anyhow::Result<T> {
+    r.map_err(anyhow::Error::msg)
+}
 
 /// A clone of a marketplace in `<marketplaces_dir>/.probe-<ulid>`; removed on drop unless it became the cache.
-struct Probe<'a> { git: &'a Git, dir: PathBuf }
+struct Probe<'a> {
+    git: &'a Git,
+    dir: PathBuf,
+}
 
 impl Drop for Probe<'_> {
-    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 impl<'a> Probe<'a> {
@@ -66,7 +96,9 @@ impl<'a> Probe<'a> {
     /// D2: `git_ref` as sync reads it; the commit it names.
     fn resolve(&self, git_ref: &str, deadline: Instant) -> anyhow::Result<(String, bool)> {
         let bad = || anyhow!("ref is not a valid tag name");
-        if git_ref.starts_with('-') { return Err(bad()); }
+        if git_ref.starts_with('-') {
+            return Err(bad());
+        }
         if let Err(e) = self.git.run(&self.dir, &["check-ref-format", &format!("refs/tags/{git_ref}")], deadline) {
             return Err(if e == "git timed out" { anyhow!(e) } else { bad() });
         }
@@ -94,8 +126,11 @@ impl<'a> Probe<'a> {
 
 /// D1: the highest semver tag (a leading `v` allowed) above `above`, ties broken by the tag name.
 fn highest(tags: &[String], above: Option<&semver::Version>) -> Option<String> {
-    tags.iter().filter_map(|t| Some((semver::Version::parse(t.strip_prefix('v').unwrap_or(t)).ok()?, t)))
-        .filter(|(v, _)| above.is_none_or(|a| v > a)).max().map(|(_, t)| t.clone())
+    tags.iter()
+        .filter_map(|t| Some((semver::Version::parse(t.strip_prefix('v').unwrap_or(t)).ok()?, t)))
+        .filter(|(v, _)| above.is_none_or(|a| v > a))
+        .max()
+        .map(|(_, t)| t.clone())
 }
 
 /// `<mdir>/.probe-<ulid>` dirs a crashed add left, at least `TOTAL` old (a live add ends within `TOTAL`).
@@ -115,7 +150,9 @@ fn remove_stale_probes(mdir: &Path) {
 pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport> {
     let end = Instant::now() + TOTAL;
     let step = || (Instant::now() + env.git.per_marketplace).min(end);
-    if opts.name.as_deref().is_some_and(|n| !valid_name(n)) { bail!("unsafe marketplace name"); }
+    if opts.name.as_deref().is_some_and(|n| !valid_name(n)) {
+        bail!("unsafe marketplace name");
+    }
     let url = clone_url(src)?;
     let mdir = &env.paths.marketplaces_dir;
     std::fs::create_dir_all(mdir)?;
@@ -125,7 +162,8 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
     let (git_ref, commit) = match &opts.git_ref {
         Some(r) => (r.clone(), probe.resolve(r, step())?.0),
         None => {
-            let tag = highest(&probe.tags(step())?, None).ok_or_else(|| anyhow!("no semver tag in {}; pass --ref <tag|commit>", zygo_config::display::display_source(src)))?;
+            let tag = highest(&probe.tags(step())?, None)
+                .ok_or_else(|| anyhow!("no semver tag in {}; pass --ref <tag|commit>", zygo_config::display::display_source(src)))?;
             let commit = probe.resolve(&tag, step())?.0;
             (tag, commit)
         }
@@ -161,15 +199,19 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
         remove_old_caches(mdir, &name);
         remove_stale_probes(mdir);
         let cfg = (env.load)()?;
-        let built_in = cfg.config.marketplaces.iter()
-            .find(|m| m.name == name && cfg.source_of(&format!("marketplace.{}", key_seg(&name))) == Layer::Builtin);
-        if built_in.is_some_and(|m| m.source != src) { bail!("marketplace {name} is built in; its source cannot change"); }
+        let built_in =
+            cfg.config.marketplaces.iter().find(|m| m.name == name && cfg.source_of(&format!("marketplace.{}", key_seg(&name))) == Layer::Builtin);
+        if built_in.is_some_and(|m| m.source != src) {
+            bail!("marketplace {name} is built in; its source cannot change");
+        }
         probe.into_cache(&name)?;
         let entry = Entry { name: name.clone(), source: src.to_string(), git_ref: git_ref.clone(), commit: commit.clone(), default_on: None };
         let replaced = edit_user_config(&env.paths.config_file, |doc| put_entry(doc, &entry))?;
         if !enabled.is_empty() {
             let cfg = (env.load)()?;
-            for id in &enabled { set_enabled(&env.paths.config_file, &cfg, id, true)?; }
+            for id in &enabled {
+                set_enabled(&env.paths.config_file, &cfg, id, true)?;
+            }
         }
         replaced
     };
@@ -190,18 +232,32 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Move { pub name: String, pub from_ref: String, pub to_ref: String, pub from_commit: String, pub to_commit: String }
+pub struct Move {
+    pub name: String,
+    pub from_ref: String,
+    pub to_ref: String,
+    pub from_commit: String,
+    pub to_commit: String,
+}
 
 #[derive(Debug, Clone)]
 pub struct Change {
-    pub id: PluginId, pub old_version: Option<String>, pub new_version: String,
-    pub old_digest: Option<String>, pub new_digest: Option<String>, pub block: String,
+    pub id: PluginId,
+    pub old_version: Option<String>,
+    pub new_version: String,
+    pub old_digest: Option<String>,
+    pub new_digest: Option<String>,
+    pub block: String,
 }
 
 #[derive(Debug, Default)]
 pub struct UpdateReport {
-    pub moves: Vec<Move>, pub current: Vec<String>, pub changes: Vec<Change>,
-    pub lines: Vec<String>, pub failures: Vec<(String, String)>, pub sync: Option<SyncReport>,
+    pub moves: Vec<Move>,
+    pub current: Vec<String>,
+    pub changes: Vec<Change>,
+    pub lines: Vec<String>,
+    pub failures: Vec<(String, String)>,
+    pub sync: Option<SyncReport>,
 }
 
 pub fn update(name: Option<&str>, accept: bool) -> anyhow::Result<UpdateReport> {
@@ -221,15 +277,23 @@ pub fn update_in(env: &Env, name: Option<&str>, accept: bool, sync: bool) -> any
     let selected = selection(&cfg, None).selected;
     let mut report = UpdateReport::default();
     for m in targets {
-        let pin = m.commit.clone().or_else(|| manifest.marketplaces.get(&m.name)
-            .filter(|r| r.source == m.source && r.git_ref == m.git_ref).map(|r| r.commit.clone()));
+        let pin = m
+            .commit
+            .clone()
+            .or_else(|| manifest.marketplaces.get(&m.name).filter(|r| r.source == m.source && r.git_ref == m.git_ref).map(|r| r.commit.clone()));
         let now = Instant::now();
         let one = Update { env, m, pin, accept, team: layer_of(&m.name) == Layer::Team, end: now + TOTAL, selected: &selected, manifest: &manifest };
-        if let Err(e) = one.run(&mut report) { report.failures.push((m.name.clone(), e.to_string())); }
+        if let Err(e) = one.run(&mut report) {
+            report.failures.push((m.name.clone(), e.to_string()));
+        }
     }
     if sync && !report.moves.is_empty() {
         let r = sync_with(&(env.load)()?, env.paths, TOTAL, env.git);
-        for l in &r.lines { if !report.lines.contains(l) { report.lines.push(l.clone()); } }
+        for l in &r.lines {
+            if !report.lines.contains(l) {
+                report.lines.push(l.clone());
+            }
+        }
         report.sync = Some(r);
     }
     Ok(report)
@@ -237,8 +301,14 @@ pub fn update_in(env: &Env, name: Option<&str>, accept: bool, sync: bool) -> any
 
 /// One marketplace of an update.
 struct Update<'a> {
-    env: &'a Env<'a>, m: &'a zygo_config::Marketplace, pin: Option<String>, accept: bool, team: bool, end: Instant,
-    selected: &'a std::collections::BTreeSet<PluginId>, manifest: &'a store::Manifest,
+    env: &'a Env<'a>,
+    m: &'a zygo_config::Marketplace,
+    pin: Option<String>,
+    accept: bool,
+    team: bool,
+    end: Instant,
+    selected: &'a std::collections::BTreeSet<PluginId>,
+    manifest: &'a store::Manifest,
 }
 
 impl Update<'_> {
@@ -270,7 +340,11 @@ impl Update<'_> {
             }
             (None, Some(commit)) if self.pin.as_ref().is_some_and(|p| *p != commit) => {
                 if !self.accept {
-                    report.lines.push(format!("marketplace {0}: tag {1} moved; run zygo marketplace update {0} --accept", esc(&m.name), esc(&m.git_ref)));
+                    report.lines.push(format!(
+                        "marketplace {0}: tag {1} moved; run zygo marketplace update {0} --accept",
+                        esc(&m.name),
+                        esc(&m.git_ref)
+                    ));
                     return Ok(());
                 }
                 (m.git_ref.clone(), commit)
@@ -281,20 +355,41 @@ impl Update<'_> {
             }
         };
         let check = probe.checkout_check(&to_commit, step())?;
-        let entry = Entry { name: m.name.clone(), source: m.source.clone(), git_ref: to_ref.clone(), commit: to_commit.clone(),
-            default_on: self.team.then(|| m.default_on.clone()) };
+        let entry = Entry {
+            name: m.name.clone(),
+            source: m.source.clone(),
+            git_ref: to_ref.clone(),
+            commit: to_commit.clone(),
+            default_on: self.team.then(|| m.default_on.clone()),
+        };
         {
             let _lock = lock_marketplace(env.paths, &m.name, self.end)?.ok_or_else(|| anyhow!("marketplace {} is locked; try again", m.name))?;
             edit_user_config(&env.paths.config_file, |doc| put_entry(doc, &entry))?;
         }
-        report.moves.push(Move { name: m.name.clone(), from_ref: m.git_ref.clone(), to_ref, from_commit: self.pin.clone().unwrap_or_default(), to_commit });
+        report.moves.push(Move {
+            name: m.name.clone(),
+            from_ref: m.git_ref.clone(),
+            to_ref,
+            from_commit: self.pin.clone().unwrap_or_default(),
+            to_commit,
+        });
         for p in check.plugins.iter().filter(|p| p.violations.is_empty()) {
             let id = PluginId { marketplace: m.name.clone(), plugin: p.name.clone() };
-            if !self.selected.contains(&id) { continue; }
+            if !self.selected.contains(&id) {
+                continue;
+            }
             let old = self.manifest.plugins.iter().find(|e| e.marketplace == id.marketplace && e.plugin == id.plugin);
-            if old.is_some_and(|o| o.version == p.version && o.digest == p.digest) { continue; }
-            report.changes.push(Change { id, old_version: old.map(|o| o.version.clone()), new_version: p.version.clone(),
-                old_digest: old.and_then(|o| o.digest.clone()), new_digest: p.digest.clone(), block: render_plugin(p) });
+            if old.is_some_and(|o| o.version == p.version && o.digest == p.digest) {
+                continue;
+            }
+            report.changes.push(Change {
+                id,
+                old_version: old.map(|o| o.version.clone()),
+                new_version: p.version.clone(),
+                old_digest: old.and_then(|o| o.digest.clone()),
+                new_digest: p.digest.clone(),
+                block: render_plugin(p),
+            });
         }
         Ok(())
     }
@@ -302,7 +397,11 @@ impl Update<'_> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    pub name: String, pub source: String, pub git_ref: String, pub commit: String, pub origin: &'static str,
+    pub name: String,
+    pub source: String,
+    pub git_ref: String,
+    pub commit: String,
+    pub origin: &'static str,
     pub plugins: Vec<String>,
 }
 
@@ -311,8 +410,15 @@ impl Row {
     pub fn line(&self) -> String {
         let dash = |s: String| if s.is_empty() { "-".to_string() } else { s };
         let plugins = self.plugins.iter().map(|p| esc(p)).collect::<Vec<_>>().join(", ");
-        format!("{} {} {} {} {} plugins: {}", esc(&self.name), esc(&zygo_config::display::display_source(&self.source)), dash(esc(&self.git_ref)), dash(esc(&self.commit)),
-            self.origin, dash(plugins))
+        format!(
+            "{} {} {} {} {} plugins: {}",
+            esc(&self.name),
+            esc(&zygo_config::display::display_source(&self.source)),
+            dash(esc(&self.git_ref)),
+            dash(esc(&self.commit)),
+            self.origin,
+            dash(plugins)
+        )
     }
 }
 
@@ -320,21 +426,35 @@ impl Row {
 pub fn list_in(env: &Env) -> anyhow::Result<Vec<Row>> {
     let cfg = (env.load)()?;
     let manifest = store::read_manifest(&env.paths.plugin_store).ok().flatten().unwrap_or_default();
-    Ok(cfg.config.marketplaces.iter().map(|m| {
-        let origin = match cfg.source_of(&format!("marketplace.{}", key_seg(&m.name))) {
-            Layer::Builtin => "built-in",
-            Layer::Team => "team",
-            _ => "user",
-        };
-        let commit = m.commit.clone().or_else(|| manifest.marketplaces.get(&m.name)
-            .filter(|r| r.source == m.source && r.git_ref == m.git_ref).map(|r| r.commit.clone())).unwrap_or_default();
-        let listed = valid_name(&m.name).then(|| std::fs::read(env.paths.marketplaces_dir.join(&m.name).join(".claude-plugin/marketplace.json")).ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())).flatten();
-        let plugins = listed.as_ref().and_then(|v| v.get("plugins")?.as_array().map(|a| {
-            a.iter().filter_map(|p| p.get("name")?.as_str().map(str::to_string)).collect()
-        })).unwrap_or_default();
-        Row { name: m.name.clone(), source: m.source.clone(), git_ref: m.git_ref.clone(), commit, origin, plugins }
-    }).collect())
+    Ok(cfg
+        .config
+        .marketplaces
+        .iter()
+        .map(|m| {
+            let origin = match cfg.source_of(&format!("marketplace.{}", key_seg(&m.name))) {
+                Layer::Builtin => "built-in",
+                Layer::Team => "team",
+                _ => "user",
+            };
+            let commit = m
+                .commit
+                .clone()
+                .or_else(|| manifest.marketplaces.get(&m.name).filter(|r| r.source == m.source && r.git_ref == m.git_ref).map(|r| r.commit.clone()))
+                .unwrap_or_default();
+            let listed = valid_name(&m.name)
+                .then(|| {
+                    std::fs::read(env.paths.marketplaces_dir.join(&m.name).join(".claude-plugin/marketplace.json"))
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                })
+                .flatten();
+            let plugins = listed
+                .as_ref()
+                .and_then(|v| v.get("plugins")?.as_array().map(|a| a.iter().filter_map(|p| p.get("name")?.as_str().map(str::to_string)).collect()))
+                .unwrap_or_default();
+            Row { name: m.name.clone(), source: m.source.clone(), git_ref: m.git_ref.clone(), commit, origin, plugins }
+        })
+        .collect())
 }
 
 /// The user config file has a `[[marketplace]]` named `name`; a missing file has none.
@@ -344,7 +464,9 @@ fn user_has_entry(config_file: &Path, name: &str) -> anyhow::Result<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(anyhow!("{}: {e}", config_file.display())),
     };
-    let t = text.parse::<toml::Table>().map_err(|e| anyhow!("user config {}: {}", config_file.display(), zygo_config::repo_file::syntax_error(&text, e.message(), e.span())))?;
+    let t = text
+        .parse::<toml::Table>()
+        .map_err(|e| anyhow!("user config {}: {}", config_file.display(), zygo_config::repo_file::syntax_error(&text, e.message(), e.span())))?;
     let list = t.get("marketplace").and_then(toml::Value::as_array).map(Vec::as_slice).unwrap_or_default();
     Ok(list.iter().any(|m| m.get("name").and_then(toml::Value::as_str) == Some(name)))
 }
@@ -354,27 +476,50 @@ fn drop_entry(doc: &mut toml_edit::DocumentMut, name: &str) -> anyhow::Result<()
     let Some(item) = doc.get_mut("marketplace") else { return Ok(()) };
     let list = item.as_array_of_tables_mut().ok_or_else(|| anyhow!("user config: marketplace is not an array of tables"))?;
     let at = list.iter().position(|t| t.get("name").and_then(toml_edit::Item::as_str) == Some(name));
-    if let Some(i) = at { list.remove(i); }
-    if list.is_empty() { doc.remove("marketplace"); }
+    if let Some(i) = at {
+        list.remove(i);
+    }
+    if list.is_empty() {
+        doc.remove("marketplace");
+    }
     Ok(())
 }
 
 /// One `[[marketplace]]` the commands write.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Entry { pub name: String, pub source: String, pub git_ref: String, pub commit: String, pub default_on: Option<Vec<String>> }
+pub(crate) struct Entry {
+    pub name: String,
+    pub source: String,
+    pub git_ref: String,
+    pub commit: String,
+    pub default_on: Option<Vec<String>>,
+}
 
 /// `e` written into `doc`'s `[[marketplace]]`; `true` = it replaced an entry of that name.
 pub(crate) fn put_entry(doc: &mut toml_edit::DocumentMut, e: &Entry) -> anyhow::Result<bool> {
     use toml_edit::{value, ArrayOfTables, Item, Table};
-    if !hex40(&e.commit) { bail!("commit is not a 40-hex id"); }
-    if doc.get("marketplace").is_none() { doc["marketplace"] = Item::ArrayOfTables(ArrayOfTables::new()); }
+    if !hex40(&e.commit) {
+        bail!("commit is not a 40-hex id");
+    }
+    if doc.get("marketplace").is_none() {
+        doc["marketplace"] = Item::ArrayOfTables(ArrayOfTables::new());
+    }
     let list = doc["marketplace"].as_array_of_tables_mut().ok_or_else(|| anyhow!("user config: marketplace is not an array of tables"))?;
     let at = list.iter().position(|t| t.get("name").and_then(Item::as_str) == Some(e.name.as_str()));
     let mut fresh = Table::new();
-    let t = match at { Some(i) => list.get_mut(i).expect("position is in range"), None => &mut fresh };
-    for (k, v) in [("name", &e.name), ("source", &e.source), ("ref", &e.git_ref), ("commit", &e.commit)] { t[k] = value(v.as_str()); }
-    if let (None, Some(on)) = (at, &e.default_on) { t["default_on"] = value(on.iter().map(String::as_str).collect::<toml_edit::Array>()); }
-    if at.is_none() { list.push(fresh); }
+    let t = match at {
+        Some(i) => list.get_mut(i).expect("position is in range"),
+        None => &mut fresh,
+    };
+    for (k, v) in [("name", &e.name), ("source", &e.source), ("ref", &e.git_ref), ("commit", &e.commit)] {
+        t[k] = value(v.as_str());
+    }
+    if let (None, Some(on)) = (at, &e.default_on) {
+        t["default_on"] = value(on.iter().map(String::as_str).collect::<toml_edit::Array>());
+    }
+    if at.is_none() {
+        list.push(fresh);
+    }
     Ok(at.is_some())
 }
 
@@ -382,7 +527,9 @@ pub(crate) fn put_entry(doc: &mut toml_edit::DocumentMut, e: &Entry) -> anyhow::
 pub fn remove_in(env: &Env, name: &str) -> anyhow::Result<()> {
     let cfg = (env.load)()?;
     if !user_has_entry(&env.paths.config_file, name)? {
-        if !cfg.config.marketplaces.iter().any(|m| m.name == name) { bail!("marketplace {} is not configured", esc(name)); }
+        if !cfg.config.marketplaces.iter().any(|m| m.name == name) {
+            bail!("marketplace {} is not configured", esc(name));
+        }
         let from = match cfg.source_of(&format!("marketplace.{}", key_seg(name))) {
             Layer::Builtin => "is built in",
             _ => "is from the team config",
@@ -390,9 +537,10 @@ pub fn remove_in(env: &Env, name: &str) -> anyhow::Result<()> {
         bail!("marketplace {0} {from} and cannot be removed; disable its plugins instead: zygo plugins disable {0}:<plugin>", esc(name));
     }
     // An invalid name has no cache or pin to guard, and `lock_marketplace` refuses it.
-    if !valid_name(name) { return edit_user_config(&env.paths.config_file, |doc| drop_entry(doc, name)); }
-    let _lock = lock_marketplace(env.paths, name, Instant::now() + TOTAL)?
-        .ok_or_else(|| anyhow!("marketplace {name} is locked; try again"))?;
+    if !valid_name(name) {
+        return edit_user_config(&env.paths.config_file, |doc| drop_entry(doc, name));
+    }
+    let _lock = lock_marketplace(env.paths, name, Instant::now() + TOTAL)?.ok_or_else(|| anyhow!("marketplace {name} is locked; try again"))?;
     edit_user_config(&env.paths.config_file, |doc| drop_entry(doc, name))
 }
 

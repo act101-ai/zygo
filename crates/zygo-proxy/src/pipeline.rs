@@ -10,12 +10,12 @@ use serde_json::Value;
 use zygo_config::{Dialect, Merged};
 
 use crate::cache::CacheStage;
-use crate::passthrough::PassthroughStage;
 use crate::errors::ZygoError;
+use crate::passthrough::PassthroughStage;
 use crate::provider::{Candidate, KeyResolver, ProviderStage};
-use crate::redact_stage::RedactStage;
 #[cfg(feature = "test-hooks")]
 use crate::redact_stage::RedactLimits;
+use crate::redact_stage::RedactStage;
 use crate::resolve::Resolved;
 use crate::session::SessionState;
 use crate::tee::{SseLine, Usage};
@@ -157,9 +157,7 @@ impl Pipeline {
     }
 
     fn with(passthrough: PassthroughStage, provider: ProviderStage, redact: RedactStage) -> Pipeline {
-        Pipeline {
-            stages: vec![Arc::new(passthrough), Arc::new(WindowStage), Arc::new(CacheStage), Arc::new(provider), Arc::new(redact)],
-        }
+        Pipeline { stages: vec![Arc::new(passthrough), Arc::new(WindowStage), Arc::new(CacheStage), Arc::new(provider), Arc::new(redact)] }
     }
 
     /// In order; the first error stops.

@@ -33,7 +33,20 @@ fn compact_tool_needs_the_compact_listing() {
         assert!(compact_tool(&oc, n), "{n}");
     }
     // Near misses of OpenCode's form `<server>_compact` with the server ending in `zygo`.
-    for n in ["zygox_compact", "zygo_compactx", "zygo__compact", "zygocompact", "_compact", "compact", "zygo_Compact", "zygo_compac", "zyg_compact", "Zygo_compact", "zygo-compact", "mcp__zygo__compact"] {
+    for n in [
+        "zygox_compact",
+        "zygo_compactx",
+        "zygo__compact",
+        "zygocompact",
+        "_compact",
+        "compact",
+        "zygo_Compact",
+        "zygo_compac",
+        "zyg_compact",
+        "Zygo_compact",
+        "zygo-compact",
+        "mcp__zygo__compact",
+    ] {
         assert!(!compact_tool(&oc, n), "{n}");
     }
 }
@@ -55,7 +68,13 @@ fn responses_compact_name_is_the_fixed_flat_form() {
     let cc = "claude-code".parse::<Agent>().unwrap().spec();
     assert!(responses_compact_tool(cc, Some("mcp__zygo"), "compact"));
     assert!(responses_compact_tool(cc, None, "mcp__zygo__compact"));
-    for (ns, n) in [(Some("mcp__zygox"), "compact"), (Some("mcp__zygo"), "compactx"), (Some("zygo"), "compact"), (None, "zygo_compact"), (None, "mcp____compact")] {
+    for (ns, n) in [
+        (Some("mcp__zygox"), "compact"),
+        (Some("mcp__zygo"), "compactx"),
+        (Some("zygo"), "compact"),
+        (None, "zygo_compact"),
+        (None, "mcp____compact"),
+    ] {
         assert!(!responses_compact_tool(cc, ns, n), "{ns:?} {n}");
     }
     // OpenCode's own descriptor is not listed `compact`: no match.
@@ -69,10 +88,7 @@ fn compact_name_follows_the_request_route() {
     let mut oc = "opencode".parse::<Agent>().unwrap().spec().clone();
     oc.lists_compact_tool = true;
     assert!(route_compact_tool(&oc, ModelRoute::Responses, "mcp__zygo__compact"));
-    assert_eq!(
-        route_compact_tool(&oc, ModelRoute::Responses, "mcp__zygo__compact"),
-        responses_compact_tool(&oc, Some("mcp__zygo"), "compact")
-    );
+    assert_eq!(route_compact_tool(&oc, ModelRoute::Responses, "mcp__zygo__compact"), responses_compact_tool(&oc, Some("mcp__zygo"), "compact"));
     assert!(!route_compact_tool(&oc, ModelRoute::Responses, "zygo_compact"));
     // A Messages-route request's names are in the client's own form.
     assert!(route_compact_tool(&oc, ModelRoute::Messages, "zygo_compact"));

@@ -8,23 +8,23 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use zygo_config::repo_def::Pin;
+use zygo_core::client::ResumeKind;
 use zygo_core::ids::valid_member_name;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::{write_atomic, SessionDir};
 use zygo_core::session_view::Member;
-use zygo_core::client::ResumeKind;
 use zygo_core::Agent;
-use zygo_launch::env::Env;
 use zygo_launch::client::adapter_for;
+use zygo_launch::env::Env;
 use zygo_launch::launcher::{resume_argv, AgentSession, LaunchOutcome, NotMember, StopLaunch};
 use zygo_launch::{AgentAdapter, LaunchOpts, Launcher};
 use zygo_proxy::client::{SessionClient, SessionSettings};
-use zygo_workspace::{admin, args};
+use zygo_workspace::identity::{valid_name, valid_ws_id};
 use zygo_workspace::mux::tmux::Tmux;
 use zygo_workspace::mux::{check_path, Multiplexer, UNSAFE_PATH_MESSAGE};
-use zygo_workspace::{repair, snapshot, up};
-use zygo_workspace::identity::{valid_name, valid_ws_id};
 use zygo_workspace::state::{valid_session_id, MemberRecord, MemberState, Pending, Phase, StateError, Store, Workspace};
+use zygo_workspace::{admin, args};
+use zygo_workspace::{repair, snapshot, up};
 
 use super::client::shim_for;
 use super::{print_err, tmux_program};
@@ -168,14 +168,9 @@ pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberC
                 // M§5 P1 (FX-13): the undo of a hand start that dropped the record removes its maildir, under
                 // mail/lock and the state read there.
                 if !ws.members.contains_key(&m.pane)
-                    && let Err(e) =
-                        zygo_workspace::mail::remove_maildir(&m.store, &m.pane, zygo_workspace::mail::MAIL_LOCK_WAIT)
+                    && let Err(e) = zygo_workspace::mail::remove_maildir(&m.store, &m.pane, zygo_workspace::mail::MAIL_LOCK_WAIT)
                 {
-                    print_err(&format!(
-                        "zygo: mail of pane {} not removed: {}\n",
-                        m.pane,
-                        zygo_core::esc(&e.to_string())
-                    ));
+                    print_err(&format!("zygo: mail of pane {} not removed: {}\n", m.pane, zygo_core::esc(&e.to_string())));
                 }
                 after_exit = ws.members.get(&m.pane).cloned();
                 kept = after_exit.as_ref().and_then(|r| r.agent_session.clone());
@@ -184,11 +179,7 @@ pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberC
                 agent_snapshot(&paths, &ws, &m.ws_id);
             }
             Ok(None) | Err(StateError::Refused(_)) => {}
-            Err(e) => print_err(&format!(
-                "zygo: could not save the exit record of pane {}: {}\n",
-                m.pane,
-                zygo_core::esc(&e.to_string())
-            )),
+            Err(e) => print_err(&format!("zygo: could not save the exit record of pane {}: {}\n", m.pane, zygo_core::esc(&e.to_string()))),
         }
     }
     // Review round 2, finding 4: a hand start prints the exit lines only when its callback wrote the member record;
@@ -321,8 +312,7 @@ impl Callback {
                 Err(e) => errors.push(format!("overrides.json: {e}")),
             }
             if let Some(b) = ov.get("redaction_content").and_then(serde_json::Value::as_bool) {
-                let sent = SessionClient::from_session_dir(&sd.root)
-                    .and_then(|c| c.set_settings(&SessionSettings { redaction_content: Some(b) }));
+                let sent = SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_settings(&SessionSettings { redaction_content: Some(b) }));
                 if let Err(e) = sent {
                     errors.push(format!("session settings: {e}"));
                 }
@@ -332,7 +322,11 @@ impl Callback {
         after_write(&self.paths, &ws, &self.ws_id);
         gate("callback");
         agent_snapshot(&self.paths, &ws, &self.ws_id);
-        if errors.is_empty() { Ok(()) } else { Err(anyhow::anyhow!(errors.join("; "))) }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!(errors.join("; ")))
+        }
     }
 
     /// The start write of a hand start (W§8.4, M3 D2): [`join`] under `lock` with the 5 s bound of launchers, so the
@@ -441,7 +435,9 @@ pub(crate) fn new_session_uuid() -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Exit {
     /// A signal ended the agent or reached the launcher, or a resume failed fast.
-    Resumable { failed_fast: bool },
+    Resumable {
+        failed_fast: bool,
+    },
     Ended,
     /// The agent was not spawned.
     NotStarted,
@@ -675,7 +671,12 @@ pub(crate) fn resume_command(rec: &MemberRecord, id: &str, config_dir: Option<&P
 /// write gave back (none when it gave none or an error); `config_dir` is the config dir of this launch, for the resume
 /// command.
 pub(crate) fn exit_lines(
-    rec: &MemberRecord, o: &LaunchOutcome, exit: Exit, resumed: Option<&str>, kept: Option<&str>, config_dir: Option<&Path>,
+    rec: &MemberRecord,
+    o: &LaunchOutcome,
+    exit: Exit,
+    resumed: Option<&str>,
+    kept: Option<&str>,
+    config_dir: Option<&Path>,
 ) -> Vec<String> {
     let k = verb(rec.launch.kind);
     let n = o.code;
@@ -732,10 +733,7 @@ pub(crate) fn workspace_of(display: &str, zygo_workspace: &OsStr) -> Option<(Str
 /// value names a session, so `--resume` with no id (the picker) gives none.
 pub(crate) fn own_session(kind: Agent, args: &[String]) -> Option<String> {
     let names = kind.spec().session_id_flags;
-    args::occurrences(kind, args)
-        .into_iter()
-        .find(|o| names.contains(&o.name) && o.values.len() == 1)
-        .and_then(|o| o.values.into_iter().next())
+    args::occurrences(kind, args).into_iter().find(|o| names.contains(&o.name) && o.values.len() == 1).and_then(|o| o.values.into_iter().next())
 }
 
 /// The zygo session of a live launcher of `rec` (S9, the rule of `Store::live_launcher`): the first of its
@@ -743,11 +741,7 @@ pub(crate) fn own_session(kind: Agent, args: &[String]) -> Option<String> {
 pub(crate) fn live_session(sessions_dir: &Path, rec: &MemberRecord) -> Option<String> {
     let committed = rec.zygo_session.as_deref();
     let pending = rec.pending.as_ref().map(|p| p.zygo_session.as_str());
-    committed
-        .into_iter()
-        .chain(pending)
-        .find(|id| valid_session_id(id) && zygo_core::session_dir::live(&sessions_dir.join(id)))
-        .map(String::from)
+    committed.into_iter().chain(pending).find(|id| valid_session_id(id) && zygo_core::session_dir::live(&sessions_dir.join(id))).map(String::from)
 }
 
 /// Why a hand start may not use a pane key (AU94, W-C9).
@@ -793,7 +787,11 @@ impl Conflict {
 /// `resumable` record of `key` with an `agent_session`, unless that id is `own` and the record's kind is `kind`. Any
 /// other record, or none, gives none.
 pub(crate) fn conflict(
-    ws: &Workspace, key: &str, kind: Agent, own: Option<&str>, live: &dyn Fn(&MemberRecord) -> Option<String>,
+    ws: &Workspace,
+    key: &str,
+    kind: Agent,
+    own: Option<&str>,
+    live: &dyn Fn(&MemberRecord) -> Option<String>,
 ) -> Option<Conflict> {
     // W-C9 (review round 2, finding 1): the committed id, and the id of a start that is not committed yet while the
     // launcher of that start is live (review round 3, finding 5: a start whose launcher died holds nothing).
@@ -803,12 +801,10 @@ pub(crate) fn conflict(
         live(&start).is_some()
     };
     let holds = |r: &MemberRecord, id: &str| {
-        r.agent_session.as_deref() == Some(id)
-            || (r.pending.as_ref().and_then(|p| p.agent_session.as_deref()) == Some(id) && pending_live(r))
+        r.agent_session.as_deref() == Some(id) || (r.pending.as_ref().and_then(|p| p.agent_session.as_deref()) == Some(id) && pending_live(r))
     };
     if let Some(own) = own
-        && let Some((other, _)) =
-            ws.members.iter().find(|(k, r)| k.as_str() != key && r.state != MemberState::Ended && holds(r, own))
+        && let Some((other, _)) = ws.members.iter().find(|(k, r)| k.as_str() != key && r.state != MemberState::Ended && holds(r, own))
     {
         return Some(Conflict::OtherKey { id: own.to_string(), other: other.clone() });
     }
@@ -859,7 +855,11 @@ pub(crate) fn kept_pin(ws: &Workspace, key: &str, kind: Agent, own: Option<&str>
 /// (AU58; ML-7 review round 1, F4), except that with no `--name` a kept record renamed under the lock keeps its name
 /// (ML-8 review round 1, F1). An `Err` leaves `ws` unchanged.
 pub(crate) fn hand_join(
-    ws: &mut Workspace, key: &str, launch: &zygo_workspace::state::Launch, start: &Start, h: &HandJoin,
+    ws: &mut Workspace,
+    key: &str,
+    launch: &zygo_workspace::state::Launch,
+    start: &Start,
+    h: &HandJoin,
     live: &dyn Fn(&MemberRecord) -> Option<String>,
 ) -> Result<(), HandErr> {
     if let Some(n) = h.marker.as_deref()
@@ -869,8 +869,7 @@ pub(crate) fn hand_join(
     }
     // ML-8 review round 1, F1: with no `--name`, a kept record whose name under the lock is not the marker name was
     // renamed by `ws name` after the marker was read; the rename wins.
-    let renamed = h.name.is_none()
-        && kept(ws, key, launch.kind, h.own_session.as_deref()).is_some_and(|r| r.valid_name() != h.marker.as_deref());
+    let renamed = h.name.is_none() && kept(ws, key, launch.kind, h.own_session.as_deref()).is_some_and(|r| r.valid_name() != h.marker.as_deref());
     join(ws, key, launch, start, h.own_session.as_deref(), live).map_err(HandErr::NotSaved)?;
     if !renamed && let Some(rec) = ws.members.get_mut(key) {
         rec.name = h.marker.clone();
@@ -886,7 +885,11 @@ pub(crate) fn hand_join(
 /// becomes `pending.agent_session` when the start has no pre-assign (W-C9). An `Err` holds the reason, with `ws`
 /// unchanged.
 pub(crate) fn join(
-    ws: &mut Workspace, key: &str, launch: &zygo_workspace::state::Launch, start: &Start, own: Option<&str>,
+    ws: &mut Workspace,
+    key: &str,
+    launch: &zygo_workspace::state::Launch,
+    start: &Start,
+    own: Option<&str>,
     live: &dyn Fn(&MemberRecord) -> Option<String>,
 ) -> Result<(), String> {
     if !matches!(ws.phase, Phase::Up | Phase::Draining) {
@@ -946,7 +949,10 @@ fn not_saved(reason: &str) {
 /// fails AU54 or is not the socket of `$TMUX`, and a socket of `$TMUX` that fails AU54 or AU62; later failures print
 /// the not-saved line (paths and ids escaped, C6) and give `HandStart::V1Said`. Nothing is written before the pane key (W§7.4 step 4, AU79); the record is written by the callback.
 pub(crate) fn hand_start(
-    mut launch: zygo_workspace::state::Launch, name: Option<String>, env: &dyn Fn(&str) -> Option<OsString>, paths: &Paths,
+    mut launch: zygo_workspace::state::Launch,
+    name: Option<String>,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    paths: &Paths,
     tmux: &dyn Fn() -> PathBuf,
 ) -> HandStart {
     if !cfg!(unix) || env("ZYGO_SESSION").is_some() {
@@ -974,11 +980,7 @@ pub(crate) fn hand_start(
         && ws.tmux_socket.as_deref() != Some(sock.as_path())
     {
         let a = ws.tmux_socket.as_deref().map_or_else(|| "none".to_string(), |p| p.display().to_string());
-        not_saved(&format!(
-            "the workspace state names tmux server {}, not {}",
-            zygo_core::esc(&a),
-            zygo_core::esc(&sock.display().to_string())
-        ));
+        not_saved(&format!("the workspace state names tmux server {}, not {}", zygo_core::esc(&a), zygo_core::esc(&sock.display().to_string())));
         return HandStart::V1Said;
     }
     // FIX-30 (AU54): the socket of `$TMUX` before its first use (AU62, then `display` at the next lines). A saved
@@ -1011,11 +1013,7 @@ pub(crate) fn hand_start(
         }
     };
     if ws.tmux_session != session {
-        not_saved(&format!(
-            "the workspace state names tmux session {}, not {}",
-            zygo_core::esc(&ws.tmux_session),
-            zygo_core::esc(&session)
-        ));
+        not_saved(&format!("the workspace state names tmux session {}, not {}", zygo_core::esc(&ws.tmux_session), zygo_core::esc(&session)));
         return HandStart::V1Said;
     }
     let key = match snapshot::assign_key(&store, &mux, pane) {
@@ -1036,8 +1034,7 @@ pub(crate) fn hand_start(
         return HandStart::Refused(name_taken_line(n, &holder));
     }
     // M§9a: the marker name is `--name`, else the name of the record that `join` keeps.
-    let marker =
-        name.clone().or_else(|| kept(&ws, &key, launch.kind, own.as_deref()).and_then(|r| r.valid_name().map(String::from)));
+    let marker = name.clone().or_else(|| kept(&ws, &key, launch.kind, own.as_deref()).and_then(|r| r.valid_name().map(String::from)));
     // R§7.4: a hand resume of a kept record uses its pin.
     launch.definition = kept_pin(&ws, &key, launch.kind, own.as_deref());
     HandStart::Member(Box::new(MemberCtx {
@@ -1055,7 +1052,9 @@ pub(crate) fn hand_start(
 /// ([`zygo_binary`], M3 A1); a v1 launch gets `current_exe()` as before. The update check of these verbs runs before
 /// this and makes no check when `ZYGO_WORKSPACE` is set, so a member's binary is never replaced before the read.
 pub(crate) fn launch_hand(
-    adapter: &dyn Fn(PathBuf) -> Box<dyn AgentAdapter>, mut opts: LaunchOpts, launch: zygo_workspace::state::Launch,
+    adapter: &dyn Fn(PathBuf) -> Box<dyn AgentAdapter>,
+    mut opts: LaunchOpts,
+    launch: zygo_workspace::state::Launch,
     name: Option<String>,
 ) -> i32 {
     // M§6: the `--name` grammar first, before any tmux call or write.
@@ -1092,11 +1091,11 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
+    use zygo_config::repo_def::Pin;
     use zygo_core::Agent;
     use zygo_launch::env::Env;
     use zygo_launch::launcher::LaunchOutcome;
     use zygo_workspace::state::{CompactOverride, Launch, MemberRecord, MemberState, Pane, Pending, Phase, Subagent};
-    use zygo_config::repo_def::Pin;
 
     fn out(code: i32, signal: Option<i32>, received: bool, ran: u64) -> LaunchOutcome {
         LaunchOutcome { code, signal, spawned: true, received, ran: Some(Duration::from_secs(ran)) }
@@ -1106,7 +1105,8 @@ mod tests {
     }
 
     #[test]
-    fn uuid_v4_from_sets_only_the_version_and_variant_bits() { // RFC 9562: version 4 in byte 6, variant 0b10 in byte 8
+    fn uuid_v4_from_sets_only_the_version_and_variant_bits() {
+        // RFC 9562: version 4 in byte 6, variant 0b10 in byte 8
         let b: [u8; 16] = std::array::from_fn(|i| i as u8); // 0x00..=0x0f
         assert_eq!(uuid_v4_from(b), "00010203-0405-4607-8809-0a0b0c0d0e0f");
         assert_eq!(uuid_v4_from([0x00; 16]), "00000000-0000-4000-8000-000000000000");
@@ -1135,7 +1135,8 @@ mod tests {
     }
 
     #[test]
-    fn classify_without_a_spawn_is_not_started() { // controller M1
+    fn classify_without_a_spawn_is_not_started() {
+        // controller M1
         assert_eq!(classify(&not_spawned(12), true), Exit::NotStarted);
         assert_eq!(classify(&not_spawned(13), true), Exit::NotStarted);
         assert_eq!(classify(&not_spawned(13), false), Exit::NotStarted);
@@ -1157,10 +1158,7 @@ mod tests {
             bare_env: false,
         };
         record_start(&mut r, &l, &start("S1"));
-        assert_eq!(
-            r.pending,
-            Some(Pending { zygo_session: "S1".into(), agent_session: Some("U1".into()), started_at: 7, ..Default::default() })
-        );
+        assert_eq!(r.pending, Some(Pending { zygo_session: "S1".into(), agent_session: Some("U1".into()), started_at: 7, ..Default::default() }));
         assert_eq!(r.launch.args, ["--model", "lead"]);
         assert_eq!(r.launch.compact.as_deref(), Some("600000"));
         assert!(r.dropped_flags.is_empty()); // D4
@@ -1188,7 +1186,8 @@ mod tests {
     }
 
     #[test]
-    fn record_exit_commits_without_clears_and_keeps_a_hook_id() { // H1 seam b, c, d
+    fn record_exit_commits_without_clears_and_keeps_a_hook_id() {
+        // H1 seam b, c, d
         let mut r = base();
         assert!(record_exit(&mut r, "S1", Exit::Ended));
         assert_eq!(
@@ -1216,7 +1215,8 @@ mod tests {
     }
 
     #[test]
-    fn record_exit_changes_nothing_for_another_session() { // minor 3
+    fn record_exit_changes_nothing_for_another_session() {
+        // minor 3
         for exit in [Exit::Ended, Exit::Resumable { failed_fast: false }, Exit::NotStarted] {
             let mut r = base(); // pending names S1, zygo_session is Z0
             let before = r.clone();
@@ -1286,13 +1286,28 @@ mod tests {
     }
 
     #[test]
-    fn exit_lines_are_the_spec_texts() { // D7; review round 3 findings 1 and 2
+    fn exit_lines_are_the_spec_texts() {
+        // D7; review round 3 findings 1 and 2
         assert_eq!(
-            exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(1, None, false, 1), Exit::Resumable { failed_fast: true }, Some("abc"), None, None),
+            exit_lines(
+                &MemberRecord::new("claude-code".parse::<Agent>().unwrap()),
+                &out(1, None, false, 1),
+                Exit::Resumable { failed_fast: true },
+                Some("abc"),
+                None,
+                None
+            ),
             ["zygo: resume of claude session abc failed (exit 1); try: env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'"]
         );
         assert_eq!(
-            exit_lines(&MemberRecord::new("opencode".parse::<Agent>().unwrap()), &out(1, None, false, 1), Exit::Resumable { failed_fast: true }, Some("ses_1"), Some("ses_1"), None),
+            exit_lines(
+                &MemberRecord::new("opencode".parse::<Agent>().unwrap()),
+                &out(1, None, false, 1),
+                Exit::Resumable { failed_fast: true },
+                Some("ses_1"),
+                Some("ses_1"),
+                None
+            ),
             ["zygo: resume of opencode session ses_1 failed (exit 1); try: zygo opencode -- --session='ses_1'"]
         );
         assert_eq!(
@@ -1305,17 +1320,38 @@ mod tests {
         );
         for code in [12, 13] {
             assert_eq!(
-                exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &not_spawned(code), Exit::NotStarted, Some("abc"), None, None),
+                exit_lines(
+                    &MemberRecord::new("claude-code".parse::<Agent>().unwrap()),
+                    &not_spawned(code),
+                    Exit::NotStarted,
+                    Some("abc"),
+                    None,
+                    None
+                ),
                 [format!("zygo: the claude launch failed before the agent started (exit {code})")]
             );
         }
-        assert!(exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(0, None, false, 60), Exit::Ended, None, Some("abc"), None).is_empty());
-        assert!(
-            exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(143, None, true, 60), Exit::Resumable { failed_fast: false }, None, Some("abc"), None)
-                .is_empty()
-        );
-        assert!(exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, None, None).is_empty()); // no saved record (D5)
-        // The prose names the id escaped (C6); the command names it as one shell word.
+        assert!(exit_lines(
+            &MemberRecord::new("claude-code".parse::<Agent>().unwrap()),
+            &out(0, None, false, 60),
+            Exit::Ended,
+            None,
+            Some("abc"),
+            None
+        )
+        .is_empty());
+        assert!(exit_lines(
+            &MemberRecord::new("claude-code".parse::<Agent>().unwrap()),
+            &out(143, None, true, 60),
+            Exit::Resumable { failed_fast: false },
+            None,
+            Some("abc"),
+            None
+        )
+        .is_empty());
+        assert!(exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, None, None)
+            .is_empty()); // no saved record (D5)
+                          // The prose names the id escaped (C6); the command names it as one shell word.
         assert_eq!(
             exit_lines(&MemberRecord::new("opencode".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, Some("s'\n1"), None),
             [r"zygo: opencode exited 3; agent session s'\n1 is kept by the agent; to resume it: zygo opencode -- --session=$'s\'\x0a1'"]
@@ -1324,21 +1360,44 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_resume_command_names_the_config_dir_quoted() { // AU61, PW16; review round 2 finding 2, round 3 findings 1-3
+    fn the_resume_command_names_the_config_dir_quoted() {
+        // AU61, PW16; review round 2 finding 2, round 3 findings 1-3
         let dir = Path::new("/c c/it's");
         assert_eq!(
             resume_command(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), "abc", Some(dir)),
             r"CLAUDE_CONFIG_DIR='/c c/it'\''s' zygo claude -- --resume='abc'"
         );
-        assert_eq!(resume_command(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), "abc", None), "env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'");
-        assert_eq!(resume_command(&MemberRecord::new("opencode".parse::<Agent>().unwrap()), "ses_1", Some(dir)), "zygo opencode -- --session='ses_1'");
         assert_eq!(
-            exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(1, None, false, 1), Exit::Resumable { failed_fast: true }, Some("abc"), None, Some(dir)),
+            resume_command(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), "abc", None),
+            "env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'"
+        );
+        assert_eq!(
+            resume_command(&MemberRecord::new("opencode".parse::<Agent>().unwrap()), "ses_1", Some(dir)),
+            "zygo opencode -- --session='ses_1'"
+        );
+        assert_eq!(
+            exit_lines(
+                &MemberRecord::new("claude-code".parse::<Agent>().unwrap()),
+                &out(1, None, false, 1),
+                Exit::Resumable { failed_fast: true },
+                Some("abc"),
+                None,
+                Some(dir)
+            ),
             [r"zygo: resume of claude session abc failed (exit 1); try: CLAUDE_CONFIG_DIR='/c c/it'\''s' zygo claude -- --resume='abc'"]
         );
         assert_eq!(
-            exit_lines(&MemberRecord::new("claude-code".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, Some("abc"), Some(dir)),
-            [r"zygo: claude exited 3; agent session abc is kept by the agent; to resume it: CLAUDE_CONFIG_DIR='/c c/it'\''s' zygo claude -- --resume='abc'"]
+            exit_lines(
+                &MemberRecord::new("claude-code".parse::<Agent>().unwrap()),
+                &out(3, None, false, 60),
+                Exit::Ended,
+                None,
+                Some("abc"),
+                Some(dir)
+            ),
+            [
+                r"zygo: claude exited 3; agent session abc is kept by the agent; to resume it: CLAUDE_CONFIG_DIR='/c c/it'\''s' zygo claude -- --resume='abc'"
+            ]
         );
         // A control byte: `$'…'` with `\xHH`, so the line stays one line and names the true path.
         assert_eq!(
@@ -1349,7 +1408,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn shell_word_quotes_the_raw_bytes() { // review round 3 finding 3
+    fn shell_word_quotes_the_raw_bytes() {
+        // review round 3 finding 3
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
         let w = |b: &[u8]| shell_word(OsStr::from_bytes(b));
@@ -1444,7 +1504,7 @@ mod tests {
     }
 
     #[test] // M§6, AU84: a name held by another key's record; its own key, a bad stored name and a pane entry with no
-    // record hold none (ML-7 review round 1, F2: the owner of a name is the record, as mail reads it)
+            // record hold none (ML-7 review round 1, F2: the owner of a name is the record, as mail reads it)
     fn name_holder_reads_other_keys_by_au84() {
         let mut a = rec(MemberState::Ended, None);
         a.name = Some("elena".into());
@@ -1464,11 +1524,8 @@ mod tests {
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let l = Launch::new("claude-code".parse::<Agent>().unwrap());
-        let h = |name: Option<&str>, marker: Option<&str>| HandJoin {
-            own_session: None,
-            name: name.map(String::from),
-            marker: marker.map(String::from),
-        };
+        let h =
+            |name: Option<&str>, marker: Option<&str>| HandJoin { own_session: None, name: name.map(String::from), marker: marker.map(String::from) };
         // `kept` is none: `join` makes a new record, which gets the marker name.
         let mut w = ws_with(&[]);
         hand_join(&mut w, k, &l, &start(), &h(None, Some("elena")), &none).unwrap();
@@ -1527,10 +1584,19 @@ mod tests {
         let live = |_: &MemberRecord| Some("01JLLLLLLLLLLLLLLLLLLLLLLL".to_string());
         let cmd = "env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'";
         let res = Some(Conflict::Resumable { id: "abc".into(), command: cmd.into() });
-        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), res);
+        assert_eq!(
+            conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), None, &none),
+            res
+        );
         assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Running, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), res);
-        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), Some("abc"), &none), None); // the printed resume
-        assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), Some("xyz"), &none), res);
+        assert_eq!(
+            conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), Some("abc"), &none),
+            None
+        ); // the printed resume
+        assert_eq!(
+            conflict(&ws_with(&[(k, rec(MemberState::Resumable, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), Some("xyz"), &none),
+            res
+        );
         assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Ended, Some("abc")))]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), None);
         assert_eq!(conflict(&ws_with(&[(k, rec(MemberState::Resumable, None))]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), None);
         assert_eq!(conflict(&ws_with(&[]), k, "claude-code".parse::<Agent>().unwrap(), None, &none), None);
@@ -1543,7 +1609,10 @@ mod tests {
             Some(Conflict::Live { id: "01JLLLLLLLLLLLLLLLLLLLLLLL".into() })
         );
         let other = ws_with(&[("kbbbbbbbb", rec(MemberState::Resumable, Some("abc")))]);
-        assert_eq!(conflict(&other, k, "claude-code".parse::<Agent>().unwrap(), Some("abc"), &none), Some(Conflict::OtherKey { id: "abc".into(), other: "kbbbbbbbb".into() }));
+        assert_eq!(
+            conflict(&other, k, "claude-code".parse::<Agent>().unwrap(), Some("abc"), &none),
+            Some(Conflict::OtherKey { id: "abc".into(), other: "kbbbbbbbb".into() })
+        );
         let ended = ws_with(&[("kbbbbbbbb", rec(MemberState::Ended, Some("abc")))]);
         assert_eq!(conflict(&ended, k, "claude-code".parse::<Agent>().unwrap(), Some("abc"), &none), None);
         let mut c = rec(MemberState::Resumable, Some("abc"));
@@ -1583,7 +1652,8 @@ mod tests {
     }
 
     #[test]
-    fn join_writes_one_record_with_every_start_field() { // decision 3
+    fn join_writes_one_record_with_every_start_field() {
+        // decision 3
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let mut l = Launch::new("claude-code".parse::<Agent>().unwrap());
@@ -1598,10 +1668,7 @@ mod tests {
                 (m.state, m.launch.kind, m.launch.args.clone()),
                 (MemberState::Running, "claude-code".parse::<Agent>().unwrap(), vec!["--model".to_string(), "m".to_string()])
             );
-            assert_eq!(
-                m.pending,
-                Some(Pending { zygo_session: "S1".into(), agent_session: Some("U1".into()), started_at: 7, ..Default::default() })
-            );
+            assert_eq!(m.pending, Some(Pending { zygo_session: "S1".into(), agent_session: Some("U1".into()), started_at: 7, ..Default::default() }));
             assert_eq!(
                 (m.program.clone(), m.zygo_session.clone(), m.agent_session.clone(), m.overrides.clone()),
                 (Some("/b/claude".into()), None, None, None)
@@ -1663,7 +1730,8 @@ mod tests {
     }
 
     #[test]
-    fn live_session_names_the_live_zygo_session() { // S9: the rule of Store::live_launcher, state.rs:588-592
+    fn live_session_names_the_live_zygo_session() {
+        // S9: the rule of Store::live_launcher, state.rs:588-592
         let t = tempfile::tempdir().unwrap();
         let id = "01JLLLLLLLLLLLLLLLLLLLLLLL";
         let d = t.path().join(id);
@@ -1681,14 +1749,16 @@ mod tests {
     }
 
     #[test]
-    fn zygo_binary_is_the_canonical_path_read_before_else_current_exe() { // A1: the rule of ws run (M5)
+    fn zygo_binary_is_the_canonical_path_read_before_else_current_exe() {
+        // A1: the rule of ws run (M5)
         assert_eq!(zygo_binary(&Ok(PathBuf::from("/opt/zygo/bin/zygo"))), PathBuf::from("/opt/zygo/bin/zygo"));
         let failed: std::io::Result<PathBuf> = Err(std::io::Error::other("gone"));
         assert_eq!(zygo_binary(&failed), std::env::current_exe().unwrap());
     }
 
     #[test]
-    fn conflict_reads_pending_agent_sessions_and_the_kind() { // diff review round 2, findings 1 and 2
+    fn conflict_reads_pending_agent_sessions_and_the_kind() {
+        // diff review round 2, findings 1 and 2
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let cc = "claude-code".parse::<Agent>().unwrap();
@@ -1721,7 +1791,8 @@ mod tests {
     }
 
     #[test]
-    fn join_writes_the_own_session_as_pending_agent_session() { // diff review round 2, finding 1
+    fn join_writes_the_own_session_as_pending_agent_session() {
+        // diff review round 2, finding 1
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let mut l = Launch::new("claude-code".parse::<Agent>().unwrap());
@@ -1733,11 +1804,13 @@ mod tests {
         assert!(m.launch.args.is_empty()); // AU30: the session argument is not saved
         let mut w = ws_with(&[]);
         join(&mut w, k, &Launch::new("claude-code".parse::<Agent>().unwrap()), &start(), None, &none).unwrap();
-        assert_eq!(w.members[k].pending.as_ref().and_then(|p| p.agent_session.as_deref()), Some("U1")); // the pre-assign
+        assert_eq!(w.members[k].pending.as_ref().and_then(|p| p.agent_session.as_deref()), Some("U1"));
+        // the pre-assign
     }
 
     #[test]
-    fn join_keeps_the_saved_launch_and_kind_only_for_its_own_resume() { // diff review round 2, findings 2 and 6(b)
+    fn join_keeps_the_saved_launch_and_kind_only_for_its_own_resume() {
+        // diff review round 2, findings 2 and 6(b)
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let mut saved = rec(MemberState::Resumable, Some("abc"));
@@ -1779,7 +1852,11 @@ mod tests {
             let mut l = Launch::new(kind);
             l.args = a.iter().map(|s| s.to_string()).collect();
             record_start(&mut r, &l, &start());
-            assert_eq!((r.launch.events_off, r.launch.args.clone()), (want_off, want_args.iter().map(|s| s.to_string()).collect::<Vec<_>>()), "{kind:?} {a:?}");
+            assert_eq!(
+                (r.launch.events_off, r.launch.args.clone()),
+                (want_off, want_args.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+                "{kind:?} {a:?}"
+            );
             // The `ws run` start of the saved launch: the TUI runs for a saved `attach` or `run --attach` (P12).
             let saved = r.launch.clone();
             record_start(&mut r, &saved, &start());
@@ -1877,7 +1954,8 @@ mod tests {
     }
 
     #[test]
-    fn the_resume_command_reproduces_the_ws_run_launch() { // diff review round 3, findings 1-4; AU61
+    fn the_resume_command_reproduces_the_ws_run_launch() {
+        // diff review round 3, findings 1-4; AU61
         let mut r = saved("claude-code".parse::<Agent>().unwrap());
         r.launch.passthrough = true;
         let flags = "--profile 'p 1' --passthrough --server 'http://127.0.0.1:8080/x'";
@@ -1901,11 +1979,13 @@ mod tests {
     }
 
     #[test]
-    fn an_own_session_pending_id_commits_only_through_a_hook() { // diff review round 3, finding 6
+    fn an_own_session_pending_id_commits_only_through_a_hook() {
+        // diff review round 3, finding 6
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let mut w = ws_with(&[]);
-        join(&mut w, k, &Launch::new("claude-code".parse::<Agent>().unwrap()), &Start { agent_session: None, ..start() }, Some("typo"), &none).unwrap();
+        join(&mut w, k, &Launch::new("claude-code".parse::<Agent>().unwrap()), &Start { agent_session: None, ..start() }, Some("typo"), &none)
+            .unwrap();
         let typed = w.members[k].clone();
         let p = typed.pending.clone().unwrap();
         assert_eq!((p.agent_session.as_deref(), p.own_session), (Some("typo"), true));
@@ -1930,7 +2010,8 @@ mod tests {
     }
 
     #[test]
-    fn undo_start_restores_only_the_exact_written_record() { // diff review round 3, finding 12
+    fn undo_start_restores_only_the_exact_written_record() {
+        // diff review round 3, finding 12
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let mut old = rec(MemberState::Ended, Some("old"));
@@ -1978,7 +2059,8 @@ mod tests {
     }
 
     #[test]
-    fn first_pin_sets_only_an_absent_pin() { // R§7.4 bullet 2 (rewritten), R§12 row
+    fn first_pin_sets_only_an_absent_pin() {
+        // R§7.4 bullet 2 (rewritten), R§12 row
         let p1 = Pin::new("1".repeat(40), "a".repeat(64));
         let p2 = Pin::new("2".repeat(40), "b".repeat(64));
         let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
@@ -1993,7 +2075,8 @@ mod tests {
     }
 
     #[test]
-    fn kept_pin_is_the_pin_of_the_kept_record_only() { // R§7.4 bullet 2 (rewritten): a hand resume, AU94
+    fn kept_pin_is_the_pin_of_the_kept_record_only() {
+        // R§7.4 bullet 2 (rewritten): a hand resume, AU94
         let p = Pin::new("1".repeat(40), "a".repeat(64));
         let mut kept_rec = rec(MemberState::Resumable, Some("abc"));
         kept_rec.launch.definition = Some(p.clone());
@@ -2006,7 +2089,8 @@ mod tests {
     }
 
     #[test]
-    fn record_start_keeps_the_job_and_pin_of_the_saved_launch() { // R§9.3 effect 2, R§7.4 bullet 2; the WD-8 note
+    fn record_start_keeps_the_job_and_pin_of_the_saved_launch() {
+        // R§9.3 effect 2, R§7.4 bullet 2; the WD-8 note
         let p = Pin::new("1".repeat(40), "a".repeat(64));
         let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         r.launch.job = Some("worker".into());

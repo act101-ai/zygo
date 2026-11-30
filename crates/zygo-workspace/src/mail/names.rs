@@ -14,43 +14,25 @@ pub struct Target {
 
 /// Every member in key order, each with its valid name (a stored name that fails AU84 reads as none).
 pub fn members(ws: &Workspace) -> Vec<Target> {
-    ws.members
-        .iter()
-        .map(|(key, rec)| Target {
-            key: key.clone(),
-            name: rec.valid_name().map(String::from),
-        })
-        .collect()
+    ws.members.iter().map(|(key, rec)| Target { key: key.clone(), name: rec.valid_name().map(String::from) }).collect()
 }
 
 /// The targets of `to` (M§8): `all` is every member but the sender; a pane key that is a member is that member;
 /// any other `to` is the members with that valid name, in key order. No target gives `UnknownTarget` with the
 /// valid names, sorted and without duplicates (M§10).
-pub fn resolve(
-    ws: &Workspace,
-    to: &str,
-    sender_key: Option<&str>,
-) -> Result<Vec<Target>, MailError> {
+pub fn resolve(ws: &Workspace, to: &str, sender_key: Option<&str>) -> Result<Vec<Target>, MailError> {
     let all = members(ws);
     if to == "all" {
-        return Ok(all
-            .into_iter()
-            .filter(|t| Some(t.key.as_str()) != sender_key)
-            .collect());
+        return Ok(all.into_iter().filter(|t| Some(t.key.as_str()) != sender_key).collect());
     }
     let found: Vec<Target> = if valid_pane_key(to) && ws.members.contains_key(to) {
         all.iter().filter(|t| t.key == to).cloned().collect()
     } else {
-        all.iter()
-            .filter(|t| t.name.as_deref() == Some(to))
-            .cloned()
-            .collect()
+        all.iter().filter(|t| t.name.as_deref() == Some(to)).cloned().collect()
     };
     if found.is_empty() {
         let known: BTreeSet<String> = all.into_iter().filter_map(|t| t.name).collect();
-        return Err(MailError::UnknownTarget {
-            known: known.into_iter().collect(),
-        });
+        return Err(MailError::UnknownTarget { known: known.into_iter().collect() });
     }
     Ok(found)
 }

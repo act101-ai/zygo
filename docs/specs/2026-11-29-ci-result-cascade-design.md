@@ -98,6 +98,7 @@ It replaces the diff-base logic of the `scope` job (`ci.yml:71-106`: `BASE_REF`,
     +--> premises leg, one for each system with `premises` in its plan
     |        result list -> artifact (always)
     +--> scope-test (always; no record)
+    +--> fmt (always; `cargo fmt --all --check`; not a unit, no record; record does not wait for it)
     |
     v
  record (write token; no checkout; same-repository runs only; never red)
@@ -174,7 +175,7 @@ Today `tests/forbidden_content.rs` is a test target of crate `zygo` (`crates/zyg
 
 The change:
 
-- A new workspace member `zygo-scan` in `crates/zygo-scan/`. It has an empty `src/lib.rs` (cargo needs one target that is not a test) and the test target `forbidden_content`. Its one dependency on a member is the dev-dependency `zygo-config`: the test calls `zygo_config::builtin_patterns()` (`tests/forbidden_content.rs:118,185`). The closure of `zygo-config` is `zygo-config` and `zygo-core`.
+- A new workspace member `zygo-scan` in `crates/zygo-scan/`. It has a `src/lib.rs` with no code, only one empty line, which is the form that rustfmt gives an empty file (cargo needs one target that is not a test) and the test target `forbidden_content`. Its one dependency on a member is the dev-dependency `zygo-config`: the test calls `zygo_config::builtin_patterns()` (`tests/forbidden_content.rs:118,185`). The closure of `zygo-config` is `zygo-config` and `zygo-core`.
 - Its dev-dependencies are `regex`, `sha2`, `hex`, `walkdir`, `tempfile` and `zygo-config`. The test uses `hex::encode` (`tests/forbidden_content.rs:77`), `tempfile::tempdir()` (line 199) and, when git is not available, `walkdir` by its full path (line 52). The scan is not made weaker: it keeps each check that it has today.
 - The `[[test]]` entry leaves `crates/zygo/Cargo.toml`. The other dependencies of `zygo` stay: other tests of `zygo` use `walkdir` (`crates/zygo/tests/decision_gate.rs:300`).
 - The input of the unit is the whole tree: the root tree id. `scope.py` gets a table of whole-tree crates with one entry, `zygo-scan`. The hash of `zygo-scan` is SHA-256 of `SCHEMA` and the root tree id. The root tree id holds each file of the tree, so it also holds the inputs of `zygo-config` and of its closure, as the closure rule of C§6.3 requires.
@@ -287,6 +288,8 @@ One call for each crate **(operator, R1)** has these effects:
 - Each crate is always tested alone, so its features do not depend on the other crates of the plan. Example: `crates/zygo/Cargo.toml:8,47` enables `test-hooks` in five other crates when `zygo` is in the same call. With one call for each crate, the record of `zygo-config` always means the same build.
 - Cost: cargo can build a dependency one more time when two calls need it with different features, and each call has its own start time. The builder measures the time of one full run before and after, and reports it in the build pull request.
 
+**`fmt` job** (no token use, Ubuntu). It runs `cargo fmt --all --check` on each workflow start, with no `needs` and no condition. It is not a unit: it has no hash, no result list and no record, and `record` does not need it. `rustfmt.toml` is an input of no unit but the whole-tree scan; the `rustfmt` component in `rust-toolchain.toml` is in a build input.
+
 ### 6.7 Triggers and release
 
 **D8 (author).**
@@ -294,7 +297,7 @@ One call for each crate **(operator, R1)** has these effects:
 - `ci.yml` gets the trigger `workflow_call`.
 - `release.yml` gets a first job `ci` with `uses: ./.github/workflows/ci.yml` and `permissions: contents: write`. A called workflow cannot hold more permission than the calling job gives, and the `record` job needs the write permission. All other jobs of `ci.yml` stay at `contents: read` (`ci.yml:46-47`).
 - `build` (`release.yml:15`) gets `needs: ci`. The comment at `release.yml:13` changes.
-- On a tag whose units all have records, the call runs `scope`, `scope-test` and `record` only (seconds), and the builds start.
+- On a tag whose units all have records, the call runs `scope`, `scope-test`, `fmt` and `record` only (seconds), and the builds start.
 - On a tag with a unit that has no record, the release tests that unit, then builds. A failed test stops the release. `record` cannot stop it (C§6.6).
 - The `push: main` trigger stays.
 - The concurrency group becomes `ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}` (today `ci.yml:44`). In a called workflow, `github.workflow` is the name of the calling workflow. Thus the release call and the push run on the same commit are in different groups and cannot block or cancel each other. The comment at `ci.yml:40-42` changes: a push run is no longer scoped by a diff.
@@ -305,7 +308,7 @@ Reason: with the filters, a docs-only merge leaves a tree on `main` that no run 
 
 The hash now decides the cost of a docs change:
 
-- `scope`, `scope-test` and `record`: seconds.
+- `scope`, `scope-test`, `fmt` and `record`: seconds.
 - The scan unit on ubuntu, because the tree is new.
 - Only the units that read the changed file. `README.md`: `zygo-proxy` and its dependents. A spec file that a premise script names (C§6.3) or a work node file: `premises`. A file that no table names: no other unit.
 
@@ -361,7 +364,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 **7.2 Docs-only pull request.** The workflow starts (D11). The plan holds the scan unit on ubuntu, and the units that read the changed file, if any. The `test` job runs, and it is short. `record` writes the scan records. After the merge with `main` not moved, the push run finds each record and runs no leg.
 
-**7.3 Second run on the same commit.** All hashes have records. `scope`, `scope-test` and `record` run. No artifact of this attempt exists; a list of an earlier attempt is not read. `record` writes nothing and passes.
+**7.3 Second run on the same commit.** All hashes have records. `scope`, `scope-test`, `fmt` and `record` run. No artifact of this attempt exists; a list of an earlier attempt is not read. `record` writes nothing and passes.
 
 **7.4 One crate fails in the `test` job.** The job continues with the next crates, uploads the list of the crates that passed, and ends red. `record` writes a ref for each line. The failed crate has no line and no record. The other systems are not affected.
 
@@ -439,7 +442,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 | File | Change |
 |---|---|
-| `.github/workflows/ci.yml` | `workflow_call` trigger; no paths filters; new `scope` step and outputs; the `test` job on ubuntu and the matrices of `install` and `premises` from the plan; one cargo call for each crate; result lists; new `record` job; concurrency group; comments. |
+| `.github/workflows/ci.yml` | `workflow_call` trigger; no paths filters; new `scope` step and outputs; the `test` job on ubuntu and the matrices of `install` and `premises` from the plan; one cargo call for each crate; result lists; new `record` job; concurrency group; comments. The `fmt` job of `main` (pull request #311) stays as it is, with no `needs`. |
 | `.github/workflows/ci-prune.yml` | New. The daily deletion of old records (C§6.8). |
 | `.github/workflows/release.yml` | New `ci` job that calls `ci.yml` with `contents: write`; `build` gets `needs: ci`; the comment at line 13. |
 | `scripts/ci/scope.py` | Hashes, record read, plan and table. `SCHEMA`, the whole-tree table and the input lists come in. `SCAN_CRATE`, `select()`, `changed_files()` and the diff modes go away. |
@@ -449,7 +452,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 | `Cargo.toml` | New member `crates/zygo-scan`. |
 | `Cargo.lock` | New package `zygo-scan`. |
 | `crates/zygo-scan/Cargo.toml` | New. Test target `forbidden_content` with `path = "../../tests/forbidden_content.rs"`. |
-| `crates/zygo-scan/src/lib.rs` | New, empty. |
+| `crates/zygo-scan/src/lib.rs` | New; no code, one empty line. |
 | `crates/zygo/Cargo.toml` | Lines 49-51 (the `[[test]]` entry) go away. |
 | `CLAUDE.md` | Line 14 (what CI runs; a docs-only change now starts CI), the crate list (lines 22-31) and line 36 (the owner of the scan test). |
 
@@ -491,14 +494,14 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 "The record exists" means, with refs: `gh api repos/R/git/ref/ci/pass/<system>/<unit>/<hash>/r` exits 0. With the artifact store: `gh api 'repos/R/actions/artifacts?name=pass.<system>.<unit>.<hash>&per_page=100' --jq .total_count` prints 1 or more.
 
-1. Second run. After a green run, `gh run rerun <id>`. In the new attempt, the jobs with the conclusion `success` are `scope`, `scope-test` and `record`, and no other job has a step that ran. The latest `completedAt` minus the earliest `startedAt` of the jobs of that attempt is less than 120 seconds.
+1. Second run. After a green run, `gh run rerun <id>`. In the new attempt, the jobs with the conclusion `success` are `scope`, `scope-test`, `fmt` and `record`, and no other job has a step that ran. The latest `completedAt` minus the earliest `startedAt` of the jobs of that attempt is less than 120 seconds.
 2. One crate. A change to one file in `tools/test-edits/`: the run has one test leg, on Ubuntu, and the log of its `Test` step shows exactly two cargo calls, `-p zygo-scan` and `-p zygo-test-edits`.
 3. Docs. A change to one docs file that no table names: the Ubuntu test leg runs `-p zygo-scan` only, no other test leg runs, and no premises leg runs. A change to `README.md`: the leg also runs `zygo-proxy` and each crate that depends on it.
 4. Failed crate. A commit that makes one test of one crate fail: the record of the failed crate does not exist and the record of each other planned crate exists. The records of the planned `install` and `premises` units of the other systems exist. The run is red.
 5. Bad list. A commit whose test leg adds three lines to its result list (a unit name with `/`, a hash of 10 digits, a unit that is not in the plan): the log of `record` has three "dropped" warnings, the job is green, and `git ls-remote origin 'refs/ci/*'` shows no ref from those lines. The builder removes the commit.
 6. Read method. The log of `scope` shows one `git fetch` for the record read (P2 yes), or at most 21 REST requests (P2 no). It shows no `git ls-remote`.
 7. Write method. The log of `record` shows one `git push` (P1 yes), or uploads (artifact store). No log of the run shows the token.
-8. Called workflow, with nothing published. The build pull request holds a temporary file `.github/workflows/ci-call-probe.yml`: trigger `pull_request`; job `ci` with `uses: ./.github/workflows/ci.yml` and `permissions: contents: write`; job `after` with `needs: ci` and one `echo` step. Check: in an attempt where each unit has a record, the jobs of the called workflow are `scope`, `scope-test` and `record`, and `after` has the conclusion `success`. This decides P3; if P3 is no, `after` passes with the `if` of P3. The builder removes the file in a later commit of the same pull request, before the merge.
+8. Called workflow, with nothing published. The build pull request holds a temporary file `.github/workflows/ci-call-probe.yml`: trigger `pull_request`; job `ci` with `uses: ./.github/workflows/ci.yml` and `permissions: contents: write`; job `after` with `needs: ci` and one `echo` step. Check: in an attempt where each unit has a record, the jobs of the called workflow are `scope`, `scope-test`, `fmt` and `record`, and `after` has the conclusion `success`. This decides P3; if P3 is no, `after` passes with the `if` of P3. The builder removes the file in a later commit of the same pull request, before the merge.
 9. Fork. A pull request from a fork: `record` has the conclusion `skipped`.
 
 ### 11.3 After the merge
@@ -551,3 +554,4 @@ None.
 - 2026-11-30, C§6.3 (how the script gets the ids): one `git cat-file --batch-check` process in place of `git ls-tree HEAD -- <path>...`. Review of the pipeline branch; author's call. Reason: with a folder and a path below it in one list, `git ls-tree` gives no line for the folder, so `crates/zygo`, `crates/zygo-hooks`, `fixtures`, `fixtures/claude-code` and `docs/specs` hashed as `absent`, and a change there changed no hash but the scan.
 - 2026-11-30, C§6.3 (test hash, `premises`), C§6.7 (D11), C§7.21: `zygo-core` takes the whole of `crates/` as an alone input (`client_boundary.rs` reads each `crates/*/src/**/*.rs`); `premises` takes the six spec files that the premise scripts name, not the folder `docs/specs/`. Review of the pipeline branch; author's call. Reason: the first was a missing input (a wrong result); the second was a cost: each change of each spec file started `premises` on two systems.
 - 2026-11-30, C§6.6 (the `test` job step 1, the new `cache` job, the input of `record`), C§7.3: the `test` job reads a shared Rust cache and does not save; a job `cache` builds and saves it on a push to `main`; the download pattern of `record` ends with the run attempt. Review of the pipeline branch; author's call. Reason: with the cascade, `main` did not save a full cache, and the first save for a key fixed a small one.
+- 2026-11-30, C§6.1 (the diagram), C§6.6 (the `fmt` job), C§6.7, C§7.3, C§6.4 and C§9 (`crates/zygo-scan/src/lib.rs` holds one empty line, so the format check passes), C§9, C§11.2 (items 1 and 8; the jobs of a run with all records): `ci.yml` has a job `fmt` that runs `cargo fmt --all --check` on each workflow start. It is not a unit and has no record; `record` does not need it. Author's call. Reason: `main` added the format check (pull request #311); it is short, so it runs each time.

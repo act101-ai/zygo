@@ -9,18 +9,20 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail};
 
-use crate::mail::{self, MAIL_LOCK_WAIT, not_pruned_line};
+use crate::mail::{self, not_pruned_line, MAIL_LOCK_WAIT};
 use crate::mux::{check_path, parse_pane_line, Multiplexer, MuxError, SessionAnswer, UnsafePath};
 use crate::snapshot::OP_WAIT;
 use crate::state::{Pane, PaneKind, Phase, StateError, Store, Workspace};
 use crate::up::{
-    member_live, no_build_plan_line, not_built_line, not_owned, socket_is_private, take_back_plan, unreachable, BuildPane,
-    BuildWindow, Builder, LOADOUT_SIZE,
+    member_live, no_build_plan_line, not_built_line, not_owned, socket_is_private, take_back_plan, unreachable, BuildPane, BuildWindow, Builder,
+    LOADOUT_SIZE,
 };
 
 const WS_OPTION: &str = "@zygo-ws";
 
-fn tmux(e: MuxError) -> anyhow::Error { anyhow!("tmux: {e}") }
+fn tmux(e: MuxError) -> anyhow::Error {
+    anyhow!("tmux: {e}")
+}
 
 /// `phase = up`; the write that sets it clears `build_plan` and `fresh_members` (Round 3 R3-2).
 fn set_up(c: &mut Workspace) {
@@ -170,8 +172,7 @@ fn repair_phase(store: &Store, mux: &dyn Multiplexer, zygo: &Path, ws: Workspace
 /// with the build hold on every window (FIX-29 round 2); then, as `up` does in step 12, the release of the hold and
 /// the read of the dead panes, `phase = up` with the panes that did not fit removed (M1), and one line per dead pane.
 fn building(store: &Store, mux: &dyn Multiplexer, zygo: &Path, ws: &Workspace, err: &mut dyn Write) -> anyhow::Result<()> {
-    let b =
-        Builder { mux, session: &ws.tmux_session, zygo, id: &ws.id, main_root: &ws.main_root, dir: store.dir(), hold: true };
+    let b = Builder { mux, session: &ws.tmux_session, zygo, id: &ws.id, main_root: &ws.main_root, dir: store.dir(), hold: true };
     b.session_setup(true).map_err(tmux)?;
     let mut present: BTreeMap<String, u32> = BTreeMap::new();
     let mut windows: BTreeSet<u32> = BTreeSet::new();
@@ -202,8 +203,14 @@ fn building(store: &Store, mux: &dyn Multiplexer, zygo: &Path, ws: &Workspace, e
 /// The part of [`building`] under the build hold. `held` gets each window before its hold is set.
 #[allow(clippy::too_many_arguments)]
 fn held_build(
-    b: &Builder<'_>, store: &Store, mux: &dyn Multiplexer, ws: &Workspace, present: &BTreeMap<String, u32>,
-    mut windows: BTreeSet<u32>, held: &mut BTreeSet<u32>, err: &mut dyn Write,
+    b: &Builder<'_>,
+    store: &Store,
+    mux: &dyn Multiplexer,
+    ws: &Workspace,
+    present: &BTreeMap<String, u32>,
+    mut windows: BTreeSet<u32>,
+    held: &mut BTreeSet<u32>,
+    err: &mut dyn Write,
 ) -> anyhow::Result<()> {
     for w in &windows {
         held.insert(*w);

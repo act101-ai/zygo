@@ -44,8 +44,12 @@ fn session(home: &Path) -> SessionDir {
 fn run(home: &Path, name: &str, sd: Option<&SessionDir>, stdin: &[u8]) -> (Option<i32>, String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     cmd.args(["hook", name]);
-    cmd.env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home).env("ZYGO_CONFIG", home.join("config.toml"))
-        .env_remove("ZYGO_AGENT").current_dir(home);
+    cmd.env("HOME", home)
+        .env("LOCALAPPDATA", home)
+        .env("APPDATA", home)
+        .env("ZYGO_CONFIG", home.join("config.toml"))
+        .env_remove("ZYGO_AGENT")
+        .current_dir(home);
     match sd {
         Some(s) => cmd.env("ZYGO_SESSION_DIR", &s.root),
         None => cmd.env_remove("ZYGO_SESSION_DIR"),
@@ -117,8 +121,5 @@ fn binary_session_hooks_never_break_the_agent() {
     // subagent input
     let d = tempfile::tempdir().unwrap();
     let sd = session(d.path());
-    assert_eq!(
-        run(d.path(), "session-start", Some(&sd), &fixture("SessionStart-sub.json")),
-        (Some(0), String::new(), String::new())
-    );
+    assert_eq!(run(d.path(), "session-start", Some(&sd), &fixture("SessionStart-sub.json")), (Some(0), String::new(), String::new()));
 }

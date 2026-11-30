@@ -11,8 +11,8 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_hooks::statusline::data::collect;
-use zygo_hooks::statusline::phase::{read, valid_ws_id};
 use zygo_hooks::statusline::phase::{member_read, start, MemberRead};
+use zygo_hooks::statusline::phase::{read, valid_ws_id};
 use zygo_hooks::statusline::render::{render, ColorMode, HudData, IconSet, RenderEnv, Style};
 
 const ID: &str = "0123456789abcdef";
@@ -51,11 +51,12 @@ impl Fx {
 
     /// Writes `view.json`: a member of `ws_id`, or no membership marker.
     fn view(&self, ws_id: Option<&str>) {
-        let workspace = ws_id
-            .map(|id| ViewWorkspace { member: Member { ws_id: id.into(), pane: "kabcd2345".into(), ..Default::default() }, resume_note: None, ..Default::default() });
-        SessionView { session: "S1".into(), workspace, ..Default::default() }
-            .save(&SessionDir::new(self.dir.clone()))
-            .unwrap();
+        let workspace = ws_id.map(|id| ViewWorkspace {
+            member: Member { ws_id: id.into(), pane: "kabcd2345".into(), ..Default::default() },
+            resume_note: None,
+            ..Default::default()
+        });
+        SessionView { session: "S1".into(), workspace, ..Default::default() }.save(&SessionDir::new(self.dir.clone())).unwrap();
     }
 
     /// Writes `<workspaces_dir>/<id>/workspace.json` with no check of `id`; gives the file path.
@@ -141,16 +142,7 @@ fn hostile_ws_id_gives_none_and_reads_no_file() {
     fx.view(Some(ID));
     assert_eq!(fx.read().as_deref(), Some("draining"));
     let abs = fx.t.path().join("abs");
-    let hostile = [
-        "..",
-        "../x",
-        "",
-        "ABC",
-        "0123456789abcdef0",
-        "0123456789ABCDEF",
-        "0123456789abcdef/../0123456789abcdef",
-        abs.to_str().unwrap(),
-    ];
+    let hostile = ["..", "../x", "", "ABC", "0123456789abcdef0", "0123456789ABCDEF", "0123456789abcdef/../0123456789abcdef", abs.to_str().unwrap()];
     for id in hostile {
         // The file that a join of `id` with no check reads.
         fx.state(id, DRAINING);
@@ -305,16 +297,10 @@ fn h14_36_member_session_shows_the_phase_after_the_logo() {
 
     let compact = ansi(&d, Style::Compact, 200);
     assert_eq!(strip(&compact).find(&format!("▌▌▌ {LOGO} ws draining {BRANCH} main")), Some(0), "{compact:?}");
-    assert!(
-        compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31mws draining\x1b[0m \x1b[1;34m{BRANCH} main")),
-        "{compact:?}"
-    );
+    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31mws draining\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
     let verbose = ansi(&d, Style::Verbose, 200);
     assert_eq!(strip(&verbose).find(&format!("▌▌▌ {LOGO}  ws draining   {BRANCH} main")), Some(0), "{verbose:?}");
-    assert!(
-        verbose.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m  \x1b[31mws draining\x1b[0m   \x1b[1;34m{BRANCH} main")),
-        "{verbose:?}"
-    );
+    assert!(verbose.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m  \x1b[31mws draining\x1b[0m   \x1b[1;34m{BRANCH} main")), "{verbose:?}");
 
     // In both styles, at every `COLUMNS`.
     for width in [200, 115, 100, 80, 60, 40, 30, 20] {
@@ -394,11 +380,7 @@ const PANE: &str = "kabcd2345";
 /// A member view of `ws_id`, pane `PANE`, zygo session `session` (in memory; `member_read` reads no `view.json`).
 fn member(session: &str, ws_id: &str) -> SessionView {
     let member = Member { ws_id: ws_id.into(), pane: PANE.into(), ..Default::default() };
-    SessionView {
-        session: session.into(),
-        workspace: Some(ViewWorkspace { member, resume_note: None, ..Default::default() }),
-        ..Default::default()
-    }
+    SessionView { session: session.into(), workspace: Some(ViewWorkspace { member, resume_note: None, ..Default::default() }), ..Default::default() }
 }
 
 /// A version-1 `workspace.json` in phase `up` whose `members` is `{PANE: record}`.
@@ -505,7 +487,7 @@ fn start_rule_pending_of_another_session_gives_the_own_start() {
 }
 
 #[test] // T§2.6, H§7.6 as amended (graph row 65): `collect` takes the phase and the start from one `member_read` of
-// the `view.json` of its session dir. `ZYGO_SESSION_DIR` is not set here: the old `phase::read` call would give no phase.
+        // the `view.json` of its session dir. `ZYGO_SESSION_DIR` is not set here: the old `phase::read` call would give no phase.
 fn collect_run_time_and_phase_come_from_one_member_read() {
     let fx = Fx::new();
     let sd = SessionDir::new(fx.dir.clone());

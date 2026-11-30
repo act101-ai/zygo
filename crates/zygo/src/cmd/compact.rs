@@ -80,10 +80,7 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>, agent: Opt
     }
     let arg = words.join(" ");
     let Some(change) = parse_window(&arg) else {
-        return Err(UsageError(format!(
-            "compact failed: bad value `{arg}`: use <tokens>, <n>k or <n>m from 100k to 10m, on or off"
-        ))
-        .into());
+        return Err(UsageError(format!("compact failed: bad value `{arg}`: use <tokens>, <n>k or <n>m from 100k to 10m, on or off")).into());
     };
     let session = if flag { session } else { env_session }.filter(|s| !s.is_empty());
     let Some(id) = session else {
@@ -94,9 +91,7 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>, agent: Opt
         return Err(UsageError(format!("compact failed: invalid session id {}", esc(id))).into());
     }
     let dir = SessionDir::new(ctx.paths.sessions_dir.join(id));
-    let client = SessionClient::from_session_dir(&dir.root)
-        .map_err(CompactFailed)?
-        .timeout(client_timeout(ctx.slash));
+    let client = SessionClient::from_session_dir(&dir.root).map_err(CompactFailed)?.timeout(client_timeout(ctx.slash));
     let value = match &change {
         Change::Set(w) => CompactOverride::Set(window_text(*w)),
         Change::Clear => CompactOverride::Cleared,
@@ -279,15 +274,9 @@ pub(crate) mod tests {
             usage_text(run(&c, &v(&["600x"]), Some("S1"), None)),
             "compact failed: bad value `600x`: use <tokens>, <n>k or <n>m from 100k to 10m, on or off"
         );
-        assert_eq!(
-            usage_text(run(&c, &v(&["600k"]), None, None)),
-            "compact failed: no session; pass --session <id> or run it inside a zygo session"
-        );
+        assert_eq!(usage_text(run(&c, &v(&["600k"]), None, None)), "compact failed: no session; pass --session <id> or run it inside a zygo session");
         let save = VerbCtx { save: true, ..ctx(d.path(), None) };
-        assert_eq!(
-            usage_text(run(&save, &v(&["600k"]), Some("S1"), None)),
-            "compact failed: compact has no --save; it lasts for this session"
-        );
+        assert_eq!(usage_text(run(&save, &v(&["600k"]), Some("S1"), None)), "compact failed: compact has no --save; it lasts for this session");
     }
 
     #[test]
@@ -314,7 +303,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_server_refusal_cannot_forge_a_line() { // N70: compact.rs:17-21
+    fn a_server_refusal_cannot_forge_a_line() {
+        // N70: compact.rs:17-21
         let d = TempDir::new().unwrap();
         let body = serde_json::json!({ "error": { "type": "bad", "message": "one\ntwo\u{1b}[31m" } }).to_string();
         canned_session(d.path(), "S1", 400, body);
@@ -324,7 +314,8 @@ pub(crate) mod tests {
     } // mutation: `esc` removed from `CompactFailed`'s Display
 
     #[test]
-    fn closed_port_refuses_and_no_port_0_bind_gets_it() { // FX-6, CI run 45557591675
+    fn closed_port_refuses_and_no_port_0_bind_gets_it() {
+        // FX-6, CI run 45557591675
         let port = super::dead_port::closed_port();
         let e = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::ConnectionRefused, "{e}");

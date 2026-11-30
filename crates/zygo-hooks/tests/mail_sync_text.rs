@@ -104,9 +104,16 @@ mod at_session_start {
 
     /// `data_dir` = `<p>/data` is not under `$HOME`, so the state folder is `<p>/data/state`.
     fn paths(p: &Path) -> Paths {
-        Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-            sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-            plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+        Paths {
+            config_file: p.join("config.toml"),
+            cache_dir: p.join("cache"),
+            data_dir: p.join("data"),
+            sessions_dir: p.join("cache/sessions"),
+            marketplaces_dir: p.join("cache/marketplaces"),
+            plugin_store: p.join("data/plugins"),
+            approvals_file: p.join("data/approvals.toml"),
+            usage_db: p.join("data/usage.db"),
+        }
     }
 
     struct Fx {
@@ -177,16 +184,20 @@ mod at_session_start {
     }
 
     fn env(f: &Fx) -> Env {
-        Env { paths: f.paths.clone(), clock: Box::new(At(UNIX_EPOCH + Duration::from_secs(1_800_000_000))),
-            probe: Box::new(NoGit), seam: Box::new(NoSeam), spawner: Box::new(NoChild),
-            wake: Box::new(TmuxWake { tmux: "/dev/null/tmux".into() }), secret_policy: Default::default() }
+        Env {
+            paths: f.paths.clone(),
+            clock: Box::new(At(UNIX_EPOCH + Duration::from_secs(1_800_000_000))),
+            probe: Box::new(NoGit),
+            seam: Box::new(NoSeam),
+            spawner: Box::new(NoChild),
+            wake: Box::new(TmuxWake { tmux: "/dev/null/tmux".into() }),
+            secret_policy: Default::default(),
+        }
     }
 
     /// Writes the member cache of `f` with `hosts`.
     fn cache(f: &Fx, hosts: &[(&str, &[&str])]) {
-        let c = MemberCache {
-            hosts: hosts.iter().map(|(h, ns)| (h.to_string(), ns.iter().map(|n| n.to_string()).collect())).collect(),
-        };
+        let c = MemberCache { hosts: hosts.iter().map(|(h, ns)| (h.to_string(), ns.iter().map(|n| n.to_string()).collect())).collect() };
         write_cache(&SyncPaths::new(&f.paths, ID).unwrap(), &c).unwrap();
     }
 
@@ -195,8 +206,7 @@ mod at_session_start {
     fn text(f: &Fx) -> String {
         let view = SessionView::load(&f.dir).unwrap();
         let mut out = Vec::new();
-        let r = workspace::session_start_with_sync(&json!({}), &f.dir, &view, &f.paths, &f.zygo, &mut out, "TEXT", &env(f))
-            .unwrap();
+        let r = workspace::session_start_with_sync(&json!({}), &f.dir, &view, &f.paths, &f.zygo, &mut out, "TEXT", &env(f)).unwrap();
         match f.agent {
             k if k == "claude-code".parse::<Agent>().unwrap() => {
                 let v: Value = serde_json::from_slice(&out).unwrap();
@@ -221,10 +231,7 @@ mod at_session_start {
         let names: Vec<String> = (0..65).map(|i| format!("m{i}")).collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         cache(&f, &[("b", &refs)]);
-        let c = format!(
-            "Other machines: {}, and 1 more; mail_list lists all; mail them by the full address.",
-            first64(&addrs(65))
-        );
+        let c = format!("Other machines: {}, and 1 more; mail_list lists all; mail them by the full address.", first64(&addrs(65)));
         assert_eq!(text(&f), format!("TEXT\n\n{}", item(Some(&c))));
     }
 
@@ -267,8 +274,7 @@ mod at_session_start {
         cache(&f, &[("b", &["bob"])]);
         let new = mail_dir(&f.paths, ID).join(KEY).join("new");
         fs::create_dir_all(&new).unwrap();
-        fs::write(new.join(format!("01J{:023}.json", 0)), r#"{"from":"bob@b","subject":"s-private","body":"b-private"}"#)
-            .unwrap();
+        fs::write(new.join(format!("01J{:023}.json", 0)), r#"{"from":"bob@b","subject":"s-private","body":"b-private"}"#).unwrap();
         let got = text(&f);
         assert_eq!(got, format!("TEXT\n\n{}\n\nzygo: 1 new messages; read them with mail_read", item(Some(ONE))));
         assert!(!got.contains("private"), "{got}");

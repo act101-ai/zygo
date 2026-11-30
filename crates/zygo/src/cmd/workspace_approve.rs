@@ -6,10 +6,8 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 use anyhow::{anyhow, bail};
+use zygo_config::repo_def::{approve_workspace_in, check_default, repository_loadout, Definition, Files, Stored, SystemGit, Use, REPOSITORY_LOADOUT};
 use zygo_config::Config;
-use zygo_config::repo_def::{
-    approve_workspace_in, check_default, repository_loadout, Definition, Files, Stored, SystemGit, Use, REPOSITORY_LOADOUT,
-};
 use zygo_core::esc;
 use zygo_workspace::identity::workspace_id;
 use zygo_workspace::pool;
@@ -22,8 +20,7 @@ use super::{cwd_error, user_config, UsageError};
 const USAGE: &str = "zygo workspace: usage: workspace approve [--yes] [--digest <hex>]";
 const HEX_USAGE: &str = "zygo workspace: --digest takes 64 hex characters";
 const NOT_A_REPO: &str = "zygo: workspace approve needs a git repository";
-const IN_SESSION: &str =
-    "zygo: approval is not available inside an agent session; run it in your own shell: zygo workspace approve";
+const IN_SESSION: &str = "zygo: approval is not available inside an agent session; run it in your own shell: zygo workspace approve";
 const NOT_APPROVED: &str = "not approved; run zygo workspace approve";
 const QUESTION: &str = "approve these workspace files? [y/N] ";
 const NEXT: &str = "to start it: zygo up (a workspace that exists already: zygo down, then zygo up --reset)";
@@ -98,8 +95,7 @@ pub(crate) fn run(ctx: &VerbCtx, args: &[String], input: &mut dyn BufRead, promp
     let Some((full_ref, files, def)) = read else {
         return Ok(format!("workspace files already approved ({digest})"));
     };
-    let cfg = user_config(&ctx.paths)
-        .map_err(|e| anyhow!("zygo: user config not read ({}); nothing approved", esc(&e.to_string())))?;
+    let cfg = user_config(&ctx.paths).map_err(|e| anyhow!("zygo: user config not read ({}); nothing approved", esc(&e.to_string())))?;
     let home = pool::home();
     let shown_files = show(&co.top, &full_ref, &files, &digest, &def, &cfg, home.as_deref());
     // R§7.1 step 6: with `--yes` the listing is part of the result (stdout); else it and the question go to `prompt`.
@@ -174,11 +170,8 @@ fn summary(def: &Definition, cfg: &Config, home: Option<&Path>) -> Vec<String> {
         out.push(format!("  profile {}: overrides {}; disabled {}", esc(name), list(overrides), list(disabled)));
     }
     // R§9.5: the pool members by the rule of `zygo up` (`up::pool_member`); named in `pool::order`, the text of `zygo up`.
-    let members: Vec<(usize, _)> = panes
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| up::pool_member(p.pool, p.kind.parse::<zygo_core::Agent>().ok(), p.server.as_deref()))
-        .collect();
+    let members: Vec<(usize, _)> =
+        panes.iter().enumerate().filter(|(_, p)| up::pool_member(p.pool, p.kind.parse::<zygo_core::Agent>().ok(), p.server.as_deref())).collect();
     if let Some(text) = cfg.workspace.pool.as_deref().filter(|_| !members.is_empty()) {
         // R§9.5: `zygo up` refuses a pool it cannot expand (`up::pool_unexpanded`), so no member runs in passthrough.
         let dir = match pool::expand(text, home) {
@@ -213,8 +206,7 @@ fn summary(def: &Definition, cfg: &Config, home: Option<&Path>) -> Vec<String> {
 
 /// The listing of R§7.1 step 6 (plan call 9): the folder, the full ref, the read commit, the digest, each file with its
 /// size and its lines through `listing` (4 spaces in), the ignored entries and the summary.
-fn show(folder: &Path, full_ref: &str, files: &Files, digest: &str, def: &Definition, cfg: &Config,
-    home: Option<&Path>) -> String {
+fn show(folder: &Path, full_ref: &str, files: &Files, digest: &str, def: &Definition, cfg: &Config, home: Option<&Path>) -> String {
     let mut out = vec![
         format!("folder: {}", esc(&folder.to_string_lossy())),
         format!("ref: {}", esc(full_ref)),

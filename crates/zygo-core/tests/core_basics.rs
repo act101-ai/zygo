@@ -103,16 +103,15 @@ fn saves_are_atomic_and_private() {
         results: false,
         compact_tool: true,
         navigation: false,
-        trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20,
+        trim_threshold_bytes: 16384,
+        head_lines: 60,
+        tail_lines: 20,
         ..Default::default()
     };
     v.save(&d).unwrap();
     assert_eq!(SessionView::load(&d).unwrap(), v);
     // Only the targets (and the leftover) remain: no temp files.
-    let mut names: Vec<String> = std::fs::read_dir(&d.root)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
+    let mut names: Vec<String> = std::fs::read_dir(&d.root).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
     assert_eq!(names, ["overrides.json", "overrides.json.tmp", "view.json"]);
     #[cfg(unix)]
@@ -284,10 +283,7 @@ fn write_atomic_is_public_sets_0600_and_leaves_no_temp_file() {
     let taken = t.path().join("taken");
     std::fs::create_dir(&taken).unwrap();
     assert!(write_atomic(&taken, b"x").is_err());
-    let mut names: Vec<String> = std::fs::read_dir(t.path())
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
+    let mut names: Vec<String> = std::fs::read_dir(t.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
     assert_eq!(names, ["taken", "workspace.json"]);
 }
@@ -322,10 +318,7 @@ fn session_view_workspace_round_trips_and_is_none_for_an_old_file() {
         ..Default::default()
     };
     let note_clone = note.clone();
-    let v = SessionView {
-        workspace: Some(ViewWorkspace { member: member.clone(), resume_note: Some(note), ..Default::default() }),
-        ..old.clone()
-    };
+    let v = SessionView { workspace: Some(ViewWorkspace { member: member.clone(), resume_note: Some(note), ..Default::default() }), ..old.clone() };
     v.save(&d).unwrap();
     assert_eq!(SessionView::load(&d).unwrap(), v);
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(d.view_json()).unwrap()).unwrap();
@@ -342,18 +335,12 @@ fn session_view_workspace_round_trips_and_is_none_for_an_old_file() {
     );
     // Inputs bound to an agent session (W§9.4): the id is written and read back; an older file reads as none.
     let bound = ResumeNote { agent_session: Some("ses_R".into()), ..note_clone };
-    let vb = SessionView {
-        workspace: Some(ViewWorkspace { member: member.clone(), resume_note: Some(bound), ..Default::default() }),
-        ..old.clone()
-    };
+    let vb = SessionView { workspace: Some(ViewWorkspace { member: member.clone(), resume_note: Some(bound), ..Default::default() }), ..old.clone() };
     vb.save(&d).unwrap();
     assert_eq!(SessionView::load(&d).unwrap(), vb);
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(d.view_json()).unwrap()).unwrap();
     assert_eq!(json["workspace"]["resume_note"]["agent_session"], "ses_R");
-    assert_eq!(
-        serde_json::from_str::<ResumeNote>(r#"{"clean_stop":true,"interrupted":[],"closed_units":[]}"#).unwrap().agent_session,
-        None
-    );
+    assert_eq!(serde_json::from_str::<ResumeNote>(r#"{"clean_stop":true,"interrupted":[],"closed_units":[]}"#).unwrap().agent_session, None);
     // A member with no note: `resume_note` is not in the file.
     let m: ViewWorkspace = serde_json::from_str(r#"{"member":{"ws_id":"w1","pane":"p1"}}"#).unwrap();
     assert_eq!(m, ViewWorkspace { member, resume_note: None, ..Default::default() });
@@ -388,7 +375,8 @@ fn session_view_member_name_that_is_not_a_string_reads_as_none() {
 }
 
 #[test]
-fn session_view_save_keeps_unknown_top_level_fields() { // H1 attempt-2 review round 1, F4 (AU78 pattern)
+fn session_view_save_keeps_unknown_top_level_fields() {
+    // H1 attempt-2 review round 1, F4 (AU78 pattern)
     use zygo_core::session_view::SessionView;
     let t = tempfile::tempdir().unwrap();
     let d = SessionDir::new(t.path().to_path_buf());
@@ -411,7 +399,8 @@ fn session_view_save_keeps_unknown_top_level_fields() { // H1 attempt-2 review r
 }
 
 #[test]
-fn session_view_save_keeps_unknown_nested_fields() { // H1 attempt-2 review round 2, R5 (AU78 pattern)
+fn session_view_save_keeps_unknown_nested_fields() {
+    // H1 attempt-2 review round 2, R5 (AU78 pattern)
     use zygo_core::session_view::SessionView;
     let t = tempfile::tempdir().unwrap();
     let d = SessionDir::new(t.path().to_path_buf());
@@ -432,7 +421,8 @@ fn session_view_save_keeps_unknown_nested_fields() { // H1 attempt-2 review roun
 
 #[test]
 #[ignore = "timing: the FIFO write must end inside a 5 s recv_timeout"]
-fn session_log_appends_lines_and_refuses_links_and_fifos() { // H1 D21: the one session-log writer
+fn session_log_appends_lines_and_refuses_links_and_fifos() {
+    // H1 D21: the one session-log writer
     let t = tempfile::tempdir().unwrap();
     let sd = SessionDir::new(t.path().join("s"));
     sd.create().unwrap();

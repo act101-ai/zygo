@@ -148,13 +148,21 @@ impl<'de> de::Deserializer<'de> for De {
                 let len = a.len();
                 let mut seq = Seq { iter: a.into_iter(), i: 0 };
                 let out = visitor.visit_seq(&mut seq)?;
-                if seq.iter.len() == 0 { Ok(out) } else { Err(de::Error::invalid_length(len, &"fewer elements in array")) }
+                if seq.iter.len() == 0 {
+                    Ok(out)
+                } else {
+                    Err(de::Error::invalid_length(len, &"fewer elements in array"))
+                }
             }
             Value::Table(t) => {
                 let len = t.len();
                 let mut map = Map { iter: t.into_iter(), value: None };
                 let out = visitor.visit_map(&mut map)?;
-                if map.iter.len() == 0 { Ok(out) } else { Err(de::Error::invalid_length(len, &"fewer elements in map")) }
+                if map.iter.len() == 0 {
+                    Ok(out)
+                } else {
+                    Err(de::Error::invalid_length(len, &"fewer elements in map"))
+                }
             }
         }
     }
@@ -178,11 +186,7 @@ impl<'de> de::Deserializer<'de> for De {
         visitor.visit_some(self)
     }
 
-    fn deserialize_newtype_struct<V: de::Visitor<'de>>(
-        self,
-        _name: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, TypeError> {
+    fn deserialize_newtype_struct<V: de::Visitor<'de>>(self, _name: &'static str, visitor: V) -> Result<V::Value, TypeError> {
         visitor.visit_newtype_struct(self)
     }
 
@@ -214,7 +218,7 @@ impl<'de> de::EnumAccess<'de> for Enum {
     type Variant = Enum;
 
     fn variant_seed<V: de::DeserializeSeed<'de>>(self, seed: V) -> Result<(V::Value, Enum), TypeError> {
-        let v = seed.deserialize(self.0.0.clone().into_deserializer()).map_err(|e: TypeError| e.kind("a string"))?;
+        let v = seed.deserialize(self.0 .0.clone().into_deserializer()).map_err(|e: TypeError| e.kind("a string"))?;
         Ok((v, self))
     }
 }
@@ -246,11 +250,7 @@ impl<'de> de::VariantAccess<'de> for Enum {
         de::Deserializer::deserialize_seq(De(v), visitor).map_err(|e| e.kind(n).at(Seg::Key(k)))
     }
 
-    fn struct_variant<V: de::Visitor<'de>>(
-        self,
-        fields: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, TypeError> {
+    fn struct_variant<V: de::Visitor<'de>>(self, fields: &'static [&'static str], visitor: V) -> Result<V::Value, TypeError> {
         let (k, v) = self.0;
         let n = kind(&v);
         de::Deserializer::deserialize_struct(De(v), "", fields, visitor).map_err(|e| e.kind(n).at(Seg::Key(k)))
@@ -349,20 +349,34 @@ sync_gap = "60s"
 [mail.workspace.x]
 sync = "zygo/mail"
 remote = "origin"
-"#.parse().unwrap();
-        for (k, v) in extra { t.insert(k, v); }
+"#
+        .parse()
+        .unwrap();
+        for (k, v) in extra {
+            t.insert(k, v);
+        }
         t
     }
 
     fn cands() -> Vec<Value> {
         vec![
-            Value::String("s".into()), Value::String("".into()), Value::String("monitor".into()),
-            Value::String("env:A".into()), Value::String("anthropic".into()),
-            Value::Integer(0), Value::Integer(-1), Value::Integer(1 << 40), Value::Integer(i64::MAX),
-            Value::Float(1.5), Value::Float(2.0), Value::Boolean(true),
+            Value::String("s".into()),
+            Value::String("".into()),
+            Value::String("monitor".into()),
+            Value::String("env:A".into()),
+            Value::String("anthropic".into()),
+            Value::Integer(0),
+            Value::Integer(-1),
+            Value::Integer(1 << 40),
+            Value::Integer(i64::MAX),
+            Value::Float(1.5),
+            Value::Float(2.0),
+            Value::Boolean(true),
             Value::Datetime("2026-11-18".parse().unwrap()),
             Value::Datetime("2026-11-18T10:00:00Z".parse().unwrap()),
-            Value::Array(vec![]), Value::Array(vec![Value::String("a".into())]), Value::Array(vec![Value::Integer(1)]),
+            Value::Array(vec![]),
+            Value::Array(vec![Value::String("a".into())]),
+            Value::Array(vec![Value::Integer(1)]),
             Value::Table(Table::new()),
             Value::Table([("a".to_string(), Value::Integer(1))].into_iter().collect()),
         ]
@@ -371,15 +385,34 @@ remote = "origin"
     // paths to every node
     fn paths(v: &Value, cur: &mut Vec<Seg>, out: &mut Vec<Vec<Seg>>) {
         match v {
-            Value::Table(t) => for (k, x) in t { cur.push(Seg::Key(k.clone())); out.push(cur.clone()); paths(x, cur, out); cur.pop(); },
-            Value::Array(a) => for (i, x) in a.iter().enumerate() { cur.push(Seg::Index(i)); out.push(cur.clone()); paths(x, cur, out); cur.pop(); },
+            Value::Table(t) => {
+                for (k, x) in t {
+                    cur.push(Seg::Key(k.clone()));
+                    out.push(cur.clone());
+                    paths(x, cur, out);
+                    cur.pop();
+                }
+            }
+            Value::Array(a) => {
+                for (i, x) in a.iter().enumerate() {
+                    cur.push(Seg::Index(i));
+                    out.push(cur.clone());
+                    paths(x, cur, out);
+                    cur.pop();
+                }
+            }
             _ => {}
         }
     }
 
     fn get_mut<'a>(v: &'a mut Value, p: &[Seg]) -> &'a mut Value {
         let mut c = v;
-        for s in p { c = match s { Seg::Key(k) => c.as_table_mut().unwrap().get_mut(k).unwrap(), Seg::Index(i) => &mut c.as_array_mut().unwrap()[*i] }; }
+        for s in p {
+            c = match s {
+                Seg::Key(k) => c.as_table_mut().unwrap().get_mut(k).unwrap(),
+                Seg::Index(i) => &mut c.as_array_mut().unwrap()[*i],
+            };
+        }
         c
     }
 
@@ -390,7 +423,11 @@ remote = "origin"
         match (&a, &b) {
             (Ok(x), Ok(y)) if x == y => {}
             (Err(_), Err(_)) => {}
-            _ => diffs.push(format!("{what}: toml={:?} typed={:?}", a.as_ref().map(|_| "ok").map_err(|e| e.to_string().replace('\n', " ")), b.as_ref().map(|_| "ok").map_err(|e| e.what.clone()))),
+            _ => diffs.push(format!(
+                "{what}: toml={:?} typed={:?}",
+                a.as_ref().map(|_| "ok").map_err(|e| e.to_string().replace('\n', " ")),
+                b.as_ref().map(|_| "ok").map_err(|e| e.what.clone())
+            )),
         }
     }
 
@@ -401,14 +438,21 @@ remote = "origin"
         *get_mut(&mut v, p) = Value::String("zz_none".into());
         let Err(e) = from_value::<Config>(v) else { return Vec::new() };
         let Some(list) = e.what.strip_prefix("expected one of ") else { return Vec::new() };
-        if e.path != p { return Vec::new() }
+        if e.path != p {
+            return Vec::new();
+        }
         let names: Vec<String> = list.split('`').skip(1).step_by(2).map(String::from).collect();
         let one = |k: &str, x: Value| -> Table { [(k.to_string(), x)].into_iter().collect() };
         let mut out = Vec::new();
         for name in &names {
             for x in [
-                Value::Table(Table::new()), Value::Array(vec![]), Value::Integer(1), Value::String("s".into()),
-                Value::Boolean(true), Value::Array(vec![Value::Integer(1)]), Value::Table(one("a", Value::Integer(1))),
+                Value::Table(Table::new()),
+                Value::Array(vec![]),
+                Value::Integer(1),
+                Value::String("s".into()),
+                Value::Boolean(true),
+                Value::Array(vec![Value::Integer(1)]),
+                Value::Table(one("a", Value::Integer(1))),
             ] {
                 out.push(one(name, x));
             }
@@ -443,11 +487,21 @@ remote = "origin"
             let (last, parent) = p.split_last().unwrap();
             let mut v = root.clone();
             let par = get_mut(&mut v, parent);
-            match last { Seg::Key(k) => { par.as_table_mut().unwrap().remove(k); } Seg::Index(i) => { par.as_array_mut().unwrap().remove(*i); } }
+            match last {
+                Seg::Key(k) => {
+                    par.as_table_mut().unwrap().remove(k);
+                }
+                Seg::Index(i) => {
+                    par.as_array_mut().unwrap().remove(*i);
+                }
+            }
             cmp(&v, &format!("{p:?} deleted"), &mut diffs, &mut n);
             // unknown key into tables
             let mut v = root.clone();
-            if let Some(t) = get_mut(&mut v, p).as_table_mut() { t.insert("zz_unknown".into(), Value::Integer(1)); cmp(&v, &format!("{p:?} +unknown"), &mut diffs, &mut n); }
+            if let Some(t) = get_mut(&mut v, p).as_table_mut() {
+                t.insert("zz_unknown".into(), Value::Integer(1));
+                cmp(&v, &format!("{p:?} +unknown"), &mut diffs, &mut n);
+            }
             // a unit enum as a table: one key per variant with an empty, a non-empty and a scalar value, and two keys
             for t in enum_tables(&root, p) {
                 let mut v = root.clone();
@@ -456,7 +510,9 @@ remote = "origin"
             }
         }
         eprintln!("cases {n}, diffs {}", diffs.len());
-        for d in diffs.iter().take(40) { eprintln!("{d}"); }
+        for d in diffs.iter().take(40) {
+            eprintln!("{d}");
+        }
         assert!(diffs.is_empty());
     }
 

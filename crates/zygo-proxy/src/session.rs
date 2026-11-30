@@ -481,23 +481,14 @@ impl Sessions {
             },
             None => None,
         };
-        let model_of = |role: &str, r: &Role| {
-            profile.as_ref().and_then(|p| p.overrides.get(role)).cloned().unwrap_or_else(|| r.model.clone())
-        };
+        let model_of = |role: &str, r: &Role| profile.as_ref().and_then(|p| p.overrides.get(role)).cloned().unwrap_or_else(|| r.model.clone());
         let roles: BTreeMap<String, Role> = c
             .role
             .iter()
             .filter(|(name, _)| !profile.as_ref().is_some_and(|p| p.disabled.contains(name)))
             .map(|(name, r)| (name.clone(), Role { model: model_of(name, r), ..r.clone() }))
             .collect();
-        let models = c
-            .catalog
-            .view()
-            .models
-            .into_iter()
-            .filter(|(_, v)| v.dialects.contains(&dialect))
-            .map(|(id, _)| id)
-            .collect();
+        let models = c.catalog.view().models.into_iter().filter(|(_, v)| v.dialects.contains(&dialect)).map(|(id, _)| id).collect();
         let config = SessionConfig {
             main_role: c.main_role.clone(),
             roles,
@@ -507,8 +498,7 @@ impl Sessions {
         };
 
         // §16.1 A1 and its N10 note; C4.
-        let kept: Vec<StoredValue> =
-            req.stored_values.into_iter().filter(|v| v.expose().len() >= MIN_VALUE_BYTES).collect();
+        let kept: Vec<StoredValue> = req.stored_values.into_iter().filter(|v| v.expose().len() >= MIN_VALUE_BYTES).collect();
         let mut redaction_note = None;
         let compiled = match compile_with_store(&c.redaction, &kept) {
             Ok(x) => Ok(x),
@@ -518,9 +508,7 @@ impl Sessions {
             }
             Err(e) => Err(e),
         }
-        .map_err(|_| {
-            ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_redaction_unavailable", "redaction patterns do not build")
-        })?;
+        .map_err(|_| ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_redaction_unavailable", "redaction patterns do not build"))?;
         drop(kept);
         let redaction = Redaction {
             compiled,

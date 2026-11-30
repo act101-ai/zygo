@@ -19,9 +19,23 @@ const B: &str = "version = 1\nlayout = \"even-vertical\"\n";
 fn git_cmd(dir: &Path, args: &[&str]) -> Command {
     let empty = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut c = Command::new("git");
-    c.env("GIT_CONFIG_GLOBAL", empty).env("GIT_CONFIG_NOSYSTEM", "1")
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-               "-c", "core.autocrlf=false", "-c", "core.protectNTFS=false", "-C"]).arg(dir).args(args);
+    c.env("GIT_CONFIG_GLOBAL", empty)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "core.protectNTFS=false",
+            "-C",
+        ])
+        .arg(dir)
+        .args(args);
     c
 }
 
@@ -35,7 +49,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// `hash-object -w --stdin` of `bytes` in `dir`; returns the blob id.
 fn blob(dir: &Path, bytes: &[u8]) -> String {
     let mut child = git_cmd(dir, &["hash-object", "-w", "--stdin"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("git on PATH");
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("git on PATH");
     child.stdin.take().unwrap().write_all(bytes).unwrap();
     let o = child.wait_with_output().unwrap();
     assert!(o.status.success(), "hash-object: {}", String::from_utf8_lossy(&o.stderr));
@@ -51,7 +69,11 @@ fn commit_files(dir: &Path, ents: &[(&str, &[u8])]) {
     git(dir, &["commit", "-q", "-m", "c"]);
 }
 
-struct Fx { _t: tempfile::TempDir, w: PathBuf, c: PathBuf }
+struct Fx {
+    _t: tempfile::TempDir,
+    w: PathBuf,
+    c: PathBuf,
+}
 
 /// `o.git` (bare), `w` with a `README` seed commit and then `ents` (not empty), pushed; `c` cloned `--no-checkout`.
 fn fx(ents: &[(&str, &[u8])]) -> Fx {
@@ -78,13 +100,7 @@ fn head(c: &Path) -> String {
 }
 
 fn ws(text: &str) -> Files {
-    Files {
-        full_ref: None,
-        commit: "a".repeat(40),
-        workspace: Some(text.as_bytes().to_vec()),
-        profiles: BTreeMap::new(),
-        ignored: Vec::new(),
-    }
+    Files { full_ref: None, commit: "a".repeat(40), workspace: Some(text.as_bytes().to_vec()), profiles: BTreeMap::new(), ignored: Vec::new() }
 }
 
 fn d(text: &str) -> String {
@@ -102,7 +118,11 @@ fn store(f: &Fx) -> PathBuf {
 /// The counting runner: records each call; with `fail`, every call is `Err("tool not found")`; else `SystemGit`.
 /// With `swap = Some((n, bytes))`, once `n` reads have started (`roots()`), a `cat-file blob` call gives `bytes`.
 #[derive(Default)]
-struct Cnt { calls: RefCell<Vec<Vec<String>>>, fail: bool, swap: Option<(usize, &'static [u8])> }
+struct Cnt {
+    calls: RefCell<Vec<Vec<String>>>,
+    fail: bool,
+    swap: Option<(usize, &'static [u8])>,
+}
 
 impl Cnt {
     /// One `symbolic-ref` call per `read_default`.
@@ -128,7 +148,10 @@ impl GitRunner for Cnt {
         }
         let mut o = SystemGit.git(top, args, Instant::now() + Duration::from_secs(600))?;
         if let Some((n, bytes)) = self.swap
-            && self.roots() >= n && args.len() >= 2 && args[0] == "cat-file" && args[1] == "blob"
+            && self.roots() >= n
+            && args.len() >= 2
+            && args[0] == "cat-file"
+            && args[1] == "blob"
         {
             o.stdout = bytes.to_vec();
         }
@@ -144,12 +167,16 @@ fn absent_unread_invalid() {
     let fail = Cnt { fail: true, ..Cnt::default() };
     assert_eq!(repo_def::check_default(&f.c, ID, &s, &fail), Use::Unread { why: "git symbolic-ref: tool not found".into() });
     let f = fx(&[(".zygo", b"x")]);
-    assert_eq!(repo_def::check_default(&f.c, ID, &s, &Cnt::default()),
-               Use::Invalid { full_ref: Some(MAIN.into()), commit: head(&f.c), why: ".zygo is not a directory".into(), workspace: false });
+    assert_eq!(
+        repo_def::check_default(&f.c, ID, &s, &Cnt::default()),
+        Use::Invalid { full_ref: Some(MAIN.into()), commit: head(&f.c), why: ".zygo is not a directory".into(), workspace: false }
+    );
     let f = fx(&[(".zygo/workspace.toml", b"version = 2\n")]);
     let why = repo_def::parse(&ws("version = 2\n")).unwrap_err();
-    assert_eq!(repo_def::check_default(&f.c, ID, &store(&f), &Cnt::default()),
-               Use::Invalid { full_ref: Some(MAIN.into()), commit: head(&f.c), why, workspace: true });
+    assert_eq!(
+        repo_def::check_default(&f.c, ID, &store(&f), &Cnt::default()),
+        Use::Invalid { full_ref: Some(MAIN.into()), commit: head(&f.c), why, workspace: true }
+    );
     // WD-16 review F4: an invalid profile with no `.zygo/workspace.toml` is an invalid read without one.
     let f = fx(&[(".zygo/profiles/rust.toml", b"prompt = \"x\"\n")]);
     let u = repo_def::check_default(&f.c, ID, &store(&f), &Cnt::default());
@@ -219,8 +246,10 @@ fn pinned_gone_unread_and_other_digest() {
     let gone = git(&f.w, &["rev-parse", "HEAD"]);
     assert_eq!(repo_def::check_pinned(&f.c, ID, &Pin::new(gone, d(B)), &s, &Cnt::default()), PinnedUse::Gone);
     let fail = Cnt { fail: true, ..Cnt::default() };
-    assert_eq!(repo_def::check_pinned(&f.c, ID, &Pin::new(c.clone(), d(A)), &s, &fail),
-               PinnedUse::Unread { why: "git ls-tree: tool not found".into() });
+    assert_eq!(
+        repo_def::check_pinned(&f.c, ID, &Pin::new(c.clone(), d(A)), &s, &fail),
+        PinnedUse::Unread { why: "git ls-tree: tool not found".into() }
+    );
     // Both digests are stored; the read at c gives d(A), so a pin of d(B) at c is not approved.
     assert_eq!(repo_def::check_pinned(&f.c, ID, &Pin::new(c.clone(), d(B)), &s, &Cnt::default()), PinnedUse::NotApproved);
     // The seed commit has no .zygo/ (Read::Absent): never Approved.

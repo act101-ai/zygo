@@ -117,20 +117,14 @@ fn working_tree_file_changes_nothing() {
     assert_eq!(p.level(Guard::Claims), Level::Monitor);
     assert_eq!(p.describe(), "repo policy: defaults");
 
-    let r = repo(
-        Some("version = 1\n[guards]\nclaims = \"notify\"\n"),
-        Some("version = 1\n[guards]\nclaims = \"enforce\"\n"),
-    );
+    let r = repo(Some("version = 1\n[guards]\nclaims = \"notify\"\n"), Some("version = 1\n[guards]\nclaims = \"enforce\"\n"));
     assert_eq!(policy("", r.path()).level(Guard::Claims), Level::Notify);
 }
 
 #[test]
 #[ignore = "timing: the .zygo.toml git read has the 2 s zygo-config GIT_BOUND; a timeout drops the file"]
 fn min_level_raises() {
-    let r = repo(
-        Some("version = 1\n[guards]\nmin_level = \"monitor\"\nclaims = \"monitor\"\nnavigation = \"enforce\"\n"),
-        None,
-    );
+    let r = repo(Some("version = 1\n[guards]\nmin_level = \"monitor\"\nclaims = \"monitor\"\nnavigation = \"enforce\"\n"), None);
     let p = policy("[guards]\nmin_level = \"notify\"\n", r.path());
     assert_eq!(p.level(Guard::Claims), Level::Notify);
     assert_eq!(p.level(Guard::Scope), Level::Notify);
@@ -164,13 +158,8 @@ fn session_override_is_shown_and_floor_refused() {
     let m2 = merged("[guards]\nmin_level = \"notify\"\n", r.path());
     let mut o2 = Overrides::default();
     o2.guards.insert("claims".into(), "monitor".into());
-    assert_eq!(
-        m2.with_overrides(&o2).unwrap_err(),
-        Refusal::BelowFloor { guard: "claims".into(), min: Level::Notify }
-    );
-    assert!(Policy::resolve(&m2, r.path())
-        .describe()
-        .starts_with(&format!("repo policy: {}@main", r.path().display())));
+    assert_eq!(m2.with_overrides(&o2).unwrap_err(), Refusal::BelowFloor { guard: "claims".into(), min: Level::Notify });
+    assert!(Policy::resolve(&m2, r.path()).describe().starts_with(&format!("repo policy: {}@main", r.path().display())));
 }
 
 #[test]
@@ -190,10 +179,7 @@ fn guard_names_and_fixed_levels() {
     for (g, n) in names {
         assert_eq!(g.name(), n);
     }
-    assert_eq!(
-        Guard::CONFIGURED.map(Guard::name),
-        ["claims", "scope", "navigation", "output", "trailers", "repeat", "dispositions"]
-    );
+    assert_eq!(Guard::CONFIGURED.map(Guard::name), ["claims", "scope", "navigation", "output", "trailers", "repeat", "dispositions"]);
 
     let r = repo(Some("version = 1\n[guards]\nclaims = \"monitor\"\n"), None);
     let p = policy("[guards]\nmin_level = \"enforce\"\n", r.path());
@@ -273,10 +259,7 @@ fn dispositions_min_level_lifts_monitor() {
     assert_eq!(Policy::resolve(&merged_no_git(user), r.path()).level(Guard::Dispositions), Level::Notify);
     let mut o = Overrides::default();
     o.guards.insert("dispositions".into(), "monitor".into());
-    assert_eq!(
-        merged_no_git(user).with_overrides(&o).unwrap_err(),
-        Refusal::BelowFloor { guard: "dispositions".into(), min: Level::Notify }
-    );
+    assert_eq!(merged_no_git(user).with_overrides(&o).unwrap_err(), Refusal::BelowFloor { guard: "dispositions".into(), min: Level::Notify });
 }
 
 #[test]
@@ -287,9 +270,6 @@ fn dispositions_from_repo_file() {
     assert_eq!(p.level(Guard::Dispositions), Level::Notify);
     assert_eq!(
         p.describe(),
-        line(
-            r.path(),
-            "claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions notify"
-        )
+        line(r.path(), "claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions notify")
     );
 }

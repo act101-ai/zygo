@@ -10,13 +10,21 @@ use std::time::Duration;
 use zygo_config::{ContentConfig, RedactionConfig};
 use zygo_core::Agent;
 use zygo_redact::cache::{CachePool, SESSION_CAP_BYTES};
-use zygo_redact::content::{admits, builtin_classifier_calls, filter, filter_with_trie, set_lookup_delay, ContentFindings, Layout, Shape, CLASSIFIER};
+use zygo_redact::content::{
+    admits, builtin_classifier_calls, filter, filter_with_trie, set_lookup_delay, ContentFindings, Layout, Shape, CLASSIFIER,
+};
 use zygo_redact::{compile, Compiled, SessionCache};
 
 const R: &str = "🤬";
-fn cc() -> Shape { Shape { layout: Layout::Messages, agent: "claude-code".parse::<Agent>().unwrap() } }
-fn oc() -> Shape { Shape { layout: Layout::Messages, agent: "opencode".parse::<Agent>().unwrap() } }
-fn resp() -> Shape { Shape { layout: Layout::Input, agent: "claude-code".parse::<Agent>().unwrap() } }
+fn cc() -> Shape {
+    Shape { layout: Layout::Messages, agent: "claude-code".parse::<Agent>().unwrap() }
+}
+fn oc() -> Shape {
+    Shape { layout: Layout::Messages, agent: "opencode".parse::<Agent>().unwrap() }
+}
+fn resp() -> Shape {
+    Shape { layout: Layout::Input, agent: "claude-code".parse::<Agent>().unwrap() }
+}
 const LONG: Duration = Duration::from_secs(10);
 
 /// Invented words with chosen classifier categories and severities.
@@ -203,7 +211,10 @@ fn command_arguments_filtered_in_q6_captures() {
     let mut b = q6("tracer-one");
     let f = run(&mut b, cc(), &c);
     let m = &b["messages"][0]["content"];
-    assert_eq!(m[0]["text"], "<command-message>echo-a</command-message>\n<command-name>/echo-a</command-name>\n<command-args>🤬 one</command-args>\n");
+    assert_eq!(
+        m[0]["text"],
+        "<command-message>echo-a</command-message>\n<command-name>/echo-a</command-name>\n<command-args>🤬 one</command-args>\n"
+    );
     assert_eq!(m[1]["text"], "Command A body. Arguments here: 🤬 one. End of A.\n");
     assert_eq!(f.counts, counts(&[("content_profane", 2)]));
     let mut b = q6("tracer-two");

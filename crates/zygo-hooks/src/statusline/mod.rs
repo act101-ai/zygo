@@ -26,12 +26,7 @@ pub const BOUND: Duration = Duration::from_secs(3);
 /// The style of this call (AU1, H§8): `statusline` of `overrides.json`, else `statusline_style` of `view.json`, else
 /// `compact`. A value other than `compact` or `verbose` is ignored at its layer.
 pub fn style(overrides: &Overrides, view: Option<&SessionView>) -> Style {
-    overrides
-        .statusline
-        .as_deref()
-        .and_then(Style::parse)
-        .or_else(|| view.and_then(|v| Style::parse(&v.statusline_style)))
-        .unwrap_or_default()
+    overrides.statusline.as_deref().and_then(Style::parse).or_else(|| view.and_then(|v| Style::parse(&v.statusline_style))).unwrap_or_default()
 }
 
 /// `999`, `412k` (floor), `1m`, `1.2m`, `1b`, `1.2b` (tenths, floor; H§6.6).
@@ -97,8 +92,7 @@ mod tests {
         let db = t.path().join("usage.db");
         {
             let st = Store::open(&db).unwrap();
-            st.insert_trim(&TrimRow { session: "S1".into(), stored_bytes: 100_000, view_bytes: 7_840, ..Default::default() })
-                .unwrap();
+            st.insert_trim(&TrimRow { session: "S1".into(), stored_bytes: 100_000, view_bytes: 7_840, ..Default::default() }).unwrap();
         }
         assert_eq!(trimmed(&db, "S1"), Some(92_160));
         assert_eq!(trimmed(&db, "other"), Some(0));

@@ -19,12 +19,15 @@ use zygo_core::ids::valid_member_name;
 use zygo_core::paths::Paths;
 
 use crate::identity::{valid_name, valid_pane_key, valid_ws_id, workspace_id};
-use crate::mail::{self, MAIL_LOCK_WAIT, mail_dir, names, store as mail_store};
+use crate::mail::{self, mail_dir, names, store as mail_store, MAIL_LOCK_WAIT};
 use crate::mux::tmux::Tmux;
 use crate::mux::{check_path, session_target, Multiplexer, MuxError, SessionAnswer, BOUND, UNSAFE_PATH_MESSAGE};
 use crate::repair::check_saved_socket;
 use crate::snapshot;
-use crate::state::{list_all, lock_file, read_state_capped, take_lock, StateBytes, MemberRecord, MemberState, OpLock, PaneKind, Phase, StateError, Store, Taken, Workspace};
+use crate::state::{
+    list_all, lock_file, read_state_capped, take_lock, MemberRecord, MemberState, OpLock, PaneKind, Phase, StateBytes, StateError, Store, Taken,
+    Workspace,
+};
 use crate::up::{check_server, find_checkout, fire, member_live, server, socket_is_private, Exit, GIT_BOUND};
 
 /// The git bound of `status`, so `/zygo:workspace` fits the 4.5 s hook bound (D12, D23).
@@ -60,13 +63,19 @@ fn kind(path: &Path) -> Kind {
 }
 
 /// The kind of the state folder of `id`.
-fn state_kind(paths: &Paths, id: &str) -> Kind { kind(&paths.workspaces_dir().join(id)) }
+fn state_kind(paths: &Paths, id: &str) -> Kind {
+    kind(&paths.workspaces_dir().join(id))
+}
 
 /// Whether `workspace.json` of `dir` is larger than [`STATE_MAX`].
-fn too_large(dir: &Path) -> bool { fs::metadata(dir.join("workspace.json")).is_ok_and(|m| m.len() > STATE_MAX) }
+fn too_large(dir: &Path) -> bool {
+    fs::metadata(dir.join("workspace.json")).is_ok_and(|m| m.len() > STATE_MAX)
+}
 
 /// The `TooLarge` error of the state file of `dir` (FIX-17 Round 2 F1).
-fn too_large_err(dir: &Path) -> StateError { StateError::TooLarge { path: dir.join("workspace.json") } }
+fn too_large_err(dir: &Path) -> StateError {
+    StateError::TooLarge { path: dir.join("workspace.json") }
+}
 
 /// [`Store::read`] with the cap of [`STATE_MAX`]: a larger file is `TooLarge` (Round 2 R6; FIX-17 Round 2 F1). The
 /// store reads with the same cap, so this check agrees with it.
@@ -159,14 +168,14 @@ pub mod testing {
     use crate::mux::Multiplexer;
 
     /// The `ls` rows with an injected multiplexer per socket and an injected clock.
-    pub fn list_by(
-        paths: &Paths, no_tmux: bool, mux_of: &dyn Fn(&Path) -> Box<dyn Multiplexer>, now: &dyn Fn() -> Instant,
-    ) -> Vec<ListRow> {
+    pub fn list_by(paths: &Paths, no_tmux: bool, mux_of: &dyn Fn(&Path) -> Box<dyn Multiplexer>, now: &dyn Fn() -> Instant) -> Vec<ListRow> {
         super::list_by(paths, no_tmux, mux_of, now)
     }
 }
 
-fn say(w: &mut dyn Write, line: &str) { let _ = writeln!(w, "{line}"); }
+fn say(w: &mut dyn Write, line: &str) {
+    let _ = writeln!(w, "{line}");
+}
 
 /// FIX-30: the error of `forget`: the AU54 refusal (exit 2, as `up`, `down` and `attach`) or any other line (exit 1).
 enum ForgetError {
@@ -175,7 +184,9 @@ enum ForgetError {
 }
 
 impl From<String> for ForgetError {
-    fn from(line: String) -> ForgetError { ForgetError::Line(line) }
+    fn from(line: String) -> ForgetError {
+        ForgetError::Line(line)
+    }
 }
 
 impl ForgetError {
@@ -199,10 +210,7 @@ fn exit_code(e: &ForgetError) -> i32 {
 /// of `$TMUX` is not the state's fault, so its line is the AU54 line alone.
 fn unsafe_socket(store: &Store, saved: bool) -> ForgetError {
     if saved {
-        ForgetError::Unsafe(format!(
-            "{UNSAFE_PATH_MESSAGE}; remove {} by hand to forget this workspace",
-            esc(&store.dir().display().to_string())
-        ))
+        ForgetError::Unsafe(format!("{UNSAFE_PATH_MESSAGE}; remove {} by hand to forget this workspace", esc(&store.dir().display().to_string())))
     } else {
         ForgetError::Unsafe(UNSAFE_PATH_MESSAGE.to_string())
     }
@@ -232,12 +240,14 @@ enum Seen {
 
 /// The reason of a failed call (D11).
 fn reason_of(e: &MuxError) -> &'static str {
-    if matches!(e, MuxError::TimedOut) { "tmux timed out" } else { "tmux error" }
+    if matches!(e, MuxError::TimedOut) {
+        "tmux timed out"
+    } else {
+        "tmux error"
+    }
 }
 
-fn list_by(
-    paths: &Paths, no_tmux: bool, mux_of: &dyn Fn(&Path) -> Box<dyn Multiplexer>, now: &dyn Fn() -> Instant,
-) -> Vec<ListRow> {
+fn list_by(paths: &Paths, no_tmux: bool, mux_of: &dyn Fn(&Path) -> Box<dyn Multiplexer>, now: &dyn Fn() -> Instant) -> Vec<ListRow> {
     let start = now();
     let may_call = || now() + BOUND <= start + LIST_DEADLINE;
     let mut all = list_all(paths);
@@ -249,7 +259,15 @@ fn list_by(
         let ws = match r {
             Ok(ws) => ws,
             Err(_) => {
-                rows.push(ListRow { id: id.clone(), name: id, main_root: None, state: ListState::Unreadable, agents: None, clients: None, unread: None });
+                rows.push(ListRow {
+                    id: id.clone(),
+                    name: id,
+                    main_root: None,
+                    state: ListState::Unreadable,
+                    agents: None,
+                    clients: None,
+                    unread: None,
+                });
                 continue;
             }
         };
@@ -289,7 +307,10 @@ fn list_by(
 /// The session check of one row (D8, D11): no call without tmux, without a known server, on a socket that fails AU54,
 /// on a failed socket, on a socket whose folder is missing or that fails AU62, or past the deadline.
 fn ask(
-    ws: &Workspace, no_tmux: bool, failed: &mut BTreeMap<PathBuf, &'static str>, mux_of: &dyn Fn(&Path) -> Box<dyn Multiplexer>,
+    ws: &Workspace,
+    no_tmux: bool,
+    failed: &mut BTreeMap<PathBuf, &'static str>,
+    mux_of: &dyn Fn(&Path) -> Box<dyn Multiplexer>,
     may_call: &dyn Fn() -> bool,
 ) -> Seen {
     if no_tmux {
@@ -398,10 +419,7 @@ fn state_word(s: MemberState) -> &'static str {
 pub fn status(paths: &Paths, cwd: &Path, zygo_workspace: Option<&OsStr>) -> anyhow::Result<String> {
     let (id, by_env) = match zygo_workspace {
         Some(v) => {
-            let id = v
-                .to_str()
-                .filter(|s| valid_ws_id(s))
-                .ok_or_else(|| anyhow!("invalid workspace id {}", esc(&v.to_string_lossy())))?;
+            let id = v.to_str().filter(|s| valid_ws_id(s)).ok_or_else(|| anyhow!("invalid workspace id {}", esc(&v.to_string_lossy())))?;
             (id.to_string(), true)
         }
         None => {
@@ -449,7 +467,9 @@ fn remove_tree(path: &Path) -> std::io::Result<()> {
 }
 
 /// The folder name a state directory is renamed to before it is removed (D16, D26).
-fn tombstone(paths: &Paths, id: &str) -> PathBuf { paths.workspaces_dir().join(format!(".forget-{id}-{}", std::process::id())) }
+fn tombstone(paths: &Paths, id: &str) -> PathBuf {
+    paths.workspaces_dir().join(format!(".forget-{id}-{}", std::process::id()))
+}
 
 /// The entries of `dir` with their names and whether each is a real folder (a link is not followed).
 fn entries_of(dir: &Path) -> Vec<(String, PathBuf, bool)> {
@@ -549,11 +569,8 @@ pub fn named<'a>(
     name: &str,
     in_checkout: bool,
 ) -> Result<Option<&'a Workspace>, String> {
-    let named: Vec<&Workspace> = all
-        .iter()
-        .filter_map(|(_, r)| r.as_ref().ok().filter(|w| w.name == name))
-        .filter(|w| state_kind(paths, &w.id) == Kind::Real)
-        .collect();
+    let named: Vec<&Workspace> =
+        all.iter().filter_map(|(_, r)| r.as_ref().ok().filter(|w| w.name == name)).filter(|w| state_kind(paths, &w.id) == Kind::Real).collect();
     match named[..] {
         [] => Ok(None),
         [ws] => Ok(Some(ws)),
@@ -622,9 +639,14 @@ fn find(paths: &Paths, arg: &str, for_pane: bool) -> Result<Found, Exit> {
 /// step 4, FX-28): `Err(reason)` refuses with `zygo: cannot forget <label>: <reason>` (exit 1, nothing deleted).
 #[allow(clippy::too_many_arguments)]
 pub fn forget(
-    paths: &Paths, tmux: &Path, tmux_env: Option<&OsStr>, name: &str,
+    paths: &Paths,
+    tmux: &Path,
+    tmux_env: Option<&OsStr>,
+    name: &str,
     before_remove: &mut dyn FnMut(&Workspace) -> Result<bool, String>,
-    before_rename: &mut dyn FnMut(&Workspace) -> Result<(), String>, out: &mut dyn Write, err: &mut dyn Write,
+    before_rename: &mut dyn FnMut(&Workspace) -> Result<(), String>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> i32 {
     sweep(paths);
     match forget_run(paths, tmux, tmux_env, name, before_remove, before_rename) {
@@ -640,7 +662,10 @@ pub fn forget(
 }
 
 fn forget_run(
-    paths: &Paths, tmux: &Path, tmux_env: Option<&OsStr>, arg: &str,
+    paths: &Paths,
+    tmux: &Path,
+    tmux_env: Option<&OsStr>,
+    arg: &str,
     before_remove: &mut dyn FnMut(&Workspace) -> Result<bool, String>,
     before_rename: &mut dyn FnMut(&Workspace) -> Result<(), String>,
 ) -> Result<String, ForgetError> {
@@ -769,7 +794,9 @@ fn forget_link(paths: &Paths, id: &str) -> Result<String, String> {
 }
 
 /// Whether no tmux can run here: then no session exists, and the session check is skipped (D15, D17).
-fn no_tmux(tmux: &Path) -> bool { matches!(Tmux::new(tmux.to_path_buf(), None).version(), Err(MuxError::Spawn { .. })) }
+fn no_tmux(tmux: &Path) -> bool {
+    matches!(Tmux::new(tmux.to_path_buf(), None).version(), Err(MuxError::Spawn { .. }))
+}
 
 /// D15: a live launcher, a socket that fails AU62, the workspace's own session, or a tmux error refuses; FIX-30: the
 /// socket of the session check (saved or from `$TMUX`) that fails AU54 refuses with exit 2, right before that call.
@@ -796,9 +823,7 @@ fn check_readable(store: &Store, ws: &Workspace, tmux: &Path, tmux_env: Option<&
         SessionAnswer::Gone => Ok(()),
         SessionAnswer::Error { message } => Err(ForgetError::Line(format!("zygo: tmux: {message}"))),
         SessionAnswer::Exists => match mux.show_session_option(&ws.tmux_session, WS_OPTION) {
-            Ok(Some(v)) if v == ws.id => {
-                Err(ForgetError::Line(format!("zygo: {} is running; run zygo down -- {} first", ws.name, ws.name)))
-            }
+            Ok(Some(v)) if v == ws.id => Err(ForgetError::Line(format!("zygo: {} is running; run zygo down -- {} first", ws.name, ws.name))),
             Ok(_) => Ok(()),
             Err(e) => Err(ForgetError::Line(format!("zygo: tmux: {e}"))),
         },
@@ -810,9 +835,7 @@ fn check_readable(store: &Store, ws: &Workspace, tmux: &Path, tmux_env: Option<&
 /// empty.
 fn check_invalid(store: &Store, id: &str, tmux: &Path, tmux_env: Option<&OsStr>) -> Result<Workspace, ForgetError> {
     let refuse = |reason: &str| {
-        format!(
-            "zygo: workspace {id} not forgotten: {reason}; its state cannot be read, so repair it with zygo up --reset in its checkout"
-        )
+        format!("zygo: workspace {id} not forgotten: {reason}; its state cannot be read, so repair it with zygo up --reset in its checkout")
     };
     // Round 2 R6, FIX-17 Round 2 F1, F2: one capped read; a file over 1 MiB may be from a newer zygo and is refused.
     let v = raw_json(store.dir()).map_err(|e| format!("zygo: {e}"))?.unwrap_or(serde_json::Value::Null);
@@ -832,12 +855,7 @@ fn check_invalid(store: &Store, id: &str, tmux: &Path, tmux_env: Option<&OsStr>)
     };
     let mut probe = Workspace::new(id);
     probe.name = name.to_string();
-    probe.main_root = v
-        .get("main_root")
-        .and_then(|m| m.as_str())
-        .map(PathBuf::from)
-        .filter(|m| m.is_absolute())
-        .unwrap_or_default();
+    probe.main_root = v.get("main_root").and_then(|m| m.as_str()).map(PathBuf::from).filter(|m| m.is_absolute()).unwrap_or_default();
     probe.members = members;
     if let Some(key) = store.live_launcher(&probe) {
         return Err(ForgetError::Line(refuse(&format!("a member launcher is live (pane {})", esc(&key)))));
@@ -868,9 +886,7 @@ fn check_invalid(store: &Store, id: &str, tmux: &Path, tmux_env: Option<&OsStr>)
 /// `<state>/mail/lock`; each taker checks that ([`crate::state::lock_is_at`]) and finds no workspace, whatever a
 /// `zygo up` of the same id wrote after `op` was released (FX-24 review R2 F3). On an early return the parameters drop
 /// in reverse order, `mail` before `op`, too.
-fn remove(
-    paths: &Paths, store: &Store, id: &str, label: &str, op: OpLock, mail: Option<FileLock>,
-) -> Result<String, String> {
+fn remove(paths: &Paths, store: &Store, id: &str, label: &str, op: OpLock, mail: Option<FileLock>) -> Result<String, String> {
     let cannot = |e: &dyn fmt::Display| format!("zygo: cannot forget {label}: {e}");
     let lock = match lock_file(&store.dir().join("lock"), snapshot::OP_WAIT) {
         Ok(Some(f)) => f,
@@ -881,10 +897,8 @@ fn remove(
     let tomb = tombstone(paths, id);
     fs::rename(store.dir(), &tomb).map_err(|e| cannot(&e))?;
     let cache = paths.workspace_cache_dir().join(id);
-    let cache_left = fire(store.dir(), "forget_before_cache")
-        .map_err(|e| e.to_string())
-        .and_then(|()| remove_tree(&cache).map_err(|e| e.to_string()))
-        .err();
+    let cache_left =
+        fire(store.dir(), "forget_before_cache").map_err(|e| e.to_string()).and_then(|()| remove_tree(&cache).map_err(|e| e.to_string())).err();
     drop(lock);
     drop(mail);
     drop(op);
@@ -899,9 +913,7 @@ fn remove(
 
 /// `zygo ws forget-pane <key>` (W§12, D18-D20): the workspace named `name`, else the one of the checkout of `cwd`. It
 /// removes the member record, the pane caches and the maildir `mail/<key>/` (M§5). Exit 0 with `zygo: forgot pane <key> of <name>` on `out`, or exit 1 with one line on `err`.
-pub fn forget_pane(
-    paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, key: &str, out: &mut dyn Write, err: &mut dyn Write,
-) -> i32 {
+pub fn forget_pane(paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, key: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     match forget_pane_run(paths, tmux, name, cwd, key) {
         Ok(line) => {
             say(out, &line);
@@ -917,7 +929,13 @@ pub fn forget_pane(
 /// zygo ws name <key> <name> (M§6, W§7.3)
 #[allow(clippy::too_many_arguments)]
 pub fn rename_member(
-    paths: &Paths, tmux: &Path, workspace: Option<&str>, cwd: &Path, key: &str, new_name: &str, out: &mut dyn Write,
+    paths: &Paths,
+    tmux: &Path,
+    workspace: Option<&str>,
+    cwd: &Path,
+    key: &str,
+    new_name: &str,
+    out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
     match rename_run(paths, tmux, workspace, cwd, key, new_name) {
@@ -932,17 +950,12 @@ pub fn rename_member(
     }
 }
 
-fn rename_run(
-    paths: &Paths, tmux: &Path, workspace: Option<&str>, cwd: &Path, key: &str, new_name: &str,
-) -> Result<String, String> {
+fn rename_run(paths: &Paths, tmux: &Path, workspace: Option<&str>, cwd: &Path, key: &str, new_name: &str) -> Result<String, String> {
     if !valid_pane_key(key) {
         return Err(format!("zygo: invalid pane key {}", esc(key)));
     }
     if !valid_member_name(new_name) {
-        return Err(format!(
-            "zygo: bad name `{}`: use ^[a-z][a-z0-9-]{{0,31}}$, not all, cli, zygo or a pane key",
-            esc(new_name)
-        ));
+        return Err(format!("zygo: bad name `{}`: use ^[a-z][a-z0-9-]{{0,31}}$, not all, cli, zygo or a pane key", esc(new_name)));
     }
     let ws = pane_workspace(paths, workspace, cwd, NO_FOLDER_WS)?;
     let label = ws.name;
@@ -1105,8 +1118,8 @@ fn forget_pane_run(paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, k
     // removal has finished its last link, and a later one cannot resolve the key. It runs also when mail/<key> does not
     // exist yet (a delivery in flight can still make it). A folder is removed with its contents, a link as a link and
     // any other entry as itself. A lock held for the whole bound leaves the maildir for the next run (exit 1).
-    let removed = pane_maildir(paths, &id, key)
-        .and_then(|_| mail::remove_maildir(&store, key, MAIL_LOCK_WAIT).map(|_| ()).map_err(|e| e.to_string()));
+    let removed =
+        pane_maildir(paths, &id, key).and_then(|_| mail::remove_maildir(&store, key, MAIL_LOCK_WAIT).map(|_| ()).map_err(|e| e.to_string()));
     if let Err(e) = removed {
         first.get_or_insert(cannot(&e));
     }
@@ -1202,9 +1215,7 @@ pub fn pane_cache_create(paths: &Paths, id: &str, sub: &str, key: &str) -> Resul
         at = at.join(part);
         let c = name(OsStr::new(part), &at)?;
         // SAFETY: `dir` is an open folder descriptor and `c` a NUL-terminated name in it.
-        if unsafe { libc::mkdirat(dir.as_raw_fd(), c.as_ptr(), 0o700) } != 0
-            && std::io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST)
-        {
+        if unsafe { libc::mkdirat(dir.as_raw_fd(), c.as_ptr(), 0o700) } != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST) {
             return Err(last(&at));
         }
         // SAFETY: as above; `O_NOFOLLOW` refuses a link at `part`.

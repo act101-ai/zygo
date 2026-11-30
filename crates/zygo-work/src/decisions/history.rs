@@ -22,17 +22,12 @@ pub fn trailer_commits(top: &Path, id: &str, limit: usize) -> Result<Vec<(String
         Err(RunError::Failed) if unborn_head(top, deadline) => return Ok(Vec::new()),
         Err(e) => return Err(format!("zygo decision: commits left out: git log {}", e.reason())),
     };
-    Ok(out
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(h, s)| (h.to_string(), s.to_string()))
-        .collect())
+    Ok(out.lines().filter_map(|l| l.split_once('\t')).map(|(h, s)| (h.to_string(), s.to_string())).collect())
 }
 
 /// Whether HEAD of `top` has no commit yet: `top` is a repository (`git rev-parse --git-dir` succeeds) and
 /// `git rev-parse --verify -q HEAD` fails. This does not depend on the wording of git's messages, which changes
 /// between versions; a missing directory or a non-repository fails the first call, so its error is kept.
 fn unborn_head(top: &Path, deadline: Instant) -> bool {
-    git_run(top, &["rev-parse", "--git-dir"], deadline).is_ok()
-        && git_run(top, &["rev-parse", "--verify", "-q", "HEAD"], deadline).is_err()
+    git_run(top, &["rev-parse", "--git-dir"], deadline).is_ok() && git_run(top, &["rev-parse", "--verify", "-q", "HEAD"], deadline).is_err()
 }

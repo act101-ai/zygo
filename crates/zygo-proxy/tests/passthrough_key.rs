@@ -43,9 +43,7 @@ fn with_headers(ctype: &str, extra: &[(&str, &str)]) -> String {
 fn pair(d: Dialect, agent: Agent) -> (Harness, &'static str, Value) {
     let h = Harness::start(d, agent, "");
     match d {
-        Dialect::Anthropic => {
-            (h, M, json!({"model":MODEL,"max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}))
-        }
+        Dialect::Anthropic => (h, M, json!({"model":MODEL,"max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]})),
         _ => (h, R, codex_request("turn-with-reasoning")),
     }
 }
@@ -169,10 +167,8 @@ fn non_2xx_over_copy_max_is_502() {
 fn count_tokens_non_2xx_has_no_key() {
     let h = Harness::start(Dialect::Anthropic, "claude-code".parse::<Agent>().unwrap(), "");
     let k = h.provider_key().to_string();
-    let up = serde_json::to_vec(
-        &json!({"type":"error","error":{"type":"authentication_error","message":format!("invalid x-api-key: {k}")}}),
-    )
-    .unwrap();
+    let up =
+        serde_json::to_vec(&json!({"type":"error","error":{"type":"authentication_error","message":format!("invalid x-api-key: {k}")}})).unwrap();
     h.reply_with(401, JSON, up.clone());
     let (s, _, b) = h.post(CT, &json!({"model":MODEL,"messages":[{"role":"user","content":"hi"}]}));
     assert_eq!(s.as_u16(), 401);
@@ -186,10 +182,7 @@ fn count_tokens_non_2xx_has_no_key() {
 fn messages_stream_error_event_has_no_key() {
     for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         stream_is_redacted(Dialect::Anthropic, agent, |k| {
-            sse(&[
-                message_start(),
-                json!({"type":"error","error":{"type":"overloaded_error","message":format!("upstream key {k} rejected")}}),
-            ])
+            sse(&[message_start(), json!({"type":"error","error":{"type":"overloaded_error","message":format!("upstream key {k} rejected")}})])
         });
     }
 }
@@ -226,9 +219,7 @@ fn event_name_after_data_has_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
         stream_is_redacted(d, "opencode".parse::<Agent>().unwrap(), |k| {
             let mut up = sse(&[first(d)]);
-            up.extend_from_slice(
-                format!("data: {{\"error\":{{\"type\":\"overloaded_error\",\"message\":\"{k}\"}}}}\nevent: error\n\n").as_bytes(),
-            );
+            up.extend_from_slice(format!("data: {{\"error\":{{\"type\":\"overloaded_error\",\"message\":\"{k}\"}}}}\nevent: error\n\n").as_bytes());
             up
         });
     }
@@ -240,9 +231,7 @@ fn bare_cr_lines_have_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
         stream_is_redacted(d, "opencode".parse::<Agent>().unwrap(), |k| {
             let mut up = sse(&[first(d)]);
-            up.extend_from_slice(
-                format!("event: error\rdata: {{\"type\":\"error\",\"error\":{{\"message\":\"{k}\"}}}}\r\r").as_bytes(),
-            );
+            up.extend_from_slice(format!("event: error\rdata: {{\"type\":\"error\",\"error\":{{\"message\":\"{k}\"}}}}\r\r").as_bytes());
             up
         });
     }
@@ -254,9 +243,7 @@ fn crlf_lines_have_no_key() {
     for d in [Dialect::Anthropic, Dialect::Openai] {
         stream_is_redacted(d, "opencode".parse::<Agent>().unwrap(), |k| {
             let mut up = text_stream(d, &format!("echo {k}"));
-            up.extend_from_slice(
-                format!("event: error\ndata: {{\"type\":\"error\",\"error\":{{\"message\":\"{k}\"}}}}\n\n").as_bytes(),
-            );
+            up.extend_from_slice(format!("event: error\ndata: {{\"type\":\"error\",\"error\":{{\"message\":\"{k}\"}}}}\n\n").as_bytes());
             String::from_utf8(up).unwrap().replace('\n', "\r\n").into_bytes()
         });
     }
@@ -331,11 +318,7 @@ fn error_line_over_hold_max_has_no_key() {
         let (h, path, body) = pair(d, "opencode".parse::<Agent>().unwrap());
         let k = h.provider_key().to_string();
         let message = format!("{} {k}", "x".repeat(HOLD_MAX));
-        let err = if d == Dialect::Anthropic {
-            json!({"type":"error","error":{"type":"api_error","message":message}})
-        } else {
-            failed(&message)
-        };
+        let err = if d == Dialect::Anthropic { json!({"type":"error","error":{"type":"api_error","message":message}}) } else { failed(&message) };
         let up = sse(&[first(d), err, json!({"type":"message_stop"})]);
         h.reply_with(200, SSE, up.clone());
         let (s, _, b) = h.post(path, &body);
@@ -376,11 +359,7 @@ fn header_with_key_is_dropped() {
                 codex_request("turn-with-reasoning")
             };
             let ctype = with_headers(SSE, &[("x-echo-key", &format!("Bearer {k}")), ("x-other", "kept")]);
-            let up = if status == 200 {
-                text_stream(d, "hello")
-            } else {
-                br#"{"error":{"type":"invalid_request_error","message":"no"}}"#.to_vec()
-            };
+            let up = if status == 200 { text_stream(d, "hello") } else { br#"{"error":{"type":"invalid_request_error","message":"no"}}"#.to_vec() };
             h.reply_with(status, &ctype, up);
             let (s, hd, b) = h.post(path, &body);
             let tag = format!("{d:?} {path} {status}");

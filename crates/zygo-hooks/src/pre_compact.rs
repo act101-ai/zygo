@@ -40,8 +40,7 @@ pub fn run_in(dir: Option<&SessionDir>) -> anyhow::Result<HookOutput> {
 /// `reinject/<agent_id>` when `agent_id` passes the work-log agent-name rule (1-64 of `[A-Za-z0-9_-]`, the rule of
 /// `zygo_work::log::check_agent`); else `None`.
 pub fn flag_path(dir: &SessionDir, agent_id: &str) -> Option<PathBuf> {
-    let ok = (1..=64).contains(&agent_id.len())
-        && agent_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    let ok = (1..=64).contains(&agent_id.len()) && agent_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     ok.then(|| dir.reinject().join(agent_id))
 }
 

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ulid::Ulid;
-use zygo_core::file_lock::{FileLock, Mode as LockMode, NotLocked, TryLockError};
 use zygo_config::{sync_for, Config, LoadContext, SyncOff, SyncSettings};
+use zygo_core::file_lock::{FileLock, Mode as LockMode, NotLocked, TryLockError};
 use zygo_work::repo::Flow;
 use zygo_workspace::mail::{names, store, Delivery, MailError, Message, MAIL_LOCK_WAIT};
 use zygo_workspace::state::{lock_is_at, Store, Workspace};
@@ -22,8 +22,8 @@ use crate::import::{self, Target};
 use crate::outbox::NoticeError;
 use crate::prune::{self, Pruned};
 use crate::public;
-use crate::secret::{self, Outcome};
 use crate::registry::{write_cache, Ack, MemberCache, Registry, ACK_ENTRIES_MAX, MEMBERS_MAX};
+use crate::secret::{self, Outcome};
 use crate::state::{self, State, SyncPaths};
 
 /// S§8.3 step 4: the deadline of one pass.
@@ -121,11 +121,15 @@ pub(crate) enum Fail {
 }
 
 impl From<Crash> for Fail {
-    fn from(c: Crash) -> Fail { Fail::Crash(c.0) }
+    fn from(c: Crash) -> Fail {
+        Fail::Crash(c.0)
+    }
 }
 
 impl From<BranchError> for Fail {
-    fn from(e: BranchError) -> Fail { stop(branch_check(&e)) }
+    fn from(e: BranchError) -> Fail {
+        stop(branch_check(&e))
+    }
 }
 
 /// FX-40 review, S§8.3 step 15, S§9 Push: the `push` stop of a push or prune that one push URL took and another did
@@ -173,8 +177,7 @@ pub fn run_with(env: &Env, ws_id: &str, mode: Mode, opts: &Opts) -> Result<Repor
 /// `Env::secret_policy`. Only the `test-hooks` feature builds it; production code calls [`run_with`].
 #[cfg(feature = "test-hooks")]
 #[doc(hidden)]
-pub fn run_with_deadline(env: &Env, ws_id: &str, mode: Mode, opts: &Opts, pass_deadline: Duration)
-    -> Result<Report, SyncError> {
+pub fn run_with_deadline(env: &Env, ws_id: &str, mode: Mode, opts: &Opts, pass_deadline: Duration) -> Result<Report, SyncError> {
     sync_passes(env, ws_id, mode, opts, pass_deadline)
 }
 
@@ -274,7 +277,9 @@ impl Ctx<'_> {
         }
     }
 
-    pub(crate) fn log(&self, line: &str) { self.store.log_error(line) }
+    pub(crate) fn log(&self, line: &str) {
+        self.store.log_error(line)
+    }
 
     /// S§8.3 step 3 (MS-21 review F1, R2-2, R2-3): under the lock `lock`, before any write. `Forgotten`: `zygo ws
     /// forget` ran while this sync waited: (unix) `lock` is no longer the file at `mail/sync/lock` (the forget
@@ -294,8 +299,7 @@ impl Ctx<'_> {
             Err(_) => Recheck::Unreadable,
             Ok(Some(ws))
                 if same_dir
-                    && (&ws.id, &ws.name, &ws.common_dir, &ws.main_root)
-                        == (&self.ws.id, &self.ws.name, &self.ws.common_dir, &self.ws.main_root) =>
+                    && (&ws.id, &ws.name, &ws.common_dir, &ws.main_root) == (&self.ws.id, &self.ws.name, &self.ws.common_dir, &self.ws.main_root) =>
             {
                 Recheck::Same
             }
@@ -319,11 +323,15 @@ enum Recheck {
 }
 
 /// S§8.3 step 1: the stop of a workspace record that cannot be read (no write, exit 0 for a child).
-fn record_error() -> SyncError { SyncError::Stopped { line: GATE_RECORD_LINE.into(), check: "workspace" } }
+fn record_error() -> SyncError {
+    SyncError::Stopped { line: GATE_RECORD_LINE.into(), check: "workspace" }
+}
 
 /// S§8.3 step 3 (MS-21 review F1): the stop of a CLI sync whose workspace was forgotten. It writes nothing: no
 /// `errors.log` line and no `state.json` (the state folder is gone, and a write would make it again).
-fn forgotten_error() -> SyncError { SyncError::Stopped { line: FORGOTTEN_LINE.into(), check: "forgotten" } }
+fn forgotten_error() -> SyncError {
+    SyncError::Stopped { line: FORGOTTEN_LINE.into(), check: "forgotten" }
+}
 
 /// S§8.3 step 3: the end of a sync whose workspace was forgotten: `report` with no line (child), or
 /// [`forgotten_error`] (CLI).
@@ -344,9 +352,7 @@ fn gate<'a>(env: &'a Env, ws_id: &'a str) -> Result<Ctx<'a>, SyncError> {
     let sp = SyncPaths::new(&env.paths, ws_id).map_err(|_| record())?;
     let Ok(Some(ws)) = store.read() else { return Err(record()) };
     let ctx = LoadContext { paths: env.paths.clone(), repo: Some(ws.main_root.clone()), team: None };
-    let cfg = zygo_config::load(&ctx)
-        .map_err(|_| SyncError::Stopped { line: GATE_CONFIG_LINE.into(), check: "config" })?
-        .config;
+    let cfg = zygo_config::load(&ctx).map_err(|_| SyncError::Stopped { line: GATE_CONFIG_LINE.into(), check: "config" })?.config;
     let s = sync_for(&cfg, &ws.name).map_err(SyncError::Off)?;
     let state_dir = open_state_dir(store.dir()).map_err(|_| record())?;
     Ok(Ctx { env, ws_id, sp, store, ws, state_dir, cfg, s })
@@ -481,28 +487,23 @@ fn pass(c: &Ctx, report: &mut Report, first: bool, forced: bool, pass_deadline: 
         // FX-30: the entries of an earlier run, read before this pass's first import records any.
         let first_round = carried.is_none();
         let carried = carried.get_or_insert_with(|| st.pending_wake.clone());
-        identity::check(&meta, host, &identity, &st, &env.paths, c.ws_id)
-            .map_err(|s| Fail::Stop { line: s.line(), check: s.check_name() })?;
+        identity::check(&meta, host, &identity, &st, &env.paths, c.ws_id).map_err(|s| Fail::Stop { line: s.line(), check: s.check_name() })?;
         if promote(&mut st, &meta, &identity) {
             state::save(sp, &st).map_err(|_| stop("state"))?;
         }
         let mut cache = MemberCache::default();
         for (h, r) in &meta.registries {
-            if let Ok(reg) = &r.value && reg.identity != identity {
+            if let Ok(reg) = &r.value
+                && reg.identity != identity
+            {
                 cache.hosts.insert(h.clone(), reg.members.clone());
             }
         }
         write_cache(sp, &cache).map_err(|_| stop("members"))?;
         let own = own_hosts(&meta, &identity, host);
-        let own_ack: BTreeSet<Ulid> = own.iter()
-            .filter_map(|h| own_ack(&meta, h, &identity))
-            .flat_map(|a| a.imported.iter().copied())
-            .collect();
-        let targets: Vec<Target> = names::members(&c.ws).into_iter()
-            .filter_map(|t| Some(Target { name: t.name?, pane_key: t.key }))
-            .collect();
-        let imp = import::run(sp, &c.store, wt, &tip, &own, &targets, &own_ack, &mut taken, c.cfg.mail.max_unread,
-            deadline, &*env.seam, &mut log)?;
+        let own_ack: BTreeSet<Ulid> = own.iter().filter_map(|h| own_ack(&meta, h, &identity)).flat_map(|a| a.imported.iter().copied()).collect();
+        let targets: Vec<Target> = names::members(&c.ws).into_iter().filter_map(|t| Some(Target { name: t.name?, pane_key: t.key })).collect();
+        let imp = import::run(sp, &c.store, wt, &tip, &own, &targets, &own_ack, &mut taken, c.cfg.mail.max_unread, deadline, &*env.seam, &mut log)?;
         acked.extend(imp.acked.iter().copied());
         // The import wrote its `pending_wake` entries to `state.json`; this round's later saves of `st` keep them.
         st.pending_wake = state::load(sp).map_err(|_| stop("state"))?.pending_wake;
@@ -525,8 +526,7 @@ fn pass(c: &Ctx, report: &mut Report, first: bool, forced: bool, pass_deadline: 
         let mut notified = Notified::default();
         // FX-40 review: while the push URLs may differ (`push_split`), a file at the tip is not taken as pushed.
         let split = st.push_split;
-        let (mut changes, sent) = outbox(c, &tip, fetched.then_some(&meta), split, (deadline, pass_end),
-            &mut notified)?;
+        let (mut changes, sent) = outbox(c, &tip, fetched.then_some(&meta), split, (deadline, pass_end), &mut notified)?;
         notified.keys.sort();
         notified.keys.dedup();
         wake(c, notified.read.as_ref(), &notified.keys);
@@ -591,17 +591,12 @@ fn pass(c: &Ctx, report: &mut Report, first: bool, forced: bool, pass_deadline: 
 /// the note `prune skipped (<check>)`: the pass ends as without a prune (D11). A failed branch-name or `ZYGO-MAIL`
 /// check stops the pass (S-C3). A root that one push URL took and another did not (`Split`) stops the pass with the
 /// `push` stop (S§9 Push, FX-40 review F2).
-fn prune_step(c: &Ctx, report: &mut Report, base: &str, meta: &TipMeta, identity: &str, forced: bool,
-    deadline: Instant) -> Result<(), Fail> {
+fn prune_step(c: &Ctx, report: &mut Report, base: &str, meta: &TipMeta, identity: &str, forced: bool, deadline: Instant) -> Result<(), Fail> {
     // FX-40 review, S§9 Push: no prune while the push URLs may hold different branches.
     if state::load(&c.sp).map_err(|_| stop("state"))?.push_split {
         return Ok(());
     }
-    let own_len = own_hosts(meta, identity, &c.s.host).iter()
-        .filter_map(|h| own_ack(meta, h, identity))
-        .map(|a| a.imported.len())
-        .max()
-        .unwrap_or(0);
+    let own_len = own_hosts(meta, identity, &c.s.host).iter().filter_map(|h| own_ack(meta, h, identity)).map(|a| a.imported.len()).max().unwrap_or(0);
     let pruned = match prune::due(&c.sp.worktree, base, own_len, forced, deadline) {
         Ok(false) => return Ok(()),
         Ok(true) => {
@@ -656,8 +651,14 @@ pub(crate) fn public_check(c: &Ctx, report: &mut Report, deadline: Instant) -> R
 /// secret pass: clear, an add of its bytes at `<to>/<ULID>.json` (and the file in the returned list, deleted after
 /// the push); a finding, the move to `refused/` and the notice to the sender, whose keys go into `notified`; could
 /// not run, the file stays.
-fn outbox(c: &Ctx, tip: &str, meta: Option<&TipMeta>, split: bool, (deadline, pass_end): (Instant, SystemTime),
-    notified: &mut Notified) -> Result<(Vec<Change>, Vec<PathBuf>), Fail> {
+fn outbox(
+    c: &Ctx,
+    tip: &str,
+    meta: Option<&TipMeta>,
+    split: bool,
+    (deadline, pass_end): (Instant, SystemTime),
+    notified: &mut Notified,
+) -> Result<(Vec<Change>, Vec<PathBuf>), Fail> {
     let (sp, wt) = (&c.sp, &c.sp.worktree);
     let (mut items, mut no_host) = (Vec::new(), Vec::new());
     for (id, p) in outbox_entries(sp).map_err(|_| stop("outbox"))? {
@@ -688,7 +689,11 @@ fn outbox(c: &Ctx, tip: &str, meta: Option<&TipMeta>, split: bool, (deadline, pa
     // split flag set (FX-40 review), it is kept and deleted only after an accepted push of this pass.
     for (id, p, path, to) in no_host {
         if at_tip.contains(&path) {
-            if split { sent.push(p) } else { let _ = std::fs::remove_file(&p); }
+            if split {
+                sent.push(p)
+            } else {
+                let _ = std::fs::remove_file(&p);
+            }
             continue;
         }
         if Instant::now() >= deadline || c.env.clock.now() >= pass_end {
@@ -701,7 +706,11 @@ fn outbox(c: &Ctx, tip: &str, meta: Option<&TipMeta>, split: bool, (deadline, pa
     }
     for (id, p, bytes, value, path, _) in items {
         if at_tip.contains(&path) {
-            if split { sent.push(p) } else { let _ = std::fs::remove_file(&p); }
+            if split {
+                sent.push(p)
+            } else {
+                let _ = std::fs::remove_file(&p);
+            }
             continue;
         }
         if Instant::now() >= deadline || c.env.clock.now() >= pass_end {
@@ -731,7 +740,9 @@ fn read_host(meta: &TipMeta, h: &str) -> bool {
 }
 
 /// The host part of the address `to`.
-fn host_of(to: &str) -> &str { to.split_once('@').map_or("", |(_, h)| h) }
+fn host_of(to: &str) -> &str {
+    to.split_once('@').map_or("", |(_, h)| h)
+}
 
 /// S§8.6 "At commit": sends the notice to the sender of `outbox/<id>.json`, whose keys go into `notified`, then
 /// moves the file to `refused/` (FX-24 review F5: in that order); `body` replaces the secret-pass notice body
@@ -785,7 +796,9 @@ fn refuse(c: &Ctx, id: Ulid, ids: &[String], body: Option<&str>, notified: &mut 
 
 /// S§8.6 (FX-24 review R3 F3): an error of [`Delivery::begin`] for the notice (a busy lock, the lock I/O, a bad state,
 /// a bad `mail/`, no workspace) is one that a later pass can clear: the message stays in the outbox.
-fn begin_error(e: MailError) -> NoticeError { NoticeError::Later(std::io::Error::other(e.to_string())) }
+fn begin_error(e: MailError) -> NoticeError {
+    NoticeError::Later(std::io::Error::other(e.to_string()))
+}
 
 /// S§8.6 (FX-24 review R2 F1, R3 F3): an error after [`Delivery::begin`] (the sender's name resolved in the read under
 /// the lock, the notice made and written into the sender's maildir) is lasting, so the message moves with no notice,
@@ -798,9 +811,7 @@ fn write_error(e: MailError) -> NoticeError {
     match e {
         MailError::Full { .. } => NoticeError::Never("full"),
         MailError::UnknownTarget { .. } | MailError::NoRecord { .. } => NoticeError::Never("no-record"),
-        MailError::Io(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::NotADirectory) => {
-            NoticeError::Never("maildir")
-        }
+        MailError::Io(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::NotADirectory) => NoticeError::Never("maildir"),
         _ => NoticeError::Never("io"),
     }
 }
@@ -891,14 +902,15 @@ fn wake(c: &Ctx, read: Option<&Workspace>, keys: &[String]) {
 /// counted. A message in `cur/` is counted once but wakes no one (FX-30 review F2, [`in_new`]). `check_state` made
 /// each key a pane key and each ULID canonical.
 fn arrived(sp: &SyncPaths, pending: &BTreeMap<String, String>) -> Vec<(String, Ulid)> {
-    pending.iter().filter_map(|(id, key)| {
-        let u = Ulid::from_string(id).ok()?;
-        let md = sp.mail.join(key);
-        let name = format!("{id}.json");
-        ["new", "cur"].into_iter()
-            .any(|d| std::fs::symlink_metadata(md.join(d).join(&name)).is_ok_and(|m| m.is_file()))
-            .then(|| (key.clone(), u))
-    }).collect()
+    pending
+        .iter()
+        .filter_map(|(id, key)| {
+            let u = Ulid::from_string(id).ok()?;
+            let md = sp.mail.join(key);
+            let name = format!("{id}.json");
+            ["new", "cur"].into_iter().any(|d| std::fs::symlink_metadata(md.join(d).join(&name)).is_ok_and(|m| m.is_file())).then(|| (key.clone(), u))
+        })
+        .collect()
 }
 
 /// S§10.1 (FX-30 review F2): the message `id` is unread mail of `key`: `mail/<key>/new/<ULID>.json` is a regular file.
@@ -975,12 +987,13 @@ pub(crate) fn promote(st: &mut State, meta: &TipMeta, identity: &str) -> bool {
 
 /// S§7.5: the branch path and blob id of each valid registry and ack file of this identity.
 pub(crate) fn own_blobs(meta: &TipMeta, identity: &str) -> BTreeMap<String, String> {
-    let regs = meta.registries.iter()
+    let regs = meta
+        .registries
+        .iter()
         .filter(|(_, r)| matches!(&r.value, Ok(v) if v.identity == identity))
         .map(|(h, r)| (format!("registry/{h}.json"), r.blob.clone()));
-    let acks = meta.acks.iter()
-        .filter(|(_, r)| matches!(&r.value, Ok(v) if v.identity == identity))
-        .map(|(h, r)| (format!("ack/{h}.json"), r.blob.clone()));
+    let acks =
+        meta.acks.iter().filter(|(_, r)| matches!(&r.value, Ok(v) if v.identity == identity)).map(|(h, r)| (format!("ack/{h}.json"), r.blob.clone()));
     regs.chain(acks).collect()
 }
 
@@ -1004,11 +1017,13 @@ struct HostFiles {
 
 /// S§7.4, S§9 Tree: for each own host `h`, the `<ULID>.json` entries of the `*@<h>/` folders at the tip
 /// ([`HostFiles`]).
-fn own_files(wt: &Path, tip: &str, own: &[String], deadline: Instant)
-    -> Result<BTreeMap<String, HostFiles>, BranchError> {
+fn own_files(wt: &Path, tip: &str, own: &[String], deadline: Instant) -> Result<BTreeMap<String, HostFiles>, BranchError> {
     let mut folders = Vec::new();
     branch::ls(wt, tip, None, deadline, &mut |e| {
-        if e.kind == "tree" && let Some(a) = address::parse(&e.path) && own.contains(&a.host) {
+        if e.kind == "tree"
+            && let Some(a) = address::parse(&e.path)
+            && own.contains(&a.host)
+        {
             folders.push((a.host, e.path));
         }
         Flow::Go
@@ -1042,14 +1057,20 @@ pub(crate) fn own_names(ws: &Workspace) -> Vec<String> {
 /// its limit is not written; one line is logged (O3). After a rename (S§7.6 "Rename") it deletes the registry of an
 /// old own host, unless the new one is over its limit, and the ack of an old own host whose folders hold no message
 /// file and whose ULIDs the new list all holds, when it deletes that host's registry or the host has none.
-fn own_changes(c: &Ctx, meta: &TipMeta, identity: &str, own: &[String], files: &BTreeMap<String, HostFiles>,
-    acked: &[Ulid], own_ack: &BTreeSet<Ulid>) -> Vec<Change> {
+fn own_changes(
+    c: &Ctx,
+    meta: &TipMeta,
+    identity: &str,
+    own: &[String],
+    files: &BTreeMap<String, HostFiles>,
+    acked: &[Ulid],
+    own_ack: &BTreeSet<Ulid>,
+) -> Vec<Change> {
     let host = c.s.host.as_str();
     let names = own_names(&c.ws);
     let over = names.len() > MEMBERS_MAX;
     let mut out = Vec::new();
-    let same = meta.registries.get(host).and_then(|r| r.value.as_ref().ok())
-        .is_some_and(|r| r.identity == identity && r.members == names);
+    let same = meta.registries.get(host).and_then(|r| r.value.as_ref().ok()).is_some_and(|r| r.identity == identity && r.members == names);
     if !same {
         if over {
             c.log("mail sync: own file over limit: members");
@@ -1070,8 +1091,7 @@ fn own_changes(c: &Ctx, meta: &TipMeta, identity: &str, own: &[String], files: &
         let old = tip_ack.map(|a| a.imported.clone()).unwrap_or_default();
         let at = files.get(h).unwrap_or(&none);
         // The old ack goes only with or after the old registry: `own_hosts` finds an old host by its ack (S-G5).
-        let reg_stays = over
-            && meta.registries.get(h).is_some_and(|r| r.value.as_ref().is_ok_and(|v| v.identity == identity));
+        let reg_stays = over && meta.registries.get(h).is_some_and(|r| r.value.as_ref().is_ok_and(|v| v.identity == identity));
         let new: BTreeSet<Ulid> = old.union(&add).filter(|u| at.ulids.contains(u)).copied().collect();
         // S§7.6 "Rename": (a) no message file, (b) the new list holds every ULID, (c) the registry goes or is none.
         if h != host && !at.message && new == at.ulids && !reg_stays {

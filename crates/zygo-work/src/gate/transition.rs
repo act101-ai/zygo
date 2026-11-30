@@ -137,10 +137,8 @@ fn changed(id: &str, o: &Record, n: &Record, ctx: &RangeCtx) -> Option<String> {
     match (o.status, n.status) {
         (Open, Open) | (Open, Fixed) | (Open, Superseded) | (Overturned, Fixed) => {}
         (Ratified, Ratified) => {
-            let adds_only = o.promoted_to.is_some()
-                && o.promoted_by.is_none()
-                && n.promoted_by.is_some()
-                && Record { promoted_by: None, ..n.clone() } == *o;
+            let adds_only =
+                o.promoted_to.is_some() && o.promoted_by.is_none() && n.promoted_by.is_some() && Record { promoted_by: None, ..n.clone() } == *o;
             if !adds_only {
                 return Some(format!("{id}: an agent changes a ratified record only to add promoted_by"));
             }

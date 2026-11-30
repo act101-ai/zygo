@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 use zygo_core::paths::Paths;
-use zygo_core::session_dir::{self, SessionDir, write_atomic};
+use zygo_core::session_dir::{self, write_atomic, SessionDir};
 
 use crate::identity::{valid_name, valid_pane_key, valid_tmux_session, valid_ws_id};
 
@@ -430,9 +430,14 @@ impl MemberRecord {
 #[derive(Debug)]
 pub enum StateError {
     /// `workspace.json` has a `version` this zygo does not know (AU29).
-    Newer { path: PathBuf },
+    Newer {
+        path: PathBuf,
+    },
     /// `workspace.json` does not parse, or a field fails its check (AU84).
-    Invalid { path: PathBuf, reason: String },
+    Invalid {
+        path: PathBuf,
+        reason: String,
+    },
     /// Another writer held `lock` for the whole bound.
     Busy,
     /// Another process held `op.lock` for the whole retry time (AU83).
@@ -442,10 +447,15 @@ pub enum StateError {
     Refused(anyhow::Error),
     /// The state folder `path` is a symbolic link (`link`) or an entry that is not a folder; nothing in it or
     /// through it was opened, created, changed or written (FIX-17).
-    NotADirectory { path: PathBuf, link: bool },
+    NotADirectory {
+        path: PathBuf,
+        link: bool,
+    },
     /// `workspace.json` is larger than 1 MiB (AU84). It may be from a newer zygo (AU29), so no writer changes,
     /// renames or removes it (FIX-17 Round 2 F1).
-    TooLarge { path: PathBuf },
+    TooLarge {
+        path: PathBuf,
+    },
 }
 
 impl std::fmt::Display for StateError {
@@ -461,11 +471,9 @@ impl std::fmt::Display for StateError {
             StateError::NotADirectory { path, link: false } => {
                 write!(f, "{}: state folder is not a folder", path.display())
             }
-            StateError::TooLarge { path } => write!(
-                f,
-                "{}: state file too large; it may be from a newer zygo, so zygo does not change it",
-                path.display()
-            ),
+            StateError::TooLarge { path } => {
+                write!(f, "{}: state file too large; it may be from a newer zygo, so zygo does not change it", path.display())
+            }
         }
     }
 }
@@ -611,9 +619,7 @@ impl Store {
     /// rename (W-C4). A result larger than `STATE_FILE_MAX` (1 MiB, the limit of every reader) is refused, so no
     /// reader ever finds a file it cannot read (AU84, W§7.3). An error of the read, of `f` or of the checks writes
     /// nothing. It runs no other program and waits for nothing but the lock.
-    pub fn update(
-        &self, bound: Duration, f: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>,
-    ) -> Result<Workspace, StateError> {
+    pub fn update(&self, bound: Duration, f: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>) -> Result<Workspace, StateError> {
         self.ensure_dir()?;
         let Some(_lock) = lock_file(&self.dir.join(LOCK_FILE), bound)? else {
             return Err(StateError::Busy);
@@ -630,9 +636,7 @@ impl Store {
     /// closure run and no `workspace.json` written. With no state folder it creates nothing. When the state folder
     /// exists without `workspace.json`, taking the lock creates the `lock` file in it (`lock_file`), and that file
     /// stays. A write after the folder went away fails and makes no folder again.
-    pub fn update_existing(
-        &self, bound: Duration, f: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>,
-    ) -> Result<Option<Workspace>, StateError> {
+    pub fn update_existing(&self, bound: Duration, f: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>) -> Result<Option<Workspace>, StateError> {
         if !valid_ws_id(&self.id) {
             return Err(self.invalid_id());
         }
@@ -654,9 +658,7 @@ impl Store {
 
     /// The common end of `update` and `update_existing`, under `lock`: applies `f`, checks the result (AU84), refuses
     /// a result larger than `STATE_FILE_MAX` and replaces the file in one rename (W-C4).
-    fn apply_and_write(
-        &self, mut ws: Workspace, f: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>,
-    ) -> Result<Workspace, StateError> {
+    fn apply_and_write(&self, mut ws: Workspace, f: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>) -> Result<Workspace, StateError> {
         f(&mut ws).map_err(StateError::Refused)?;
         let path = self.state_file();
         if let Err(reason) = validate(&ws, &self.id) {
@@ -815,9 +817,7 @@ pub(crate) fn open_nofollow(o: &mut fs::OpenOptions, path: &Path) -> std::io::Re
         let f = match o.open(path) {
             Ok(f) => f,
             // `O_NOFOLLOW` on a link gives `ELOOP` on Linux; the second look covers the systems that give another code.
-            Err(e) if e.raw_os_error() == Some(libc::ELOOP)
-                || fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) =>
-            {
+            Err(e) if e.raw_os_error() == Some(libc::ELOOP) || fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) => {
                 return Ok(Opened::Link);
             }
             Err(e) => return Err(e),
@@ -1140,9 +1140,16 @@ mod tests {
     fn op_lock_free_frees_the_lock_it_probed_while_a_spawning_child_holds_a_copy() {
         let t = tempfile::tempdir().unwrap();
         let p = t.path();
-        let paths = Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-            sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-            plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") };
+        let paths = Paths {
+            config_file: p.join("config.toml"),
+            cache_dir: p.join("cache"),
+            data_dir: p.join("data"),
+            sessions_dir: p.join("cache/sessions"),
+            marketplaces_dir: p.join("cache/marketplaces"),
+            plugin_store: p.join("data/plugins"),
+            approvals_file: p.join("data/approvals.toml"),
+            usage_db: p.join("data/usage.db"),
+        };
         let store = Store::open(&paths, "0123456789abcdef");
         // Makes `op.lock`; the drop frees it.
         drop(store.op_lock().unwrap());

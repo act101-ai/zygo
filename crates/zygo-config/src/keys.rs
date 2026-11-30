@@ -169,9 +169,7 @@ impl FileStore {
         }
         res.with_context(|| format!("writing keys file {}", self.path.display()))?;
         #[cfg(unix)]
-        std::fs::File::open(&dir)
-            .and_then(|d| d.sync_all())
-            .with_context(|| format!("syncing {}", dir.display()))?;
+        std::fs::File::open(&dir).and_then(|d| d.sync_all()).with_context(|| format!("syncing {}", dir.display()))?;
         Ok(())
     }
 }
@@ -273,7 +271,11 @@ impl Auto {
 
 impl SecretStore for Auto {
     fn backend(&self) -> Backend {
-        if self.os.is_some() { Backend::OsKeychain } else { Backend::File }
+        if self.os.is_some() {
+            Backend::OsKeychain
+        } else {
+            Backend::File
+        }
     }
     /// The file first: it holds an entry only when the last write fell back.
     fn get(&self, name: &str) -> Result<Option<Secret>> {
@@ -316,19 +318,12 @@ impl SecretStore for Auto {
 }
 
 pub fn default_store(paths: &Paths) -> Auto {
-    Auto::new(
-        OsStore::probe().map(|o| Box::new(o) as Box<dyn SecretStore>),
-        FileStore::new(paths.data_dir.join(FILE_NAME)),
-    )
+    Auto::new(OsStore::probe().map(|o| Box::new(o) as Box<dyn SecretStore>), FileStore::new(paths.data_dir.join(FILE_NAME)))
 }
 
 /// `Ok(None)` when the key is absent (an env value that is empty or only whitespace counts as absent);
 /// `Err` when the store failed. The error holds no secret.
-pub fn resolve_with(
-    r: &KeyRef,
-    s: &dyn SecretStore,
-    env: &dyn Fn(&str) -> Option<OsString>,
-) -> Result<Option<Secret>> {
+pub fn resolve_with(r: &KeyRef, s: &dyn SecretStore, env: &dyn Fn(&str) -> Option<OsString>) -> Result<Option<Secret>> {
     Ok(match r {
         KeyRef::Env(n) => env(n).and_then(|v| v.into_string().ok()).filter(|v| !v.trim().is_empty()).map(Secret::new),
         KeyRef::Keychain(n) => s.get(n)?,
@@ -360,11 +355,8 @@ mod tests {
         let mut t = BTreeMap::new();
         t.insert("a".to_string(), format!("v-{}", ulid::Ulid::generate()));
         assert!(FileStore::new(target.clone()).write(&t).is_err());
-        let tmp: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".tmp"))
-            .collect();
+        let tmp: Vec<_> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect();
         assert!(tmp.is_empty(), "{tmp:?}");
     }
 }

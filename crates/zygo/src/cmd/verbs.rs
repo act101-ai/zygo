@@ -12,14 +12,14 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::verbs::{VerbSpec, VERB_SPECS};
 use zygo_hooks::statusline::render::Style;
 use zygo_hooks::workspace::{read_session_file, record_of, start_snapshot_child, verb_member};
-use zygo_workspace::mux::tmux::Tmux;
-use zygo_workspace::snapshot;
-use zygo_workspace::state::{CompactOverride, Store};
+use zygo_launch::serve_client::{from_config, read_team, Unreachable};
 use zygo_plugins::check::esc;
 use zygo_plugins::select::set_user_key;
 use zygo_proxy::client::{ClientError, SessionClient};
-use zygo_launch::serve_client::{from_config, read_team, Unreachable};
 use zygo_proxy::session::SessionSettings;
+use zygo_workspace::mux::tmux::Tmux;
+use zygo_workspace::snapshot;
+use zygo_workspace::state::{CompactOverride, Store};
 
 use super::compact::client_timeout;
 use super::UsageError;
@@ -68,7 +68,10 @@ pub enum Setting {
     Threshold(u64),
     Units(bool),
     RedactionContent(bool),
-    Guard { guard: String, level: String },
+    Guard {
+        guard: String,
+        level: String,
+    },
     /// The status line style, `compact` or `verbose` (statusline HUD design H§8, AU1).
     Statusline(Style),
 }
@@ -98,9 +101,7 @@ impl Setting {
     fn save(&self, config_file: &Path) -> anyhow::Result<()> {
         match self {
             Setting::Results(b) => set_user_key(config_file, &["features", "results"], *b),
-            Setting::Threshold(n) => {
-                set_user_key(config_file, &["results", "trim_threshold_bytes"], i64::try_from(*n).unwrap_or(i64::MAX))
-            }
+            Setting::Threshold(n) => set_user_key(config_file, &["results", "trim_threshold_bytes"], i64::try_from(*n).unwrap_or(i64::MAX)),
             Setting::Units(b) => set_user_key(config_file, &["features", "work_units"], *b),
             Setting::RedactionContent(b) => set_user_key(config_file, &["features", "redaction", "content"], *b),
             Setting::Guard { guard, level } => set_user_key(config_file, &["guards", guard], level.as_str()),
@@ -139,8 +140,7 @@ pub(crate) fn team_with(ctx: &VerbCtx, verb: &str, store: &dyn Fn() -> Box<dyn S
 
 /// The config without session overrides; `team` from [`team`].
 pub(crate) fn base(ctx: &VerbCtx, verb: &str, team: Option<toml::Table>, repo: Option<&Path>) -> anyhow::Result<Merged> {
-    load(&LoadContext { paths: ctx.paths.clone(), repo: repo.map(Path::to_path_buf), team })
-        .map_err(|e| anyhow!("zygo {verb}: {e}"))
+    load(&LoadContext { paths: ctx.paths.clone(), repo: repo.map(Path::to_path_buf), team }).map_err(|e| anyhow!("zygo {verb}: {e}"))
 }
 
 /// The read forms' config (F1): each stored session setting applied on its own, as the hook policy does
@@ -297,11 +297,9 @@ pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Resul
     };
     // The client is built before any write: a session dir it cannot use changes nothing.
     let client = match setting {
-        Setting::RedactionContent(_) => Some(
-            SessionClient::from_session_dir(&dir.root)
-                .map_err(|e| anyhow!("redaction failed: {e}"))?
-                .timeout(client_timeout(ctx.slash)),
-        ),
+        Setting::RedactionContent(_) => {
+            Some(SessionClient::from_session_dir(&dir.root).map_err(|e| anyhow!("redaction failed: {e}"))?.timeout(client_timeout(ctx.slash)))
+        }
         _ => None,
     };
     // From the bytes read above, by the parse rule of `Overrides::load`: the file is opened once (M4 review round 3).
@@ -448,7 +446,11 @@ pub(crate) mod tests {
         let mut c = ctx(d.path(), Some(&dir));
         c.slash = true;
         let store = Store::open(&c.paths, WS);
-        let rec = MemberRecord { zygo_session: Some(SID.into()), state: MemberState::Running, ..MemberRecord::new("claude-code".parse::<zygo_core::Agent>().unwrap()) };
+        let rec = MemberRecord {
+            zygo_session: Some(SID.into()),
+            state: MemberState::Running,
+            ..MemberRecord::new("claude-code".parse::<zygo_core::Agent>().unwrap())
+        };
         store
             .update(Duration::from_secs(5), &mut |w| {
                 w.name = "app".into();
@@ -561,7 +563,9 @@ pub(crate) mod tests {
                     if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                         break;
                     }
-                    if let Some((k, v)) = line.split_once(':') && k.eq_ignore_ascii_case("content-length") {
+                    if let Some((k, v)) = line.split_once(':')
+                        && k.eq_ignore_ascii_case("content-length")
+                    {
                         len = v.trim().parse().unwrap_or(0);
                     }
                 }
@@ -635,10 +639,7 @@ pub(crate) mod tests {
         let s = dead_session(d.path(), "S7");
         std::fs::remove_file(SessionDir::new(s.clone()).url()).unwrap();
         let c = ctx(d.path(), Some(&s));
-        assert_eq!(
-            err_text(set_session(&c, &m0(&c), redaction_off())),
-            "redaction failed: session directory: cannot read the proxy url file"
-        );
+        assert_eq!(err_text(set_session(&c, &m0(&c), redaction_off())), "redaction failed: session directory: cannot read the proxy url file");
         assert!(!s.join("overrides.json").exists());
     }
 
@@ -746,7 +747,6 @@ pub(crate) mod tests {
         assert_eq!(cfg_at(&inline)["features"]["work_units"].as_bool(), Some(false));
     }
 
-
     /// N72 (N70 review): a team-layer config error reaches `zygo status` (`base`) escaped, on one line.
     #[test]
     fn status_escapes_a_team_config_error() {
@@ -754,8 +754,10 @@ pub(crate) mod tests {
         let dir = sd(d.path());
         for (team, want) in [
             ("[role.\"x\\u001b[2K\\nforged\"]\nmodel = 1\n", "role.\"x\\u{1b}[2K\\nforged\".model: "),
-            ("[[model.\"x\\u001b[2K\\nforged\".provider]]\nname = \"a\"\n[[model.\"x\\u001b[2K\\nforged\".provider]]\nname = \"a\"\n",
-                "model.\"x\\u{1b}[2K\\nforged\".provider[0] and model.\"x\\u{1b}[2K\\nforged\".provider[1] have the same name"),
+            (
+                "[[model.\"x\\u001b[2K\\nforged\".provider]]\nname = \"a\"\n[[model.\"x\\u001b[2K\\nforged\".provider]]\nname = \"a\"\n",
+                "model.\"x\\u{1b}[2K\\nforged\".provider[0] and model.\"x\\u{1b}[2K\\nforged\".provider[1] have the same name",
+            ),
         ] {
             std::fs::write(dir.join(zygo_config::layers::TEAM_FILE), team).unwrap();
             let e = crate::cmd::status::merged(&ctx(d.path(), Some(&dir)), None).unwrap_err().to_string();

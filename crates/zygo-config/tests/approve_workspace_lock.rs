@@ -157,8 +157,7 @@ fn approve_workspace_in_frees_its_lock_while_a_spawning_child_holds_a_copy_of_it
     let w = ExecWindow::open(&[writer_fd]);
     // The read ends (EOF); approve_workspace_in writes the approval and returns.
     drop(writer);
-    let res: Result<Stored, String> =
-        done_rx.recv_timeout(Duration::from_secs(60)).expect("approve_workspace_in returns after its read ends");
+    let res: Result<Stored, String> = done_rx.recv_timeout(Duration::from_secs(60)).expect("approve_workspace_in returns after its read ends");
     // A panic here closes the window through `w` and ends the worker through `release_tx`.
     assert_eq!(res, Ok(Stored::Added));
     let free = !held(&lock_path);
