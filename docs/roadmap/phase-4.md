@@ -1,6 +1,7 @@
 # zygo phase 4 roadmap
 
-**Status:** started 2026-11-25. The operator approved the spec on 2026-11-25, with the instruction to plan and build: `docs/specs/2026-11-25-client-model-design.md` (`K§n`). Next: P4-1 (the plan for the rows that start now) and P4-5 (the plan for the client contract).
+**Status:** closed 2026-11-30. Phase 4 reached `main` through pull request #292 (the `phase-4` branch). The rows P4-1 to P4-6 are done. The operator moved the open rows P4-10 and P4-11 to Phase 5 (`docs/roadmap/phase-5.md`, P5-31 and P5-32). The operator deferred the Codex rows P4-7 to P4-9 (`docs/roadmap/phase-5.md`, "Deferred"). Phase 4 gets no new row.
+**History:** started 2026-11-25. The operator approved the spec on 2026-11-25, with the instruction to plan and build: `docs/specs/2026-11-25-client-model-design.md` (`K§n`).
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`), `docs/specs/2026-11-20-workspaces-design.md` (`W§n`), `docs/specs/2026-11-21-auto-update-design.md`, `docs/specs/2026-11-21-statusline-hud-design.md` (`H§n`).
 
 ## Intent
@@ -19,19 +20,19 @@ The direction: one client contract whose client kind is opaque, so the compiler 
 
 Numbered in causal order (operator, 2026-11-25).
 
-| Id | Item | Depends | Spec |
-|---|---|---|---|
-| P4-1 | Plan the rows that start now: P4-2, P4-3, P4-4 (one planning row) | spec approval | K§6.9 |
-| P4-2 | Conformance: capability registry and rubric (A-1 to A-21, WA-1, WA-2 as criteria; bar exceptions in the registry), grade files for Claude Code and OpenCode, the generator and check (a Rust test), the feature matrix, rollup and score in `docs/conformance.md` and `docs/conformance.json`, the bar | P4-1 | K§6.2 |
-| P4-3 | Codex premises and fixtures (PC1 to PC16) against the mock upstream, no login; the premise check driven by data | P4-1 | K§6.3.7, K§6.2.5 |
-| P4-4 | Proxy: the OpenAI Responses API as a client dialect (`/openai/v1/responses` with SSE, `/openai/v1/models`) to Anthropic, Responses and chat upstreams; routes by dialect, tested with an existing client's session | P4-1, P4-3 (captured Codex requests) | K§6.4 |
-| P4-5 | Plan the client contract | spec approval | K§6.1 |
-| P4-6 | Build the client contract: opaque client kind, descriptor and adapter registries, Claude Code and OpenCode moved onto it with no behavior change, the boundary check, the `supported` flag and the launch gate; capabilities or criteria for the client-facing features of phase 3 | phase 3 taken by `phase-4` at each phase-3 head; phase 3 and phase 4 reach `main` together through the `phase-4` pull request; P4-2, P4-5 | K§6.1, K§6.2.7 |
-| P4-7 | Codex client design document, designed against the built contract; K§6.3 and the Codex parts of K§6.4 are its requirements | P4-3, P4-4, P4-6 | K§6.3 (requirements) |
-| P4-8 | Plan the Codex client | P4-7 | the P4-7 design |
-| P4-9 | Build the Codex client: `zygo codex`, its grade file in the same commit as its client entry, Codex client policy in the proxy, the bar decision, release listing when it meets the bar | P4-8 | the P4-7 design |
-| P4-10 | zygo's own update notices: background check in the launcher, HUD segment 16, `zygo status` and exit lines, `update_state`; A-22 added | phase 3 complete (shared status-line segment order); P4-2 | K§6.5.2, K§6.5.3, K§6.5.5 |
-| P4-11 | Client update announcements: `announces_own_updates` premises and facts, the per-client flag, release sources; A-22.2 and A-22.3 graded | P4-6, P4-10 | K§6.5.4, K§6.5.6 |
+| Id | Item | Depends | Spec | Status |
+|---|---|---|---|---|
+| P4-1 | Plan the rows that start now: P4-2, P4-3, P4-4 (one planning row) | spec approval | K§6.9 | done: the work graph rows for P4-2 to P4-4 (pull request #82) |
+| P4-2 | Conformance: capability registry and rubric (A-1 to A-21, WA-1, WA-2 as criteria; bar exceptions in the registry), grade files for Claude Code and OpenCode, the generator and check (a Rust test), the feature matrix, rollup and score in `docs/conformance.md` and `docs/conformance.json`, the bar | P4-1 | K§6.2 | done (pull request #292) |
+| P4-3 | Codex premises and fixtures (PC1 to PC16) against the mock upstream, no login; the premise check driven by data | P4-1 | K§6.3.7, K§6.2.5 | done (pull request #292) |
+| P4-4 | Proxy: the OpenAI Responses API as a client dialect (`/openai/v1/responses` with SSE, `/openai/v1/models`) to Anthropic, Responses and chat upstreams; routes by dialect, tested with an existing client's session | P4-1, P4-3 (captured Codex requests) | K§6.4 | done (pull request #292) |
+| P4-5 | Plan the client contract | spec approval | K§6.1 | done: the work graph rows CC-0 to CC-16 (pull request #86) |
+| P4-6 | Build the client contract: opaque client kind, descriptor and adapter registries, Claude Code and OpenCode moved onto it with no behavior change, the boundary check, the `supported` flag and the launch gate; capabilities or criteria for the client-facing features of phase 3 | phase 3 taken by `phase-4` at each phase-3 head; phase 3 and phase 4 reach `main` together through the `phase-4` pull request; P4-2, P4-5 | K§6.1, K§6.2.7 | done (pull request #292) |
+| P4-7 | Codex client design document, designed against the built contract; K§6.3 and the Codex parts of K§6.4 are its requirements | P4-3, P4-4, P4-6 | K§6.3 (requirements) | deferred (operator): Codex is not in Phase 5 |
+| P4-8 | Plan the Codex client | P4-7 | the P4-7 design | deferred (operator): Codex is not in Phase 5 |
+| P4-9 | Build the Codex client: `zygo codex`, its grade file in the same commit as its client entry, Codex client policy in the proxy, the bar decision, release listing when it meets the bar | P4-8 | the P4-7 design | deferred (operator): Codex is not in Phase 5 |
+| P4-10 | zygo's own update notices: background check in the launcher, HUD segment 16, `zygo status` and exit lines, `update_state`; A-22 added | phase 3 complete (shared status-line segment order); P4-2 | K§6.5.2, K§6.5.3, K§6.5.5 | moved to Phase 5 as P5-31 (operator) |
+| P4-11 | Client update announcements: `announces_own_updates` premises and facts, the per-client flag, release sources; A-22.2 and A-22.3 graded | P4-6, P4-10 | K§6.5.4, K§6.5.6 | moved to Phase 5 as P5-32 (operator) |
 
 ## Plan of work (operator, 2026-11-25; order input from the lead)
 
