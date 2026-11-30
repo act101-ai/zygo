@@ -907,8 +907,8 @@ fn key_scan(raw: &[u8]) -> Result<bool, ZygoError> {
     Ok(keys.repeated.get() || r.is_err())
 }
 
-/// `name` without a trailing `[1m]`.
-fn strip_1m(n: &str) -> String {
+/// `name` without a trailing `[1m]` (also the HUD's stdin model name, H§6.1 AU10).
+pub fn strip_1m(n: &str) -> String {
     n.strip_suffix("[1m]").unwrap_or(n).to_string()
 }
 

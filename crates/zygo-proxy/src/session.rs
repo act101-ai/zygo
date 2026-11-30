@@ -29,7 +29,8 @@ pub const WINDOW_MAX: u64 = 10_000_000; // §10.2.4
 pub const REDACTION_NOTE: &str = "act-lite store values not used for redaction: their pattern does not build";
 
 /// The longest stored model name in bytes (author's call, HUD-5 review): a passthrough name is client text.
-pub(crate) const MODEL_NAME_MAX: usize = 128;
+/// Public for the HUD, which compares the stdin model with the served name in these terms (H§6.1 AU10).
+pub const MODEL_NAME_MAX: usize = 128;
 
 /// The last main-loop request (AU29): its model (`None` for an empty name) and, when the serving config had the
 /// served row, that row's windows.

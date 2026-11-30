@@ -542,6 +542,11 @@ fn present(v: &Option<String>) -> Option<&str> {
     v.as_deref().filter(|s| !s.is_empty())
 }
 
+/// AU10: the display name, `id` without one leading `claude-`.
+pub(crate) fn display_model(id: &str) -> &str {
+    id.strip_prefix("claude-").unwrap_or(id)
+}
+
 struct Hud<'a> {
     d: &'a HudData,
     env: &'a RenderEnv,
@@ -633,7 +638,7 @@ impl<'a> Hud<'a> {
     /// AU10: the served model without a leading `claude-`; `effort` adds ` · <effort>` in the same span.
     fn model(&self, effort: bool) -> Option<Vec<Run>> {
         let id = present(&self.status?.model)?;
-        let short_id = Some(id.strip_prefix("claude-").unwrap_or(id)).filter(|s| !s.is_empty())?;
+        let short_id = Some(display_model(id)).filter(|s| !s.is_empty())?;
         let mut text = iconed(self.g.model, &name(short_id, MODEL_CELLS));
         if let Some(e) = present(&self.d.effort).filter(|_| effort) {
             text.push_str(&format!(" · {}", name(e, EFFORT_CELLS)));
