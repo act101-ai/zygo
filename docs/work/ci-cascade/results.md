@@ -16,5 +16,5 @@ result.read_fallback = rest (run 46388848188 attempt 1, job `read`: `GET /repos/
 result.p3 = yes (run 46388848188 attempt 1: the job `standin / test` is skipped, `standin / scope` passes, the job `after` runs; log lines `OUTCOME p3_after=ran` and `OUTCOME p3_standin_result=success p3_after_result=success`)
 result.store = refs (run 46388848188 attempt 1: `write_method = push`, and the read methods `fetch` and `rest` read refs, so no method is `artifact`)
 result.full_run_before = 14 min 24 s for the test job, 15 min wall clock (run 46397464374, pull request #312: one cargo call for the workspace on ubuntu, with the Rust cache)
-result.full_run_after = 16 min 10 s for the test job, 16 min 36 s wall clock (run 46404884273, pull request #317: one cargo call for each of the 16 crates on ubuntu, with no Rust cache for the new key)
-result.first_record_write = 21 refs below refs/ci/pass/ after run 46404884273; the record job took 8 s (git ls-remote origin 'refs/ci/pass/*' gives 21 lines)
+result.full_run_after = 15 min 52 s for the test job, 16 min 16 s wall clock (run 46408583625, pull request #317 after the merge of the rustfmt reformat: one cargo call for each of the 16 crates on ubuntu, with no Rust cache for the new key; run 46404884273 before that merge: 16 min 10 s)
+result.first_record_write = records written: 21, present: 0, refused: 0, lines dropped: 0 (log of the record job, runs 46404884273 and 46408583625; the record job took 7 s to 8 s)
