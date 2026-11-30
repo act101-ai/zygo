@@ -378,7 +378,7 @@ jobs:
 - [x] **Step 2.5** Commit the two files: `ci: the prune job lists the old records and deletes them in batches of 500`.
 
 ### Task 3: the token
-- [ ] **Step 3.1** Add this test to the class. Keep the variable name `word` (author's call 8).
+- [x] **Step 3.1** Add this test to the class. Keep the variable name `word` (author's call 8).
 
 ```python
     def test_token_is_not_in_a_url_or_the_output(self):
@@ -405,10 +405,10 @@ jobs:
 
 ```
 
-- [ ] **Step 3.2** Run `python3 scripts/ci/prune_test.py Prune.test_token_is_not_in_a_url_or_the_output`. Pass condition for this step: exit status 1, and the failure is the `assertEqual` on `call["env"]` (the three `GIT_CONFIG_*` values are `None`, and `GH_TOKEN` is not `None`).
-- [ ] **Step 3.3** In the script, where it makes `<env>`: remove `GH_TOKEN` from the copy. When the token is not empty, set `GIT_CONFIG_COUNT` to `1`, `GIT_CONFIG_KEY_0` to `http.extraheader`, and `GIT_CONFIG_VALUE_0` to `AUTHORIZATION: basic ` followed by the base64 text of `x-access-token:<token>`. The script puts the token in no argument and no URL, and it prints neither the token nor the base64 text.
-- [ ] **Step 3.4** Run `python3 scripts/ci/prune_test.py`. Pass condition: exit status 0, `Ran 10 tests`, `OK`.
-- [ ] **Step 3.5** Commit the two files: `ci: the prune job gives the token to git in the environment`.
+- [x] **Step 3.2** Run `python3 scripts/ci/prune_test.py Prune.test_token_is_not_in_a_url_or_the_output`. Pass condition for this step: exit status 1, and the failure is the `assertEqual` on `call["env"]` (the three `GIT_CONFIG_*` values are `None`, and `GH_TOKEN` is not `None`).
+- [x] **Step 3.3** In the script, where it makes `<env>`: remove `GH_TOKEN` from the copy. When the token is not empty, set `GIT_CONFIG_COUNT` to `1`, `GIT_CONFIG_KEY_0` to `http.extraheader`, and `GIT_CONFIG_VALUE_0` to `AUTHORIZATION: basic ` followed by the base64 text of `x-access-token:<token>`. The script puts the token in no argument and no URL, and it prints neither the token nor the base64 text.
+- [x] **Step 3.4** Run `python3 scripts/ci/prune_test.py`. Pass condition: exit status 0, `Ran 10 tests`, `OK`.
+- [x] **Step 3.5** Commit the two files: `ci: the prune job gives the token to git in the environment`.
 
 ### Task 4: verification
 - [ ] **Step 4.1** Acceptance of the contract: `python3 scripts/ci/prune_test.py Prune.test_old_ref_is_deleted_and_new_ref_stays Prune.test_bad_prefix_stops Prune.test_probe_prefix_keeps_pass_refs Prune.test_501_refs_are_two_batches Prune.test_missing_ref_is_success Prune.test_counts_are_printed Prune.test_workflow_text Prune.test_token_is_not_in_a_url_or_the_output` → exit status 0, `Ran 8 tests`, `OK`.

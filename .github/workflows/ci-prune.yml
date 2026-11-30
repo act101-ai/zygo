@@ -65,6 +65,7 @@ jobs:
               stop("the address of the remote is empty")
           days = int(days_text)
 
+          import base64
           import shutil
           import subprocess
           import tempfile
@@ -74,14 +75,27 @@ jobs:
           env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
           refspec = "+" + prefix + "*:" + prefix + "*"
 
+          # The token goes to git as a header in the environment. It is in no argument and no URL, and it is not printed.
+          secret = env.pop("GH_TOKEN", "")
+          hidden = []
+          if secret:
+              basic = base64.b64encode(("x-access-token:" + secret).encode()).decode()
+              hidden = [secret, basic]
+              env["GIT_CONFIG_COUNT"] = "1"
+              env["GIT_CONFIG_KEY_0"] = "http.extraheader"
+              env["GIT_CONFIG_VALUE_0"] = "AUTHORIZATION: basic " + basic
+
 
           def git(*args):
               return subprocess.run(["git", "-C", work, *args], env=env, capture_output=True, text=True)
 
 
           def show(result):
-              if result.stderr.strip():
-                  print(result.stderr.strip(), flush=True)
+              text = result.stderr.strip()
+              for word in hidden:
+                  text = text.replace(word, "***")
+              if text:
+                  print(text, flush=True)
 
 
           def listed():

@@ -247,6 +247,28 @@ class Prune(unittest.TestCase):
             self.assertIn(line, out.splitlines())
         self.assertEqual(len(self.calls("push")), 1)
 
+    def test_token_is_not_in_a_url_or_the_output(self):
+        word = "prune-check-0001"  # the name `word`: no line here has the form of a credential
+        basic = base64.b64encode(("x-access-token:" + word).encode()).decode()
+        self.put({ref("ubuntu", "a"): self.old})
+        code, out = self.prune(GH_TOKEN=word)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(word, out)
+        self.assertNotIn(basic, out)
+        net = self.calls("fetch") + self.calls("push")
+        self.assertEqual(len(net), 2)
+        for call in net:
+            self.assertEqual(call["env"], {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraheader",
+                                           "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + basic, "GH_TOKEN": None})
+        for call in self.calls():
+            for arg in call["argv"]:
+                self.assertNotIn(word, arg)
+                self.assertNotIn(basic, arg)
+        self.assertEqual(self.calls("remote")[0]["argv"][-3:], ["add", "origin", self.remote])
+        code, out = self.prune(GH_TOKEN=word, SHIM_PUSH="skip")  # a failed push prints the output of git
+        self.assertNotIn(word, out)
+        self.assertNotIn(basic, out)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
