@@ -70,7 +70,7 @@ class Select(unittest.TestCase):
         self.assertEqual(scope.render(scope.select(["docs/other.md"], self.members, TABLE, (), "solo")), "none")
 
     def test_file_outside_crates_and_docs_selects_the_scan_crate_alone(self):
-        # tests/forbidden_content.rs (crate zygo) scans every tracked file; "solo" stands in for zygo here.
+        # tests/forbidden_content.rs (crate zygo-scan) scans every tracked file; "solo" stands in for it here.
         for f in ["README.md", "LICENSE", "scripts/x.sh", ".gitignore", "deny.toml", ".config/nextest.toml",
                   ".github/workflows/other.yml"]:
             self.assertEqual(scope.render(scope.select([f], self.members, TABLE, (), "solo")), "-p solo", f)
@@ -207,8 +207,8 @@ class ConformanceReads(unittest.TestCase):
             return subprocess.run([sys.executable, script, "--files", f], cwd=repo_root(), check=True,
                                   capture_output=True, text=True).stdout.strip()
 
-        self.assertEqual(run("scripts/install.sh"), "-p zygo")
-        self.assertEqual(run(".gitignore"), "-p zygo")
+        self.assertEqual(run("scripts/install.sh"), "-p zygo-scan")
+        self.assertEqual(run(".gitignore"), "-p zygo-scan")
         self.assertEqual(run("docs/x.md"), "none")
 
 

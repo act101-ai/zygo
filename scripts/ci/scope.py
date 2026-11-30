@@ -16,7 +16,7 @@ workspace crate that depends on a selected crate (normal, dev or build dependenc
 Last, two crates are added alone (not their dependents), because only one of their tests reads these files:
   - zygo-core, when a changed file is in a crate that docs/conformance/*.toml cites as `test:` evidence, or is another
     cited `crates/...` path (its conformance test; conformance_reads);
-  - zygo (SCAN_CRATE), when a changed file is outside crates/ and outside docs/ (tests/forbidden_content.rs scans
+  - zygo-scan (SCAN_CRATE), when a changed file is outside crates/ and outside docs/ (tests/forbidden_content.rs scans
     every tracked file).
 A file under docs/ that no table names selects nothing.
 """
@@ -36,8 +36,8 @@ ALL_PREFIXES = ("rust-toolchain", ".cargo/")
 # The files (or folders) outside a crate's own directory that the crate reads at build or test time:
 # include_str!/include_bytes!, CARGO_MANIFEST_DIR joins, repository-root helpers and Cargo target paths.
 # scope_test.py scans the crate sources and fails when a crate reads a path that this table does not cover.
-# Known exception: tests/forbidden_content.rs (crate zygo) reads every tracked file with `git ls-files`; it is not
-# listed per file. select() adds zygo alone (SCAN_CRATE) for a changed file outside crates/ and docs/; a change in
+# Known exception: tests/forbidden_content.rs (crate zygo-scan) reads every tracked file with `git ls-files`; it is not
+# listed per file. select() adds zygo-scan alone (SCAN_CRATE) for a changed file outside crates/ and docs/; a change in
 # crates/ runs the owner's tests, and a docs-only change runs no test, as before.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
 # docs/conformance.json, the docs/premises.md and docs/live-checks.md headers and fixtures/<client>/; these are listed.
@@ -70,7 +70,7 @@ OUTSIDE_READS = (
     ("crates/zygo/tests/dead_port", ("zygo-launch",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
-    ("tests/forbidden_content.rs", ("zygo",)),
+    ("tests/forbidden_content.rs", ("zygo-scan",)),
 )
 
 
@@ -175,7 +175,7 @@ def dependents_closure(selected, members):
     return out
 
 
-SCAN_CRATE = "zygo"
+SCAN_CRATE = "zygo-scan"
 
 
 def select(files, members, outside_reads=OUTSIDE_READS, alone_reads=(), scan_crate=SCAN_CRATE):
