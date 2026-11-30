@@ -688,3 +688,117 @@ fn text_file_with_no_line_count_is_a_refusal() {
     );
     assert_eq!(out(&fx, &edit(&fx.w.join("notes.txt"), "line 4\n", "LINE 4\n", false)), t3("git gives no line count for a text file"));
 }
+
+// ---- second review of pull request #318 ----
+
+#[test]
+fn path_that_the_client_can_read_differently_is_refused() {
+    // The guard and the client must read one path. These forms can name a different file for the client (a shell-like
+    // `~`, white space that is cut, a final separator or `.` that follows a link), so each is "not complete".
+    let fx = fx();
+    let incomplete = t3("the tool input is not complete");
+    let w = text(&fx.w).to_string();
+    let out_dir = text(&fx.out).to_string();
+    let cases = [
+        format!(" {w}/a"),
+        format!("\t{w}/a"),
+        format!("{w}/new.txt "),
+        format!("{w}/new.txt\n"),
+        "~/w/new.txt".to_string(),
+        "~".to_string(),
+        format!("{out_dir}/dir/"),
+        format!("{w}/"),
+        format!("{w}/."),
+        format!("{out_dir}/sub/."),
+        ".".to_string(),
+        "sub/.".to_string(),
+    ];
+    for path in &cases {
+        // `cwd` is in no work tree: before the correction, each relative form was a permit there.
+        let v = call("Write", &fx.out, json!({"file_path": path, "content": "x\n"}));
+        assert_eq!(out(&fx, &v), incomplete, "{path:?}");
+        let v = call("Edit", &fx.out, json!({"file_path": path, "old_string": "line 4\n", "new_string": "LINE 4\n"}));
+        assert_eq!(out(&fx, &v), incomplete, "{path:?}");
+        let v = call("NotebookEdit", &fx.out, json!({"notebook_path": path, "new_source": "x", "edit_mode": "replace"}));
+        assert_eq!(out(&fx, &v), incomplete, "{path:?}");
+    }
+    if cfg!(windows) {
+        let v = call("Write", &fx.out, json!({"file_path": format!("{out_dir}\\dir\\"), "content": "x\n"}));
+        assert_eq!(out(&fx, &v), incomplete);
+    }
+    // Control: white space and `~` inside the path, and a name that starts with a dot, are a usual path.
+    assert_eq!(out(&fx, &write(&fx.out.join("my notes").join("a ~ b.md"), "x\n")), "");
+    assert_eq!(out(&fx, &write(&fx.out.join(".hidden"), "x\n")), "");
+    assert_eq!(out(&fx, &write(&fx.w.join(".config.yml"), "x\n")), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn link_to_a_tracked_file_with_a_final_separator_is_refused() {
+    // `<out>/flink/`: `flink` is a link to a tracked file. With the final separator the link is followed, so the
+    // path is not a link for the guard, and its nearest ancestor that exists is in no work tree.
+    let fx = fx();
+    std::os::unix::fs::symlink(fx.w.join("a"), fx.out.join("flink")).unwrap();
+    let path = format!("{}/flink/", text(&fx.out));
+    let v = call("Write", &fx.out, json!({"file_path": path, "content": body(500)}));
+    assert_eq!(out(&fx, &v), t3("the tool input is not complete"));
+    assert_eq!(out(&fx, &write(&fx.out.join("flink"), &body(500))), t3("the file is a symbolic link"));
+}
+
+#[cfg(unix)]
+#[test]
+fn link_that_does_not_resolve_in_the_path_is_refused() {
+    // `<out>/dangling/f.txt`: the client can make the folder that the link names, in a repository or not.
+    let fx = fx();
+    std::os::unix::fs::symlink(fx.w.join("not-there-yet"), fx.out.join("dangling")).unwrap();
+    let link = t3("the file is a symbolic link");
+    assert_eq!(out(&fx, &write(&fx.out.join("dangling").join("f.txt"), "x\n")), link);
+    assert_eq!(out(&fx, &write(&fx.out.join("dangling").join("deeper").join("f.txt"), &body(500))), link);
+    // Control: a folder link that resolves is followed, and the target is measured where it is.
+    std::os::unix::fs::symlink(&fx.w, fx.out.join("to-w")).unwrap();
+    assert_eq!(out(&fx, &write(&fx.out.join("to-w").join("new.txt"), &body(40))), "");
+    assert_eq!(out(&fx, &write(&fx.out.join("to-w").join("new.txt"), &body(41))), t1(41, 40));
+}
+
+#[cfg(unix)]
+#[test]
+fn repository_whose_git_folder_cannot_be_read_is_not_outside() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fx();
+    let locked = repo(fx.t.path(), "locked");
+    let dot_git = locked.join(".git");
+    fs::set_permissions(&dot_git, fs::Permissions::from_mode(0o000)).unwrap();
+    let root_user = fs::read_dir(&dot_git).is_ok();
+    let got_top = out(&fx, &write(&locked.join("new.txt"), &body(500)));
+    let got_below = out(&fx, &write(&locked.join("sub").join("deeper").join("new.txt"), &body(500)));
+    fs::set_permissions(&dot_git, fs::Permissions::from_mode(0o755)).unwrap();
+    if root_user {
+        return; // root reads the folder: the case cannot be made
+    }
+    assert_eq!(got_top, t3("git rev-parse: failed"));
+    assert_eq!(got_below, t3("git rev-parse: failed"));
+    // A `.git` entry that is no repository (an empty folder, a file) above the target: not "outside" also.
+    fs::create_dir_all(fx.out.join("odd").join(".git")).unwrap();
+    assert_eq!(out(&fx, &write(&fx.out.join("odd").join("note.md"), "x\n")), t3("git rev-parse: failed"));
+    // Control: with the permission back, the repository is measured.
+    assert_eq!(out(&fx, &write(&locked.join("new.txt"), &body(41))), t1(41, 40));
+}
+
+#[test]
+fn absent_text_in_a_large_file_that_is_not_utf8_is_one_pass() {
+    // 8 MiB with one 0xFF byte, and a 64 KiB `old_string` that is not in the file. A search that compares the text at
+    // each position does not end in a minute; one pass ends in a second or two.
+    let fx = fx();
+    let mut content = vec![b'a'; MIB8];
+    content[MIB8 / 2] = 0xFF;
+    fs::write(fx.w.join("big.txt"), &content).unwrap();
+    let absent = "a".repeat(64 * 1024) + "b";
+    let start = Instant::now();
+    let got = out(&fx, &edit(&fx.w.join("big.txt"), &absent, "c", false));
+    let all = out(&fx, &edit(&fx.w.join("big.txt"), &absent, "c", true));
+    let took = start.elapsed();
+    // Not found: the size of the input counts (1 + 1 lines), with the 1 line of the new file `big.txt`.
+    assert_eq!(got, "");
+    assert_eq!(all, t3("the edit cannot be computed"));
+    assert!(took < Duration::from_secs(60), "{took:?}");
+}

@@ -35,8 +35,8 @@ pub const NO_LINE_COUNT: &str = "git gives no line count for a text file";
 pub const TIMED_OUT: &str = "timed out";
 /// L§6.2: the one git message that means "the target is in no git work tree" (under `LC_ALL=C`).
 const NOT_A_REPOSITORY: &str = "not a git repository (or any";
-/// The replacement loop of an `Edit` checks the deadline each time it has done this many replacements.
-const DEADLINE_STEP: usize = 4096;
+/// The scan of an `Edit` for its `old_string` checks the deadline each time it has read this many bytes of the file.
+const SCAN_STEP: usize = 64 * 1024;
 
 /// L§6.7: `limits.lead_edit_lines` and `limits.lead_edit_files`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,10 +151,31 @@ fn own_data(target: &Path, own: &[PathBuf]) -> bool {
 
 /// A git call of the guard: the pinned runner (L-C2) without the caller's `GIT_CEILING_DIRECTORIES`. A ceiling stops
 /// the repository discovery of git, so with it a target in a repository could read as "outside a repository".
+///
+/// It also runs without each `GIT_TRACE*` variable of the caller: a trace writes more lines to stderr, and the test of
+/// "outside a repository" accepts one line only, so with a trace each target outside a repository would be refused.
 fn guard_git(dir: &Path, args: &[&str]) -> Command {
+    guard_git_env(dir, args, std::env::vars_os().map(|(k, _)| k))
+}
+
+/// [`guard_git`] with the names of the caller's environment variables given.
+fn guard_git_env(dir: &Path, args: &[&str], names: impl Iterator<Item = std::ffi::OsString>) -> Command {
     let mut c = git_cmd(OsStr::new("git"), dir, args);
     c.env_remove("GIT_CEILING_DIRECTORIES");
+    for name in names.filter(|n| n.to_str().is_some_and(|n| n.starts_with("GIT_TRACE"))) {
+        c.env_remove(name);
+    }
     c
+}
+
+/// True when `dir` or one of its ancestors has a `.git` entry, or an entry there that cannot be examined. git said
+/// "not a git repository" for `dir`; with such an entry above the target that answer can come from a repository that
+/// git cannot read (a `.git` folder with no permission), so it is not "outside a repository".
+fn git_entry_above(dir: &Path) -> bool {
+    dir.ancestors().any(|a| match std::fs::symlink_metadata(a.join(".git")) {
+        Ok(_) => true,
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    })
 }
 
 /// The command of G1 (L§6.2). `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`: the discovery does not stop at a mount point, so a
@@ -187,7 +208,8 @@ fn locate(target: &Path, deadline: Instant) -> Result<Found, String> {
     let dir = zygo_core::paths::canonical(dir).map_err(|_| failed())?;
     let out = match run_bounded_err(g1(&dir), deadline) {
         Ok(out) => String::from_utf8(out).map_err(|_| failed())?,
-        Err((RunError::Failed, err)) if outside(&err) => return Ok(Found::Outside),
+        Err((RunError::Failed, err)) if outside(&err) && !git_entry_above(&dir) => return Ok(Found::Outside),
+        Err((RunError::Failed, _)) => return Err(failed()),
         Err((e, _)) => return Err(git_reason("rev-parse", e)),
     };
     let top = out.lines().next().filter(|l| !l.is_empty()).ok_or_else(failed)?;
@@ -365,45 +387,92 @@ pub fn count(target: &Path, deadline: Instant) -> Result<Measured, String> {
     Ok(Measured::Inside(Count { lines: tree.lines(&place.top, deadline)?, files: tree.files() }))
 }
 
-/// The positions of the occurrences of `needle` (not empty) in `hay` that do not overlap, in order. The search is one
-/// pass: the two texts are checked as UTF-8 one time, and each byte of `hay` is searched one time.
-fn occurrences<'a>(hay: &'a [u8], needle: &'a [u8]) -> Box<dyn Iterator<Item = usize> + 'a> {
-    if let (Ok(h), Ok(n)) = (std::str::from_utf8(hay), std::str::from_utf8(needle)) {
-        return Box::new(h.match_indices(n).map(|(at, _)| at));
+/// A search for the occurrences of `needle` (not empty) in `hay` that do not overlap, in order (Knuth-Morris-Pratt:
+/// each byte of `hay` is read one time, whatever the two texts are, UTF-8 or not). The clock is asked before the
+/// first byte and then each time [`SCAN_STEP`] more bytes are read.
+struct Scan<'a> {
+    hay: &'a [u8],
+    needle: &'a [u8],
+    /// For each prefix of `needle`, the length of its longest proper prefix that is also its suffix.
+    fail: Vec<usize>,
+    /// The next byte of `hay` to read.
+    at: usize,
+    /// The bytes to read before the next question to the clock.
+    left: usize,
+}
+
+impl<'a> Scan<'a> {
+    fn new(hay: &'a [u8], needle: &'a [u8]) -> Self {
+        let mut fail = vec![0; needle.len()];
+        let mut k = 0;
+        for i in 1..needle.len() {
+            while k > 0 && needle[i] != needle[k] {
+                k = fail[k - 1];
+            }
+            if needle[i] == needle[k] {
+                k += 1;
+            }
+            fail[i] = k;
+        }
+        Scan { hay, needle, fail, at: 0, left: 0 }
     }
-    let mut from = 0;
-    Box::new(std::iter::from_fn(move || {
-        let at = from + hay.get(from..)?.windows(needle.len()).position(|w| w == needle)?;
-        from = at + needle.len();
-        Some(at)
-    }))
+
+    /// The start of the next occurrence after the last one, or none at the end of `hay`. [`TIMED_OUT`] when `passed`
+    /// says that the deadline passed.
+    fn next(&mut self, passed: &mut dyn FnMut() -> bool) -> Result<Option<usize>, String> {
+        let mut k = 0;
+        while self.at < self.hay.len() {
+            if self.left == 0 {
+                if passed() {
+                    return Err(TIMED_OUT.into());
+                }
+                self.left = SCAN_STEP;
+            }
+            self.left -= 1;
+            let byte = self.hay[self.at];
+            while k > 0 && byte != self.needle[k] {
+                k = self.fail[k - 1];
+            }
+            if byte == self.needle[k] {
+                k += 1;
+            }
+            self.at += 1;
+            if k == self.needle.len() {
+                return Ok(Some(self.at - k));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// `content` with the first occurrence of `old` replaced by `new`, or each occurrence when `all`; none when `old` is
-/// empty or is not in `content`. The errors: [`TIMED_OUT`] when the deadline passes in the loop (checked at each
-/// 4096th replacement), and [`UNREADABLE`] as soon as the result is larger than [`MAX_BYTES`].
+/// empty or is not in `content`. The errors: [`TIMED_OUT`] when the deadline passes in the scan (found or not), and
+/// [`UNREADABLE`] as soon as the result is larger than [`MAX_BYTES`].
 fn replaced(content: &[u8], old: &[u8], new: &[u8], all: bool, deadline: Instant) -> Result<Option<Vec<u8>>, String> {
+    replaced_with(content, old, new, all, &mut || Instant::now() >= deadline)
+}
+
+/// [`replaced`] with the clock given: `passed` says whether the deadline passed.
+fn replaced_with(content: &[u8], old: &[u8], new: &[u8], all: bool, passed: &mut dyn FnMut() -> bool) -> Result<Option<Vec<u8>>, String> {
     if old.is_empty() {
         return Ok(None);
     }
-    let mut out = Vec::with_capacity(content.len());
-    let (mut from, mut done) = (0, 0usize);
-    for at in occurrences(content, old) {
-        if done.is_multiple_of(DEADLINE_STEP) && Instant::now() >= deadline {
-            return Err(TIMED_OUT.into());
-        }
+    let mut scan = Scan::new(content, old);
+    let mut out = Vec::new();
+    let (mut from, mut done) = (0, false);
+    while let Some(at) = scan.next(passed)? {
         out.extend_from_slice(&content[from..at]);
         out.extend_from_slice(new);
         if out.len() as u64 > MAX_BYTES {
             return Err(UNREADABLE.into());
         }
         from = at + old.len();
-        done += 1;
+        done = true;
         if !all {
             break;
         }
     }
-    if done == 0 {
+    if !done {
         return Ok(None);
     }
     out.extend_from_slice(&content[from..]);
@@ -429,6 +498,16 @@ fn present(target: &Path) -> Result<(Vec<u8>, bool), &'static str> {
     Ok((bytes, true))
 }
 
+/// L§6.4 step 2: false for a target path that the guard and the client can read as two different files: an empty
+/// path, white space at its start or end, a `~` at its start, a path separator at its end (the client follows a link
+/// there), or a last component `.`.
+fn plain_path(path: &str) -> bool {
+    let separator = |c: char| c == '/' || c == std::path::MAIN_SEPARATOR;
+    let (Some(first), Some(last)) = (path.chars().next(), path.chars().last()) else { return false };
+    let dot = path == "." || path.strip_suffix('.').is_some_and(|rest| rest.ends_with(separator));
+    !(first.is_whitespace() || last.is_whitespace() || first == '~' || separator(last) || dot)
+}
+
 /// L§6.4 steps 2 to 13 for one lead call. `tool` is `Edit`, `Write` or `NotebookEdit` (compared without case);
 /// `input` is the tool input; `cwd` is the `cwd` of the hook input, for a relative target; `limit` has no 0 (step 1
 /// is the caller's); `own` holds the folders and files of zygo's own data (step 3b). The call is not applied.
@@ -441,7 +520,7 @@ fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit,
     let write = tool.eq_ignore_ascii_case("Write");
     let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
     // Step 2.
-    let path = text(if notebook { "notebook_path" } else { "file_path" }).filter(|p| !p.is_empty()).ok_or(INCOMPLETE)?;
+    let path = text(if notebook { "notebook_path" } else { "file_path" }).filter(|p| plain_path(p)).ok_or(INCOMPLETE)?;
     let target = match (Path::new(path).is_absolute(), cwd) {
         (true, _) => PathBuf::from(path),
         (false, Some(cwd)) if Path::new(cwd).is_absolute() => Path::new(cwd).join(path),
@@ -449,6 +528,11 @@ fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit,
     };
     // Step 3: before G1, so that a link outside a repository cannot point into one.
     if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(SYMLINK.into());
+    }
+    // A folder of the path that is a link to nothing: the client can make what the link names, in a repository or not.
+    let dangling = |a: &Path| std::fs::symlink_metadata(a).is_ok_and(|m| m.file_type().is_symlink()) && std::fs::metadata(a).is_err();
+    if target.ancestors().skip(1).any(dangling) {
         return Err(SYMLINK.into());
     }
     // Step 3a: a `..` component (also a failure of G1 in `locate`; here it is before step 3b, which resolves the path).
@@ -570,14 +654,70 @@ mod tests {
         assert_eq!(r(b"\xff\xff\xff", b"\xff\xff", b"b", true), Some(b"b\xff".to_vec()));
     }
 
+    /// `replaced_with` with a clock that says "passed" at its `at`-th question (never, for 0). Returns the result and
+    /// the number of questions.
+    fn clocked(content: &[u8], old: &[u8], all: bool, at: usize) -> (Result<Option<Vec<u8>>, String>, usize) {
+        let mut asked = 0;
+        let mut passed = || {
+            asked += 1;
+            asked == at
+        };
+        let got = replaced_with(content, old, b"b", all, &mut passed);
+        (got, asked)
+    }
+
     #[test]
-    fn replaced_checks_the_deadline_in_the_loop() {
-        let content = "a\n".repeat(3 * DEADLINE_STEP);
-        // A passed deadline stops the loop at its first check.
+    fn replaced_checks_the_deadline_in_the_scan() {
+        // 200,000 bytes: the scan asks the clock at byte 0, 65536, 131072 and 196608.
+        let content = "a\n".repeat(100_000);
+        let done = Ok(Some("b\n".repeat(100_000).into_bytes()));
+        assert_eq!(clocked(content.as_bytes(), b"a", true, 0), (done, 4));
+        // The deadline passes after the first check: the scan stops at the check where the clock says so, with
+        // replacements done before it. This proves the check inside the loop.
+        for at in [1, 2, 3, 4] {
+            assert_eq!(clocked(content.as_bytes(), b"a", true, at), (Err(TIMED_OUT.to_string()), at), "{at}");
+        }
+        // The same when the text is not found, and for a content that is not UTF-8.
+        assert_eq!(clocked(content.as_bytes(), b"x", true, 0), (Ok(None), 4));
+        assert_eq!(clocked(content.as_bytes(), b"x", true, 3), (Err(TIMED_OUT.to_string()), 3));
+        let mut bytes = content.clone().into_bytes();
+        bytes[0] = 0xFF;
+        assert_eq!(clocked(&bytes, b"x", false, 0), (Ok(None), 4));
+        assert_eq!(clocked(&bytes, b"x", false, 4), (Err(TIMED_OUT.to_string()), 4));
+        // The first occurrence only: the scan stops at it, after one check.
+        assert_eq!(clocked(content.as_bytes(), b"a", false, 0).1, 1);
+        // The real clock: a passed deadline stops the scan at its first check, found or not.
         assert_eq!(replaced(content.as_bytes(), b"a", b"b", true, Instant::now()), Err(TIMED_OUT.to_string()));
-        assert_eq!(replaced(content.as_bytes(), b"a", b"b", true, far()), Ok(Some("b\n".repeat(3 * DEADLINE_STEP).into_bytes())));
-        // No occurrence: no replacement, so no check.
-        assert_eq!(replaced(content.as_bytes(), b"x", b"b", true, Instant::now()), Ok(None));
+        assert_eq!(replaced(content.as_bytes(), b"x", b"b", true, Instant::now()), Err(TIMED_OUT.to_string()));
+        assert_eq!(replaced(b"", b"x", b"b", true, Instant::now()), Ok(None), "nothing to scan");
+    }
+
+    #[test]
+    fn absent_long_text_is_one_pass_over_the_content() {
+        // 8 MiB of `a` with one 0xFF byte; the text is 64 KiB of `a` and one `b`. Each position of the content starts
+        // a match of the whole text but its last byte: a search that compares at each position does 2^39 steps. One
+        // pass asks the clock one time for each 64 KiB: 128 questions.
+        let mut content = vec![b'a'; MAX_BYTES as usize];
+        content[MAX_BYTES as usize / 2] = 0xFF;
+        let mut old = vec![b'a'; 64 * 1024];
+        old.push(b'b');
+        assert_eq!(clocked(&content, &old, true, 0), (Ok(None), 128));
+        // All UTF-8: the same pass.
+        let content = vec![b'a'; MAX_BYTES as usize];
+        assert_eq!(clocked(&content, &old, false, 0), (Ok(None), 128));
+    }
+
+    #[test]
+    fn guard_git_drops_the_trace_variables() {
+        // N4: with `GIT_TRACE` on, git writes more stderr lines, and the one-line test of "outside" would fail.
+        let keys = ["GIT_TRACE", "GIT_TRACE2_EVENT", "GIT_TRACE_SETUP", "GIT_TRAILER_X", "PATH", "git_trace"].map(std::ffi::OsString::from);
+        let c = guard_git_env(Path::new("."), &["ls-files"], keys.into_iter());
+        for removed in ["GIT_TRACE", "GIT_TRACE2_EVENT", "GIT_TRACE_SETUP", "GIT_CEILING_DIRECTORIES"] {
+            assert_eq!(env_of(&c, removed), Some(None), "{removed}");
+        }
+        for kept in ["GIT_TRAILER_X", "PATH", "git_trace"] {
+            assert_eq!(env_of(&c, kept), None, "{kept}");
+        }
     }
 
     #[test]
