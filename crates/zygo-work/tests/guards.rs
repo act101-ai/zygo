@@ -3,12 +3,24 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use zygo_config::{LoadContext, Merged};
-use zygo_core::{hook::{HookInput, HookOutput}, overrides::Overrides, paths::Paths, session_dir::SessionDir, session_view::SessionView, Agent};
+use zygo_core::{
+    hook::{HookInput, HookOutput},
+    overrides::Overrides,
+    paths::Paths,
+    session_dir::SessionDir,
+    session_view::SessionView,
+    Agent,
+};
 use zygo_usage::{Filter, Store};
-use zygo_work::{guards, hooks::{self, HookCtx}, log::{self, Begin, CheckResult, Kind, LogLine}, WorkItem};
+use zygo_work::{
+    guards,
+    hooks::{self, HookCtx},
+    log::{self, Begin, CheckResult, Kind, LogLine},
+    WorkItem,
+};
 
-const SUB: &str = "a1a80dd100f197242";   // *-sub.json fixtures (N2)
-const ZSUB: &str = "acfd66ba917fc3494";  // SubagentStop-zygo-code-sub.json
+const SUB: &str = "a1a80dd100f197242"; // *-sub.json fixtures (N2)
+const ZSUB: &str = "acfd66ba917fc3494"; // SubagentStop-zygo-code-sub.json
 const ZC: Option<(&str, &str)> = Some((SUB, "zygo-code"));
 const U1: &str = "beads:bd-a1b2";
 const CHECK: &str = "cargo test -p demo";
@@ -21,24 +33,61 @@ fn trailer(unit: &str) -> String {
 }
 fn scope_text(rel: &str, enforce: bool) -> String {
     let t = format!("zygo: `{rel}` is not in this unit's files; if the change is needed, report it.");
-    if enforce { format!("{t} Ask the lead to widen the brief.") } else { t }
+    if enforce {
+        format!("{t} Ask the lead to widen the brief.")
+    } else {
+        t
+    }
 }
-fn nav_text(p: &Path) -> String { format!("zygo: call skeleton or symbols on `{}` before reading all of it.", p.display()) }
-fn deny(r: &str) -> Value { json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": r}}) }
-fn context(t: &str) -> Value { json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": t}}) }
-fn block() -> Value { json!({"decision": "block", "reason": CLAIMS_ENFORCE}) }
-fn g(guard: &str, level: &str) -> (String, String) { (guard.into(), level.into()) }
+fn nav_text(p: &Path) -> String {
+    format!("zygo: call skeleton or symbols on `{}` before reading all of it.", p.display())
+}
+fn deny(r: &str) -> Value {
+    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": r}})
+}
+fn context(t: &str) -> Value {
+    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": t}})
+}
+fn block() -> Value {
+    json!({"decision": "block", "reason": CLAIMS_ENFORCE})
+}
+fn g(guard: &str, level: &str) -> (String, String) {
+    (guard.into(), level.into())
+}
 
 fn fixture(name: &str) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/hooks").join(name);
     serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
 }
 fn view(results: bool, navigation: bool) -> SessionView {
-    SessionView { session: "S1".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: None, role_prompt: None,
-        user_prompt: None, profile: None, profile_prompt: None, work_item: None, legend: vec![], disabled_roles: vec![],
-        work_units: true, results, compact_tool: true, navigation, trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }
+    SessionView {
+        session: "S1".into(),
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        main_role: "lead".into(),
+        effective_role: None,
+        role_prompt: None,
+        user_prompt: None,
+        profile: None,
+        profile_prompt: None,
+        work_item: None,
+        legend: vec![],
+        disabled_roles: vec![],
+        work_units: true,
+        results,
+        compact_tool: true,
+        navigation,
+        trim_threshold_bytes: 16384,
+        head_lines: 60,
+        tail_lines: 20,
+        ..Default::default()
+    }
 }
-struct Env { t: tempfile::TempDir, sd: SessionDir, repo: PathBuf, scratch: PathBuf }
+struct Env {
+    t: tempfile::TempDir,
+    sd: SessionDir,
+    repo: PathBuf,
+    scratch: PathBuf,
+}
 /// Under CARGO_TARGET_TMPDIR: a session (units and results on), a repository whose path has a space, and `scratch`, the one
 /// temp root the test context knows (G9), so no test depends on where the checkout or target dir lies.
 fn env() -> Env {
@@ -49,37 +98,71 @@ fn env() -> Env {
     sd.create().unwrap();
     view(true, false).save(&sd).unwrap();
     let repo = t.path().join("repo dir");
-    for d in [".git", "src"] { std::fs::create_dir_all(repo.join(d)).unwrap(); }
+    for d in [".git", "src"] {
+        std::fs::create_dir_all(repo.join(d)).unwrap();
+    }
     let scratch = t.path().join("scratch");
     std::fs::create_dir_all(&scratch).unwrap();
     let scratch = scratch.canonicalize().unwrap();
     Env { t, sd, repo, scratch }
 }
-fn nav_env() -> Env { let e = env(); view(true, true).save(&e.sd).unwrap(); e }
+fn nav_env() -> Env {
+    let e = env();
+    view(true, true).save(&e.sd).unwrap();
+    e
+}
 fn merged(user: &str) -> Merged {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
     std::fs::write(p.join("config.toml"), user).unwrap();
-    let paths = Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"), plugin_store: p.join("data/plugins"),
-        approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") };
+    let paths = Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    };
     zygo_config::load(&LoadContext { paths, repo: None, team: None }).unwrap()
 }
-fn cfg(toml: String) -> impl Fn(&Path) -> Option<Merged> { move |_: &Path| Some(merged(&toml)) }
-fn at(guard: &str, level: &str) -> impl Fn(&Path) -> Option<Merged> { cfg(format!("[guards]\n{guard} = \"{level}\"\n")) }
-fn no_config(_: &Path) -> Option<Merged> { None }
-fn no_item(_: &Path, _: &Merged) -> Option<WorkItem> { None }
+fn cfg(toml: String) -> impl Fn(&Path) -> Option<Merged> {
+    move |_: &Path| Some(merged(&toml))
+}
+fn at(guard: &str, level: &str) -> impl Fn(&Path) -> Option<Merged> {
+    cfg(format!("[guards]\n{guard} = \"{level}\"\n"))
+}
+fn no_config(_: &Path) -> Option<Merged> {
+    None
+}
+fn no_item(_: &Path, _: &Merged) -> Option<WorkItem> {
+    None
+}
 fn quiet(_: &str) {}
 fn ctx<'a>(e: &'a Env, config: &'a dyn Fn(&Path) -> Option<Merged>) -> HookCtx<'a> {
-    HookCtx { session_dir: &e.sd, session: "S1".into(), usage_db: e.t.path().join("usage.db"), now: 1000, config, item: &no_item, warn: &quiet,
-              temp_roots: vec![e.scratch.clone()] }
+    HookCtx {
+        session_dir: &e.sd,
+        session: "S1".into(),
+        usage_db: e.t.path().join("usage.db"),
+        now: 1000,
+        config,
+        item: &no_item,
+        warn: &quiet,
+        temp_roots: vec![e.scratch.clone()],
+    }
 }
-fn hook(v: &Value) -> HookInput { HookInput::parse("claude-code".parse::<Agent>().unwrap(), v.to_string().as_bytes()).unwrap() }
+fn hook(v: &Value) -> HookInput {
+    HookInput::parse("claude-code".parse::<Agent>().unwrap(), v.to_string().as_bytes()).unwrap()
+}
 fn as_agent(mut v: Value, agent: Option<(&str, &str)>) -> Value {
     let o = v.as_object_mut().unwrap();
     o.remove("agent_id");
     o.remove("agent_type");
-    if let Some((id, ty)) = agent { o.insert("agent_id".into(), json!(id)); o.insert("agent_type".into(), json!(ty)); }
+    if let Some((id, ty)) = agent {
+        o.insert("agent_id".into(), json!(id));
+        o.insert("agent_type".into(), json!(ty));
+    }
     v
 }
 fn input(fx: &str, agent: Option<(&str, &str)>, tool: &str, tin: Value, cwd: &Path) -> Value {
@@ -89,41 +172,86 @@ fn input(fx: &str, agent: Option<(&str, &str)>, tool: &str, tin: Value, cwd: &Pa
     v["cwd"] = json!(cwd);
     v
 }
-fn pre(agent: Option<(&str, &str)>, tool: &str, tin: Value, cwd: &Path) -> Value { input("PreToolUse-Bash-sub.json", agent, tool, tin, cwd) }
-fn post(agent: Option<(&str, &str)>, tool: &str, tin: Value, cwd: &Path) -> Value { input("PostToolUse-Bash-sub.json", agent, tool, tin, cwd) }
-fn edit(agent: Option<(&str, &str)>, p: Value, cwd: &Path) -> Value { pre(agent, "Edit", json!({"file_path": p, "old_string": "a", "new_string": "b"}), cwd) }
-fn bash(agent: Option<(&str, &str)>, cmd: &str, cwd: &Path) -> Value { pre(agent, "Bash", json!({"command": cmd}), cwd) }
-fn read(p: Value, e: &Env) -> Value { pre(ZC, "Read", json!({"file_path": p}), &e.repo) }
-fn stop(e: &Env) -> Value { let mut v = fixture("SubagentStop-zygo-code-sub.json"); v["cwd"] = json!(e.repo); v }
+fn pre(agent: Option<(&str, &str)>, tool: &str, tin: Value, cwd: &Path) -> Value {
+    input("PreToolUse-Bash-sub.json", agent, tool, tin, cwd)
+}
+fn post(agent: Option<(&str, &str)>, tool: &str, tin: Value, cwd: &Path) -> Value {
+    input("PostToolUse-Bash-sub.json", agent, tool, tin, cwd)
+}
+fn edit(agent: Option<(&str, &str)>, p: Value, cwd: &Path) -> Value {
+    pre(agent, "Edit", json!({"file_path": p, "old_string": "a", "new_string": "b"}), cwd)
+}
+fn bash(agent: Option<(&str, &str)>, cmd: &str, cwd: &Path) -> Value {
+    pre(agent, "Bash", json!({"command": cmd}), cwd)
+}
+fn read(p: Value, e: &Env) -> Value {
+    pre(ZC, "Read", json!({"file_path": p}), &e.repo)
+}
+fn stop(e: &Env) -> Value {
+    let mut v = fixture("SubagentStop-zygo-code-sub.json");
+    v["cwd"] = json!(e.repo);
+    v
+}
 fn json_out(o: HookOutput) -> Option<Value> {
-    match o { HookOutput::None => None, HookOutput::Json(j) => Some(j), HookOutput::Text(t) => panic!("text output: {t}") }
+    match o {
+        HookOutput::None => None,
+        HookOutput::Json(j) => Some(j),
+        HookOutput::Text(t) => panic!("text output: {t}"),
+    }
 }
 /// The `guard` hook.
-fn out(c: &HookCtx, v: &Value) -> Option<Value> { json_out(guards::run_with(&hook(v), c).unwrap()) }
+fn out(c: &HookCtx, v: &Value) -> Option<Value> {
+    json_out(guards::run_with(&hook(v), c).unwrap())
+}
 /// The `work` hook (N24), which records repeat and runs claims.
-fn work(c: &HookCtx, v: &Value) -> Option<Value> { json_out(hooks::run_with(&hook(v), c).unwrap()) }
-fn text(e: &Env, agent: &str) -> String { std::fs::read_to_string(log::log_path(&e.sd.work(), agent)).unwrap_or_default() }
+fn work(c: &HookCtx, v: &Value) -> Option<Value> {
+    json_out(hooks::run_with(&hook(v), c).unwrap())
+}
+fn text(e: &Env, agent: &str) -> String {
+    std::fs::read_to_string(log::log_path(&e.sd.work(), agent)).unwrap_or_default()
+}
 fn kinds(e: &Env, agent: &str) -> Vec<String> {
     text(e, agent).lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["t"].as_str().unwrap().to_string()).collect()
 }
 fn guard_lines(e: &Env, agent: &str) -> Vec<(String, String)> {
-    text(e, agent).lines().filter_map(|l| match serde_json::from_str::<LogLine>(l).unwrap().kind {
-        Kind::Guard { guard, level } => Some((guard, level)), _ => None }).collect()
+    text(e, agent)
+        .lines()
+        .filter_map(|l| match serde_json::from_str::<LogLine>(l).unwrap().kind {
+            Kind::Guard { guard, level } => Some((guard, level)),
+            _ => None,
+        })
+        .collect()
 }
-fn log_len(e: &Env, agent: &str) -> u64 { std::fs::metadata(log::log_path(&e.sd.work(), agent)).map(|m| m.len()).unwrap_or(0) }
-fn put(e: &Env, agent: &str, kind: Kind) { log::append(&e.sd.work(), agent, &LogLine { n: 0, ts: 1000, kind }).unwrap(); }
+fn log_len(e: &Env, agent: &str) -> u64 {
+    std::fs::metadata(log::log_path(&e.sd.work(), agent)).map(|m| m.len()).unwrap_or(0)
+}
+fn put(e: &Env, agent: &str, kind: Kind) {
+    log::append(&e.sd.work(), agent, &LogLine { n: 0, ts: 1000, kind }).unwrap();
+}
 fn start(e: &Env, agent: &str, check: &str, files: &[&str]) -> Begin {
     let offset = log_len(e, agent);
     put(e, agent, Kind::Begin { unit: U1.into(), round: 1 });
-    let b = Begin { unit: U1.into(), round: 1, check: check.into(), files: files.iter().map(|f| f.to_string()).collect(), began_at: 1000,
-                    offset, session: "S1".into(), agent_type: Some("zygo-code".into()), stopped_at: None, edit_root: None };
+    let b = Begin {
+        unit: U1.into(),
+        round: 1,
+        check: check.into(),
+        files: files.iter().map(|f| f.to_string()).collect(),
+        began_at: 1000,
+        offset,
+        session: "S1".into(),
+        agent_type: Some("zygo-code".into()),
+        stopped_at: None,
+        edit_root: None,
+    };
     std::fs::write(log::begin_path(&e.sd.work(), agent), serde_json::to_vec(&b).unwrap()).unwrap();
     b
 }
 /// ~900-byte `repeat` lines (no call, edit, check or navigated line) until the log has grown past the 256 KiB tail.
 fn fill_past_tail(e: &Env, agent: &str) {
     let from = log_len(e, agent);
-    while log_len(e, agent) - from <= log::TAIL_BYTES + 2048 { put(e, agent, Kind::Repeat { tool: "r".repeat(900) }); }
+    while log_len(e, agent) - from <= log::TAIL_BYTES + 2048 {
+        put(e, agent, Kind::Repeat { tool: "r".repeat(900) });
+    }
 }
 fn overrides(gs: &[(&str, &str)]) -> Overrides {
     Overrides { guards: gs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<BTreeMap<_, _>>(), ..Default::default() }
@@ -136,9 +264,11 @@ fn redaction_denies_each_edit_tool_with_the_placeholder() {
     let c = ctx(&e, &plain);
     let p = e.repo.join("src/lib.rs");
     for (agent, id) in [(ZC, SUB), (None, "main")] {
-        for (tool, tin) in [("Write", json!({"file_path": p, "content": "k = \"[REDACTED:openai_key]\"\n"})),
-                            ("edit", json!({"file_path": p, "old_string": "a", "new_string": "b [REDACTED:aws_key]"})),   // G15 case
-                            ("NotebookEdit", json!({"notebook_path": e.repo.join("nb.ipynb"), "new_source": "x = '[REDACTED:jwt]'"}))] {
+        for (tool, tin) in [
+            ("Write", json!({"file_path": p, "content": "k = \"[REDACTED:openai_key]\"\n"})),
+            ("edit", json!({"file_path": p, "old_string": "a", "new_string": "b [REDACTED:aws_key]"})), // G15 case
+            ("NotebookEdit", json!({"notebook_path": e.repo.join("nb.ipynb"), "new_source": "x = '[REDACTED:jwt]'"})),
+        ] {
             assert_eq!(out(&c, &pre(agent, tool, tin, &e.repo)), Some(deny(REDACTION)), "{tool} {id}");
         }
         assert_eq!(guard_lines(&e, id), vec![g("redaction", "enforce"); 3], "{id}");
@@ -150,7 +280,7 @@ fn redaction_allows_content_without_the_placeholder() {
     let e = env();
     let plain = cfg(String::new());
     let c = ctx(&e, &plain);
-    let mut w = fixture("PreToolUse-Write-sub.json");                    // §20 #29b
+    let mut w = fixture("PreToolUse-Write-sub.json"); // §20 #29b
     w["cwd"] = json!(e.repo);
     assert_eq!(out(&c, &w), None);
     w["tool_input"]["content"] = json!("[REDACTED:openai_key]");
@@ -176,11 +306,11 @@ fn c6_log_write_failure() {
     let e = env();
     let mut v = pre(ZC, "Write", json!({"file_path": e.repo.join("a.txt"), "content": "[REDACTED:jwt]"}), &e.repo);
     v["agent_id"] = json!(7);
-    assert!(guards::run_with(&hook(&v), &ctx(&e, &plain)).is_err());     // the work directory is valid here
+    assert!(guards::run_with(&hook(&v), &ctx(&e, &plain)).is_err()); // the work directory is valid here
     assert!(guard_lines(&e, "main").is_empty());
     v["agent_id"] = json!(SUB);
     std::fs::write(e.sd.work(), b"not a directory").unwrap();
-    assert!(guards::run_with(&hook(&v), &ctx(&e, &plain)).is_err());     // guarded: no deny, one stderr line, exit 0
+    assert!(guards::run_with(&hook(&v), &ctx(&e, &plain)).is_err()); // guarded: no deny, one stderr line, exit 0
 }
 
 #[test] // kills: check_agent skipped (lock then errors: Err instead of Ok(None)), or reads outside work/
@@ -193,18 +323,42 @@ fn c6_invalid_agent_gives_no_event() {
     assert!(!e.sd.root.join("escape.jsonl").exists());
 }
 
-fn ls_head(e: &Env) -> Value { bash(None, "ls | head", &e.repo) }
+fn ls_head(e: &Env) -> Value {
+    bash(None, "ls | head", &e.repo)
+}
 
 #[test] // kills: quote-blind split, single (S11) or double; `||` taken as a pipe; `-n +N`, `-f` or extra args accepted
 fn output_detects_the_spec_forms() {
     let e = env();
     let lv = at("output", "enforce");
     let c = ctx(&e, &lv);
-    let hits = ["cargo test | tail", "cargo test 2>&1 | tail -n 20", "ls | head -5", "cat f | head -c 100", "a | b | tail -n 3",
-                "x |& head", "make; ls | head -n 1 && echo ok", "echo 'a|b' | head"];
-    for cmd in hits { assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(OUTPUT)), "{cmd}"); }
-    for cmd in ["tail -f app.log", "x | tail -f app.log", "x | tail -n +5", "head -n 5 file", "x || tail -n 5", "x | head -n 5 file",
-                "x | headless", "x | head -n", "grep '| tail'", "grep \"| head -n 3\"", "echo 'a | tail'", "echo a \\| head"] {
+    let hits = [
+        "cargo test | tail",
+        "cargo test 2>&1 | tail -n 20",
+        "ls | head -5",
+        "cat f | head -c 100",
+        "a | b | tail -n 3",
+        "x |& head",
+        "make; ls | head -n 1 && echo ok",
+        "echo 'a|b' | head",
+    ];
+    for cmd in hits {
+        assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(OUTPUT)), "{cmd}");
+    }
+    for cmd in [
+        "tail -f app.log",
+        "x | tail -f app.log",
+        "x | tail -n +5",
+        "head -n 5 file",
+        "x || tail -n 5",
+        "x | head -n 5 file",
+        "x | headless",
+        "x | head -n",
+        "grep '| tail'",
+        "grep \"| head -n 3\"",
+        "echo 'a | tail'",
+        "echo a \\| head",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
     assert_eq!(guard_lines(&e, "main").len(), hits.len());
@@ -270,7 +424,8 @@ fn floor_clamps_per_guard() {
     overrides(&[("output", "enforce"), ("trailers", "monitor")]).save(&e.sd).unwrap();
     let c = ctx(&e, &lv);
     assert_eq!(out(&c, &ls_head(&e)), Some(deny(OUTPUT)));
-    assert_eq!(out(&c, &bash(None, "git commit -m x", &e.repo)), Some(context(&trailer("<unit>"))));   // clamped to notify
+    assert_eq!(out(&c, &bash(None, "git commit -m x", &e.repo)), Some(context(&trailer("<unit>"))));
+    // clamped to notify
 }
 
 #[test] // P-N25-1 shape; kills: first event only; notify text dropped under a deny
@@ -288,12 +443,25 @@ fn trailers_detects_git_commit_with_a_message() {
     let e = env();
     let lv = at("trailers", "enforce");
     let c = ctx(&e, &lv);
-    for cmd in ["git commit -m \"fix: x\"", "git -C sub commit -am wip", "git commit --message=wip", "git commit --message wip",
-                "git -c user.name=x commit -m y", "git commit -m \"$(cat <<'MSG'\nfix\nMSG\n)\""] {
+    for cmd in [
+        "git commit -m \"fix: x\"",
+        "git -C sub commit -am wip",
+        "git commit --message=wip",
+        "git commit --message wip",
+        "git -c user.name=x commit -m y",
+        "git commit -m \"$(cat <<'MSG'\nfix\nMSG\n)\"",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(&trailer("<unit>"))), "{cmd}");
     }
-    for cmd in ["git commit", "git commit --amend --no-edit", "echo git commit -m x", "git log -m", "git commit -C HEAD",
-                "git commit -m fix -m \"Zygo-Session: S1\"", "echo 'git commit -m x'"] {
+    for cmd in [
+        "git commit",
+        "git commit --amend --no-edit",
+        "echo git commit -m x",
+        "git log -m",
+        "git commit -C HEAD",
+        "git commit -m fix -m \"Zygo-Session: S1\"",
+        "echo 'git commit -m x'",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
 }
@@ -311,7 +479,7 @@ fn trailers_open_unit_needs_zygo_work() {
 }
 
 #[test] // kills: no is_file check (/dev/null reads empty → event); -C ignored; a second -C not resolved against the first (S42);
-          // earlier cd ignored (36); `--file=` missed (S48); bound ignored (d)
+        // earlier cd ignored (36); `--file=` missed (S48); bound ignored (d)
 fn trailers_file_message_is_read() {
     let e = env();
     let lv = at("trailers", "enforce");
@@ -321,24 +489,44 @@ fn trailers_file_message_is_read() {
     std::fs::write(e.repo.join("sub/msg.txt"), "fix\n").unwrap();
     std::fs::write(e.repo.join("bare.txt"), "fix\n").unwrap();
     let mut big = String::from("Zygo-Session: S1\n");
-    big.push_str(&"x".repeat(log::TAIL_BYTES as usize + 10));            // the trailer lies before the last 256 KiB (G14)
+    big.push_str(&"x".repeat(log::TAIL_BYTES as usize + 10)); // the trailer lies before the last 256 KiB (G14)
     std::fs::write(e.repo.join("big.txt"), big).unwrap();
     let t = |cmd: &str| out(&c, &bash(None, cmd, &e.repo));
-    for cmd in ["git commit -F msg.txt", "git commit --file=msg.txt", "git commit -F -", "git commit -F missing.txt",
-                "cd sub && git commit -F msg.txt", "cd sub && git commit -F bare.txt", "git commit -F /dev/stdin", "git commit -F /dev/null"] {
-        if cfg!(not(unix)) && cmd.contains("/dev/") { continue; }
+    for cmd in [
+        "git commit -F msg.txt",
+        "git commit --file=msg.txt",
+        "git commit -F -",
+        "git commit -F missing.txt",
+        "cd sub && git commit -F msg.txt",
+        "cd sub && git commit -F bare.txt",
+        "git commit -F /dev/stdin",
+        "git commit -F /dev/null",
+    ] {
+        if cfg!(not(unix)) && cmd.contains("/dev/") {
+            continue;
+        }
         assert_eq!(t(cmd), None, "{cmd}");
     }
-    for cmd in ["git commit -F bare.txt", "git commit -aF bare.txt", "git commit --file \"bare.txt\"", "git -C sub commit -F msg.txt",
-                "git commit -F big.txt", "git commit --file=bare.txt", "git -C sub -C .. commit -F bare.txt"] {
+    for cmd in [
+        "git commit -F bare.txt",
+        "git commit -aF bare.txt",
+        "git commit --file \"bare.txt\"",
+        "git -C sub commit -F msg.txt",
+        "git commit -F big.txt",
+        "git commit --file=bare.txt",
+        "git -C sub -C .. commit -F bare.txt",
+    ] {
         assert_eq!(t(cmd), Some(deny(&trailer("<unit>"))), "{cmd}");
     }
 }
 
 #[test] // kills: default level not notify
 fn trailers_levels_print_and_record() {
-    for (toml, level, want) in [("", "notify", Some(context(&trailer("<unit>")))), ("[guards]\ntrailers = \"monitor\"\n", "monitor", None),
-                                ("[guards]\ntrailers = \"enforce\"\n", "enforce", Some(deny(&trailer("<unit>"))))] {
+    for (toml, level, want) in [
+        ("", "notify", Some(context(&trailer("<unit>")))),
+        ("[guards]\ntrailers = \"monitor\"\n", "monitor", None),
+        ("[guards]\ntrailers = \"enforce\"\n", "enforce", Some(deny(&trailer("<unit>")))),
+    ] {
         let e = env();
         let lv = cfg(toml.into());
         assert_eq!(out(&ctx(&e, &lv), &bash(ZC, "git commit -m fix", &e.repo)), want, "{level}");
@@ -348,8 +536,9 @@ fn trailers_levels_print_and_record() {
 
 #[test] // kills: notify carrying the enforce suffix; level ignored
 fn scope_levels_print_and_record() {
-    for (level, want) in [("monitor", None), ("notify", Some(context(&scope_text("src/main.rs", false)))),
-                          ("enforce", Some(deny(&scope_text("src/main.rs", true))))] {
+    for (level, want) in
+        [("monitor", None), ("notify", Some(context(&scope_text("src/main.rs", false)))), ("enforce", Some(deny(&scope_text("src/main.rs", true))))]
+    {
         let e = env();
         let lv = at("scope", level);
         start(&e, SUB, CHECK, &["src/lib.rs", "docs/"]);
@@ -368,8 +557,10 @@ fn scope_listed_paths_and_prefixes_pass() {
         assert_eq!(out(&c, &edit(ZC, p.clone(), &e.repo)), None, "{p}");
     }
     assert_eq!(out(&c, &pre(ZC, "NotebookEdit", json!({"notebook_path": "docs/nb.ipynb", "new_source": "x"}), &e.repo)), None);
-    assert_eq!(out(&c, &pre(ZC, "NotebookEdit", json!({"notebook_path": "nb.ipynb", "new_source": "x"}), &e.repo)),
-               Some(deny(&scope_text("nb.ipynb", true))));
+    assert_eq!(
+        out(&c, &pre(ZC, "NotebookEdit", json!({"notebook_path": "nb.ipynb", "new_source": "x"}), &e.repo)),
+        Some(deny(&scope_text("nb.ipynb", true)))
+    );
     assert_eq!(out(&c, &edit(ZC, json!("docsx/a.md"), &e.repo)), Some(deny(&scope_text("docsx/a.md", true))));
     assert_eq!(out(&c, &edit(ZC, json!("src/lib.rs.bak"), &e.repo)), Some(deny(&scope_text("src/lib.rs.bak", true))));
 }
@@ -380,7 +571,9 @@ fn scope_path_is_relative_to_its_own_repository() {
     let lv = at("scope", "enforce");
     start(&e, SUB, CHECK, &["src/lib.rs"]);
     let other = e.t.path().join("other");
-    for d in [".git", "src"] { std::fs::create_dir_all(other.join(d)).unwrap(); }
+    for d in [".git", "src"] {
+        std::fs::create_dir_all(other.join(d)).unwrap();
+    }
     assert_eq!(out(&ctx(&e, &lv), &edit(ZC, json!(other.join("src/lib.rs")), &e.repo)), None);
     assert_eq!(out(&ctx(&e, &lv), &edit(ZC, json!(other.join("README.md")), &e.repo)), Some(deny(&scope_text("README.md", true))));
 }
@@ -393,12 +586,14 @@ fn scope_symlink_is_judged_by_its_target() {
     let c = ctx(&e, &lv);
     start(&e, SUB, CHECK, &["x.rs", "lib.rs"]);
     let other = e.t.path().join("other");
-    for d in [".git", "deep/src"] { std::fs::create_dir_all(other.join(d)).unwrap(); }
+    for d in [".git", "deep/src"] {
+        std::fs::create_dir_all(other.join(d)).unwrap();
+    }
     std::os::unix::fs::symlink(other.join("deep/src"), e.repo.join("link")).unwrap();
-    assert_eq!(out(&c, &edit(ZC, json!("link/../x.rs"), &e.repo)), Some(deny(&scope_text("deep/x.rs", true))));   // lexical: x.rs, listed
+    assert_eq!(out(&c, &edit(ZC, json!("link/../x.rs"), &e.repo)), Some(deny(&scope_text("deep/x.rs", true)))); // lexical: x.rs, listed
     assert_eq!(out(&c, &edit(ZC, json!("link/lib.rs"), &e.repo)), Some(deny(&scope_text("deep/src/lib.rs", true))));
     std::os::unix::fs::symlink(&e.scratch, e.repo.join("tlink")).unwrap();
-    assert_eq!(out(&c, &edit(ZC, json!("tlink/y.rs"), &e.repo)), None);   // its target is a temp root (G9)
+    assert_eq!(out(&c, &edit(ZC, json!("tlink/y.rs"), &e.repo)), None); // its target is a temp root (G9)
 }
 
 #[test] // kills: the context's temp roots not read; a path under a root judged (G9)
@@ -406,7 +601,7 @@ fn scope_temp_paths_never_count() {
     let e = env();
     let lv = at("scope", "enforce");
     start(&e, SUB, CHECK, &["src/lib.rs"]);
-    let in_repo = e.scratch.join("w");                                    // a repository inside the temp root
+    let in_repo = e.scratch.join("w"); // a repository inside the temp root
     std::fs::create_dir_all(in_repo.join(".git")).unwrap();
     assert_eq!(out(&ctx(&e, &lv), &edit(ZC, json!(in_repo.join("x.rs")), &e.repo)), None);
     assert!(guard_lines(&e, SUB).is_empty());
@@ -419,7 +614,7 @@ fn scope_default_temp_roots() {
     std::fs::create_dir_all(&real).unwrap();
     #[cfg(unix)]
     let given = {
-        let l = e.t.path().join("tmp-link");                              // a non-canonical spelling of the temp dir
+        let l = e.t.path().join("tmp-link"); // a non-canonical spelling of the temp dir
         std::os::unix::fs::symlink(&real, &l).unwrap();
         l
     };
@@ -451,7 +646,7 @@ fn scope_path_without_repository_root() {
     let e = env();
     let lv = at("scope", "enforce");
     start(&e, SUB, CHECK, &["src/lib.rs"]);
-    let p = "/zygo-n25-no-such-dir/x.rs";                                 // nearest existing ancestor `/`: no `.git`
+    let p = "/zygo-n25-no-such-dir/x.rs"; // nearest existing ancestor `/`: no `.git`
     assert_eq!(out(&ctx(&e, &lv), &edit(ZC, json!(p), &e.repo)), Some(deny(&scope_text(p, true))));
 }
 
@@ -475,14 +670,20 @@ fn source(e: &Env, rel: &str, lines: usize) -> PathBuf {
     std::fs::write(&p, "fn f() {}\n".repeat(lines)).unwrap();
     p
 }
-fn navigated(e: &Env, agent: &str, p: &Path) { put(e, agent, Kind::Navigated { paths: vec![p.to_str().unwrap().into()] }); }
+fn navigated(e: &Env, agent: &str, p: &Path) {
+    put(e, agent, Kind::Navigated { paths: vec![p.to_str().unwrap().into()] });
+}
 
 #[test] // kills: level ignored; relative path in the text
 fn nav_levels_print_and_record() {
     for level in ["monitor", "notify", "enforce"] {
         let e = nav_env();
         let big = source(&e, "src/big.rs", 401);
-        let want = match level { "monitor" => None, "notify" => Some(context(&nav_text(&big))), _ => Some(deny(&nav_text(&big))) };
+        let want = match level {
+            "monitor" => None,
+            "notify" => Some(context(&nav_text(&big))),
+            _ => Some(deny(&nav_text(&big))),
+        };
         let lv = at("navigation", level);
         assert_eq!(out(&ctx(&e, &lv), &read(json!("src/big.rs"), &e)), want, "{level}");
         assert_eq!(guard_lines(&e, SUB), [g("navigation", level)], "{level}");
@@ -568,7 +769,9 @@ fn nav_looks_back_over_256_paths() {
         let e = nav_env();
         let big = source(&e, "src/big.rs", 401);
         navigated(&e, SUB, &big);
-        for i in 0..others { navigated(&e, SUB, &e.repo.join(format!("o{i}.rs"))); }
+        for i in 0..others {
+            navigated(&e, SUB, &e.repo.join(format!("o{i}.rs")));
+        }
         assert_eq!(out(&ctx(&e, &lv), &read(json!(big), &e)).is_none(), pass, "{others}");
     }
 }
@@ -582,19 +785,26 @@ fn nav_fails_open_beyond_256_kib_and_after_overflow() {
     fill_past_tail(&e, SUB);
     assert_eq!(out(&ctx(&e, &lv), &read(json!(big), &e)), None);
     start(&e, SUB, CHECK, &[]);
-    assert_eq!(out(&ctx(&e, &lv), &read(json!(big), &e)), Some(deny(&nav_text(&big))));   // the unit's history is whole
+    assert_eq!(out(&ctx(&e, &lv), &read(json!(big), &e)), Some(deny(&nav_text(&big)))); // the unit's history is whole
     let e = nav_env();
     let big = source(&e, "src/big.rs", 401);
-    for _ in 0..log::MAX_LINES { put(&e, SUB, Kind::Pushed); }            // line 4,000 is `overflow`
+    for _ in 0..log::MAX_LINES {
+        put(&e, SUB, Kind::Pushed);
+    } // line 4,000 is `overflow`
     assert_eq!(out(&ctx(&e, &lv), &read(json!(big), &e)), None);
 }
 
-fn rows(e: &Env) -> Vec<zygo_usage::WorkUnitRow> { Store::open(&e.t.path().join("usage.db")).unwrap().work_units(&Filter::default()).unwrap() }
+fn rows(e: &Env) -> Vec<zygo_usage::WorkUnitRow> {
+    Store::open(&e.t.path().join("usage.db")).unwrap().work_units(&Filter::default()).unwrap()
+}
 
 #[test] // kills: SubagentStop notify printing a block; level ignored
 fn claims_levels_print_and_record() {
-    for (level, want) in [("monitor", None), ("enforce", Some(block())),
-                          ("notify", Some(json!({"hookSpecificOutput": {"hookEventName": "SubagentStop", "additionalContext": CLAIMS_NOTIFY}})))] {
+    for (level, want) in [
+        ("monitor", None),
+        ("enforce", Some(block())),
+        ("notify", Some(json!({"hookSpecificOutput": {"hookEventName": "SubagentStop", "additionalContext": CLAIMS_NOTIFY}}))),
+    ] {
         let e = env();
         let lv = at("claims", level);
         start(&e, ZSUB, CHECK, &[]);
@@ -605,14 +815,25 @@ fn claims_levels_print_and_record() {
 
 #[test] // kills: any check (failed included) clearing an edit; a check before the last edit counted
 fn claims_event_when_no_pass_after_the_last_edit() {
-    let (edit_, pass, fail) = (|| Kind::Edit { root: None }, || Kind::Check { result: CheckResult::Passed }, || Kind::Check { result: CheckResult::Failed });
+    let (edit_, pass, fail) =
+        (|| Kind::Edit { root: None }, || Kind::Check { result: CheckResult::Passed }, || Kind::Check { result: CheckResult::Failed });
     let lv = at("claims", "enforce");
-    for (seq, event) in [(vec![], true), (vec![edit_()], true), (vec![edit_(), pass()], false), (vec![pass(), edit_()], true),
-                         (vec![edit_(), fail()], true), (vec![pass(), edit_(), fail()], true), (vec![fail()], false), (vec![pass()], false)] {
+    for (seq, event) in [
+        (vec![], true),
+        (vec![edit_()], true),
+        (vec![edit_(), pass()], false),
+        (vec![pass(), edit_()], true),
+        (vec![edit_(), fail()], true),
+        (vec![pass(), edit_(), fail()], true),
+        (vec![fail()], false),
+        (vec![pass()], false),
+    ] {
         let e = env();
         start(&e, ZSUB, CHECK, &[]);
         let label = format!("{seq:?}");
-        for k in seq { put(&e, ZSUB, k); }
+        for k in seq {
+            put(&e, ZSUB, k);
+        }
         assert_eq!(work(&ctx(&e, &lv), &stop(&e)), event.then(block), "{label}");
     }
 }
@@ -624,7 +845,7 @@ fn claims_continues_once() {
     start(&e, ZSUB, CHECK, &[]);
     let mut active = stop(&e);
     active["stop_hook_active"] = json!(true);
-    assert_eq!(work(&ctx(&e, &lv), &active), Some(block()));             // no claims line yet: the log decides (G6)
+    assert_eq!(work(&ctx(&e, &lv), &active), Some(block())); // no claims line yet: the log decides (G6)
     assert_eq!(work(&ctx(&e, &lv), &stop(&e)), None);
     assert_eq!(guard_lines(&e, ZSUB), [g("claims", "enforce"), g("claims", "enforce")]);
 }
@@ -634,7 +855,9 @@ fn claims_log_full_enforce_gives_no_block() {
     let e = env();
     let lv = at("claims", "enforce");
     start(&e, ZSUB, CHECK, &[]);
-    for _ in 0..log::MAX_LINES - 2 { put(&e, ZSUB, Kind::Pushed); }      // 3,999 lines: the guard line would be line 4,000
+    for _ in 0..log::MAX_LINES - 2 {
+        put(&e, ZSUB, Kind::Pushed);
+    } // 3,999 lines: the guard line would be line 4,000
     assert_eq!(work(&ctx(&e, &lv), &stop(&e)), None);
     assert_eq!(kinds(&e, ZSUB).last().map(String::as_str), Some("overflow"));
 }
@@ -665,11 +888,13 @@ fn claims_fires_only_on_the_whole_unit() {
     start(&e, ZSUB, CHECK, &[]);
     fill_past_tail(&e, ZSUB);
     put(&e, ZSUB, Kind::Edit { root: None });
-    assert_eq!(work(&ctx(&e, &lv), &stop(&e)), None);                   // begin outside the window
+    assert_eq!(work(&ctx(&e, &lv), &stop(&e)), None); // begin outside the window
     let e = env();
     start(&e, ZSUB, CHECK, &[]);
-    for _ in 0..log::MAX_LINES { put(&e, ZSUB, Kind::Pushed); }
-    assert_eq!(work(&ctx(&e, &lv), &stop(&e)), None);                   // overflow
+    for _ in 0..log::MAX_LINES {
+        put(&e, ZSUB, Kind::Pushed);
+    }
+    assert_eq!(work(&ctx(&e, &lv), &stop(&e)), None); // overflow
 }
 
 #[test] // kills: claims line appended after the fold, or by another hook (H3)
@@ -718,7 +943,9 @@ fn repeat_window_is_256_calls_within_256_kib() {
     for (between, want) in [(log::REPEAT_WINDOW - 1, 1), (log::REPEAT_WINDOW, 0)] {
         let e = env();
         work(&ctx(&e, &lv), &r(&e));
-        for i in 0..between { put(&e, "main", Kind::Call { tool: "Read".into(), h: format!("{i:016x}") }); }
+        for i in 0..between {
+            put(&e, "main", Kind::Call { tool: "Read".into(), h: format!("{i:016x}") });
+        }
         work(&ctx(&e, &lv), &r(&e));
         assert_eq!(guard_lines(&e, "main").len(), want, "{between}");
     }
@@ -732,7 +959,9 @@ fn repeat_window_is_256_calls_within_256_kib() {
 // ---- Round 2 ----
 
 /// The deny reason of an output, for texts whose absolute part depends on the checkout's place.
-fn reason(o: Option<Value>) -> String { o.and_then(|v| v["hookSpecificOutput"]["permissionDecisionReason"].as_str().map(String::from)).unwrap_or_default() }
+fn reason(o: Option<Value>) -> String {
+    o.and_then(|v| v["hookSpecificOutput"]["permissionDecisionReason"].as_str().map(String::from)).unwrap_or_default()
+}
 
 #[test] // Round 2 fix 1; kills: the missing tail joined without lexical normalisation (`newdir/` prefix matched; temp root kept)
 fn scope_missing_tail_is_normalised() {
@@ -747,10 +976,11 @@ fn scope_missing_tail_is_normalised() {
         let r = reason(out(&c, &edit(ZC, p.clone(), &e.repo)));
         assert!(r.contains("outside.rs` is not in this unit's files") && !r.contains("newdir"), "{p}: {r}");
     }
-    let via_root = e.scratch.join("missing/../../repo dir/src/main.rs");   // leaves the temp root through a missing dir
+    let via_root = e.scratch.join("missing/../../repo dir/src/main.rs"); // leaves the temp root through a missing dir
     assert_eq!(out(&c, &edit(ZC, json!(via_root), &e.repo)), Some(deny(&scope_text("src/main.rs", true))));
     assert_eq!(guard_lines(&e, SUB).len(), 5);
-    #[cfg(unix)] {
+    #[cfg(unix)]
+    {
         let via_tmp = format!("/tmp/zygo-n25-missing/../..{}", e.repo.join("src/main.rs").display());
         let c = HookCtx { temp_roots: guards::temp_roots(&e.scratch), ..ctx(&e, &lv) };
         assert!(reason(out(&c, &edit(ZC, json!(via_tmp), &e.repo))).contains("main.rs` is not in this unit's files"));
@@ -764,7 +994,9 @@ fn scope_symlinked_file_is_judged_by_its_target() {
     let lv = at("scope", "enforce");
     start(&e, SUB, CHECK, &["src/lib.rs"]);
     let other = e.t.path().join("other");
-    for d in [".git", "src"] { std::fs::create_dir_all(other.join(d)).unwrap(); }
+    for d in [".git", "src"] {
+        std::fs::create_dir_all(other.join(d)).unwrap();
+    }
     std::fs::write(other.join("src/secret.rs"), "s").unwrap();
     std::os::unix::fs::symlink(other.join("src/secret.rs"), e.repo.join("src/lib.rs")).unwrap();
     assert_eq!(out(&ctx(&e, &lv), &edit(ZC, json!("src/lib.rs"), &e.repo)), Some(deny(&scope_text("src/secret.rs", true))));
@@ -788,13 +1020,13 @@ fn claims_fold_error_prints_nothing_and_one_stderr_line() {
     let e = env();
     let lv = at("claims", "enforce");
     start(&e, ZSUB, CHECK, &[]);
-    std::fs::create_dir_all(e.t.path().join("usage.db")).unwrap();      // Store::open fails
+    std::fs::create_dir_all(e.t.path().join("usage.db")).unwrap(); // Store::open fails
     let warned = std::cell::RefCell::new(Vec::<String>::new());
     let sink = |s: &str| warned.borrow_mut().push(s.to_string());
     let c = HookCtx { warn: &sink, ..ctx(&e, &lv) };
-    assert!(hooks::run_with(&hook(&stop(&e)), &c).is_err());             // guarded: no block, its one stderr line, exit 0
+    assert!(hooks::run_with(&hook(&stop(&e)), &c).is_err()); // guarded: no block, its one stderr line, exit 0
     assert!(warned.borrow().is_empty(), "{:?}", warned.borrow());
-    assert_eq!(guard_lines(&e, ZSUB), [g("claims", "enforce")]);         // known limit: the "once" is spent
+    assert_eq!(guard_lines(&e, ZSUB), [g("claims", "enforce")]); // known limit: the "once" is spent
 }
 
 #[cfg(unix)]
@@ -805,7 +1037,7 @@ fn claims_error_alone_is_one_warn_line_and_the_fold_runs() {
     let lv = at("claims", "enforce");
     start(&e, ZSUB, CHECK, &[]);
     let log_file = log::log_path(&e.sd.work(), ZSUB);
-    std::fs::set_permissions(&log_file, std::fs::Permissions::from_mode(0o444)).unwrap();   // the claims line cannot be appended
+    std::fs::set_permissions(&log_file, std::fs::Permissions::from_mode(0o444)).unwrap(); // the claims line cannot be appended
     let warned = std::cell::RefCell::new(Vec::<String>::new());
     let sink = |s: &str| warned.borrow_mut().push(s.to_string());
     let c = HookCtx { warn: &sink, ..ctx(&e, &lv) };
@@ -824,8 +1056,8 @@ fn claims_error_and_fold_error_give_one_stderr_line() {
     let lv = at("claims", "enforce");
     start(&e, ZSUB, CHECK, &[]);
     let log_file = log::log_path(&e.sd.work(), ZSUB);
-    std::fs::set_permissions(&log_file, std::fs::Permissions::from_mode(0o444)).unwrap();   // the claims line cannot be appended
-    std::fs::create_dir_all(e.t.path().join("usage.db")).unwrap();      // and the fold fails
+    std::fs::set_permissions(&log_file, std::fs::Permissions::from_mode(0o444)).unwrap(); // the claims line cannot be appended
+    std::fs::create_dir_all(e.t.path().join("usage.db")).unwrap(); // and the fold fails
     let warned = std::cell::RefCell::new(Vec::<String>::new());
     let sink = |s: &str| warned.borrow_mut().push(s.to_string());
     let c = HookCtx { warn: &sink, ..ctx(&e, &lv) };
@@ -840,18 +1072,24 @@ fn claims_error_and_fold_error_give_one_stderr_line() {
 fn floor_begin_levels_line_matches_the_applied_levels() {
     let e = env();
     let lv = cfg("[guards]\nmin_level = \"notify\"\n".into());
-    overrides(&[("output", "enforce"), ("trailers", "monitor")]).save(&e.sd).unwrap();   // one valid, one below min_level
+    overrides(&[("output", "enforce"), ("trailers", "monitor")]).save(&e.sd).unwrap(); // one valid, one below min_level
     let c = ctx(&e, &lv);
     let mut b = pre(ZC, "mcp__zygo__work_begin", json!({"unit": U1, "round": 1, "check": CHECK, "files": ["src/"]}), &e.repo);
     b["hook_event_name"] = json!("PreToolUse");
     let mut i = hook(&b);
     i.cli_event = Some("begin".into());
     assert!(json_out(hooks::run_with(&i, &c).unwrap()).is_none());
-    let levels = text(&e, SUB).lines().find_map(|l| match serde_json::from_str::<LogLine>(l).unwrap().kind {
-        Kind::Levels { levels } => Some(levels), _ => None }).expect("levels line");
+    let levels = text(&e, SUB)
+        .lines()
+        .find_map(|l| match serde_json::from_str::<LogLine>(l).unwrap().kind {
+            Kind::Levels { levels } => Some(levels),
+            _ => None,
+        })
+        .expect("levels line");
     assert_eq!((levels["output"].as_str(), levels["trailers"].as_str()), ("enforce", "notify"));
-    assert_eq!(out(&c, &bash(ZC, "ls | head", &e.repo)), Some(deny(OUTPUT)));                        // applied: enforce
-    assert_eq!(out(&c, &bash(None, "git commit -m x", &e.repo)), Some(context(&trailer("<unit>"))));  // applied: notify
+    assert_eq!(out(&c, &bash(ZC, "ls | head", &e.repo)), Some(deny(OUTPUT))); // applied: enforce
+    assert_eq!(out(&c, &bash(None, "git commit -m x", &e.repo)), Some(context(&trailer("<unit>"))));
+    // applied: notify
 }
 
 #[test] // Round 2 test gap S41; kills: an override below min_level refused instead of clamped (config level kept)
@@ -870,15 +1108,34 @@ fn trailers_attached_values_assignments_and_global_options() {
     std::fs::create_dir_all(e.repo.join("sub")).unwrap();
     std::fs::write(e.repo.join("m.txt"), "fix\n").unwrap();
     std::fs::write(e.repo.join("ok.txt"), "fix\n\nZygo-Session: S1\n").unwrap();
-    for cmd in ["git commit -mfix", "git commit -am\"fix\"", "git commit -Fm.txt", "git commit -aFm.txt", "git commit --message=x",
-                "git commit --file=m.txt", "GIT_AUTHOR_NAME=x git commit -m fix", "A=1 B_2=y git commit -m fix",
-                "git -C sub -C .. commit -F m.txt", "git -c k=v commit -m fix", "git --git-dir .git commit -m fix",
-                "git --git-dir=.git commit -m fix", "git --work-tree . commit -m fix", "git --work-tree=. commit -m fix",
-                "git --no-pager commit -m fix", "git -p --bare commit -m fix", "git --namespace n commit -m fix"] {
+    for cmd in [
+        "git commit -mfix",
+        "git commit -am\"fix\"",
+        "git commit -Fm.txt",
+        "git commit -aFm.txt",
+        "git commit --message=x",
+        "git commit --file=m.txt",
+        "GIT_AUTHOR_NAME=x git commit -m fix",
+        "A=1 B_2=y git commit -m fix",
+        "git -C sub -C .. commit -F m.txt",
+        "git -c k=v commit -m fix",
+        "git --git-dir .git commit -m fix",
+        "git --git-dir=.git commit -m fix",
+        "git --work-tree . commit -m fix",
+        "git --work-tree=. commit -m fix",
+        "git --no-pager commit -m fix",
+        "git -p --bare commit -m fix",
+        "git --namespace n commit -m fix",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(&trailer("<unit>"))), "{cmd}");
     }
-    for cmd in ["git commit -Fok.txt", "git commit -C HEAD", "git commit -mfix -m\"Zygo-Session: S1\"", "X=1 echo git commit -m x",
-                "git --git-dir .git log -m"] {
+    for cmd in [
+        "git commit -Fok.txt",
+        "git commit -C HEAD",
+        "git commit -mfix -m\"Zygo-Session: S1\"",
+        "X=1 echo git commit -m x",
+        "git --git-dir .git log -m",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
 }
@@ -888,12 +1145,16 @@ fn claims_notify_needs_its_line_written() {
     let lv = at("claims", "notify");
     let e = env();
     start(&e, ZSUB, CHECK, &[]);
-    for _ in 0..log::MAX_LINES - 2 { put(&e, ZSUB, Kind::Pushed); }      // the guard line would be line 4,000
+    for _ in 0..log::MAX_LINES - 2 {
+        put(&e, ZSUB, Kind::Pushed);
+    } // the guard line would be line 4,000
     assert_eq!(work(&ctx(&e, &lv), &stop(&e)), None);
     assert_eq!(kinds(&e, ZSUB).last().map(String::as_str), Some("overflow"));
     let e = env();
     start(&e, ZSUB, CHECK, &[]);
-    for _ in 0..log::MAX_LINES { put(&e, ZSUB, Kind::Pushed); }          // overflow already written
+    for _ in 0..log::MAX_LINES {
+        put(&e, ZSUB, Kind::Pushed);
+    } // overflow already written
     assert_eq!(work(&ctx(&e, &lv), &stop(&e)), None);
 }
 
@@ -902,12 +1163,16 @@ fn c6_full_log_keeps_the_decision() {
     let lv = at("scope", "enforce");
     let e = env();
     start(&e, SUB, CHECK, &["src/lib.rs"]);
-    for _ in 0..log::MAX_LINES + 1 { put(&e, SUB, Kind::Pushed); }
+    for _ in 0..log::MAX_LINES + 1 {
+        put(&e, SUB, Kind::Pushed);
+    }
     assert_eq!(out(&ctx(&e, &lv), &edit(ZC, json!(e.repo.join("src/main.rs")), &e.repo)), Some(deny(&scope_text("src/main.rs", true))));
     assert!(guard_lines(&e, SUB).is_empty());
     let e = env();
     start(&e, SUB, CHECK, &["src/lib.rs"]);
-    for _ in 0..log::MAX_LINES - 3 { put(&e, SUB, Kind::Pushed); }       // room for one guard line before `overflow`
+    for _ in 0..log::MAX_LINES - 3 {
+        put(&e, SUB, Kind::Pushed);
+    } // room for one guard line before `overflow`
     let v = pre(ZC, "Write", json!({"file_path": e.repo.join("src/main.rs"), "content": "[REDACTED:jwt]"}), &e.repo);
     assert_eq!(out(&ctx(&e, &lv), &v), Some(deny(&format!("{REDACTION}\n{}", scope_text("src/main.rs", true)))));
     assert_eq!(guard_lines(&e, SUB), [g("redaction", "enforce")]);
@@ -918,11 +1183,15 @@ fn c6_full_log_keeps_the_decision() {
 fn c6_full_log_still_denies_redaction() {
     let e = env();
     let plain = cfg(String::new());
-    for _ in 0..log::MAX_LINES { put(&e, "main", Kind::Pushed); }
+    for _ in 0..log::MAX_LINES {
+        put(&e, "main", Kind::Pushed);
+    }
     let v = pre(None, "Write", json!({"file_path": e.repo.join("a.txt"), "content": "[REDACTED:jwt]"}), &e.repo);
     assert_eq!(out(&ctx(&e, &plain), &v), Some(deny(REDACTION)));
     let e = env();
-    for _ in 0..log::MAX_LINES { put(&e, SUB, Kind::Pushed); }
+    for _ in 0..log::MAX_LINES {
+        put(&e, SUB, Kind::Pushed);
+    }
     let v = pre(ZC, "Write", json!({"file_path": e.repo.join("a.txt"), "content": "[REDACTED:jwt]"}), &e.repo);
     assert_eq!(out(&ctx(&e, &no_config), &v), Some(deny(REDACTION)));
     assert_eq!(kinds(&e, SUB).len(), log::MAX_LINES as usize);
@@ -933,7 +1202,9 @@ fn c6_full_log_navigation_prints_nothing() {
     let lv = at("navigation", "enforce");
     let e = nav_env();
     let big = source(&e, "src/big.rs", 401);
-    for _ in 0..log::MAX_LINES + 1 { put(&e, SUB, Kind::Pushed); }
+    for _ in 0..log::MAX_LINES + 1 {
+        put(&e, SUB, Kind::Pushed);
+    }
     assert_eq!(out(&ctx(&e, &lv), &read(json!(big), &e)), None);
     // Full without an `overflow` line (written by hand: line 4,000 is `pushed`), so only `append` → `Ok(None)` decides (N1).
     let e = nav_env();
@@ -949,12 +1220,27 @@ fn output_comments_heredocs_and_continued_pipes() {
     let e = env();
     let lv = cfg("[guards]\noutput = \"enforce\"\ntrailers = \"enforce\"\n".into());
     let c = ctx(&e, &lv);
-    for cmd in ["ls # | head", "ls #x\n# | tail", "cat <<EOF\na | head\nEOF", "cat <<-EOF\n\ta | head\n\tEOF", "cat <<'EOF'\na | head\nEOF",
-                "cat << \"EOF\"\na | head\nEOF", "cat <<A <<B\n| head\nA\n| tail\nB", "git commit -F - <<EOF\nfix\nx | head\nEOF",
-                "echo a#b | head -n x"] {
+    for cmd in [
+        "ls # | head",
+        "ls #x\n# | tail",
+        "cat <<EOF\na | head\nEOF",
+        "cat <<-EOF\n\ta | head\n\tEOF",
+        "cat <<'EOF'\na | head\nEOF",
+        "cat << \"EOF\"\na | head\nEOF",
+        "cat <<A <<B\n| head\nA\n| tail\nB",
+        "git commit -F - <<EOF\nfix\nx | head\nEOF",
+        "echo a#b | head -n x",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
-    for cmd in ["ls |\nhead", "ls |\n\n  tail -n 3", "cat <<EOF\nbody\nEOF\nls | head", "cat <<-EOF\n\tbody\n\tEOF\nls | head", "cat <<< x | head", "echo '<<EOF'\nls | head"] {
+    for cmd in [
+        "ls |\nhead",
+        "ls |\n\n  tail -n 3",
+        "cat <<EOF\nbody\nEOF\nls | head",
+        "cat <<-EOF\n\tbody\n\tEOF\nls | head",
+        "cat <<< x | head",
+        "echo '<<EOF'\nls | head",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(OUTPUT)), "{cmd}");
     }
 }
@@ -1019,10 +1305,12 @@ fn scope_dangling_symlink_is_judged_by_its_target() {
     std::os::unix::fs::symlink("../other/x/new.rs", e.repo.join("src/lib.rs")).unwrap();
     assert_eq!(out(&ctx(&e, &lv), &edit(ZC, json!("src/lib.rs"), &e.repo)), Some(deny(&scope_text("other/x/new.rs", true))));
     let other = e.t.path().join("other");
-    for d in [".git", "x"] { std::fs::create_dir_all(other.join(d)).unwrap(); }
+    for d in [".git", "x"] {
+        std::fs::create_dir_all(other.join(d)).unwrap();
+    }
     std::os::unix::fs::symlink(other.join("x/new.rs"), e.repo.join("src/abs.rs")).unwrap();
     assert_eq!(out(&ctx(&e, &lv), &edit(ZC, json!("src/abs.rs"), &e.repo)), Some(deny(&scope_text("x/new.rs", true))));
-    std::fs::write(e.repo.join("src/abs.rs"), "w").unwrap();            // a write follows the link
+    std::fs::write(e.repo.join("src/abs.rs"), "w").unwrap(); // a write follows the link
     assert!(other.join("x/new.rs").is_file());
 }
 
@@ -1031,7 +1319,8 @@ fn output_cases(cases: &[(&str, bool)]) {
     let e = env();
     let lv = cfg("[guards]\noutput = \"enforce\"\ntrailers = \"monitor\"\n".into());
     let c = ctx(&e, &lv);
-    let bad: Vec<&str> = cases.iter().filter(|(cmd, hit)| (out(&c, &bash(None, cmd, &e.repo)) == Some(deny(OUTPUT))) != *hit).map(|(c, _)| *c).collect();
+    let bad: Vec<&str> =
+        cases.iter().filter(|(cmd, hit)| (out(&c, &bash(None, cmd, &e.repo)) == Some(deny(OUTPUT))) != *hit).map(|(c, _)| *c).collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
 
@@ -1081,17 +1370,38 @@ fn trailers_prefixes_and_abbreviations() {
     let c = ctx(&e, &lv);
     std::fs::write(e.repo.join("m.txt"), "fix\n").unwrap();
     std::fs::write(e.repo.join("ok.txt"), "fix\n\nZygo-Session: S1\n").unwrap();
-    for cmd in ["git --attr-source HEAD commit -m x", "git commit --mess x", "git commit --messag=x", "git commit --m x",
-                "git commit --fil m.txt", "git commit --fil=m.txt", "git commit --file=m.txt", "/usr/bin/git commit -m x", "bin/git commit -m x",
-                "env git commit -m x", "env -i git commit -m x", "env -u HOME X=1 git commit -m x", "A=1 env B=2 git commit -m x",
-                "command git commit -m x", "time git commit -m x", "{ git commit -m x; }", "X=1 git -C . commit -am\"x\"",
-                "git --no-pager -c a=b -C . commit -Fm.txt"] {
+    for cmd in [
+        "git --attr-source HEAD commit -m x",
+        "git commit --mess x",
+        "git commit --messag=x",
+        "git commit --m x",
+        "git commit --fil m.txt",
+        "git commit --fil=m.txt",
+        "git commit --file=m.txt",
+        "/usr/bin/git commit -m x",
+        "bin/git commit -m x",
+        "env git commit -m x",
+        "env -i git commit -m x",
+        "env -u HOME X=1 git commit -m x",
+        "A=1 env B=2 git commit -m x",
+        "command git commit -m x",
+        "time git commit -m x",
+        "{ git commit -m x; }",
+        "X=1 git -C . commit -am\"x\"",
+        "git --no-pager -c a=b -C . commit -Fm.txt",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(&trailer("<unit>"))), "{cmd}");
     }
     // A value of another option is never the message; an ambiguous abbreviation is no option git accepts.
-    for cmd in ["git commit --author -mx -F ok.txt", "git commit --auth=-m -F ok.txt", "git commit --tem -mx -F ok.txt",
-                "git commit --trailer -mx --fil ok.txt", "git commit --date -mx --file ok.txt", "git commit --fi m.txt",
-                "git --attr-source commit log -m x"] {
+    for cmd in [
+        "git commit --author -mx -F ok.txt",
+        "git commit --auth=-m -F ok.txt",
+        "git commit --tem -mx -F ok.txt",
+        "git commit --trailer -mx --fil ok.txt",
+        "git commit --date -mx --file ok.txt",
+        "git commit --fi m.txt",
+        "git --attr-source commit log -m x",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
 }
@@ -1111,11 +1421,17 @@ fn attr_in(label: &str, place: &str) -> String {
     format!("zygo: Claude attribution is never allowed in commits, tags, notes, pull requests, issues, comments, reviews or releases. `{label}` is in {place}; reword that text without it and run the command again.")
 }
 /// The guard text for `label` found in an argument of the message command.
-fn attr(label: &str) -> String { attr_in(label, "a command argument") }
+fn attr(label: &str) -> String {
+    attr_in(label, "a command argument")
+}
 /// The guard text for `label` found in a heredoc of the message command.
-fn attr_heredoc(label: &str) -> String { attr_in(label, "a heredoc") }
+fn attr_heredoc(label: &str) -> String {
+    attr_in(label, "a heredoc")
+}
 /// The guard text for `label` found in the message file `p`.
-fn attr_file(label: &str, p: &Path) -> String { attr_in(label, &format!("the file `{}`", p.display())) }
+fn attr_file(label: &str, p: &Path) -> String {
+    attr_in(label, &format!("the file `{}`", p.display()))
+}
 const CO_TRAILER: &str = "Body\n\nCo-Authored-By: Claude <c@example.com>\n";
 
 #[test] // FIX-21, §13.4; kills: a form left out; case kept; `claude` not a whole word; the plain generated line passed
@@ -1153,13 +1469,30 @@ fn attribution_patterns_and_ordinary_text() {
     ] {
         assert_eq!(guards::claude_attribution(text), Some(want), "{text}");
     }
-    for text in ["feat: Claude Code plugin support", "docs: supported hosts are Claude Code and OpenCode", "supports Claude Code",
-                 "Co-Authored-By: Jane <jane@example.com>", "Co-Authored-By: Claudette <c@example.com>", "Claudette",
-                 "Co-Authored-By: Jane <claude@example.com>", "Co-Authored-By: Claudette Colbert <c@example.com>",
-                 "Co-Authored-By: Jane\nClaude reviewed it", "fix(launch): claude_code.rs settings", "Generated with Claude Codex",
-                 "generated with claude", "Claude Code generated this test", "Generated by Claudette", "generated by the build",
-                 "anthropic.com docs link", "🤖 robot", "🤖\u{fe0f} robot", "https://claude.ai/code", "https://claude.ai/code/",
-                 "see https://claude.ai/download", ""] {
+    for text in [
+        "feat: Claude Code plugin support",
+        "docs: supported hosts are Claude Code and OpenCode",
+        "supports Claude Code",
+        "Co-Authored-By: Jane <jane@example.com>",
+        "Co-Authored-By: Claudette <c@example.com>",
+        "Claudette",
+        "Co-Authored-By: Jane <claude@example.com>",
+        "Co-Authored-By: Claudette Colbert <c@example.com>",
+        "Co-Authored-By: Jane\nClaude reviewed it",
+        "fix(launch): claude_code.rs settings",
+        "Generated with Claude Codex",
+        "generated with claude",
+        "Claude Code generated this test",
+        "Generated by Claudette",
+        "generated by the build",
+        "anthropic.com docs link",
+        "🤖 robot",
+        "🤖\u{fe0f} robot",
+        "https://claude.ai/code",
+        "https://claude.ai/code/",
+        "see https://claude.ai/download",
+        "",
+    ] {
         assert_eq!(guards::claude_attribution(text), None, "{text}");
     }
 }
@@ -1230,11 +1563,23 @@ fn attribution_denies_commits_prs_and_releases() {
     for (cmd, want) in &other {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(want)), "{cmd}");
     }
-    for cmd in ["git commit -m \"feat: Claude Code plugin\"", "gh pr create --title \"Claude Code plugin\" --body \"Adds the Claude Code host\"",
-                "gh pr create -F clean.md", "gh release create v1 --notes-file clean.md", "git tag -a v1 -F clean.md",
-                "git tag -a v1 -m \"supports Claude Code\"", "gh pr comment 7 --body \"The Claude Code plugin works\"",
-                "gh issue create --title t -F clean.md", "gh pr review 7 --approve", "gh pr view 7", "gh issue view 3", "git tag -l",
-                "rg -n \"noreply@anthropic.com\" .", "echo \"Co-Authored-By: Claude\"", "git log --grep \"Co-Authored-By: Claude\""] {
+    for cmd in [
+        "git commit -m \"feat: Claude Code plugin\"",
+        "gh pr create --title \"Claude Code plugin\" --body \"Adds the Claude Code host\"",
+        "gh pr create -F clean.md",
+        "gh release create v1 --notes-file clean.md",
+        "git tag -a v1 -F clean.md",
+        "git tag -a v1 -m \"supports Claude Code\"",
+        "gh pr comment 7 --body \"The Claude Code plugin works\"",
+        "gh issue create --title t -F clean.md",
+        "gh pr review 7 --approve",
+        "gh pr view 7",
+        "gh issue view 3",
+        "git tag -l",
+        "rg -n \"noreply@anthropic.com\" .",
+        "echo \"Co-Authored-By: Claude\"",
+        "git log --grep \"Co-Authored-By: Claude\"",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
     assert_eq!(guard_lines(&e, "main"), vec![g("attribution", "enforce"); denied.len() + other.len()]);
@@ -1269,9 +1614,15 @@ fn attribution_covers_merges_commit_trees_and_notes() {
     ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(want)), "{cmd}");
     }
-    for cmd in ["gh pr merge 7 --squash", "gh pr merge 7 --squash --body \"Adds the Claude Code host\"", "git merge topic",
-                "git merge -m \"Merge the Claude Code plugin\" topic", "git notes show", "git notes add -m reviewed",
-                "git commit-tree HEAD^{tree} -m tree"] {
+    for cmd in [
+        "gh pr merge 7 --squash",
+        "gh pr merge 7 --squash --body \"Adds the Claude Code host\"",
+        "git merge topic",
+        "git merge -m \"Merge the Claude Code plugin\" topic",
+        "git notes show",
+        "git notes add -m reviewed",
+        "git commit-tree HEAD^{tree} -m tree",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
 }
@@ -1285,11 +1636,33 @@ fn attribution_sees_through_wrappers_and_shells() {
     let co = attr("Co-Authored-By: Claude");
     let m = "git commit -m \"Co-Authored-By: Claude <c@example.com>\"";
     let mut denied: Vec<(String, String)> = [
-        "timeout 60", "timeout -s KILL -k 5 60s", "timeout --signal=TERM --kill-after 5 1m", "timeout -sKILL --foreground 9",
-        "nice", "nice -n 5", "nice -n5", "nice -5", "nice --adjustment=3", "nice --adjustment 3",
-        "nohup", "exec", "exec -a name", "command", "command -p", "stdbuf -oL", "stdbuf -o L -e 0", "stdbuf --output=L",
-        "env -i X=1", "env -u HOME", "env --unset=HOME", "env -", "nohup nice -n 2 timeout 9 env X=1",
-    ].iter().map(|p| (format!("{p} {m}"), co.clone())).collect();
+        "timeout 60",
+        "timeout -s KILL -k 5 60s",
+        "timeout --signal=TERM --kill-after 5 1m",
+        "timeout -sKILL --foreground 9",
+        "nice",
+        "nice -n 5",
+        "nice -n5",
+        "nice -5",
+        "nice --adjustment=3",
+        "nice --adjustment 3",
+        "nohup",
+        "exec",
+        "exec -a name",
+        "command",
+        "command -p",
+        "stdbuf -oL",
+        "stdbuf -o L -e 0",
+        "stdbuf --output=L",
+        "env -i X=1",
+        "env -u HOME",
+        "env --unset=HOME",
+        "env -",
+        "nohup nice -n 2 timeout 9 env X=1",
+    ]
+    .iter()
+    .map(|p| (format!("{p} {m}"), co.clone()))
+    .collect();
     denied.extend([
         ("bash -c \"git commit -m 'Co-Authored-By: Claude'\"".to_string(), co.clone()),
         ("sh -c 'git commit -m \"Co-Authored-By: Claude\"'".into(), co.clone()),
@@ -1304,8 +1677,14 @@ fn attribution_sees_through_wrappers_and_shells() {
     for (cmd, want) in &denied {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(want)), "{cmd}");
     }
-    for cmd in ["timeout 60 git status", "bash -c \"echo 'Co-Authored-By: Claude'\"", "nice rg \"Co-Authored-By: Claude\" .",
-                "command -v git", "bash -c 'git log --grep \"Co-Authored-By: Claude\"'", "bash script.sh \"Co-Authored-By: Claude\""] {
+    for cmd in [
+        "timeout 60 git status",
+        "bash -c \"echo 'Co-Authored-By: Claude'\"",
+        "nice rg \"Co-Authored-By: Claude\" .",
+        "command -v git",
+        "bash -c 'git log --grep \"Co-Authored-By: Claude\"'",
+        "bash script.sh \"Co-Authored-By: Claude\"",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
 }
@@ -1315,9 +1694,13 @@ fn attribution_reads_the_words_without_quotes() {
     let e = env();
     let c = ctx(&e, &no_config);
     let co = attr("Co-Authored-By: Claude");
-    for cmd in ["git commit -m \"Co-Authored-By: Cl\"\"aude <c@example.com>\"", "git commit -m 'Co-Authored-By: '\"Claude\"",
-                "git commit -m Co-Authored-By:\\ Claude", "gh pr create --title t --body \"Co-Authored-By: C\"l'au'de",
-                "git commit -m 'noreply@'anthropic.com"] {
+    for cmd in [
+        "git commit -m \"Co-Authored-By: Cl\"\"aude <c@example.com>\"",
+        "git commit -m 'Co-Authored-By: '\"Claude\"",
+        "git commit -m Co-Authored-By:\\ Claude",
+        "gh pr create --title t --body \"Co-Authored-By: C\"l'au'de",
+        "git commit -m 'noreply@'anthropic.com",
+    ] {
         let want = if cmd.contains("noreply") { attr("noreply@anthropic.com") } else { co.clone() };
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(&want)), "{cmd}");
     }
@@ -1329,13 +1712,15 @@ fn attribution_searches_only_the_message_command() {
     let e = env();
     let c = ctx(&e, &no_config);
     std::fs::write(e.repo.join("co.md"), CO_TRAILER).unwrap();
-    for cmd in ["rg -n \"Co-Authored-By: Claude\" crates && git commit -m \"docs: tidy\"",
-                "git tag -l && rg -n \"Co-Authored-By: Claude\" src",
-                "rg -n \"noreply@anthropic.com\" . && git status",
-                "git log -5 --format=%B && rg -n \"noreply@anthropic.com\" docs",
-                "echo \"Co-Authored-By: Claude\" > /dev/null; gh pr create --title t --body ok",
-                "git commit -m fix && cat <<'EOF'\nCo-Authored-By: Claude\nEOF",
-                "git commit -m \"docs: tidy\" # Co-Authored-By: Claude"] {
+    for cmd in [
+        "rg -n \"Co-Authored-By: Claude\" crates && git commit -m \"docs: tidy\"",
+        "git tag -l && rg -n \"Co-Authored-By: Claude\" src",
+        "rg -n \"noreply@anthropic.com\" . && git status",
+        "git log -5 --format=%B && rg -n \"noreply@anthropic.com\" docs",
+        "echo \"Co-Authored-By: Claude\" > /dev/null; gh pr create --title t --body ok",
+        "git commit -m fix && cat <<'EOF'\nCo-Authored-By: Claude\nEOF",
+        "git commit -m \"docs: tidy\" # Co-Authored-By: Claude",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
     let label = "Co-Authored-By: Claude";
@@ -1440,8 +1825,14 @@ fn attribution_follows_cd_pushd_groups_and_subshells() {
     ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), Some(deny(want)), "{cmd}");
     }
-    for cmd in ["cd sub && git commit -F co.md", "{ cd sub; git commit -F co.md; }", "( cd sub && git commit -F co.md )",
-                "pushd sub && git commit -F co.md", "cd sub && gh pr create --title t -F co.md", "( cd sub ) && git commit -F sub/co.md"] {
+    for cmd in [
+        "cd sub && git commit -F co.md",
+        "{ cd sub; git commit -F co.md; }",
+        "( cd sub && git commit -F co.md )",
+        "pushd sub && git commit -F co.md",
+        "cd sub && gh pr create --title t -F co.md",
+        "( cd sub ) && git commit -F sub/co.md",
+    ] {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
 }
@@ -1457,8 +1848,10 @@ fn attribution_runs_without_work_units() {
     assert_eq!(guard_lines(&e, "main"), [g("attribution", "enforce"), g("attribution", "enforce")]);
     let e = env();
     let lv = at("trailers", "enforce");
-    assert_eq!(out(&ctx(&e, &lv), &bash(None, "git commit -m \"fix Co-Authored-By: Claude\"", &e.repo)),
-               Some(deny(&format!("{co}\n{}", trailer("<unit>")))));
+    assert_eq!(
+        out(&ctx(&e, &lv), &bash(None, "git commit -m \"fix Co-Authored-By: Claude\"", &e.repo)),
+        Some(deny(&format!("{co}\n{}", trailer("<unit>"))))
+    );
     assert_eq!(guard_lines(&e, "main"), [g("attribution", "enforce"), g("trailers", "enforce")]);
 }
 
@@ -1469,13 +1862,28 @@ fn attribution_known_limits() {
     std::fs::create_dir_all(e.repo.join("sub")).unwrap();
     std::fs::write(e.repo.join("sub/co.md"), CO_TRAILER).unwrap();
     std::fs::write(e.repo.join("co.md"), CO_TRAILER).unwrap();
-    for cmd in ["git commit", "git commit -F -", "git commit -F /dev/stdin", "cd - && git commit -F co.md", "popd && git commit -F co.md",
-                "cd \"$D\" && git commit -F co.md", "sudo git commit -m \"Co-Authored-By: Claude\"",
-                "xargs git commit -m \"Co-Authored-By: Claude\"", "git -c alias.x=commit x -m \"Co-Authored-By: Claude\"",
-                "gh api repos/o/r/pulls -f body=\"Co-Authored-By: Claude\"", "gh pr create --body-file -", "git revert HEAD",
-                "git commit -C HEAD", "git commit -c HEAD", "git commit -m $'Co-Authored-By: \\x43laude'",
-                "N=Claude; git commit -m \"Co-Authored-By: $N\"", "git commit -m \"$(cat sub/co.md)\""] {
-        if cfg!(not(unix)) && cmd.contains("/dev/") { continue; }
+    for cmd in [
+        "git commit",
+        "git commit -F -",
+        "git commit -F /dev/stdin",
+        "cd - && git commit -F co.md",
+        "popd && git commit -F co.md",
+        "cd \"$D\" && git commit -F co.md",
+        "sudo git commit -m \"Co-Authored-By: Claude\"",
+        "xargs git commit -m \"Co-Authored-By: Claude\"",
+        "git -c alias.x=commit x -m \"Co-Authored-By: Claude\"",
+        "gh api repos/o/r/pulls -f body=\"Co-Authored-By: Claude\"",
+        "gh pr create --body-file -",
+        "git revert HEAD",
+        "git commit -C HEAD",
+        "git commit -c HEAD",
+        "git commit -m $'Co-Authored-By: \\x43laude'",
+        "N=Claude; git commit -m \"Co-Authored-By: $N\"",
+        "git commit -m \"$(cat sub/co.md)\"",
+    ] {
+        if cfg!(not(unix)) && cmd.contains("/dev/") {
+            continue;
+        }
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
 }

@@ -33,17 +33,21 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
     for v in VERB_SPECS {
         let mut t = format!("---\ndescription: {}\n", quoted(v.summary));
         // The hint shows the slash arguments: `/zygo:down` takes only `--now` (W§12, OP11); `/zygo:mail` lists only (M§8).
-        let hint = match v.name { "down" => DOWN_SLASH_ARGS, "mail" => MAIL_SLASH_ARGS, _ => v.args };
-        if !hint.is_empty() { t.push_str(&format!("argument-hint: {}\n", quoted(hint))); }
+        let hint = match v.name {
+            "down" => DOWN_SLASH_ARGS,
+            "mail" => MAIL_SLASH_ARGS,
+            _ => v.args,
+        };
+        if !hint.is_empty() {
+            t.push_str(&format!("argument-hint: {}\n", quoted(hint)));
+        }
         t.push_str("disable-model-invocation: true\n---\n");
         if v.name == "down" {
             t.push_str(DOWN_BODY);
         } else if v.name == "mail" {
             t.push_str(MAIL_BODY);
         } else {
-            t.push_str(&format!(
-                "zygo handles /zygo:{0} before the model sees it. If this text reaches you, run: zygo {0} $ARGUMENTS\n",
-                v.name));
+            t.push_str(&format!("zygo handles /zygo:{0} before the model sees it. If this text reaches you, run: zygo {0} $ARGUMENTS\n", v.name));
         }
         out.push((format!("commands/{}.md", v.name), t.into_bytes()));
     }

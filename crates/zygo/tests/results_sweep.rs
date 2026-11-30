@@ -21,7 +21,11 @@ fn set_mtime(p: &Path, t: SystemTime) {
 
 fn sessions(home: &Path) -> PathBuf {
     // Paths::from_env: unix `$HOME/.cache/zygo`; windows `$LOCALAPPDATA/zygo/cache` (crates/zygo-core/src/paths.rs)
-    if cfg!(windows) { home.join("zygo").join("cache").join("sessions") } else { home.join(".cache/zygo/sessions") }
+    if cfg!(windows) {
+        home.join("zygo").join("cache").join("sessions")
+    } else {
+        home.join(".cache/zygo/sessions")
+    }
 }
 
 /// A session directory with `token`, `pid` and one stored result, every entry last changed `hours` ago. No lock is
@@ -33,7 +37,9 @@ fn stale(home: &Path, name: &str, hours: u64) -> PathBuf {
     std::fs::write(d.join("token"), "t").unwrap();
     std::fs::write(d.join("pid"), "1").unwrap();
     let t = SystemTime::now() - Duration::from_secs(hours * 3600);
-    for p in [d.join("results/f0"), d.join("token"), d.join("pid"), d.join("results"), d.clone()] { set_mtime(&p, t); }
+    for p in [d.join("results/f0"), d.join("token"), d.join("pid"), d.join("results"), d.clone()] {
+        set_mtime(&p, t);
+    }
     d
 }
 
@@ -41,12 +47,19 @@ fn zygo_env(home: &Path, args: &[&str], stdin: &[u8], extra: &[(&str, &OsStr)]) 
     std::fs::write(home.join("config.toml"), common::NO_MARKETPLACE).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     cmd.args(args)
-        .env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home)
+        .env("HOME", home)
+        .env("LOCALAPPDATA", home)
+        .env("APPDATA", home)
         .env("ZYGO_CONFIG", home.join("config.toml"))
-        .env_remove("ZYGO_SESSION_DIR").env_remove("ZYGO_AGENT")
+        .env_remove("ZYGO_SESSION_DIR")
+        .env_remove("ZYGO_AGENT")
         .current_dir(home)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for (k, v) in extra { cmd.env(k, v); }
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in extra {
+        cmd.env(k, v);
+    }
     let mut c = cmd.spawn().unwrap();
     common::write_stdin(c.stdin.take().unwrap(), stdin);
     c.wait_with_output().unwrap()
@@ -56,7 +69,9 @@ fn zygo(home: &Path, args: &[&str], stdin: &[u8]) -> std::process::Output {
     zygo_env(home, args, stdin, &[])
 }
 
-fn stderr_of(o: &std::process::Output) -> String { String::from_utf8_lossy(&o.stderr).into_owned() }
+fn stderr_of(o: &std::process::Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
 
 #[test]
 fn plain_command_sweeps_a_session_older_than_24_hours() {

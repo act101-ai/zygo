@@ -6,10 +6,10 @@ use common::shaping;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use zygo_core::{
-    Agent,
-    hook::{HookInput, guarded},
+    hook::{guarded, HookInput},
     session_dir::SessionDir,
     session_view::SessionView,
+    Agent,
 };
 use zygo_hooks::trim::{self, TrimOpts};
 
@@ -32,9 +32,18 @@ fn env_at(shape: bool, threshold: u64, head_lines: u32, tail_lines: u32) -> Env 
     let t = tempfile::tempdir().unwrap();
     let dir = SessionDir::new(t.path().join("s"));
     dir.create().unwrap();
-    SessionView { session: "sess-1".into(), agent: "claude-code".parse::<Agent>().unwrap(), results: true, shape, trim_threshold_bytes: threshold, head_lines, tail_lines, ..Default::default() }
-        .save(&dir)
-        .unwrap();
+    SessionView {
+        session: "sess-1".into(),
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        results: true,
+        shape,
+        trim_threshold_bytes: threshold,
+        head_lines,
+        tail_lines,
+        ..Default::default()
+    }
+    .save(&dir)
+    .unwrap();
     let db = t.path().join("usage.db");
     drop(zygo_usage::Store::open(&db).unwrap());
     Env { _t: t, dir, db }
@@ -203,7 +212,11 @@ fn bash_fixtures_give_no_output_and_no_row() {
     // O§16 item 5
     let e = env(true);
     for n in ["PostToolUse-Bash-main", "PostToolUse-Bash-sub"] {
-        assert_eq!(run(&e, "claude-code".parse::<Agent>().unwrap(), &fixture(&format!("claude-code/hooks/{n}.json")), &TrimOpts::default()), "", "{n}");
+        assert_eq!(
+            run(&e, "claude-code".parse::<Agent>().unwrap(), &fixture(&format!("claude-code/hooks/{n}.json")), &TrimOpts::default()),
+            "",
+            "{n}"
+        );
     }
     let oc = fixture("opencode/plugin-hooks/tool.execute.after-bash.json");
     assert_eq!(run(&e, "opencode".parse::<Agent>().unwrap(), &oc, &TrimOpts::default()), "");
@@ -248,7 +261,8 @@ fn command_names_are_recorded() {
     assert!(!run(&e, "claude-code".parse::<Agent>().unwrap(), &bash(json!("cargo test || true"), &so, ""), &TrimOpts::default()).is_empty());
     assert_eq!(rows(&e)[0].3.as_deref(), Some("cargo test"));
     let e = env(true);
-    let d = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -0,0 +1,2000 @@\n".to_string() + &(0..2000).map(|i| format!("+line {i:05}\n")).collect::<String>();
+    let d =
+        "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -0,0 +1,2000 @@\n".to_string() + &(0..2000).map(|i| format!("+line {i:05}\n")).collect::<String>();
     assert!(!run(&e, "claude-code".parse::<Agent>().unwrap(), &bash(json!("cd x && git diff"), &d, ""), &TrimOpts::default()).is_empty());
     assert_eq!(rows(&e)[0].3.as_deref(), Some("git diff"));
 }
@@ -257,7 +271,8 @@ fn command_names_are_recorded() {
 fn reuse_text_loses_only_escapes() {
     // O§7.3, O§7.4, O§16 item 9
     let e = env(true);
-    let mut raw = "\x1b[1mdiff --git a/f.txt b/f.txt\x1b[m\n\x1b[1m--- a/f.txt\x1b[m\n\x1b[1m+++ b/f.txt\x1b[m\n\x1b[36m@@ -0,0 +1,104 @@\x1b[m\n".to_string();
+    let mut raw =
+        "\x1b[1mdiff --git a/f.txt b/f.txt\x1b[m\n\x1b[1m--- a/f.txt\x1b[m\n\x1b[1m+++ b/f.txt\x1b[m\n\x1b[36m@@ -0,0 +1,104 @@\x1b[m\n".to_string();
     for i in 0..100 {
         raw += &format!("\x1b[32m+line {i:03}\x1b[m\n");
     }
@@ -277,7 +292,8 @@ fn reuse_text_loses_only_escapes() {
     assert_eq!(run(&e, "claude-code".parse::<Agent>().unwrap(), &bash(json!("curl -s localhost/x"), &json, ""), &TrimOpts::default()), "");
     assert!(rows(&e).is_empty() && ids(&e).is_empty());
     // Control: the same lines in text are counted.
-    let got = run(&e, "claude-code".parse::<Agent>().unwrap(), &bash(json!("curl -s localhost/x"), &format!("note\n{json}"), ""), &TrimOpts::default());
+    let got =
+        run(&e, "claude-code".parse::<Agent>().unwrap(), &bash(json!("curl -s localhost/x"), &format!("note\n{json}"), ""), &TrimOpts::default());
     assert!(resp(&got)["stdout"].as_str().unwrap().contains(" [repeated 3 times]"));
 }
 
@@ -369,7 +385,16 @@ fn command_missing_shapes_and_records_other() {
 
 /// A 2000-byte, 1-line raw text whose shaped view saves `saving` bytes: one CSI that clean removes.
 fn saving_input(saving: usize) -> String {
-    let p = zygo_results::Stored { id: ZERO_ID.into(), tool: "Bash".into(), bytes: 2000, lines: 1, kind: zygo_results::Kind::Text, created_at: 0, session: None, data: vec![] };
+    let p = zygo_results::Stored {
+        id: ZERO_ID.into(),
+        tool: "Bash".into(),
+        bytes: 2000,
+        lines: 1,
+        kind: zygo_results::Kind::Text,
+        created_at: 0,
+        session: None,
+        data: vec![],
+    };
     let e = saving + zygo_results::view::shaped_view(&[zygo_results::shape::Step::ColorCodesRemoved], "", &p).len();
     format!("\x1b[{}m{}\n", "0".repeat(e - 3), "a".repeat(2000 - e - 1))
 }
@@ -418,7 +443,8 @@ fn read_keeps_the_size_view() {
     // O§7.1: only Bash is shaped
     let e = env(true);
     let mut v = fixture("claude-code/hooks/PostToolUse-Read-main.json");
-    v["tool_response"] = json!({"type": "text", "file": {"filePath": "/repo/f", "content": colored(707), "numLines": 707, "startLine": 1, "totalLines": 707}});
+    v["tool_response"] =
+        json!({"type": "text", "file": {"filePath": "/repo/f", "content": colored(707), "numLines": 707, "startLine": 1, "totalLines": 707}});
     let c = resp(&run(&e, "claude-code".parse::<Agent>().unwrap(), &v, &TrimOpts::default()))["file"]["content"].as_str().unwrap().to_string();
     assert!(c.contains('\x1b') && c.contains("[zygo trimmed this output: 707 lines,"));
     assert_eq!((rows(&e)[0].3.as_deref(), rows(&e)[0].4.as_deref()), (None, Some("size")));
@@ -460,7 +486,16 @@ fn size_view_of(text: &str, raw: &str) -> String {
 
 /// As `size_view_of`, with `head` and `tail` lines.
 fn size_view_with(text: &str, raw: &str, head_lines: u32, tail_lines: u32) -> String {
-    let s = zygo_results::Stored { id: ZERO_ID.into(), tool: "Bash".into(), bytes: raw.len() as u64, lines: raw.lines().count() as u64, kind: zygo_results::Kind::Text, created_at: 0, session: None, data: vec![] };
+    let s = zygo_results::Stored {
+        id: ZERO_ID.into(),
+        tool: "Bash".into(),
+        bytes: raw.len() as u64,
+        lines: raw.lines().count() as u64,
+        kind: zygo_results::Kind::Text,
+        created_at: 0,
+        session: None,
+        data: vec![],
+    };
     let cfg = zygo_config::ResultsConfig { trim_threshold_bytes: 0, head_lines, tail_lines, shape: true };
     zygo_results::view::size_view(text, &s, &cfg)
 }
@@ -557,10 +592,7 @@ fn empty_stdout_with_stderr_has_no_leading_newline() {
 fn size_saving_input(saving: usize) -> String {
     let head: String = (0..60).map(|i| format!("head {i:02}\n")).collect();
     let tail: String = (0..20).map(|i| format!("tail {i:02}\n")).collect();
-    (1..4000)
-        .map(|m| format!("{head}{}\n{tail}", "m".repeat(m)))
-        .find(|t| t.len() as i64 - size_view_of(t, t).len() as i64 == saving as i64)
-        .unwrap()
+    (1..4000).map(|m| format!("{head}{}\n{tail}", "m".repeat(m))).find(|t| t.len() as i64 - size_view_of(t, t).len() as i64 == saving as i64).unwrap()
 }
 
 #[test]

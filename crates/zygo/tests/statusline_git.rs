@@ -170,11 +170,7 @@ fn h14_25_configured_programs_leave_no_marker_after_a_render() {
     }
     std::fs::write(clone.join(".git").join("info").join("attributes"), "* filter=m\n").unwrap();
     std::fs::write(fx.home.path().join("gattrs"), "* filter=m\n").unwrap();
-    std::fs::write(
-        fx.home.path().join(".gitconfig"),
-        format!("[core]\n\tattributesFile = {}\n", fx.home.path().join("gattrs").display()),
-    )
-    .unwrap();
+    std::fs::write(fx.home.path().join(".gitconfig"), format!("[core]\n\tattributesFile = {}\n", fx.home.path().join("gattrs").display())).unwrap();
     for (key, value) in [
         ("core.fsmonitor", bin.join("fsmonitor")),
         ("core.hooksPath", hooks.clone()),
@@ -193,8 +189,7 @@ fn h14_25_configured_programs_leave_no_marker_after_a_render() {
         }
     };
     let found = || {
-        let mut names: Vec<String> =
-            std::fs::read_dir(&markers).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> = std::fs::read_dir(&markers).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         names
     };
@@ -257,10 +252,7 @@ fn h14_25_slow_rev_list_keeps_the_worktree_and_the_branch() {
         &root.join("bin").join("git"),
         &format!("echo \"$*\" >> '{}'\ncase \"$*\" in\n  *rev-list*) sleep 30 ;;\n  *) exec '{}' \"$@\" ;;\nesac", log.display(), real.trim()),
     );
-    let path = std::env::join_paths(
-        std::iter::once(root.join("bin")).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
+    let path = std::env::join_paths(std::iter::once(root.join("bin")).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
     let vars = [("PATH", path.as_os_str()), (BUDGET.0, OsStr::new("2000"))];
     let stdin = serde_json::json!({ "cwd": wt }).to_string();
     let calls = || std::fs::read_to_string(&log).unwrap().lines().count();

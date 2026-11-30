@@ -54,10 +54,7 @@ impl SyncPaths {
     /// path leaves `workspaces_dir` or `workspace_cache_dir`. It creates nothing.
     pub fn new(paths: &Paths, ws_id: &str) -> std::io::Result<SyncPaths> {
         if !zygo_workspace::identity::valid_ws_id(ws_id) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the workspace id is not 16 lower-case hex characters",
-            ));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the workspace id is not 16 lower-case hex characters"));
         }
         let m = zygo_workspace::mail::mail_dir(paths, ws_id);
         let outbox = m.join("outbox");
@@ -94,12 +91,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "write_atomic: the path has no folder",
-            )
-        })?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "write_atomic: the path has no folder"))?;
     zygo_workspace::mail::ensure_mail_dir(dir)?;
     zygo_core::session_dir::write_atomic(path, bytes).map_err(to_io)?;
     sync_dir(dir)
@@ -137,12 +129,7 @@ fn to_io(e: anyhow::Error) -> io::Error {
 /// or anything that is not a regular file is `InvalidInput`. (`zygo_workspace::mail::store::open_regular` has a
 /// size cap for messages and gives no error kind, so it does not fit here.)
 fn open_regular(path: &Path) -> io::Result<Option<File>> {
-    let refused = || {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} is not a regular file", path.display()),
-        )
-    };
+    let refused = || io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a regular file", path.display()));
     let mut o = OpenOptions::new();
     o.read(true);
     #[cfg(unix)]
@@ -180,9 +167,7 @@ pub(crate) fn read_regular(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 /// `s` without one line ending, `\r\n` or `\n`.
 fn strip_eol(s: &[u8]) -> &[u8] {
-    s.strip_suffix(b"\r\n")
-        .or_else(|| s.strip_suffix(b"\n"))
-        .unwrap_or(s)
+    s.strip_suffix(b"\r\n").or_else(|| s.strip_suffix(b"\n")).unwrap_or(s)
 }
 
 /// Exactly 32 characters, each `0-9` or `a-f`.
@@ -200,10 +185,7 @@ pub fn identity(sp: &SyncPaths) -> std::io::Result<Option<String>> {
     if valid_identity(v) {
         Ok(Some(String::from_utf8_lossy(v).into_owned()))
     } else {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "mail/sync/identity is not 32 lower-case hex characters",
-        ))
+        Err(io::Error::new(io::ErrorKind::InvalidData, "mail/sync/identity is not 32 lower-case hex characters"))
     }
 }
 
@@ -272,42 +254,26 @@ fn lower_hex(s: &str, lens: &[usize]) -> bool {
 
 /// A check name: `^[a-z0-9-]{1,64}$`. The spec gives no closed list of check names (S§8.3, S-C2).
 fn valid_check_name(s: &str) -> bool {
-    (1..=CHECK_NAME_MAX).contains(&s.len())
-        && s.bytes()
-            .all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+    (1..=CHECK_NAME_MAX).contains(&s.len()) && s.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'))
 }
 
 /// The `<host>` of an own file's branch path `registry/<host>.json` or `ack/<host>.json`, as written; `None` for
 /// any other form.
 fn own_path_host(s: &str) -> Option<&str> {
-    s.strip_prefix("registry/")
-        .or_else(|| s.strip_prefix("ack/"))
-        .and_then(|r| r.strip_suffix(".json"))
+    s.strip_prefix("registry/").or_else(|| s.strip_prefix("ack/")).and_then(|r| r.strip_suffix(".json"))
 }
 
 /// An own file's branch path: `registry/<host>.json` or `ack/<host>.json`, the host in the S§5 form
 /// `^[a-z0-9][a-z0-9-]{0,31}$`.
 fn valid_own_path(s: &str) -> bool {
-    own_path_host(s).is_some_and(|h| {
-        (1..=32).contains(&h.len())
-            && h.bytes()
-                .all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'))
-            && !h.starts_with('-')
-    })
+    own_path_host(s)
+        .is_some_and(|h| (1..=32).contains(&h.len()) && h.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-')) && !h.starts_with('-'))
 }
 
 /// W-C7, S-C2: every value of `s` is one the spec allows, so no URL, credential or content reaches the file.
 fn check_state(s: &State) -> io::Result<()> {
-    let bad = |what: &str| {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("state.json: {what} is not allowed"),
-        ))
-    };
-    if s.last_error
-        .as_deref()
-        .is_some_and(|e| !valid_check_name(e))
-    {
+    let bad = |what: &str| Err(io::Error::new(io::ErrorKind::InvalidInput, format!("state.json: {what} is not allowed")));
+    if s.last_error.as_deref().is_some_and(|e| !valid_check_name(e)) {
         return bad("last_error");
     }
     if let Some(p) = &s.public {
@@ -320,17 +286,16 @@ fn check_state(s: &State) -> io::Result<()> {
     }
     // a git blob id: SHA-1 (40) or SHA-256 (64) hex
     for (what, m) in [("pushed", &s.pushed), ("pending", &s.pending)] {
-        if !m
-            .iter()
-            .all(|(k, v)| valid_own_path(k) && lower_hex(v, &[40, 64]))
-        {
+        if !m.iter().all(|(k, v)| valid_own_path(k) && lower_hex(v, &[40, 64])) {
             return bad(what);
         }
     }
     // FX-30: a canonical ULID and a pane key (AU84), so a path made from an entry stays in `mail/<key>/`.
-    if !s.pending_wake.iter().all(|(id, key)| {
-        Ulid::from_string(id).is_ok_and(|u| u.to_string() == *id) && zygo_workspace::identity::valid_pane_key(key)
-    }) {
+    if !s
+        .pending_wake
+        .iter()
+        .all(|(id, key)| Ulid::from_string(id).is_ok_and(|u| u.to_string() == *id) && zygo_workspace::identity::valid_pane_key(key))
+    {
         return bad("pending_wake");
     }
     Ok(())
@@ -358,10 +323,7 @@ pub fn load(sp: &SyncPaths) -> std::io::Result<State> {
     let bad = |e: serde_json::Error| io::Error::new(io::ErrorKind::InvalidData, e);
     let v: serde_json::Value = serde_json::from_slice(&b).map_err(bad)?;
     if !v.is_object() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "state.json is not a JSON object",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "state.json is not a JSON object"));
     }
     let s: State = serde_json::from_value(v).map_err(bad)?;
     check_state(&s).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -384,11 +346,7 @@ pub fn forget_hosts(s: &mut State, hosts: &BTreeSet<String>, keep: &BTreeSet<Str
 /// written.
 pub fn save(sp: &SyncPaths, s: &State) -> std::io::Result<()> {
     check_state(s)?;
-    write_file(
-        sp,
-        &sp.state,
-        &serde_json::to_vec_pretty(s).map_err(io::Error::other)?,
-    )
+    write_file(sp, &sp.state, &serde_json::to_vec_pretty(s).map_err(io::Error::other)?)
 }
 
 /// S§8.5: each ULID in the imported log. Only `\n`-ended lines count (a `\r` before the `\n` is allowed): the bytes
@@ -403,9 +361,7 @@ pub fn imported_load(sp: &SyncPaths) -> std::io::Result<HashSet<Ulid>> {
     Ok(lines
         .filter_map(|l| {
             let l = l.strip_suffix(b"\r").unwrap_or(l);
-            std::str::from_utf8(l)
-                .ok()
-                .and_then(|s| Ulid::from_string(s).ok())
+            std::str::from_utf8(l).ok().and_then(|s| Ulid::from_string(s).ok())
         })
         .collect())
 }
@@ -421,8 +377,7 @@ pub fn imported_append(sp: &SyncPaths, id: Ulid) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+        o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
     }
     let (mut f, created) = match o.clone().create_new(true).open(&sp.imported) {
         Ok(f) => (f, true),
@@ -431,10 +386,7 @@ pub fn imported_append(sp: &SyncPaths, id: Ulid) -> std::io::Result<()> {
     };
     let meta = f.metadata()?;
     if !meta.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "mail/sync/imported is not a regular file",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "mail/sync/imported is not a regular file"));
     }
     #[cfg(unix)]
     {

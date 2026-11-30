@@ -127,8 +127,7 @@ async fn upstream_handler(st: Arc<UpState>, req: Request) -> Response {
         Reply::Json(v) => b.status(200).header("content-type", "application/json").body(Body::from(to_vec(&v))).unwrap(),
         Reply::Hang => {
             let first = SSE.split("\n\n").next().unwrap().to_string() + "\n\n";
-            let s = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(first))])
-                .chain(futures_util::stream::pending());
+            let s = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(first))]).chain(futures_util::stream::pending());
             b.status(200).header("content-type", "text/event-stream").body(Body::from_stream(s)).unwrap()
         }
     }
@@ -209,11 +208,7 @@ fn closing_upstream() -> (u16, Arc<AtomicUsize>) {
             };
             let Some(end) = head_end else { continue };
             let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
-            let len: usize = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length:"))
-                .map(|v| v.trim().parse().unwrap())
-                .unwrap_or(0);
+            let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).map(|v| v.trim().parse().unwrap()).unwrap_or(0);
             while buf.len() - end < len {
                 let k = s.read(&mut b).unwrap_or(0);
                 if k == 0 {
@@ -348,9 +343,7 @@ fn keys() -> TestKeys {
 /// One `[[model.provider]]` block; `more` adds lines (flags, enabled, forward_headers).
 fn prov(name: &str, url: &str, upstream: &str, key: Option<&str>, more: &str) -> String {
     let key = key.map(|k| format!("key = \"keychain:{k}\"\n")).unwrap_or_default();
-    format!(
-        "[[model.provider]]\nname = \"{name}\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"{upstream}\"\n{key}{more}\n"
-    )
+    format!("[[model.provider]]\nname = \"{name}\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"{upstream}\"\n{key}{more}\n")
 }
 
 fn model(id: &str, provs: &[String]) -> String {
@@ -366,15 +359,9 @@ fn base(u: &str, with_alt: bool) -> String {
         t += &model("test-alt", &[prov("p-alt", &format!("{u}/alt"), "up-alt", Some("k-alt"), "")]);
     }
     t += &model("test-same", &[prov("p-same", u, "test-same", None, "")]);
-    t += &model(
-        "test-oai",
-        &[prov("p-oai", &format!("{u}/oai"), "up-oai", Some("k-oai"), "").replace("[\"anthropic\"]", "[\"openai\"]")],
-    );
+    t += &model("test-oai", &[prov("p-oai", &format!("{u}/oai"), "up-oai", Some("k-oai"), "").replace("[\"anthropic\"]", "[\"openai\"]")]);
     t += "[[model]]\nid = \"test-none\"\n\n";
-    t += &model(
-        "test-fb",
-        &["a", "b", "c"].map(|n| prov(n, &format!("{u}/{n}"), "up-fb", None, "")),
-    );
+    t += &model("test-fb", &["a", "b", "c"].map(|n| prov(n, &format!("{u}/{n}"), "up-fb", None, "")));
     t
 }
 
@@ -472,12 +459,7 @@ fn p1() -> Profile {
         disabled: vec!["design".into()],
         roles: BTreeMap::from([(
             "bench".to_string(),
-            CustomRole {
-                model: "test-alt".into(),
-                description: "Runs benchmarks.".into(),
-                prompt: "You run benchmarks.".into(),
-                writes: false,
-            },
+            CustomRole { model: "test-alt".into(), description: "Runs benchmarks.".into(), prompt: "You run benchmarks.".into(), writes: false },
         )]),
         ..Default::default()
     }
@@ -768,7 +750,10 @@ fn headers_unit_response_dropped() {
     }
     let acct = ["anthropic-organization-id", "content-length", "content-type", "openai-organization", "openai-project", "x-request-id"];
     assert_eq!(sorted_names(&response_headers(&u, false, false)), acct);
-    assert_eq!(sorted_names(&response_headers(&u, true, false)), ["anthropic-organization-id", "content-type", "openai-organization", "openai-project", "x-request-id"]);
+    assert_eq!(
+        sorted_names(&response_headers(&u, true, false)),
+        ["anthropic-organization-id", "content-type", "openai-organization", "openai-project", "x-request-id"]
+    );
     assert_eq!(sorted_names(&response_headers(&u, false, true)), ["content-length", "content-type", "x-request-id"]);
     assert_eq!(sorted_names(&response_headers(&u, true, true)), ["content-type", "x-request-id"]);
 }
@@ -900,7 +885,16 @@ fn route_role_reaches_role_model_provider() {
     assert_eq!((r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens), (120, 42, 30, 7));
     assert!((r.estimated_usd - 0.001382).abs() < 1e-12, "{}", r.estimated_usd); // (120×4 + 42×20 + 30×0.2 + 7×8) / 1e6
     assert_eq!(
-        (r.status, r.route.as_str(), r.agent.as_str(), r.agent_version.as_deref(), r.token_label.as_deref(), r.profile.as_deref(), r.passthrough, r.compaction),
+        (
+            r.status,
+            r.route.as_str(),
+            r.agent.as_str(),
+            r.agent_version.as_deref(),
+            r.token_label.as_deref(),
+            r.profile.as_deref(),
+            r.passthrough,
+            r.compaction
+        ),
         (200, "/anthropic/v1/messages", "claude-code", Some("2.1.328"), None, None, false, false)
     );
     assert_eq!(
@@ -1097,9 +1091,8 @@ fn fallback_429_and_connect_refused() {
 #[test]
 fn fallback_not_on_4xx_or_send_error() {
     let (cl, closed) = closing_upstream();
-    let t = setup(|u, _| {
-        model("test-cl", &[prov("cl", &format!("http://127.0.0.1:{cl}"), "x", None, ""), prov("b", &format!("{u}/b"), "x", None, "")])
-    });
+    let t =
+        setup(|u, _| model("test-cl", &[prov("cl", &format!("http://127.0.0.1:{cl}"), "x", None, ""), prov("b", &format!("{u}/b"), "x", None, "")]));
     let g = session(&t.h, "claude-code".parse::<Agent>().unwrap(), None);
     t.up.script("/a", vec![Reply::Status(400)]);
     let (s, _, b) = post(&t.h, &g, M, msg("test-fb"), &[]);
@@ -1148,10 +1141,7 @@ fn fallback_all_failed_removes_pin() {
     let t = setup(|_, _| {
         model(
             "test-dead",
-            &[
-                prov("d1", &format!("http://127.0.0.1:{d1}/d1"), "x", None, ""),
-                prov("d2", &format!("http://127.0.0.1:{d2}/d2"), "x", None, ""),
-            ],
+            &[prov("d1", &format!("http://127.0.0.1:{d1}/d1"), "x", None, ""), prov("d2", &format!("http://127.0.0.1:{d2}/d2"), "x", None, "")],
         )
     });
     let g = session(&t.h, "claude-code".parse::<Agent>().unwrap(), None);
@@ -1197,11 +1187,17 @@ fn provider_zdr_openrouter() {
             + &model("test-lz", &[prov("lz", &format!("{u}/lz"), "test-lz", None, zdr)])
             + &model(
                 "test-orfb",
-                &[prov("orf", &format!("http://openrouter.ai:{port}/orf"), "test-orfb", None, zdr), prov("plain", &format!("{u}/plain"), "test-orfb", None, "")],
+                &[
+                    prov("orf", &format!("http://openrouter.ai:{port}/orf"), "test-orfb", None, zdr),
+                    prov("plain", &format!("{u}/plain"), "test-orfb", None, ""),
+                ],
             )
             + &model(
                 "test-orfb2",
-                &[prov("orf2", &format!("http://openrouter.ai:{port}/orf2"), "x-or", None, zdr), prov("plain2", &format!("{u}/plain2"), "x-plain", None, "")],
+                &[
+                    prov("orf2", &format!("http://openrouter.ai:{port}/orf2"), "x-or", None, zdr),
+                    prov("plain2", &format!("{u}/plain2"), "x-plain", None, ""),
+                ],
             )
     });
     let g = session(&t.h, "claude-code".parse::<Agent>().unwrap(), None);
@@ -1253,7 +1249,10 @@ fn provider_require_zdr() {
             )
             + &model(
                 "test-mix",
-                &[prov("nz", &format!("{u}/nz"), "x", Some("k-code"), ""), prov("mz", &format!("http://openrouter.ai:{port}/mz"), "x", Some("k-missing"), zdr)],
+                &[
+                    prov("nz", &format!("{u}/nz"), "x", Some("k-code"), ""),
+                    prov("mz", &format!("http://openrouter.ai:{port}/mz"), "x", Some("k-missing"), zdr),
+                ],
             )
     });
     let g = session(&t.h, "claude-code".parse::<Agent>().unwrap(), None);
@@ -1639,7 +1638,8 @@ fn upstream_stream_longer_than_the_idle_bound_is_not_cut() {
   // 6 × under the bound
 
 #[test]
-fn local_mode_reads_a_body_with_no_idle_bound() { // §7 note 2026-11-19: the body bound is serve mode only
+fn local_mode_reads_a_body_with_no_idle_bound() {
+    // §7 note 2026-11-19: the body bound is serve mode only
     let t = setup_with(none, |o, _| o.body_read_idle = Duration::from_secs(1));
     let g = session(&t.h, "claude-code".parse::<Agent>().unwrap(), None);
     let b = msg("code");

@@ -314,8 +314,7 @@ fn apply(ws: &mut Workspace, rows: &Rows, keys: &[String]) {
         if windows.last().is_some_and(|x| x.index == w.index) {
             continue;
         }
-        let now: BTreeSet<&str> =
-            rows.iter().zip(keys).filter(|((x, _), _)| x.index == w.index).map(|(_, k)| k.as_str()).collect();
+        let now: BTreeSet<&str> = rows.iter().zip(keys).filter(|((x, _), _)| x.index == w.index).map(|(_, k)| k.as_str()).collect();
         let same = ws.panes.iter().any(|p| p.window == w.index && now.contains(p.key.as_str()));
         let extra = match ws.windows.iter().find(|x| x.index == w.index) {
             Some(old) if same => old.extra.clone(),
@@ -757,9 +756,7 @@ fn pending_check(store: &Store, mux: &dyn Multiplexer, wait: Duration) -> anyhow
 /// `tmux_socket` (AU62). `wait` is the lock wait of W§7.3 ([`HOOK_WAIT`] or [`OP_WAIT`]). An invalid `ws_id` gives
 /// `Ok(Skipped(InvalidId))` with no file and no tmux call (AU84). `Err` only when the snapshot had to be queued and
 /// `snapshot.pending` could not be set (also logged).
-pub fn run(
-    paths: &Paths, mux: &dyn Multiplexer, ws_id: &str, event: Option<&str>, force: bool, wait: Duration,
-) -> anyhow::Result<SnapshotOutcome> {
+pub fn run(paths: &Paths, mux: &dyn Multiplexer, ws_id: &str, event: Option<&str>, force: bool, wait: Duration) -> anyhow::Result<SnapshotOutcome> {
     if !valid_ws_id(ws_id) {
         return Ok(SnapshotOutcome::Skipped(SkipReason::InvalidId));
     }
@@ -816,10 +813,7 @@ pub fn assign_key(store: &Store, mux: &dyn Multiplexer, pane: &str) -> anyhow::R
     };
     let allowed = |phase: Phase| matches!(phase, Phase::Up | Phase::Draining);
     if !allowed(ws.phase) {
-        bail!(
-            "cannot assign a key to pane {pane}: a member starts only in phase up or draining, not {}",
-            format!("{:?}", ws.phase).to_lowercase()
-        );
+        bail!("cannot assign a key to pane {pane}: a member starts only in phase up or draining, not {}", format!("{:?}", ws.phase).to_lowercase());
     }
     #[cfg(feature = "test-hooks")]
     testing::run_before_assign(store.dir());

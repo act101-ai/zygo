@@ -16,9 +16,7 @@ fn case(dir: &str, name: &str) -> (String, Vec<String>) {
 
 /// O§8.2: a `must_keep` line holds when a view line equals it, or, in the log view, equals `<n>: ` and it.
 fn holds(view: &str, line: &str, log: bool) -> bool {
-    let numbered = |x: &str| {
-        x.split_once(": ").is_some_and(|(n, rest)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && rest == line)
-    };
+    let numbered = |x: &str| x.split_once(": ").is_some_and(|(n, rest)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && rest == line);
     !line.is_empty() && view.lines().any(|x| x == line || (log && numbered(x)))
 }
 
@@ -29,7 +27,16 @@ fn big_git(path: &str) -> String {
 
 /// The result_tree outline of a JSON text (`kind.rs:89`).
 fn outline(json: &str) -> String {
-    let s = Stored { id: String::new(), tool: "Bash".into(), bytes: 0, lines: 0, kind: Kind::Json, created_at: 0, session: None, data: json.as_bytes().to_vec() };
+    let s = Stored {
+        id: String::new(),
+        tool: "Bash".into(),
+        bytes: 0,
+        lines: 0,
+        kind: Kind::Json,
+        created_at: 0,
+        session: None,
+        data: json.as_bytes().to_vec(),
+    };
     tree(&s).unwrap()
 }
 
@@ -71,7 +78,16 @@ fn diff_fixture_lists_files_then_sections_then_marker() {
     let (raw, keep) = case("diff", "git-diff-repo");
     let v = kind_view(&raw, Kind::Diff, VIEW_CAP_BYTES).unwrap().0;
     let cut = raw.find("diff --git a/tests/results.rs").unwrap();
-    let list = nl(&["Cargo.toml +1 -0", "src/kind.rs +1 -0", "src/lib.rs +1 -0", "src/shape/mod.rs +1 -0", "src/store.rs +1 -0", "src/sweep.rs +1 -0", "src/view.rs +1 -0", "tests/results.rs +586 -586"]);
+    let list = nl(&[
+        "Cargo.toml +1 -0",
+        "src/kind.rs +1 -0",
+        "src/lib.rs +1 -0",
+        "src/shape/mod.rs +1 -0",
+        "src/store.rs +1 -0",
+        "src/sweep.rs +1 -0",
+        "src/view.rs +1 -0",
+        "tests/results.rs +586 -586",
+    ]);
     assert_eq!(v, format!("{list}{}[zygo: 1 file sections not shown]\n", &raw[..cut]));
     for l in &keep {
         assert!(holds(&v, l, false), "{l}");
@@ -83,7 +99,10 @@ fn diff_view_keeps_whole_sections_in_order_while_they_fit() {
     let t = [S1, S2, S3, S4].concat();
     let w = format!("{LIST}{S1}{S2}[zygo: 2 file sections not shown]\n");
     assert_eq!(kind_view(&t, Kind::Diff, w.len()), Some((w.clone(), Step::DiffFilesListed, Shaper::Diff)));
-    assert_eq!(kind_view(&t, Kind::Diff, w.len() - 1), Some((format!("{LIST}{S1}[zygo: 3 file sections not shown]\n"), Step::DiffFilesListed, Shaper::Diff)));
+    assert_eq!(
+        kind_view(&t, Kind::Diff, w.len() - 1),
+        Some((format!("{LIST}{S1}[zygo: 3 file sections not shown]\n"), Step::DiffFilesListed, Shaper::Diff))
+    );
     // The first section that does not fit ends the walk; a later, smaller one is not tried.
     let big = format!("diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1,200 @@\n{}", "+line\n".repeat(200));
     let t2 = [S1, &big, S3].concat();
@@ -103,13 +122,19 @@ fn diff_whose_first_section_does_not_fit_gives_none() {
 fn diff_without_git_headers_splits_at_minus_plus_pairs() {
     let t = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2\n--- y.orig\t2026-01-01\n+++ y\t2026-01-01\n@@ -1 +1 @@\n-3\n+4\n";
     let big = format!("--- z\n+++ z\n@@ -1 +1,2000 @@\n{}", "+line\n".repeat(2000));
-    assert_eq!(kind_view(&(t.to_string() + &big), Kind::Diff, 8192).unwrap().0, format!("x +1 -1\ny +1 -1\nz +2000 -0\n{t}[zygo: 1 file sections not shown]\n"));
+    assert_eq!(
+        kind_view(&(t.to_string() + &big), Kind::Diff, 8192).unwrap().0,
+        format!("x +1 -1\ny +1 -1\nz +2000 -0\n{t}[zygo: 1 file sections not shown]\n")
+    );
 }
 
 #[test]
 fn diff_crlf_section_stays_byte_equal() {
     let s = "diff --git a/w b/w\n--- a/w\n+++ b/w\n@@ -1 +1 @@\n-a\r\n+b\r\n";
-    assert_eq!(kind_view(&(s.to_string() + &big_git("z")), Kind::Diff, 8192).unwrap().0, format!("w +1 -1\nz +2000 -0\n{s}[zygo: 1 file sections not shown]\n"));
+    assert_eq!(
+        kind_view(&(s.to_string() + &big_git("z")), Kind::Diff, 8192).unwrap().0,
+        format!("w +1 -1\nz +2000 -0\n{s}[zygo: 1 file sections not shown]\n")
+    );
 }
 
 #[test]
@@ -127,7 +152,9 @@ fn json_outline_is_cut_to_half_the_cap_then_text_lines_fill() {
         t += &format!("  \"k{i:03}\": 0{}\n", if i < 999 { "," } else { "" });
     }
     t += "}\n";
-    let want = (0..315).map(|i| format!("k{i:03}: number\n")).collect::<String>() + "{\n" + &(0..315).map(|i| format!("  \"k{i:03}\": 0,\n")).collect::<String>();
+    let want = (0..315).map(|i| format!("k{i:03}: number\n")).collect::<String>()
+        + "{\n"
+        + &(0..315).map(|i| format!("  \"k{i:03}\": 0,\n")).collect::<String>();
     assert_eq!(want.len(), 8192);
     assert_eq!(kind_view(&t, Kind::Json, 8192), Some((want, Step::JsonOutlined, Shaper::Json)));
 }
@@ -148,7 +175,8 @@ fn log_fixture_keeps_head_level_lines_and_tail() {
     let (raw, _) = case("log", "errors-in-middle");
     let r: Vec<&str> = raw.lines().collect();
     assert_eq!(r.len(), 420);
-    let want = nl(&r[..20]) + &[175, 180, 190, 205, 220, 230, 235, 250].iter().map(|i| format!("{i}: {}\n", r[i - 1])).collect::<String>() + &nl(&r[400..]);
+    let want =
+        nl(&r[..20]) + &[175, 180, 190, 205, 220, 230, 235, 250].iter().map(|i| format!("{i}: {}\n", r[i - 1])).collect::<String>() + &nl(&r[400..]);
     assert_eq!(kind_view(&raw, Kind::Log, VIEW_CAP_BYTES).unwrap().0, want);
 }
 
@@ -268,7 +296,16 @@ fn diff_of_300_files_gives_none() {
 
 /// A stored raw text with the largest numbers the shaped path allows (raw ≤ SHAPE_MAX_BYTES, 7 digits) and a 26-character id.
 fn largest_stored() -> Stored {
-    Stored { id: "0".repeat(26), tool: "Bash".into(), bytes: SHAPE_MAX_BYTES as u64, lines: SHAPE_MAX_BYTES as u64, kind: Kind::Text, created_at: 0, session: None, data: vec![] }
+    Stored {
+        id: "0".repeat(26),
+        tool: "Bash".into(),
+        bytes: SHAPE_MAX_BYTES as u64,
+        lines: SHAPE_MAX_BYTES as u64,
+        kind: Kind::Text,
+        created_at: 0,
+        session: None,
+        data: vec![],
+    }
 }
 
 #[test]

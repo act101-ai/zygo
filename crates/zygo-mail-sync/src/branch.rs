@@ -65,7 +65,11 @@ pub enum Pushed {
 /// `s` when it is 40 or 64 lower-case hex, else `Refused("object id")`.
 fn oid(s: &str) -> Result<&str, BranchError> {
     let hex = s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    if (s.len() == 40 || s.len() == 64) && hex { Ok(s) } else { Err(BranchError::Refused("object id")) }
+    if (s.len() == 40 || s.len() == 64) && hex {
+        Ok(s)
+    } else {
+        Err(BranchError::Refused("object id"))
+    }
 }
 
 /// The stdout of `git <args>` in `cwd` on a zero exit; a runner error is `Git(e, step)`, a non-zero exit
@@ -93,7 +97,9 @@ fn path_str(p: &Path) -> Result<&str, BranchError> {
 }
 
 /// A local file error as `Io`.
-fn io(e: std::io::Error) -> BranchError { BranchError::Io(e.to_string()) }
+fn io(e: std::io::Error) -> BranchError {
+    BranchError::Io(e.to_string())
+}
 
 /// The prefix of the temp files of [`write_object`] and [`write_blobs`].
 const TEMP_PREFIX: &str = ".zygo-object";
@@ -123,8 +129,7 @@ fn tmp_dir(wt: &Path) -> Result<&Path, BranchError> {
 fn write_object(cwd: &Path, tmp: &Path, kind: &str, bytes: &[u8], deadline: Instant) -> Result<String, BranchError> {
     let mut f = tempfile::Builder::new().prefix(TEMP_PREFIX).tempfile_in(tmp).map_err(io)?;
     f.write_all(bytes).and_then(|()| f.flush()).map_err(io)?;
-    let out = run_git(cwd, &["hash-object", "-t", kind, "-w", "--no-filters", "--", path_str(f.path())?],
-        "hash-object", deadline)?;
+    let out = run_git(cwd, &["hash-object", "-t", kind, "-w", "--no-filters", "--", path_str(f.path())?], "hash-object", deadline)?;
     id_out(&out, "hash-object")
 }
 
@@ -137,10 +142,14 @@ const ARGV_BUDGET: usize = 16_000;
 const BODY_BUDGET: usize = 64 << 20;
 
 /// The command-line characters of the argument `a`: its length plus 3 (a separator and Windows quotes).
-fn arg_len(a: &str) -> usize { a.len() + 3 }
+fn arg_len(a: &str) -> usize {
+    a.len() + 3
+}
 
 /// The command-line characters of one `--cacheinfo 100644,<id>,<path>`, with the longest (SHA-256) id.
-fn cacheinfo_len(path: &str) -> usize { arg_len("--cacheinfo") + arg_len("100644,,") + 64 + path.len() }
+fn cacheinfo_len(path: &str) -> usize {
+    arg_len("--cacheinfo") + arg_len("100644,,") + 64 + path.len()
+}
 
 /// `items` cut, in order, into runs whose `len` sum stays within [`ARGV_BUDGET`] and whose `bytes` sum stays within
 /// [`BODY_BUDGET`]. A run ends before the item that would pass either budget; an item that passes one alone is a run
@@ -169,8 +178,7 @@ pub(crate) fn path_chunks<'a, 'p>(paths: &'a [&'p str]) -> Vec<&'a [&'p str]> {
 /// Writes each of `bodies` as a git blob through its own `0600` temp file in `tmp` and `git hash-object -t blob -w
 /// --no-filters` in `cwd`, one call per [`chunks`] run of the temp paths; returns the ids in order. A wrong count or
 /// id is `Git(Failed, "hash-object")`. The temp files are deleted on every path.
-fn write_blobs<'a>(cwd: &Path, tmp: &Path, bodies: impl Iterator<Item = &'a [u8]>, deadline: Instant)
-    -> Result<Vec<String>, BranchError> {
+fn write_blobs<'a>(cwd: &Path, tmp: &Path, bodies: impl Iterator<Item = &'a [u8]>, deadline: Instant) -> Result<Vec<String>, BranchError> {
     let mut files = Vec::new();
     for bytes in bodies {
         let mut f = tempfile::Builder::new().prefix(TEMP_PREFIX).tempfile_in(tmp).map_err(io)?;
@@ -185,8 +193,8 @@ fn write_blobs<'a>(cwd: &Path, tmp: &Path, bodies: impl Iterator<Item = &'a [u8]
         let mut args = vec!["hash-object", "-t", "blob", "-w", "--no-filters", "--"];
         args.extend(run);
         let out = run_git(cwd, &args, "hash-object", deadline)?;
-        let got: Vec<String> = std::str::from_utf8(&out).map_err(|_| fail())?.lines()
-            .map(|l| oid(l).map(String::from).map_err(|_| fail())).collect::<Result<_, _>>()?;
+        let got: Vec<String> =
+            std::str::from_utf8(&out).map_err(|_| fail())?.lines().map(|l| oid(l).map(String::from).map_err(|_| fail())).collect::<Result<_, _>>()?;
         if got.len() != run.len() {
             return Err(fail());
         }
@@ -198,8 +206,7 @@ fn write_blobs<'a>(cwd: &Path, tmp: &Path, bodies: impl Iterator<Item = &'a [u8]
 /// S§6.5: `commit-tree <tree> [-p <parent>]` in `cwd` as `zygo <zygo@zygo.invalid>`, unsigned, with
 /// [`COMMIT_MESSAGE`]; returns the commit.
 fn commit_tree(cwd: &Path, tree: &str, parent: Option<&str>, deadline: Instant) -> Result<String, BranchError> {
-    let mut args = vec!["-c", "user.name=zygo", "-c", "user.email=zygo@zygo.invalid", "-c", "commit.gpgSign=false",
-        "commit-tree", tree];
+    let mut args = vec!["-c", "user.name=zygo", "-c", "user.email=zygo@zygo.invalid", "-c", "commit.gpgSign=false", "commit-tree", tree];
     if let Some(p) = parent {
         args.extend(["-p", p]);
     }
@@ -223,8 +230,7 @@ pub fn ensure_worktree(main_root: &Path, wt: &Path, commit: &str, deadline: Inst
     }
     tmp_dir(wt)?;
     let w = path_str(wt)?;
-    run_git(main_root, &["worktree", "add", "--force", "--detach", "--no-checkout", "--", w, commit], "worktree add",
-        deadline)?;
+    run_git(main_root, &["worktree", "add", "--force", "--detach", "--no-checkout", "--", w, commit], "worktree add", deadline)?;
     Ok(())
 }
 
@@ -232,8 +238,8 @@ pub fn ensure_worktree(main_root: &Path, wt: &Path, commit: &str, deadline: Inst
 /// (S-G2). A remote without the branch ([`no_branch`]) is `NoBranch` (S§6.4).
 pub fn fetch(cwd: &Path, remote: &str, branch: &str, deadline: Instant) -> Result<Fetched, BranchError> {
     let spec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
-    let w = git::run(cwd, &["fetch", "--no-write-fetch-head", "--no-tags", "--", remote, &spec], deadline)
-        .map_err(|e| BranchError::Git(e, "fetch"))?;
+    let w =
+        git::run(cwd, &["fetch", "--no-write-fetch-head", "--no-tags", "--", remote, &spec], deadline).map_err(|e| BranchError::Git(e, "fetch"))?;
     if !w.ok {
         if no_branch(&w.err) {
             return Ok(Fetched::NoBranch);
@@ -267,8 +273,7 @@ pub fn bootstrap(main_root: &Path, wt: &Path, deadline: Instant) -> Result<Strin
 
 /// The entries of `tip` (at the top, or under `prefix`, a literal path) to `each`, through `git --literal-pathspecs
 /// ls-tree -z --long --full-tree`. An entry that does not parse, or whose path is not UTF-8, is not passed (S-C5).
-pub fn ls(wt: &Path, tip: &str, prefix: Option<&str>, deadline: Instant, each: &mut dyn FnMut(Entry) -> Flow)
-    -> Result<Streamed, BranchError> {
+pub fn ls(wt: &Path, tip: &str, prefix: Option<&str>, deadline: Instant, each: &mut dyn FnMut(Entry) -> Flow) -> Result<Streamed, BranchError> {
     oid(tip)?;
     let mut args = vec!["--literal-pathspecs", "ls-tree", "-z", "--long", "--full-tree", tip];
     if let Some(p) = prefix {
@@ -277,7 +282,8 @@ pub fn ls(wt: &Path, tip: &str, prefix: Option<&str>, deadline: Instant, each: &
     let end = git::stream(wt, &args, deadline, &mut |e| match entry(e) {
         Some(e) => each(e),
         None => Flow::Go,
-    }).map_err(|e| BranchError::Git(e, "ls-tree"))?;
+    })
+    .map_err(|e| BranchError::Git(e, "ls-tree"))?;
     match end {
         Streamed::Done { ok: false, .. } => Err(BranchError::Git(RunError::Failed, "ls-tree")),
         end => Ok(end),
@@ -300,8 +306,7 @@ fn entry(e: &[u8]) -> Option<Entry> {
 pub fn cat(wt: &Path, blob: &str, max: u64, deadline: Instant) -> Result<Vec<u8>, BranchError> {
     oid(blob)?;
     let out = run_git(wt, &["cat-file", "-s", blob], "cat-file", deadline)?;
-    let size: u64 = std::str::from_utf8(&out).ok().and_then(|s| s.trim_end().parse().ok())
-        .ok_or(BranchError::Git(RunError::Failed, "cat-file"))?;
+    let size: u64 = std::str::from_utf8(&out).ok().and_then(|s| s.trim_end().parse().ok()).ok_or(BranchError::Git(RunError::Failed, "cat-file"))?;
     if size > max {
         return Err(BranchError::Refused("too large"));
     }
@@ -332,8 +337,7 @@ pub fn has_marker(wt: &Path, tip: &str, deadline: Instant) -> Result<bool, Branc
 /// (no `./x` or `x//y` spelling of another path) and applying the changes one at a time in order succeeds, the tree
 /// is the same as that one-at-a-time result. Removes first can succeed where in-order fails (`[Add "a", Remove
 /// "a/b"]` with `a/b` in `base`). The git calls are cut by [`chunks`]; a failed call leaves `HEAD` as it was.
-pub fn commit(wt: &Path, base: &str, parent: Option<&str>, changes: &[Change], deadline: Instant)
-    -> Result<String, BranchError> {
+pub fn commit(wt: &Path, base: &str, parent: Option<&str>, changes: &[Change], deadline: Instant) -> Result<String, BranchError> {
     oid(base)?;
     parent.map(oid).transpose()?;
     run_git(wt, &["read-tree", base], "read-tree", deadline)?;
@@ -384,11 +388,10 @@ pub fn commit(wt: &Path, base: &str, parent: Option<&str>, changes: &[Change], d
 pub fn classify(ok: bool, out: &[u8], branch: &str, urls: usize) -> Pushed {
     let target = format!("refs/heads/{branch}");
     // A ref line: exactly 3 tab-separated fields, a 1-byte flag, and `<from>:<to>` with `<to>` the target ref.
-    let lines: Vec<Vec<&[u8]>> = out.split(|&b| b == b'\n').map(|l| l.split(|&b| b == b'\t').collect::<Vec<_>>())
-        .filter(|f| {
-            f.len() == 3 && f[0].len() == 1
-                && f[1].iter().position(|&b| b == b':').is_some_and(|i| &f[1][i + 1..] == target.as_bytes())
-        })
+    let lines: Vec<Vec<&[u8]>> = out
+        .split(|&b| b == b'\n')
+        .map(|l| l.split(|&b| b == b'\t').collect::<Vec<_>>())
+        .filter(|f| f.len() == 3 && f[0].len() == 1 && f[1].iter().position(|&b| b == b':').is_some_and(|i| &f[1][i + 1..] == target.as_bytes()))
         .collect();
     if urls == 0 {
         return Pushed::Other("push failed".into());
@@ -428,12 +431,10 @@ pub fn classify(ok: bool, out: &[u8], branch: &str, urls: usize) -> Pushed {
 /// unsigned (`-c push.gpgSign=false`, as `commit.gpgSign` in S§6.5). The push URLs of `remote` are counted first
 /// (`git remote get-url --push --all`), so a URL that gives no ref line is seen ([`classify`]); a remote whose push
 /// URLs git cannot give is `Other("push failed")` with no push run.
-pub fn push(wt: &Path, remote: &str, branch: &str, commit: &str, lease: Option<&str>, deadline: Instant)
-    -> Result<Pushed, BranchError> {
+pub fn push(wt: &Path, remote: &str, branch: &str, commit: &str, lease: Option<&str>, deadline: Instant) -> Result<Pushed, BranchError> {
     oid(commit)?;
     lease.map(oid).transpose()?;
-    let w = git::run(wt, &["remote", "get-url", "--push", "--all", "--", remote], deadline)
-        .map_err(|e| BranchError::Git(e, "push"))?;
+    let w = git::run(wt, &["remote", "get-url", "--push", "--all", "--", remote], deadline).map_err(|e| BranchError::Git(e, "push"))?;
     let urls = if w.ok { String::from_utf8_lossy(&w.out).lines().filter(|l| !l.trim().is_empty()).count() } else { 0 };
     if urls == 0 {
         return Ok(Pushed::Other("push failed".into()));
@@ -466,8 +467,7 @@ mod tests {
 
     /// The `len` and `bytes` sums of each run of `items` (pairs of `len`, `bytes`).
     fn sums(items: &[(usize, usize)]) -> Vec<(usize, usize, usize)> {
-        chunks(items, |x| x.0, |x| x.1).iter()
-            .map(|r| (r.len(), r.iter().map(|x| x.0).sum(), r.iter().map(|x| x.1).sum())).collect()
+        chunks(items, |x| x.0, |x| x.1).iter().map(|r| (r.len(), r.iter().map(|x| x.0).sum(), r.iter().map(|x| x.1).sum())).collect()
     }
 
     #[test]
@@ -499,10 +499,14 @@ mod tests {
     }
 
     /// The command-line characters of the paths of `run`.
-    fn argv(run: &[&str]) -> usize { run.iter().map(|p| arg_len(p)).sum() }
+    fn argv(run: &[&str]) -> usize {
+        run.iter().map(|p| arg_len(p)).sum()
+    }
 
     /// The path lengths of each run of `paths`: a short form of the runs for the asserts.
-    fn shape(paths: &[&str]) -> Vec<Vec<usize>> { path_chunks(paths).iter().map(|r| r.iter().map(|p| p.len()).collect()).collect() }
+    fn shape(paths: &[&str]) -> Vec<Vec<usize>> {
+        path_chunks(paths).iter().map(|r| r.iter().map(|p| p.len()).collect()).collect()
+    }
 
     #[test] // review round 3 R2-2: path runs past one budget, each within it, in order
     fn path_chunks_cut_a_long_list_in_order_within_the_budget() {

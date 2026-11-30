@@ -30,17 +30,23 @@ const BRANCH: &str = "zygo/mail";
 /// The injected fixed clock (S-C9).
 struct Clock(u64);
 impl env::Clock for Clock {
-    fn now(&self) -> SystemTime { UNIX_EPOCH + Duration::from_secs(self.0) }
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(self.0)
+    }
 }
 
 struct Says(Verdict);
 impl env::Probe for Says {
-    fn probe(&self, _: &str) -> Verdict { self.0.clone() }
+    fn probe(&self, _: &str) -> Verdict {
+        self.0.clone()
+    }
 }
 
 struct NoSpawn;
 impl Spawner for NoSpawn {
-    fn spawn_sync(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// No wake: MS-13 tests the wake.
@@ -50,7 +56,9 @@ impl Wake for NoWake {
 }
 
 /// The default secret policy with an hour of budget.
-fn far_policy() -> DeadlinePolicy { DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() } }
+fn far_policy() -> DeadlinePolicy {
+    DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() }
+}
 
 /// The seams of machine `m`: no seam, the clock fixed at `T0`, the probe verdict `v`.
 fn env_with(m: &Machine, v: Verdict) -> Env {
@@ -66,27 +74,33 @@ fn env_with(m: &Machine, v: Verdict) -> Env {
 }
 
 /// [`env_with`] a local remote.
-fn env(m: &Machine) -> Env { env_with(m, Verdict::Local) }
+fn env(m: &Machine) -> Env {
+    env_with(m, Verdict::Local)
+}
 
 /// One CLI sync of `m`.
-fn sync(m: &Machine) -> Report { run(&env(m), WS_ID, Mode::Cli).unwrap() }
+fn sync(m: &Machine) -> Report {
+    run(&env(m), WS_ID, Mode::Cli).unwrap()
+}
 
 /// One CLI sync of `m` with `zygo mail sync --prune`.
-fn prune_now(m: &Machine) -> Report { run_with(&env(m), WS_ID, Mode::Cli, &Opts { prune: true }).unwrap() }
+fn prune_now(m: &Machine) -> Report {
+    run_with(&env(m), WS_ID, Mode::Cli, &Opts { prune: true }).unwrap()
+}
 
 /// One message from member `from` to `to.0@to.1` through the send path (MS-9), at `T0` plus a counter.
 fn try_send(m: &Machine, from: &str, to: (&str, &str)) -> Result<Ulid, SendError> {
     static N: AtomicU64 = AtomicU64::new(1);
-    let cfg = zygo_config::load(&LoadContext { paths: m.paths.clone(), repo: Some(m.root.clone()), team: None })
-        .unwrap().config;
+    let cfg = zygo_config::load(&LoadContext { paths: m.paths.clone(), repo: Some(m.root.clone()), team: None }).unwrap().config;
     let s = zygo_config::sync_for(&cfg, "app");
     let to = Address { name: to.0.into(), host: to.1.into() };
     let at = UNIX_EPOCH + Duration::from_secs(T0 + N.fetch_add(1, Ordering::SeqCst));
-    zygo_mail_sync::outbox::send_remote_with(&m.sp(), s.as_ref(), Some(from), &to, "status", "t", &cfg.redaction,
-        &m.root, at, &far_policy())
+    zygo_mail_sync::outbox::send_remote_with(&m.sp(), s.as_ref(), Some(from), &to, "status", "t", &cfg.redaction, &m.root, at, &far_policy())
 }
 
-fn send(m: &Machine, from: &str, to: (&str, &str)) -> Ulid { try_send(m, from, to).unwrap() }
+fn send(m: &Machine, from: &str, to: (&str, &str)) -> Ulid {
+    try_send(m, from, to).unwrap()
+}
 
 /// A machine of `r` with `[mail] host = "<host>"` and the workspace members `members`.
 fn machine(r: &Remote, host: &str, members: &[(&str, &str)]) -> Machine {
@@ -114,10 +128,14 @@ fn pair() -> (Remote, Machine, Machine) {
 }
 
 /// The bytes of `path` at the remote tip; `None` when absent.
-fn file(r: &Remote, path: &str) -> Option<Vec<u8>> { tip_file(r, BRANCH, path) }
+fn file(r: &Remote, path: &str) -> Option<Vec<u8>> {
+    tip_file(r, BRANCH, path)
+}
 
 /// The JSON of `path` at the remote tip.
-fn json(r: &Remote, path: &str) -> Value { serde_json::from_slice(&file(r, path).unwrap()).unwrap() }
+fn json(r: &Remote, path: &str) -> Value {
+    serde_json::from_slice(&file(r, path).unwrap()).unwrap()
+}
 
 /// The `imported` array of the ack file `path` at the tip; empty when absent.
 fn imported(r: &Remote, path: &str) -> BTreeSet<String> {
@@ -133,7 +151,9 @@ fn new_ids(m: &Machine, key: &str) -> BTreeSet<String> {
 }
 
 /// The mail identity of `m`.
-fn ident(m: &Machine) -> String { state::identity(&m.sp()).unwrap().unwrap() }
+fn ident(m: &Machine) -> String {
+    state::identity(&m.sp()).unwrap().unwrap()
+}
 
 #[test] // S§19 #19, S§7.6 Rename, S§8.3 step 12, S§14 "Host renamed while mail waits", review focus 47, S-C8
 fn host_rename_while_mail_waits() {
@@ -236,7 +256,8 @@ fn take_host_on_a_public_remote_stops_before_any_fetch() {
 }
 
 /// The twin line of S§7.5, as `identity.rs:22` holds it.
-const TWIN: &str = "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
+const TWIN: &str =
+    "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
 
 /// S§19 #11 set-up: [`pair`], then machine C (host `a`, `alice`) with copies of A's `mail/sync/identity` and
 /// `state.json`; B sends to `alice@a`, C imports it and writes `ack/a.json`; A's next sync stops with the twin line.
@@ -334,7 +355,13 @@ fn drop_host_counts_asks_and_deletes_in_one_commit() {
     let mut bad = |_: &str| -> bool { panic!("asked") };
     assert_eq!(stopped(drop_host(&env(&a), WS_ID, "B/..", &mut bad).unwrap_err()).1, "host");
     let before = r.tip(BRANCH).unwrap();
-    assert_eq!(drop_host(&env(&a), WS_ID, "b", &mut |p: &str| { asked.push(p.to_string()); false }), Ok(None));
+    assert_eq!(
+        drop_host(&env(&a), WS_ID, "b", &mut |p: &str| {
+            asked.push(p.to_string());
+            false
+        }),
+        Ok(None)
+    );
     assert_eq!(asked, vec![drop_prompt(3, "b")]);
     assert_eq!(r.tip(BRANCH).unwrap(), before);
     assert_eq!(drop_host(&env(&a), WS_ID, "b", &mut |_| true), Ok(Some(3)));
@@ -373,7 +400,9 @@ fn tip_paths(r: &Remote) -> Vec<String> {
 }
 
 /// Whether a tip path, quoted or not, is under `prefix`.
-fn under(paths: &[String], prefix: &str) -> bool { paths.iter().any(|p| p.trim_start_matches('"').starts_with(prefix)) }
+fn under(paths: &[String], prefix: &str) -> bool {
+    paths.iter().any(|p| p.trim_start_matches('"').starts_with(prefix))
+}
 
 #[test] // S§7.6 --drop-host, S-G5: new mail between the count and the answer is counted and asked about again
 fn drop_host_asks_again_when_new_mail_arrives() {
@@ -432,18 +461,22 @@ fn drop_host_runs_the_waiting_send() {
 
 /// `n` members `(pane key, name)` with valid keys and names.
 fn many(n: usize) -> Vec<(String, String)> {
-    (0..n).map(|i| {
-        let mut k = String::from("k");
-        let mut x = i;
-        for _ in 0..8 {
-            k.push((b'a' + (x % 26) as u8) as char);
-            x /= 26;
-        }
-        (k, format!("m{i}"))
-    }).collect()
+    (0..n)
+        .map(|i| {
+            let mut k = String::from("k");
+            let mut x = i;
+            for _ in 0..8 {
+                k.push((b'a' + (x % 26) as u8) as char);
+                x /= 26;
+            }
+            (k, format!("m{i}"))
+        })
+        .collect()
 }
 
-fn refs(v: &[(String, String)]) -> Vec<(&str, &str)> { v.iter().map(|(k, n)| (k.as_str(), n.as_str())).collect() }
+fn refs(v: &[(String, String)]) -> Vec<(&str, &str)> {
+    v.iter().map(|(k, n)| (k.as_str(), n.as_str())).collect()
+}
 
 #[test] // S§7.6 --take-host, O3: a registry over MEMBERS_MAX is not written, so neither file is
 fn take_host_over_member_limit_writes_nothing() {
@@ -482,7 +515,8 @@ fn mail_to_a_renamed_host_from_a_stale_cache_is_refused() {
     let log = a.errors();
     let line = log.lines().find(|l| l.contains(&id.to_string())).unwrap();
     assert!(line.ends_with(&format!("mail sync: outbox {id}: no-host")), "{line}");
-    let notes: Vec<Value> = fs::read_dir(a.sp().mail.join(ALICE).join("new")).unwrap()
+    let notes: Vec<Value> = fs::read_dir(a.sp().mail.join(ALICE).join("new"))
+        .unwrap()
         .map(|e| serde_json::from_slice(&fs::read(e.unwrap().path()).unwrap()).unwrap())
         .collect();
     let n = notes.iter().find(|m| m["from"] == "zygo").unwrap();
@@ -508,17 +542,14 @@ fn pushed_mail_to_a_since_renamed_host_is_not_refused() {
     assert!(!a.sp().refused.join(format!("{id}.json")).exists());
     assert!(!a.errors().contains("no-host"), "{}", a.errors());
     assert!(!fs::read_dir(a.sp().mail.join(ALICE).join("new")).map_or(false, |d| {
-        d.map(|e| fs::read(e.unwrap().path()).unwrap())
-            .any(|b| serde_json::from_slice::<Value>(&b).unwrap()["from"] == "zygo")
+        d.map(|e| fs::read(e.unwrap().path()).unwrap()).any(|b| serde_json::from_slice::<Value>(&b).unwrap()["from"] == "zygo")
     }));
 }
 
 /// The notices from `zygo` in `mail/<key>/new/` of `m`.
 fn notices(m: &Machine, key: &str) -> Vec<Value> {
     let Ok(d) = fs::read_dir(m.sp().mail.join(key).join("new")) else { return Vec::new() };
-    d.map(|e| serde_json::from_slice::<Value>(&fs::read(e.unwrap().path()).unwrap()).unwrap())
-        .filter(|v| v["from"] == "zygo")
-        .collect()
+    d.map(|e| serde_json::from_slice::<Value>(&fs::read(e.unwrap().path()).unwrap()).unwrap()).filter(|v| v["from"] == "zygo").collect()
 }
 
 /// A new remote tip with `path` set to `bytes` and each of `removes` gone, on a scratch index of the bare repository.
@@ -532,8 +563,8 @@ fn rewrite(r: &Remote, path: &str, bytes: &[u8], removes: &[&str]) {
         info.push_str(&format!("0 {}\t{p}\n", "0".repeat(40))); // mode 0 removes the entry
     }
     assert!(plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["read-tree", &tip]).status().unwrap().success());
-    let mut ch = plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--index-info"])
-        .stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let mut ch =
+        plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--index-info"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
     ch.stdin.take().unwrap().write_all(info.as_bytes()).unwrap();
     assert!(ch.wait().unwrap().success());
     let out = plain(&r.bare).env("GIT_INDEX_FILE", &idx).arg("write-tree").output().unwrap();
@@ -577,7 +608,9 @@ fn mail_to_a_host_with_an_invalid_registry_is_refused() {
 /// A clock that adds `.1` seconds at each read, starting at `.0`.
 struct Stepping(AtomicU64, u64);
 impl env::Clock for Stepping {
-    fn now(&self) -> SystemTime { UNIX_EPOCH + Duration::from_secs(self.0.fetch_add(self.1, Ordering::SeqCst)) }
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(self.0.fetch_add(self.1, Ordering::SeqCst))
+    }
 }
 
 #[test] // S§8.3 step 4, step 11 (no-host review F3): the pass deadline stops the no-host refusals; the rest stays
@@ -723,8 +756,8 @@ fn put_entries(r: &Remote, entries: &[(&str, &str, &str)]) {
     let idx = r.dir.path().join("put-index");
     let info: String = entries.iter().map(|(mode, id, path)| format!("{mode} {id}\t{path}\n")).collect();
     assert!(plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["read-tree", &tip]).status().unwrap().success());
-    let mut ch = plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--index-info"])
-        .stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let mut ch =
+        plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--index-info"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
     ch.stdin.take().unwrap().write_all(info.as_bytes()).unwrap();
     assert!(ch.wait().unwrap().success());
     let out = plain(&r.bare).env("GIT_INDEX_FILE", &idx).arg("write-tree").output().unwrap();
@@ -742,7 +775,9 @@ fn own_at_tip(r: &Remote, m: &Machine, host: &str) -> Vec<String> {
 }
 
 /// The blob of a link target.
-fn link(r: &Remote) -> String { blob(&r.bare, b"../ZYGO-MAIL") }
+fn link(r: &Remote) -> String {
+    blob(&r.bare, b"../ZYGO-MAIL")
+}
 
 #[test] // S§7.6 Rename, S§9 Tree, S§13 limit 2 (FX-27): acked links and gitlinks do not keep the old ack
 fn renamed_host_ack_goes_with_only_acked_link_and_gitlink_entries() {
@@ -900,21 +935,23 @@ fn renamed_host_ack_gone_leaves_no_twin_and_no_old_keys() {
 fn drop_host_counts_only_message_files_the_ack_does_not_list() {
     let (r, a, b) = pair();
     let u = |n: u128| Ulid::from_parts(T0 * 1000, n);
-    put_entries(&r, &[("120000", &link(&r), &format!("bob@b/{}.json", u(20))),
-        ("160000", GITLINK, &format!("bob@b/{}.json", u(21)))]);
+    put_entries(&r, &[("120000", &link(&r), &format!("bob@b/{}.json", u(20))), ("160000", GITLINK, &format!("bob@b/{}.json", u(21)))]);
     sync(&b);
     b.config(Some("b2"), "");
     sync(&b);
     assert_eq!(file(&r, "ack/b.json"), None);
     assert_eq!(waiting_for(&env(&b), WS_ID, "b"), Ok(0)); // only acked links are left
     let doc = blob(&r.bare, b"{}");
-    put_entries(&r, &[
-        ("160000", GITLINK, &format!("carol@c/{}.json", u(22))),
-        ("100644", &doc, &format!("carol@c/{}.json/x", u(23))),
-        ("100755", &doc, &format!("carol@c/{}.json", u(24))),
-        ("120000", &link(&r), &format!("carol@c/{}.json", u(25))),
-        ("100644", &doc, &format!("carol@c/{}.json", u(26))),
-    ]);
+    put_entries(
+        &r,
+        &[
+            ("160000", GITLINK, &format!("carol@c/{}.json", u(22))),
+            ("100644", &doc, &format!("carol@c/{}.json/x", u(23))),
+            ("100755", &doc, &format!("carol@c/{}.json", u(24))),
+            ("120000", &link(&r), &format!("carol@c/{}.json", u(25))),
+            ("100644", &doc, &format!("carol@c/{}.json", u(26))),
+        ],
+    );
     // The 100755 and the 100644 blob; the gitlink, the tree and the link are not counted.
     assert_eq!(waiting_for(&env(&a), WS_ID, "c"), Ok(2));
     assert_eq!(drop_host(&env(&a), WS_ID, "c", &mut |_| true), Ok(Some(2)));

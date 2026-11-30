@@ -61,12 +61,8 @@ pub fn compile_with_store(cfg: &RedactionConfig, stored: &[StoredValue]) -> anyh
                 anyhow!("redaction pattern {id} does not compile: {e}")
             }
         })?;
-        let secret_groups = compiled
-            .capture_names()
-            .enumerate()
-            .filter(|(_, n)| n.is_some_and(|n| n.starts_with("secret")))
-            .map(|(g, _)| g)
-            .collect();
+        let secret_groups =
+            compiled.capture_names().enumerate().filter(|(_, n)| n.is_some_and(|n| n.starts_with("secret"))).map(|(g, _)| g).collect();
         let act: &[u8] = match action {
             Action::Redact => b"redact",
             Action::Block => b"block",

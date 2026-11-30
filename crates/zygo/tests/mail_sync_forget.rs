@@ -24,8 +24,8 @@ use zygo_redact::secret::DeadlinePolicy;
 use zygo_workspace::state::{MemberRecord, Phase};
 use zygo_workspace::up::testing::hook;
 
-use common::write_stdin;
 use common::workspace::{ready_exe, Harness, WS_ID};
+use common::write_stdin;
 
 const ALICE: &str = "kaaaaaaaa";
 const BOB: &str = "kbbbbbbbb";
@@ -37,15 +37,23 @@ const SENT: u64 = 1_790_000_000;
 /// system config, no templates); panics on a non-zero exit; the stdout without its trailing newline.
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = std::process::Command::new("git")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TEMPLATE_DIR", "")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TEMPLATE_DIR", "")
         .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "commit.gpgSign=false"])
-        .args(args).current_dir(dir).output().unwrap();
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
     assert!(o.status.success(), "git {args:?}: {}", err(&o));
     out(&o).trim_end().to_string()
 }
 
 /// A bare repository `bare.git` with one commit on `main`, and its `file://` URL.
-struct Remote { _t: tempfile::TempDir, url: String }
+struct Remote {
+    _t: tempfile::TempDir,
+    url: String,
+}
 fn remote() -> Remote {
     let t = tempfile::tempdir().unwrap();
     let p = t.path().canonicalize().unwrap();
@@ -93,9 +101,15 @@ fn zygo(h: &Harness, args: &[&str], input: Option<&[u8]>) -> Output {
     write_stdin(child.stdin.take().unwrap(), bytes);
     child.wait_with_output().unwrap()
 }
-fn out(o: &Output) -> String { String::from_utf8_lossy(&o.stdout).into_owned() }
-fn err(o: &Output) -> String { String::from_utf8_lossy(&o.stderr).into_owned() }
-fn code_out_err(o: &Output) -> (Option<i32>, String, String) { (o.status.code(), out(o), err(o)) }
+fn out(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+fn code_out_err(o: &Output) -> (Option<i32>, String, String) {
+    (o.status.code(), out(o), err(o))
+}
 
 /// `zygo mail sync`, which must exit 0.
 fn sync(h: &Harness) {
@@ -103,10 +117,14 @@ fn sync(h: &Harness) {
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
 }
 
-fn sp(h: &Harness) -> SyncPaths { SyncPaths::new(&h.paths, WS_ID).unwrap() }
+fn sp(h: &Harness) -> SyncPaths {
+    SyncPaths::new(&h.paths, WS_ID).unwrap()
+}
 
 /// The state folder as the binary names it (`HOME = root`: `~/.local/state/zygo`, a link to the test's folder).
-fn state(h: &Harness) -> PathBuf { h.root().join(".local/state/zygo/workspaces").join(WS_ID) }
+fn state(h: &Harness) -> PathBuf {
+    h.root().join(".local/state/zygo/workspaces").join(WS_ID)
+}
 
 /// One message from `from@own` to `to` in the outbox of `sp` (as `tests/mail_sync_cli.rs:105-111`, time fixed), with
 /// `repo` as the main root; the result of the send.
@@ -138,7 +156,9 @@ fn worktrees(repo: &Path) -> Vec<String> {
 }
 
 /// Whether `entry` is the sync worktree of `h`.
-fn is_sync(entry: &str, h: &Harness) -> bool { entry.starts_with(&format!("worktree {}\n", sp(h).worktree.display())) }
+fn is_sync(entry: &str, h: &Harness) -> bool {
+    entry.starts_with(&format!("worktree {}\n", sp(h).worktree.display()))
+}
 
 #[test] // S§7.6 steps 1-4, S§19 #20 (forget part), #26, S§6.3 (never prune): 2 outbox files: count and question; n and
         // the end of input keep everything (exit 0); --yes forgets; the sync worktree leaves git's list; the other
@@ -360,10 +380,14 @@ fn wait_go(rx: &Mutex<mpsc::Receiver<()>>, point: &str) -> Result<(), String> {
 fn pause_at(dir: &Path, point: &'static str, tx: &mpsc::Sender<Step>) -> mpsc::Sender<()> {
     let (go, gone) = mpsc::channel::<()>();
     let (gone, report) = (Mutex::new(gone), tx.clone());
-    hook(dir, point, Some(Box::new(move || {
-        let _ = report.send(if point == "forget_before_mail_lock" { Step::AtLock } else { Step::Paused(point) });
-        wait_go(&gone, point)
-    })));
+    hook(
+        dir,
+        point,
+        Some(Box::new(move || {
+            let _ = report.send(if point == "forget_before_mail_lock" { Step::AtLock } else { Step::Paused(point) });
+            wait_go(&gone, point)
+        })),
+    );
     go
 }
 
@@ -404,10 +428,13 @@ impl Threads {
     /// Starts `f` as the thread `name`; a panic in it sends `Step::Panicked(name)` on `tx`.
     fn spawn(&mut self, name: &'static str, tx: &mpsc::Sender<Step>, f: impl FnOnce() + Send + 'static) {
         let report = PanicReport { tx: tx.clone(), name };
-        self.0.push((name, std::thread::spawn(move || {
-            let _report = report;
-            f();
-        })));
+        self.0.push((
+            name,
+            std::thread::spawn(move || {
+                let _report = report;
+                f();
+            }),
+        ));
     }
 
     /// The next report on `rx`. `Step::Panicked` joins that thread and resumes its panic; no report within
@@ -621,10 +648,14 @@ fn forget_cannot_take_mail_lock_while_a_send_holds_it() {
     // The forget reports that it came to its lock and goes on at once: no go from the test, so the only thing that
     // can stop it is the lock that the send holds.
     let at_lock = tx.clone();
-    hook(&dir, "forget_before_mail_lock", Some(Box::new(move || {
-        let _ = at_lock.send(Step::AtLock);
-        Ok(())
-    })));
+    hook(
+        &dir,
+        "forget_before_mail_lock",
+        Some(Box::new(move || {
+            let _ = at_lock.send(Step::AtLock);
+            Ok(())
+        })),
+    );
     threads.forget(&h, &tx);
     match threads.next(&rx, "the forget comes to forget_before_mail_lock") {
         Step::AtLock => {}

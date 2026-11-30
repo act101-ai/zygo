@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use super::{BODY_MAX, MAIL_LOCK_WAIT, MailError, Message, SUBJECT_MAX};
+use super::{MailError, Message, BODY_MAX, MAIL_LOCK_WAIT, SUBJECT_MAX};
 use crate::identity::valid_pane_key;
 
 /// A file in `tmp/` older than this is a failed write; the sweep deletes it (M§10 "Write fails partway").
@@ -83,9 +83,7 @@ pub(crate) fn real_dir(dir: &Path) -> std::io::Result<bool> {
         Ok(m) if m.file_type().is_symlink() => {
             Err(std::io::Error::new(ErrorKind::InvalidInput, format!("{} is a link; it is not followed", dir.display())))
         }
-        Ok(m) if !m.is_dir() => {
-            Err(std::io::Error::new(ErrorKind::InvalidInput, format!("{} is not a folder", dir.display())))
-        }
+        Ok(m) if !m.is_dir() => Err(std::io::Error::new(ErrorKind::InvalidInput, format!("{} is not a folder", dir.display()))),
         Ok(_) => Ok(true),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),

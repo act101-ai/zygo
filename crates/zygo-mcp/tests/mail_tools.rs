@@ -24,17 +24,30 @@ const ANON: &str = "kanon2222";
 /// 2023-11-14T22:13:20Z.
 const T0: u64 = 1_700_000_000;
 
-fn at(s: u64) -> SystemTime { UNIX_EPOCH + Duration::from_secs(s) }
+fn at(s: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(s)
+}
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 /// Identity fields as zygo-workspace tests/mail_names.rs, phase Up; members LEAD "lead", ELENA "elena", ANON no name.
 fn ws() -> Workspace {
     let mut ws = Workspace::new(ID);
-    ws.name = "app".into(); ws.common_dir = "/srv/app/.git".into(); ws.main_root = "/srv/app".into();
-    ws.tmux_session = "zygo-app".into(); ws.loadout = "solo".into(); ws.phase = Phase::Up;
+    ws.name = "app".into();
+    ws.common_dir = "/srv/app/.git".into();
+    ws.main_root = "/srv/app".into();
+    ws.tmux_session = "zygo-app".into();
+    ws.loadout = "solo".into();
+    ws.phase = Phase::Up;
     for (k, n) in [(LEAD, Some("lead")), (ELENA, Some("elena")), (ANON, None)] {
         let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         m.name = n.map(String::from);
@@ -43,22 +56,30 @@ fn ws() -> Workspace {
     ws
 }
 fn state(p: &Paths, f: impl Fn(&mut Workspace)) {
-    Store::open(p, ID).update(Duration::from_secs(1), &mut |w| { *w = ws(); f(w); Ok(()) }).unwrap();
+    Store::open(p, ID)
+        .update(Duration::from_secs(1), &mut |w| {
+            *w = ws();
+            f(w);
+            Ok(())
+        })
+        .unwrap();
 }
 fn member_view(mail: bool, pane: &str) -> SessionView {
     SessionView {
         mail,
-        workspace: Some(ViewWorkspace {
-            member: Member { ws_id: ID.into(), pane: pane.into(), ..Default::default() },
-            ..Default::default()
-        }),
+        workspace: Some(ViewWorkspace { member: Member { ws_id: ID.into(), pane: pane.into(), ..Default::default() }, ..Default::default() }),
         ..Default::default()
     }
 }
 fn ctx(sd: Option<&SessionDir>, mail: bool) -> McpCtx {
     McpCtx { agent: "claude-code".parse::<Agent>().unwrap(), features: Features { mail, ..Default::default() }, session_dir: sd.cloned() }
 }
-struct X { _d: TempDir, p: Paths, sd: SessionDir, woke: Arc<Mutex<Vec<Vec<String>>>> }
+struct X {
+    _d: TempDir,
+    p: Paths,
+    sd: SessionDir,
+    woke: Arc<Mutex<Vec<Vec<String>>>>,
+}
 fn setup() -> X {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path());
@@ -70,13 +91,20 @@ fn setup() -> X {
 }
 fn tools(x: &X, cfg: MailConfig) -> Vec<Box<dyn Tool>> {
     let woke = Arc::clone(&x.woke);
-    mail::tools_with(&ctx(Some(&x.sd), true), x.p.clone(), cfg, Arc::new(|| at(T0)),
-        Arc::new(move |_: &Paths, _: &Workspace, k: &[String], _: &MailConfig| woke.lock().unwrap().push(k.to_vec())))
+    mail::tools_with(
+        &ctx(Some(&x.sd), true),
+        x.p.clone(),
+        cfg,
+        Arc::new(|| at(T0)),
+        Arc::new(move |_: &Paths, _: &Workspace, k: &[String], _: &MailConfig| woke.lock().unwrap().push(k.to_vec())),
+    )
 }
 fn tool<'a>(t: &'a [Box<dyn Tool>], name: &str) -> &'a dyn Tool {
     t.iter().find(|t| t.def().name == name).map(|b| b.as_ref()).unwrap_or_else(|| panic!("no tool {name}"))
 }
-fn names(t: &[Box<dyn Tool>]) -> Vec<String> { t.iter().map(|t| t.def().name).collect() }
+fn names(t: &[Box<dyn Tool>]) -> Vec<String> {
+    t.iter().map(|t| t.def().name).collect()
+}
 fn ids_in(p: &Paths, key: &str, sub: &str) -> Vec<String> {
     let dir = mail_dir(p, ID).join(key).join(sub);
     let Ok(rd) = fs::read_dir(&dir) else { return Vec::new() };
@@ -84,8 +112,12 @@ fn ids_in(p: &Paths, key: &str, sub: &str) -> Vec<String> {
     v.sort();
     v
 }
-fn new_ids(p: &Paths, key: &str) -> Vec<String> { ids_in(p, key, "new") }
-fn cur_ids(p: &Paths, key: &str) -> Vec<String> { ids_in(p, key, "cur") }
+fn new_ids(p: &Paths, key: &str) -> Vec<String> {
+    ids_in(p, key, "new")
+}
+fn cur_ids(p: &Paths, key: &str) -> Vec<String> {
+    ids_in(p, key, "cur")
+}
 fn seed(p: &Paths, n: u64) {
     let ws = ws();
     for i in 0..n {
@@ -93,13 +125,25 @@ fn seed(p: &Paths, n: u64) {
         assert_eq!(r.sent.len(), 1);
     }
 }
-fn woke(x: &X) -> Vec<Vec<String>> { x.woke.lock().unwrap().clone() }
-fn send_args(to: &str) -> Value { json!({"to": to, "subject": "hi", "body": "b1"}) }
+fn woke(x: &X) -> Vec<Vec<String>> {
+    x.woke.lock().unwrap().clone()
+}
+fn send_args(to: &str) -> Value {
+    json!({"to": to, "subject": "hi", "body": "b1"})
+}
 
 #[test]
 fn listed_only_for_a_member_view_with_mail_on() {
     let x = setup();
-    let list = |c: &McpCtx| names(&mail::tools_with(c, x.p.clone(), MailConfig::default(), Arc::new(|| at(T0)), Arc::new(|_: &Paths, _: &Workspace, _: &[String], _: &MailConfig| {})));
+    let list = |c: &McpCtx| {
+        names(&mail::tools_with(
+            c,
+            x.p.clone(),
+            MailConfig::default(),
+            Arc::new(|| at(T0)),
+            Arc::new(|_: &Paths, _: &Workspace, _: &[String], _: &MailConfig| {}),
+        ))
+    };
     assert_eq!(list(&ctx(Some(&x.sd), true)), ["mail_send", "mail_read", "mail_list"]);
     assert!(list(&ctx(Some(&x.sd), false)).is_empty());
     member_view(false, LEAD).save(&x.sd).unwrap();
@@ -133,8 +177,14 @@ fn descriptions_end_with_no_poll() {
             assert!(!l.contains(w), "{name} names {w}");
         }
     }
-    assert_eq!(tool(&t, "mail_send").def().input_schema, json!({"type":"object","properties":{"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}},"required":["to","subject","body"],"additionalProperties":false}));
-    assert_eq!(tool(&t, "mail_read").def().input_schema, json!({"type":"object","properties":{"max":{"type":"integer","minimum":1}},"additionalProperties":false}));
+    assert_eq!(
+        tool(&t, "mail_send").def().input_schema,
+        json!({"type":"object","properties":{"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}},"required":["to","subject","body"],"additionalProperties":false})
+    );
+    assert_eq!(
+        tool(&t, "mail_read").def().input_schema,
+        json!({"type":"object","properties":{"max":{"type":"integer","minimum":1}},"additionalProperties":false})
+    );
     assert_eq!(tool(&t, "mail_list").def().input_schema, json!({"type":"object","additionalProperties":false}));
 }
 
@@ -199,12 +249,10 @@ fn send_labels_and_wakes_from_the_read_under_the_lock() {
 fn send_unknown_target_names_the_known_names() {
     let x = setup();
     let t = tools(&x, MailConfig::default());
-    assert_eq!(tool(&t, "mail_send").call(send_args("bob")),
-        Err(ToolError::Failed("zygo: unknown target; known names: elena, lead".into())));
+    assert_eq!(tool(&t, "mail_send").call(send_args("bob")), Err(ToolError::Failed("zygo: unknown target; known names: elena, lead".into())));
     // M§5 P1 (FX-13): the send takes mail/lock before it resolves `to`, so mail/ can hold `lock`, and nothing else.
-    let left: Vec<String> = fs::read_dir(mail_dir(&x.p, ID))
-        .map(|rd| rd.map(|e| e.unwrap().file_name().into_string().unwrap()).collect())
-        .unwrap_or_default();
+    let left: Vec<String> =
+        fs::read_dir(mail_dir(&x.p, ID)).map(|rd| rd.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()).unwrap_or_default();
     assert!(left.iter().all(|n| n == "lock"), "{left:?}");
     assert!(woke(&x).is_empty());
 }
@@ -261,7 +309,12 @@ fn send_with_one_refused_target_reports_both() {
 fn send_bad_arguments_are_invalid_params() {
     let x = setup();
     let t = tools(&x, MailConfig::default());
-    for a in [json!([]), json!({"subject":"s","body":"b"}), json!({"to":1,"subject":"s","body":"b"}), json!({"to":"elena","subject":"s","body":"b","cc":"x"})] {
+    for a in [
+        json!([]),
+        json!({"subject":"s","body":"b"}),
+        json!({"to":1,"subject":"s","body":"b"}),
+        json!({"to":"elena","subject":"s","body":"b","cc":"x"}),
+    ] {
         assert!(matches!(tool(&t, "mail_send").call(a.clone()), Err(ToolError::InvalidParams(_))), "{a}");
     }
     assert!(!mail_dir(&x.p, ID).exists() || fs::read_dir(mail_dir(&x.p, ID)).unwrap().next().is_none());
@@ -338,8 +391,12 @@ fn fake(name: &'static str) -> impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>> {
     move |_| {
         struct F(&'static str);
         impl Tool for F {
-            fn def(&self) -> ToolDef { def(self.0) }
-            fn call(&self, _: Value) -> Result<Value, ToolError> { Ok(json!("ok")) }
+            fn def(&self) -> ToolDef {
+                def(self.0)
+            }
+            fn call(&self, _: Value) -> Result<Value, ToolError> {
+                Ok(json!("ok"))
+            }
         }
         vec![Box::new(F(name))]
     }

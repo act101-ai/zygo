@@ -8,9 +8,9 @@ use std::time::Instant;
 use ulid::Ulid;
 use zygo_work::repo::{Flow, RunError};
 use zygo_workspace::identity::valid_pane_key;
+use zygo_workspace::mail::names;
 use zygo_workspace::mail::store::{unread, write_synced};
 use zygo_workspace::mail::{ensure_mail_dir, Delivery, MailError, Message, BODY_MAX, MAIL_LOCK_WAIT, SUBJECT_MAX};
-use zygo_workspace::mail::names;
 use zygo_workspace::state::{Store, Workspace};
 
 use crate::address::{self, ulid_file};
@@ -57,8 +57,7 @@ fn parse_message(bytes: &[u8]) -> Result<Message, &'static str> {
 
 /// S§8.5 "Checks" on one entry of folder `folder`: the name of the first failed check (`mode`, `name`, `size`,
 /// `json`, `version`, `id`, `to`, `from`, `subject`, `body`, `sent-at`), else `Ok`.
-pub fn check_message(folder: &str, file: &str, mode: &str, kind: &str, size: u64, bytes: &[u8])
-    -> Result<(), &'static str> {
+pub fn check_message(folder: &str, file: &str, mode: &str, kind: &str, size: u64, bytes: &[u8]) -> Result<(), &'static str> {
     if mode != "100644" || kind != "blob" {
         return Err("mode");
     }
@@ -202,9 +201,20 @@ struct Candidate {
 /// no room. Adds 1 to `left` for each folder stopped at its room, and once when the whole reading stopped early. A
 /// stop at the deadline is normal and writes no line.
 #[allow(clippy::too_many_arguments)]
-fn candidates(wt: &Path, tip: &str, own_hosts: &[String], targets: &[Target], own_ack: &BTreeSet<Ulid>,
-    taken: &mut BTreeSet<Ulid>, seen: &HashSet<Ulid>, mail_dir: &Path, max_unread: u32, deadline: Instant, left: &mut usize,
-    log: &mut dyn FnMut(&str)) -> Vec<Candidate> {
+fn candidates(
+    wt: &Path,
+    tip: &str,
+    own_hosts: &[String],
+    targets: &[Target],
+    own_ack: &BTreeSet<Ulid>,
+    taken: &mut BTreeSet<Ulid>,
+    seen: &HashSet<Ulid>,
+    mail_dir: &Path,
+    max_unread: u32,
+    deadline: Instant,
+    left: &mut usize,
+    log: &mut dyn FnMut(&str),
+) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::new();
     let mut rooms: HashMap<&str, usize> = HashMap::new();
     for host in own_hosts {
@@ -213,9 +223,9 @@ fn candidates(wt: &Path, tip: &str, own_hosts: &[String], targets: &[Target], ow
             if !valid_pane_key(&t.pane_key) || address::parse(&folder).is_none() {
                 continue;
             }
-            let room = rooms.entry(t.pane_key.as_str()).or_insert_with(|| {
-                unread(mail_dir, &t.pane_key).map_or(0, |n| (max_unread as usize).saturating_sub(n))
-            });
+            let room = rooms
+                .entry(t.pane_key.as_str())
+                .or_insert_with(|| unread(mail_dir, &t.pane_key).map_or(0, |n| (max_unread as usize).saturating_sub(n)));
             if *room == 0 {
                 *left += 1;
                 continue;
@@ -280,9 +290,20 @@ fn candidates(wt: &Path, tip: &str, own_hosts: &[String], targets: &[Target], ow
 /// later pass moves that file (S§8.5). `incoming/` that cannot be read writes `mail sync: import: incoming` and
 /// imports nothing. `Err` only when a seam stops the run.
 #[allow(clippy::too_many_arguments)]
-pub fn run(sp: &SyncPaths, store: &Store, wt: &Path, tip: &str, own_hosts: &[String], targets: &[Target],
-    own_ack: &BTreeSet<Ulid>, taken: &mut BTreeSet<Ulid>, max_unread: u32, deadline: Instant, seam: &dyn Seam,
-    log: &mut dyn FnMut(&str)) -> Result<Imported, Crash> {
+pub fn run(
+    sp: &SyncPaths,
+    store: &Store,
+    wt: &Path,
+    tip: &str,
+    own_hosts: &[String],
+    targets: &[Target],
+    own_ack: &BTreeSet<Ulid>,
+    taken: &mut BTreeSet<Ulid>,
+    max_unread: u32,
+    deadline: Instant,
+    seam: &dyn Seam,
+    log: &mut dyn FnMut(&str),
+) -> Result<Imported, Crash> {
     let mail_dir = store.dir().join("mail");
     let mail_dir = mail_dir.as_path();
     let mut out = Imported::default();
@@ -296,8 +317,7 @@ pub fn run(sp: &SyncPaths, store: &Store, wt: &Path, tip: &str, own_hosts: &[Str
         out.left = 1;
         return Ok(out);
     };
-    for c in candidates(wt, tip, own_hosts, targets, own_ack, taken, &seen, mail_dir, max_unread, deadline,
-        &mut out.left, log) {
+    for c in candidates(wt, tip, own_hosts, targets, own_ack, taken, &seen, mail_dir, max_unread, deadline, &mut out.left, log) {
         if Instant::now() >= deadline {
             out.left += 1;
             break;
@@ -355,9 +375,8 @@ pub fn run(sp: &SyncPaths, store: &Store, wt: &Path, tip: &str, own_hosts: &[Str
         };
         // FX-24 review F2: the folder name maps to a pane key on the read under the lock, not on the pass's first
         // read. A name with no record there is not staged, logged or acked: it waits on the branch (S§13 limit 2).
-        let Some(key) = names::members(d.workspace()).into_iter()
-            .find(|t| t.name.as_deref() == Some(c.name.as_str()) && valid_pane_key(&t.key))
-            .map(|t| t.key)
+        let Some(key) =
+            names::members(d.workspace()).into_iter().find(|t| t.name.as_deref() == Some(c.name.as_str()) && valid_pane_key(&t.key)).map(|t| t.key)
         else {
             continue;
         };
@@ -374,7 +393,9 @@ pub fn run(sp: &SyncPaths, store: &Store, wt: &Path, tip: &str, own_hosts: &[Str
         }
         let staged = sp.incoming.join(format!("{key}.{id}.json"));
         // Step 1 makes the maildir first (FX-24 review F1): a staged file is kept while its maildir exists.
-        let wrote = d.make_maildir(&key).map_err(|e| std::io::Error::other(e.to_string()))
+        let wrote = d
+            .make_maildir(&key)
+            .map_err(|e| std::io::Error::other(e.to_string()))
             .and_then(|()| [&sp.mail, &sp.sync, &sp.incoming].into_iter().try_for_each(|d| ensure_mail_dir(d)))
             .and_then(|()| write_synced(&staged, &bytes));
         if wrote.is_err() {
@@ -414,9 +435,7 @@ fn rfc3339(s: &str) -> bool {
         d.iter().all(u8::is_ascii_digit).then(|| d.iter().fold(0, |a, c| a * 10 + u32::from(c - b'0')))
     };
     let at = |i: usize, c: u8| b.get(i) == Some(&c);
-    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(sec)) =
-        (num(0, 4), num(5, 2), num(8, 2), num(11, 2), num(14, 2), num(17, 2))
-    else {
+    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(sec)) = (num(0, 4), num(5, 2), num(8, 2), num(11, 2), num(14, 2), num(17, 2)) else {
         return false;
     };
     if !(at(4, b'-') && at(7, b'-') && matches!(b.get(10), Some(b'T' | b't')) && at(13, b':') && at(16, b':')) {

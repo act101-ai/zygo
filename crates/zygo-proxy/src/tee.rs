@@ -95,10 +95,7 @@ pub fn responses_usage(line: &[u8]) -> Option<Value> {
         return None;
     }
     let mut v = serde_json::from_slice::<Value>(d.trim_ascii()).ok()?;
-    if !matches!(
-        v.get("type").and_then(Value::as_str),
-        Some("response.completed" | "response.incomplete" | "response.failed")
-    ) {
+    if !matches!(v.get("type").and_then(Value::as_str), Some("response.completed" | "response.incomplete" | "response.failed")) {
         return None;
     }
     let u = v.get_mut("response")?.get_mut("usage")?.take();
@@ -265,7 +262,11 @@ impl Tee {
             return Bytes::new();
         }
         let tail = std::mem::take(&mut self.held);
-        if self.line_mode { Bytes::from(tail) } else { Bytes::new() }
+        if self.line_mode {
+            Bytes::from(tail)
+        } else {
+            Bytes::new()
+        }
     }
 
     pub fn usage(&self) -> Usage {
@@ -461,7 +462,8 @@ fn error_row(row: &RequestRow, mut c: ErrorCapture, policy: &DeadlinePolicy) -> 
     let (error_type, error_message) = {
         let cred = c.credential.as_ref().map(Secret::expose);
         let field = |x: Option<&str>| x.map(|x| error_field(x, cred, &c.session, policy)).unwrap_or_default();
-        let ty = v.as_ref().filter(|v| !v.get("error").is_some_and(Value::is_string)).and_then(|v| error_object(v).get("type")).and_then(Value::as_str);
+        let ty =
+            v.as_ref().filter(|v| !v.get("error").is_some_and(Value::is_string)).and_then(|v| error_object(v).get("type")).and_then(Value::as_str);
         (field(ty), field(v.as_ref().and_then(error_message)))
     };
     drop(c.credential.take());

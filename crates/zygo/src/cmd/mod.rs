@@ -46,10 +46,10 @@ mod workspace_approve;
 mod workspace_files;
 pub mod ws;
 
-pub use zygo_config::display::EscapedLines;
 use client::claude_code::Launch;
 use client::opencode::LaunchOpenCode;
 use verbs::{VerbCtx, VERBS};
+pub use zygo_config::display::EscapedLines;
 
 /// Writes `text` to stdout and flushes. A closed reader (`BrokenPipe`) ends the write silently; any other error is one
 /// stderr line. Never panics and never changes the exit status (`print!` panics on any write error).
@@ -57,9 +57,10 @@ pub fn print_out(text: &str) {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush())
-        && e.kind() != std::io::ErrorKind::BrokenPipe {
-            let _ = writeln!(std::io::stderr(), "zygo: cannot write to stdout: {e}");
-        }
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        let _ = writeln!(std::io::stderr(), "zygo: cannot write to stdout: {e}");
+    }
 }
 
 /// Writes `text` to stderr and flushes. Every write error is ignored; never panics and never changes the exit status
@@ -87,7 +88,11 @@ pub(crate) const OP5: &str = "workspaces need tmux; run zygo in WSL";
 
 /// `Err(UsageError(OP5))` on Windows, else `Ok`. The first call of every workspace verb, before any library call.
 pub(crate) fn op5() -> Result<(), UsageError> {
-    if cfg!(windows) { Err(UsageError(OP5.to_string())) } else { Ok(()) }
+    if cfg!(windows) {
+        Err(UsageError(OP5.to_string()))
+    } else {
+        Ok(())
+    }
 }
 
 /// `op5` for a CLI arm: on `Err`, prints `<OP5>\n` on stderr and gives `Some(2)`.
@@ -441,7 +446,9 @@ enum PluginsCmd {
         #[arg(long)]
         yes: bool,
     },
-    Disable { spec: Option<String> },
+    Disable {
+        spec: Option<String>,
+    },
     Approve {
         spec: Option<String>,
         #[arg(long)]
@@ -491,10 +498,7 @@ fn verb_tokens(raw: Vec<String>) -> (bool, Vec<String>) {
 
 /// Runs a verb: `args` are the raw tokens after the verb, split by `verb_tokens` (not for `decision`).
 fn run_verb(name: &str, raw: Vec<String>, slash: bool) -> anyhow::Result<String> {
-    let verb = VERBS
-        .iter()
-        .find(|v| v.spec.name == name)
-        .ok_or_else(|| anyhow::anyhow!("unknown verb `{name}`; try help"))?;
+    let verb = VERBS.iter().find(|v| v.spec.name == name).ok_or_else(|| anyhow::anyhow!("unknown verb `{name}`; try help"))?;
     // D§10.1: the `decision` reply carries `<args>` as given, so its tokens are not split.
     let (save, args) = if name == "decision" { (false, raw) } else { verb_tokens(raw) };
     let ctx = VerbCtx { slash, save, session_dir: SessionDir::from_env(), paths: Paths::from_env() };
@@ -720,7 +724,8 @@ mod tests {
     }
 
     #[test] // AU71, S§17 row cmd/mod.rs: the sweep rule
-    fn sweep_skips_hooks_mcp_ws_and_mail_sync_background() { // U2
+    fn sweep_skips_hooks_mcp_ws_and_mail_sync_background() {
+        // U2
         let cmd = |a: &[&str]| Cli::try_parse_from(a).unwrap().command;
         assert!(super::skips_sweep(&cmd(&["zygo", "mail", "sync", "--ws-id", "0123456789abcdef", "--background"])));
         assert!(super::skips_sweep(&cmd(&["zygo", "ws", "forget", "app"])));
@@ -731,7 +736,8 @@ mod tests {
     }
 
     #[test] // S§8.1 row 4, AU44: the options of zygo mail sync and the hidden child form
-    fn mail_sync_args_parse() { // U1
+    fn mail_sync_args_parse() {
+        // U1
         use super::mail::{MailArgs, MailCmd, SyncArgs};
         let sync = |a: &[&str]| -> Result<SyncArgs, clap::Error> {
             let argv: Vec<&str> = ["zygo", "mail", "sync"].iter().chain(a).copied().collect();
@@ -752,9 +758,13 @@ mod tests {
         let s = sync(&["--ws-id", "0123456789abcdef", "--background"]).unwrap();
         assert_eq!((s.ws_id.as_deref(), s.background), (Some("0123456789abcdef"), true));
         for bad in [
-            &["--yes"][..], &["--prune", "--take-host"], &["--take-host", "--new-identity"],
-            &["--new-identity", "--drop-host", "b"], &["--prune", "--drop-host", "b"],
-            &["--ws-id", "0123456789abcdef"], &["--background"],
+            &["--yes"][..],
+            &["--prune", "--take-host"],
+            &["--take-host", "--new-identity"],
+            &["--new-identity", "--drop-host", "b"],
+            &["--prune", "--drop-host", "b"],
+            &["--ws-id", "0123456789abcdef"],
+            &["--background"],
             &["--ws-id", "0123456789abcdef", "--background", "--name", "app"],
             &["--ws-id", "0123456789abcdef", "--background", "--take-host"],
             &["--ws-id", "0123456789abcdef", "--background", "--drop-host", "b"],

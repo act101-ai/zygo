@@ -17,13 +17,7 @@ fn trigger(stderr: Stdio) -> Output {
     let h = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     common::scratch_home(&mut cmd, h.path());
-    cmd.arg("status")
-        .env("ZYGO_TEST_PANIC", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr)
-        .output()
-        .unwrap()
+    cmd.arg("status").env("ZYGO_TEST_PANIC", "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr).output().unwrap()
 }
 
 #[test] // C3: the installed hook prints a location, never the payload

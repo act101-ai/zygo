@@ -293,11 +293,9 @@ impl AsyncWrite for Held {
 fn install_signals(rt: &tokio::runtime::Runtime, tx: &mpsc::Sender<ServeEvent>) -> std::io::Result<()> {
     use tokio::signal::unix::{signal, SignalKind};
     let _guard = rt.enter();
-    for (kind, ev) in [
-        (SignalKind::hangup(), ServeEvent::Reload),
-        (SignalKind::interrupt(), ServeEvent::Stop),
-        (SignalKind::terminate(), ServeEvent::Stop),
-    ] {
+    for (kind, ev) in
+        [(SignalKind::hangup(), ServeEvent::Reload), (SignalKind::interrupt(), ServeEvent::Stop), (SignalKind::terminate(), ServeEvent::Stop)]
+    {
         let mut s = signal(kind)?;
         let tx = tx.clone();
         rt.spawn(async move {
@@ -474,7 +472,11 @@ pub fn signal_reload(pid: u32) -> std::io::Result<()> {
     {
         let pid = i32::try_from(pid).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "pid out of range"))?;
         // SAFETY: kill takes no pointer.
-        if unsafe { libc::kill(pid, libc::SIGHUP) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+        if unsafe { libc::kill(pid, libc::SIGHUP) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
     }
     #[cfg(not(unix))]
     {
@@ -500,7 +502,8 @@ mod tests {
     }
 
     #[test]
-    fn open_file_soft_limit_is_raised_to_the_hard_limit() { // §7 note 2026-11-19 (N60 review)
+    fn open_file_soft_limit_is_raised_to_the_hard_limit() {
+        // §7 note 2026-11-19 (N60 review)
         let before = nofile();
         // A low soft limit first, so the raise shows on a host whose soft limit is already high.
         let low = libc::rlimit { rlim_cur: before.rlim_cur.min(256), ..before };

@@ -11,8 +11,8 @@ use anyhow::{anyhow, bail};
 use clap::{Args, Subcommand};
 use zygo_config::{sync_for, Config, SyncOff};
 use zygo_core::esc;
-use zygo_core::verbs::MAIL_SLASH_ARGS;
 use zygo_core::paths::Paths;
+use zygo_core::verbs::MAIL_SLASH_ARGS;
 use zygo_mail_sync::address::{resolve_to, To};
 use zygo_mail_sync::env::{Env, NoSeam, SystemClock, TmuxWake};
 use zygo_mail_sync::ops;
@@ -28,10 +28,7 @@ use zygo_workspace::state::{list_all, Store, Workspace};
 use zygo_workspace::up::{find_checkout, GIT_BOUND};
 
 use super::verbs::VerbCtx;
-use super::{
-    cwd_error, cwd_or_exit, finish, op5, op5_exit, print_err, print_out, tmux_program, user_config, user_config_or_exit,
-    UsageError,
-};
+use super::{cwd_error, cwd_or_exit, finish, op5, op5_exit, print_err, print_out, tmux_program, user_config, user_config_or_exit, UsageError};
 
 /// The line when neither `ZYGO_WORKSPACE` nor the checkout of the current folder names a workspace: the text of
 /// `zygo workspace`, with the `zygo: ` prefix of every mail CLI error line (FX-28 step 10; the slash form gives the
@@ -152,9 +149,7 @@ pub fn run(a: MailArgs) -> i32 {
                     Err(e) => return finish(Err(e)),
                 },
                 (None, Some(k)) => k,
-                (None, None) => {
-                    return finish(Err(UsageError("zygo mail read: no member for this pane; pass --name".into()).into()))
-                }
+                (None, None) => return finish(Err(UsageError("zygo mail read: no member for this pane; pass --name".into()).into())),
             };
             let (text, failed) = read_text(&paths, &ws, &key, max);
             if !text.is_empty() {
@@ -179,9 +174,7 @@ pub fn run(a: MailArgs) -> i32 {
                     Err(e) => return finish(Err(e)),
                 },
                 (None, Some(k)) => k,
-                (None, None) => {
-                    return finish(Err(UsageError("zygo mail watch: no member for this pane; pass a name".into()).into()))
-                }
+                (None, None) => return finish(Err(UsageError("zygo mail watch: no member for this pane; pass a name".into()).into())),
             };
             // S§8.1 row 3, S§8.4 (review F1/F3, round 2 F1): the sync child of this binary under the `last_start` rate
             // limit, before each look; no wait.
@@ -254,18 +247,7 @@ pub fn send_cli(
                     }
                 };
                 let from = pane.and_then(|k| ws.members.get(k)).and_then(|m| m.valid_name());
-                let sent = send_remote_with(
-                    &sp,
-                    settings.as_ref(),
-                    from,
-                    &a,
-                    subject,
-                    body,
-                    &cfg.redaction,
-                    &ws.main_root,
-                    now,
-                    &env.secret_policy,
-                );
+                let sent = send_remote_with(&sp, settings.as_ref(), from, &a, subject, body, &cfg.redaction, &ws.main_root, now, &env.secret_policy);
                 return match sent {
                     Err(e) => {
                         let _ = writeln!(err, "{}", e.line());
@@ -299,7 +281,11 @@ pub fn send_cli(
     for x in &r.refused {
         let _ = writeln!(err, "{}; to {}", x.error, member(&r.workspace, &x.key));
     }
-    if r.refused.is_empty() { 0 } else { 1 }
+    if r.refused.is_empty() {
+        0
+    } else {
+        1
+    }
 }
 
 /// `zygo mail watch` (M-G5, M§8): each `poll`, the count of files in `new/` of `key` under `dir`; when a file has
@@ -331,8 +317,7 @@ pub fn watch_with(
                 return 1;
             }
             Ok(Some(l)) => {
-                let text: String =
-                    l.iter().map(|s| format!("{} {} {}\n", esc(&s.id), esc(&s.from), esc(&s.subject))).collect();
+                let text: String = l.iter().map(|s| format!("{} {} {}\n", esc(&s.id), esc(&s.from), esc(&s.subject))).collect();
                 if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
                     print_err(&format!("zygo mail watch: cannot write: {}\n", esc(&e.to_string())));
                     return 1;
@@ -434,9 +419,7 @@ fn off_line(off: SyncOff, ws_name: &str) -> String {
             format!("zygo: mail sync is off for workspace {name}; set sync in [mail.workspace.{name}] of the user config")
         }
         SyncOff::NoHost => "zygo: mail sync is off: no mail host; set host in [mail] of the user config".into(),
-        SyncOff::BadHost => {
-            "zygo: mail sync is off: the mail host is not 1 to 32 of a-z, 0-9 and -, starting with a letter or a digit".into()
-        }
+        SyncOff::BadHost => "zygo: mail sync is off: the mail host is not 1 to 32 of a-z, 0-9 and -, starting with a letter or a digit".into(),
         SyncOff::BadBranch => {
             format!("zygo: mail sync is off: sync in [mail.workspace.{name}] is not zygo/ and 1 to 32 of a-z, 0-9 and -")
         }
@@ -485,8 +468,7 @@ fn sync_run(a: SyncArgs) -> i32 {
 /// nothing. An id that fails `valid_ws_id` stops at the gate (check `workspace`): exit 0, nothing written. The exit
 /// code is that of `SyncError::exit_code(Mode::Child)`.
 fn sync_background(paths: Paths, ws_id: &str) -> i32 {
-    let real = valid_ws_id(ws_id)
-        && std::fs::symlink_metadata(paths.workspaces_dir().join(ws_id)).is_ok_and(|m| m.is_dir());
+    let real = valid_ws_id(ws_id) && std::fs::symlink_metadata(paths.workspaces_dir().join(ws_id)).is_ok_and(|m| m.is_dir());
     let store = real.then(|| Store::open(&paths, ws_id));
     std::panic::set_hook(Box::new(move |_| panic_line(store.as_ref(), &PANIC_LOGGED)));
     #[cfg(feature = "test-hooks")]
@@ -589,18 +571,10 @@ fn print_error(e: &SyncError, ws_name: &str, err: &mut dyn Write) {
 /// The workspace of `ZYGO_WORKSPACE`, else of the checkout of `cwd`, with the error texts of `zygo workspace`
 /// (`admin::status`); the two no-workspace lines carry the `zygo: ` prefix, as `zygo ws` and `zygo down` give
 /// `zygo: no workspace with id <id>` (FX-28 step 10). A state folder that is a link reads as none.
-pub(crate) fn workspace_of(
-    paths: &Paths,
-    cwd: &Path,
-    zygo_workspace: Option<&OsStr>,
-    git_bound: Duration,
-) -> anyhow::Result<Workspace> {
+pub(crate) fn workspace_of(paths: &Paths, cwd: &Path, zygo_workspace: Option<&OsStr>, git_bound: Duration) -> anyhow::Result<Workspace> {
     let (id, by_env) = match zygo_workspace {
         Some(v) => {
-            let id = v
-                .to_str()
-                .filter(|s| valid_ws_id(s))
-                .ok_or_else(|| anyhow!("invalid workspace id {}", esc(&v.to_string_lossy())))?;
+            let id = v.to_str().filter(|s| valid_ws_id(s)).ok_or_else(|| anyhow!("invalid workspace id {}", esc(&v.to_string_lossy())))?;
             (id.to_string(), true)
         }
         None => {
@@ -647,10 +621,7 @@ fn ls_text(paths: &Paths, ws: &Workspace, name: Option<&str>) -> anyhow::Result<
 
 /// `secs` since the Unix epoch as RFC 3339 UTC (the `sent_at` form of M§5); `None` out of range.
 fn rfc3339(secs: u64) -> Option<String> {
-    time::OffsetDateTime::from_unix_timestamp(i64::try_from(secs).ok()?)
-        .ok()?
-        .format(&time::format_description::well_known::Rfc3339)
-        .ok()
+    time::OffsetDateTime::from_unix_timestamp(i64::try_from(secs).ok()?).ok()?.format(&time::format_description::well_known::Rfc3339).ok()
 }
 
 /// S§10.3, S§7.1 (P3): the last line of `zygo mail ls`. Sync set: `mail sync: last sync <time>, <n> in the outbox,
@@ -797,7 +768,8 @@ mod tests {
 
     /// MS-18, MS-23: `sync_env` keeps the paths and the default secret-pass policy.
     #[test]
-    fn sync_env_keeps_paths_and_default_policy() { // U3
+    fn sync_env_keeps_paths_and_default_policy() {
+        // U3
         let p = zygo_core::paths::Paths::from_env();
         let e = super::sync_env(p.clone());
         assert_eq!(e.paths, p);

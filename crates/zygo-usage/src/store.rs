@@ -59,7 +59,8 @@ fn bind_request(stmt: &mut rusqlite::Statement<'_>, r: &RequestRow) -> Result<()
 fn insert_error(conn: &Connection, e: &UpstreamErrorRow) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO upstream_errors (ts, session, request_class, model, status, error_type, error_message) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-    )?.execute(rusqlite::params![e.ts, e.session, e.request_class, e.model, e.status, e.error_type, e.error_message])?;
+    )?
+    .execute(rusqlite::params![e.ts, e.session, e.request_class, e.model, e.status, e.error_type, e.error_message])?;
     Ok(())
 }
 
@@ -119,14 +120,16 @@ static TRIM_COLUMNS_CHECKED: std::sync::Mutex<std::collections::BTreeSet<std::pa
 
 /// The message of an SQLite failure, when there is one.
 fn sqlite_message(e: &rusqlite::Error) -> Option<&str> {
-    match e { rusqlite::Error::SqliteFailure(_, Some(m)) => Some(m), _ => None }
+    match e {
+        rusqlite::Error::SqliteFailure(_, Some(m)) => Some(m),
+        _ => None,
+    }
 }
 
 /// The `TRIM_COLUMNS` entries that `PRAGMA table_xinfo(trims)` lacks (`table_info` hides generated columns), plus each name in `report_missing` (the O§16
 /// item 15 seam), in order.
 fn missing_trim_columns(conn: &Connection, report_missing: &[&str]) -> rusqlite::Result<Vec<(&'static str, &'static str)>> {
-    let have: Vec<String> = conn.prepare("PRAGMA table_xinfo(trims)")?
-        .query_map([], |r| r.get(1))?.collect::<rusqlite::Result<_>>()?;
+    let have: Vec<String> = conn.prepare("PRAGMA table_xinfo(trims)")?.query_map([], |r| r.get(1))?.collect::<rusqlite::Result<_>>()?;
     Ok(TRIM_COLUMNS.into_iter().filter(|(name, _)| !have.iter().any(|h| h == name) || report_missing.contains(name)).collect())
 }
 
@@ -144,10 +147,7 @@ fn add_trim_columns(conn: &Connection, report_missing: &[&str]) -> rusqlite::Res
 const VERDICTS: [&str; 3] = ["keep", "discard", "rework"];
 
 fn is_busy(e: &rusqlite::Error) -> bool {
-    matches!(
-        e.sqlite_error_code(),
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
-    )
+    matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked))
 }
 
 impl Store {
@@ -174,12 +174,9 @@ impl Store {
         let start = Instant::now();
         loop {
             let attempt = (|| -> rusqlite::Result<i64> {
-                let mode: String =
-                    conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
+                let mode: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
                 if mode != "wal" {
-                    return Err(rusqlite::Error::InvalidParameterName(format!(
-                        "journal_mode is {mode}"
-                    )));
+                    return Err(rusqlite::Error::InvalidParameterName(format!("journal_mode is {mode}")));
                 }
                 let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
                 if version > SCHEMA_VERSION {
@@ -196,9 +193,7 @@ impl Store {
             })();
             match attempt {
                 Ok(version) if version > SCHEMA_VERSION => {
-                    return Err(anyhow!(
-                        "usage database schema version {version} is newer than supported version {SCHEMA_VERSION}"
-                    ));
+                    return Err(anyhow!("usage database schema version {version} is newer than supported version {SCHEMA_VERSION}"));
                 }
                 Ok(_) => break,
                 Err(e) if is_busy(&e) && start.elapsed() < Duration::from_secs(5) => {
@@ -217,16 +212,11 @@ impl Store {
     /// For readers on a short deadline (the status line): no directory or file is created, no migration, no busy
     /// wait. A database of another schema version is an error.
     pub fn open_read_only(path: &Path) -> Result<Store> {
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(Duration::ZERO)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version != SCHEMA_VERSION {
-            return Err(anyhow!(
-                "usage database schema version {version} is not {SCHEMA_VERSION}"
-            ));
+            return Err(anyhow!("usage database schema version {version} is not {SCHEMA_VERSION}"));
         }
         Ok(Store { conn, busy_restart: true })
     }
@@ -249,10 +239,7 @@ impl Store {
 
     fn open_with_wait(path: &Path, mut wait: BusyWait) -> Result<Store> {
         let busy_restart = wait.restart;
-        let mut conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_handler(Some(move |count: i32| match wait.next(count, Instant::now()) {
             Some(sleep) => {
                 std::thread::sleep(sleep);
@@ -262,9 +249,7 @@ impl Store {
         }))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version != SCHEMA_VERSION {
-            return Err(anyhow!(
-                "usage database schema version {version} is not {SCHEMA_VERSION}"
-            ));
+            return Err(anyhow!("usage database schema version {version} is not {SCHEMA_VERSION}"));
         }
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Ok(Store { conn, busy_restart })
@@ -278,9 +263,7 @@ impl Store {
 
     #[doc(hidden)]
     pub fn busy_timeout_ms(&self) -> Result<i64> {
-        Ok(self
-            .conn
-            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))?)
+        Ok(self.conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0))?)
     }
 
     pub fn insert_request(&self, r: &RequestRow) -> Result<()> {
@@ -307,8 +290,15 @@ impl Store {
             "SELECT ts, session, request_class, model, status, error_type, error_message FROM upstream_errors WHERE session = ?1 ORDER BY ts, rowid",
         )?;
         let rows = q.query_map([session], |r| {
-            Ok(UpstreamErrorRow { ts: r.get(0)?, session: r.get(1)?, request_class: r.get(2)?, model: r.get(3)?, status: r.get(4)?,
-                error_type: r.get(5)?, error_message: r.get(6)? })
+            Ok(UpstreamErrorRow {
+                ts: r.get(0)?,
+                session: r.get(1)?,
+                request_class: r.get(2)?,
+                model: r.get(3)?,
+                status: r.get(4)?,
+                error_type: r.get(5)?,
+                error_message: r.get(6)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -319,18 +309,10 @@ impl Store {
     pub fn insert_requests(&self, rows: &[RequestRow]) -> Result<usize> {
         let Some(first) = rows.first() else { return Ok(0) };
         if let Some(r) = rows.iter().find(|r| r.session != first.session) {
-            return Err(anyhow!(
-                "insert_requests: rows span sessions {:?} and {:?}",
-                first.session,
-                r.session
-            ));
+            return Err(anyhow!("insert_requests: rows span sessions {:?} and {:?}", first.session, r.session));
         }
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let stored: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM requests WHERE session = ?1)",
-            [&first.session],
-            |r| r.get(0),
-        )?;
+        let stored: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM requests WHERE session = ?1)", [&first.session], |r| r.get(0))?;
         if stored {
             return Ok(0);
         }
@@ -392,9 +374,9 @@ impl Store {
 
     /// One `readbacks` row (O§6.4). The MCP server writes it through the bounded open (OS-5).
     pub fn insert_readback(&self, r: &ReadbackRow) -> Result<()> {
-        self.conn.prepare_cached(
-            "INSERT INTO readbacks (ts, session, read_in, result_id, tool, bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?.execute(rusqlite::params![r.ts, r.session, r.read_in, r.result_id, r.tool, i64::try_from(r.bytes)?])?;
+        self.conn
+            .prepare_cached("INSERT INTO readbacks (ts, session, read_in, result_id, tool, bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?
+            .execute(rusqlite::params![r.ts, r.session, r.read_in, r.result_id, r.tool, i64::try_from(r.bytes)?])?;
         Ok(())
     }
 
@@ -459,7 +441,8 @@ mod tests {
     #[test] // review round 1 F3: `PRAGMA table_info` hides a generated column; the check must still see it
     fn readbacks_schema_missing_columns_see_generated_column() {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE trims (ts INTEGER NOT NULL, result_id TEXT, command TEXT, shaper TEXT GENERATED ALWAYS AS ('x') VIRTUAL)").unwrap();
+        conn.execute_batch("CREATE TABLE trims (ts INTEGER NOT NULL, result_id TEXT, command TEXT, shaper TEXT GENERATED ALWAYS AS ('x') VIRTUAL)")
+            .unwrap();
         assert_eq!(missing_trim_columns(&conn, &[]).unwrap(), []);
         assert_eq!(missing_trim_columns(&conn, &["shaper"]).unwrap(), [("shaper", "TEXT")]);
     }

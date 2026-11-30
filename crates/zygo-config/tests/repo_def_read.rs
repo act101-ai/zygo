@@ -15,9 +15,23 @@ const MAIN: &str = "refs/remotes/origin/main";
 fn git_cmd(dir: &Path, args: &[&str]) -> Command {
     let empty = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut c = Command::new("git");
-    c.env("GIT_CONFIG_GLOBAL", empty).env("GIT_CONFIG_NOSYSTEM", "1")
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-               "-c", "core.autocrlf=false", "-c", "core.protectNTFS=false", "-C"]).arg(dir).args(args);
+    c.env("GIT_CONFIG_GLOBAL", empty)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "core.protectNTFS=false",
+            "-C",
+        ])
+        .arg(dir)
+        .args(args);
     c
 }
 
@@ -31,14 +45,23 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// `hash-object -w --stdin` of `bytes` in `dir`; returns the blob id.
 fn blob(dir: &Path, bytes: &[u8]) -> String {
     let mut child = git_cmd(dir, &["hash-object", "-w", "--stdin"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("git on PATH");
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("git on PATH");
     child.stdin.take().unwrap().write_all(bytes).unwrap();
     let o = child.wait_with_output().unwrap();
     assert!(o.status.success(), "hash-object: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap().trim().to_string()
 }
 
-enum E<'a> { File(&'a str, &'a [u8]), Exec(&'a str, &'a [u8]), Link(&'a str, &'a str), Gitlink(&'a str) }
+enum E<'a> {
+    File(&'a str, &'a [u8]),
+    Exec(&'a str, &'a [u8]),
+    Link(&'a str, &'a str),
+    Gitlink(&'a str),
+}
 
 /// Adds `ents` to the index of `dir` with `update-index --add --cacheinfo <mode>,<oid>,<path>` (100644, 100755,
 /// 120000 with the target as blob, 160000 with the commit `HEAD`), nothing on disk; then `commit -q -m c`.
@@ -55,7 +78,11 @@ fn commit_index(dir: &Path, ents: &[E]) {
     git(dir, &["commit", "-q", "-m", "c"]);
 }
 
-struct Fx { _t: tempfile::TempDir, w: PathBuf, c: PathBuf }
+struct Fx {
+    _t: tempfile::TempDir,
+    w: PathBuf,
+    c: PathBuf,
+}
 
 /// `o.git`: `init -q --bare -b main`. `w`: `init -q -b main`, a first commit holding `README` (`seed`, via
 /// `commit_index`), then `commit_index(ents)`, `remote add origin ../o.git`, `push -q origin main`.
@@ -85,7 +112,12 @@ type Edit = Box<dyn Fn(&[&str], Output) -> Output>;
 /// `Err("tool not found")`; else runs `SystemGit` with `Instant::now() + Duration::from_secs(600)`; with
 /// `short_blob`, drops the last stdout byte of `cat-file blob`; then passes the output through `edit`.
 #[derive(Default)]
-struct Rec { calls: RefCell<Vec<(Vec<String>, Instant)>>, fail: Option<&'static str>, short_blob: bool, edit: Option<Edit> }
+struct Rec {
+    calls: RefCell<Vec<(Vec<String>, Instant)>>,
+    fail: Option<&'static str>,
+    short_blob: bool,
+    edit: Option<Edit>,
+}
 
 impl GitRunner for Rec {
     fn git(&self, top: &Path, args: &[&str], deadline: Instant) -> Result<Output, String> {
@@ -97,7 +129,10 @@ impl GitRunner for Rec {
         if self.short_blob && args.starts_with(&["cat-file", "blob"]) {
             o.stdout.pop();
         }
-        Ok(match &self.edit { Some(e) => e(args, o), None => o })
+        Ok(match &self.edit {
+            Some(e) => e(args, o),
+            None => o,
+        })
     }
 }
 
@@ -111,7 +146,9 @@ impl Rec {
     }
 }
 
-fn head(c: &Path) -> String { git(c, &["rev-parse", MAIN]) }
+fn head(c: &Path) -> String {
+    git(c, &["rev-parse", MAIN])
+}
 
 /// A process exit with `code`.
 fn status(code: i32) -> ExitStatus {
@@ -121,7 +158,9 @@ fn status(code: i32) -> ExitStatus {
     return std::os::windows::process::ExitStatusExt::from_raw(code as u32);
 }
 
-fn out(code: i32, stdout: &[u8], stderr: &[u8]) -> Output { Output { status: status(code), stdout: stdout.to_vec(), stderr: stderr.to_vec() } }
+fn out(code: i32, stdout: &[u8], stderr: &[u8]) -> Output {
+    Output { status: status(code), stdout: stdout.to_vec(), stderr: stderr.to_vec() }
+}
 
 /// A `Rec` whose calls that `when` matches return `o`.
 fn patched(when: fn(&[&str]) -> bool, o: Output) -> Rec {
@@ -144,21 +183,39 @@ fn drop_object(dir: &Path, oid: &str) {
     assert!(!git_cmd(dir, &["cat-file", "-e", oid]).status().unwrap().success(), "fixture: {oid} still there");
 }
 
-fn found(r: Read) -> Files { match r { Read::Found { files } => files, other => panic!("{other:?}") } }
+fn found(r: Read) -> Files {
+    match r {
+        Read::Found { files } => files,
+        other => panic!("{other:?}"),
+    }
+}
 
 fn base() -> Fx {
-    fx(&[E::File(".zygo/workspace.toml", b"version = 1\n"), E::File(".zygo/profiles/rust.toml", b"[overrides]\n"),
-         E::Exec(".zygo/profiles/go.toml", b"x"), E::File(".zygo/profiles/notes.md", b"n"), E::File(".zygo/README", b"r")])
+    fx(&[
+        E::File(".zygo/workspace.toml", b"version = 1\n"),
+        E::File(".zygo/profiles/rust.toml", b"[overrides]\n"),
+        E::Exec(".zygo/profiles/go.toml", b"x"),
+        E::File(".zygo/profiles/notes.md", b"n"),
+        E::File(".zygo/README", b"r"),
+    ])
 }
 
 #[test]
 fn found_reads_the_default_branch_files() {
     let f = base();
     let r = repo_def::read_default(&f.c, &Rec::default());
-    assert_eq!(r, Read::Found { files: Files {
-        full_ref: Some(MAIN.into()), commit: head(&f.c), workspace: Some(b"version = 1\n".to_vec()),
-        profiles: BTreeMap::from([("go".into(), b"x".to_vec()), ("rust".into(), b"[overrides]\n".to_vec())]),
-        ignored: vec![".zygo/README".into(), ".zygo/profiles/notes.md".into()] } });
+    assert_eq!(
+        r,
+        Read::Found {
+            files: Files {
+                full_ref: Some(MAIN.into()),
+                commit: head(&f.c),
+                workspace: Some(b"version = 1\n".to_vec()),
+                profiles: BTreeMap::from([("go".into(), b"x".to_vec()), ("rust".into(), b"[overrides]\n".to_vec())]),
+                ignored: vec![".zygo/README".into(), ".zygo/profiles/notes.md".into()]
+            }
+        }
+    );
 }
 
 #[test] // review focus 29; R§6.1 step 2 "each later call names that commit id"; one budget
@@ -408,8 +465,7 @@ fn read_at_refuses_a_non_id() {
     let (upper, short) = ("A".repeat(40), "a".repeat(39));
     for bad in ["main", "-x", "", "refs/heads/main", upper.as_str(), short.as_str()] {
         let rec = Rec::default();
-        assert_eq!(repo_def::read_at(&f.c, bad, &rec),
-                   Read::Unread { why: format!("pinned commit {} is not an object id", repo_def::short(bad)) });
+        assert_eq!(repo_def::read_at(&f.c, bad, &rec), Read::Unread { why: format!("pinned commit {} is not an object id", repo_def::short(bad)) });
         assert!(rec.args().is_empty(), "{bad}: git called");
     }
 }
@@ -475,8 +531,8 @@ fn partial_clone_is_read_without_a_fetch() {
 #[test] // F2, F4, F5: the environment of each SystemGit call
 fn system_git_command_environment() {
     let c = SystemGit::command();
-    let envs: BTreeMap<String, Option<String>> = c.get_envs()
-        .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
+    let envs: BTreeMap<String, Option<String>> =
+        c.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
     for (k, v) in [("GIT_NO_LAZY_FETCH", "1"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_NO_REPLACE_OBJECTS", "1"), ("LC_ALL", "C")] {
         assert_eq!(envs.get(k), Some(&Some(v.to_string())), "{k}");
     }
@@ -519,19 +575,21 @@ fn read_default_maps_gone_to_unread() {
     let f = base();
     let c = head(&f.c);
     drop_object(&f.c, &git(&f.c, &["rev-parse", &format!("{c}:.zygo/workspace.toml")]));
-    assert_eq!(repo_def::read_default(&f.c, &Rec::default()),
-               Read::Unread { why: format!("commit {c} or one of its objects is missing") });
+    assert_eq!(repo_def::read_default(&f.c, &Rec::default()), Read::Unread { why: format!("commit {c} or one of its objects is missing") });
 }
 
 #[test] // F7: only a quiet exit 1 of `cat-file -e` is a missing object
 fn exit_1_with_stderr_is_not_gone() {
     let f = base();
     let c = head(&f.c);
-    let rec = Rec { edit: Some(Box::new(|a, real| match a[0] {
-        "ls-tree" => out(128, b"", b"fatal: x\n"),
-        "cat-file" if a[1] == "-e" => out(1, b"", b"error: x\n"),
-        _ => real,
-    })), ..Rec::default() };
+    let rec = Rec {
+        edit: Some(Box::new(|a, real| match a[0] {
+            "ls-tree" => out(128, b"", b"fatal: x\n"),
+            "cat-file" if a[1] == "-e" => out(1, b"", b"error: x\n"),
+            _ => real,
+        })),
+        ..Rec::default()
+    };
     assert_eq!(repo_def::read_at(&f.c, &c, &rec), Read::Unread { why: "git ls-tree: failed".into() });
 }
 
@@ -573,10 +631,15 @@ fn odd_ls_tree_output_is_unread() {
 #[test] // F7: R§6.1 step 5, the byte count both ways
 fn long_content_and_short_profile_are_invalid() {
     let f = fx(&[E::File(".zygo/workspace.toml", b"version = 1\n")]);
-    let long = Rec { edit: Some(Box::new(|a, mut real| {
-        if a[..2] == ["cat-file", "blob"] { real.stdout.push(b'\n') }
-        real
-    })), ..Rec::default() };
+    let long = Rec {
+        edit: Some(Box::new(|a, mut real| {
+            if a[..2] == ["cat-file", "blob"] {
+                real.stdout.push(b'\n')
+            }
+            real
+        })),
+        ..Rec::default()
+    };
     assert_eq!(repo_def::read_default(&f.c, &long), invalid(&f, ".zygo/workspace.toml: read 13 bytes, listed 12", true));
     let f = fx(&[E::File(".zygo/profiles/rust.toml", b"[overrides]\n")]);
     let short = Rec { short_blob: true, ..Rec::default() };
@@ -585,8 +648,12 @@ fn long_content_and_short_profile_are_invalid() {
 
 #[test] // F11: ignored paths in byte order
 fn ignored_is_in_byte_order() {
-    let f = fx(&[E::File(".zygo/workspace.toml", b"version = 1\n"), E::File(".zygo/README", b"r"),
-                 E::File(".zygo/profiles/notes.md", b"n"), E::File(".zygo/zzz", b"z")]);
+    let f = fx(&[
+        E::File(".zygo/workspace.toml", b"version = 1\n"),
+        E::File(".zygo/README", b"r"),
+        E::File(".zygo/profiles/notes.md", b"n"),
+        E::File(".zygo/zzz", b"z"),
+    ]);
     let files = found(repo_def::read_default(&f.c, &Rec::default()));
     assert_eq!(files.ignored, [".zygo/README", ".zygo/profiles/notes.md", ".zygo/zzz"]);
 }

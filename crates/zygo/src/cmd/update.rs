@@ -43,10 +43,7 @@ struct Http {
 impl Http {
     /// `total` bounds a whole request (connect, send and body); `None` leaves only `connect` and `read`.
     fn new(connect: Duration, read: Duration, total: Option<Duration>) -> Result<Http, Failure> {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| (1, format!("cannot start runtime: {e}")))?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| (1, format!("cannot start runtime: {e}")))?;
         let client = match total {
             None => build_client(connect, read),
             Some(t) => build(client_builder(connect, read).timeout(t)),
@@ -277,10 +274,7 @@ impl Cache {
 /// The number of live sessions under `sessions_dir` ([`zygo_core::session_dir::live`]).
 fn live_sessions(sessions_dir: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(sessions_dir) else { return 0 };
-    entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && zygo_core::session_dir::live(&e.path()))
-        .count()
+    entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && zygo_core::session_dir::live(&e.path())).count()
 }
 
 /// The update check before an agent launch (auto-update design). `args` are the arguments passed to the agent, `env`
@@ -341,9 +335,7 @@ pub fn start_check(
 
     let others = live_sessions(&paths.sessions_dir);
     if others > 0 {
-        io.say(&format!(
-            "{others} zygo sessions are running; they keep the old version until you restart them (zygo down / zygo up)"
-        ));
+        io.say(&format!("{others} zygo sessions are running; they keep the old version until you restart them (zygo down / zygo up)"));
         // The locked `.exe.old` of a running session makes a second update fail: the update is deferred.
         if cfg!(windows) {
             return StartOutcome::Continue;
@@ -578,7 +570,6 @@ mod tests {
         assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(10));
         assert_eq!(READ_TIMEOUT, Duration::from_secs(30));
     }
-
 
     #[test]
     fn asset_name_covers_the_six_targets() {

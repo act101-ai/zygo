@@ -8,9 +8,9 @@ use std::sync::Mutex;
 #[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
-use zygo::cmd::doctor::{absolute_entries, compiled_act_lite_version, report as doctor_report, Env, Probe};
 #[cfg(unix)]
 use zygo::cmd::doctor::probe_version;
+use zygo::cmd::doctor::{absolute_entries, compiled_act_lite_version, report as doctor_report, Env, Probe};
 use zygo::cmd::usage::{self, Args};
 use zygo::cmd::verbs::VerbCtx;
 use zygo::cmd::UsageError;
@@ -19,24 +19,71 @@ use zygo_config::{load, LoadContext};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_plugins::sync::SyncOpts;
-use zygo_work::policy::Policy;
 use zygo_usage::{ReadbackRow, RedactionCount, RequestRow, Store, TrimRow, WorkUnitRow};
+use zygo_work::policy::Policy;
 use zygo_work::report::parse_since;
 use zygo_workspace::mux::MuxError;
 
-fn paths(root: &Path) -> Paths { Paths { config_file: root.join("config.toml"), cache_dir: root.join("cache"),
-    data_dir: root.join("data"), sessions_dir: root.join("cache/sessions"), marketplaces_dir: root.join("cache/marketplaces"),
-    plugin_store: root.join("data/plugins"), approvals_file: root.join("data/approvals.toml"), usage_db: root.join("data/usage.db") } }
-fn ctx(p: &Paths, slash: bool) -> VerbCtx { VerbCtx { slash, save: false, session_dir: None, paths: p.clone() } }
-fn v(a: &[&str]) -> Vec<String> { a.iter().map(|s| s.to_string()).collect() }
+fn paths(root: &Path) -> Paths {
+    Paths {
+        config_file: root.join("config.toml"),
+        cache_dir: root.join("cache"),
+        data_dir: root.join("data"),
+        sessions_dir: root.join("cache/sessions"),
+        marketplaces_dir: root.join("cache/marketplaces"),
+        plugin_store: root.join("data/plugins"),
+        approvals_file: root.join("data/approvals.toml"),
+        usage_db: root.join("data/usage.db"),
+    }
+}
+fn ctx(p: &Paths, slash: bool) -> VerbCtx {
+    VerbCtx { slash, save: false, session_dir: None, paths: p.clone() }
+}
+fn v(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
 #[allow(clippy::too_many_arguments)] // test row builder: one positional field per column
 fn req(s: &str, ts: i64, role: &str, model: &str, t: [u64; 4], usd: f64, adj: &[&str], compaction: bool) -> RequestRow {
-    RequestRow { ts, session: s.into(), role_served: Some(role.into()), model: model.into(), input_tokens: t[0], output_tokens: t[1],
-        cache_read_tokens: t[2], cache_write_tokens: t[3], estimated_usd: usd, adjustments: adj.iter().map(|a| a.to_string()).collect(),
-        compaction, ..Default::default() } }
-fn trim(s: &str, ts: i64, stored: u64, view: u64) -> TrimRow { TrimRow { ts, session: s.into(), tool: "Bash".into(), kind: "head".into(), stored_bytes: stored, view_bytes: view, agent_id: None, result_id: None, command: None, shaper: None } }
-fn unit(s: &str, u: &str, at: i64, g: &str, l: &str, n: u32) -> WorkUnitRow { WorkUnitRow { unit: u.into(), round: 1, session: s.into(), agent_id: "main".into(),
-    began_at: at, guard_events: BTreeMap::from([(g.to_string(), BTreeMap::from([(l.to_string(), n)]))]), ..Default::default() } }
+    RequestRow {
+        ts,
+        session: s.into(),
+        role_served: Some(role.into()),
+        model: model.into(),
+        input_tokens: t[0],
+        output_tokens: t[1],
+        cache_read_tokens: t[2],
+        cache_write_tokens: t[3],
+        estimated_usd: usd,
+        adjustments: adj.iter().map(|a| a.to_string()).collect(),
+        compaction,
+        ..Default::default()
+    }
+}
+fn trim(s: &str, ts: i64, stored: u64, view: u64) -> TrimRow {
+    TrimRow {
+        ts,
+        session: s.into(),
+        tool: "Bash".into(),
+        kind: "head".into(),
+        stored_bytes: stored,
+        view_bytes: view,
+        agent_id: None,
+        result_id: None,
+        command: None,
+        shaper: None,
+    }
+}
+fn unit(s: &str, u: &str, at: i64, g: &str, l: &str, n: u32) -> WorkUnitRow {
+    WorkUnitRow {
+        unit: u.into(),
+        round: 1,
+        session: s.into(),
+        agent_id: "main".into(),
+        began_at: at,
+        guard_events: BTreeMap::from([(g.to_string(), BTreeMap::from([(l.to_string(), n)]))]),
+        ..Default::default()
+    }
+}
 /// S1: two `code`/`m-a` requests, S2: one `lead`/`m-b`; returns the UTC midnight of 2026-11-18.
 fn seed(p: &Paths) -> i64 {
     let b = parse_since("2026-11-18").unwrap();
@@ -50,26 +97,58 @@ fn seed(p: &Paths) -> i64 {
     s.insert_work_unit(&unit("S2", "ENG-2", b + 25, "scope", "enforce", 1)).unwrap();
     b
 }
-fn run(p: &Paths, a: &[&str], env: Option<&str>) -> anyhow::Result<String> { usage::run(&ctx(p, false), &v(a), env) }
+fn run(p: &Paths, a: &[&str], env: Option<&str>) -> anyhow::Result<String> {
+    usage::run(&ctx(p, false), &v(a), env)
+}
 /// The O§6.3 test row: input 4, cache_read 0.4, cache_write_5m 5, cache_write 8 USD per Mtok.
 const PRICED: &str = "[model.provider.price_usd_per_mtok]\ninput = 4.0\ncache_read = 0.4\ncache_write = 8.0\ncache_write_5m = 5.0";
 fn creq(s: &str, ts: i64, model: &str, provider: &str, cr: u64, cw: u64, compaction: bool) -> RequestRow {
-    RequestRow { ts, session: s.into(), agent: "claude-code".into(), route: "/anthropic/v1/messages".into(), model: model.into(),
-        provider: provider.into(), status: 200, input_tokens: 100, cache_read_tokens: cr, cache_write_tokens: cw, compaction,
-        request_class: compaction.then(|| "compaction".into()), ..Default::default() } }
+    RequestRow {
+        ts,
+        session: s.into(),
+        agent: "claude-code".into(),
+        route: "/anthropic/v1/messages".into(),
+        model: model.into(),
+        provider: provider.into(),
+        status: 200,
+        input_tokens: 100,
+        cache_read_tokens: cr,
+        cache_write_tokens: cw,
+        compaction,
+        request_class: compaction.then(|| "compaction".into()),
+        ..Default::default()
+    }
+}
 fn ktrim(s: &str, ts: i64, key: (&str, Option<&str>, Option<&str>), kept: u64, rid: &str) -> TrimRow {
-    TrimRow { ts, session: s.into(), tool: key.0.into(), kind: "shaped".into(), stored_bytes: kept + 100, view_bytes: 100,
-        agent_id: None, result_id: Some(rid.into()), command: key.1.map(Into::into), shaper: key.2.map(Into::into) } }
+    TrimRow {
+        ts,
+        session: s.into(),
+        tool: key.0.into(),
+        kind: "shaped".into(),
+        stored_bytes: kept + 100,
+        view_bytes: 100,
+        agent_id: None,
+        result_id: Some(rid.into()),
+        command: key.1.map(Into::into),
+        shaper: key.2.map(Into::into),
+    }
+}
 fn rb(s: &str, ts: i64, bytes: u64, rid: &str) -> ReadbackRow {
-    ReadbackRow { ts, session: s.into(), read_in: s.into(), result_id: rid.into(), tool: "result_view".into(), bytes } }
-fn after_trimmed(out: &str) -> Vec<&str> { out.lines().skip_while(|l| !l.starts_with("tokens trimmed (estimate): ")).skip(1).collect() }
+    ReadbackRow { ts, session: s.into(), read_in: s.into(), result_id: rid.into(), tool: "result_view".into(), bytes }
+}
+fn after_trimmed(out: &str) -> Vec<&str> {
+    out.lines().skip_while(|l| !l.starts_with("tokens trimmed (estimate): ")).skip(1).collect()
+}
 fn spend_line(p: &Paths, a: &[&str]) -> String {
-    run(p, a, None).unwrap().lines().find(|l| l.starts_with("estimated spend avoided: ")).unwrap().to_string() }
+    run(p, a, None).unwrap().lines().find(|l| l.starts_with("estimated spend avoided: ")).unwrap().to_string()
+}
 
 /// Held by every test that forks a process, from its first stub write or fork until its last program has ended, so no
 /// other test forks while a stub is open for writing (ETXTBSY).
 static STUBS: Mutex<()> = Mutex::new(());
-fn forks() -> std::sync::MutexGuard<'static, ()> { STUBS.lock().unwrap_or_else(|e| e.into_inner()) }
+fn forks() -> std::sync::MutexGuard<'static, ()> {
+    STUBS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Writes an executable `#!/bin/sh` program; the caller holds `forks()`.
 #[cfg(unix)]
@@ -159,27 +238,48 @@ fn savings_usage_prints_o66_block() {
     let p = paths(d.path());
     std::fs::write(&p.config_file, cfg(&[("p1", PRICED)])).unwrap();
     let s = Store::open(&p.usage_db).unwrap();
-    for (ts, cr, cw) in [(90, 10_000, 2_000), (110, 10_000, 12_000), (120, 22_000, 1_000), (130, 23_000, 1_000), (140, 24_000, 1_000),
-        (150, 25_000, 1_000), (160, 0, 27_000), (170, 27_000, 500), (180, 27_500, 100)] {
+    for (ts, cr, cw) in [
+        (90, 10_000, 2_000),
+        (110, 10_000, 12_000),
+        (120, 22_000, 1_000),
+        (130, 23_000, 1_000),
+        (140, 24_000, 1_000),
+        (150, 25_000, 1_000),
+        (160, 0, 27_000),
+        (170, 27_000, 500),
+        (180, 27_500, 100),
+    ] {
         s.insert_request(&creq("S", ts, "m1", "p1", cr, cw, ts == 170)).unwrap();
     }
     let (lib, diff, size) = (("Bash", Some("cargo test"), Some("libtest")), ("Bash", Some("git diff"), Some("diff")), ("Read", None, Some("size")));
-    for (i, kept) in [5_000, 5_000, 5_000, 5_000, 5_000, 5_500].into_iter().enumerate() { s.insert_trim(&ktrim("S", 100, lib, kept, &format!("L{i}"))).unwrap(); }
-    for i in 0..3 { s.insert_trim(&ktrim("S", 100, diff, 3_000, &format!("D{i}"))).unwrap(); }
-    for i in 0..5 { s.insert_trim(&ktrim("S", 100, size, 100, &format!("Z{i}"))).unwrap(); }
-    for (rid, bytes) in [("L0", 1_000), ("L1", 1_000), ("Z0", 2_000)] { s.insert_readback(&rb("S", 155, bytes, rid)).unwrap(); }
+    for (i, kept) in [5_000, 5_000, 5_000, 5_000, 5_000, 5_500].into_iter().enumerate() {
+        s.insert_trim(&ktrim("S", 100, lib, kept, &format!("L{i}"))).unwrap();
+    }
+    for i in 0..3 {
+        s.insert_trim(&ktrim("S", 100, diff, 3_000, &format!("D{i}"))).unwrap();
+    }
+    for i in 0..5 {
+        s.insert_trim(&ktrim("S", 100, size, 100, &format!("Z{i}"))).unwrap();
+    }
+    for (rid, bytes) in [("L0", 1_000), ("L1", 1_000), ("Z0", 2_000)] {
+        s.insert_readback(&rb("S", 155, bytes, rid)).unwrap();
+    }
     let out = run(&p, &[], None).unwrap();
     let b = after_trimmed(&out);
-    assert_eq!(b[..8], [
-        "bytes read back: 4000",
-        "tokens kept out of context (estimate): 9000",
-        "estimated spend avoided: ≈$0.1146",
-        "views: 14, read-backs: 3, view to read-back ratio: 4.67",
-        "by tool and command:",
-        "  Bash cargo test libtest: 6 views, 2 read-backs, 28500 bytes kept out, ≈$0.0888",
-        "  Bash git diff diff: 3 views, 0 read-backs, 9000 bytes kept out, ≈$0.0270",
-        "  Read - size: 5 views, 1 read-back, -1500 bytes kept out, ≈-$0.0012",
-    ], "{out}");
+    assert_eq!(
+        b[..8],
+        [
+            "bytes read back: 4000",
+            "tokens kept out of context (estimate): 9000",
+            "estimated spend avoided: ≈$0.1146",
+            "views: 14, read-backs: 3, view to read-back ratio: 4.67",
+            "by tool and command:",
+            "  Bash cargo test libtest: 6 views, 2 read-backs, 28500 bytes kept out, ≈$0.0888",
+            "  Bash git diff diff: 3 views, 0 read-backs, 9000 bytes kept out, ≈$0.0270",
+            "  Read - size: 5 views, 1 read-back, -1500 bytes kept out, ≈-$0.0012",
+        ],
+        "{out}"
+    );
     assert!(b[8].starts_with("compaction signals: "), "{out}");
 }
 
@@ -187,7 +287,15 @@ fn savings_usage_prints_o66_block() {
 fn savings_usage_rates_follow_catalog_provider_and_tier() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let p2 = |k: f64| format!("[model.provider.price_usd_per_mtok]\ninput = {:?}\ncache_read = {:?}\ncache_write = {:?}\ncache_write_5m = {:?}", 400.0 * k, 40.0 * k, 800.0 * k, 500.0 * k);
+    let p2 = |k: f64| {
+        format!(
+            "[model.provider.price_usd_per_mtok]\ninput = {:?}\ncache_read = {:?}\ncache_write = {:?}\ncache_write_5m = {:?}",
+            400.0 * k,
+            40.0 * k,
+            800.0 * k,
+            500.0 * k
+        )
+    };
     let long = format!("{PRICED}\nlong_context = {{ above = 5000, input = 40.0, output = 0.0, cache_read = 4.0, cache_write = 80.0 }}");
     let write = |k: f64| std::fs::write(&p.config_file, cfg(&[("p0", ""), ("p1", &long), ("p2", &p2(k))])).unwrap();
     write(1.0);
@@ -196,12 +304,13 @@ fn savings_usage_rates_follow_catalog_provider_and_tier() {
         s.insert_request(&creq(sess, 20, "m1", prov, c, c, false)).unwrap();
         s.insert_trim(&ktrim(sess, 10, ("Bash", None, None), 4_000_000, sess)).unwrap();
     }
-    assert_eq!(spend_line(&p, &["--session", "A"]), "estimated spend avoided: ≈$500.0000");  // the named provider's cache_write_5m
-    assert_eq!(spend_line(&p, &["--session", "B"]), "estimated spend avoided: ≈$5.0000");    // no provider: first priced (p1)
-    assert_eq!(spend_line(&p, &["--session", "C"]), "estimated spend avoided: ≈$5.0000");    // p0 has no price: first priced (p1)
-    assert_eq!(spend_line(&p, &["--session", "D"]), "estimated spend avoided: ≈$80.0000");   // prompt 6100 > 5000: tier cache_write
+    assert_eq!(spend_line(&p, &["--session", "A"]), "estimated spend avoided: ≈$500.0000"); // the named provider's cache_write_5m
+    assert_eq!(spend_line(&p, &["--session", "B"]), "estimated spend avoided: ≈$5.0000"); // no provider: first priced (p1)
+    assert_eq!(spend_line(&p, &["--session", "C"]), "estimated spend avoided: ≈$5.0000"); // p0 has no price: first priced (p1)
+    assert_eq!(spend_line(&p, &["--session", "D"]), "estimated spend avoided: ≈$80.0000"); // prompt 6100 > 5000: tier cache_write
     write(2.0);
-    assert_eq!(spend_line(&p, &["--session", "A"]), "estimated spend avoided: ≈$1000.0000"); // O-C5: doubled catalog rates
+    assert_eq!(spend_line(&p, &["--session", "A"]), "estimated spend avoided: ≈$1000.0000");
+    // O-C5: doubled catalog rates
 }
 
 #[test]
@@ -224,7 +333,8 @@ fn savings_usage_config_does_not_load_prints_unknown() {
     assert!(ALL.contains("\nestimated spend avoided: ≈$0.0000\n"));
     let key = "\n  Bash - -: 2 views, 0 read-backs, 5500 bytes kept out, ≈$0.0000\n";
     assert!(ALL.contains(key));
-    let want = ALL.replace("\nestimated spend avoided: ≈$0.0000\n", "\nestimated spend avoided: unknown (config does not load)\n")
+    let want = ALL
+        .replace("\nestimated spend avoided: ≈$0.0000\n", "\nestimated spend avoided: unknown (config does not load)\n")
         .replace(key, "\n  Bash - -: 2 views, 0 read-backs, 5500 bytes kept out, unknown\n");
     assert_eq!(run(&p, &[], None).unwrap(), want);
 }
@@ -260,7 +370,8 @@ fn savings_usage_rate_tier_boundary_and_no_5m_rate() {
         s.insert_trim(&ktrim(sess, 10, ("Bash", None, None), 4_000_000, sess)).unwrap();
     }
     assert_eq!(spend_line(&p, &["--session", "F"]), "estimated spend avoided: ≈$5.0000"); // prompt 5000 = above: base cache_write_5m
-    assert_eq!(spend_line(&p, &["--session", "G"]), "estimated spend avoided: ≈$8.0000"); // no cache_write_5m: cache_write
+    assert_eq!(spend_line(&p, &["--session", "G"]), "estimated spend avoided: ≈$8.0000");
+    // no cache_write_5m: cache_write
 }
 
 #[test]
@@ -270,23 +381,34 @@ fn savings_usage_97d8767_database_prints_dash_keys() {
     std::fs::create_dir_all(&p.data_dir).unwrap();
     let c = rusqlite::Connection::open(&p.usage_db).unwrap();
     c.execute_batch(zygo_usage::SCHEMA).unwrap();
-    c.execute_batch("DROP TABLE readbacks; ALTER TABLE trims DROP COLUMN result_id; ALTER TABLE trims DROP COLUMN command; \
-        ALTER TABLE trims DROP COLUMN shaper; PRAGMA user_version = 1").unwrap();
-    c.execute("INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes) VALUES (5, 'S1', NULL, 'Bash', 'head', 1000, 100)", []).unwrap();
+    c.execute_batch(
+        "DROP TABLE readbacks; ALTER TABLE trims DROP COLUMN result_id; ALTER TABLE trims DROP COLUMN command; \
+        ALTER TABLE trims DROP COLUMN shaper; PRAGMA user_version = 1",
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes) VALUES (5, 'S1', NULL, 'Bash', 'head', 1000, 100)",
+        [],
+    )
+    .unwrap();
     drop(c);
     let before = std::fs::read(&p.usage_db).unwrap();
     let out = run(&p, &[], None).unwrap(); // Ok is exit 0
     assert_eq!(std::fs::read(&p.usage_db).unwrap(), before, "the database bytes changed");
     let files: Vec<_> = std::fs::read_dir(&p.data_dir).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(files, [OsString::from("usage.db")]);
-    assert_eq!(after_trimmed(&out)[..6], [
-        "bytes read back: 0",
-        "tokens kept out of context (estimate): 225",
-        "estimated spend avoided: ≈$0.0000",
-        "views: 1, read-backs: 0, view to read-back ratio: -",
-        "by tool and command:",
-        "  Bash - -: 1 view, 0 read-backs, 900 bytes kept out, ≈$0.0000",
-    ], "{out}");
+    assert_eq!(
+        after_trimmed(&out)[..6],
+        [
+            "bytes read back: 0",
+            "tokens kept out of context (estimate): 225",
+            "estimated spend avoided: ≈$0.0000",
+            "views: 1, read-backs: 0, view to read-back ratio: -",
+            "by tool and command:",
+            "  Bash - -: 1 view, 0 read-backs, 900 bytes kept out, ≈$0.0000",
+        ],
+        "{out}"
+    );
 }
 
 #[test]
@@ -316,10 +438,23 @@ fn usage_report_names_no_row_text() {
     let p = paths(d.path());
     let s = Store::open(&p.usage_db).unwrap();
     let t = || Some("x-sentinel-n35".to_string());
-    s.insert_request(&RequestRow { ts: 1, session: "S9".into(), role_served: Some("code".into()), model: "m".into(), repo: t(), work_item: t(),
-        agent_id: t(), token_label: t(), profile: t(), provider: "prov-sentinel-n35".into(), agent_type: t(),
-        adjustments: vec!["adj-sentinel-n35".into()], redactions: vec![RedactionCount { id: "red-sentinel-n35".into(), count: 3 }],
-        ..Default::default() }).unwrap();
+    s.insert_request(&RequestRow {
+        ts: 1,
+        session: "S9".into(),
+        role_served: Some("code".into()),
+        model: "m".into(),
+        repo: t(),
+        work_item: t(),
+        agent_id: t(),
+        token_label: t(),
+        profile: t(),
+        provider: "prov-sentinel-n35".into(),
+        agent_type: t(),
+        adjustments: vec!["adj-sentinel-n35".into()],
+        redactions: vec![RedactionCount { id: "red-sentinel-n35".into(), count: 3 }],
+        ..Default::default()
+    })
+    .unwrap();
     s.insert_work_unit(&unit("S9", "unit-sentinel-n35", 1, "claims", "notify", 1)).unwrap();
     for a in [&[][..], &["--session", "S9"][..]] {
         let out = run(&p, a, None).unwrap();
@@ -362,8 +497,7 @@ fn usage_args_parse_table() {
         assert_eq!(s(a), Args { since: Some("2026-11-18".into()), ..Default::default() });
     }
     assert_eq!(s(&["--sync"]), Args { sync: true, ..Default::default() });
-    assert_eq!(s(&["--session", "S1", "--since", "2026-11-18"]),
-        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false });
+    assert_eq!(s(&["--session", "S1", "--since", "2026-11-18"]), Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false });
 }
 
 #[test]
@@ -387,9 +521,19 @@ fn usage_args_errors_are_usage_errors() {
 fn usage_args_binary_takes_session_value() {
     let _g = forks();
     let d = TempDir::new().unwrap();
-    let zygo = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_zygo")).args(args).env("HOME", d.path()).env("LOCALAPPDATA", d.path())
-        .env("APPDATA", d.path()).env("ZYGO_CONFIG", d.path().join("config.toml")).env_remove("ZYGO_SESSION")
-        .env_remove("ZYGO_SESSION_DIR").current_dir(d.path()).output().unwrap();
+    let zygo = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_zygo"))
+            .args(args)
+            .env("HOME", d.path())
+            .env("LOCALAPPDATA", d.path())
+            .env("APPDATA", d.path())
+            .env("ZYGO_CONFIG", d.path().join("config.toml"))
+            .env_remove("ZYGO_SESSION")
+            .env_remove("ZYGO_SESSION_DIR")
+            .current_dir(d.path())
+            .output()
+            .unwrap()
+    };
     let o = zygo(&["usage", "--session", "S1"]);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(String::from_utf8_lossy(&o.stdout).starts_with("scope: session S1\nrequests: 0\n"));
@@ -398,15 +542,38 @@ fn usage_args_binary_takes_session_value() {
     assert_eq!(String::from_utf8_lossy(&o.stderr), "zygo usage: --since takes a date YYYY-MM-DD, not `nope`\n");
 }
 
-fn no_env(_: &str) -> Option<OsString> { None }
-fn found(s: &str) -> Probe { Probe::Output(s.into()) }
-fn mn(a: Agent) -> String { zygo_config::builtin::min_agent_version(a).to_string() }
+fn no_env(_: &str) -> Option<OsString> {
+    None
+}
+fn found(s: &str) -> Probe {
+    Probe::Output(s.into())
+}
+fn mn(a: Agent) -> String {
+    zygo_config::builtin::min_agent_version(a).to_string()
+}
 fn lines_with(p: &Paths, secrets: &dyn SecretStore, probe: &dyn Fn(&str) -> Probe) -> Vec<String> {
     let m = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
-    doctor_report(&Env { paths: p, repo: None, search_path: None, claude_config_dir: None, secrets, env: &no_env, probe, server: None, tmux: Err(MuxError::TimedOut) }, &m)
+    doctor_report(
+        &Env {
+            paths: p,
+            repo: None,
+            search_path: None,
+            claude_config_dir: None,
+            secrets,
+            env: &no_env,
+            probe,
+            server: None,
+            tmux: Err(MuxError::TimedOut),
+        },
+        &m,
+    )
 }
-fn lines(p: &Paths, probe: &dyn Fn(&str) -> Probe) -> Vec<String> { lines_with(p, &MemStore::new(), probe) }
-fn has(l: &[String], t: &str) -> bool { l.iter().any(|x| x == t) }
+fn lines(p: &Paths, probe: &dyn Fn(&str) -> Probe) -> Vec<String> {
+    lines_with(p, &MemStore::new(), probe)
+}
+fn has(l: &[String], t: &str) -> bool {
+    l.iter().any(|x| x == t)
+}
 
 #[test]
 fn doctor_agents_versions() {
@@ -492,7 +659,6 @@ fn doctor_agents_compiled_version_is_the_fixture() {
     let j: serde_json::Value = serde_json::from_str(&t).unwrap();
     assert_eq!(j["act_lite"].as_str().unwrap().trim_start_matches('v'), compiled_act_lite_version());
 }
-
 
 #[cfg(unix)]
 #[test]
@@ -594,9 +760,13 @@ fn doctor_probe_no_grandchild_survives() {
         assert_eq!(r, if last == "exit 1" { Probe::Failed } else { Probe::Output("1.0.0".into()) });
         // The killed grandchild is reaped by init; give it a moment.
         let t = std::time::Instant::now();
-        while alive(&pf) && t.elapsed() < Duration::from_secs(2) { std::thread::sleep(Duration::from_millis(20)); }
+        while alive(&pf) && t.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let a = alive(&pf);
-        if a { let _ = Command::new("kill").args(["-9", std::fs::read_to_string(&pf).unwrap().trim()]).output(); }
+        if a {
+            let _ = Command::new("kill").args(["-9", std::fs::read_to_string(&pf).unwrap().trim()]).output();
+        }
         assert!(!a, "the grandchild of `{last}` survives the probe");
     }
 }
@@ -632,7 +802,9 @@ fn cfg(providers: &[(&str, &str)]) -> String {
     }
     t
 }
-fn never(_: &str) -> Probe { Probe::NotFound }
+fn never(_: &str) -> Probe {
+    Probe::NotFound
+}
 
 #[test]
 fn doctor_keys_secret_store_backend() {
@@ -645,18 +817,34 @@ fn doctor_keys_secret_store_backend() {
 
 struct Broken;
 impl SecretStore for Broken {
-    fn backend(&self) -> Backend { Backend::OsKeychain }
-    fn get(&self, _: &str) -> anyhow::Result<Option<Secret>> { Err(anyhow::anyhow!("store unavailable")) }
-    fn set(&self, _: &str, _: &Secret) -> anyhow::Result<Backend> { unreachable!() }
-    fn delete(&self, _: &str) -> anyhow::Result<bool> { unreachable!() }
+    fn backend(&self) -> Backend {
+        Backend::OsKeychain
+    }
+    fn get(&self, _: &str) -> anyhow::Result<Option<Secret>> {
+        Err(anyhow::anyhow!("store unavailable"))
+    }
+    fn set(&self, _: &str, _: &Secret) -> anyhow::Result<Backend> {
+        unreachable!()
+    }
+    fn delete(&self, _: &str) -> anyhow::Result<bool> {
+        unreachable!()
+    }
 }
 
 #[test]
 fn doctor_keys_per_provider_and_no_value_printed() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    std::fs::write(&p.config_file, cfg(&[("acme", "key = \"keychain:acme\""), ("viaenv", "key = \"env:ZYGO_N35_KEY\""), ("local", ""),
-        ("off", "key = \"env:ZYGO_N35_OFF\"\nenabled = false")])).unwrap();
+    std::fs::write(
+        &p.config_file,
+        cfg(&[
+            ("acme", "key = \"keychain:acme\""),
+            ("viaenv", "key = \"env:ZYGO_N35_KEY\""),
+            ("local", ""),
+            ("off", "key = \"env:ZYGO_N35_OFF\"\nenabled = false"),
+        ]),
+    )
+    .unwrap();
     let store = MemStore::new();
     let stored = format!("k-{}", ulid::Ulid::generate());
     store.set("acme", &Secret::new(stored.clone())).unwrap();
@@ -664,7 +852,20 @@ fn doctor_keys_per_provider_and_no_value_printed() {
     let m = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
     let with_env = |value: Option<String>| {
         let env = move |n: &str| if n == "ZYGO_N35_KEY" { value.clone().map(OsString::from) } else { None };
-        doctor_report(&Env { paths: &p, repo: None, search_path: None, claude_config_dir: None, secrets: &store, env: &env, probe: &never, server: None, tmux: Err(MuxError::TimedOut) }, &m)
+        doctor_report(
+            &Env {
+                paths: &p,
+                repo: None,
+                search_path: None,
+                claude_config_dir: None,
+                secrets: &store,
+                env: &env,
+                probe: &never,
+                server: None,
+                tmux: Err(MuxError::TimedOut),
+            },
+            &m,
+        )
     };
     let first = with_env(None);
     assert!(has(&first, "provider acme: keychain:acme set"), "{first:?}");
@@ -683,9 +884,15 @@ fn doctor_keys_per_provider_and_no_value_printed() {
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").env("GIT_CONFIG_GLOBAL", NULL).env("GIT_CONFIG_NOSYSTEM", "1")
+    let out = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", NULL)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
-        .arg("-C").arg(dir).args(args).output().unwrap();
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -699,8 +906,11 @@ fn write(dir: &Path, rel: &str, text: &str) {
 fn market_with(dir: &Path, mcp: &str) -> String {
     std::fs::create_dir_all(dir).unwrap();
     git(dir, &["init", "-q", "-b", "main"]);
-    write(dir, ".claude-plugin/marketplace.json",
-        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}]}"#);
+    write(
+        dir,
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}]}"#,
+    );
     write(dir, "plugins/demo/.claude-plugin/plugin.json", r#"{"name":"demo","version":"1.0.0","description":"Demo plugin","license":"MIT"}"#);
     write(dir, "plugins/demo/skills/hello/SKILL.md", "---\nname: hello\ndescription: Says hello\n---\nSay hello.\n");
     write(dir, "plugins/demo/.mcp.json", mcp);
@@ -709,20 +919,42 @@ fn market_with(dir: &Path, mcp: &str) -> String {
     git(dir, &["tag", "v1.0.0"]);
     dir.display().to_string()
 }
-fn market(dir: &Path) -> String { market_with(dir, r#"{"mcpServers":{"nav":{"command":"zygo-n35-absent-tool"}}}"#) }
+fn market(dir: &Path) -> String {
+    market_with(dir, r#"{"mcpServers":{"nav":{"command":"zygo-n35-absent-tool"}}}"#)
+}
 
 /// Adds and enables `demo` from `src` into the store of `p`.
 fn fill(p: &Paths, src: &str, tmp: &Path) {
     let empty = tmp.join("empty-gitconfig");
     std::fs::write(&empty, "").unwrap();
-    zygo::cmd::marketplace::run_io(&ctx(p, false), &v(&["add", src, "--enable", "demo"]), None, Some(toml::Table::new()),
-        &mut Cursor::new(String::new()), &mut Vec::new(), &SyncOpts { git_config_global: Some(empty), ..Default::default() }).unwrap();
+    zygo::cmd::marketplace::run_io(
+        &ctx(p, false),
+        &v(&["add", src, "--enable", "demo"]),
+        None,
+        Some(toml::Table::new()),
+        &mut Cursor::new(String::new()),
+        &mut Vec::new(),
+        &SyncOpts { git_config_global: Some(empty), ..Default::default() },
+    )
+    .unwrap();
 }
 
 fn plug_lines(p: &Paths, search: Option<&Path>, claude: Option<&Path>) -> Vec<String> {
     let m = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
-    doctor_report(&Env { paths: p, repo: None, search_path: search.map(|s| s.as_os_str().to_owned()), claude_config_dir: claude.map(Path::to_path_buf),
-        secrets: &MemStore::new(), env: &no_env, probe: &never, server: None, tmux: Err(MuxError::TimedOut) }, &m)
+    doctor_report(
+        &Env {
+            paths: p,
+            repo: None,
+            search_path: search.map(|s| s.as_os_str().to_owned()),
+            claude_config_dir: claude.map(Path::to_path_buf),
+            secrets: &MemStore::new(),
+            env: &no_env,
+            probe: &never,
+            server: None,
+            tmux: Err(MuxError::TimedOut),
+        },
+        &m,
+    )
 }
 fn claude_dir(d: &Path, json: &str) -> PathBuf {
     let c = d.join("claude");
@@ -780,9 +1012,20 @@ fn doctor_plugins_echoed_fields_are_escaped() {
     let bin = d.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let p = paths(&d.path().join("a"));
-    fill(&p, &market_with(&d.path().join("src"),
-        r#"{"mcpServers":{"na\nv\u001b":{"command":"zygo-n35-absent\nforged: line\u001b[2J"}}}"#), d.path());
-    let known = ["agent ", "act-lite:", "tmux:", "secret store:", "provider ", "server:", "plugin store:", "plugin ", "claude config:", "icons:", "repo policy:"];
+    fill(&p, &market_with(&d.path().join("src"), r#"{"mcpServers":{"na\nv\u001b":{"command":"zygo-n35-absent\nforged: line\u001b[2J"}}}"#), d.path());
+    let known = [
+        "agent ",
+        "act-lite:",
+        "tmux:",
+        "secret store:",
+        "provider ",
+        "server:",
+        "plugin store:",
+        "plugin ",
+        "claude config:",
+        "icons:",
+        "repo policy:",
+    ];
     let sane = |l: &[String]| {
         assert!(!l.iter().any(|x| x.starts_with("forged:") || x.contains('\u{1b}')), "{l:?}");
         assert!(l.iter().all(|x| known.iter().any(|k| x.starts_with(k))), "{l:?}");
@@ -809,7 +1052,11 @@ fn doctor_plugins_echoed_fields_are_escaped() {
 fn doctor_plugins_also_in_claude_config() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    std::fs::write(&p.config_file, "[[marketplace]]\nname = \"team\"\nsource = \"github:example/agent-plugins\"\nref = \"v1.4.0\"\n[plugins]\nenable = [\"team:demo\"]\n").unwrap();
+    std::fs::write(
+        &p.config_file,
+        "[[marketplace]]\nname = \"team\"\nsource = \"github:example/agent-plugins\"\nref = \"v1.4.0\"\n[plugins]\nenable = [\"team:demo\"]\n",
+    )
+    .unwrap();
     let c = claude_dir(d.path(), r#"{"version":2,"plugins":{"demo@other-market":[{"scope":"user"}],"unrelated@x":[]}}"#);
     let l = plug_lines(&p, None, Some(&c));
     assert!(has(&l, "plugin team:demo: also installed in Claude Code as demo@other-market; it would load twice"), "{l:?}");
@@ -823,8 +1070,20 @@ fn doctor_plugins_also_in_claude_config() {
 
 fn with_server(p: &Paths, server: Option<&str>) -> Vec<String> {
     let m = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
-    doctor_report(&Env { paths: p, repo: None, search_path: None, claude_config_dir: None, secrets: &MemStore::new(), env: &no_env, probe: &never,
-        server: server.map(str::to_string), tmux: Err(MuxError::TimedOut) }, &m)
+    doctor_report(
+        &Env {
+            paths: p,
+            repo: None,
+            search_path: None,
+            claude_config_dir: None,
+            secrets: &MemStore::new(),
+            env: &no_env,
+            probe: &never,
+            server: server.map(str::to_string),
+            tmux: Err(MuxError::TimedOut),
+        },
+        &m,
+    )
 }
 
 #[test]
@@ -852,8 +1111,20 @@ fn doctor_report_repo_policy_line() {
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-q", "-m", "init"]);
     let m = load(&LoadContext { paths: p.clone(), repo: Some(root.clone()), team: None }).unwrap();
-    let l = doctor_report(&Env { paths: &p, repo: Some(&root), search_path: None, claude_config_dir: None, secrets: &MemStore::new(), env: &no_env,
-        probe: &never, server: None, tmux: Err(MuxError::TimedOut) }, &m);
+    let l = doctor_report(
+        &Env {
+            paths: &p,
+            repo: Some(&root),
+            search_path: None,
+            claude_config_dir: None,
+            secrets: &MemStore::new(),
+            env: &no_env,
+            probe: &never,
+            server: None,
+            tmux: Err(MuxError::TimedOut),
+        },
+        &m,
+    );
     let last = l.last().unwrap();
     assert_eq!(*last, Policy::resolve(&m, &root).describe());
     assert!(last.starts_with(&format!("repo policy: {}@main (", root.display())), "{last}");
@@ -873,8 +1144,20 @@ fn doctor_report_policy_line_is_escaped() {
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-q", "-m", "init"]);
     let m = load(&LoadContext { paths: p.clone(), repo: Some(root.clone()), team: None }).unwrap();
-    let l = doctor_report(&Env { paths: &p, repo: Some(&root), search_path: None, claude_config_dir: None, secrets: &MemStore::new(), env: &no_env,
-        probe: &never, server: None, tmux: Err(MuxError::TimedOut) }, &m);
+    let l = doctor_report(
+        &Env {
+            paths: &p,
+            repo: Some(&root),
+            search_path: None,
+            claude_config_dir: None,
+            secrets: &MemStore::new(),
+            env: &no_env,
+            probe: &never,
+            server: None,
+            tmux: Err(MuxError::TimedOut),
+        },
+        &m,
+    );
     assert!(!l.iter().any(|x| x.contains('\n') || x.contains('\u{202e}')), "{l:?}");
     let last = l.last().unwrap();
     assert!(last.starts_with("repo policy: ") && last.contains(r"re\npo\u{202e}x@main ("), "{last}");
@@ -883,17 +1166,49 @@ fn doctor_report_policy_line_is_escaped() {
 fn icon_lines(p: &Paths, vars: &[(&str, &str)]) -> Vec<String> {
     let m = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
     let env = |n: &str| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| OsString::from(v));
-    let l = doctor_report(&Env { paths: p, repo: None, search_path: None, claude_config_dir: None, secrets: &MemStore::new(), env: &env,
-        probe: &never, server: None, tmux: Err(MuxError::TimedOut) }, &m);
+    let l = doctor_report(
+        &Env {
+            paths: p,
+            repo: None,
+            search_path: None,
+            claude_config_dir: None,
+            secrets: &MemStore::new(),
+            env: &env,
+            probe: &never,
+            server: None,
+            tmux: Err(MuxError::TimedOut),
+        },
+        &m,
+    );
     l.into_iter().filter(|x| x.starts_with("icons: ")).collect()
 }
 
 /// The Nerd glyphs of H§6.5, in its order: stripe, logo, reflection, mail, branch, GitHub issue, work graph, bead,
 /// worktree, ahead, behind, model, profile, bar filled, bar empty, threshold, notional, cache, trimmed, run time,
 /// truncation.
-const NERD_GLYPHS: [&str; 21] = ["\u{258c}", "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}", "z\u{28e}\u{183}o", "\u{2709}", "\u{e0a0}", "\u{f408}", "\u{25c6}",
-    "\u{f41b}", "\u{f0645}", "\u{2191}", "\u{2193}", "\u{f4bc}", "\u{f0626}", "\u{25b0}", "\u{25b1}", "\u{21e3}", "\u{2248}", "\u{f01bc}",
-    "\u{2702}", "\u{f0150}", "\u{2026}"];
+const NERD_GLYPHS: [&str; 21] = [
+    "\u{258c}",
+    "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}",
+    "z\u{28e}\u{183}o",
+    "\u{2709}",
+    "\u{e0a0}",
+    "\u{f408}",
+    "\u{25c6}",
+    "\u{f41b}",
+    "\u{f0645}",
+    "\u{2191}",
+    "\u{2193}",
+    "\u{f4bc}",
+    "\u{f0626}",
+    "\u{25b0}",
+    "\u{25b1}",
+    "\u{21e3}",
+    "\u{2248}",
+    "\u{f01bc}",
+    "\u{2702}",
+    "\u{f0150}",
+    "\u{2026}",
+];
 
 /// H§14 #32, AU2: one line holds the Nerd glyphs of H§6.5 and names the active set.
 #[test]
@@ -950,8 +1265,20 @@ fn doctor_tmux_line() {
     let m = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
     let never = |_: &str| Probe::NotFound;
     let line = |tmux: Result<(u32, u32), MuxError>| -> Vec<String> {
-        let l = doctor_report(&Env { paths: &p, repo: None, search_path: None, claude_config_dir: None, secrets: &MemStore::new(),
-            env: &no_env, probe: &never, server: None, tmux }, &m);
+        let l = doctor_report(
+            &Env {
+                paths: &p,
+                repo: None,
+                search_path: None,
+                claude_config_dir: None,
+                secrets: &MemStore::new(),
+                env: &no_env,
+                probe: &never,
+                server: None,
+                tmux,
+            },
+            &m,
+        );
         l.into_iter().filter(|x| x.starts_with("tmux: ")).collect()
     };
     assert_eq!(line(Ok((3, 7))), ["tmux: 3.7 (minimum 3.2)"]);
@@ -979,7 +1306,21 @@ fn doctor_report_section_order() {
     std::fs::write(&p.config_file, cfg(&[("acme", "key = \"keychain:acme\"")])).unwrap();
     let l = with_server(&p, Some("https://zygo.example.invalid"));
     let at = |pre: &str| l.iter().position(|x| x.starts_with(pre)).unwrap_or_else(|| panic!("{pre}: {l:?}"));
-    let pos: Vec<usize> = ["agent claude-code", "agent opencode", "act-lite", "tmux: ", "secret store", "provider ", "server", "plugin store", "icons: ", "repo policy"].iter().map(|x| at(x)).collect();
+    let pos: Vec<usize> = [
+        "agent claude-code",
+        "agent opencode",
+        "act-lite",
+        "tmux: ",
+        "secret store",
+        "provider ",
+        "server",
+        "plugin store",
+        "icons: ",
+        "repo policy",
+    ]
+    .iter()
+    .map(|x| at(x))
+    .collect();
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
     assert_eq!(*pos.last().unwrap(), l.len() - 1);
 }
@@ -989,9 +1330,22 @@ fn doctor_cli_invalid_config_closed_stderr() {
     let _g = forks();
     let d = TempDir::new().unwrap();
     std::fs::write(d.path().join("config.toml"), "not = = toml").unwrap();
-    let cmd = |stderr: Stdio| Command::new(env!("CARGO_BIN_EXE_zygo")).arg("doctor").env("HOME", d.path()).env("LOCALAPPDATA", d.path())
-        .env("APPDATA", d.path()).env("ZYGO_CONFIG", d.path().join("config.toml")).env_remove("ZYGO_SESSION_DIR").env_remove("ZYGO_AGENT")
-        .current_dir(d.path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(stderr).output().unwrap();
+    let cmd = |stderr: Stdio| {
+        Command::new(env!("CARGO_BIN_EXE_zygo"))
+            .arg("doctor")
+            .env("HOME", d.path())
+            .env("LOCALAPPDATA", d.path())
+            .env("APPDATA", d.path())
+            .env("ZYGO_CONFIG", d.path().join("config.toml"))
+            .env_remove("ZYGO_SESSION_DIR")
+            .env_remove("ZYGO_AGENT")
+            .current_dir(d.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(stderr)
+            .output()
+            .unwrap()
+    };
     let (r, w) = std::io::pipe().unwrap();
     drop(r);
     let o = cmd(w.into());
@@ -1013,9 +1367,17 @@ fn doctor_cmd(d: &Path, config: &str) -> Command {
     let bin = d.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-    cmd.arg("doctor").env("HOME", d).env("LOCALAPPDATA", d).env("APPDATA", d)
-        .env("ZYGO_CONFIG", d.join("config.toml")).env("PATH", &bin).env("CLAUDE_CONFIG_DIR", d.join("claude"))
-        .env_remove("ZYGO_SESSION_DIR").env_remove("ZYGO_AGENT").current_dir(d).stdin(Stdio::null());
+    cmd.arg("doctor")
+        .env("HOME", d)
+        .env("LOCALAPPDATA", d)
+        .env("APPDATA", d)
+        .env("ZYGO_CONFIG", d.join("config.toml"))
+        .env("PATH", &bin)
+        .env("CLAUDE_CONFIG_DIR", d.join("claude"))
+        .env_remove("ZYGO_SESSION_DIR")
+        .env_remove("ZYGO_AGENT")
+        .current_dir(d)
+        .stdin(Stdio::null());
     cmd
 }
 
@@ -1150,9 +1512,20 @@ fn doctor_and_status_never_print_a_marketplace_source() {
     let o = doctor_cli(d.path(), &config);
     let (out, err) = (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned());
     assert!(!out.contains(&tk) && !err.contains(&tk), "doctor: {out}{err}");
-    let o = Command::new(env!("CARGO_BIN_EXE_zygo")).arg("status").env("HOME", d.path()).env("LOCALAPPDATA", d.path()).env("APPDATA", d.path())
-        .env("ZYGO_CONFIG", d.path().join("config.toml")).env("PATH", d.path().join("bin")).env("CLAUDE_CONFIG_DIR", d.path().join("claude"))
-        .env_remove("ZYGO_SESSION_DIR").env_remove("ZYGO_AGENT").current_dir(d.path()).stdin(Stdio::null()).output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_zygo"))
+        .arg("status")
+        .env("HOME", d.path())
+        .env("LOCALAPPDATA", d.path())
+        .env("APPDATA", d.path())
+        .env("ZYGO_CONFIG", d.path().join("config.toml"))
+        .env("PATH", d.path().join("bin"))
+        .env("CLAUDE_CONFIG_DIR", d.path().join("claude"))
+        .env_remove("ZYGO_SESSION_DIR")
+        .env_remove("ZYGO_AGENT")
+        .current_dir(d.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     let (out, err) = (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned());
     assert!(!out.contains(&tk) && !err.contains(&tk), "status: {out}{err}");
 }

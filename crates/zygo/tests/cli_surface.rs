@@ -30,10 +30,39 @@ fn help_lists_every_command() {
         .filter_map(|l| l.split_whitespace().next())
         .collect();
     for c in [
-        "claude", "opencode", "serve", "status", "doctor", "compact", "profile", "work", "usage",
-        "marketplace", "plugins", "plugin", "keys", "config", "update", "help", "results",
-        "redaction", "guards", "units", "compact-tool", "statusline", "mcp", "hook",
-        "up", "down", "ls", "attach", "loadout", "workspace", "ws", "decision", "mail",
+        "claude",
+        "opencode",
+        "serve",
+        "status",
+        "doctor",
+        "compact",
+        "profile",
+        "work",
+        "usage",
+        "marketplace",
+        "plugins",
+        "plugin",
+        "keys",
+        "config",
+        "update",
+        "help",
+        "results",
+        "redaction",
+        "guards",
+        "units",
+        "compact-tool",
+        "statusline",
+        "mcp",
+        "hook",
+        "up",
+        "down",
+        "ls",
+        "attach",
+        "loadout",
+        "workspace",
+        "ws",
+        "decision",
+        "mail",
     ] {
         assert!(listed.contains(c), "--help Commands lacks {c}: {listed:?}");
     }
@@ -142,7 +171,27 @@ fn verbs_match_spec() {
     let names: Vec<&str> = specs.iter().map(|s| s.name).collect();
     assert_eq!(
         names,
-        ["help", "status", "usage", "compact", "results", "redaction", "guards", "units", "work", "plugins", "marketplace", "profile", "compact-tool", "statusline", "down", "ls", "workspace", "decision", "mail"]
+        [
+            "help",
+            "status",
+            "usage",
+            "compact",
+            "results",
+            "redaction",
+            "guards",
+            "units",
+            "work",
+            "plugins",
+            "marketplace",
+            "profile",
+            "compact-tool",
+            "statusline",
+            "down",
+            "ls",
+            "workspace",
+            "decision",
+            "mail"
+        ]
     );
     let verbs = zygo::cmd::verbs::VERBS;
     assert_eq!(verbs.len(), specs.len());
@@ -158,14 +207,8 @@ fn binary_exit_zero() {
         let h = tempfile::tempdir().unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
         common::scratch_home(&mut cmd, h.path());
-        let mut c = cmd
-            .args(args)
-            .env_remove("ZYGO_SESSION_DIR")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut c =
+            cmd.args(args).env_remove("ZYGO_SESSION_DIR").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         common::write_stdin(c.stdin.take().unwrap(), input.as_bytes());
         c.wait_with_output().unwrap()
     };
@@ -186,14 +229,8 @@ fn binary_exit_zero() {
     let h = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     common::scratch_home(&mut cmd, h.path());
-    let mut c = cmd
-        .args(["hook", "token"])
-        .env_remove("ZYGO_SESSION_DIR")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut c =
+        cmd.args(["hook", "token"]).env_remove("ZYGO_SESSION_DIR").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let _held = c.stdin.take();
     let start = Instant::now();
     let status = loop {
@@ -234,13 +271,7 @@ fn hook_c6_exit_paths() {
         let h = tempfile::tempdir().unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
         common::scratch_home(&mut cmd, h.path());
-        let o = cmd
-            .args(*args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(w)
-            .output()
-            .unwrap();
+        let o = cmd.args(*args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(w).output().unwrap();
         assert_eq!(o.status.code(), Some(0), "{args:?} with closed stderr");
     }
 }
@@ -248,10 +279,7 @@ fn hook_c6_exit_paths() {
 #[test]
 fn hook_table_names() {
     let names: Vec<&str> = zygo::cmd::hook::TABLE.iter().map(|h| h.name).collect();
-    assert_eq!(
-        names,
-        ["token", "statusline", "trim", "session-start", "role-guard", "prompt", "pre-compact", "work", "guard", "workspace"]
-    );
+    assert_eq!(names, ["token", "statusline", "trim", "session-start", "role-guard", "prompt", "pre-compact", "work", "guard", "workspace"]);
     for h in zygo::cmd::hook::TABLE {
         // `token` gets no stdin; `statusline` reads its own stdin with a bound (AU24, H§11).
         assert_eq!(h.reads_stdin, !matches!(h.name, "token" | "statusline"), "reads_stdin of {}", h.name);
@@ -329,7 +357,8 @@ fn hook_fixture(name: &str) -> Vec<u8> {
 /// A state of `WS_ID` in `phase` with the member records `members`.
 #[cfg(unix)]
 fn ws_state(
-    paths: &zygo_core::paths::Paths, phase: zygo_workspace::state::Phase,
+    paths: &zygo_core::paths::Paths,
+    phase: zygo_workspace::state::Phase,
     members: std::collections::BTreeMap<String, zygo_workspace::state::MemberRecord>,
 ) -> zygo_workspace::state::Store {
     let store = zygo_workspace::state::Store::open(paths, WS_ID);
@@ -350,10 +379,9 @@ fn ws_state(
 
 #[test]
 fn workspace_hook_needs_a_known_event() {
-    for (args, err) in [
-        (&[][..], "zygo hook: workspace: --event is required\n"),
-        (&["--event", "frob"][..], "zygo hook: workspace: unknown event \"frob\"\n"),
-    ] {
+    for (args, err) in
+        [(&[][..], "zygo hook: workspace: --event is required\n"), (&["--event", "frob"][..], "zygo hook: workspace: unknown event \"frob\"\n")]
+    {
         let h = tempfile::tempdir().unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
         common::scratch_home(&mut cmd, h.path());
@@ -387,10 +415,7 @@ fn workspace_hook_end_to_end() {
     let a = zygo_workspace::activity::read(&sd).unwrap();
     assert_eq!((a.busy, a.tools_running), (false, 1));
     let quiet = zygo_proxy::client::SessionStatus { requests_in_flight: Some(0), last_request_end: None, ..Default::default() };
-    assert_eq!(
-        drain::idle(Ok(&a), Ok(&quiet), std::time::SystemTime::now()),
-        Idle::Busy { reason: "tool running".into(), rule_skipped: false }
-    );
+    assert_eq!(drain::idle(Ok(&a), Ok(&quiet), std::time::SystemTime::now()), Idle::Busy { reason: "tool running".into(), rule_skipped: false });
 }
 
 /// The deny JSON of W§9.2 on the binary's stdout.
@@ -446,10 +471,7 @@ fn opencode_workspace_hook_through_the_binary() {
     quiet("session", br#"{"cwd": "/repo"}"#);
     assert_eq!(bt(), (true, 2)); // `session` changes no activity
     let m = store.read().unwrap().unwrap().members[WS_KEY].clone();
-    assert_eq!(
-        (m.pending, m.zygo_session.as_deref(), m.agent_session.as_deref(), m.state),
-        (None, Some(WS_SID), None, MemberState::Running)
-    );
+    assert_eq!((m.pending, m.zygo_session.as_deref(), m.agent_session.as_deref(), m.state), (None, Some(WS_SID), None, MemberState::Running));
     // A call with an id records it; the snapshot child it starts is not waited for here.
     quiet("session", stdin);
     assert_eq!(bt(), (true, 2));
@@ -470,8 +492,13 @@ fn member_session_start_refuses_a_linked_or_relative_session_folder() {
             let h = tempfile::tempdir().unwrap();
             let (sd, _paths) = member_home(h.path(), "claude-code".parse::<zygo_core::Agent>().unwrap());
             let mut v = SessionView::load(&sd).unwrap();
-            v.workspace.as_mut().unwrap().resume_note =
-                Some(ResumeNote { clean_stop: false, interrupted: vec![], closed_units: vec!["gh:7".into()], agent_session: None, ..Default::default() });
+            v.workspace.as_mut().unwrap().resume_note = Some(ResumeNote {
+                clean_stop: false,
+                interrupted: vec![],
+                closed_units: vec!["gh:7".into()],
+                agent_session: None,
+                ..Default::default()
+            });
             v.save(&sd).unwrap();
             if !view_ok {
                 std::fs::write(sd.view_json(), "{").unwrap();
@@ -491,10 +518,7 @@ fn member_session_start_refuses_a_linked_or_relative_session_folder() {
             };
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
             common::scratch_home(&mut cmd, h.path());
-            cmd.args(["hook", "session-start", "--event", "member"])
-                .current_dir(h.path())
-                .env("ZYGO_SESSION_DIR", &var)
-                .env_remove("ZYGO_AGENT");
+            cmd.args(["hook", "session-start", "--event", "member"]).current_dir(h.path()).env("ZYGO_SESSION_DIR", &var).env_remove("ZYGO_AGENT");
             let o = run_bounded(&mut cmd, &input);
             let tag = format!("{case}, view ok {view_ok}");
             assert_eq!(o.status.code(), Some(0), "{tag}");
@@ -540,8 +564,7 @@ fn session_start_opencode_event_subagent_prints_mechanics_only() {
     let note = zygo_hooks::workspace::note(&rn).unwrap();
     let mut req: serde_json::Value = serde_json::from_slice(
         &std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json"),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json"),
         )
         .unwrap(),
     )
@@ -593,8 +616,8 @@ fn run_bounded(cmd: &mut Command, stdin: &[u8]) -> std::process::Output {
 #[test]
 #[ignore = "timing: a 5 s test-side bound on the zygo hook process"]
 fn prompt_hook_reads_no_session_view() {
-    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
     for case in ["fifo", "dangling link", "empty", "not JSON", "mode 0", "member"] {
         let h = tempfile::tempdir().unwrap();
         let s = h.path().join("s");
@@ -611,9 +634,7 @@ fn prompt_hook_reads_no_session_view() {
             "not JSON" => std::fs::write(&view, "{").unwrap(),
             "mode 0" => {
                 let sd = zygo_core::session_dir::SessionDir::new(s.clone());
-                zygo_core::session_view::SessionView { session: WS_SID.into(), main_role: "lead".into(), ..Default::default() }
-                    .save(&sd)
-                    .unwrap();
+                zygo_core::session_view::SessionView { session: WS_SID.into(), main_role: "lead".into(), ..Default::default() }.save(&sd).unwrap();
                 std::fs::set_permissions(&view, std::fs::Permissions::from_mode(0o000)).unwrap();
             }
             _ => {
@@ -690,8 +711,16 @@ fn claude_config_dir_missing_exits_2() {
     std::fs::write(h.path().join("config.toml"), common::NO_MARKETPLACE).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     common::scratch_home(&mut cmd, h.path());
-    let o = cmd.args(["claude", "--config-dir"]).arg(&absent).env("PATH", bin.path()).env_remove("ZYGO_SESSION_DIR").env_remove("ZYGO_AGENT")
-        .current_dir(h.path()).stdin(Stdio::null()).output().unwrap();
+    let o = cmd
+        .args(["claude", "--config-dir"])
+        .arg(&absent)
+        .env("PATH", bin.path())
+        .env_remove("ZYGO_SESSION_DIR")
+        .env_remove("ZYGO_AGENT")
+        .current_dir(h.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(2), "{err}");
     assert!(err.contains("not a directory") && err.lines().count() == 1, "{err:?}");
@@ -706,10 +735,20 @@ const FORGED_LOAD_END: &str = "profile.\"x\\u{1b}[2K\\nforged\".prompt at line 2
 fn with_config(config: &str, args: &[&str]) -> std::process::Output {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("config.toml"), config).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_zygo")).args(args).env("HOME", d.path()).env("LOCALAPPDATA", d.path()).env("APPDATA", d.path())
-        .env("ZYGO_CONFIG", d.path().join("config.toml")).env_remove("ZYGO_SESSION_DIR").env_remove("ZYGO_AGENT")
-        .env_remove("XDG_DATA_HOME").env_remove("XDG_CACHE_HOME")
-        .current_dir(d.path()).stdin(Stdio::null()).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_zygo"))
+        .args(args)
+        .env("HOME", d.path())
+        .env("LOCALAPPDATA", d.path())
+        .env("APPDATA", d.path())
+        .env("ZYGO_CONFIG", d.path().join("config.toml"))
+        .env_remove("ZYGO_SESSION_DIR")
+        .env_remove("ZYGO_AGENT")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CACHE_HOME")
+        .current_dir(d.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
 }
 
 #[test]
@@ -749,6 +788,8 @@ fn mcp_load_error_is_escaped() {
 fn config_show_layer_echo_is_escaped() {
     let o = with_config("", &["config", "show", "--layer", "x\u{1b}[2K\nforged"]);
     assert_eq!(o.status.code(), Some(2));
-    assert_eq!(String::from_utf8_lossy(&o.stderr),
-        "zygo config: unknown layer x\\u{1b}[2K\\nforged (builtin|team|user|repository|profile|flags|session|workspace-files)\n");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "zygo config: unknown layer x\\u{1b}[2K\\nforged (builtin|team|user|repository|profile|flags|session|workspace-files)\n"
+    );
 }

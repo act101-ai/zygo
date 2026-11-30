@@ -33,12 +33,7 @@ impl fmt::Debug for Signature {
 
 /// `zygo1:` + base64 of `{"provider","model","id","encrypted_content"}`.
 pub fn encode(t: &Target, id: &str, encrypted_content: &str) -> String {
-    let s = Signature {
-        provider: t.provider.clone(),
-        model: t.upstream_model.clone(),
-        id: id.into(),
-        encrypted_content: encrypted_content.into(),
-    };
+    let s = Signature { provider: t.provider.clone(), model: t.upstream_model.clone(), id: id.into(), encrypted_content: encrypted_content.into() };
     format!("{PREFIX}{}", STANDARD.encode(serde_json::to_vec(&s).unwrap_or_default()))
 }
 
@@ -85,19 +80,14 @@ pub fn decode_thinking(v: &str, t: &Target) -> Option<Value> {
 
 /// A `thinking` block whose signature has the zygo prefix, whether or not it decodes.
 pub(crate) fn is_zygo(b: &Value) -> bool {
-    b.get("type").and_then(Value::as_str) == Some("thinking")
-        && b.get("signature").and_then(Value::as_str).is_some_and(|s| s.starts_with(PREFIX))
+    b.get("type").and_then(Value::as_str) == Some("thinking") && b.get("signature").and_then(Value::as_str).is_some_and(|s| s.starts_with(PREFIX))
 }
 
 /// Toward `anthropic`: a copy without zygo blocks and without assistant messages left empty, and the count; `None`
 /// when there is none.
 pub fn without_zygo_thinking(req: &Value) -> Option<(Value, u32)> {
     let msgs = req.get("messages")?.as_array()?;
-    let n: usize = msgs
-        .iter()
-        .filter_map(|m| m.get("content").and_then(Value::as_array))
-        .map(|c| c.iter().filter(|b| is_zygo(b)).count())
-        .sum();
+    let n: usize = msgs.iter().filter_map(|m| m.get("content").and_then(Value::as_array)).map(|c| c.iter().filter(|b| is_zygo(b)).count()).sum();
     if n == 0 {
         return None;
     }

@@ -1,14 +1,15 @@
 use std::path::PathBuf;
-use zygo_results::Kind;
 use zygo_results::kind::sniff;
 use zygo_results::shape::kind_view::kind_view;
 use zygo_results::shape::runner::libtest;
-use zygo_results::view::{SHAPED_MARKER_ROOM, VIEW_CAP_BYTES};
 use zygo_results::shape::{self, clean::clean, command::parse, ShapeInput, Shaped, Shaper, Step, SHAPE_MAX_BYTES};
+use zygo_results::view::{SHAPED_MARKER_ROOM, VIEW_CAP_BYTES};
+use zygo_results::Kind;
 use Step::{ColorCodesRemoved as Color, ProgressLinesRemoved as Progress, RepeatedLinesCounted as Counted};
 
 const T: u64 = 16384; // `trim_threshold_bytes` default
-const DIFF: &str = "\x1b[1mdiff --git a/f b/f\x1b[0m\n--- a/f\n+++ b/f\n@@ -1 +1,3 @@\n-old\r\n\x1b[32m+x\x1b[0m\n\x1b[32m+x\x1b[0m\n\x1b[32m+x\x1b[0m\n";
+const DIFF: &str =
+    "\x1b[1mdiff --git a/f b/f\x1b[0m\n--- a/f\n+++ b/f\n@@ -1 +1,3 @@\n-old\r\n\x1b[32m+x\x1b[0m\n\x1b[32m+x\x1b[0m\n\x1b[32m+x\x1b[0m\n";
 const DIFF_PLAIN: &str = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1,3 @@\n-old\r\n+x\n+x\n+x\n";
 const JSON: &str = "[\n  \x1b[0;39m1\x1b[0m,\n  1,\n  1,\n  1\n]\n";
 const JSON_PLAIN: &str = "[\n  1,\n  1,\n  1,\n  1\n]\n";
@@ -38,8 +39,7 @@ fn walk_ok(raw: &str, reuse: bool, out: &str) -> bool {
             i += 1;
             continue;
         }
-        let counted = line.strip_suffix(" times]").and_then(|l| l.rsplit_once(" [repeated "))
-            .and_then(|(b, d)| Some((b, d.parse::<usize>().ok()?)));
+        let counted = line.strip_suffix(" times]").and_then(|l| l.rsplit_once(" [repeated ")).and_then(|(b, d)| Some((b, d.parse::<usize>().ok()?)));
         match counted {
             Some((base, n)) if n > 0 && src.get(i..i + n).is_some_and(|run| run.iter().all(|l| *l == base)) => i += n,
             _ => return false,
@@ -220,7 +220,13 @@ fn kind_view_not_run_at_the_threshold() {
 #[test]
 fn kind_view_follows_clean() {
     let raw: String = (1..=60)
-        .map(|i| if i == 30 { "\x1b[31m2026-11-25 10:30:00 ERROR boom\x1b[0m\n".to_string() } else { format!("\x1b[2m2026-11-25 10:{i:02}:00 INFO step {i}\x1b[0m\n") })
+        .map(|i| {
+            if i == 30 {
+                "\x1b[31m2026-11-25 10:30:00 ERROR boom\x1b[0m\n".to_string()
+            } else {
+                format!("\x1b[2m2026-11-25 10:{i:02}:00 INFO step {i}\x1b[0m\n")
+            }
+        })
         .collect();
     let out = shape::run(&raw, &input(None, Kind::Log, 100));
     assert_eq!(out.steps, vec![Color, Step::LogErrorsKept]);
@@ -250,7 +256,12 @@ fn no_kind_view_for_jsonl_tree_text() {
 fn small_diff_over_threshold_gets_no_kind_view() {
     // R1: a 5-file diff of about 3.3 KB; the list and marker would make the view larger than the text
     let raw: String = (0..5)
-        .map(|i| format!("diff --git a/f{i} b/f{i}\n--- a/f{i}\n+++ b/f{i}\n@@ -1,30 +1,30 @@\n{}", (0..30).map(|j| format!(" context line {j:02} here\n")).collect::<String>()))
+        .map(|i| {
+            format!(
+                "diff --git a/f{i} b/f{i}\n--- a/f{i}\n+++ b/f{i}\n@@ -1,30 +1,30 @@\n{}",
+                (0..30).map(|j| format!(" context line {j:02} here\n")).collect::<String>()
+            )
+        })
         .collect();
     assert!((3000..3700).contains(&raw.len()), "{}", raw.len());
     let out = shape::run(&raw, &input(None, Kind::Diff, 1000));
@@ -276,7 +287,12 @@ fn runner_view_runs_below_the_threshold() {
     let raw = raw_text("libtest", "passing");
     for cmd in ["cargo test", "cargo +nightly test", "cargo test || true", "make test", "just test"] {
         let out = shape::run(&raw, &input(Some(cmd), Kind::Text, T));
-        let want = Shaped { text: libtest(&raw).unwrap().0, steps: vec![Step::PassedTestsHidden, Step::BuildProgressHidden], shaper: Some(Shaper::Libtest), size_view: false };
+        let want = Shaped {
+            text: libtest(&raw).unwrap().0,
+            steps: vec![Step::PassedTestsHidden, Step::BuildProgressHidden],
+            shaper: Some(Shaper::Libtest),
+            size_view: false,
+        };
         assert_eq!(out, want, "{cmd}");
     }
 }

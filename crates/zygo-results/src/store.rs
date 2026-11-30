@@ -66,7 +66,7 @@ impl Store {
             lines: String::from_utf8_lossy(bytes).lines().count() as u64,
             kind: kind::sniff(bytes),
             created_at: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
-            session: session.filter(|s| !s.is_empty()).map(str::to_owned),     // O§6.4: an empty id is no session
+            session: session.filter(|s| !s.is_empty()).map(str::to_owned), // O§6.4: an empty id is no session
         };
         let raw = dir.join(&id);
         let tmp = dir.join(format!("{id}.tmp"));
@@ -81,8 +81,16 @@ impl Store {
             let _ = std::fs::remove_file(&raw);
             return Err(e);
         }
-        Ok(Stored { id, tool: meta.tool, bytes: meta.bytes, lines: meta.lines, kind: meta.kind, created_at: meta.created_at,
-            session: meta.session, data: bytes.to_vec() })
+        Ok(Stored {
+            id,
+            tool: meta.tool,
+            bytes: meta.bytes,
+            lines: meta.lines,
+            kind: meta.kind,
+            created_at: meta.created_at,
+            session: meta.session,
+            data: bytes.to_vec(),
+        })
     }
 
     pub fn get(dir: &Path, id: &str) -> anyhow::Result<Stored> {
@@ -91,9 +99,18 @@ impl Store {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .ok_or_else(|| anyhow::anyhow!("no result with id {id}"))?;
-        let data = std::fs::read(dir.join(id)).ok().filter(|d| d.len() as u64 == meta.bytes).ok_or_else(|| anyhow::anyhow!("no result with id {id}"))?;
-        Ok(Stored { id: id.to_string(), tool: meta.tool, bytes: meta.bytes, lines: meta.lines, kind: meta.kind,
-            created_at: meta.created_at, session: meta.session, data })
+        let data =
+            std::fs::read(dir.join(id)).ok().filter(|d| d.len() as u64 == meta.bytes).ok_or_else(|| anyhow::anyhow!("no result with id {id}"))?;
+        Ok(Stored {
+            id: id.to_string(),
+            tool: meta.tool,
+            bytes: meta.bytes,
+            lines: meta.lines,
+            kind: meta.kind,
+            created_at: meta.created_at,
+            session: meta.session,
+            data,
+        })
     }
 }
 

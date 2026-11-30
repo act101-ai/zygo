@@ -47,11 +47,17 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// The `--plugin-dir` list, embedded plugin first.
-    pub fn plugin_dirs(&self) -> Vec<PathBuf> { self.plugins.iter().filter_map(|p| p.dir.clone()).collect() }
+    pub fn plugin_dirs(&self) -> Vec<PathBuf> {
+        self.plugins.iter().filter_map(|p| p.dir.clone()).collect()
+    }
 }
 
 #[derive(Debug, Clone)]
-pub struct DeliveredPlugin { pub id: PluginId, pub entry: StoredEntry, pub dir: PathBuf }
+pub struct DeliveredPlugin {
+    pub id: PluginId,
+    pub entry: StoredEntry,
+    pub dir: PathBuf,
+}
 
 /// Approved, intact, selected plugins. `lock` is the shared store lock: read the files only while it is held.
 #[derive(Debug)]
@@ -86,11 +92,15 @@ fn deliver(paths: &Paths, sel: &Selection, deadline: Instant) -> anyhow::Result<
 /// D1 over `state`, read while `lock` (kept in the result) is held.
 pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, lock: StoreLock) -> Delivered {
     let mut d = Delivered { plugins: vec![], lines: vec![], details: vec![], lock };
-    if matches!(state.manifest, ManifestState::Invalid(_)) { d.details.push(MANIFEST_INVALID.into()); }
+    if matches!(state.manifest, ManifestState::Invalid(_)) {
+        d.details.push(MANIFEST_INVALID.into());
+    }
     let mut names: Vec<(String, String)> = vec![];
     for id in &sel.selected {
         let Some(p) = state.plugins.iter().find(|p| p.entry.marketplace == id.marketplace && p.entry.plugin == id.plugin) else { continue };
-        if sel.sources.get(&id.marketplace) != Some(&p.source) { continue; }
+        if sel.sources.get(&id.marketplace) != Some(&p.source) {
+            continue;
+        }
         if !p.intact {
             d.details.push(format!("plugin {id}: store copy differs from its manifest; run zygo plugins sync"));
             continue;
@@ -125,9 +135,19 @@ pub(crate) fn parts<'a>(files: impl Iterator<Item = &'a str>) -> (Vec<String>, V
     for f in files {
         let segs: Vec<&str> = f.split('/').collect();
         match segs.as_slice() {
-            ["skills", name, "SKILL.md"] => { skills.insert(name.to_string()); }
-            ["agents", file] => { if let Some(n) = file.strip_suffix(".md") { agents.insert(n.to_string()); } }
-            ["commands", file] => { if let Some(n) = file.strip_suffix(".md") { commands.insert(n.to_string()); } }
+            ["skills", name, "SKILL.md"] => {
+                skills.insert(name.to_string());
+            }
+            ["agents", file] => {
+                if let Some(n) = file.strip_suffix(".md") {
+                    agents.insert(n.to_string());
+                }
+            }
+            ["commands", file] => {
+                if let Some(n) = file.strip_suffix(".md") {
+                    commands.insert(n.to_string());
+                }
+            }
             _ => {}
         }
     }
@@ -136,7 +156,9 @@ pub(crate) fn parts<'a>(files: impl Iterator<Item = &'a str>) -> (Vec<String>, V
 
 fn write_file(dest: &Path, rel: &str, bytes: &[u8], exec: bool) -> anyhow::Result<()> {
     let p = rel.split('/').fold(dest.to_path_buf(), |p, s| p.join(s));
-    if let Some(d) = p.parent() { std::fs::create_dir_all(d).with_context(|| d.display().to_string())?; }
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).with_context(|| d.display().to_string())?;
+    }
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
@@ -176,7 +198,9 @@ pub fn command_found(command: &str, plugin_root: &Path, search_path: Option<&OsS
         return std::fs::metadata(path).is_ok_and(|m| m.is_file() && executable(&m));
     }
     let entries: Vec<PathBuf> = search_path.map(|s| std::env::split_paths(s).filter(|p| p.is_absolute()).collect()).unwrap_or_default();
-    if path.components().count() == 1 && entries.is_empty() { return false; }
+    if path.components().count() == 1 && entries.is_empty() {
+        return false;
+    }
     which::which_in(&expanded, std::env::join_paths(entries).ok(), plugin_root).is_ok()
 }
 
@@ -186,11 +210,17 @@ fn executable(m: &std::fs::Metadata) -> bool {
     m.permissions().mode() & 0o111 != 0
 }
 #[cfg(not(unix))]
-fn executable(_m: &std::fs::Metadata) -> bool { true }
+fn executable(_m: &std::fs::Metadata) -> bool {
+    true
+}
 
 /// The servers object of a `.mcp.json` value: `mcpServers`, or the top-level map.
 fn servers_mut(v: &mut Value) -> Option<&mut Map<String, Value>> {
-    if v.get("mcpServers").is_some_and(Value::is_object) { v.get_mut("mcpServers")?.as_object_mut() } else { v.as_object_mut() }
+    if v.get("mcpServers").is_some_and(Value::is_object) {
+        v.get_mut("mcpServers")?.as_object_mut()
+    } else {
+        v.as_object_mut()
+    }
 }
 
 /// The server names of a `.mcp.json` (empty when it is not JSON).
@@ -199,7 +229,11 @@ pub(crate) fn server_names(bytes: &[u8]) -> Vec<String> {
     servers_mut(&mut v).map(|m| m.keys().cloned().collect()).unwrap_or_default()
 }
 
-pub(crate) struct Filtered { pub missing: Vec<(String, String)>, pub kept: Vec<String>, pub rewritten: Option<Vec<u8>> }
+pub(crate) struct Filtered {
+    pub missing: Vec<(String, String)>,
+    pub kept: Vec<String>,
+    pub rewritten: Option<Vec<u8>>,
+}
 
 /// The `.mcp.json` `bytes` of the plugin at `plugin_root`: the servers whose command is not found are listed and
 /// removed from `rewritten` (`None` when none is removed or the rewrite fails).
@@ -248,7 +282,10 @@ fn write_plugin(paths: &Paths, p: &DeliveredPlugin, dest: &Path, search_path: Op
     let mut mcp = None;
     for (rel, fe) in &p.entry.files {
         let bytes = store::read_verified(&paths.plugin_store, &p.entry, rel).map_err(|_| true)?;
-        if rel == MCP { mcp = Some((bytes, fe.exec)); continue; }
+        if rel == MCP {
+            mcp = Some((bytes, fe.exec));
+            continue;
+        }
         write_file(dest, rel, &bytes, fe.exec).map_err(|_| false)?;
     }
     let Some((bytes, exec)) = mcp else { return Ok(Filtered { missing: vec![], kept: vec![], rewritten: None }) };
@@ -260,8 +297,14 @@ fn write_plugin(paths: &Paths, p: &DeliveredPlugin, dest: &Path, search_path: Op
 
 /// D3: `<session>/plugins` cleared, the embedded plugin first, then (under the shared store lock) one dir per
 /// delivered plugin. `Ok` whenever the embedded plugin was written.
-pub fn snapshot_in(paths: &Paths, session_dir: &Path, agent: Agent, sel: &Selection, search_path: Option<&OsStr>,
-    deadline: Instant) -> anyhow::Result<Snapshot> {
+pub fn snapshot_in(
+    paths: &Paths,
+    session_dir: &Path,
+    agent: Agent,
+    sel: &Selection,
+    search_path: Option<&OsStr>,
+    deadline: Instant,
+) -> anyhow::Result<Snapshot> {
     if agent.spec().plugin_form != PluginForm::Snapshot {
         let name = agent.spec().name;
         bail!("{name} delivery is made by the {name} adapter; use delivered_in");
@@ -271,10 +314,18 @@ pub fn snapshot_in(paths: &Paths, session_dir: &Path, agent: Agent, sel: &Select
     fresh_dir(&root)?;
     let own = root.join(embedded::NAME);
     let files = embedded::files();
-    for (rel, bytes) in &files { write_file(&own, rel, bytes, false)?; }
+    for (rel, bytes) in &files {
+        write_file(&own, rel, bytes, false)?;
+    }
     let (skills, agents, commands) = parts(files.iter().map(|(n, _)| n.as_str()));
     snap.plugins.push(SnapshotPlugin {
-        marketplace: "embedded".into(), name: embedded::NAME.into(), dir: Some(own), skills, agents, commands, mcp: vec![],
+        marketplace: "embedded".into(),
+        name: embedded::NAME.into(),
+        dir: Some(own),
+        skills,
+        agents,
+        commands,
+        mcp: vec![],
     });
 
     let delivered = match deliver(paths, sel, deadline) {
@@ -311,7 +362,9 @@ pub fn snapshot_in(paths: &Paths, session_dir: &Path, agent: Agent, sel: &Select
         let home = homepage(&dest);
         let mut seen: Vec<&str> = vec![];
         for (_, c) in &f.missing {
-            if seen.contains(&c.as_str()) { continue; }
+            if seen.contains(&c.as_str()) {
+                continue;
+            }
             seen.push(c);
             missing_lines.push(match &home {
                 Some(h) => format!("plugin {}: {} not found ({})", p.id, zygo_core::esc(c), zygo_core::esc(h)),
@@ -320,10 +373,18 @@ pub fn snapshot_in(paths: &Paths, session_dir: &Path, agent: Agent, sel: &Select
         }
         let (skills, agents, commands) = parts(p.entry.files.keys().map(String::as_str));
         snap.plugins.push(SnapshotPlugin {
-            marketplace: p.id.marketplace.clone(), name: p.id.plugin.clone(), dir: Some(dest), skills, agents, commands, mcp: f.kept,
+            marketplace: p.id.marketplace.clone(),
+            name: p.id.plugin.clone(),
+            dir: Some(dest),
+            skills,
+            agents,
+            commands,
+            mcp: f.kept,
         });
     }
     snap.lines.extend(missing_lines);
-    if !snap.details.is_empty() { snap.lines.push(PARTIAL.into()); }
+    if !snap.details.is_empty() {
+        snap.lines.push(PARTIAL.into());
+    }
     Ok(snap)
 }

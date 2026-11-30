@@ -348,7 +348,10 @@ fn workspace_mail_stop_block_bytes() {
     // "reason": delivery_line(n)}).
     let w = member("claude-code");
     put_new(&w, 2);
-    assert_eq!(ws(&w, "stop", &fixture("Stop-main")).as_deref(), Some(r#"{"decision":"block","reason":"zygo: 2 new messages; read them with mail_read"}"#));
+    assert_eq!(
+        ws(&w, "stop", &fixture("Stop-main")).as_deref(),
+        Some(r#"{"decision":"block","reason":"zygo: 2 new messages; read them with mail_read"}"#)
+    );
 }
 
 #[test]
@@ -469,7 +472,10 @@ mod work {
         // 523402a0 `guards.rs:154`: json!({"hookSpecificOutput": {"hookEventName": hook_event, "permissionDecision":
         // "deny", "permissionDecisionReason": t}}); `guards.rs:155`: json!({"hookSpecificOutput": {"hookEventName":
         // hook_event, "additionalContext": t}}); hook_event = "PreToolUse" (`guards.rs:119`).
-        let deny = format!(r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":{}}}}}"#, q(OUTPUT));
+        let deny = format!(
+            r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":{}}}}}"#,
+            q(OUTPUT)
+        );
         let context = format!(r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","additionalContext":{}}}}}"#, q(OUTPUT));
         for id in CLIENTS {
             for (level, want) in [("enforce", &deny), ("notify", &context)] {

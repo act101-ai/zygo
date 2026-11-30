@@ -38,8 +38,7 @@ pub fn due(wt: &Path, base: &str, own_ack_len: usize, forced: bool, deadline: In
         return Ok(true);
     }
     let max = format!("--max-count={COMMITS_DUE}");
-    let w = crate::git::run(wt, &["rev-list", "--count", &max, base, "--"], deadline)
-        .map_err(|e| BranchError::Git(e, "rev-list"))?;
+    let w = crate::git::run(wt, &["rev-list", "--count", &max, base, "--"], deadline).map_err(|e| BranchError::Git(e, "rev-list"))?;
     let failed = BranchError::Git(RunError::Failed, "rev-list");
     if !w.ok {
         return Err(failed);
@@ -65,14 +64,15 @@ pub fn removable(e: &Entry) -> bool {
 /// the marker (S-C3); else `Refused("branch")` or `Refused("marker")`. The push has `base` as lease: a lease that
 /// failed at every push URL is `LeaseLost`; a push that some URL took and another did not is `Split`; any other failed
 /// push is `Git(Failed, "push")`.
-pub fn run(wt: &Path, remote: &str, branch: &str, base: &str, meta: &TipMeta, deadline: Instant)
-    -> Result<Pruned, BranchError> {
-    let acked: BTreeMap<&str, &BTreeSet<Ulid>> = meta.acks.iter()
-        .filter_map(|(h, r)| r.value.as_ref().ok().map(|a| (h.as_str(), &a.imported)))
-        .collect();
+pub fn run(wt: &Path, remote: &str, branch: &str, base: &str, meta: &TipMeta, deadline: Instant) -> Result<Pruned, BranchError> {
+    let acked: BTreeMap<&str, &BTreeSet<Ulid>> =
+        meta.acks.iter().filter_map(|(h, r)| r.value.as_ref().ok().map(|a| (h.as_str(), &a.imported))).collect();
     let mut folders = Vec::new();
     branch::ls(wt, base, None, deadline, &mut |e| {
-        if e.kind == "tree" && let Some(a) = address::parse(&e.path) && acked.contains_key(a.host.as_str()) {
+        if e.kind == "tree"
+            && let Some(a) = address::parse(&e.path)
+            && acked.contains_key(a.host.as_str())
+        {
             folders.push((e.path, a.host));
         }
         Flow::Go

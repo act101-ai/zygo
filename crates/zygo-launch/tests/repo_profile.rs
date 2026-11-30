@@ -188,10 +188,8 @@ fn launch_any(
     git: Arc<dyn GitRunner + Send + Sync>,
     f: impl FnOnce(&mut LaunchOpts),
 ) -> (i32, String, Option<(Option<Profile>, SessionConfig, SessionView)>) {
-    let mut env = vec![
-        (OsString::from("PATH"), OsString::from(fx.root.join("bin"))),
-        (OsString::from("ACT_CONFIG_DIR"), OsString::from(fx.root.join("act"))),
-    ];
+    let mut env =
+        vec![(OsString::from("PATH"), OsString::from(fx.root.join("bin"))), (OsString::from("ACT_CONFIG_DIR"), OsString::from(fx.root.join("act")))];
     if cfg!(windows)
         && let Some(v) = std::env::var_os("SystemRoot")
     {
@@ -203,11 +201,8 @@ fn launch_any(
     o.stderr = Some(buf.clone());
     o.definition_git = Some(git);
     f(&mut o);
-    let stub = Stub {
-        program: std::env::current_exe().unwrap().display().to_string(),
-        refuse: fx.root.join("settings.json"),
-        seen: Mutex::new(None),
-    };
+    let stub =
+        Stub { program: std::env::current_exe().unwrap().display().to_string(), refuse: fx.root.join("settings.json"), seen: Mutex::new(None) };
     let code = Launcher::run(&stub, o).code;
     let err = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
     let seen = stub.seen.lock().unwrap().take();
@@ -357,10 +352,7 @@ fn passthrough_applies_no_profile_from_any_source() {
     h.shutdown();
     assert_eq!(code, 1, "{err}");
     assert!(seen.is_none());
-    assert_eq!(
-        err,
-        "zygo: profile team does not apply in passthrough\nzygo: session refused: passthrough is local mode only\n"
-    );
+    assert_eq!(err, "zygo: profile team does not apply in passthrough\nzygo: session refused: passthrough is local mode only\n");
     assert_eq!(rec.calls(), 0);
 }
 
@@ -380,12 +372,7 @@ fn files_without_the_name_print_not_found() {
     let fx = fx(&[("go", RUST)]);
     approve(&fx);
     let s = launch(&fx, Arc::new(Rec::default()), |o| o.profile = Some("rust".into()));
-    assert_eq!(
-        s.err.lines().filter(|l| *l == "zygo: profile rust not found; launching without it").count(),
-        1,
-        "{}",
-        s.err
-    );
+    assert_eq!(s.err.lines().filter(|l| *l == "zygo: profile rust not found; launching without it").count(), 1, "{}", s.err);
     assert_eq!(s.profile, None);
 }
 
@@ -444,10 +431,9 @@ fn default_profile_that_only_the_repository_has_is_read_and_applied() {
 fn invalid_name_reads_nothing_and_prints_not_found() {
     let fx = fx(&[("rust", RUST)]);
     approve(&fx);
-    for (name, line) in [
-        ("Foo_Bar", "zygo: profile Foo_Bar not found; launching without it"),
-        ("a\nb", "zygo: profile a\\nb not found; launching without it"),
-    ] {
+    for (name, line) in
+        [("Foo_Bar", "zygo: profile Foo_Bar not found; launching without it"), ("a\nb", "zygo: profile a\\nb not found; launching without it")]
+    {
         let rec = Arc::new(Rec::default());
         let s = launch(&fx, rec.clone(), |o| o.profile = Some(name.into()));
         assert_eq!(count(&s.err, line), 1, "{name:?}: {}", s.err);

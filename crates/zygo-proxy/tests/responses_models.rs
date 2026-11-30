@@ -126,10 +126,7 @@ fn other_openai_paths_served_or_404_openai_shape() {
     assert_eq!((s.as_u16(), json_of(&b)), (405, json!({"error":{"type":"zygo_method_not_allowed","message":"method not allowed"}})));
     // The Anthropic side keeps its shape.
     let (s, _, b) = h.get_as("anthropic/v1/rs8p", &[]);
-    assert_eq!(
-        (s.as_u16(), json_of(&b)),
-        (404, json!({"type":"error","error":{"type":"zygo_not_found","message":"no such route"}}))
-    );
+    assert_eq!((s.as_u16(), json_of(&b)), (404, json!({"type":"error","error":{"type":"zygo_not_found","message":"no such route"}})));
     assert_eq!(h.upstream_paths().len(), 1);
 }
 
@@ -172,9 +169,7 @@ fn models_with_profile_match_the_anthropic_list() {
     let ant = json_of(&b)["data"].as_array().unwrap().clone();
     // The role part of the Anthropic list (ids and descriptions) equals the OpenAI list; only catalog ids follow it.
     let pairs = |v: &[Value], id: &str| {
-        v.iter()
-            .map(|m| (m[id].as_str().unwrap().to_string(), m["description"].as_str().unwrap_or("").to_string()))
-            .collect::<Vec<_>>()
+        v.iter().map(|m| (m[id].as_str().unwrap().to_string(), m["description"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>()
     };
     let roles = pairs(&oai, "slug");
     assert_eq!(pairs(&ant[..roles.len()], "id"), roles);

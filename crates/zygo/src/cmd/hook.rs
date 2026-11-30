@@ -51,26 +51,16 @@ fn statusline_hud(_input: &HookInput) -> anyhow::Result<HookOutput> {
     let render_env = statusline::render::RenderEnv::from_env(&env, style);
     let (source, width) = statusline::data::width_source(&env, &statusline::width::tty_columns);
     statusline::data::log_width(&dir, source, width);
-    let data = statusline::data::collect(
-        Box::new(std::io::stdin()),
-        &dir.root,
-        &Paths::from_env(),
-        &env,
-        start + statusline::BOUND,
-    );
+    let data = statusline::data::collect(Box::new(std::io::stdin()), &dir.root, &Paths::from_env(), &env, start + statusline::BOUND);
     Ok(HookOutput::Text(statusline::render::render(&data, &render_env)))
 }
 
 /// `zygo hook prompt` (§17.1, W§9.1): the registered dispatcher, the paths and the real environment for
 /// `prompt::run_in_env`, which reads `ZYGO_WORKSPACE` only after a verb panicked (H1 attempt-2 review round 4, T2).
 fn prompt_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
-    zygo_hooks::prompt::run_in_env(
-        input,
-        zygo_core::hook::slash_dispatch(),
-        zygo_hooks::prompt::HOOK_DEADLINE,
-        &Paths::from_env(),
-        &|k| std::env::var_os(k),
-    )
+    zygo_hooks::prompt::run_in_env(input, zygo_core::hook::slash_dispatch(), zygo_hooks::prompt::HOOK_DEADLINE, &Paths::from_env(), &|k| {
+        std::env::var_os(k)
+    })
 }
 
 /// `zygo hook workspace --event <event>` (workspaces design W§9.1, H1 D18): the one place that reads the real
@@ -100,10 +90,7 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
                 return 0;
             }
         },
-        None => std::env::var("ZYGO_AGENT")
-            .ok()
-            .and_then(|a| Agent::from_str(&a).ok())
-            .unwrap_or(Agent::DEFAULT),
+        None => std::env::var("ZYGO_AGENT").ok().and_then(|a| Agent::from_str(&a).ok()).unwrap_or(Agent::DEFAULT),
     };
     let Some(hook) = TABLE.iter().find(|h| h.name == name) else {
         error_line(&format!("unknown hook `{name}`"));

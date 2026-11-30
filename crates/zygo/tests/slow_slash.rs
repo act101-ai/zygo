@@ -32,12 +32,20 @@ fn ctx(slash: bool) -> (VerbCtx, TempDir) {
     (with(&paths, slash), t)
 }
 
-fn with(paths: &Paths, slash: bool) -> VerbCtx { VerbCtx { slash, save: false, session_dir: None, paths: paths.clone() } }
+fn with(paths: &Paths, slash: bool) -> VerbCtx {
+    VerbCtx { slash, save: false, session_dir: None, paths: paths.clone() }
+}
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").env("GIT_CONFIG_GLOBAL", NULL).env("GIT_CONFIG_NOSYSTEM", "1")
+    let out = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", NULL)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
-        .arg("-C").arg(dir).args(args).output().unwrap();
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -51,8 +59,11 @@ fn write(dir: &Path, rel: &str, text: &str) {
 fn market(dir: &Path) -> String {
     std::fs::create_dir_all(dir).unwrap();
     git(dir, &["init", "-q", "-b", "main"]);
-    write(dir, ".claude-plugin/marketplace.json",
-        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}]}"#);
+    write(
+        dir,
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}]}"#,
+    );
     write(dir, "plugins/demo/.claude-plugin/plugin.json", r#"{"name":"demo","version":"1.0.0","description":"Demo plugin","license":"MIT"}"#);
     write(dir, "plugins/demo/skills/hello/SKILL.md", "---\nname: hello\ndescription: Says hello\n---\nSay hello.\n");
     write(dir, "plugins/demo/scripts/run.sh", "echo hi\n");
@@ -69,19 +80,25 @@ fn no_git(dir: &Path) -> SyncOpts {
 
 /// Every file under `dir` with its bytes, sorted, relative to `dir`.
 fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut v: Vec<_> = walkdir::WalkDir::new(dir).sort_by_file_name().into_iter().filter_map(Result::ok)
+    let mut v: Vec<_> = walkdir::WalkDir::new(dir)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_map(Result::ok)
         .filter(|e| e.file_type().is_file())
-        .map(|e| (e.path().strip_prefix(dir).unwrap().to_path_buf(), std::fs::read(e.path()).unwrap())).collect();
+        .map(|e| (e.path().strip_prefix(dir).unwrap().to_path_buf(), std::fs::read(e.path()).unwrap()))
+        .collect();
     v.sort();
     v
 }
 
 fn cfg_team(paths: &Paths, src: &str) {
-    std::fs::write(&paths.config_file,
-        format!("[[marketplace]]\nname = \"team\"\nsource = {}\nref = \"v1.0.0\"\n", toml::Value::String(src.into()))).unwrap();
+    std::fs::write(&paths.config_file, format!("[[marketplace]]\nname = \"team\"\nsource = {}\nref = \"v1.0.0\"\n", toml::Value::String(src.into())))
+        .unwrap();
 }
 
-fn args(a: &[&str]) -> Vec<String> { a.iter().map(|s| s.to_string()).collect() }
+fn args(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
 
 fn mk(c: &VerbCtx, a: &[&str], git: &SyncOpts) -> anyhow::Result<String> {
     run_io(c, &args(a), None, Some(toml::Table::new()), &mut Cursor::new(String::new()), &mut vec![], git)
@@ -96,8 +113,16 @@ fn fill_store(paths: &Paths, src: &str, dir: &Path) {
     let empty = dir.join("empty-gitconfig");
     std::fs::write(&empty, "").unwrap();
     let opts = SyncOpts { per_marketplace: WIDE, git_config_global: Some(empty), ..Default::default() };
-    let out = run_io(&with(paths, false), &args(&["add", src, "--enable", "demo"]), None, Some(toml::Table::new()),
-        &mut Cursor::new("n\n".to_string()), &mut vec![], &opts).unwrap();
+    let out = run_io(
+        &with(paths, false),
+        &args(&["add", src, "--enable", "demo"]),
+        None,
+        Some(toml::Table::new()),
+        &mut Cursor::new("n\n".to_string()),
+        &mut vec![],
+        &opts,
+    )
+    .unwrap();
     assert!(out.contains("not approved"), "{out}");
 }
 
@@ -118,7 +143,8 @@ fn slash_marketplace_update_replies_with_the_shell_command() {
     let src = market(&t.path().join("origin"));
     cfg_team(&c.paths, &src);
     let before = snapshot(t.path());
-    for (a, want) in [(&["update"][..], "update"), (&["update", "team"], "update team"), (&["update", "--all", "--accept"], "update --all --accept")] {
+    for (a, want) in [(&["update"][..], "update"), (&["update", "team"], "update team"), (&["update", "--all", "--accept"], "update --all --accept")]
+    {
         assert_eq!(mk(&c, a, &no_git(t.path())).unwrap(), format!("run in your shell: zygo marketplace {want}"));
         assert_eq!(snapshot(t.path()), before);
     }
@@ -152,7 +178,11 @@ fn slash_plugins_enable_of_a_stored_plugin_lists_the_code_without_syncing() {
     let (c, t) = ctx(true);
     let src = market(&t.path().join("origin"));
     fill_store(&c.paths, &src, t.path());
-    let state = || { let mut v = snapshot(&c.paths.cache_dir); v.extend(snapshot(&c.paths.data_dir)); v };
+    let state = || {
+        let mut v = snapshot(&c.paths.cache_dir);
+        v.extend(snapshot(&c.paths.data_dir));
+        v
+    };
     let before = state();
     let out = plug(&c, &["enable", "team:demo"]).unwrap();
     assert!(out.starts_with("enabled team:demo\n"), "{out}");

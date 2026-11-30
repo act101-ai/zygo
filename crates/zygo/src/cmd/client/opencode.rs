@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use clap::Args;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
-use zygo_launch::env::Env;
 use zygo_launch::client::adapter_for;
+use zygo_launch::env::Env;
 use zygo_launch::LaunchOpts;
 use zygo_workspace::state::MemberRecord;
 
@@ -187,10 +187,7 @@ mod tests {
 
     #[test]
     fn bad_compact_text() {
-        assert_eq!(
-            bad_compact("opencode", "on"),
-            "zygo opencode: bad --compact value `on`: use <tokens>, <n>k or <n>m from 100k to 10m, or off"
-        );
+        assert_eq!(bad_compact("opencode", "on"), "zygo opencode: bad --compact value `on`: use <tokens>, <n>k or <n>m from 100k to 10m, or off");
     }
 
     #[test]

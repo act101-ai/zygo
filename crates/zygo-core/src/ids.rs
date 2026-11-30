@@ -30,9 +30,7 @@ pub fn valid_member_name(s: &str) -> bool {
     let b = s.as_bytes();
     matches!(b.first(), Some(b'a'..=b'z'))
         && b.len() <= 32
-        && b[1..]
-            .iter()
-            .all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+        && b[1..].iter().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'))
         && !reserved_member_name(s)
 }
 

@@ -3,14 +3,22 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
-use std::sync::LazyLock;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Rule {
-    Malformed, BadName, NameNotDir, BadDescription, BadVersion, VersionMismatch,
-    FileTooLarge, PluginTooLarge, Symlink, PathOutside,
+    Malformed,
+    BadName,
+    NameNotDir,
+    BadDescription,
+    BadVersion,
+    VersionMismatch,
+    FileTooLarge,
+    PluginTooLarge,
+    Symlink,
+    PathOutside,
 }
 impl Rule {
     pub fn as_str(&self) -> &'static str {
@@ -30,12 +38,22 @@ impl Rule {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Violation { pub rule: Rule, pub path: String, pub detail: String }
+pub struct Violation {
+    pub rule: Rule,
+    pub path: String,
+    pub detail: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CodeKind {
-    McpServer, LspServer, HookCommand, File, InlineShell, ShellBlock,
-    FrontmatterHooks, FrontmatterAllowedTools,
+    McpServer,
+    LspServer,
+    HookCommand,
+    File,
+    InlineShell,
+    ShellBlock,
+    FrontmatterHooks,
+    FrontmatterAllowedTools,
 }
 impl CodeKind {
     pub fn as_str(&self) -> &'static str {
@@ -54,7 +72,13 @@ impl CodeKind {
 
 /// Field order = sort order. `line` is display only.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CodeItem { pub path: String, pub kind: CodeKind, pub name: String, pub data: Vec<u8>, pub line: Option<u32> }
+pub struct CodeItem {
+    pub path: String,
+    pub kind: CodeKind,
+    pub name: String,
+    pub data: Vec<u8>,
+    pub line: Option<u32>,
+}
 
 #[derive(Debug, Clone)]
 pub struct PluginReport {
@@ -69,7 +93,9 @@ pub struct PluginReport {
     pub total_bytes: u64,
 }
 impl PluginReport {
-    pub fn ok(&self) -> bool { self.violations.is_empty() }
+    pub fn ok(&self) -> bool {
+        self.violations.is_empty()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -81,27 +107,49 @@ pub struct CheckReport {
     pub warnings: Vec<String>,
 }
 impl CheckReport {
-    pub fn ok(&self) -> bool { self.violations.is_empty() && self.plugins.iter().all(|p| p.ok()) }
+    pub fn ok(&self) -> bool {
+        self.violations.is_empty() && self.plugins.iter().all(|p| p.ok())
+    }
 
     pub fn render(&self) -> String {
         let mut out = String::new();
-        if let Some(m) = &self.marketplace { out.push_str(&format!("marketplace {}\n", esc(m))); }
-        for w in &self.warnings { out.push_str(&format!("warning {}\n", esc(w))); }
-        for v in &self.violations { out.push_str(&format!("{}\n", violation_line(v))); }
-        for s in &self.skipped { out.push_str(&format!("skipped {}: source is not a relative path\n", esc(s))); }
+        if let Some(m) = &self.marketplace {
+            out.push_str(&format!("marketplace {}\n", esc(m)));
+        }
+        for w in &self.warnings {
+            out.push_str(&format!("warning {}\n", esc(w)));
+        }
+        for v in &self.violations {
+            out.push_str(&format!("{}\n", violation_line(v)));
+        }
+        for s in &self.skipped {
+            out.push_str(&format!("skipped {}: source is not a relative path\n", esc(s)));
+        }
         for p in &self.plugins {
             let n = p.violations.len();
-            let status = match n { 0 => "ok".to_string(), 1 => "1 violation".to_string(), n => format!("{n} violations") };
+            let status = match n {
+                0 => "ok".to_string(),
+                1 => "1 violation".to_string(),
+                n => format!("{n} violations"),
+            };
             out.push_str(&format!("plugin {} {}: {status}\n", esc(&p.name), esc(&p.version)));
-            for v in &p.violations { out.push_str(&format!("  {}\n", violation_line(v))); }
+            for v in &p.violations {
+                out.push_str(&format!("  {}\n", violation_line(v)));
+            }
             for c in &p.code {
                 let mut head = format!("  code {} {}", c.kind.as_str(), esc(&c.path));
-                if !c.name.is_empty() { head.push_str(&format!(" {}", esc(&c.name))); }
-                if let Some(l) = c.line { head.push_str(&format!(":{l}")); }
+                if !c.name.is_empty() {
+                    head.push_str(&format!(" {}", esc(&c.name)));
+                }
+                if let Some(l) = c.line {
+                    head.push_str(&format!(":{l}"));
+                }
                 let shown = shown(c);
                 let mut lines = shown.split('\n');
                 out.push_str(&format!("{head}: {}\n", esc(lines.next().unwrap_or(""))));
-                for l in lines { out.push_str(&format!("      {}\n", esc(l))); }
+                for l in lines {
+                    out.push_str(&format!("      {}\n", esc(l)));
+                }
             }
             match &p.digest {
                 Some(d) => out.push_str(&format!("  digest {d}\n")),
@@ -112,7 +160,9 @@ impl CheckReport {
     }
 }
 
-fn violation_line(v: &Violation) -> String { format!("violation {} {}: {}", v.rule.as_str(), esc(&v.path), esc(&v.detail)) }
+fn violation_line(v: &Violation) -> String {
+    format!("violation {} {}: {}", v.rule.as_str(), esc(&v.path), esc(&v.detail))
+}
 
 /// The text `render()` shows for an item: a file's size, a server without its env values, else the data.
 fn shown(c: &CodeItem) -> String {
@@ -139,16 +189,18 @@ fn viol(rule: Rule, path: &str, detail: impl Into<String>) -> Violation {
 const MARKETPLACE_JSON: &str = ".claude-plugin/marketplace.json";
 const PLUGIN_JSON: &str = ".claude-plugin/plugin.json";
 /// The plugin parts §15.1 copies to the store.
-const PARTS: &[&str] = &[
-    PLUGIN_JSON, "skills", "agents", "commands", "hooks/hooks.json", ".mcp.json", ".lsp.json", "scripts", "bin",
-    "opencode/plugin.js",
-];
+const PARTS: &[&str] =
+    &[PLUGIN_JSON, "skills", "agents", "commands", "hooks/hooks.json", ".mcp.json", ".lsp.json", "scripts", "bin", "opencode/plugin.js"];
 
 /// Check a marketplace or single-plugin directory.
-pub fn check_dir(dir: &Path) -> CheckReport { check_dir_by(dir, Instant::now() + Duration::from_secs(2)) }
+pub fn check_dir(dir: &Path) -> CheckReport {
+    check_dir_by(dir, Instant::now() + Duration::from_secs(2))
+}
 
 /// `check_dir` with its git call bounded by `min(2 s, deadline)`.
-pub fn check_dir_by(dir: &Path, deadline: Instant) -> CheckReport { check_dir_modes(dir, deadline, None) }
+pub fn check_dir_by(dir: &Path, deadline: Instant) -> CheckReport {
+    check_dir_modes(dir, deadline, None)
+}
 
 /// `check_dir_by` with `Some(modes)` (`dir`-relative path → git index mode) used in place of the git call.
 pub fn check_dir_modes(dir: &Path, deadline: Instant, modes: Option<HashMap<String, String>>) -> CheckReport {
@@ -169,12 +221,14 @@ pub fn check_dir_modes(dir: &Path, deadline: Instant, modes: Option<HashMap<Stri
 }
 
 /// The check root and its git index (D6).
-struct Ctx { root: PathBuf, index: HashMap<String, String> }
+struct Ctx {
+    root: PathBuf,
+    index: HashMap<String, String>,
+}
 impl Ctx {
     /// D7: `key` (root-relative, `/`-separated) is a symlink on disk or in the git index.
     fn is_link(&self, key: &str) -> bool {
-        std::fs::symlink_metadata(self.root.join(key)).is_ok_and(|m| m.file_type().is_symlink())
-            || self.index.get(key).is_some_and(|m| m == "120000")
+        std::fs::symlink_metadata(self.root.join(key)).is_ok_and(|m| m.file_type().is_symlink()) || self.index.get(key).is_some_and(|m| m == "120000")
     }
 }
 
@@ -184,7 +238,9 @@ fn exists_exact(base: &Path, rel: &str) -> bool {
     let mut dir = base.to_path_buf();
     for seg in rel.split('/') {
         let Ok(rd) = std::fs::read_dir(&dir) else { return false };
-        if !rd.flatten().any(|e| e.file_name() == std::ffi::OsStr::new(seg)) { return false; }
+        if !rd.flatten().any(|e| e.file_name() == std::ffi::OsStr::new(seg)) {
+            return false;
+        }
         dir.push(seg);
     }
     true
@@ -204,27 +260,42 @@ pub fn git_modes(dir: &Path, deadline: Instant) -> Option<HashMap<String, String
 /// `git_modes` with a prepared git command (sync passes its program and global config).
 pub(crate) fn git_modes_by(mut c: std::process::Command, deadline: Instant) -> Option<HashMap<String, String>> {
     let deadline = deadline.min(Instant::now() + Duration::from_secs(2));
-    if Instant::now() >= deadline { return None; }
+    if Instant::now() >= deadline {
+        return None;
+    }
     c.args(["ls-files", "-s", "-z"]);
     let stdout = match crate::sync::run_bounded(c, deadline) {
         Ok(b) => b,
         Err(e) => return e.to_string().contains("not a git repository").then(HashMap::new),
     };
-    Some(String::from_utf8_lossy(&stdout).split('\0').filter_map(|rec| {
-        let (meta, path) = rec.split_once('\t')?;
-        Some((path.to_string(), meta.split(' ').next()?.to_string()))
-    }).collect())
+    Some(
+        String::from_utf8_lossy(&stdout)
+            .split('\0')
+            .filter_map(|rec| {
+                let (meta, path) = rec.split_once('\t')?;
+                Some((path.to_string(), meta.split(' ').next()?.to_string()))
+            })
+            .collect(),
+    )
 }
 
 /// `prefix/rel`, or `rel` when `prefix` is empty.
-fn join_rel(prefix: &str, rel: &str) -> String { if prefix.is_empty() { rel.to_string() } else { format!("{prefix}/{rel}") } }
+fn join_rel(prefix: &str, rel: &str) -> String {
+    if prefix.is_empty() {
+        rel.to_string()
+    } else {
+        format!("{prefix}/{rel}")
+    }
+}
 
 /// The first symlink among the cumulative prefixes of `rel` (`a`, `a/b`, …) under `prefix`.
 fn first_link(ctx: &Ctx, prefix: &str, rel: &str) -> Option<String> {
     let mut cur = String::new();
     for seg in rel.split('/') {
         cur = join_rel(&cur, seg);
-        if ctx.is_link(&join_rel(prefix, &cur)) { return Some(cur); }
+        if ctx.is_link(&join_rel(prefix, &cur)) {
+            return Some(cur);
+        }
     }
     None
 }
@@ -239,14 +310,18 @@ fn check_marketplace(ctx: &Ctx, r: &mut CheckReport) {
         Err(e) => return r.violations.push(viol(Rule::Malformed, MARKETPLACE_JSON, e)),
     };
     let mname = m.get("name").and_then(Value::as_str).unwrap_or("");
-    if !valid_name(mname) { r.violations.push(viol(Rule::BadName, MARKETPLACE_JSON, format!("marketplace name {mname:?}"))); }
+    if !valid_name(mname) {
+        r.violations.push(viol(Rule::BadName, MARKETPLACE_JSON, format!("marketplace name {mname:?}")));
+    }
     r.marketplace = Some(mname.to_string());
     let Some(entries) = m.get("plugins").and_then(Value::as_array) else {
         return r.violations.push(viol(Rule::Malformed, MARKETPLACE_JSON, "plugins is not an array"));
     };
     let entry_name = |e: &Value| e.get("name").and_then(Value::as_str).unwrap_or("").to_string();
     let mut seen: HashMap<String, usize> = HashMap::new();
-    for e in entries { *seen.entry(entry_name(e)).or_default() += 1; }
+    for e in entries {
+        *seen.entry(entry_name(e)).or_default() += 1;
+    }
     for e in entries {
         let name = entry_name(e);
         let source = match e.get("source").and_then(Value::as_str) {
@@ -261,16 +336,22 @@ fn check_marketplace(ctx: &Ctx, r: &mut CheckReport) {
             }
         };
         let prefix = segments(source).collect::<Vec<_>>().join("/");
-        if !prefix.is_empty() && let Some(l) = first_link(ctx, "", &prefix) {
+        if !prefix.is_empty()
+            && let Some(l) = first_link(ctx, "", &prefix)
+        {
             r.violations.push(viol(Rule::Symlink, &l, format!("plugin {name}: symlinks are refused")));
             continue;
         }
         let mut p = check_plugin(ctx, prefix);
-        if !valid_name(&name) { p.violations.push(viol(Rule::BadName, MARKETPLACE_JSON, format!("plugin entry name {name:?}"))); }
+        if !valid_name(&name) {
+            p.violations.push(viol(Rule::BadName, MARKETPLACE_JSON, format!("plugin entry name {name:?}")));
+        }
         if name != p.name {
             p.violations.push(viol(Rule::BadName, MARKETPLACE_JSON, format!("plugin entry name {name:?} is not plugin.json name {:?}", p.name)));
         }
-        if seen[&name] > 1 { p.violations.push(viol(Rule::BadName, MARKETPLACE_JSON, format!("plugin entry name {name:?} is listed more than once"))); }
+        if seen[&name] > 1 {
+            p.violations.push(viol(Rule::BadName, MARKETPLACE_JSON, format!("plugin entry name {name:?} is listed more than once")));
+        }
         if e.get("description").is_some_and(|d| !description_ok(d)) {
             p.violations.push(viol(Rule::BadDescription, MARKETPLACE_JSON, format!("plugin {name}: description is not 1-1024 characters")));
         }
@@ -278,8 +359,11 @@ fn check_marketplace(ctx: &Ctx, r: &mut CheckReport) {
             match v.as_str().map(semver::Version::parse) {
                 Some(Ok(ev)) => {
                     if semver::Version::parse(&p.version).is_ok_and(|pv| pv != ev) {
-                        p.violations.push(viol(Rule::VersionMismatch, MARKETPLACE_JSON,
-                            format!("plugin {name}: marketplace version {ev} is not plugin.json version {}", p.version)));
+                        p.violations.push(viol(
+                            Rule::VersionMismatch,
+                            MARKETPLACE_JSON,
+                            format!("plugin {name}: marketplace version {ev} is not plugin.json version {}", p.version),
+                        ));
                     }
                 }
                 _ => p.violations.push(viol(Rule::BadVersion, MARKETPLACE_JSON, format!("plugin {name}: version is not semver"))),
@@ -291,20 +375,30 @@ fn check_marketplace(ctx: &Ctx, r: &mut CheckReport) {
 
 /// 1–64 of `[a-z0-9-]`, no leading, trailing or double `-`.
 pub fn valid_name(s: &str) -> bool {
-    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && !s.starts_with('-') && !s.ends_with('-') && !s.contains("--")
+    (1..=64).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+        && !s.contains("--")
 }
 
-fn description_ok(v: &Value) -> bool { v.as_str().is_some_and(|d| (1..=1024).contains(&d.chars().count())) }
+fn description_ok(v: &Value) -> bool {
+    v.as_str().is_some_and(|d| (1..=1024).contains(&d.chars().count()))
+}
 
 /// One top-level frontmatter key and its scalar value.
-struct FmEntry { key: String, value: String }
+struct FmEntry {
+    key: String,
+    value: String,
+}
 
 /// The lines between a first `---` line (after an optional UTF-8 BOM) and the next `---` line; the first
 /// returned line is line 2 of the file. `None` without a block.
 fn frontmatter_lines(text: &str) -> Option<Vec<&str>> {
     let mut lines = text.strip_prefix('\u{FEFF}').unwrap_or(text).lines();
-    if lines.next().map(str::trim_end) != Some("---") { return None; }
+    if lines.next().map(str::trim_end) != Some("---") {
+        return None;
+    }
     let body: Vec<&str> = lines.collect();
     let end = body.iter().position(|l| l.trim_end() == "---")?;
     Some(body[..end].to_vec())
@@ -319,14 +413,27 @@ fn frontmatter(text: &str) -> Option<Vec<FmEntry>> {
     let mut i = 1;
     while i < end {
         let l = lines[i];
-        let Some((k, rest)) = l.split_once(':').filter(|_| !l.starts_with([' ', '\t'])) else { i += 1; continue };
+        let Some((k, rest)) = l.split_once(':').filter(|_| !l.starts_with([' ', '\t'])) else {
+            i += 1;
+            continue;
+        };
         let mut j = i + 1;
-        while j < end && lines[j].starts_with([' ', '\t']) { j += 1; }
+        while j < end && lines[j].starts_with([' ', '\t']) {
+            j += 1;
+        }
         let cont: Vec<&str> = lines[i + 1..j].iter().map(|c| c.trim()).collect();
         let rest = rest.trim();
-        let value = if rest.starts_with('>') { cont.join(" ") } else if rest.starts_with('|') { cont.join("\n") } else {
+        let value = if rest.starts_with('>') {
+            cont.join(" ")
+        } else if rest.starts_with('|') {
+            cont.join("\n")
+        } else {
             let q = rest.len() >= 2 && ((rest.starts_with('"') && rest.ends_with('"')) || (rest.starts_with('\'') && rest.ends_with('\'')));
-            if q { rest[1..rest.len() - 1].to_string() } else { rest.to_string() }
+            if q {
+                rest[1..rest.len() - 1].to_string()
+            } else {
+                rest.to_string()
+            }
         };
         out.push(FmEntry { key: k.trim().to_string(), value });
         i = j;
@@ -338,13 +445,17 @@ fn frontmatter(text: &str) -> Option<Vec<FmEntry>> {
 /// (any ASCII case) counts as outside: it names a repository's own data, never plugin content.
 fn outside(s: &str) -> bool {
     let b = s.as_bytes();
-    s.contains('\\') || s.starts_with('/') || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+    s.contains('\\')
+        || s.starts_with('/')
+        || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
         || s.split('/').any(|seg| seg == ".." || is_dot_git(seg))
         || s.split('/').any(windows_unsafe)
 }
 
 /// A path segment `.git` in any ASCII case.
-pub(crate) fn is_dot_git(seg: &str) -> bool { seg.eq_ignore_ascii_case(".git") }
+pub(crate) fn is_dot_git(seg: &str) -> bool {
+    seg.eq_ignore_ascii_case(".git")
+}
 
 /// A path segment Windows cannot use as a plain file name: the part before its first `.` is a reserved device
 /// name (`con`, `prn`, `aux`, `nul`, `com1`-`com9`, `lpt1`-`lpt9`, any ASCII case), or it contains `:`.
@@ -357,7 +468,9 @@ pub(crate) fn windows_unsafe(seg: &str) -> bool {
 }
 
 /// The `/`-separated segments of an inside path string, without `.` and empty segments.
-fn segments(s: &str) -> impl Iterator<Item = &str> { s.split('/').filter(|x| !x.is_empty() && *x != ".") }
+fn segments(s: &str) -> impl Iterator<Item = &str> {
+    s.split('/').filter(|x| !x.is_empty() && *x != ".")
+}
 
 fn read_json(p: &Path) -> Result<Value, String> {
     let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
@@ -366,10 +479,19 @@ fn read_json(p: &Path) -> Result<Value, String> {
 
 fn check_plugin(ctx: &Ctx, prefix: String) -> PluginReport {
     let mut dir = ctx.root.clone();
-    for seg in segments(&prefix) { dir.push(seg); }
+    for seg in segments(&prefix) {
+        dir.push(seg);
+    }
     let mut p = PluginReport {
-        name: String::new(), version: String::new(), license: None, dir, violations: vec![], code: vec![],
-        digest: None, copied: vec![], total_bytes: 0,
+        name: String::new(),
+        version: String::new(),
+        license: None,
+        dir,
+        violations: vec![],
+        code: vec![],
+        digest: None,
+        copied: vec![],
+        total_bytes: 0,
     };
     if let Some(l) = first_link(ctx, &prefix, PLUGIN_JSON) {
         p.violations.push(viol(Rule::Symlink, &l, "symlinks are refused"));
@@ -384,7 +506,9 @@ fn check_plugin(ctx: &Ctx, prefix: String) -> PluginReport {
     };
     p.name = pj.get("name").and_then(Value::as_str).unwrap_or("").to_string();
     p.version = pj.get("version").and_then(Value::as_str).unwrap_or("").to_string();
-    if !valid_name(&p.name) { p.violations.push(viol(Rule::BadName, PLUGIN_JSON, format!("plugin name {:?}", p.name))); }
+    if !valid_name(&p.name) {
+        p.violations.push(viol(Rule::BadName, PLUGIN_JSON, format!("plugin name {:?}", p.name)));
+    }
     if semver::Version::parse(&p.version).is_err() {
         p.violations.push(viol(Rule::BadVersion, PLUGIN_JSON, format!("version {:?} is not semver", p.version)));
     }
@@ -402,12 +526,16 @@ fn check_plugin(ctx: &Ctx, prefix: String) -> PluginReport {
     let roots = PARTS.iter().map(|s| s.to_string()).chain(named.iter().map(|(_, r)| r.clone())).filter(|r| !r.is_empty());
     for part in roots {
         let part = part.as_str();
-        if !ctx.index.contains_key(&join_rel(&prefix, part)) && !exists_exact(&p.dir, part) { continue; }
+        if !ctx.index.contains_key(&join_rel(&prefix, part)) && !exists_exact(&p.dir, part) {
+            continue;
+        }
         if let Some(l) = first_link(ctx, &prefix, part) {
             links.insert(l);
             continue;
         }
-        let walk = walkdir::WalkDir::new(p.dir.join(part)).follow_links(false).into_iter()
+        let walk = walkdir::WalkDir::new(p.dir.join(part))
+            .follow_links(false)
+            .into_iter()
             .filter_entry(|e| e.depth() == 0 || !e.file_name().to_str().is_some_and(is_dot_git));
         for e in walk {
             let e = match e {
@@ -429,7 +557,9 @@ fn check_plugin(ctx: &Ctx, prefix: String) -> PluginReport {
             }
         }
     }
-    for l in links { p.violations.push(viol(Rule::Symlink, &l, "symlinks are refused")); }
+    for l in links {
+        p.violations.push(viol(Rule::Symlink, &l, "symlinks are refused"));
+    }
     p.copied = copied.into_iter().collect();
 
     // D1, D9: limits count raw bytes as stored (§15.6 note); the copied files are read normalized.
@@ -467,9 +597,15 @@ fn check_plugin(ctx: &Ctx, prefix: String) -> PluginReport {
         if is_code_file(ctx, &join_rel(&prefix, rel), &p.dir.join(rel), rel) {
             p.code.push(CodeItem { path: rel.to_string(), kind: CodeKind::File, name: String::new(), data: bytes.clone(), line: None });
         }
-        let json_kind = if under(&hook_files, rel) { Some(CodeKind::HookCommand) }
-            else if under(&mcp_files, rel) { Some(CodeKind::McpServer) }
-            else if under(&lsp_files, rel) { Some(CodeKind::LspServer) } else { None };
+        let json_kind = if under(&hook_files, rel) {
+            Some(CodeKind::HookCommand)
+        } else if under(&mcp_files, rel) {
+            Some(CodeKind::McpServer)
+        } else if under(&lsp_files, rel) {
+            Some(CodeKind::LspServer)
+        } else {
+            None
+        };
         if let Some(kind) = json_kind {
             match serde_json::from_slice::<Value>(bytes) {
                 Ok(v) => {
@@ -480,13 +616,17 @@ fn check_plugin(ctx: &Ctx, prefix: String) -> PluginReport {
                 Err(e) => p.violations.push(viol(Rule::Malformed, rel, e.to_string())),
             }
         }
-        if rel.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("md")) { markdown_items(&mut p.code, rel, &text); }
+        if rel.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("md")) {
+            markdown_items(&mut p.code, rel, &text);
+        }
         if let Some(skill) = skill_roots.iter().find_map(|root| skill_dir(root, rel)) {
             check_skill(&mut p.violations, rel, skill, &text);
         }
     }
     for (key, kind) in [("hooks", CodeKind::HookCommand), ("mcpServers", CodeKind::McpServer), ("lspServers", CodeKind::LspServer)] {
-        if let Some(v) = pj.get(key).filter(|v| v.is_object()) { json_items(&mut p, PLUGIN_JSON, kind, v); }
+        if let Some(v) = pj.get(key).filter(|v| v.is_object()) {
+            json_items(&mut p, PLUGIN_JSON, kind, v);
+        }
     }
     // A copied file that a code item names by path is code too: one pass over all items, one over the files it adds.
     let by_path: HashMap<&str, &Vec<u8>> = files.iter().map(|(r, b)| (*r, b)).collect();
@@ -498,7 +638,9 @@ fn check_plugin(ctx: &Ctx, prefix: String) -> PluginReport {
             let base = if c.kind == CodeKind::File { c.path.rsplit_once('/').map_or("", |(d, _)| d) } else { "" };
             for t in ref_texts(c) {
                 for r in named_refs(&t, base) {
-                    if let Some(b) = by_path.get(r.as_str()) && code_files.insert(r.clone()) {
+                    if let Some(b) = by_path.get(r.as_str())
+                        && code_files.insert(r.clone())
+                    {
                         added.push(CodeItem { path: r, kind: CodeKind::File, name: String::new(), data: (*b).clone(), line: None });
                     }
                 }
@@ -508,7 +650,9 @@ fn check_plugin(ctx: &Ctx, prefix: String) -> PluginReport {
         scan = added;
     }
     p.code.sort();
-    if !p.code.is_empty() { p.digest = Some(code_digest(&p.code)); }
+    if !p.code.is_empty() {
+        p.digest = Some(code_digest(&p.code));
+    }
     p
 }
 
@@ -551,7 +695,9 @@ fn json_items(p: &mut PluginReport, rel: &str, kind: CodeKind, v: &Value) {
         let g = |k: &str| srv.get(k).cloned().unwrap_or(Value::Null);
         let args: Vec<&str> = srv.get("args").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         let command = srv.get("command").and_then(Value::as_str);
-        for x in command.into_iter().chain(args.iter().copied()) { check_root_refs(&mut p.violations, rel, x); }
+        for x in command.into_iter().chain(args.iter().copied()) {
+            check_root_refs(&mut p.violations, rel, x);
+        }
         let mut env: Vec<(&String, &Value)> = srv.get("env").and_then(Value::as_object).map(|m| m.iter().collect()).unwrap_or_default();
         env.sort_by_key(|kv| kv.0);
         let env: Vec<Value> = env.into_iter().map(|(k, v)| serde_json::json!([k, v])).collect();
@@ -585,7 +731,9 @@ fn markdown_items(code: &mut Vec<CodeItem>, rel: &str, text: &str) {
             item(CodeKind::ShellBlock, lines[i + 1..end].join("\n"), i);
             // Block lines are not prose: blank them before looking for spans.
             let stop = (end + 1).min(lines.len());
-            for l in &mut lines[i..stop] { *l = ""; }
+            for l in &mut lines[i..stop] {
+                *l = "";
+            }
             i = end + 1;
             continue;
         }
@@ -613,10 +761,13 @@ fn hook_commands(v: &Value) -> Vec<(String, &str)> {
             Value::Object(m) => {
                 let matcher = m.get("matcher").unwrap_or(matcher);
                 if m.get("type").and_then(Value::as_str) == Some("command")
-                    && let Some(c) = m.get("command").and_then(Value::as_str) {
+                    && let Some(c) = m.get("command").and_then(Value::as_str)
+                {
                     out.push((serde_json::json!([event, matcher]).to_string(), c));
                 }
-                for (k, x) in m { walk(x, if x.is_array() && k != "hooks" { k } else { event }, matcher, out); }
+                for (k, x) in m {
+                    walk(x, if x.is_array() && k != "hooks" { k } else { event }, matcher, out);
+                }
             }
             Value::Array(a) => a.iter().for_each(|x| walk(x, event, matcher, out)),
             _ => {}
@@ -628,18 +779,17 @@ fn hook_commands(v: &Value) -> Vec<(String, &str)> {
 
 /// `${CLAUDE_PLUGIN_ROOT}/<path>` or `$CLAUDE_PLUGIN_ROOT/<path>`, quotes allowed around the variable and the
 /// path; group 1 is the path up to whitespace, a quote or a shell operator.
-static ROOT_REF: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r#"\$(?:\{CLAUDE_PLUGIN_ROOT\}|CLAUDE_PLUGIN_ROOT\b)["']?/["']?([^\s"'`;|&<>()]*)"#).unwrap()
-});
+static ROOT_REF: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r#"\$(?:\{CLAUDE_PLUGIN_ROOT\}|CLAUDE_PLUGIN_ROOT\b)["']?/["']?([^\s"'`;|&<>()]*)"#).unwrap());
 /// `./<path>` at the start of a word; group 1 is the path.
-static DOT_REF: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r#"(?:^|[\s"'=(:;|&])\./([^\s"'`;|&<>()]+)"#).unwrap()
-});
+static DOT_REF: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r#"(?:^|[\s"'=(:;|&])\./([^\s"'`;|&<>()]+)"#).unwrap());
 
 /// D8: the path after each plugin-root reference must stay inside.
 fn check_root_refs(out: &mut Vec<Violation>, rel: &str, s: &str) {
     for c in ROOT_REF.captures_iter(s) {
-        if outside(&c[1]) { out.push(viol(Rule::PathOutside, rel, format!("{} is outside the plugin", &c[0]))); }
+        if outside(&c[1]) {
+            out.push(viol(Rule::PathOutside, rel, format!("{} is outside the plugin", &c[0])));
+        }
     }
 }
 
@@ -649,20 +799,28 @@ fn named_refs(text: &str, base: &str) -> Vec<String> {
     let mut out = vec![];
     let mut add = |s: &str| {
         for c in [s, s.trim_end_matches(['.', ',', ':'])] {
-            if !outside(c) { out.push(segments(c).collect::<Vec<_>>().join("/")); }
+            if !outside(c) {
+                out.push(segments(c).collect::<Vec<_>>().join("/"));
+            }
         }
     };
-    for c in ROOT_REF.captures_iter(text) { add(&c[1]); }
+    for c in ROOT_REF.captures_iter(text) {
+        add(&c[1]);
+    }
     for c in DOT_REF.captures_iter(text) {
         add(&c[1]);
-        if !base.is_empty() { add(&format!("{base}/{}", &c[1])); }
+        if !base.is_empty() {
+            add(&format!("{base}/{}", &c[1]));
+        }
     }
     out
 }
 
 /// The strings of an item that may name a file: a server's command and args, else the item's text.
 fn ref_texts(c: &CodeItem) -> Vec<String> {
-    if !matches!(c.kind, CodeKind::McpServer | CodeKind::LspServer) { return vec![String::from_utf8_lossy(&c.data).into_owned()]; }
+    if !matches!(c.kind, CodeKind::McpServer | CodeKind::LspServer) {
+        return vec![String::from_utf8_lossy(&c.data).into_owned()];
+    }
     let v: Value = serde_json::from_slice(&c.data).unwrap_or_default();
     let args: Vec<&str> = v.get(2).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     v.get(1).and_then(Value::as_str).into_iter().chain(args).map(str::to_string).collect()
@@ -673,7 +831,9 @@ const SCRIPT_EXTS: &[&str] = &["sh", "bash", "zsh", "py", "js", "mjs", "ts", "rb
 /// D4: `opencode/plugin.js`, a file under `scripts/` or `bin/`, an executable, or a script extension.
 fn is_code_file(ctx: &Ctx, key: &str, abs: &Path, rel: &str) -> bool {
     let ext = rel.rsplit('/').next().and_then(|f| f.rsplit_once('.')).map(|(_, e)| e);
-    rel == "opencode/plugin.js" || rel.starts_with("scripts/") || rel.starts_with("bin/")
+    rel == "opencode/plugin.js"
+        || rel.starts_with("scripts/")
+        || rel.starts_with("bin/")
         || ext.is_some_and(|e| SCRIPT_EXTS.iter().any(|x| x.eq_ignore_ascii_case(e)))
         || executable(ctx, key, abs)
 }
@@ -685,7 +845,9 @@ fn executable(_ctx: &Ctx, _key: &str, abs: &Path) -> bool {
     std::fs::metadata(abs).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
 }
 #[cfg(not(unix))]
-fn executable(ctx: &Ctx, key: &str, _abs: &Path) -> bool { ctx.index.get(key).is_some_and(|m| m == "100755") }
+fn executable(ctx: &Ctx, key: &str, _abs: &Path) -> bool {
+    ctx.index.get(key).is_some_and(|m| m == "100755")
+}
 
 /// D3: `SHA-256("zygo-code-digest-v1\n" ‖ f(kind) ‖ f(path) ‖ f(name) ‖ f(data) …)` over the sorted items,
 /// `f(x) = u64_le(len x) ‖ x`; lower-case hex.
@@ -711,7 +873,9 @@ fn skill_dir<'a>(root: &str, rel: &'a str) -> Option<&'a str> {
 }
 
 fn check_skill(out: &mut Vec<Violation>, rel: &str, skill: &str, text: &str) {
-    if !valid_name(skill) { out.push(viol(Rule::BadName, rel, format!("skill name {skill:?}"))); }
+    if !valid_name(skill) {
+        out.push(viol(Rule::BadName, rel, format!("skill name {skill:?}")));
+    }
     let fm = frontmatter(text).unwrap_or_default();
     let get = |k: &str| fm.iter().find(|e| e.key == k).map(|e| e.value.as_str());
     if get("name") != Some(skill) {
@@ -727,10 +891,14 @@ const PLUGIN_LIMIT: u64 = 4_194_304;
 
 /// D1: a text file (no NUL in its first 8000 bytes) is read with each CRLF as LF; any other file raw.
 fn normalize(b: Vec<u8>) -> Vec<u8> {
-    if b[..b.len().min(8000)].contains(&0) { return b; }
+    if b[..b.len().min(8000)].contains(&0) {
+        return b;
+    }
     let mut out = Vec::with_capacity(b.len());
     for (i, &c) in b.iter().enumerate() {
-        if !(c == b'\r' && b.get(i + 1) == Some(&b'\n')) { out.push(c); }
+        if !(c == b'\r' && b.get(i + 1) == Some(&b'\n')) {
+            out.push(c);
+        }
     }
     out
 }

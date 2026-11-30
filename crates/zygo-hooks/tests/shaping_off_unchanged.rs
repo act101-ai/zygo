@@ -8,10 +8,10 @@ use common::shaping;
 use serde_json::json;
 use std::path::PathBuf;
 use zygo_core::{
-    Agent,
-    hook::{HookInput, guarded},
+    hook::{guarded, HookInput},
     session_dir::SessionDir,
     session_view::SessionView,
+    Agent,
 };
 use zygo_hooks::trim::{self, TrimOpts};
 

@@ -10,13 +10,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 use zygo_core::file_lock::FileLock;
 use zygo_core::paths::Paths;
 
 use crate::identity::valid_pane_key;
-use crate::state::{Store, Workspace, lock_file_as, lock_is_at};
+use crate::state::{lock_file_as, lock_is_at, Store, Workspace};
 
 /// The largest subject in bytes (M§5).
 pub const SUBJECT_MAX: usize = 200;
@@ -93,15 +93,24 @@ pub enum MailError {
     BodyTooLarge,
     BadKey,
     BadId,
-    Full { label: String, max: u32 },
-    Duplicate { id: String },
-    UnknownTarget { known: Vec<String> },
+    Full {
+        label: String,
+        max: u32,
+    },
+    Duplicate {
+        id: String,
+    },
+    UnknownTarget {
+        known: Vec<String>,
+    },
     /// `mail/lock` stayed held for the whole bound (M§5 P1).
     Busy,
     /// The workspace has no state folder or no `workspace.json` (M§5 P1).
     NoWorkspace,
     /// The key has no member record in the read under `mail/lock` (M§5 P1).
-    NoRecord { key: String },
+    NoRecord {
+        key: String,
+    },
     /// [`Delivery::begin`]: the state folder is a link or not a folder, or the state does not read as valid.
     BadState(std::io::Error),
     /// [`Delivery::begin`]: `mail/` cannot be made or checked: a link, an entry that is not a folder, or another error
@@ -412,8 +421,8 @@ pub fn send(
     let mut refused = Vec::new();
     for t in targets {
         let label = t.name.unwrap_or_else(|| t.key.clone());
-        let delivered = Message::new(&from, &label, subject, body, now)
-            .and_then(|msg| d.deliver(&t.key, &label, &msg, cfg.max_unread).map(|()| msg.id));
+        let delivered =
+            Message::new(&from, &label, subject, body, now).and_then(|msg| d.deliver(&t.key, &label, &msg, cfg.max_unread).map(|()| msg.id));
         match delivered {
             Ok(id) => sent.push(Sent { id, key: t.key, label }),
             Err(error) => refused.push(Refused { key: t.key, error }),

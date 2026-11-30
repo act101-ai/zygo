@@ -59,7 +59,8 @@ impl CredentialType {
         let mut values = h.get_all(self.header).iter();
         let (Some(v), None) = (values.next(), values.next()) else { return false };
         let Ok(v) = v.to_str() else { return false };
-        let Some(token) = v.get(..self.scheme.len()).filter(|s| s.eq_ignore_ascii_case(self.scheme)).and_then(|_| v[self.scheme.len()..].strip_prefix(' '))
+        let Some(token) =
+            v.get(..self.scheme.len()).filter(|s| s.eq_ignore_ascii_case(self.scheme)).and_then(|_| v[self.scheme.len()..].strip_prefix(' '))
         else {
             return false;
         };
@@ -187,31 +188,19 @@ impl Stage for PassthroughStage {
         if !ctx.session.passthrough {
             return ResolveStage.on_request(ctx);
         }
-        let name = ctx
-            .body
-            .get("model")
-            .and_then(Value::as_str)
-            .ok_or_else(|| ZygoError::bad_request("model must be a string"))?
-            .to_string();
+        let name = ctx.body.get("model").and_then(Value::as_str).ok_or_else(|| ZygoError::bad_request("model must be a string"))?.to_string();
         let t = CredentialType::for_agent(ctx.session.agent).ok_or_else(no_login)?;
         let (base, one_m) = match name.strip_suffix("[1m]") {
             Some(b) => (b, true),
             None => (name.as_str(), false),
         };
-        let matched = ctx
-            .cfg
-            .config
-            .catalog
-            .0
-            .iter()
-            .find(|row| row.provider.iter().any(|p| p.dialects.contains(&t.dialect) && p.upstream_model == base));
+        let matched =
+            ctx.cfg.config.catalog.0.iter().find(|row| row.provider.iter().any(|p| p.dialects.contains(&t.dialect) && p.upstream_model == base));
         let on_host = matched.and_then(|row| {
-            row.provider.iter().find(|p| {
-                p.dialects.contains(&t.dialect) && Url::parse(&p.base_url).is_ok_and(|u| self.on_host(t, &u))
-            })
+            row.provider.iter().find(|p| p.dialects.contains(&t.dialect) && Url::parse(&p.base_url).is_ok_and(|u| self.on_host(t, &u)))
         });
-        let notional_prices = matched
-            .and_then(|row| row.provider.iter().filter(|p| p.dialects.contains(&t.dialect)).find_map(|p| p.price_usd_per_mtok.clone()));
+        let notional_prices =
+            matched.and_then(|row| row.provider.iter().filter(|p| p.dialects.contains(&t.dialect)).find_map(|p| p.price_usd_per_mtok.clone()));
         let mut provider = match on_host {
             Some(p) => p.clone(),
             None => {

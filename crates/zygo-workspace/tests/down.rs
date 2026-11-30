@@ -27,7 +27,11 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
 use zygo_proxy::client::SessionStatus;
 use zygo_workspace::activity;
-use zygo_workspace::down::{self, testing::{Fault, Hooks}, DownOpts, DownTarget, ProcIdentity};
+use zygo_workspace::down::{
+    self,
+    testing::{Fault, Hooks},
+    DownOpts, DownTarget, ProcIdentity,
+};
 use zygo_workspace::identity::workspace_id;
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
 use zygo_workspace::snapshot;
@@ -40,32 +44,41 @@ const KEY2: &str = "kbbbbbbbb";
 const SID: &str = "01JTESTSESSIONAAAAAAAAAAAA";
 const SID2: &str = "01JTESTSESSIONBBBBBBBBBBBB";
 const S5: Duration = Duration::from_secs(5);
-const AU18: &str =
-    "zygo: down cannot run detached from a sandboxed shell; use the workspace_down tool ([features] workspace_tool) or /zygo:down";
-const AU54: &str =
-    "zygo: the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
+const AU18: &str = "zygo: down cannot run detached from a sandboxed shell; use the workspace_down tool ([features] workspace_tool) or /zygo:down";
+const AU54: &str = "zygo: the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
 /// The M2 line of round 3 for workspace `name` and the tmux error `e`.
 fn unreachable_line(name: &str, e: &str) -> String {
     format!(
         "zygo: cannot reach the tmux server of {name} ({e}); in a sandboxed shell, run zygo down outside it; if that server is gone, run zygo down --wait -- {name} from a shell outside the workspace\n"
     )
 }
-const AU63: &str ="zygo: tmux session zygo-app does not belong to this workspace; rename it or run zygo ws forget -- app";
+const AU63: &str = "zygo: tmux session zygo-app does not belong to this workspace; rename it or run zygo ws forget -- app";
 const IDLE: &str = "zygo: app pane kaaaaaaaa is idle";
 const TURN: &str = "zygo: app pane kaaaaaaaa: no Stop since its last prompt (interrupted turn); treated as idle";
 const SKIP: &str = "zygo: app pane kaaaaaaaa: proxy request state not usable; idle rule 3 skipped";
 const NOW_LINE: &str = "zygo: run zygo down --now to stop at once";
 
-fn t0() -> SystemTime { UNIX_EPOCH + Duration::from_secs(1_800_000_000) }
+fn t0() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_800_000_000)
+}
 
-fn hooks() -> Hooks { Hooks::new(t0()) }
+fn hooks() -> Hooks {
+    Hooks::new(t0())
+}
 
 // ---- helpers (step 1) ----
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 /// An executable `#!/bin/sh` program `<dir>/<name>`.
@@ -77,14 +90,20 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").current_dir(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1")
-        .output().unwrap();
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-fn canon(p: &Path) -> PathBuf { p.canonicalize().unwrap() }
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap()
+}
 
 /// `<parent>/<name>`: a repository on `main` with one commit; returns the canonical path.
 fn repo(parent: &Path, name: &str) -> PathBuf {
@@ -126,10 +145,14 @@ fn tmux_log(dir: &Path) -> Vec<String> {
 }
 
 /// `@zygo-ws` of `session` in the stand-in.
-fn owner(dir: &Path, session: &str, id: &str) { fs::write(dir.join(format!("ws-{session}")), id).unwrap(); }
+fn owner(dir: &Path, session: &str, id: &str) {
+    fs::write(dir.join(format!("ws-{session}")), id).unwrap();
+}
 
 /// The stand-in's `session` is gone.
-fn gone(dir: &Path, session: &str) { fs::write(dir.join(format!("gone-{session}")), "").unwrap(); }
+fn gone(dir: &Path, session: &str) {
+    fs::write(dir.join(format!("gone-{session}")), "").unwrap();
+}
 
 /// #36: `-V` gives 3.4; every other call fails with `permission denied`.
 fn perm_tmux(dir: &Path) -> PathBuf {
@@ -144,7 +167,9 @@ fn member(sid: Option<&str>) -> MemberRecord {
 }
 
 /// The TempDir of `o` (every helper path is made from `paths(t)`).
-fn tdir(o: &DownOpts) -> PathBuf { o.paths.data_dir.parent().unwrap().to_path_buf() }
+fn tdir(o: &DownOpts) -> PathBuf {
+    o.paths.data_dir.parent().unwrap().to_path_buf()
+}
 
 fn ws_state(o: &DownOpts, id: &str, name: &str, phase: Phase, members: Vec<(&str, MemberRecord)>) -> Store {
     let t = tdir(o);
@@ -170,17 +195,26 @@ fn ws_state(o: &DownOpts, id: &str, name: &str, phase: Phase, members: Vec<(&str
 }
 
 fn set_down_all(store: &Store) {
-    store.update(S5, &mut |ws| { ws.down_all = true; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.down_all = true;
+            Ok(())
+        })
+        .unwrap();
 }
 
-fn raw(store: &Store) -> Vec<u8> { fs::read(store.dir().join("workspace.json")).unwrap() }
+fn raw(store: &Store) -> Vec<u8> {
+    fs::read(store.dir().join("workspace.json")).unwrap()
+}
 
 fn put_raw(store: &Store, bytes: &[u8]) {
     fs::create_dir_all(store.dir()).unwrap();
     fs::write(store.dir().join("workspace.json"), bytes).unwrap();
 }
 
-fn phase(o: &DownOpts, id: &str) -> Phase { Store::open(&o.paths, id).read().unwrap().unwrap().phase }
+fn phase(o: &DownOpts, id: &str) -> Phase {
+    Store::open(&o.paths, id).read().unwrap().unwrap().phase
+}
 
 fn phase_all(o: &DownOpts, id: &str) -> (Phase, bool) {
     let ws = Store::open(&o.paths, id).read().unwrap().unwrap();
@@ -192,11 +226,21 @@ fn ident(p: &str, mnt: &str, pid: &str) -> ProcIdentity {
     let comm = if p == "self" { "down-test" } else { "tmux: server" };
     ProcIdentity { mnt_ns: mnt.into(), pid_ns: pid.into(), comm: Some(comm.into()) }
 }
-fn ns_same(p: &str) -> Option<ProcIdentity> { Some(ident(p, "mnt:[1]", "pid:[1]")) }
-fn ns_differs(p: &str) -> Option<ProcIdentity> { Some(ident(p, if p == "self" { "mnt:[1]" } else { "mnt:[2]" }, "pid:[1]")) }
-fn pidns_differs(p: &str) -> Option<ProcIdentity> { Some(ident(p, "mnt:[1]", if p == "self" { "pid:[1]" } else { "pid:[2]" })) }
-fn ns_unreadable(p: &str) -> Option<ProcIdentity> { (p == "self").then(|| ident(p, "mnt:[1]", "pid:[1]")) }
-fn ns_self_unreadable(p: &str) -> Option<ProcIdentity> { (p != "self").then(|| ident(p, "mnt:[1]", "pid:[1]")) }
+fn ns_same(p: &str) -> Option<ProcIdentity> {
+    Some(ident(p, "mnt:[1]", "pid:[1]"))
+}
+fn ns_differs(p: &str) -> Option<ProcIdentity> {
+    Some(ident(p, if p == "self" { "mnt:[1]" } else { "mnt:[2]" }, "pid:[1]"))
+}
+fn pidns_differs(p: &str) -> Option<ProcIdentity> {
+    Some(ident(p, "mnt:[1]", if p == "self" { "pid:[1]" } else { "pid:[2]" }))
+}
+fn ns_unreadable(p: &str) -> Option<ProcIdentity> {
+    (p == "self").then(|| ident(p, "mnt:[1]", "pid:[1]"))
+}
+fn ns_self_unreadable(p: &str) -> Option<ProcIdentity> {
+    (p != "self").then(|| ident(p, "mnt:[1]", "pid:[1]"))
+}
 /// The server's namespaces match, but its comm is not tmux.
 fn comm_not_tmux(p: &str) -> Option<ProcIdentity> {
     let mut i = ident(p, "mnt:[1]", "pid:[1]");
@@ -224,7 +268,9 @@ fn opts(t: &Path, tmux: &Path) -> DownOpts {
     }
 }
 
-fn text(b: Vec<u8>) -> String { String::from_utf8(b).unwrap() }
+fn text(b: Vec<u8>) -> String {
+    String::from_utf8(b).unwrap()
+}
 
 fn run(o: &DownOpts, h: &Hooks) -> (i32, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -232,7 +278,9 @@ fn run(o: &DownOpts, h: &Hooks) -> (i32, String, String) {
     (code, text(out), text(err))
 }
 
-fn count(text: &str, line: &str) -> usize { text.lines().filter(|l| *l == line).count() }
+fn count(text: &str, line: &str) -> usize {
+    text.lines().filter(|l| *l == line).count()
+}
 
 /// The fs4 lock on a launcher's `pid` file, held by a test until it takes it out.
 type HeldLock = Arc<Mutex<Option<File>>>;
@@ -270,9 +318,13 @@ fn launcher(o: &DownOpts, sid: &str) -> Launcher {
 }
 
 /// The same files as `launcher`, with the pid of an unrelated `sleep 600` child and no lock (#52).
-fn dead_launcher(o: &DownOpts, sid: &str) -> Child { session_files(o, sid).1 }
+fn dead_launcher(o: &DownOpts, sid: &str) -> Child {
+    session_files(o, sid).1
+}
 
-fn session_dir(o: &DownOpts, sid: &str) -> SessionDir { SessionDir::new(o.paths.sessions_dir.join(sid)) }
+fn session_dir(o: &DownOpts, sid: &str) -> SessionDir {
+    SessionDir::new(o.paths.sessions_dir.join(sid))
+}
 
 fn set_activity(o: &DownOpts, sid: &str, busy: bool, running: &[(&str, &str)]) {
     let running: BTreeMap<String, String> = running.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
@@ -283,9 +335,13 @@ fn set_activity(o: &DownOpts, sid: &str, busy: bool, running: &[(&str, &str)]) {
     .unwrap();
 }
 
-fn quiet() -> SessionStatus { SessionStatus { requests_in_flight: Some(0), last_request_end: None, ..Default::default() } }
+fn quiet() -> SessionStatus {
+    SessionStatus { requests_in_flight: Some(0), last_request_end: None, ..Default::default() }
+}
 
-fn in_flight() -> SessionStatus { SessionStatus { requests_in_flight: Some(1), ..quiet() } }
+fn in_flight() -> SessionStatus {
+    SessionStatus { requests_in_flight: Some(1), ..quiet() }
+}
 
 type StatusMap = Arc<Mutex<BTreeMap<String, Result<SessionStatus, String>>>>;
 
@@ -310,8 +366,7 @@ fn statuses(h: &mut Hooks, map: StatusMap) -> Arc<Mutex<Vec<String>>> {
 /// and its wrapper do after SIGTERM.
 fn release_on_sigterm(h: &mut Hooks, o: &DownOpts, locks: Vec<HeldLock>, keys: &[(&str, &str)]) {
     assert_eq!(locks.len(), keys.len());
-    let pairs: Vec<(HeldLock, String, String)> =
-        locks.into_iter().zip(keys).map(|(l, (a, b))| (l, a.to_string(), b.to_string())).collect();
+    let pairs: Vec<(HeldLock, String, String)> = locks.into_iter().zip(keys).map(|(l, (a, b))| (l, a.to_string(), b.to_string())).collect();
     let p = o.paths.clone();
     h.points.insert(
         "after_sigterm",
@@ -344,7 +399,9 @@ fn disp(sig: i32) -> libc::sighandler_t {
     }
 }
 
-fn disps() -> [libc::sighandler_t; 3] { [disp(libc::SIGINT), disp(libc::SIGHUP), disp(libc::SIGTERM)] }
+fn disps() -> [libc::sighandler_t; 3] {
+    [disp(libc::SIGINT), disp(libc::SIGHUP), disp(libc::SIGTERM)]
+}
 
 fn begin(dir: &Path, agent: &str, unit: &str, stopped: Option<i64>) {
     fs::create_dir_all(dir.join("work")).unwrap();
@@ -356,9 +413,13 @@ fn begin(dir: &Path, agent: &str, unit: &str, stopped: Option<i64>) {
 /// The zygo stand-in of the detached start: it writes its arguments, then its pid, and runs `sleep 30`.
 fn rec(t: &Path) -> PathBuf {
     let d = t.display();
-    script(t, "rec", &format!(
+    script(
+        t,
+        "rec",
+        &format!(
         "printf '%s\\n' \"$*\" > '{d}/child.args'; printf '%s\\n' \"$$\" > '{d}/child.pid.tmp'; mv '{d}/child.pid.tmp' '{d}/child.pid'; exec sleep 30"
-    ))
+    ),
+    )
 }
 
 fn wait_for(limit: Duration, f: impl Fn() -> bool) -> bool {
@@ -384,7 +445,9 @@ fn started(t: &Path) -> u32 {
     pid
 }
 
-fn args(t: &Path) -> String { fs::read_to_string(t.join("child.args")).unwrap() }
+fn args(t: &Path) -> String {
+    fs::read_to_string(t.join("child.args")).unwrap()
+}
 
 /// Ends `pid` only while `waitpid(WNOHANG)` says it is a live child of this process (round 2 item 10).
 fn end_own_child(pid: i32) {
@@ -404,7 +467,9 @@ struct Detached {
 }
 
 impl Detached {
-    fn new(t: &Path) -> Detached { Detached { t: t.to_path_buf() } }
+    fn new(t: &Path) -> Detached {
+        Detached { t: t.to_path_buf() }
+    }
 }
 
 impl Drop for Detached {
@@ -430,23 +495,35 @@ fn set_tools(o: &DownOpts, sid: &str, n: u32) {
 }
 
 /// Every call of the write or step `name` fails with `f` (round 2 item 2).
-fn fault(h: &mut Hooks, name: &'static str, f: Fault) { h.faults.insert(name, Box::new(move || Some(f.clone()))); }
+fn fault(h: &mut Hooks, name: &'static str, f: Fault) {
+    h.faults.insert(name, Box::new(move || Some(f.clone())));
+}
 
-fn disk_full() -> Fault { Fault::Error("disk full".into()) }
+fn disk_full() -> Fault {
+    Fault::Error("disk full".into())
+}
 
-fn no_socket(store: &Store) { store.update(S5, &mut |ws| { ws.tmux_socket = None; Ok(()) }).unwrap(); }
+fn no_socket(store: &Store) {
+    store
+        .update(S5, &mut |ws| {
+            ws.tmux_socket = None;
+            Ok(())
+        })
+        .unwrap();
+}
 
-fn unprivate(t: &Path) { fs::set_permissions(t.join("sock"), fs::Permissions::from_mode(0o755)).unwrap(); }
+fn unprivate(t: &Path) {
+    fs::set_permissions(t.join("sock"), fs::Permissions::from_mode(0o755)).unwrap();
+}
 
 fn not_private_line(t: &Path) -> String {
-    format!(
-        "zygo: tmux socket {}/sock/s is not private: the socket and its folder must be yours and the folder must have mode 0700\n",
-        t.display()
-    )
+    format!("zygo: tmux socket {}/sock/s is not private: the socket and its folder must be yours and the folder must have mode 0700\n", t.display())
 }
 
 static SERIAL: Mutex<()> = Mutex::new(());
-fn serial() -> std::sync::MutexGuard<'static, ()> { SERIAL.lock().unwrap_or_else(|e| e.into_inner()) }
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 // ---- live harness (copy of tests/up.rs) ----
 
@@ -472,7 +549,9 @@ struct Live {
 }
 
 impl Live {
-    fn store(&self) -> Store { Store::open(&paths(self.t.path()), &self.id) }
+    fn store(&self) -> Store {
+        Store::open(&paths(self.t.path()), &self.id)
+    }
 }
 
 /// Repository `app`, a private server, the stand-in zygo, and `zygo up` (no attach) on them.
@@ -509,7 +588,9 @@ fn live() -> Live {
     Live { t, srv, id }
 }
 
-fn live_opts(l: &Live) -> DownOpts { opts(l.t.path(), l.srv.wrapper()) }
+fn live_opts(l: &Live) -> DownOpts {
+    opts(l.t.path(), l.srv.wrapper())
+}
 
 fn errors_lines(store: &Store) -> usize {
     fs::read_to_string(store.dir().join("errors.log")).map_or(0, |s| s.lines().count())
@@ -659,7 +740,11 @@ fn refusals_change_nothing() {
         let before = raw(&store);
         assert_eq!(
             run(&o, &h),
-            (1, String::new(), format!("zygo: app has live agents (pane kaaaaaaaa) but its tmux session cannot be reached at {}/sock/s\n", t.display()))
+            (
+                1,
+                String::new(),
+                format!("zygo: app has live agents (pane kaaaaaaaa) but its tmux session cannot be reached at {}/sock/s\n", t.display())
+            )
         );
         assert_eq!(raw(&store), before);
         assert!(l.child.try_wait().unwrap().is_none()); // no signal
@@ -824,10 +909,7 @@ fn idle_member_is_saved_and_stopped() {
     assert_eq!((ws.phase, ws.down_all), (Phase::Down, false));
     assert_eq!(ws.phase_since, 1_800_000_000); // round 2 item 10: the virtual clock, at 0 s
     let m = &ws.members[KEY];
-    assert_eq!(
-        (m.clean_stop, m.closed_units.clone(), m.interrupted.len(), m.state),
-        (true, vec!["u-1".to_string()], 0, MemberState::Resumable)
-    );
+    assert_eq!((m.clean_stop, m.closed_units.clone(), m.interrupted.len(), m.state), (true, vec!["u-1".to_string()], 0, MemberState::Resumable));
     assert_eq!(m.saved_for.as_deref(), Some(SID));
     assert_eq!(l.child.wait().unwrap().signal(), Some(libc::SIGTERM));
     assert!(tmux_log(t).iter().any(|c| c.ends_with("kill-session -t =zygo-app:")));
@@ -854,10 +936,7 @@ fn now_saves_running_subagents_and_reports_a_slow_agent() {
         assert_eq!((code, out.as_str()), (0, "zygo: app is down (1 agents saved)\n"), "{err}");
         assert_eq!(count(&err, "zygo: app pane kaaaaaaaa: agent still running after 30 s; it stops with the session"), 1);
         let m = &store.read().unwrap().unwrap().members[KEY];
-        assert_eq!(
-            m.interrupted.iter().map(|s| (s.agent_id.as_str(), s.agent_type.as_str())).collect::<Vec<_>>(),
-            [("a1", "Explore"), ("a2", "")]
-        );
+        assert_eq!(m.interrupted.iter().map(|s| (s.agent_id.as_str(), s.agent_type.as_str())).collect::<Vec<_>>(), [("a1", "Explore"), ("a2", "")]);
         assert_eq!((m.clean_stop, m.state), (true, MemberState::Running));
         assert_eq!(m.saved_for.as_deref(), Some(SID));
         assert!(calls.lock().unwrap().is_empty()); // --now: no drain, no status call
@@ -875,8 +954,9 @@ fn now_saves_running_subagents_and_reports_a_slow_agent() {
         let (code, _, err) = run(&o, &hooks());
         assert_eq!(code, 0, "{err}");
         assert!(
-            err.lines().any(|l| l.starts_with("zygo: app pane kbbbbbbbb: activity file unreadable: ")
-                && l.ends_with("; its running subagents are not saved")),
+            err.lines().any(
+                |l| l.starts_with("zygo: app pane kbbbbbbbb: activity file unreadable: ") && l.ends_with("; its running subagents are not saved")
+            ),
             "{err}"
         );
         let m = &store.read().unwrap().unwrap().members[KEY2];
@@ -1069,13 +1149,7 @@ fn rule_skipped_waits_until_the_timeout() {
     set_activity(&o, SID, true, &[]);
     set_activity(&o, SID2, false, &[]);
     let mut h = hooks();
-    statuses(
-        &mut h,
-        status_map(vec![
-            (SID, Ok(SessionStatus { requests_in_flight: None, ..quiet() })),
-            (SID2, Err("connection refused".into())),
-        ]),
-    );
+    statuses(&mut h, status_map(vec![(SID, Ok(SessionStatus { requests_in_flight: None, ..quiet() })), (SID2, Err("connection refused".into()))]));
     o.timeout = Some(Duration::from_secs(90));
     let (code, _, err) = run(&o, &h);
     assert_eq!(code, 1);
@@ -1132,7 +1206,9 @@ fn two(o: &DownOpts, bpp_members: Vec<(&str, MemberRecord)>) {
     owner(&t, "zygo-bpp", B);
 }
 
-fn phases(o: &DownOpts) -> (Phase, Phase) { (phase(o, B), phase(o, A)) }
+fn phases(o: &DownOpts) -> (Phase, Phase) {
+    (phase(o, B), phase(o, A))
+}
 
 #[test]
 #[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
@@ -1163,7 +1239,9 @@ fn all_workspaces_drain_under_one_timeout() {
         assert_eq!(out, "zygo: epp is not running\nzygo: app is down (1 agents saved)\nzygo: bpp is down (0 agents saved)\n", "{err}");
         assert_eq!(count(&err, "zygo: up or down is in progress for cpp"), 1);
         assert!(err.lines().any(|l| l.starts_with("zygo: skipped workspace dddddddddddddddd: ")), "{err}");
-        for (id, ph, all) in [(A, Phase::Down, true), (B, Phase::Down, true), ("cccccccccccccccc", Phase::Up, false), ("eeeeeeeeeeeeeeee", Phase::Down, true)] {
+        for (id, ph, all) in
+            [(A, Phase::Down, true), (B, Phase::Down, true), ("cccccccccccccccc", Phase::Up, false), ("eeeeeeeeeeeeeeee", Phase::Down, true)]
+        {
             assert_eq!(phase_all(&o, id), (ph, all), "{id}");
         }
         assert_eq!(raw(&f), f_before);
@@ -1311,7 +1389,12 @@ fn signals_cancel_drains_and_restore_once() {
         let mut h = hooks();
         statuses(&mut h, status_map(vec![(SID, Ok(in_flight()))]));
         // SAFETY: a signal to this process; the signal owner of `down` is installed and catches it.
-        h.points.insert("before_final_snapshot", Box::new(|| unsafe { libc::raise(libc::SIGINT); }));
+        h.points.insert(
+            "before_final_snapshot",
+            Box::new(|| unsafe {
+                libc::raise(libc::SIGINT);
+            }),
+        );
         let polled = Arc::new(Mutex::new(false));
         let p2 = polled.clone();
         h.on_poll = Some(Box::new(move |_, _| {
@@ -1706,7 +1789,7 @@ fn detached_child_holds_no_caller_descriptor() {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
         let f: Vec<&str> = stat.rsplit_once(") ").unwrap().1.split(' ').collect();
         assert_eq!(f[3], pid.to_string()); // the session id field: setsid
-        // Round 3 M5: the Drop check names the stand-in, and never this process or a child that is no session leader.
+                                           // Round 3 M5: the Drop check names the stand-in, and never this process or a child that is no session leader.
         assert!(own_grandchild(pid, helper_pid));
         assert!(!own_grandchild(std::process::id(), helper_pid));
         let sleeper = Sleeper(Command::new("sleep").arg("30").spawn().unwrap());
@@ -1738,10 +1821,7 @@ fn live_idle_down_stops_the_session() {
     let Some(_) = require_tmux() else { return };
     let l = live();
     let o = live_opts(&l);
-    assert!(wait_for(S5, || l
-        .srv
-        .run(&["display-message", "-p", "-t", "=zygo-app:", "#{pane_current_command}"])
-        .is_ok_and(|c| c == "sleep")));
+    assert!(wait_for(S5, || l.srv.run(&["display-message", "-p", "-t", "=zygo-app:", "#{pane_current_command}"]).is_ok_and(|c| c == "sleep")));
     let ws = l.store().read().unwrap().unwrap();
     assert_eq!(ws.panes.len(), 1);
     let key = ws.panes[0].key.clone();
@@ -2270,10 +2350,7 @@ fn live_down_does_not_warn_about_a_dead_pane() {
     let Some(_) = require_tmux() else { return };
     let l = live();
     let o = live_opts(&l);
-    assert!(wait_for(S5, || l
-        .srv
-        .run(&["display-message", "-p", "-t", "=zygo-app:", "#{pane_current_command}"])
-        .is_ok_and(|c| c == "sleep")));
+    assert!(wait_for(S5, || l.srv.run(&["display-message", "-p", "-t", "=zygo-app:", "#{pane_current_command}"]).is_ok_and(|c| c == "sleep")));
     let key = l.store().read().unwrap().unwrap().panes[0].key.clone();
     l.srv.run(&["set-option", "-w", "-t", "=zygo-app:", "remain-on-exit", "on"]).unwrap();
     let dead = l.srv.run(&["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=zygo-app:", "--", "sleep", "0"]).unwrap();
@@ -2493,7 +2570,13 @@ fn hooks_off_member_whose_launcher_is_gone_is_idle() {
 }
 
 /// The events-off cases: `--pure`, the saved form of `attach <url>` (no args) and Claude Code `--bare`.
-fn events_off_cases() -> [(Agent, &'static [&'static str]); 3] { [("opencode".parse::<Agent>().unwrap(), &["--pure"]), ("opencode".parse::<Agent>().unwrap(), &[]), ("claude-code".parse::<Agent>().unwrap(), &["--bare"])] }
+fn events_off_cases() -> [(Agent, &'static [&'static str]); 3] {
+    [
+        ("opencode".parse::<Agent>().unwrap(), &["--pure"]),
+        ("opencode".parse::<Agent>().unwrap(), &[]),
+        ("claude-code".parse::<Agent>().unwrap(), &["--bare"]),
+    ]
+}
 
 #[test] // FIX-24, AU26 events off, W§9.3 step 6: busy at every poll, reported with its reason at the timeout
 #[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]

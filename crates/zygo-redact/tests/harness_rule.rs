@@ -9,7 +9,8 @@ use zygo_redact::cache::{CachePool, SESSION_CAP_BYTES};
 use zygo_redact::content::{filter, Layout, Shape};
 use zygo_redact::{compile, Compiled, SessionCache};
 
-const PREFIXES: [&str; 6] = ["<system-reminder>", "<bash-stdout>", "<bash-stderr>", "<system-update>", "Stop hook feedback:", "SubagentStop hook feedback:"];
+const PREFIXES: [&str; 6] =
+    ["<system-reminder>", "<bash-stdout>", "<bash-stderr>", "<system-update>", "Stop hook feedback:", "SubagentStop hook feedback:"];
 
 fn compiled() -> Compiled {
     let content = ContentConfig { replacement: "🤬".into(), allow: vec![], deny: vec!["plimsoq".into()] };
@@ -49,10 +50,16 @@ fn harness_span_inside_a_command_message_for_each_client() {
     for id in ["claude-code", "opencode"] {
         let a: Agent = id.parse().unwrap();
         let cmd = "<command-message>m</command-message> <command-name>/x plimsoq</command-name> plimsoq";
-        assert_eq!(run(text_blocks(&[cmd]), Layout::Messages, a),
-                   (text_blocks(&["<command-message>m</command-message> <command-name>/x plimsoq</command-name> 🤬"]), true), "{id}");
+        assert_eq!(
+            run(text_blocks(&[cmd]), Layout::Messages, a),
+            (text_blocks(&["<command-message>m</command-message> <command-name>/x plimsoq</command-name> 🤬"]), true),
+            "{id}"
+        );
         // Outside a `<command-message>` block the element is user text.
-        assert_eq!(run(text_blocks(&["<command-name>/x plimsoq</command-name> plimsoq"]), Layout::Messages, a),
-                   (text_blocks(&["<command-name>/x 🤬</command-name> 🤬"]), true), "{id}");
+        assert_eq!(
+            run(text_blocks(&["<command-name>/x plimsoq</command-name> plimsoq"]), Layout::Messages, a),
+            (text_blocks(&["<command-name>/x 🤬</command-name> 🤬"]), true),
+            "{id}"
+        );
     }
 }

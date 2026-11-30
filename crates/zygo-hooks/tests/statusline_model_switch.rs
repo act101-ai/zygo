@@ -63,24 +63,12 @@ fn hud(s: &SessionStatus, style: Style) -> String {
 fn switch_in_passthrough_shows_the_stdin_model_and_its_catalog_window() {
     let before = served(Some("claude-t-big"), Some(true));
     assert!(hud(&before, Style::Verbose).contains("25%"));
-    let s = follow_stdin_model(
-        before,
-        &stdin(json!({ "model": { "id": "claude-t-small", "display_name": "T small" } })),
-        A,
-        catalog,
-    );
+    let s = follow_stdin_model(before, &stdin(json!({ "model": { "id": "claude-t-small", "display_name": "T small" } })), A, catalog);
     assert_eq!(s.model.as_deref(), Some("claude-t-small"));
-    assert_eq!(
-        (s.context_window, s.threshold, s.effective_window, s.used_context),
-        (Some(200_000), None, None, Some(150_000))
-    );
+    assert_eq!((s.context_window, s.threshold, s.effective_window, s.used_context), (Some(200_000), None, None, Some(150_000)));
     let c = hud(&s, Style::Compact);
     assert!(
-        c.contains(&format!("{CPU} t-small"))
-            && c.contains("ctx 150k/200k")
-            && !c.contains("t-big")
-            && !c.contains("T small")
-            && !c.contains('⇣'),
+        c.contains(&format!("{CPU} t-small")) && c.contains("ctx 150k/200k") && !c.contains("t-big") && !c.contains("T small") && !c.contains('⇣'),
         "{c}"
     );
     assert!(hud(&s, Style::Verbose).contains("75%"));
@@ -88,12 +76,7 @@ fn switch_in_passthrough_shows_the_stdin_model_and_its_catalog_window() {
 
 #[test]
 fn stdin_id_with_1m_suffix_is_matched_without_it() {
-    let s = follow_stdin_model(
-        served(Some("claude-t-big"), Some(true)),
-        &stdin(json!({ "model": { "id": "claude-t-small[1m]" } })),
-        A,
-        catalog,
-    );
+    let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &stdin(json!({ "model": { "id": "claude-t-small[1m]" } })), A, catalog);
     assert_eq!((s.model.as_deref(), s.context_window), (Some("claude-t-small"), Some(200_000)));
     assert!(!hud(&s, Style::Compact).contains("[1m]"));
 }
@@ -125,12 +108,7 @@ fn no_stdin_model_keeps_the_status_model() {
 
 #[test]
 fn stdin_id_not_in_the_catalog_shows_with_no_window() {
-    let s = follow_stdin_model(
-        served(Some("claude-t-big"), Some(true)),
-        &stdin(json!({ "model": { "id": "claude-t-new" } })),
-        A,
-        catalog,
-    );
+    let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &stdin(json!({ "model": { "id": "claude-t-new" } })), A, catalog);
     assert_eq!(s.model.as_deref(), Some("claude-t-new"));
     assert_eq!((s.context_window, s.threshold, s.effective_window), (None, None, None));
     let c = hud(&s, Style::Compact);
@@ -150,14 +128,8 @@ fn outside_passthrough_the_served_model_stays() {
 
 #[test]
 fn passthrough_before_the_first_request_shows_the_stdin_model() {
-    let before = SessionStatus {
-        model: None,
-        used_context: None,
-        context_window: None,
-        effective_window: None,
-        threshold: None,
-        ..served(None, Some(true))
-    };
+    let before =
+        SessionStatus { model: None, used_context: None, context_window: None, effective_window: None, threshold: None, ..served(None, Some(true)) };
     assert!(!hud(&before, Style::Compact).contains(CPU));
     let s = follow_stdin_model(before, &stdin(json!({ "model": { "id": "claude-t-small" } })), A, catalog);
     assert_eq!((s.model.as_deref(), s.context_window), (Some("claude-t-small"), Some(200_000)));
@@ -166,12 +138,7 @@ fn passthrough_before_the_first_request_shows_the_stdin_model() {
 
 #[test]
 fn override_off_still_shows_after_a_switch() {
-    let before = SessionStatus {
-        compact: Some(WindowArg::Off),
-        threshold: None,
-        effective_window: None,
-        ..served(Some("claude-t-big"), Some(true))
-    };
+    let before = SessionStatus { compact: Some(WindowArg::Off), threshold: None, effective_window: None, ..served(Some("claude-t-big"), Some(true)) };
     let s = follow_stdin_model(before, &stdin(json!({ "model": { "id": "claude-t-small" } })), A, catalog);
     assert_eq!((s.compact, s.threshold, s.context_window), (Some(WindowArg::Off), None, Some(200_000)));
     assert!(hud(&s, Style::Compact).contains("⇣off"));
@@ -284,10 +251,7 @@ fn long_ids_with_the_same_served_cut_take_the_catalog_path() {
     let stem = format!("claude-{}", "x".repeat(200));
     let (one, two) = (format!("{stem}-1"), format!("{stem}-2"));
     assert_eq!(one[..MODEL_NAME_MAX], two[..MODEL_NAME_MAX]);
-    let cat = || Some(Catalog(vec![
-        model_row(&one, &one, Dialect::Anthropic, 400_000),
-        model_row("t-long-two", &two, Dialect::Anthropic, 300_000),
-    ]));
+    let cat = || Some(Catalog(vec![model_row(&one, &one, Dialect::Anthropic, 400_000), model_row("t-long-two", &two, Dialect::Anthropic, 300_000)]));
     // The status `model` as the cache holds it: the stored cut of `one` without `claude-`.
     let before = SessionStatus { context_window: Some(400_000), ..served(Some(&one[..MODEL_NAME_MAX]["claude-".len()..]), Some(true)) };
     let s = follow_stdin_model(before.clone(), &stdin(json!({ "model": { "id": two } })), A, cat);
@@ -295,10 +259,7 @@ fn long_ids_with_the_same_served_cut_take_the_catalog_path() {
     assert!(hud(&s, Style::Compact).contains("ctx 150k/300k"));
     // Known limit (AU10): when both long ids are row ids, the proxy stores the same cut name for both, so the hook
     // sees no switch; the old window stays until the next status fetch.
-    let both = || Some(Catalog(vec![
-        model_row(&one, &one, Dialect::Anthropic, 400_000),
-        model_row(&two, &two, Dialect::Anthropic, 300_000),
-    ]));
+    let both = || Some(Catalog(vec![model_row(&one, &one, Dialect::Anthropic, 400_000), model_row(&two, &two, Dialect::Anthropic, 300_000)]));
     assert_eq!(follow_stdin_model(before.clone(), &stdin(json!({ "model": { "id": two } })), A, both), before);
 }
 

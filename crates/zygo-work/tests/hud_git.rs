@@ -7,17 +7,23 @@ use tempfile::TempDir;
 use zygo_work::repo::{hud_git, hud_git_with, HudGit};
 
 static FORKS: Mutex<()> = Mutex::new(());
-fn forks() -> MutexGuard<'static, ()> { FORKS.lock().unwrap_or_else(|e| e.into_inner()) }
+fn forks() -> MutexGuard<'static, ()> {
+    FORKS.lock().unwrap_or_else(|e| e.into_inner())
+}
 // No deadline (capped at 24 h): tests not about timing never time out under machine load.
 const REAL: Duration = Duration::MAX;
 const HUD: Duration = Duration::from_millis(400);
 
 fn git(dir: &Path, args: &[&str]) {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let out = Command::new("git").current_dir(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args)
-        .env("GIT_CONFIG_GLOBAL", null).env("GIT_CONFIG_NOSYSTEM", "1")
-        .output().unwrap();
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 /// `<tmp>/w`: a repository on `main`, with one commit when `commit`.
@@ -25,16 +31,21 @@ fn repo(commit: bool) -> (TempDir, PathBuf) {
     let t = TempDir::new().unwrap();
     git(t.path(), &["init", "-q", "-b", "main", "w"]);
     let w = t.path().join("w");
-    if commit { git(&w, &["commit", "-q", "--allow-empty", "-m", "a"]); }
+    if commit {
+        git(&w, &["commit", "-q", "--allow-empty", "-m", "a"]);
+    }
     (t, w)
 }
-fn canon(p: &Path) -> PathBuf { p.canonicalize().unwrap() }
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap()
+}
 /// Runs the ignored test `name` of this binary in a child process with `env` set on that child only.
 fn run_child(name: &str, env: &[(&str, &OsStr)]) {
     let out = Command::new(std::env::current_exe().unwrap())
         .args([name, "--exact", "--ignored", "--test-threads=1", "--nocapture"])
         .envs(env.iter().copied())
-        .output().unwrap();
+        .output()
+        .unwrap();
     let (so, se) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && so.contains("1 passed"), "{name}\nstdout:\n{so}\nstderr:\n{se}");
 }
@@ -67,13 +78,16 @@ fn fake_rev_parse(t: &Path, rev_parse: &str, other: &str) -> PathBuf {
 #[cfg(unix)]
 fn assert_gone(pid_file: &Path) {
     let pid = std::fs::read_to_string(pid_file).unwrap().trim().to_string();
-    let gone = || { // no process, or a zombie not yet reaped by init
+    let gone = || {
+        // no process, or a zombie not yet reaped by init
         let o = Command::new("ps").args(["-o", "stat=", "-p", &pid]).output().unwrap();
         let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
         s.is_empty() || s.starts_with('Z')
     };
     let until = Instant::now() + Duration::from_secs(2);
-    while !gone() && Instant::now() < until { std::thread::sleep(Duration::from_millis(20)); }
+    while !gone() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(gone(), "process {pid} still runs");
 }
 /// `<t>/m/sleep`: a link to the system `sleep`. Exec'd by its full path, the process's arguments hold the unique
@@ -98,14 +112,18 @@ fn process_with(marker: &str) -> bool {
 #[cfg(unix)]
 fn assert_no_process_with(marker: &str) {
     let until = Instant::now() + Duration::from_secs(2);
-    while process_with(marker) && Instant::now() < until { std::thread::sleep(Duration::from_millis(20)); }
+    while process_with(marker) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(!process_with(marker), "a process with {marker} in its arguments still runs");
 }
 /// Asserts that within 2 s a process with `marker` in its arguments is seen.
 #[cfg(unix)]
 fn assert_process_with(marker: &str) {
     let until = Instant::now() + Duration::from_secs(2);
-    while !process_with(marker) && Instant::now() < until { std::thread::sleep(Duration::from_millis(20)); }
+    while !process_with(marker) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(process_with(marker), "no process with {marker} in its arguments was seen");
 }
 /// [`fake_rev_parse`] whose `rev-list` prints `rev_list` (from `<t>/list`) and exits 0.
@@ -120,8 +138,17 @@ fn fake_both(t: &Path, rev_parse: &str, rev_list: &str) -> PathBuf {
 fn hud_git_no_upstream_gives_no_marks() {
     let _f = forks();
     let (_t, w) = repo(true);
-    assert_eq!(hud_git(&w, REAL), Some(HudGit { top: canon(&w), git_dir: canon(&w.join(".git")),
-        common_dir: canon(&w.join(".git")), branch: Some("main".into()), ahead: None, behind: None }));
+    assert_eq!(
+        hud_git(&w, REAL),
+        Some(HudGit {
+            top: canon(&w),
+            git_dir: canon(&w.join(".git")),
+            common_dir: canon(&w.join(".git")),
+            branch: Some("main".into()),
+            ahead: None,
+            behind: None
+        })
+    );
 }
 
 #[test] // H§7.5 call 1: `HEAD` means detached
@@ -149,8 +176,17 @@ fn hud_git_linked_worktree_ahead_and_behind() {
     git(&l, &["commit", "-q", "--allow-empty", "-m", "b"]);
     git(&w, &["commit", "-q", "--allow-empty", "-m", "c"]);
     git(&l, &["branch", "-q", "--set-upstream-to=main"]);
-    assert_eq!(hud_git(&l, REAL), Some(HudGit { top: canon(&l), git_dir: canon(&w.join(".git/worktrees/linked")),
-        common_dir: canon(&w.join(".git")), branch: Some("feat".into()), ahead: Some(1), behind: Some(1) }));
+    assert_eq!(
+        hud_git(&l, REAL),
+        Some(HudGit {
+            top: canon(&l),
+            git_dir: canon(&w.join(".git/worktrees/linked")),
+            common_dir: canon(&w.join(".git")),
+            branch: Some("feat".into()),
+            ahead: Some(1),
+            behind: Some(1)
+        })
+    );
 }
 
 #[test] // not a repository → none; GIT_CEILING_DIRECTORIES on the child only (as tests/sources.rs:19-23)
@@ -163,8 +199,10 @@ fn hud_git_outside_a_repository_is_none() {
     // unix: canonical, as sources.rs (macOS /var → /private/var); Windows: not canonical, because a `\\?\` path
     // may not match git's form of the ceiling
     let base = if cfg!(windows) { t.path().to_path_buf() } else { canon(t.path()) };
-    run_child("hud_git_outside_child", &[("HUD_GIT_DIR", dir.as_os_str()), ("HUD_GIT_MARK", mark.as_os_str()),
-        ("GIT_CEILING_DIRECTORIES", base.as_os_str())]);
+    run_child(
+        "hud_git_outside_child",
+        &[("HUD_GIT_DIR", dir.as_os_str()), ("HUD_GIT_MARK", mark.as_os_str()), ("GIT_CEILING_DIRECTORIES", base.as_os_str())],
+    );
     assert_eq!(std::fs::read_to_string(&mark).unwrap(), "none"); // the child ran the assertion
 }
 
@@ -203,8 +241,10 @@ fn hud_git_sigchld_ignored_still_gives_the_branch() {
     let _f = forks();
     let (t, w) = repo(true);
     let mark = t.path().join("mark");
-    run_child("hud_git_sigchld_child", &[("HUD_GIT_SIGCHLD_REPO", w.as_os_str()), ("HUD_GIT_MARK", mark.as_os_str()),
-        ("HUD_GIT_BRANCH", OsStr::new("main"))]);
+    run_child(
+        "hud_git_sigchld_child",
+        &[("HUD_GIT_SIGCHLD_REPO", w.as_os_str()), ("HUD_GIT_MARK", mark.as_os_str()), ("HUD_GIT_BRANCH", OsStr::new("main"))],
+    );
     assert_eq!(std::fs::read_to_string(&mark).unwrap(), "ok"); // the child ran the assertion
 }
 
@@ -214,8 +254,10 @@ fn hud_git_sigchld_ignored_unborn_head_has_no_branch() {
     let _f = forks();
     let (t, w) = repo(false);
     let mark = t.path().join("mark");
-    run_child("hud_git_sigchld_child", &[("HUD_GIT_SIGCHLD_REPO", w.as_os_str()), ("HUD_GIT_MARK", mark.as_os_str()),
-        ("HUD_GIT_BRANCH", OsStr::new(""))]);
+    run_child(
+        "hud_git_sigchld_child",
+        &[("HUD_GIT_SIGCHLD_REPO", w.as_os_str()), ("HUD_GIT_MARK", mark.as_os_str()), ("HUD_GIT_BRANCH", OsStr::new(""))],
+    );
     assert_eq!(std::fs::read_to_string(&mark).unwrap(), "ok"); // the child ran the assertion
 }
 
@@ -225,8 +267,9 @@ fn hud_git_sigchld_ignored_unborn_head_has_no_branch() {
 #[test]
 #[ignore = "run by the hud_git_sigchld_ignored_* tests"]
 fn hud_git_sigchld_child() {
-    let (Some(w), Some(mark), Some(branch)) = (std::env::var_os("HUD_GIT_SIGCHLD_REPO"), std::env::var_os("HUD_GIT_MARK"),
-        std::env::var("HUD_GIT_BRANCH").ok()) else {
+    let (Some(w), Some(mark), Some(branch)) =
+        (std::env::var_os("HUD_GIT_SIGCHLD_REPO"), std::env::var_os("HUD_GIT_MARK"), std::env::var("HUD_GIT_BRANCH").ok())
+    else {
         return;
     };
     // SAFETY: sets this process's SIGCHLD disposition; the child process runs this one test alone.
@@ -265,20 +308,35 @@ fn hud_git_wrapper_sees_only_two_commands() {
     git(&w, &["branch", "-q", "--set-upstream-to=main"]);
     let bin = TempDir::new().unwrap();
     let log = bin.path().join("log");
-    let fake = fake_git(bin.path(), &format!(
-        "printf '%s|%s|%s|%s|%s|%s|%s|%s\\n' \"$*\" \"${{GIT_NO_LAZY_FETCH-unset}}\" \"${{GIT_OPTIONAL_LOCKS-unset}}\" \
+    let fake = fake_git(
+        bin.path(),
+        &format!(
+            "printf '%s|%s|%s|%s|%s|%s|%s|%s\\n' \"$*\" \"${{GIT_NO_LAZY_FETCH-unset}}\" \"${{GIT_OPTIONAL_LOCKS-unset}}\" \
          \"${{GIT_TERMINAL_PROMPT-unset}}\" \"${{LC_ALL-unset}}\" \"${{GIT_CONFIG_COUNT-unset}}\" \
          \"${{GIT_CONFIG_KEY_0-unset}}\" \"${{GIT_CONFIG_VALUE_0-unset}}\" >> '{}'\n\
          GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 exec git \"$@\"",
-        log.display()));
-    run_child("hud_git_wrapper_child", &[("HUD_GIT_FAKE", fake.as_os_str()), ("HUD_GIT_REPO", w.as_os_str()),
-        ("GIT_CONFIG_COUNT", OsStr::new("1")), ("GIT_CONFIG_KEY_0", OsStr::new("core.abbrev")),
-        ("GIT_CONFIG_VALUE_0", OsStr::new("12"))]);
+            log.display()
+        ),
+    );
+    run_child(
+        "hud_git_wrapper_child",
+        &[
+            ("HUD_GIT_FAKE", fake.as_os_str()),
+            ("HUD_GIT_REPO", w.as_os_str()),
+            ("GIT_CONFIG_COUNT", OsStr::new("1")),
+            ("GIT_CONFIG_KEY_0", OsStr::new("core.abbrev")),
+            ("GIT_CONFIG_VALUE_0", OsStr::new("12")),
+        ],
+    );
     let pre = format!("-c core.fsmonitor=false -C {}", w.display());
     let env = "|1|0|0|C|unset|unset|unset";
-    assert_eq!(std::fs::read_to_string(&log).unwrap(), format!(
-        "{pre} rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir --symbolic-full-name HEAD{env}\n\
-         {pre} rev-list --left-right --count HEAD...@{{upstream}} --{env}\n"));
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        format!(
+            "{pre} rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir --symbolic-full-name HEAD{env}\n\
+         {pre} rev-list --left-right --count HEAD...@{{upstream}} --{env}\n"
+        )
+    );
 }
 
 /// Run only by `hud_git_wrapper_sees_only_two_commands`, in a child process; passes when run alone.
@@ -356,7 +414,9 @@ fn hud_git_windows_deadline_kills_stalled_fake() {
     }
     fn back_down(before: usize) {
         let until = Instant::now() + Duration::from_secs(2);
-        while pings() > before && Instant::now() < until { std::thread::sleep(Duration::from_millis(50)); }
+        while pings() > before && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert!(pings() <= before, "the fake's ping.exe still runs");
     }
     let t = TempDir::new().unwrap();
@@ -379,8 +439,12 @@ fn hud_git_windows_deadline_kills_stalled_fake() {
     let poll = std::thread::spawn(move || {
         let until = Instant::now() + Duration::from_secs(3);
         loop {
-            if pings() > before { return true; }
-            if Instant::now() >= until { return false; }
+            if pings() > before {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
     });
@@ -472,9 +536,10 @@ fn hud_git_kills_a_descendant_holding_stdout() {
     let pid = t.path().join("pid");
     let out = t.path().join("out");
     std::fs::write(&out, format!("{paths}refs/heads/main\n")).unwrap();
-    let fake = fake_git(t.path(), &format!(
-        "case \"$*\" in\n  *rev-parse*) cat '{}'; sleep 7 & echo $! > '{}' ;;\n  *) exit 1 ;;\nesac",
-        out.display(), pid.display()));
+    let fake = fake_git(
+        t.path(),
+        &format!("case \"$*\" in\n  *rev-parse*) cat '{}'; sleep 7 & echo $! > '{}' ;;\n  *) exit 1 ;;\nesac", out.display(), pid.display()),
+    );
     let start = Instant::now();
     let g = hud_git_with(&fake, &w, REAL).unwrap();
     assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());

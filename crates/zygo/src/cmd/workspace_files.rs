@@ -22,9 +22,16 @@ pub(crate) enum State {
     Unread,
     /// `why`: the R§6.4 violation as the read gives it (not escaped).
     /// `workspace`, here and below: the read has `.zygo/workspace.toml` (review F4).
-    Invalid { why: String, workspace: bool },
-    NotApproved { workspace: bool },
-    Approved { workspace: bool },
+    Invalid {
+        why: String,
+        workspace: bool,
+    },
+    NotApproved {
+        workspace: bool,
+    },
+    Approved {
+        workspace: bool,
+    },
 }
 
 pub(crate) struct View {
@@ -92,17 +99,14 @@ pub(crate) fn view_of(merged: &Merged, found: Found) -> View {
     let unchanged = |state: State, line: Option<String>| View { merged: merged.clone(), state, line };
     let found = match found {
         Found::Outside => return unchanged(State::Outside, None),
-        Found::LookupFailed(why) => {
-            return unchanged(State::Unread, Some(format!("zygo: workspace files were not read ({}); not shown", esc(&why))))
-        }
+        Found::LookupFailed(why) => return unchanged(State::Unread, Some(format!("zygo: workspace files were not read ({}); not shown", esc(&why)))),
         Found::Read(u) => u,
     };
     match found {
         Use::Absent { .. } => unchanged(State::Absent, None),
-        Use::Unread { why } => unchanged(
-            State::Unread,
-            Some(format!("zygo: this repository's workspace files were not read ({}); not shown", esc(&why))),
-        ),
+        Use::Unread { why } => {
+            unchanged(State::Unread, Some(format!("zygo: this repository's workspace files were not read ({}); not shown", esc(&why))))
+        }
         Use::Invalid { full_ref, why, workspace, .. } => {
             let line = format!(
                 "zygo: this repository's workspace files ({}) are invalid ({}); not shown",
@@ -120,11 +124,9 @@ pub(crate) fn view_of(merged: &Merged, found: Found) -> View {
                 esc(short(&digest))
             )),
         ),
-        Use::Approved { def, .. } => View {
-            merged: merged.with_definition(&def),
-            state: State::Approved { workspace: def.workspace.is_some() },
-            line: None,
-        },
+        Use::Approved { def, .. } => {
+            View { merged: merged.with_definition(&def), state: State::Approved { workspace: def.workspace.is_some() }, line: None }
+        }
     }
 }
 
@@ -136,14 +138,7 @@ pub(crate) fn here(merged: &Merged, approvals: &Path, cache: &Path, slash: bool)
 
 /// `view` at `cwd()` with `git`. With `slash` set it reads nothing, finds no folder and calls no git: `State::Slash`,
 /// `merged` unchanged, no line (R-C8, R§18 item 20; WD-16 review F2: this holds whatever guard the caller has).
-pub(crate) fn here_in(
-    merged: &Merged,
-    approvals: &Path,
-    cache: &Path,
-    slash: bool,
-    cwd: &dyn Fn() -> Option<PathBuf>,
-    git: &dyn GitRunner,
-) -> View {
+pub(crate) fn here_in(merged: &Merged, approvals: &Path, cache: &Path, slash: bool, cwd: &dyn Fn() -> Option<PathBuf>, git: &dyn GitRunner) -> View {
     if slash {
         return View { merged: merged.clone(), state: State::Slash, line: None };
     }

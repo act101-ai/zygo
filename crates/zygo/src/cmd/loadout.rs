@@ -28,8 +28,7 @@ const SECRET_NAMES: [&str; 7] = ["key", "token", "secret", "password", "auth", "
 
 /// D1 (a): a scheme of 2 or more characters followed by `:/` or `:\`, or a one-letter scheme followed by `://` (round 3,
 /// finding 1); `C:\` and `C:/x` are drive letters, not schemes.
-static SCHEME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[A-Za-z][A-Za-z0-9+.-]+:[/\\]|[A-Za-z]://").expect("static pattern"));
+static SCHEME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z][A-Za-z0-9+.-]+:[/\\]|[A-Za-z]://").expect("static pattern"));
 /// `user:pass@host` at the start of a text (review round 2, 5(a)): no `/` or blank before the first `:`, then an `@`,
 /// with no blank between the `:` and that `@`.
 static START_USER_PASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^/\s:]*:[^\s@]*@").expect("static pattern"));
@@ -308,10 +307,7 @@ impl PaneBase {
 
 /// The one stderr line for a [`PaneBase::from_folder`] failure (D6).
 pub(crate) fn print_folder_warning(reason: &str) {
-    print_err(&format!(
-        "zygo: the pane folder could not be found ({}); paths are checked against the current folder\n",
-        esc(reason)
-    ));
+    print_err(&format!("zygo: the pane folder could not be found ({}); paths are checked against the current folder\n", esc(reason)));
 }
 
 /// D7: each pane's `args` through [`shown_args`] (with the pane's own folder, found before any change), a `server` with
@@ -531,11 +527,15 @@ mod tests {
     const CONTENT_16: [&str; 16] = [
         r#"--agents={"r":{"prompt":"SECRET1"}}"#,
         r#"--json-schema={"type":"object","description":"SECRET2"}"#,
-        "--agents", "agents-SECRET3.json",
-        "--json-schema", "schema-SECRET4.json",
-        "--plugin-url", "plugin-SECRET5",
+        "--agents",
+        "agents-SECRET3.json",
+        "--json-schema",
+        "schema-SECRET4.json",
+        "--plugin-url",
+        "plugin-SECRET5",
         "--plugin-url=plugin-SECRET6",
-        "--mcp-config", "mcp-SECRET7.json",
+        "--mcp-config",
+        "mcp-SECRET7.json",
         "--settings=settings-SECRET8.json",
         r#"--model={"k":"SECRET9"}"#,
         r#"--x=["SECRET10"]"#,
@@ -543,11 +543,22 @@ mod tests {
         "--name=a=b",
     ];
     const CONTENT_16_SHOWN: [&str; 16] = [
-        "--agents=<inline JSON not shown>", "--json-schema=<inline JSON not shown>",
-        "--agents", H, "--json-schema", H, "--plugin-url", H,
-        "--plugin-url=<inline JSON not shown>", "--mcp-config", H,
-        "--settings=<inline JSON not shown>", "--model=<inline JSON not shown>", "--x=<inline JSON not shown>",
-        "--model=x", "--name=a=b",
+        "--agents=<inline JSON not shown>",
+        "--json-schema=<inline JSON not shown>",
+        "--agents",
+        H,
+        "--json-schema",
+        H,
+        "--plugin-url",
+        H,
+        "--plugin-url=<inline JSON not shown>",
+        "--mcp-config",
+        H,
+        "--settings=<inline JSON not shown>",
+        "--model=<inline JSON not shown>",
+        "--x=<inline JSON not shown>",
+        "--model=x",
+        "--name=a=b",
     ];
 
     /// Attempt 1 round 3 F1, corrected for D1 (a whole token is replaced).
@@ -574,12 +585,7 @@ mod tests {
     /// The `args` of pane `p` of window 0 of the loadout `pair` in a `show` text.
     fn args_in_text(text: &str, p: usize) -> Vec<String> {
         let t: toml::Table = text.parse().unwrap();
-        t["loadout"]["pair"]["window"][0]["pane"][p]["args"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap().to_string())
-            .collect()
+        t["loadout"]["pair"]["window"][0]["pane"][p]["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
     }
 
     fn base(dir: &Path) -> PaneBase {
@@ -596,7 +602,7 @@ mod tests {
     }
 
     #[test] // D1; kills: `has_user_info` as the rule; a search that stops at `?`, `#` or `/`; a 1-character scheme; the
-    // first `@` in place of the last; the literal "before that `:`" reading
+            // first `@` in place of the last; the literal "before that `:`" reading
     fn user_info_reads_a_scheme_anywhere_and_the_user_pass_form() {
         for (input, shown) in FORMS {
             if *shown == G {
@@ -607,16 +613,24 @@ mod tests {
             assert!(user_info(t), "{t}");
         }
         for t in [
-            "me@example.com", "claude-sonnet-4@20250514", "--model=claude-sonnet-4@20250514", r"C:\Users\first.last@corp\x.json",
-            "me@h.example.invalid:8080", "host:8080", "https://h.example.invalid/x", "Authorization: Bearer tok", "--model=x",
-            "plain", "x:/u:p@h",
+            "me@example.com",
+            "claude-sonnet-4@20250514",
+            "--model=claude-sonnet-4@20250514",
+            r"C:\Users\first.last@corp\x.json",
+            "me@h.example.invalid:8080",
+            "host:8080",
+            "https://h.example.invalid/x",
+            "Authorization: Bearer tok",
+            "--model=x",
+            "plain",
+            "x:/u:p@h",
         ] {
             assert!(!user_info(t), "{t}");
         }
     }
 
     #[test] // D1-D3, D5; kills: a flag name dropped from a `=` JSON or secret value; JSON that must parse; a secret value
-    // in the separate form shown
+            // in the separate form shown
     fn shown_args_hide_every_form() {
         let t = tempfile::tempdir().unwrap();
         let input: Vec<&str> = FORMS.iter().map(|f| f.0).collect();
@@ -626,8 +640,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test] // D4; kills: only the first `--mcp-config` value hidden; the process folder in place of `base`;
-    // `symlink_metadata` or `exists` in place of `is_file`; the next token after a content flag with no value hidden;
-    // a token after `--` read as a content value (review round 2, 5(e): JSON after `--` is hidden too)
+            // `symlink_metadata` or `exists` in place of `is_file`; the next token after a content flag with no value hidden;
+            // a token after `--` read as a content value (review round 2, 5(e): JSON after `--` is hidden too)
     fn shown_args_show_a_content_value_only_when_it_names_a_file() {
         let t = tempfile::tempdir().unwrap();
         let b = t.path();
@@ -636,14 +650,48 @@ mod tests {
         std::os::unix::fs::symlink(b.join("missing"), b.join("dangling")).unwrap();
         let abs = b.join("a.json").to_str().unwrap().to_string();
         let args = [
-            "--mcp-config", "a.json", "{\"k\":\"SECRET1\"}", "--agents", "dir", "--json-schema", "dangling", "--agents", &abs,
-            "--settings=a.json", "--settings=SECRET3.json", "--plugin-url=SECRET5", "--mcp-config", "--model", "m", "--name=a=b",
-            "--", "--settings", "after", "{\"k\":\"after-json\"}",
+            "--mcp-config",
+            "a.json",
+            "{\"k\":\"SECRET1\"}",
+            "--agents",
+            "dir",
+            "--json-schema",
+            "dangling",
+            "--agents",
+            &abs,
+            "--settings=a.json",
+            "--settings=SECRET3.json",
+            "--plugin-url=SECRET5",
+            "--mcp-config",
+            "--model",
+            "m",
+            "--name=a=b",
+            "--",
+            "--settings",
+            "after",
+            "{\"k\":\"after-json\"}",
         ];
         let shown = [
-            "--mcp-config", "a.json", H, "--agents", H, "--json-schema", H, "--agents", &abs, "--settings=a.json",
-            "--settings=<inline JSON not shown>", "--plugin-url=<inline JSON not shown>", "--mcp-config", "--model", "m",
-            "--name=a=b", "--", "--settings", "after", H,
+            "--mcp-config",
+            "a.json",
+            H,
+            "--agents",
+            H,
+            "--json-schema",
+            H,
+            "--agents",
+            &abs,
+            "--settings=a.json",
+            "--settings=<inline JSON not shown>",
+            "--plugin-url=<inline JSON not shown>",
+            "--mcp-config",
+            "--model",
+            "m",
+            "--name=a=b",
+            "--",
+            "--settings",
+            "after",
+            H,
         ];
         assert_eq!(shown_args("claude-code".parse::<Agent>().unwrap(), &strings(&args), b), strings(&shown));
     }
@@ -680,8 +728,15 @@ mod tests {
     #[test] // round 1 B2
     fn show_hides_inline_json() {
         let t = tempfile::tempdir().unwrap();
-        let p0 = pane(&["--settings", r#"{"env":{"ANTHROPIC_API_KEY":"sk-SECRET1"}}"#, "--mcp-config", r#"{"headers":{"Authorization":"Bearer SECRET2"}}"#, "--model=x"]);
-        let p1 = pane(&[r#"--settings={"k":"SECRET3"}"#, r#"--mcp-config={"k":"SECRET4"}"#, r#"["SECRET5"]"#, "--settings", "settings.json", "plain"]);
+        let p0 = pane(&[
+            "--settings",
+            r#"{"env":{"ANTHROPIC_API_KEY":"sk-SECRET1"}}"#,
+            "--mcp-config",
+            r#"{"headers":{"Authorization":"Bearer SECRET2"}}"#,
+            "--model=x",
+        ]);
+        let p1 =
+            pane(&[r#"--settings={"k":"SECRET3"}"#, r#"--mcp-config={"k":"SECRET4"}"#, r#"["SECRET5"]"#, "--settings", "settings.json", "plain"]);
         let l = Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: vec![p0, p1] }] };
         let text = show("pair", l, &base(t.path())).unwrap();
         assert_eq!(args_in_text(&text, 0), strings(&["--settings", H, "--mcp-config", H, "--model=x"]));
@@ -693,37 +748,17 @@ mod tests {
     }
 
     #[test] // F15; kills: a field left out of the scrub, `job` included (WD-24) (round 3, finding 5: a field is one token
-    // of the argument rule, so a URL with user info is `<user info removed>` as an argument is)
+            // of the argument rule, so a URL with user info is `<user info removed>` as an argument is)
     fn hide_secrets_scrubs_every_other_text_field() {
         let t = tempfile::tempdir().unwrap();
         let u = |n: u32| Some(format!("https://u:SECRET{n}@h.example.invalid/x"));
-        let p = LoadoutPane {
-            profile: u(3),
-            compact: u(4),
-            config_dir: u(5),
-            cwd: u(6),
-            name: u(7),
-            job: u(8),
-            ..pane(&[])
-        };
+        let p = LoadoutPane { profile: u(3), compact: u(4), config_dir: u(5), cwd: u(6), name: u(7), job: u(8), ..pane(&[]) };
         let mut l = Loadout { window: vec![LoadoutWindow { name: u(1), layout: u(2), pane: vec![p] }] };
         hide_secrets(&mut l, &base(t.path()));
         let clean = Some(G.to_string());
         let w = &l.window[0];
         let p = &w.pane[0];
-        assert_eq!(
-            [
-                &w.name,
-                &w.layout,
-                &p.profile,
-                &p.compact,
-                &p.config_dir,
-                &p.cwd,
-                &p.name,
-                &p.job
-            ],
-            [&clean; 8]
-        );
+        assert_eq!([&w.name, &w.layout, &p.profile, &p.compact, &p.config_dir, &p.cwd, &p.name, &p.job], [&clean; 8]);
     }
 
     // ---- diff review round 2 ----
@@ -742,12 +777,21 @@ mod tests {
     fn shown_args_hide_env_style_secrets() {
         assert_eq!(
             shown(&[
-                "--env=ANTHROPIC_API_KEY=sk-SECRET1", "ANTHROPIC_API_KEY=sk-SECRET2", "--env=X=1=MY_PASSWORD=SECRET3",
-                "Github_Token=SECRET4", "--env=URL=plain", "--name=a=b", "PATH=/usr/bin",
+                "--env=ANTHROPIC_API_KEY=sk-SECRET1",
+                "ANTHROPIC_API_KEY=sk-SECRET2",
+                "--env=X=1=MY_PASSWORD=SECRET3",
+                "Github_Token=SECRET4",
+                "--env=URL=plain",
+                "--name=a=b",
+                "PATH=/usr/bin",
             ]),
             strings(&[
-                "--env=ANTHROPIC_API_KEY=<value not shown>", "ANTHROPIC_API_KEY=<value not shown>",
-                "--env=X=1=MY_PASSWORD=<value not shown>", "Github_Token=<value not shown>", "--env=URL=plain", "--name=a=b",
+                "--env=ANTHROPIC_API_KEY=<value not shown>",
+                "ANTHROPIC_API_KEY=<value not shown>",
+                "--env=X=1=MY_PASSWORD=<value not shown>",
+                "Github_Token=<value not shown>",
+                "--env=URL=plain",
+                "--name=a=b",
                 "PATH=/usr/bin",
             ])
         );
@@ -764,7 +808,7 @@ mod tests {
     }
 
     #[test] // round 2 finding 5(b); kills: `!starts_with('-')` kept on the next token; `--` hidden as a value (round 3:
-    // a secret-named next token is a flag, so the value is `-hunter6`, which is no secret-named flag)
+            // a secret-named next token is a flag, so the value is `-hunter6`, which is no secret-named flag)
     fn shown_args_hide_the_value_after_a_secret_flag_even_with_a_dash() {
         assert_eq!(
             shown(&["--api-token", "-hunter6", "--auth", "--", "plain"]),
@@ -776,12 +820,14 @@ mod tests {
     fn shown_args_hide_secret_query_parameters() {
         assert_eq!(
             shown(&[
-                "https://h.example.invalid/x?a=1&access_token=SECRET1&b=2#f", "--url=https://h.example.invalid/?Api_Key=SECRET2",
+                "https://h.example.invalid/x?a=1&access_token=SECRET1&b=2#f",
+                "--url=https://h.example.invalid/?Api_Key=SECRET2",
                 "https://h.example.invalid/?q=1&page=2",
             ]),
             strings(&[
                 "https://h.example.invalid/x?a=1&access_token=<value not shown>&b=2#f",
-                "--url=https://h.example.invalid/?Api_Key=<value not shown>", "https://h.example.invalid/?q=1&page=2",
+                "--url=https://h.example.invalid/?Api_Key=<value not shown>",
+                "https://h.example.invalid/?q=1&page=2",
             ])
         );
     }
@@ -807,8 +853,14 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let u = |n: u32| Some(format!("u:SECRET{n}@h.example.invalid"));
         let p = LoadoutPane {
-            kind: "u:SECRET0@h.example.invalid".into(), profile: u(3), server: u(7), compact: u(4), config_dir: u(5), cwd: u(6),
-            name: u(8), job: u(9),
+            kind: "u:SECRET0@h.example.invalid".into(),
+            profile: u(3),
+            server: u(7),
+            compact: u(4),
+            config_dir: u(5),
+            cwd: u(6),
+            name: u(8),
+            job: u(9),
             ..pane(&[])
         };
         let mut l = Loadout { window: vec![LoadoutWindow { name: u(1), layout: u(2), pane: vec![p] }] };
@@ -817,10 +869,7 @@ mod tests {
         let w = &l.window[0];
         let p = &w.pane[0];
         assert_eq!(p.kind, G);
-        assert_eq!(
-            [&w.name, &w.layout, &p.profile, &p.server, &p.compact, &p.config_dir, &p.cwd, &p.name, &p.job],
-            [&g; 9]
-        );
+        assert_eq!([&w.name, &w.layout, &p.profile, &p.server, &p.compact, &p.config_dir, &p.cwd, &p.name, &p.job], [&g; 9]);
         // a profile name with an `@` and no `:` before it stays
         assert_eq!(shown_field("me@work"), "me@work");
     }
@@ -844,7 +893,7 @@ mod tests {
     }
 
     #[test] // round 3 finding 2; kills: a secret-named next token hidden (no chain); a known flag after a secret flag
-    // hidden; a flag value `-hunter6` shown; a secret flag with an empty `=` value whose next token is shown
+            // hidden; a flag value `-hunter6` shown; a secret flag with an empty `=` value whose next token is shown
     fn shown_args_chain_secret_flags_and_keep_known_flags() {
         let t = tempfile::tempdir().unwrap();
         std::fs::write(t.path().join("m.json"), "{}").unwrap();
@@ -866,18 +915,28 @@ mod tests {
     }
 
     #[test] // round 3 finding 4; kills: no `;` separator; no later `?` separator; no percent-decoding of names; no rule on a
-    // parameter value; a query rule only with a scheme
+            // parameter value; a query rule only with a scheme
     fn shown_args_read_query_parameters_precisely() {
         assert_eq!(
             shown(&[
-                "https://h.example.invalid/x?a=1;token=SECRET1;b=2", "https://a.example/p?a=1?token=SECRET2",
-                "https://h.example.invalid/x?to%6Ben=SECRET3", "https://a.example/?r=s://h/API_KEY:SECRET4",
-                "h.example.invalid/x?token=SECRET5&b=2", "https://h/x?&&token", "https://h/x?token?x=1", "https://é.example/?tökén=1&token=SECRET6",
+                "https://h.example.invalid/x?a=1;token=SECRET1;b=2",
+                "https://a.example/p?a=1?token=SECRET2",
+                "https://h.example.invalid/x?to%6Ben=SECRET3",
+                "https://a.example/?r=s://h/API_KEY:SECRET4",
+                "h.example.invalid/x?token=SECRET5&b=2",
+                "https://h/x?&&token",
+                "https://h/x?token?x=1",
+                "https://é.example/?tökén=1&token=SECRET6",
             ]),
             strings(&[
-                "https://h.example.invalid/x?a=1;token=<value not shown>;b=2", "https://a.example/p?a=1?token=<value not shown>",
-                "https://h.example.invalid/x?to%6Ben=<value not shown>", "https://a.example/?r=s://h/API_KEY:<value not shown>",
-                "h.example.invalid/x?token=<value not shown>&b=2", "https://h/x?&&token", "https://h/x?token?x=1", "https://é.example/?tökén=1&token=<value not shown>",
+                "https://h.example.invalid/x?a=1;token=<value not shown>;b=2",
+                "https://a.example/p?a=1?token=<value not shown>",
+                "https://h.example.invalid/x?to%6Ben=<value not shown>",
+                "https://a.example/?r=s://h/API_KEY:<value not shown>",
+                "h.example.invalid/x?token=<value not shown>&b=2",
+                "https://h/x?&&token",
+                "https://h/x?token?x=1",
+                "https://é.example/?tökén=1&token=<value not shown>",
             ])
         );
     }
@@ -886,11 +945,17 @@ mod tests {
     fn hide_secrets_reads_each_field_as_one_argument() {
         let t = tempfile::tempdir().unwrap();
         let p = LoadoutPane {
-            cwd: Some("https://u:pa SECRET1@h.example.invalid".into()), profile: Some("x https://u:SECRET2@h".into()),
-            compact: Some("https://u:pa SECRET3@h".into()), config_dir: Some("API_KEY=SECRET4".into()),
-            name: Some("u:pa SECRET10@h".into()), job: Some("x https://u:SECRET11@h".into()), ..pane(&[])
+            cwd: Some("https://u:pa SECRET1@h.example.invalid".into()),
+            profile: Some("x https://u:SECRET2@h".into()),
+            compact: Some("https://u:pa SECRET3@h".into()),
+            config_dir: Some("API_KEY=SECRET4".into()),
+            name: Some("u:pa SECRET10@h".into()),
+            job: Some("x https://u:SECRET11@h".into()),
+            ..pane(&[])
         };
-        let mut l = Loadout { window: vec![LoadoutWindow { name: Some("u:pa SECRET5@h".into()), layout: Some("{\"k\":\"SECRET6\"}".into()), pane: vec![p] }] };
+        let mut l = Loadout {
+            window: vec![LoadoutWindow { name: Some("u:pa SECRET5@h".into()), layout: Some("{\"k\":\"SECRET6\"}".into()), pane: vec![p] }],
+        };
         hide_secrets(&mut l, &base(t.path()));
         let w = &l.window[0];
         let p = &w.pane[0];
@@ -908,15 +973,36 @@ mod tests {
     fn shown_args_hide_secret_names_inside_a_token() {
         assert_eq!(
             shown(&[
-                "--env=PATH=/usr/bin:AUTH_TOKEN=SECRET1", "export GITHUB_TOKEN=SECRET2", "API_KEY = SECRET3", "X-Api-Key: SECRET4",
-                "--password:SECRET5", "GITHUB_TOKEN SECRET6", "Cookie: session=SECRET7", "x-api-key:SECRET8",
-                "--header=X-Api-Key: SECRET9", "PATH=/usr/bin:/bin", "a: b", "--name=a=b", "keyboard.json", "--session-id",
+                "--env=PATH=/usr/bin:AUTH_TOKEN=SECRET1",
+                "export GITHUB_TOKEN=SECRET2",
+                "API_KEY = SECRET3",
+                "X-Api-Key: SECRET4",
+                "--password:SECRET5",
+                "GITHUB_TOKEN SECRET6",
+                "Cookie: session=SECRET7",
+                "x-api-key:SECRET8",
+                "--header=X-Api-Key: SECRET9",
+                "PATH=/usr/bin:/bin",
+                "a: b",
+                "--name=a=b",
+                "keyboard.json",
+                "--session-id",
             ]),
             strings(&[
-                "--env=PATH=/usr/bin:AUTH_TOKEN=<value not shown>", "export GITHUB_TOKEN=<value not shown>", "API_KEY = <value not shown>",
-                "X-Api-Key: <value not shown>", "--password:<value not shown>", "GITHUB_TOKEN <value not shown>",
-                "Cookie: <value not shown>", "x-api-key:<value not shown>", "--header=X-Api-Key: <value not shown>",
-                "PATH=/usr/bin:/bin", "a: b", "--name=a=b", "keyboard.json", "--session-id",
+                "--env=PATH=/usr/bin:AUTH_TOKEN=<value not shown>",
+                "export GITHUB_TOKEN=<value not shown>",
+                "API_KEY = <value not shown>",
+                "X-Api-Key: <value not shown>",
+                "--password:<value not shown>",
+                "GITHUB_TOKEN <value not shown>",
+                "Cookie: <value not shown>",
+                "x-api-key:<value not shown>",
+                "--header=X-Api-Key: <value not shown>",
+                "PATH=/usr/bin:/bin",
+                "a: b",
+                "--name=a=b",
+                "keyboard.json",
+                "--session-id",
             ])
         );
         assert_eq!(shown(&["--session-id", "abc", "--resume", "abc"]), strings(&["--session-id", "abc", "--resume", "abc"]));
@@ -985,17 +1071,44 @@ mod tests {
         assert_eq!(
             help_words_changed("claude-code/help.txt"),
             pairs(&[
-                ("--agents", next), ("--json-schema", next), ("--mcp-config", next), ("--plugin-url", next), ("--settings", next),
-                ("[])", H), ("[command]", H), ("[description|session_id|url]", H), ("[filter]", H), ("[id]", H), ("[name]", H),
-                ("[options]", H), ("[path]", H), ("[prompt]", H), ("[session]", H), ("[source]", H), ("[target]", H), ("[value]", H),
-                ("{\"description\":", H), ("{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}", H),
+                ("--agents", next),
+                ("--json-schema", next),
+                ("--mcp-config", next),
+                ("--plugin-url", next),
+                ("--settings", next),
+                ("[])", H),
+                ("[command]", H),
+                ("[description|session_id|url]", H),
+                ("[filter]", H),
+                ("[id]", H),
+                ("[name]", H),
+                ("[options]", H),
+                ("[path]", H),
+                ("[prompt]", H),
+                ("[session]", H),
+                ("[source]", H),
+                ("[target]", H),
+                ("[value]", H),
+                ("{\"description\":", H),
+                ("{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}", H),
             ])
         );
         assert_eq!(
             help_words_changed("opencode/help.txt"),
             pairs(&[
-                ("[]]", H), ("[aliases:", H), ("[array]", H), ("[boolean]", H), ("[choices:", H), ("[default:", H), ("[default]", H),
-                ("[message..]", H), ("[number]", H), ("[project]", H), ("[provider]", H), ("[sessionID]", H), ("[string]", H),
+                ("[]]", H),
+                ("[aliases:", H),
+                ("[array]", H),
+                ("[boolean]", H),
+                ("[choices:", H),
+                ("[default:", H),
+                ("[default]", H),
+                ("[message..]", H),
+                ("[number]", H),
+                ("[project]", H),
+                ("[provider]", H),
+                ("[sessionID]", H),
+                ("[string]", H),
                 ("[target]", H),
             ])
         );

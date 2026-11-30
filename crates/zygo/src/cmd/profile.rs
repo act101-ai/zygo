@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use anyhow::{bail, Context};
-use zygo_config::profile::{set_default_profile, valid_name};
 use zygo_config::layers::seg;
+use zygo_config::profile::{set_default_profile, valid_name};
 use zygo_config::Merged;
 
 use super::verbs::VerbCtx;
@@ -50,8 +50,7 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
             let shadowed = m.shadowed_profiles();
             // R§18 item 9: a repository profile that a user profile or a team preset shadows is the row after the row
             // of that name, with no `*` (it does not apply).
-            let names: BTreeSet<&str> =
-                m.config.profile.keys().map(String::as_str).chain(shadowed.iter().map(String::as_str)).collect();
+            let names: BTreeSet<&str> = m.config.profile.keys().map(String::as_str).chain(shadowed.iter().map(String::as_str)).collect();
             if names.is_empty() {
                 return Ok("no profiles".into());
             }
@@ -146,42 +145,55 @@ mod tests {
     // The CLI `list` and `show` read the workspace files of the current folder, so their tests run the binary in a
     // fixture repository (`tests/definition_surfaces.rs`, WD-16 review F5); the tests here run no read.
     const CFG: &str = "[user]\ndefault_profile = \"a\"\n[profile.a]\nprompt = \"A\"\n[profile.b]\nprompt = \"B\"\n";
-    #[test] fn use_and_bare_name_write_default_and_keep_other_content() {
+    #[test]
+    fn use_and_bare_name_write_default_and_keep_other_content() {
         let (_d, f) = write(CFG);
         assert_eq!(verb(&ctx(&f), &["use".into(), "b".into()]).unwrap(), "default profile: b (applies at next launch)");
         assert_eq!(default_of(&f), "b");
-        verb(&ctx(&f), &["a".into()]).unwrap(); assert_eq!(default_of(&f), "a");
-        verb(&ctx(&f), &["none".into()]).unwrap(); assert_eq!(default_of(&f), "none");
+        verb(&ctx(&f), &["a".into()]).unwrap();
+        assert_eq!(default_of(&f), "a");
+        verb(&ctx(&f), &["none".into()]).unwrap();
+        assert_eq!(default_of(&f), "none");
         assert!(std::fs::read_to_string(&f).unwrap().contains("[profile.b]"));
     }
-    #[test] fn undefined_name_is_written_with_one_note() {
+    #[test]
+    fn undefined_name_is_written_with_one_note() {
         let (_d, f) = write(CFG);
-        assert_eq!(verb(&ctx(&f), &["use".into(), "team-x".into()]).unwrap(),
-            "default profile: team-x (applies at next launch)\nzygo profile: team-x is not defined in your config (it may be a team preset)");
+        assert_eq!(
+            verb(&ctx(&f), &["use".into(), "team-x".into()]).unwrap(),
+            "default profile: team-x (applies at next launch)\nzygo profile: team-x is not defined in your config (it may be a team preset)"
+        );
         assert_eq!(default_of(&f), "team-x");
     }
-    #[test] fn invalid_name_is_an_error_and_writes_nothing() {
+    #[test]
+    fn invalid_name_is_an_error_and_writes_nothing() {
         let (_d, f) = write(CFG);
         assert!(verb(&ctx(&f), &["use".into(), "Bad_Name".into()]).unwrap_err().to_string().contains("invalid profile name"));
         assert_eq!(default_of(&f), "a");
     }
-    #[test] fn use_sets_a_profile_named_as_a_verb_word() {
+    #[test]
+    fn use_sets_a_profile_named_as_a_verb_word() {
         let (_d, f) = write("[profile.list]\nprompt = \"L\"\n");
-        verb(&ctx(&f), &["use".into(), "list".into()]).unwrap(); assert_eq!(default_of(&f), "list");
+        verb(&ctx(&f), &["use".into(), "list".into()]).unwrap();
+        assert_eq!(default_of(&f), "list");
     }
-    #[test] fn use_refuses_when_config_does_not_load_and_writes_nothing() {
+    #[test]
+    fn use_refuses_when_config_does_not_load_and_writes_nothing() {
         let bad = "[user]\ndefault_profile = \"a\"\n[profile.a]\nprompt = 1\n";
         let (_d, f) = write(bad);
         assert!(verb(&ctx(&f), &["use".into(), "b".into()]).unwrap_err().to_string().starts_with("zygo profile: "));
         assert_eq!(std::fs::read_to_string(&f).unwrap(), bad);
     }
-    #[test] fn no_argument_prints_current_default() {
+    #[test]
+    fn no_argument_prints_current_default() {
         assert_eq!(run(CFG, &[]), "default profile: a");
         assert_eq!(run("[profile.a]\nprompt = \"A\"\n", &[]), "default profile: none");
     }
 
-    const ESC_CFG: &str = "[user]\ndefault_profile = \"x\\u001b[2K\"\n[profile.\"a.b\"]\nprompt = \"B\"\n[profile.\"x\\u001b[2K\\n* forged\"]\nprompt = \"A\"\n";
-    #[test] fn default_escapes_config_text() {
+    const ESC_CFG: &str =
+        "[user]\ndefault_profile = \"x\\u001b[2K\"\n[profile.\"a.b\"]\nprompt = \"B\"\n[profile.\"x\\u001b[2K\\n* forged\"]\nprompt = \"A\"\n";
+    #[test]
+    fn default_escapes_config_text() {
         assert_eq!(run(ESC_CFG, &[]), "default profile: x\\u{1b}[2K");
     }
 }

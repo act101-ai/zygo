@@ -221,10 +221,22 @@ fn view_for(p: &Pending, s: &Stored, cfg: &ResultsConfig) -> String {
 /// Shape off: the view is smaller than the text. Shape on: the O§7.8 use rule, on the final view.
 fn used(p: &Pending, tool: &str, cfg: &ResultsConfig) -> bool {
     // The marker length does not depend on the id's value, so a placeholder id sizes the view.
-    let preview = Stored { id: "0".repeat(26), tool: tool.to_string(), bytes: p.raw.len() as u64, lines: p.raw.lines().count() as u64,
-        kind: Kind::Text, created_at: 0, session: None, data: p.raw.as_bytes().to_vec() };
+    let preview = Stored {
+        id: "0".repeat(26),
+        tool: tool.to_string(),
+        bytes: p.raw.len() as u64,
+        lines: p.raw.lines().count() as u64,
+        kind: Kind::Text,
+        created_at: 0,
+        session: None,
+        data: p.raw.as_bytes().to_vec(),
+    };
     let pv = view_for(p, &preview, cfg).len() as u64;
-    if p.shaped.is_none() { pv < p.counted } else { p.counted.saturating_sub(pv) >= MIN_SAVING_BYTES as u64 }
+    if p.shaped.is_none() {
+        pv < p.counted
+    } else {
+        p.counted.saturating_sub(pv) >= MIN_SAVING_BYTES as u64
+    }
 }
 
 /// T§9.2 item 2: the flag first, then the trim of §10.1, O§7.8.
@@ -327,7 +339,8 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpt
         return Ok(None);
     }
     // C3: the store's own error text holds paths, so the error is a fixed text.
-    let stored = Store::put(&dir.results(), &tool, Some(&sv.session), p.raw.as_bytes()).map_err(|_| anyhow::anyhow!("cannot store the tool result"))?;
+    let stored =
+        Store::put(&dir.results(), &tool, Some(&sv.session), p.raw.as_bytes()).map_err(|_| anyhow::anyhow!("cannot store the tool result"))?;
     let v = view_for(&p, &stored, &cfg);
     let ts = time::OffsetDateTime::now_utc().unix_timestamp();
     let row = TrimRow {
@@ -354,9 +367,10 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpt
     };
     if let Some(agent) = agent
         && units_on_session(dir, Path::new(cwd))
-        && log::append(&dir.work(), agent, &LogLine { n: 0, ts, kind: LogKind::Trimmed }).is_err() {
-            note("work log unavailable");
-        }
+        && log::append(&dir.work(), agent, &LogLine { n: 0, ts, kind: LogKind::Trimmed }).is_err()
+    {
+        note("work log unavailable");
+    }
     let resp = input.raw.get("tool_response").cloned().unwrap_or(Value::Null);
     let mut updated = with_view(&tool, &resp, &v);
     if p.clear_stderr {

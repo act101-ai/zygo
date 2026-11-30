@@ -25,8 +25,7 @@ use syn::{AttrStyle, Attribute, Expr, Lit, Meta, MetaList, Token};
 use zygo_core::Agent;
 
 /// The folders whose files may hold a registered name (K§6.1.4).
-const ALLOWED: [&str; 3] =
-    ["crates/zygo-core/src/client/", "crates/zygo-launch/src/client/", "crates/zygo/src/cmd/client/"];
+const ALLOWED: [&str; 3] = ["crates/zygo-core/src/client/", "crates/zygo-launch/src/client/", "crates/zygo/src/cmd/client/"];
 
 /// The exception list, relative to the workspace root.
 const LIST: &str = "docs/conformance/boundary-exceptions.toml";
@@ -164,8 +163,7 @@ fn scan(files: &[(String, String)], exceptions: &[Exception]) -> Vec<Violation> 
     }
     // A file loaded by a skipped out-of-line module is skipped, and so is each file it loads in turn.
     let mut skipped: BTreeSet<String> = BTreeSet::new();
-    let mut queue: Vec<String> =
-        scans.values().flat_map(|s| &s.mods).filter(|m| m.skipped).flat_map(|m| m.candidates.clone()).collect();
+    let mut queue: Vec<String> = scans.values().flat_map(|s| &s.mods).filter(|m| m.skipped).flat_map(|m| m.candidates.clone()).collect();
     while let Some(file) = queue.pop() {
         if skipped.insert(file.clone())
             && let Some(s) = scans.get(file.as_str())
@@ -173,11 +171,7 @@ fn scan(files: &[(String, String)], exceptions: &[Exception]) -> Vec<Violation> 
             queue.extend(s.mods.iter().flat_map(|m| m.candidates.clone()));
         }
     }
-    let mut out: Vec<Violation> = scans
-        .into_iter()
-        .filter(|(path, _)| !skipped.contains(*path))
-        .flat_map(|(_, s)| s.violations)
-        .collect();
+    let mut out: Vec<Violation> = scans.into_iter().filter(|(path, _)| !skipped.contains(*path)).flat_map(|(_, s)| s.violations).collect();
     out.sort();
     out
 }
@@ -223,7 +217,11 @@ fn module_dir(path: &str) -> String {
     let dir = parent_dir(path);
     let name = path.rsplit('/').next().unwrap_or(path);
     let root = matches!(name, "lib.rs" | "main.rs" | "mod.rs") || dir.ends_with("/src/bin");
-    if root { dir } else { join(&dir, name.strip_suffix(".rs").unwrap_or(name)) }
+    if root {
+        dir
+    } else {
+        join(&dir, name.strip_suffix(".rs").unwrap_or(name))
+    }
 }
 
 /// Joins `rel` to `dir` and resolves `.` and `..`.
@@ -243,11 +241,9 @@ fn join(dir: &str, rel: &str) -> String {
 
 /// Whether one of the `cfg` attributes of the given style has a test-only predicate (K§6.1.4).
 fn test_only_cfg(attrs: &[Attribute], inner: bool) -> bool {
-    attrs.iter().any(|a| {
-        matches!(a.style, AttrStyle::Inner(_)) == inner
-            && a.path().is_ident("cfg")
-            && a.parse_args::<Meta>().is_ok_and(|p| test_only(&p))
-    })
+    attrs
+        .iter()
+        .any(|a| matches!(a.style, AttrStyle::Inner(_)) == inner && a.path().is_ident("cfg") && a.parse_args::<Meta>().is_ok_and(|p| test_only(&p)))
 }
 
 /// P is test-only when P is `test`; or `all(…)` with a test-only argument; or `any(…)` with at least one argument and
@@ -265,9 +261,7 @@ fn test_only(p: &Meta) -> bool {
 }
 
 fn cfg_args(l: &MetaList) -> Vec<Meta> {
-    l.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-        .map(|p| p.into_iter().collect())
-        .unwrap_or_default()
+    l.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated).map(|p| p.into_iter().collect()).unwrap_or_default()
 }
 
 fn is_bracket<D: fmt::Debug>(d: &D) -> bool {
@@ -646,10 +640,8 @@ fn tree() -> Vec<(String, String)> {
 }
 
 fn sorted_entries(dir: &Path) -> Vec<std::path::PathBuf> {
-    let mut v: Vec<_> = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .map(|e| e.expect("directory entry").path())
-        .collect();
+    let mut v: Vec<_> =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).map(|e| e.expect("directory entry").path()).collect();
     v.sort();
     v
 }
@@ -684,11 +676,7 @@ fn planted(source: &str) -> Vec<Violation> {
 /// The planted source fails on exactly one literal, written as `literal`.
 fn assert_fails(source: &str, literal: &str) {
     let v = planted(source);
-    assert!(
-        v.len() == 1 && v[0].literal == literal && v[0].file == PLANTED,
-        "expected one violation {literal}, got:\n{}",
-        render(&v)
-    );
+    assert!(v.len() == 1 && v[0].literal == literal && v[0].file == PLANTED, "expected one violation {literal}, got:\n{}", render(&v));
 }
 
 fn assert_passes(source: &str) {
@@ -715,11 +703,7 @@ fn tree_passes_with_the_list() {
 fn tree_without_the_list_fails_on_guards_only() {
     let v = scan(&tree(), &[]);
     assert!(!v.is_empty(), "the tree with no exception list passes; the guard literals are not seen");
-    assert!(
-        v.iter().all(|v| v.file == "crates/zygo-work/src/guards.rs"),
-        "violations outside the guard:\n{}",
-        render(&v)
-    );
+    assert!(v.iter().all(|v| v.file == "crates/zygo-work/src/guards.rs"), "violations outside the guard:\n{}", render(&v));
 }
 
 #[test]
@@ -734,10 +718,7 @@ fn planted_claude_literal_in_another_file_fails() {
 
 #[test]
 fn unknown_list_key_is_refused() {
-    let entry = concat!(
-        "[[exception]]\nfile = \"crates/a/src/b.rs\"\nitem = \"f\"\n",
-        "reason = \"r\"\napproved = \"operator, 2026-11-25\"\n",
-    );
+    let entry = concat!("[[exception]]\nfile = \"crates/a/src/b.rs\"\nitem = \"f\"\n", "reason = \"r\"\napproved = \"operator, 2026-11-25\"\n",);
     assert!(parse_exceptions(entry).is_ok());
     let unknown = format!("{entry}scope = \"file\"\n");
     assert!(parse_exceptions(&unknown).is_err(), "an unknown key in an entry is accepted");
@@ -759,8 +740,7 @@ fn reason_of_two_lines_or_over_300_characters_is_refused() {
     let max = "x".repeat(REASON_MAX);
     let cases = [("one line", true), (max.as_str(), true), (long.as_str(), false), ("two\nlines", false), ("", false)];
     for (reason, ok) in cases {
-        let text =
-            format!("[[exception]]\nfile = \"crates/a/src/b.rs\"\nreason = {reason:?}\napproved = \"operator\"\n");
+        let text = format!("[[exception]]\nfile = \"crates/a/src/b.rs\"\nreason = {reason:?}\napproved = \"operator\"\n");
         assert_eq!(parse_exceptions(&text).is_ok(), ok, "reason {reason:?}");
     }
     let no_approval = "[[exception]]\nfile = \"crates/a/src/b.rs\"\nreason = \"r\"\napproved = \"\"\n";
@@ -794,10 +774,7 @@ fn opencode_byte_string_fails() {
 #[test]
 fn opencode_in_item_without_test_cfg_fails() {
     assert_fails("#[cfg(feature = \"test-hooks\")]\npub const CLIENT: &str = \"opencode\";\n", "\"opencode\"");
-    assert_fails(
-        "pub struct S;\nimpl S {\n    #[cfg(unix)]\n    pub const ID: &'static str = \"opencode\";\n}\n",
-        "\"opencode\"",
-    );
+    assert_fails("pub struct S;\nimpl S {\n    #[cfg(unix)]\n    pub const ID: &'static str = \"opencode\";\n}\n", "\"opencode\"");
 }
 
 #[test]
@@ -839,10 +816,7 @@ fn cfg_any_empty_fails() {
 
 #[test]
 fn cfg_attr_test_fails() {
-    assert_fails(
-        "#[cfg_attr(test, allow(unused))]\npub fn f() -> &'static str {\n    \"claude-code\"\n}\n",
-        "\"claude-code\"",
-    );
+    assert_fails("#[cfg_attr(test, allow(unused))]\npub fn f() -> &'static str {\n    \"claude-code\"\n}\n", "\"claude-code\"");
 }
 
 #[test]
@@ -902,10 +876,7 @@ fn cfg_any_test_all_test_unix_item_passes() {
 
 #[test]
 fn cfg_test_expression_statement_passes() {
-    assert_passes(concat!(
-        "pub fn f() {\n    #[cfg(test)]\n    g(\"opencode\");\n",
-        "    #[cfg(test)]\n    let _c = \"claude-code\";\n}\n",
-    ));
+    assert_passes(concat!("pub fn f() {\n    #[cfg(test)]\n    g(\"opencode\");\n", "    #[cfg(test)]\n    let _c = \"claude-code\";\n}\n",));
     assert_fails("pub fn f() {\n    #[cfg(unix)]\n    g(\"opencode\");\n}\n", "\"opencode\"");
 }
 
@@ -920,10 +891,7 @@ fn inner_cfg_test_file_passes() {
 fn out_of_line_cfg_test_mod_file_passes() {
     let file = |p: &str, s: &str| (p.to_string(), s.to_string());
     let files = [
-        file(
-            "crates/planted/src/lib.rs",
-            "#[cfg(test)]\nmod x;\n#[cfg(test)]\nmod z;\nmod y;\nmod w {\n    #[cfg(test)]\n    mod v;\n}\n",
-        ),
+        file("crates/planted/src/lib.rs", "#[cfg(test)]\nmod x;\n#[cfg(test)]\nmod z;\nmod y;\nmod w {\n    #[cfg(test)]\n    mod v;\n}\n"),
         file("crates/planted/src/x.rs", "const C: &str = \"opencode\";\nmod inner;\n"),
         file("crates/planted/src/x/inner.rs", "const C: &str = \"opencode\";\n"),
         file("crates/planted/src/z/mod.rs", "const C: &str = \"opencode\";\n"),
@@ -936,10 +904,7 @@ fn out_of_line_cfg_test_mod_file_passes() {
 
 #[test]
 fn exception_item_and_file_and_allowed_folder_are_not_flagged() {
-    let source = concat!(
-        "pub fn guard() -> &'static str {\n    \"claude\"\n}\n",
-        "pub fn other() -> &'static str {\n    \"claude\"\n}\n",
-    );
+    let source = concat!("pub fn guard() -> &'static str {\n    \"claude\"\n}\n", "pub fn other() -> &'static str {\n    \"claude\"\n}\n",);
     let entry = |item: Option<&str>| Exception {
         file: PLANTED.to_string(),
         item: item.map(String::from),

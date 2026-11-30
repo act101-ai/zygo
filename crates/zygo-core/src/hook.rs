@@ -92,11 +92,9 @@ pub fn guarded(f: &dyn Fn(&[u8]) -> anyhow::Result<HookOutput>, stdin: &[u8]) ->
     let msg = match result {
         Ok(Ok(out)) => return (out.to_stdout(), 0),
         Ok(Err(e)) => format!("{e:#}"),
-        Err(p) => p
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| p.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "panic".to_string()),
+        Err(p) => {
+            p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".to_string())
+        }
     };
     error_line(&msg);
     (String::new(), 0)

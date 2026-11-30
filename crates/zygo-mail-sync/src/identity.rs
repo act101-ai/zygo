@@ -11,15 +11,16 @@ use zygo_config::valid_mail_host;
 use zygo_core::paths::Paths;
 use zygo_work::repo::Flow;
 
-use crate::branch::{BranchError, Entry, cat, ls};
-use crate::registry::{ACK_MAX, Ack, Check, REGISTRY_MAX, Registry, parse_ack, parse_registry};
+use crate::branch::{cat, ls, BranchError, Entry};
+use crate::registry::{parse_ack, parse_registry, Ack, Check, Registry, ACK_MAX, REGISTRY_MAX};
 use crate::state::{State, SyncPaths};
 
 /// S§7.5 Collision: the line the CLI prints.
 const COLLISION: &str = "zygo: the mail host name is taken on the side branch by another identity. If that is another machine, set another [mail] host. If it is this workspace from before (a moved repository, a ws forget, a restored backup), run zygo mail sync --take-host.";
 
 /// S§7.5 Twin: the line the CLI prints.
-const TWIN: &str = "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
+const TWIN: &str =
+    "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
 
 /// One registry or ack file of a tip: its blob id and its parsed value, or the first check it failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,9 +52,7 @@ impl Stop {
         match self {
             Stop::Twin => TWIN.to_string(),
             Stop::Collision { moved_from: None } => COLLISION.to_string(),
-            Stop::Collision { moved_from: Some(id) } => format!(
-                "{COLLISION} The workspace state {id} on this machine also holds that identity."
-            ),
+            Stop::Collision { moved_from: Some(id) } => format!("{COLLISION} The workspace state {id} on this machine also holds that identity."),
         }
     }
 
@@ -72,8 +71,7 @@ impl Stop {
 /// without a read. A second entry with the name of a kept one is not read, and the kept value becomes
 /// `Check("duplicate")`. Each refused entry logs one line, `mail sync: registry file refused: check <check>, object
 /// <id>` (or `ack file`), which never names the path (it holds a host, S-C2).
-pub fn read_meta(wt: &Path, tip: &str, deadline: Instant, log: &mut dyn FnMut(&str))
-    -> Result<TipMeta, BranchError> {
+pub fn read_meta(wt: &Path, tip: &str, deadline: Instant, log: &mut dyn FnMut(&str)) -> Result<TipMeta, BranchError> {
     let mut meta = TipMeta::default();
     for (folder, kind) in [("registry/", "registry"), ("ack/", "ack")] {
         let mut entries = Vec::new();
@@ -107,8 +105,13 @@ pub fn read_meta(wt: &Path, tip: &str, deadline: Instant, log: &mut dyn FnMut(&s
 }
 
 /// The parsed value of `e`: `mode` and `size` are checked before `cat`.
-fn read_one<T>(wt: &Path, e: &Entry, max: u64, deadline: Instant, parse: impl FnOnce(u64, &[u8]) -> Result<T, Check>)
-    -> Result<Result<T, Check>, BranchError> {
+fn read_one<T>(
+    wt: &Path,
+    e: &Entry,
+    max: u64,
+    deadline: Instant,
+    parse: impl FnOnce(u64, &[u8]) -> Result<T, Check>,
+) -> Result<Result<T, Check>, BranchError> {
     let size = match e.size {
         Some(s) if e.mode == "100644" && e.kind == "blob" => s,
         _ => return Ok(Err(Check("mode"))),
@@ -145,20 +148,18 @@ fn logged<T>(kind: &str, blob: String, value: Result<T, Check>, log: &mut dyn Fn
 /// S§7.5 Own hosts: `host`, then each other host, in key order, whose valid ack holds `identity`.
 pub fn own_hosts(meta: &TipMeta, identity: &str, host: &str) -> Vec<String> {
     let mut v = vec![host.to_string()];
-    v.extend(meta.acks.iter()
-        .filter(|(k, r)| k.as_str() != host && matches!(&r.value, Ok(a) if a.identity == identity))
-        .map(|(k, _)| k.clone()));
+    v.extend(meta.acks.iter().filter(|(k, r)| k.as_str() != host && matches!(&r.value, Ok(a) if a.identity == identity)).map(|(k, _)| k.clone()));
     v
 }
 
 /// S§7.5: collision first (the current host's registry, then its ack, holds another identity, or is listed twice
 /// at the tip), then twin (a valid file of this identity, at any host, whose blob is neither the pushed nor the
 /// pending one in `st`). Any other refused file is skipped. `paths` and `self_ws` find another workspace state that holds the colliding identity (S§19 #10).
-pub fn check(meta: &TipMeta, host: &str, identity: &str, st: &State, paths: &Paths, self_ws: &str)
-    -> Result<(), Stop> {
+pub fn check(meta: &TipMeta, host: &str, identity: &str, st: &State, paths: &Paths, self_ws: &str) -> Result<(), Stop> {
     let dup = Check("duplicate");
     if meta.registries.get(host).is_some_and(|r| r.value.as_ref().err() == Some(&dup))
-        || meta.acks.get(host).is_some_and(|r| r.value.as_ref().err() == Some(&dup)) {
+        || meta.acks.get(host).is_some_and(|r| r.value.as_ref().err() == Some(&dup))
+    {
         return Err(Stop::Collision { moved_from: None });
     }
     let at_host = [
@@ -175,12 +176,12 @@ pub fn check(meta: &TipMeta, host: &str, identity: &str, st: &State, paths: &Pat
 /// neither the pushed nor the pending one in `st`, is [`Stop::Twin`]. The S§7.6 operator commands run it before any
 /// write.
 pub fn twin(meta: &TipMeta, identity: &str, st: &State) -> Result<(), Stop> {
-    let regs = meta.registries.iter()
+    let regs = meta
+        .registries
+        .iter()
         .filter(|(_, r)| matches!(&r.value, Ok(v) if v.identity == identity))
         .map(|(k, r)| (format!("registry/{k}.json"), &r.blob));
-    let acks = meta.acks.iter()
-        .filter(|(_, r)| matches!(&r.value, Ok(v) if v.identity == identity))
-        .map(|(k, r)| (format!("ack/{k}.json"), &r.blob));
+    let acks = meta.acks.iter().filter(|(_, r)| matches!(&r.value, Ok(v) if v.identity == identity)).map(|(k, r)| (format!("ack/{k}.json"), &r.blob));
     for (path, blob) in regs.chain(acks) {
         if st.pushed.get(&path) != Some(blob) && st.pending.get(&path) != Some(blob) {
             return Err(Stop::Twin);
@@ -193,10 +194,8 @@ pub fn twin(meta: &TipMeta, identity: &str, st: &State) -> Result<(), Stop> {
 /// is never read; a state whose `<id>`, `mail` or `sync` folder is a link, or whose identity file is a link,
 /// unreadable or invalid, is skipped.
 fn moved(paths: &Paths, self_ws: &str, identity: &str) -> Option<String> {
-    let mut names: Vec<String> = std::fs::read_dir(paths.workspaces_dir()).ok()?
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n != self_ws)
-        .collect();
+    let mut names: Vec<String> =
+        std::fs::read_dir(paths.workspaces_dir()).ok()?.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n != self_ws).collect();
     let link = |p: &Path| std::fs::symlink_metadata(p).map_or(true, |m| m.file_type().is_symlink());
     names.sort();
     names.into_iter().find(|n| {
@@ -204,8 +203,6 @@ fn moved(paths: &Paths, self_ws: &str, identity: &str) -> Option<String> {
         if [ws.clone(), ws.join("mail"), ws.join("mail/sync")].iter().any(|p| link(p)) {
             return false;
         }
-        SyncPaths::new(paths, n).ok()
-            .and_then(|sp| crate::state::identity(&sp).ok().flatten())
-            .is_some_and(|i| i == identity)
+        SyncPaths::new(paths, n).ok().and_then(|sp| crate::state::identity(&sp).ok().flatten()).is_some_and(|i| i == identity)
     })
 }

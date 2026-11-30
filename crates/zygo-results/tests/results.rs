@@ -2,15 +2,17 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 use zygo_config::ResultsConfig;
 use zygo_results::kind::{sniff, tree, Kind};
-use zygo_results::{is_id, sweep, view, Store, Stored};
 use zygo_results::shape::Step;
+use zygo_results::{is_id, sweep, view, Store, Stored};
 
 fn put(tool: &str, text: &str) -> (tempfile::TempDir, Stored) {
     let t = tempfile::tempdir().unwrap();
     let s = Store::put(&t.path().join("results"), tool, None, text.as_bytes()).unwrap();
     (t, s)
 }
-fn rows(n: usize) -> String { (1..=n).map(|i| format!("row {i} payload\n")).collect() }
+fn rows(n: usize) -> String {
+    (1..=n).map(|i| format!("row {i} payload\n")).collect()
+}
 
 #[test]
 fn kind_is_sniffed_from_the_first_4_kib() {
@@ -21,41 +23,45 @@ fn kind_is_sniffed_from_the_first_4_kib() {
     assert_eq!(sniff(b"ERROR boom\nWARN careful\nplain line\n"), Kind::Log);
     assert_eq!(sniff("project\n├── src\n│   └── lib.rs\n└── Cargo.toml\n".as_bytes()), Kind::Tree);
     assert_eq!(sniff(b"/repo/a/b.rs\n/repo/a/c.rs\n/repo/d.rs\n"), Kind::Tree);
-    assert_eq!(sniff(b"/repo/a.rs\n/repo/b.rs\nnote\n"), Kind::Tree);          // 2 of 3 lines: more than half
-    assert_eq!(sniff(b"/repo/a.rs\nnote one\nnote two\n"), Kind::Text);        // 1 of 3
+    assert_eq!(sniff(b"/repo/a.rs\n/repo/b.rs\nnote\n"), Kind::Tree); // 2 of 3 lines: more than half
+    assert_eq!(sniff(b"/repo/a.rs\nnote one\nnote two\n"), Kind::Text); // 1 of 3
     assert_eq!(sniff(b"hello world\nsecond line\n"), Kind::Text);
     assert_eq!(sniff(b""), Kind::Text);
-    assert_eq!(sniff(b"a b/c\nd e/f\n"), Kind::Text);                           // spaces: not a path list
+    assert_eq!(sniff(b"a b/c\nd e/f\n"), Kind::Text); // spaces: not a path list
 }
 
 #[test]
 fn kind_json_larger_than_the_sample_is_still_json() {
     // one line, over 4 KiB: the sample ends inside the line; the json rule uses the whole sample
     let mut big = String::from("{\"k\":[");
-    for i in 0..5000 { big.push_str(&format!("{i},")); }
+    for i in 0..5000 {
+        big.push_str(&format!("{i},"));
+    }
     big.push_str("0]}");
     assert!(big.len() > 4096 && !big.contains('\n'));
     assert_eq!(sniff(big.as_bytes()), Kind::Json);
     // many short lines: the cut last line of the sample is ignored by the line-based jsonl rule
     let mut lines = String::new();
-    for i in 0..400 { lines.push_str(&format!("{{\"n\":{i},\"pad\":\"xxxxxxxxxxxx\"}}\n")); }
+    for i in 0..400 {
+        lines.push_str(&format!("{{\"n\":{i},\"pad\":\"xxxxxxxxxxxx\"}}\n"));
+    }
     assert_eq!(sniff(lines.as_bytes()), Kind::Jsonl);
 }
 
 #[test]
 fn kind_only_the_first_4_kib_counts() {
-    let mut late = "x\n".repeat(2100);                                   // 4200 bytes
+    let mut late = "x\n".repeat(2100); // 4200 bytes
     late.push_str("diff --git a/x b/x\n");
     assert_eq!(sniff(late.as_bytes()), Kind::Text);
-    let mut cut = "é".repeat(2047);                                      // 4094 bytes; the next char spans 4094..4096
+    let mut cut = "é".repeat(2047); // 4094 bytes; the next char spans 4094..4096
     cut.push_str(&"é".repeat(5));
-    assert_eq!(sniff(cut.as_bytes()), Kind::Text);                       // a cut inside a char does not panic
+    assert_eq!(sniff(cut.as_bytes()), Kind::Text); // a cut inside a char does not panic
 }
 
 #[test]
 fn store_put_writes_raw_bytes_and_the_meta_file() {
     let t = tempfile::tempdir().unwrap();
-    let dir = t.path().join("results");                                  // does not exist yet
+    let dir = t.path().join("results"); // does not exist yet
     let data = b"one\ntwo\nthree";
     let s = Store::put(&dir, "Bash", None, data).unwrap();
     assert!(is_id(&s.id) && s.id.len() == 26);
@@ -100,8 +106,9 @@ fn store_get_refuses_a_malformed_id_and_names_an_unknown_one() {
     Store::put(&dir, "Bash", None, b"x").unwrap();
     let other = ulid::Ulid::generate().to_string();
     assert!(is_id(&other));
-    for bad in ["", "abc", "../x", "01ARZ3NDEKTSV4RRFFQ69G5FAV/../x", "01ARZ3NDEKTSV4RRFFQ69G5FAV.json", &other.to_lowercase(), &format!(" {other}")] {
-        assert!(!is_id(bad), "{bad}");                                    // canonical uppercase Crockford only
+    for bad in ["", "abc", "../x", "01ARZ3NDEKTSV4RRFFQ69G5FAV/../x", "01ARZ3NDEKTSV4RRFFQ69G5FAV.json", &other.to_lowercase(), &format!(" {other}")]
+    {
+        assert!(!is_id(bad), "{bad}"); // canonical uppercase Crockford only
         assert!(Store::get(&dir, bad).is_err(), "{bad}");
     }
     let e = Store::get(&dir, &other).unwrap_err().to_string();
@@ -113,7 +120,7 @@ fn store_get_without_a_meta_file_is_no_result() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("results");
     let s = Store::put(&dir, "Bash", None, b"x").unwrap();
-    std::fs::remove_file(dir.join(format!("{}.json", s.id))).unwrap();   // the bytes file alone is an unfinished entry
+    std::fs::remove_file(dir.join(format!("{}.json", s.id))).unwrap(); // the bytes file alone is an unfinished entry
     let e = Store::get(&dir, &s.id).unwrap_err().to_string();
     assert!(e.contains("no result") && e.contains(&s.id), "{e}");
     let orphan = ulid::Ulid::generate().to_string();
@@ -139,7 +146,8 @@ fn view_is_head_marker_tail() {
 
 #[test]
 fn view_of_read_has_no_tail() {
-    for tool in ["Read", "read"] {                                       // Claude Code `Read`, OpenCode `read`: matched without case
+    for tool in ["Read", "read"] {
+        // Claude Code `Read`, OpenCode `read`: matched without case
         let (_t, s) = put(tool, &rows(200));
         let v = view(&s, &ResultsConfig::default());
         assert!(v.ends_with(&marker(&s)), "{tool}: {v}");
@@ -154,7 +162,7 @@ fn view_follows_the_config_counts_and_never_repeats_a_line() {
     let (_t, s) = put("Bash", &rows(10));
     assert_eq!(view(&s, &cfg), format!("row 1 payload\nrow 2 payload\n{}\nrow 10 payload", marker(&s)));
     let cfg = ResultsConfig { head_lines: 3, tail_lines: 5, ..ResultsConfig::default() };
-    let (_t, s) = put("Bash", &rows(6));                                 // head and tail meet
+    let (_t, s) = put("Bash", &rows(6)); // head and tail meet
     assert_eq!(view(&s, &cfg), format!("row 1 payload\nrow 2 payload\nrow 3 payload\n{}\nrow 4 payload\nrow 5 payload\nrow 6 payload", marker(&s)));
 }
 
@@ -171,14 +179,14 @@ fn view_cuts_lines_over_400_characters() {
 
 #[test]
 fn view_never_exceeds_8_kib_and_keeps_the_marker() {
-    let line = "x".repeat(399);                                         // 400 bytes with the newline
+    let line = "x".repeat(399); // 400 bytes with the newline
     let text: String = (0..260).map(|_| format!("{line}\n")).collect(); // 104000 bytes
     let (_t, s) = put("Bash", &text);
     let v = view(&s, &ResultsConfig::default());
     assert!(v.len() <= 8192, "{}", v.len());
     assert!(v.len() > 8192 - 400, "over-trimmed: {}", v.len());
-    assert!(v.starts_with(&line) && v.ends_with(&marker(&s)));          // tail dropped first, then head from its end
-    let wide: String = (0..260).map(|_| format!("{}\n", "é".repeat(400))).collect();   // 801 bytes a line
+    assert!(v.starts_with(&line) && v.ends_with(&marker(&s))); // tail dropped first, then head from its end
+    let wide: String = (0..260).map(|_| format!("{}\n", "é".repeat(400))).collect(); // 801 bytes a line
     let (_t, s) = put("Bash", &wide);
     let v = view(&s, &ResultsConfig::default());
     assert!(v.len() <= 8192 && v.contains(&marker(&s)));
@@ -193,7 +201,7 @@ fn view_of_bytes_that_are_not_utf8_does_not_panic() {
 
 #[test]
 fn shaped_view_is_the_marker_line_then_the_text() {
-    let (_t, s) = put("Bash", &rows(200));                               // 200 lines, 3092 bytes
+    let (_t, s) = put("Bash", &rows(200)); // 200 lines, 3092 bytes
     let v = view::shaped_view(&[Step::ColorCodesRemoved, Step::RepeatedLinesCounted], "x", &s);
     assert_eq!(v, format!("[zygo shaped this output: color codes removed, repeated lines counted. The full output (200 lines, 3092 bytes) is saved as result {}; read it with result_view, result_search or result_tree.]\nx", s.id));
 }
@@ -201,20 +209,28 @@ fn shaped_view_is_the_marker_line_then_the_text() {
 #[test]
 fn shaped_view_lists_steps_in_order_and_keeps_the_raw_numbers() {
     let (_t, s) = put("Bash", &rows(200));
-    let all = [Step::ColorCodesRemoved, Step::ProgressLinesRemoved, Step::RepeatedLinesCounted, Step::PassedTestsHidden,
-        Step::BuildProgressHidden, Step::DiffFilesListed, Step::JsonOutlined, Step::LogErrorsKept];
-    let shaped = "row 1 payload\nrow 200 payload\n";                    // shorter than the raw text
+    let all = [
+        Step::ColorCodesRemoved,
+        Step::ProgressLinesRemoved,
+        Step::RepeatedLinesCounted,
+        Step::PassedTestsHidden,
+        Step::BuildProgressHidden,
+        Step::DiffFilesListed,
+        Step::JsonOutlined,
+        Step::LogErrorsKept,
+    ];
+    let shaped = "row 1 payload\nrow 200 payload\n"; // shorter than the raw text
     let v = view::shaped_view(&all, shaped, &s);
     let (first, rest) = v.split_once('\n').unwrap();
     assert_eq!(first, format!("[zygo shaped this output: color codes removed, progress lines removed, repeated lines counted, passed tests hidden, build progress hidden, diff files listed, json outlined, log errors kept. The full output (200 lines, 3092 bytes) is saved as result {}; read it with result_view, result_search or result_tree.]", s.id));
-    assert_eq!(rest, shaped);                                           // the text follows unchanged
+    assert_eq!(rest, shaped); // the text follows unchanged
 }
 
 #[test]
 fn size_view_of_a_shorter_text_keeps_the_raw_numbers_within_the_cap() {
-    let raw: String = (0..300).map(|_| format!("{}\n", "x".repeat(399))).collect();     // 300 lines, 120000 bytes
+    let raw: String = (0..300).map(|_| format!("{}\n", "x".repeat(399))).collect(); // 300 lines, 120000 bytes
     let (_t, s) = put("Bash", &raw);
-    let shaped: String = (0..260).map(|_| format!("{}\n", "y".repeat(399))).collect();  // 104000 bytes
+    let shaped: String = (0..260).map(|_| format!("{}\n", "y".repeat(399))).collect(); // 104000 bytes
     let v = view::size_view(&shaped, &s, &ResultsConfig::default());
     assert!(v.len() <= view::VIEW_CAP_BYTES, "{}", v.len());
     assert!(v.starts_with(&"y".repeat(399)) && !v.contains(&"x".repeat(399)));
@@ -239,11 +255,11 @@ fn find_range_returns_lines_first_to_last_inclusive() {
     let want: Vec<String> = (61..=120).map(|i| format!("row {i} payload")).collect();
     assert_eq!(s.range(61, 120).unwrap(), want.join("\n"));
     assert_eq!(s.range(1, 400).unwrap().lines().count(), 400);
-    assert_eq!(s.range(990, 1100).unwrap().lines().count(), 11);         // last is clamped to the line count
+    assert_eq!(s.range(990, 1100).unwrap().lines().count(), 11); // last is clamped to the line count
     assert_eq!(s.range(7, 7).unwrap(), "row 7 payload");
-    let e = s.range(1, 401).unwrap_err();                                 // the spec's own limit
+    let e = s.range(1, 401).unwrap_err(); // the spec's own limit
     assert!(e.contains("400"), "{e}");
-    assert!(s.range(0, 5).is_err() && s.range(5, 4).is_err());           // malformed range
+    assert!(s.range(0, 5).is_err() && s.range(5, 4).is_err()); // malformed range
     assert_eq!(s.range(1001, 1002).unwrap(), "no lines in that range; the result has 1000 lines");
 }
 
@@ -252,7 +268,7 @@ fn find_search_gives_line_numbers_and_one_line_of_context() {
     let (_t, s) = put("Bash", "alpha\nbeta\nneedle one\ngamma\ndelta\nepsilon\nneedle two\nzeta\n");
     assert_eq!(s.search("needle").unwrap(), "2- beta\n3: needle one\n4- gamma\n--\n6- epsilon\n7: needle two\n8- zeta");
     let (_t, s) = put("Bash", "needle one\nmid\nneedle two\n");
-    assert_eq!(s.search("needle").unwrap(), "1: needle one\n2- mid\n3: needle two");     // contexts meet: no separator
+    assert_eq!(s.search("needle").unwrap(), "1: needle one\n2- mid\n3: needle two"); // contexts meet: no separator
     assert_eq!(s.search("^mid$|needle t").unwrap(), "1- needle one\n2: mid\n3: needle two");
     assert_eq!(s.search("absent").unwrap(), "no match");
     assert!(s.search("(").is_err());
@@ -272,13 +288,14 @@ fn find_search_stops_at_50_matches() {
 fn find_search_windows_a_long_line_on_its_first_match() {
     let y = "y".repeat(394);
     let (_t, s) = put("Bash", &format!("{}needle{}\n", "x".repeat(1000), "y".repeat(1000)));
-    assert_eq!(s.search("needle").unwrap(), format!("1: …needle{y}…"));                  // 400 chars from the match, both sides cut
+    assert_eq!(s.search("needle").unwrap(), format!("1: …needle{y}…")); // 400 chars from the match, both sides cut
     let (_t, s) = put("Bash", &format!("needle{}\n", "x".repeat(1000)));
-    assert_eq!(s.search("needle").unwrap(), format!("1: needle{}…", "x".repeat(394)));    // match at the start: cut on the right only
+    assert_eq!(s.search("needle").unwrap(), format!("1: needle{}…", "x".repeat(394))); // match at the start: cut on the right only
     let (_t, s) = put("Bash", &format!("{}needle\n", "x".repeat(1000)));
-    assert_eq!(s.search("needle").unwrap(), format!("1: …{}needle", "x".repeat(394)));    // match at the end: window ends at the line end
+    assert_eq!(s.search("needle").unwrap(), format!("1: …{}needle", "x".repeat(394))); // match at the end: window ends at the line end
     let (_t, s) = put("Bash", &format!("{}\nneedle\n", "z".repeat(1000)));
-    assert_eq!(s.search("needle").unwrap(), format!("1- {}…\n2: needle", "z".repeat(400))); // a context line: first 400 characters
+    assert_eq!(s.search("needle").unwrap(), format!("1- {}…\n2: needle", "z".repeat(400)));
+    // a context line: first 400 characters
 }
 
 #[test]
@@ -317,10 +334,12 @@ fn tree_of_text_lists_headings_of_a_log_nothing_and_of_broken_json_an_error() {
     assert_eq!(tree(&s).unwrap(), "");
     let (_t, s) = put("Bash", "{\"a\":1}\n{\"a\":2}\n");
     assert_eq!(s.kind, Kind::Jsonl);
-    assert_eq!(tree(&s).unwrap(), "");                                    // jsonl: nothing (chosen)
-    // sniffed as json (the first 4 KiB is a valid prefix) but the whole is malformed: the tail is `}}` after a comma
+    assert_eq!(tree(&s).unwrap(), ""); // jsonl: nothing (chosen)
+                                       // sniffed as json (the first 4 KiB is a valid prefix) but the whole is malformed: the tail is `}}` after a comma
     let mut bad = String::from("{\"k\":[");
-    for i in 0..2000 { bad.push_str(&format!("{i},")); }                  // about 8.9 KiB
+    for i in 0..2000 {
+        bad.push_str(&format!("{i},"));
+    } // about 8.9 KiB
     bad.push_str("}}");
     let (_t, s) = put("Bash", &bad);
     assert!(s.bytes > 4096);
@@ -332,7 +351,9 @@ fn tree_of_text_lists_headings_of_a_log_nothing_and_of_broken_json_an_error() {
 fn tree_of_a_tree_with_one_very_deep_path_is_cut_at_the_stored_size() {
     // C5: the first 4 KiB sniffs as a path list; then one path line of 20,000 components
     let mut text = String::from("a/b/c\nd/e/f\n");
-    while text.len() < 4200 { text.push_str("x/y/z\n"); }
+    while text.len() < 4200 {
+        text.push_str("x/y/z\n");
+    }
     text.push_str(&"a/".repeat(20_000));
     text.push('\n');
     let (_t, s) = put("Bash", &text);
@@ -355,7 +376,7 @@ fn set_mtime(p: &Path, t: SystemTime) {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        o.write(true).custom_flags(0x0200_0000);                          // FILE_FLAG_BACKUP_SEMANTICS: lets a directory be opened
+        o.write(true).custom_flags(0x0200_0000); // FILE_FLAG_BACKUP_SEMANTICS: lets a directory be opened
     }
     #[cfg(not(windows))]
     o.read(true);
@@ -370,7 +391,9 @@ fn session(root: &Path, name: &str, live: bool, changed: SystemTime) -> std::pat
     std::fs::create_dir_all(&r).unwrap();
     std::fs::write(r.join("f0"), "x").unwrap();
     set_mtime(&r.join("f0"), whole_now());
-    if live { std::fs::write(d.join("token"), "t").unwrap(); }
+    if live {
+        std::fs::write(d.join("token"), "t").unwrap();
+    }
     age(&d, changed);
     d
 }
@@ -412,16 +435,16 @@ fn sweep_keeps_a_live_session_and_ignores_stray_entries() {
     let now = whole_now();
     let live = session(t.path(), "live", true, now - 72 * HOUR);
     std::fs::write(live.join("pid"), "1").unwrap();
-    age(&live, now - 72 * HOUR);                                          // every entry 72 h old: only the lock keeps it
+    age(&live, now - 72 * HOUR); // every entry 72 h old: only the lock keeps it
     let held = lock_pid(&live);
     std::fs::write(t.path().join("sessions").join("stray-file"), "x").unwrap();
     std::fs::create_dir_all(t.path().join("sessions").join("no-results")).unwrap();
     sweep(t.path(), &t.path().join("workspaces"), now);
     assert!(live.join("results").join("f0").exists() && live.join("token").exists(), "locked pid: live, kept");
     assert!(t.path().join("sessions").join("stray-file").exists());
-    assert!(t.path().join("sessions").join("no-results").exists());     // changed just now
+    assert!(t.path().join("sessions").join("no-results").exists()); // changed just now
     let missing = t.path().join("missing");
-    sweep(&missing, &missing.join("workspaces"), now);                    // no sessions directory: no panic
+    sweep(&missing, &missing.join("workspaces"), now); // no sessions directory: no panic
     drop(held);
 }
 
@@ -430,10 +453,10 @@ fn sweep_removes_a_session_whose_launcher_is_gone() {
     let t = tempfile::tempdir().unwrap();
     let now = whole_now();
     let crashed = session(t.path(), "crashed", true, now - 25 * HOUR);
-    std::fs::write(crashed.join("pid"), "1").unwrap();                  // the launcher died: `pid` and `token` left, no lock
+    std::fs::write(crashed.join("pid"), "1").unwrap(); // the launcher died: `pid` and `token` left, no lock
     std::fs::write(crashed.join("session.log"), "line\n").unwrap();
     age(&crashed, now - 25 * HOUR);
-    let bare = t.path().join("sessions").join("bare");                  // died before any trim: no `results/`
+    let bare = t.path().join("sessions").join("bare"); // died before any trim: no `results/`
     std::fs::create_dir_all(&bare).unwrap();
     std::fs::write(bare.join("token"), "t").unwrap();
     std::fs::write(bare.join("pid"), "1").unwrap();
@@ -453,7 +476,7 @@ fn sweep_ages_a_session_by_its_newest_direct_entry() {
     let now = whole_now();
     let dead = |name: &str| {
         let d = session(t.path(), name, true, now - 25 * HOUR);
-        std::fs::write(d.join("pid"), "1").unwrap();                     // a dead launcher: no lock
+        std::fs::write(d.join("pid"), "1").unwrap(); // a dead launcher: no lock
         std::fs::write(d.join("session.log"), "line\n").unwrap();
         age(&d, now - 25 * HOUR);
         d
@@ -461,11 +484,11 @@ fn sweep_ages_a_session_by_its_newest_direct_entry() {
     let by_results = dead("by-results");
     let by_log = dead("by-log");
     let control = dead("control");
-    let ended = session(t.path(), "ended", false, now - HOUR);          // ended normally: the dir was bumped at exit
+    let ended = session(t.path(), "ended", false, now - HOUR); // ended normally: the dir was bumped at exit
     set_mtime(&ended.join("results"), now - 30 * HOUR);
-    set_mtime(&by_results.join("results"), now - HOUR);                  // a result stored 1 h ago
+    set_mtime(&by_results.join("results"), now - HOUR); // a result stored 1 h ago
     set_mtime(&by_results, now - 25 * HOUR);
-    set_mtime(&by_log.join("session.log"), now - HOUR);                  // a log line 1 h ago
+    set_mtime(&by_log.join("session.log"), now - HOUR); // a log line 1 h ago
     set_mtime(&by_log, now - 25 * HOUR);
     sweep(t.path(), &t.path().join("workspaces"), now);
     assert!(by_results.join("token").exists(), "dir 25 h, results/ 1 h: kept");
@@ -715,7 +738,7 @@ fn w18_61_the_sweep_deletes_no_workspace_result() {
     let t = tempfile::tempdir().unwrap();
     let state = t.path().join("state").join("workspaces").join("0123456789abcdef");
     std::fs::create_dir_all(&state).unwrap();
-    std::fs::write(state.join("workspace.json"), "{").unwrap();     // a state that does not parse; the sweep reads none
+    std::fs::write(state.join("workspace.json"), "{").unwrap(); // a state that does not parse; the sweep reads none
     let linked = pane_results(t.path(), "kaaaaaaaa");
     let orphan = pane_results(t.path(), "kbbbbbbbb");
     set_mtime(&orphan.join("f0"), whole_now() - 30 * DAY);
@@ -746,7 +769,8 @@ fn store_put_creates_the_results_directory_with_mode_0700() {
 }
 
 #[test]
-fn session_put_with_some_is_in_the_meta_and_read_back_by_get() {     // O§6.5 item 1, O§6.4 Key
+fn session_put_with_some_is_in_the_meta_and_read_back_by_get() {
+    // O§6.5 item 1, O§6.4 Key
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("results");
     let s = Store::put(&dir, "Bash", Some("S1"), b"x").unwrap();
@@ -759,7 +783,8 @@ fn session_put_with_some_is_in_the_meta_and_read_back_by_get() {     // O§6.5 i
 }
 
 #[test]
-fn session_absent_from_an_old_meta_file_reads_as_none() {           // the 97d8767 meta form
+fn session_absent_from_an_old_meta_file_reads_as_none() {
+    // the 97d8767 meta form
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("results");
     std::fs::create_dir_all(&dir).unwrap();
@@ -772,7 +797,8 @@ fn session_absent_from_an_old_meta_file_reads_as_none() {           // the 97d87
 }
 
 #[test]
-fn session_none_writes_no_session_key() {                           // a None put keeps the 97d8767 meta shape
+fn session_none_writes_no_session_key() {
+    // a None put keeps the 97d8767 meta shape
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("results");
     let s = Store::put(&dir, "Bash", None, b"x").unwrap();
@@ -784,7 +810,8 @@ fn session_none_writes_no_session_key() {                           // a None pu
 }
 
 #[test]
-fn session_empty_is_no_session() {                                  // O§6.4: an empty id must not be a key
+fn session_empty_is_no_session() {
+    // O§6.4: an empty id must not be a key
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("results");
     let s = Store::put(&dir, "Bash", Some(""), b"x").unwrap();
@@ -807,17 +834,19 @@ fn get_with_meta(dir: &Path, meta: &[u8]) -> Stored {
 #[test]
 fn session_null_reads_as_none() {
     let t = tempfile::tempdir().unwrap();
-    let s = get_with_meta(&t.path().join("results"),
-        br#"{"tool":"Bash","bytes":1,"lines":1,"kind":"text","created_at":1700000000,"session":null}"#);
+    let s = get_with_meta(&t.path().join("results"), br#"{"tool":"Bash","bytes":1,"lines":1,"kind":"text","created_at":1700000000,"session":null}"#);
     assert_eq!(s.session, None);
     assert_eq!((s.tool.as_str(), s.bytes, s.lines, s.kind, s.created_at, s.data.as_slice()), ("Bash", 1, 1, Kind::Text, 1700000000, &b"x"[..]));
 }
 
 #[test]
-fn session_meta_with_an_unknown_extra_key_still_loads() {           // O-C8: an older binary reads a newer meta
+fn session_meta_with_an_unknown_extra_key_still_loads() {
+    // O-C8: an older binary reads a newer meta
     let t = tempfile::tempdir().unwrap();
-    let s = get_with_meta(&t.path().join("results"),
-        br#"{"tool":"Bash","bytes":1,"lines":1,"kind":"text","created_at":1700000000,"session":"S1","future_field":1}"#);
+    let s = get_with_meta(
+        &t.path().join("results"),
+        br#"{"tool":"Bash","bytes":1,"lines":1,"kind":"text","created_at":1700000000,"session":"S1","future_field":1}"#,
+    );
     assert_eq!(s.session.as_deref(), Some("S1"));
     assert_eq!((s.tool.as_str(), s.bytes, s.lines, s.kind, s.created_at, s.data.as_slice()), ("Bash", 1, 1, Kind::Text, 1700000000, &b"x"[..]));
 }
@@ -828,9 +857,15 @@ use zygo_core::Agent;
 use zygo_mcp::{McpCtx, Tool, ToolError};
 
 fn ctx(root: Option<&Path>) -> McpCtx {
-    McpCtx { agent: "claude-code".parse::<Agent>().unwrap(), features: Features::default(), session_dir: root.map(|r| SessionDir::new(r.to_path_buf())) }
+    McpCtx {
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        features: Features::default(),
+        session_dir: root.map(|r| SessionDir::new(r.to_path_buf())),
+    }
 }
-fn by_name<'a>(t: &'a [Box<dyn Tool>], n: &str) -> &'a dyn Tool { t.iter().find(|x| x.def().name == n).unwrap().as_ref() }
+fn by_name<'a>(t: &'a [Box<dyn Tool>], n: &str) -> &'a dyn Tool {
+    t.iter().find(|x| x.def().name == n).unwrap().as_ref()
+}
 fn call(t: &dyn Tool, args: serde_json::Value) -> Result<String, ToolError> {
     t.call(args).map(|v| v.as_str().expect("a string reply").to_string())
 }
@@ -857,7 +892,17 @@ fn tools_exist_inside_a_session_only() {
 fn tools_acceptance_100_kib_bash_output_is_trimmed_and_the_three_tools_read_the_stored_bytes() {
     let t = tempfile::tempdir().unwrap();
     let sd = SessionDir::new(t.path().to_path_buf());
-    let text: String = (1..).map(|i| format!("row {i} payload\n")).scan(0usize, |n, l| { if *n >= 100 * 1024 { None } else { *n += l.len(); Some(l) } }).collect();
+    let text: String = (1..)
+        .map(|i| format!("row {i} payload\n"))
+        .scan(0usize, |n, l| {
+            if *n >= 100 * 1024 {
+                None
+            } else {
+                *n += l.len();
+                Some(l)
+            }
+        })
+        .collect();
     assert!(text.len() >= 100 * 1024);
     let s = Store::put(&sd.results(), "Bash", None, text.as_bytes()).unwrap();
     let v = view(&s, &ResultsConfig::default());
@@ -881,9 +926,17 @@ fn tools_bad_arguments_are_invalid_params_and_an_unknown_id_is_a_failure() {
     let s = Store::put(&sd.results(), "Bash", None, b"a\nb\n").unwrap();
     let tools = zygo_mcp::tools::results::tools(&ctx(Some(t.path())));
     let (view_t, search_t, tree_t) = (by_name(&tools, "result_view"), by_name(&tools, "result_search"), by_name(&tools, "result_tree"));
-    for args in [serde_json::json!({}), serde_json::json!({"id": 5}), serde_json::json!({"id": "../x"}), serde_json::json!({"id": s.id, "lines": "abc"}),
-                 serde_json::json!({"id": s.id, "lines": "0-5"}), serde_json::json!({"id": s.id, "lines": "1-401"}), serde_json::json!({"id": s.id, "lines": 5}),
-                 serde_json::json!({"id": s.id, "lines": "1-99999999999999999999"}), serde_json::json!({"id": s.id, "lines": "99999999999999999999-5"})] {
+    for args in [
+        serde_json::json!({}),
+        serde_json::json!({"id": 5}),
+        serde_json::json!({"id": "../x"}),
+        serde_json::json!({"id": s.id, "lines": "abc"}),
+        serde_json::json!({"id": s.id, "lines": "0-5"}),
+        serde_json::json!({"id": s.id, "lines": "1-401"}),
+        serde_json::json!({"id": s.id, "lines": 5}),
+        serde_json::json!({"id": s.id, "lines": "1-99999999999999999999"}),
+        serde_json::json!({"id": s.id, "lines": "99999999999999999999-5"}),
+    ] {
         assert!(matches!(call(view_t, args.clone()), Err(ToolError::InvalidParams(_))), "{args}");
     }
     assert!(matches!(call(search_t, serde_json::json!({"id": s.id})), Err(ToolError::InvalidParams(_))));
@@ -891,7 +944,13 @@ fn tools_bad_arguments_are_invalid_params_and_an_unknown_id_is_a_failure() {
     assert!(matches!(call(tree_t, serde_json::json!({"id": "nope"})), Err(ToolError::InvalidParams(_))));
     let other = ulid::Ulid::generate().to_string();
     for t in [view_t, tree_t] {
-        match call(t, serde_json::json!({"id": other})) { Err(ToolError::Failed(m)) => assert!(m.contains(&other), "{m}"), r => panic!("{r:?}") }
+        match call(t, serde_json::json!({"id": other})) {
+            Err(ToolError::Failed(m)) => assert!(m.contains(&other), "{m}"),
+            r => panic!("{r:?}"),
+        }
     }
-    match call(search_t, serde_json::json!({"id": other, "pattern": "a"})) { Err(ToolError::Failed(m)) => assert!(m.contains(&other)), r => panic!("{r:?}") }
+    match call(search_t, serde_json::json!({"id": other, "pattern": "a"})) {
+        Err(ToolError::Failed(m)) => assert!(m.contains(&other)),
+        r => panic!("{r:?}"),
+    }
 }

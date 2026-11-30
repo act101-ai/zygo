@@ -99,8 +99,7 @@ const WS_OPTION: &str = "@zygo-ws";
 
 const NO_TMUX: &str = "zygo: workspaces need tmux; install tmux 3.2 or later";
 const NEWER: &str = "zygo: workspace state is from a newer zygo; run zygo update";
-const AU18: &str =
-    "zygo: down cannot run detached from a sandboxed shell; use the workspace_down tool ([features] workspace_tool) or /zygo:down";
+const AU18: &str = "zygo: down cannot run detached from a sandboxed shell; use the workspace_down tool ([features] workspace_tool) or /zygo:down";
 const NOT_IN_WORKSPACE: &str = "zygo: this session is not in a workspace";
 const NO_WORKSPACE_UP: &str = "zygo: no workspace is up";
 const STARTED: &str = "zygo: down started; end your turn";
@@ -152,21 +151,35 @@ struct Real {
 }
 
 impl Probe for Real {
-    fn now(&self) -> SystemTime { SystemTime::now() }
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
 
-    fn elapsed(&self) -> Duration { self.start.elapsed() }
+    fn elapsed(&self) -> Duration {
+        self.start.elapsed()
+    }
 
-    fn sleep(&self, d: Duration) { std::thread::sleep(d) }
+    fn sleep(&self, d: Duration) {
+        std::thread::sleep(d)
+    }
 
-    fn poll(&self, _n: u32, _t: Duration) -> bool { false }
+    fn poll(&self, _n: u32, _t: Duration) -> bool {
+        false
+    }
 
-    fn status(&self, _sid: &str) -> Option<Result<SessionStatus, String>> { None }
+    fn status(&self, _sid: &str) -> Option<Result<SessionStatus, String>> {
+        None
+    }
 
     fn fire(&self, _point: &str) {}
 
-    fn fault(&self, _name: &str) -> Option<StateError> { None }
+    fn fault(&self, _name: &str) -> Option<StateError> {
+        None
+    }
 
-    fn git(&self) -> OsString { OsString::from("git") }
+    fn git(&self) -> OsString {
+        OsString::from("git")
+    }
 }
 
 /// Test hooks (D24). Only the `test-hooks` feature builds them.
@@ -228,15 +241,25 @@ pub mod testing {
     }
 
     impl Probe for Virtual<'_> {
-        fn now(&self) -> SystemTime { self.hooks.start + self.t.get() }
+        fn now(&self) -> SystemTime {
+            self.hooks.start + self.t.get()
+        }
 
-        fn elapsed(&self) -> Duration { self.t.get() }
+        fn elapsed(&self) -> Duration {
+            self.t.get()
+        }
 
-        fn sleep(&self, d: Duration) { self.t.set(self.t.get() + d) }
+        fn sleep(&self, d: Duration) {
+            self.t.set(self.t.get() + d)
+        }
 
-        fn poll(&self, n: u32, t: Duration) -> bool { self.hooks.on_poll.as_ref().is_some_and(|f| f(n, t)) }
+        fn poll(&self, n: u32, t: Duration) -> bool {
+            self.hooks.on_poll.as_ref().is_some_and(|f| f(n, t))
+        }
 
-        fn status(&self, sid: &str) -> Option<Result<SessionStatus, String>> { self.hooks.status.as_ref().map(|f| f(sid)) }
+        fn status(&self, sid: &str) -> Option<Result<SessionStatus, String>> {
+            self.hooks.status.as_ref().map(|f| f(sid))
+        }
 
         fn fire(&self, point: &str) {
             if let Some(f) = self.hooks.points.get(point) {
@@ -251,7 +274,9 @@ pub mod testing {
             })
         }
 
-        fn git(&self) -> OsString { self.hooks.git.clone().unwrap_or_else(|| OsString::from("git")) }
+        fn git(&self) -> OsString {
+            self.hooks.git.clone().unwrap_or_else(|| OsString::from("git"))
+        }
     }
 
     /// [`super::run`] with the hooks and a new virtual clock.
@@ -260,10 +285,14 @@ pub mod testing {
     }
 }
 
-fn say(w: &mut dyn Write, line: &str) { let _ = writeln!(w, "{line}"); }
+fn say(w: &mut dyn Write, line: &str) {
+    let _ = writeln!(w, "{line}");
+}
 
 /// Unix seconds of `t`, for `phase_since` (round 2 item 10: the probe clock, so tests use the virtual clock).
-fn secs(t: SystemTime) -> u64 { t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
+fn secs(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 /// A failed write of `workspace.json` (D18, round 2 item 3).
 enum WriteError {
@@ -299,7 +328,9 @@ impl WriteError {
 }
 
 /// `<name> pane <key>`: both are checked at each state read (AU84), so the label needs no escape (D2).
-fn label(name: &str, key: &str) -> String { format!("{name} pane {key}") }
+fn label(name: &str, key: &str) -> String {
+    format!("{name} pane {key}")
+}
 
 // ---- the signal owner (D17) ----
 
@@ -359,7 +390,9 @@ impl Signals {
     }
 
     /// `on_poll` returned `true`: acts as a SIGINT.
-    fn raise_for_test(&self) { let _ = PENDING.compare_exchange(0, SIGINT, Ordering::SeqCst, Ordering::SeqCst); }
+    fn raise_for_test(&self) {
+        let _ = PENDING.compare_exchange(0, SIGINT, Ordering::SeqCst, Ordering::SeqCst);
+    }
 }
 
 impl Drop for Signals {
@@ -755,11 +788,7 @@ fn detach(opts: &DownOpts, targets: &[Workspace], out: &mut dyn Write, err: &mut
         return 2;
     }
     let all = opts.target == DownTarget::All;
-    let log = if all {
-        opts.paths.state_dir().join("down-all.log")
-    } else {
-        Store::open(&opts.paths, &targets[0].id).dir().join("down.log")
-    };
+    let log = if all { opts.paths.state_dir().join("down-all.log") } else { Store::open(&opts.paths, &targets[0].id).dir().join("down.log") };
     // A cut that fails leaves the log as it is; the append open below reports a log that cannot be used.
     let _ = cut_log(opts, targets, &log);
     let file = match log_options().append(true).create(true).open(&log) {
@@ -793,9 +822,14 @@ enum State {
     /// Steps 3-4 run.
     Preparing,
     /// Step 5; `since` is the clock time at the end of its step 4.
-    Draining { since: Duration },
+    Draining {
+        since: Duration,
+    },
     /// Step 10's wait for the members signalled (key to session folder).
-    StopWait { since: Duration, keys: BTreeMap<String, PathBuf> },
+    StopWait {
+        since: Duration,
+        keys: BTreeMap<String, PathBuf>,
+    },
     Done,
 }
 
@@ -831,12 +865,7 @@ fn rule_skipped(r: &Idle) -> bool {
 fn live_session(paths: &Paths, m: &MemberRecord) -> Option<PathBuf> {
     let ok = |id: &&str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric());
     let pending = m.pending.as_ref().map(|p| p.zygo_session.as_str());
-    pending
-        .into_iter()
-        .chain(m.zygo_session.as_deref())
-        .filter(ok)
-        .map(|id| paths.sessions_dir.join(id))
-        .find(|d| session_dir::live(d))
+    pending.into_iter().chain(m.zygo_session.as_deref()).filter(ok).map(|id| paths.sessions_dir.join(id)).find(|d| session_dir::live(d))
 }
 
 /// D19, AU31: the open work units of the work folder, sorted, without duplicates.
@@ -878,9 +907,7 @@ fn is_shell(command: &str) -> bool {
 /// D21: SIGTERM to the launcher whose pid is in `<dir>/pid`; a value that is not a number or is 1 or less is refused.
 fn sigterm(dir: &Path) -> Result<(), String> {
     let mut text = String::new();
-    File::open(dir.join(session_dir::PID_FILE))
-        .and_then(|f| f.take(PID_MAX_BYTES).read_to_string(&mut text))
-        .map_err(|e| e.to_string())?;
+    File::open(dir.join(session_dir::PID_FILE)).and_then(|f| f.take(PID_MAX_BYTES).read_to_string(&mut text)).map_err(|e| e.to_string())?;
     let pid: i32 = text.trim().parse().map_err(|_| format!("pid file holds no process id: {}", esc(text.trim())))?;
     if pid <= 1 {
         return Err(format!("pid file holds {pid}, which no launcher has"));
@@ -914,13 +941,21 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn e(&mut self, line: &str) { say(self.err, line); }
+    fn e(&mut self, line: &str) {
+        say(self.err, line);
+    }
 
-    fn o(&mut self, line: &str) { say(self.out, line); }
+    fn o(&mut self, line: &str) {
+        say(self.out, line);
+    }
 
-    fn fail(&mut self, code: i32) { self.code = self.code.max(code); }
+    fn fail(&mut self, code: i32) {
+        self.code = self.code.max(code);
+    }
 
-    fn all(&self) -> bool { self.opts.target == DownTarget::All }
+    fn all(&self) -> bool {
+        self.opts.target == DownTarget::All
+    }
 
     /// The `snapshot.pending` check after a write (D13).
     fn after_write(&mut self, id: &str, socket: Option<PathBuf>) {
@@ -931,7 +966,9 @@ impl Run<'_> {
     }
 
     /// `phase_since` for a write now: Unix seconds of the probe clock (round 2 item 10).
-    fn now_secs(&self) -> u64 { secs(self.probe.now()) }
+    fn now_secs(&self) -> u64 {
+        secs(self.probe.now())
+    }
 
     /// One write of `store` under `lock` (5 s), then the pending check with the state it wrote (D13). The fault
     /// `fault` (tests only) fails it before it runs, so nothing is written and no pending check runs.
@@ -1152,10 +1189,8 @@ impl Run<'_> {
         match snapped {
             Err(e) => self.e(&format!("zygo: final snapshot not saved: {e:#}")),
             Ok(SnapshotOutcome::Skipped(SkipReason::Logged)) => {
-                let line = format!(
-                    "zygo: {name}: final snapshot refused (see {}/errors.log); nothing was stopped",
-                    self.jobs[i].store.dir().display()
-                );
+                let line =
+                    format!("zygo: {name}: final snapshot refused (see {}/errors.log); nothing was stopped", self.jobs[i].store.dir().display());
                 self.revert(i, &line);
                 return self.fail(1);
             }
@@ -1484,7 +1519,9 @@ impl Run<'_> {
         self.o(&format!("zygo: {name} is down ({saved} agents saved)"));
     }
 
-    fn active(&self) -> bool { self.jobs.iter().any(|j| matches!(j.state, State::Draining { .. } | State::StopWait { .. })) }
+    fn active(&self) -> bool {
+        self.jobs.iter().any(|j| matches!(j.state, State::Draining { .. } | State::StopWait { .. }))
+    }
 
     /// The poll loop (D14): until no workspace drains or waits.
     fn run_loop(&mut self, timeout: Duration) {

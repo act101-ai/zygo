@@ -49,9 +49,7 @@ pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     let Ok(merged) = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }) else {
         return Vec::new();
     };
-    let wake: Waker = Arc::new(|p: &Paths, ws: &Workspace, keys: &[String], cfg: &MailConfig| {
-        wake::after_send(p, ws, &tmux_program(), keys, cfg)
-    });
+    let wake: Waker = Arc::new(|p: &Paths, ws: &Workspace, keys: &[String], cfg: &MailConfig| wake::after_send(p, ws, &tmux_program(), keys, cfg));
     tools_with(ctx, paths, merged.config.mail, Arc::new(SystemTime::now), wake)
 }
 
@@ -107,9 +105,8 @@ fn gate(ctx: &McpCtx) -> Option<Member> {
 /// The first `<entry>/tmux` over the absolute entries of `PATH` that is an executable file, else `/dev/null/tmux`
 /// (rule D2 of `crates/zygo/src/cmd/mod.rs`).
 fn tmux_program() -> PathBuf {
-    let found = std::env::var_os("PATH").and_then(|v| {
-        std::env::split_paths(&v).filter(|p| p.is_absolute()).map(|p| p.join("tmux")).find(|p| executable(p))
-    });
+    let found =
+        std::env::var_os("PATH").and_then(|v| std::env::split_paths(&v).filter(|p| p.is_absolute()).map(|p| p.join("tmux")).find(|p| executable(p)));
     found.unwrap_or_else(|| PathBuf::from("/dev/null/tmux"))
 }
 
@@ -327,11 +324,8 @@ impl Tool for MailList {
         let ws = m.workspace()?;
         let dir = m.dir();
         let unread = store::unread(&dir, &m.pane).map_err(failed)?;
-        let messages: Vec<Value> = store::list(&dir, &m.pane)
-            .map_err(failed)?
-            .into_iter()
-            .map(|s| json!({"id": s.id, "from": s.from, "subject": s.subject}))
-            .collect();
+        let messages: Vec<Value> =
+            store::list(&dir, &m.pane).map_err(failed)?.into_iter().map(|s| json!({"id": s.id, "from": s.from, "subject": s.subject})).collect();
         let members: Vec<Value> = names::members(&ws).into_iter().map(|t| json!({"key": t.key, "name": t.name})).collect();
         Ok(json!({"unread": unread, "messages": messages, "members": members, "remote": m.remote(&ws)}))
     }

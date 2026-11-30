@@ -4,7 +4,9 @@ use zygo_workspace::pool::*;
 
 const DEFAULT_SET: [&str; 5] = ["orchestrator", "worker-1", "worker-2", "worker-3", "worker-4"];
 
-fn names(n: &[&str]) -> Vec<Option<String>> { n.iter().map(|s| Some(s.to_string())).collect() }
+fn names(n: &[&str]) -> Vec<Option<String>> {
+    n.iter().map(|s| Some(s.to_string())).collect()
+}
 
 /// A pool with directories `a` and `b`, a file `c` and a directory `.x`.
 fn pool_ab() -> tempfile::TempDir {
@@ -55,8 +57,7 @@ fn expand_refuses_a_relative_path() {
 fn default_set_on_two_directories_alternates() {
     let d = pool_ab();
     let dirs = list(d.path()).unwrap();
-    let got: Vec<(&str, &Path)> =
-        DEFAULT_SET.iter().zip(assign(&names(&DEFAULT_SET), dirs.len())).map(|(n, i)| (*n, dirs[i].as_path())).collect();
+    let got: Vec<(&str, &Path)> = DEFAULT_SET.iter().zip(assign(&names(&DEFAULT_SET), dirs.len())).map(|(n, i)| (*n, dirs[i].as_path())).collect();
     let (a, b) = (d.path().join("a"), d.path().join("b"));
     assert_eq!(got, vec![("orchestrator", &*a), ("worker-1", &*b), ("worker-2", &*a), ("worker-3", &*b), ("worker-4", &*a)]);
 }
@@ -206,8 +207,7 @@ fn two_links_to_one_directory_are_shared() {
     symlink(d.path().join("a"), d.path().join("l")).unwrap();
     let dirs = list(d.path()).unwrap();
     let n = names(&["m1", "m2"]);
-    let dir_of: Vec<(String, PathBuf)> =
-        n.iter().zip(assign(&n, dirs.len())).map(|(m, i)| (m.clone().unwrap(), dirs[i].clone())).collect();
+    let dir_of: Vec<(String, PathBuf)> = n.iter().zip(assign(&n, dirs.len())).map(|(m, i)| (m.clone().unwrap(), dirs[i].clone())).collect();
     assert_eq!(dir_of[1].1, d.path().join("l"));
     assert_eq!(shared_lines(&dir_of), vec![format!("pool: {} is shared by m1, m2", d.path().join("a").display())]);
 }

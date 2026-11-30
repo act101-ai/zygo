@@ -191,7 +191,14 @@ fn fx_codes_in_table_order() {
     }));
     assert_eq!(
         codes(&apply(&mut a, &f)),
-        vec!["effort_clamped:medium>low", "max_output_clamped:200000>128000", "sampling_dropped", "images_dropped:1", "tool_choice_widened", "structured_output_prompted"]
+        vec![
+            "effort_clamped:medium>low",
+            "max_output_clamped:200000>128000",
+            "sampling_dropped",
+            "images_dropped:1",
+            "tool_choice_widened",
+            "structured_output_prompted"
+        ]
     );
 }
 
@@ -239,19 +246,52 @@ fn sch_each_builtin_refuse_rule_rewrites() {
     let cases: Vec<Case> = vec![
         ("anthropic", "map_object", map_in.clone(), map_out.clone(), None),
         ("openai", "map_object", map_in, map_out, None),
-        ("anthropic", "one_of", json!({"oneOf":[{"type":"string"},{"type":"integer"}]}), json!({"anyOf":[{"type":"string"},{"type":"integer"}]}), None),
+        (
+            "anthropic",
+            "one_of",
+            json!({"oneOf":[{"type":"string"},{"type":"integer"}]}),
+            json!({"anyOf":[{"type":"string"},{"type":"integer"}]}),
+            None,
+        ),
         ("anthropic", "all_of", all_in.clone(), all_out.clone(), None),
         ("openai", "all_of", all_in, all_out, None),
-        ("openai", "conditional", json!({"type":"object","if":{"required":["a"]},"then":{"required":["b"]}}),
-            json!({"type":"object","description":"{\"if\":{\"required\":[\"a\"]},\"then\":{\"required\":[\"b\"]}}"}), None),
+        (
+            "openai",
+            "conditional",
+            json!({"type":"object","if":{"required":["a"]},"then":{"required":["b"]}}),
+            json!({"type":"object","description":"{\"if\":{\"required\":[\"a\"]},\"then\":{\"required\":[\"b\"]}}"}),
+            None,
+        ),
         ("anthropic", "closed_object", closed_in.clone(), closed_out.clone(), None),
         ("openai", "closed_object", closed_in, closed_out, None),
-        ("anthropic", "numeric_bounds", json!({"type":"integer","minimum":1,"maximum":5}), json!({"type":"integer","description":"{\"minimum\":1,\"maximum\":5}"}), None),
-        ("anthropic", "string_length", json!({"type":"string","minLength":1,"maxLength":9}), json!({"type":"string","description":"{\"minLength\":1,\"maxLength\":9}"}), None),
-        ("anthropic", "array_bounds", json!({"type":"array","items":{"type":"string"},"minItems":2,"maxItems":4}),
-            json!({"type":"array","items":{"type":"string"},"description":"{\"minItems\":2,\"maxItems\":4}"}), None),
-        ("openai", "optional_property", json!({"type":"object","properties":{"a":{"type":"string"}}}),
-            json!({"type":"object","properties":{"a":{"type":["string","null"]}},"required":["a"]}), Some(vec![vec![k("a")]])),
+        (
+            "anthropic",
+            "numeric_bounds",
+            json!({"type":"integer","minimum":1,"maximum":5}),
+            json!({"type":"integer","description":"{\"minimum\":1,\"maximum\":5}"}),
+            None,
+        ),
+        (
+            "anthropic",
+            "string_length",
+            json!({"type":"string","minLength":1,"maxLength":9}),
+            json!({"type":"string","description":"{\"minLength\":1,\"maxLength\":9}"}),
+            None,
+        ),
+        (
+            "anthropic",
+            "array_bounds",
+            json!({"type":"array","items":{"type":"string"},"minItems":2,"maxItems":4}),
+            json!({"type":"array","items":{"type":"string"},"description":"{\"minItems\":2,\"maxItems\":4}"}),
+            None,
+        ),
+        (
+            "openai",
+            "optional_property",
+            json!({"type":"object","properties":{"a":{"type":"string"}}}),
+            json!({"type":"object","properties":{"a":{"type":["string","null"]}},"required":["a"]}),
+            Some(vec![vec![k("a")]]),
+        ),
         ("anthropic", "optional_properties_max", wide_in, wide_out, Some(vec![vec![k("p24")]])),
     ];
     let rules = schema_rules();
@@ -259,7 +299,8 @@ fn sch_each_builtin_refuse_rule_rewrites() {
     assert_eq!(refuse.len(), 13);
     assert_eq!(cases.len(), 13);
     for r in refuse {
-        let (_, _, inp, out, paths) = cases.iter().find(|c| c.0 == r.family.name() && c.1 == r.code).unwrap_or_else(|| panic!("no case {}:{}", r.family.name(), r.code));
+        let (_, _, inp, out, paths) =
+            cases.iter().find(|c| c.0 == r.family.name() && c.1 == r.code).unwrap_or_else(|| panic!("no case {}:{}", r.family.name(), r.code));
         let mut b = one_tool(inp.clone());
         let (c, nulls) = rewrite(&mut b, std::slice::from_ref(r));
         assert_eq!(codes(&c), vec![format!("schema:{}:1", r.code)], "{}:{}", r.family.name(), r.code);
@@ -341,8 +382,17 @@ fn sch_optional_forms_and_paths() {
     assert_eq!(p["l"], json!({"type":["array","null"],"items":{"type":"object","properties":{"k":{"type":["string","null"]}},"required":["k"]}}));
     assert_eq!(s["$defs"], defs);
     assert_eq!(codes(&c), vec!["schema:optional_property:14"]);
-    let want: Vec<Vec<Seg>> = vec![vec![k("a")], vec![k("c")], vec![k("c2")], vec![k("d")], vec![k("e")], vec![k("o")], vec![k("l")],
-        vec![k("o"), k("i")], vec![k("l"), Seg::Items, k("k")]];
+    let want: Vec<Vec<Seg>> = vec![
+        vec![k("a")],
+        vec![k("c")],
+        vec![k("c2")],
+        vec![k("d")],
+        vec![k("e")],
+        vec![k("o")],
+        vec![k("l")],
+        vec![k("o"), k("i")],
+        vec![k("l"), Seg::Items, k("k")],
+    ];
     assert_eq!(nulls.tools.get("get"), Some(&want));
     assert_eq!(nulls.output, vec![vec![k("x")]]);
 }
@@ -458,7 +508,10 @@ fn ev(name: &str, data: Value) -> SseEvent {
 }
 
 fn msg_start(id: &str, model: &str) -> SseEvent {
-    ev("message_start", json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","model":model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}))
+    ev(
+        "message_start",
+        json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","model":model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}),
+    )
 }
 
 fn block_start(i: u32, b: Value) -> SseEvent {
@@ -626,13 +679,9 @@ fn rst_raw_comment_in_held_block_kept_in_place() {
         assert!(raw(RestoreFilter::new(NA()), &input, n) == input, "chunk {n}");
     }
     // A null removed: the non-delta events keep their order; the rebuilt delta goes where the first delta was.
-    let input = [
-        bytes_of(&[tu(0, "get"), ping(), json_d(0, "{\"a\":nu")]),
-        cm.clone(),
-        id.clone(),
-        bytes_of(&[json_d(0, "ll,\"b\":2}"), block_stop(0)]),
-    ]
-    .concat();
+    let input =
+        [bytes_of(&[tu(0, "get"), ping(), json_d(0, "{\"a\":nu")]), cm.clone(), id.clone(), bytes_of(&[json_d(0, "ll,\"b\":2}"), block_stop(0)])]
+            .concat();
     let want = [bytes_of(&[tu(0, "get"), ping(), json_d(0, "{\"b\":2}")]), cm, id, bytes_of(&[block_stop(0)])].concat();
     for n in 1..=input.len() {
         assert_eq!(String::from_utf8(raw(RestoreFilter::new(NA()), &input, n)).unwrap(), String::from_utf8(want.clone()).unwrap(), "chunk {n}");
@@ -875,8 +924,7 @@ async fn upstream_handler(st: Arc<UpState>, req: Request) -> Response {
     let r = st.script.lock().unwrap().get_mut(&p).and_then(|q| q.pop_front()).unwrap_or_else(|| sse_reply(ANTH_SSE));
     let b = r.body.into_bytes();
     let (a, c) = (b.len() / 3, 2 * b.len() / 3);
-    let parts: Vec<Result<Bytes, std::io::Error>> =
-        [&b[..a], &b[a..c], &b[c..]].iter().map(|s| Ok(Bytes::copy_from_slice(s))).collect();
+    let parts: Vec<Result<Bytes, std::io::Error>> = [&b[..a], &b[a..c], &b[c..]].iter().map(|s| Ok(Bytes::copy_from_slice(s))).collect();
     let body = if r.ctype == CUT {
         // The first third, then (after one yield, so the headers are flushed first) a read error.
         let cut = futures_util::stream::once(async {
@@ -1172,18 +1220,27 @@ fn CHAT_TEXT_SSE() -> String {
 fn TOOL_SSE() -> String {
     sse(&[
         ("response.created", json!({"response":{"id":"resp_2","model":"up-f","status":"in_progress","output":[],"usage":null}})),
-        ("response.output_item.added", json!({"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_9","name":"get","arguments":""}})),
+        (
+            "response.output_item.added",
+            json!({"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_9","name":"get","arguments":""}}),
+        ),
         ("response.function_call_arguments.delta", json!({"output_index":0,"delta":"{\"a\":nu"})),
         ("response.function_call_arguments.delta", json!({"output_index":0,"delta":"ll,\"b\":2}"})),
-        ("response.output_item.done", json!({"output_index":0,"item":{"type":"function_call","call_id":"call_9","name":"get","arguments":"{\"a\":null,\"b\":2}"}})),
+        (
+            "response.output_item.done",
+            json!({"output_index":0,"item":{"type":"function_call","call_id":"call_9","name":"get","arguments":"{\"a\":null,\"b\":2}"}}),
+        ),
         ("response.completed", json!({"response":{"id":"resp_2","status":"completed","model":"up-f","usage":{"input_tokens":10,"output_tokens":3}}})),
     ])
 }
 
 fn anth_tool_sse(d1: &str, d2: &str) -> String {
     sse(&[
-        ("message_start", json!({"message":{"id":"msg_2","type":"message","role":"assistant","model":"a-anth","content":[],"stop_reason":null,"stop_sequence":null,
-            "usage":{"input_tokens":10,"output_tokens":1}}})),
+        (
+            "message_start",
+            json!({"message":{"id":"msg_2","type":"message","role":"assistant","model":"a-anth","content":[],"stop_reason":null,"stop_sequence":null,
+            "usage":{"input_tokens":10,"output_tokens":1}}}),
+        ),
         ("content_block_start", json!({"index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"get","input":{}}})),
         ("content_block_delta", json!({"index":0,"delta":{"type":"input_json_delta","partial_json":d1}})),
         ("content_block_delta", json!({"index":0,"delta":{"type":"input_json_delta","partial_json":d2}})),
@@ -1261,8 +1318,10 @@ fn wire_strict_restore_streamed() {
     assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
     assert_eq!(assemble(&events(&r.2))[0], json!({"type":"tool_use","id":"call_9","name":"get","input":{"b":2}}));
     let b = body_json(&t.up.at("/f"));
-    assert_eq!(b["tools"][0]["parameters"],
-        json!({"type":"object","properties":{"a":{"type":["string","null"]},"b":{"type":"integer"}},"required":["b","a"],"additionalProperties":false}));
+    assert_eq!(
+        b["tools"][0]["parameters"],
+        json!({"type":"object","properties":{"a":{"type":["string","null"]},"b":{"type":"integer"}},"required":["b","a"],"additionalProperties":false})
+    );
     assert_eq!(b["tools"][0]["strict"], json!(false));
     let a = adj(&r.1);
     let (c, o) = (a.find("schema:closed_object:1"), a.find("schema:optional_property:1"));
@@ -1311,9 +1370,15 @@ fn wire_strict_restore_non_stream() {
     let v: Value = serde_json::from_slice(&r.2).unwrap();
     assert_eq!(v["content"][0]["input"], json!({"b":2}));
 
-    t.up.script("/a", vec![json_reply(200, json!({"id":"msg_2","type":"message","role":"assistant","model":"a-anth",
+    t.up.script(
+        "/a",
+        vec![json_reply(
+            200,
+            json!({"id":"msg_2","type":"message","role":"assistant","model":"a-anth",
         "content":[{"type":"tool_use","id":"toolu_1","name":"get","input":{"p24":null,"p0":"x","n":2}}],
-        "stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":1}}))]);
+        "stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":1}}),
+        )],
+    );
     let r = post(&t, &g, &json!({"model":"a-anth","max_tokens":64,"tools":[wide_tool()],"messages":hi()}));
     assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
     let v: Value = serde_json::from_slice(&r.2).unwrap();
@@ -1401,9 +1466,12 @@ fn assert_read_error_row(t: &T, g: &SessionGrant, r: &(u16, HeaderMap, Vec<u8>),
 fn wire_read_error_row_untranslated() {
     let t = setup(true);
     let g = grant(&t, false);
-    t.up.script("/a", vec![cut_reply(json!({"id":"msg_2","type":"message","role":"assistant","model":"a-anth",
+    t.up.script(
+        "/a",
+        vec![cut_reply(json!({"id":"msg_2","type":"message","role":"assistant","model":"a-anth",
         "content":[{"type":"tool_use","id":"toolu_1","name":"get","input":{"p24":null,"p0":"x","n":2}}],
-        "stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":1}}))]);
+        "stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":1}}))],
+    );
     let r = post(&t, &g, &json!({"model":"a-anth","max_tokens":64,"tools":[wide_tool()],"messages":hi()}));
     assert_read_error_row(&t, &g, &r, "p-a");
 }

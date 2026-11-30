@@ -116,7 +116,11 @@ impl Default for ClaudeCode {
 /// `p` as one shell word: single-quoted on unix (`'` written as `'\''`), double-quoted on Windows.
 pub fn shell_quote(p: &Path) -> String {
     let s = p.to_string_lossy();
-    if cfg!(windows) { format!("\"{s}\"") } else { format!("'{}'", s.replace('\'', r"'\''")) }
+    if cfg!(windows) {
+        format!("\"{s}\"")
+    } else {
+        format!("'{}'", s.replace('\'', r"'\''"))
+    }
 }
 
 // Every flag check below reads the arguments by W4's walk (D5): a flag value or a token after `--` is never a flag.
@@ -463,11 +467,7 @@ const REFRESH_INTERVAL: u64 = 30;
 /// under the `test-hooks` feature.
 #[cfg(feature = "test-hooks")]
 fn refresh_interval(ctx: &LaunchCtx) -> u64 {
-    ctx.env
-        .get("ZYGO_TEST_REFRESH_INTERVAL")
-        .and_then(|v| v.to_str()?.parse::<u64>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(REFRESH_INTERVAL)
+    ctx.env.get("ZYGO_TEST_REFRESH_INTERVAL").and_then(|v| v.to_str()?.parse::<u64>().ok()).filter(|n| *n > 0).unwrap_or(REFRESH_INTERVAL)
 }
 
 #[cfg(not(feature = "test-hooks"))]
@@ -542,10 +542,7 @@ impl ClaudeCode {
         h.insert("PreToolUse".into(), json!(pre));
         h.insert("PostToolUse".into(), json!(post));
         // W§9.1, H1 D3: a member's `SessionStart` names its membership, so the hook knows it before it reads the view.
-        h.insert(
-            "SessionStart".into(),
-            json!([entry(None, if member { "session-start --event member" } else { "session-start" })]),
-        );
+        h.insert("SessionStart".into(), json!([entry(None, if member { "session-start --event member" } else { "session-start" })]));
         // W§9.1, H1 D4: `zygo hook prompt` reads no session view unless `ZYGO_WORKSPACE` is set and a verb panicked
         // (H1 round 4 T2); the member part is a second, member-only entry, so a launch that is not a member keeps its
         // one `prompt` entry.
@@ -730,7 +727,8 @@ impl AgentAdapter for ClaudeCode {
         }
         let m = read_object(&self.managed_settings)?;
         let env = m.get("env").and_then(Value::as_object);
-        let key = |k: &str| m.contains_key(k) || env.is_some_and(|e| e.keys().any(|n| if cfg!(windows) { n.eq_ignore_ascii_case(k) } else { n == k }));
+        let key =
+            |k: &str| m.contains_key(k) || env.is_some_and(|e| e.keys().any(|n| if cfg!(windows) { n.eq_ignore_ascii_case(k) } else { n == k }));
         (m.contains_key("apiKeyHelper") || key("ANTHROPIC_API_KEY") || key("ANTHROPIC_AUTH_TOKEN")).then(|| PT_MANAGED.into())
     }
     fn has_session_arg(&self, args: &[String]) -> bool {

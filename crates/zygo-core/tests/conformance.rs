@@ -1,19 +1,19 @@
 //! The conformance check and generator (K§6.2.5). CF-1: the input model and check items 1-9 on fixture inputs.
+#[path = "conformance/derive.rs"]
+mod derive;
+#[path = "conformance/met_reason.rs"]
+mod met_reason;
 #[allow(dead_code)] // later nodes read the rest of the model
 #[path = "conformance/model.rs"]
 mod model;
-#[path = "conformance/derive.rs"]
-mod derive;
 #[path = "conformance/render.rs"]
 mod render;
-#[path = "conformance/met_reason.rs"]
-mod met_reason;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use model::*;
 use derive::{Bar, Cell, Counts, Grade, Scores, Unmet};
+use model::*;
 
 fn fx() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/fixtures")
@@ -110,9 +110,7 @@ fn input_bad_id_refused() {
         let q = format!("\"{bad}\"");
         assert!(Registry::parse(&text("registry.toml").replace("\"A-3.1\"", &q)).unwrap_err().contains(bad));
         assert!(GradeFile::parse(&text("alpha.toml").replace("\"A-3.1\"", &q)).unwrap_err().contains(bad));
-        assert!(GradeFile::parse(&text("alpha.toml").replace("capability = \"A-3\"", &format!("capability = {q}")))
-            .unwrap_err()
-            .contains(bad));
+        assert!(GradeFile::parse(&text("alpha.toml").replace("capability = \"A-3\"", &format!("capability = {q}"))).unwrap_err().contains(bad));
     }
     let ok = text("registry.toml").replace("\"A-3\"", "\"WA-30\"").replace("\"A-3.1\"", "\"WA-30.12\"");
     assert!(Registry::parse(&ok).is_ok());
@@ -143,8 +141,8 @@ fn input_reason_or_url_line_break_refused() {
         assert!(GradeFile::parse(&text("alpha.toml").replace("Alpha has no turn events", &format!("Alpha has{brk}no turn events"))).is_err());
         assert!(GradeFile::parse(&text("alpha.toml").replace("alpha/models", &format!("alpha/{brk}models"))).is_err());
     }
-    let reg = text("registry.toml")
-        + "\n[[bar_exception]]\nclient = \"alpha\"\ncriterion = \"A-1.2\"\nreason = \"one\\ntwo\"\napproved = \"operator\"\n";
+    let reg =
+        text("registry.toml") + "\n[[bar_exception]]\nclient = \"alpha\"\ncriterion = \"A-1.2\"\nreason = \"one\\ntwo\"\napproved = \"operator\"\n";
     assert!(Registry::parse(&reg).is_err());
 }
 
@@ -331,7 +329,11 @@ fn input_brackets_in_literals_and_comments_are_not_nesting() {
     assert!(r.is_ok(), "{:?}", r.err());
     // Code brackets after a lifetime, a label and a char literal still count.
     for open in ["(", "[", "{"] {
-        let close = match open { "(" => ")", "[" => "]", _ => "}" };
+        let close = match open {
+            "(" => ")",
+            "[" => "]",
+            _ => "}",
+        };
         let body = format!("{}0{}", open.repeat(300), close.repeat(300));
         let src = format!("fn deep<'a>(_: &'a str) {{ let _c = 'x'; 'l: loop {{ break 'l; }} let _ = {body}; }}");
         let d = test_target(&["#[test] fn plain() {}", &src]);
@@ -691,12 +693,8 @@ fn check_6_bar_exception_faults() {
 
 #[test]
 fn check_6_duplicate_or_reasonless_bar_exception() {
-    let x = |reason: &str| BarException {
-        client: "alpha".into(),
-        criterion: "A-1.2".into(),
-        reason: reason.into(),
-        approved: Some("operator".into()),
-    };
+    let x =
+        |reason: &str| BarException { client: "alpha".into(), criterion: "A-1.2".into(), reason: reason.into(), approved: Some("operator".into()) };
     let (r0, mut g, c) = base();
     {
         let e = entry(&mut g[0], "A-1.2");
@@ -990,10 +988,7 @@ fn check_3_cargo_target_settings_refused() {
         let d = repo_with(&[("crates/demo/Cargo.toml", &format!("{pkg}{extra}")), ("crates/demo/tests/h.rs", "#[test]\nfn t() {}\n")]);
         for ev in ["test:crates/demo/tests/h.rs::t", "test:crates/demo/tests/ev.rs::plain"] {
             let e = evidence(d.path(), ev, "Alpha").unwrap_err();
-            assert!(
-                e.contains("crates/demo/Cargo.toml") && e.contains("unsupported Cargo target setting") && e.contains(key),
-                "{extra}: {e}"
-            );
+            assert!(e.contains("crates/demo/Cargo.toml") && e.contains("unsupported Cargo target setting") && e.contains(key), "{extra}: {e}");
         }
     }
     // Each manifest key that changes which files Cargo compiles as test code is refused.
@@ -1005,10 +1000,7 @@ fn check_3_cargo_target_settings_refused() {
     ] {
         let d = repo_with(&[("crates/demo/Cargo.toml", &format!("{pkg}{extra}"))]);
         let e = evidence(d.path(), "test:crates/demo/tests/ev.rs::plain", "Alpha").unwrap_err();
-        assert!(
-            e.contains("crates/demo/Cargo.toml") && e.contains("unsupported Cargo target setting") && e.contains(key),
-            "{extra}: {e}"
-        );
+        assert!(e.contains("crates/demo/Cargo.toml") && e.contains("unsupported Cargo target setting") && e.contains(key), "{extra}: {e}");
     }
     // A plain `[lib]` or `[[bin]]` table is no target setting that changes the test targets.
     let d = repo_with(&[("crates/demo/Cargo.toml", &format!("{pkg}[lib]\ndoctest = false\n[[bin]]\nname = \"b\"\n"))]);
@@ -1041,10 +1033,7 @@ fn check_3_cargo_targets_off_the_walk_accepted() {
     ] {
         let d = repo_with(&[("crates/demo/Cargo.toml", &format!("{pkg}{extra}"))]);
         let e = evidence(d.path(), "test:crates/demo/tests/ev.rs::plain", "Alpha").unwrap_err();
-        assert!(
-            e.contains("crates/demo/Cargo.toml") && e.contains("unsupported Cargo target setting") && e.contains(key),
-            "{extra}: {e}"
-        );
+        assert!(e.contains("crates/demo/Cargo.toml") && e.contains("unsupported Cargo target setting") && e.contains(key), "{extra}: {e}");
     }
 }
 
@@ -1119,7 +1108,8 @@ fn pct(t: Option<u32>, c: Option<u32>, s: Option<u32>, e: Option<u32>) -> Scores
 fn derive_scores_fixtures() {
     let (r, g, _) = base();
     assert_eq!(derive::scores(&r, &g[0]), pct(Some(100), Some(100), Some(100), None));
-    assert_eq!(derive::scores(&r, &g[1]), pct(Some(66), Some(100), Some(0), Some(100))); // 2/3 rounds down
+    assert_eq!(derive::scores(&r, &g[1]), pct(Some(66), Some(100), Some(0), Some(100)));
+    // 2/3 rounds down
 }
 
 #[test]
@@ -1398,13 +1388,28 @@ fn render_markdown_golden_fixtures() {
 #[test]
 fn render_markdown_four_cell_forms() {
     let md = md_of(&render_input());
-    assert_eq!(row(&md, r"| A\-1 "), r"| A\-1 Transport | core | partial (missing: A\-1\.2 The credential is the session token\.) [https\:\/\/example\.com\/alpha\/transport](https://example.com/alpha/transport) | full [https\:\/\/example\.com\/beta\/transport](https://example.com/beta/transport) |");
-    assert_eq!(row(&md, r"| A\-3 "), r"| A\-3 Model list | standard | full [https\:\/\/example\.com\/alpha\/models](https://example.com/alpha/models) | none (A\-3\.1: Beta has no model picker) [https\:\/\/example\.com\/beta\/models](https://example.com/beta/models) |");
-    assert_eq!(row(&md, r"| WA\-2 "), r"| WA\-2 Turn signals | extra | n/a (Alpha has no turn events) | full [https\:\/\/example\.com\/beta\/turns](https://example.com/beta/turns) |");
+    assert_eq!(
+        row(&md, r"| A\-1 "),
+        r"| A\-1 Transport | core | partial (missing: A\-1\.2 The credential is the session token\.) [https\:\/\/example\.com\/alpha\/transport](https://example.com/alpha/transport) | full [https\:\/\/example\.com\/beta\/transport](https://example.com/beta/transport) |"
+    );
+    assert_eq!(
+        row(&md, r"| A\-3 "),
+        r"| A\-3 Model list | standard | full [https\:\/\/example\.com\/alpha\/models](https://example.com/alpha/models) | none (A\-3\.1: Beta has no model picker) [https\:\/\/example\.com\/beta\/models](https://example.com/beta/models) |"
+    );
+    assert_eq!(
+        row(&md, r"| WA\-2 "),
+        r"| WA\-2 Turn signals | extra | n/a (Alpha has no turn events) | full [https\:\/\/example\.com\/beta\/turns](https://example.com/beta/turns) |"
+    );
     use Status::{Met as M, Na as X, NotMet as N};
     let md = md_of(&synth_input(&[(Tier::Standard, &[M, N, N][..]), (Tier::Standard, &[N, N][..]), (Tier::Extra, &[X, X][..])]));
-    assert_eq!(row(&md, r"| A\-1 "), r"| A\-1 c | standard | partial (missing: A\-1\.2 t1\.2; A\-1\.3 t1\.3) [https\:\/\/example\.com\/1](https://example.com/1) |");
-    assert_eq!(row(&md, r"| A\-2 "), r"| A\-2 c | standard | none (A\-2\.1: r2\.1; A\-2\.2: r2\.2) [https\:\/\/example\.com\/2](https://example.com/2) |");
+    assert_eq!(
+        row(&md, r"| A\-1 "),
+        r"| A\-1 c | standard | partial (missing: A\-1\.2 t1\.2; A\-1\.3 t1\.3) [https\:\/\/example\.com\/1](https://example.com/1) |"
+    );
+    assert_eq!(
+        row(&md, r"| A\-2 "),
+        r"| A\-2 c | standard | none (A\-2\.1: r2\.1; A\-2\.2: r2\.2) [https\:\/\/example\.com\/2](https://example.com/2) |"
+    );
     assert_eq!(row(&md, r"| A\-3 "), r"| A\-3 c | extra | n/a (r3\.1; r3\.2) |");
     let mut x = synth_input(&[(Tier::Standard, &[N][..])]);
     x.1[0].grade.clear(); // ungraded
@@ -1442,9 +1447,8 @@ fn render_markdown_platform_text_and_unix_shown() {
     let (r, mut g, c) = base();
     entry(&mut g[1], "WA-2.1").evidence = vec!["test:crates/demo/tests/ev.rs::in_windows_mod".into(), "fixture:fixtures/beta/capture.json".into()];
     let res = resolve(&repo(), &g);
-    assert!(render::markdown(&r, &g, &c, &res).contains(
-        "- WA\\-2\\.1 met: `test:crates/demo/tests/ev.rs::in_windows_mod` (windows), `fixture:fixtures/beta/capture.json`\n"
-    ));
+    assert!(render::markdown(&r, &g, &c, &res)
+        .contains("- WA\\-2\\.1 met: `test:crates/demo/tests/ev.rs::in_windows_mod` (windows), `fixture:fixtures/beta/capture.json`\n"));
 }
 
 /// Review focus 4, first half: a `|` in a reason, URL, name or client name keeps the row one row.
@@ -1457,7 +1461,10 @@ fn render_markdown_pipe_escaped_one_row() {
     x.2[1].name = "Be|ta".into();
     let md = md_of(&x);
     let line = row(&md, r"| A\-3 ");
-    assert_eq!(line, r"| A\-3 Model\|list | standard | full [https\:\/\/example\.com\/alpha\/models](https://example.com/alpha/models) | none (A\-3\.1: a\|b) [https\:\/\/example\.com\/x\|y](https://example.com/x%7Cy) |");
+    assert_eq!(
+        line,
+        r"| A\-3 Model\|list | standard | full [https\:\/\/example\.com\/alpha\/models](https://example.com/alpha/models) | none (A\-3\.1: a\|b) [https\:\/\/example\.com\/x\|y](https://example.com/x%7Cy) |"
+    );
     assert_eq!(unescaped(line), 5);
     assert!(md.lines().any(|l| l == r"| Capability | Tier | Alpha | Be\|ta |"));
     assert!(md.lines().any(|l| l == r"| Be\|ta | 66% | 100% | 0% | 100% |"));
@@ -1475,7 +1482,10 @@ fn render_markdown_backslash_kept() {
     entry(&mut x.1[1], "A-3.1").reason = Some(r"a\|b".into());
     let md = md_of(&x);
     let line = row(&md, r"| A\-3 ");
-    assert_eq!(line, r"| A\-3 Model list | standard | full [https\:\/\/example\.com\/alpha\/models](https://example.com/alpha/models) | none (A\-3\.1: a\\\|b) [https\:\/\/example\.com\/beta\/models](https://example.com/beta/models) |");
+    assert_eq!(
+        line,
+        r"| A\-3 Model list | standard | full [https\:\/\/example\.com\/alpha\/models](https://example.com/alpha/models) | none (A\-3\.1: a\\\|b) [https\:\/\/example\.com\/beta\/models](https://example.com/beta/models) |"
+    );
     assert_eq!(unescaped(line), 5);
 }
 
@@ -1495,8 +1505,14 @@ fn render_markdown_html_escaped() {
     entry(&mut x.1[0], "WA-2.1").reason = Some("<!--".into());
     x.1[1].cell.iter_mut().find(|c| c.capability == "A-3").unwrap().url = "https://example.com/m?a=1&b=2".into();
     let md = md_of(&x);
-    assert_eq!(row(&md, r"| A\-3 "), r"| A\-3 Model list | standard | full [https\:\/\/example\.com\/alpha\/models](https://example.com/alpha/models) | none (A\-3\.1: \<details\>) [https\:\/\/example\.com\/m\?a\=1\&b\=2](https://example.com/m?a=1&amp;b=2) |");
-    assert_eq!(row(&md, r"| WA\-2 "), r"| WA\-2 Turn signals | extra | n/a (\<\!\-\-) | full [https\:\/\/example\.com\/beta\/turns](https://example.com/beta/turns) |");
+    assert_eq!(
+        row(&md, r"| A\-3 "),
+        r"| A\-3 Model list | standard | full [https\:\/\/example\.com\/alpha\/models](https://example.com/alpha/models) | none (A\-3\.1: \<details\>) [https\:\/\/example\.com\/m\?a\=1\&b\=2](https://example.com/m?a=1&amp;b=2) |"
+    );
+    assert_eq!(
+        row(&md, r"| WA\-2 "),
+        r"| WA\-2 Turn signals | extra | n/a (\<\!\-\-) | full [https\:\/\/example\.com\/beta\/turns](https://example.com/beta/turns) |"
+    );
     assert!(md.contains("- A\\-3\\.1 not met: \\<details\\>\n"));
     assert!(md.contains("- WA\\-2\\.1 n/a: \\<\\!\\-\\-\n"));
     assert!(!md.contains("<details>") && !md.contains("<!--"));
@@ -1508,10 +1524,7 @@ fn render_markdown_html_escaped() {
 fn render_markdown_evidence_backtick_span() {
     let (r, g, c) = base();
     let ok = || Ok(Evidence { platforms: vec!["linux".into(), "macos".into(), "windows".into()] });
-    let evidence = vec![
-        ResolvedEvidence { text: "fixture:a`b".into(), result: ok() },
-        ResolvedEvidence { text: "`x``".into(), result: ok() },
-    ];
+    let evidence = vec![ResolvedEvidence { text: "fixture:a`b".into(), result: ok() }, ResolvedEvidence { text: "`x``".into(), result: ok() }];
     let res = Resolved { grade: vec![ResolvedGrade { file: 0, client: "alpha".into(), criterion: "A-1.1".into(), evidence }] };
     let md = render::markdown(&r, &g, &c, &res);
     assert!(md.contains("- A\\-1\\.1 met: ``fixture:a`b``, ``` `x`` ```\n"), "{md}");
@@ -1667,9 +1680,15 @@ fn render_json_spec_example_values() {
     assert!(v["generated_by"].as_str().unwrap().starts_with("crates/zygo-core/tests/conformance.rs (ZYGO_WRITE_CONFORMANCE=1); do not edit"));
     assert_eq!(["core", "standard", "extra"].map(|k| v["weights"][k].as_u64()), [Some(3), Some(2), Some(1)]);
     let c = &v["clients"][0];
-    assert_eq!((c["id"].as_str(), c["name"].as_str(), c["version"].as_str(), c["supported"].as_bool()), (Some("synth"), Some("Synth"), Some("1.0.0"), Some(true)));
+    assert_eq!(
+        (c["id"].as_str(), c["name"].as_str(), c["version"].as_str(), c["supported"].as_bool()),
+        (Some("synth"), Some("Synth"), Some("1.0.0"), Some(true))
+    );
     let a1 = &c["matrix"]["A-1"];
-    assert_eq!((a1["tier"].as_str(), a1["grade"].as_str(), a1["value"].as_f64(), a1["url"].as_str()), (Some("core"), Some("partial"), Some(0.75), Some("https://example.com/1")));
+    assert_eq!(
+        (a1["tier"].as_str(), a1["grade"].as_str(), a1["value"].as_f64(), a1["url"].as_str()),
+        (Some("core"), Some("partial"), Some(0.75), Some("https://example.com/1"))
+    );
     let m = &a1["missing"];
     assert_eq!((m.as_array().unwrap().len(), a1["na"].as_array().unwrap().len()), (1, 0));
     assert_eq!((m[0]["criterion"].as_str(), m[0]["text"].as_str(), m[0]["reason"].as_str()), (Some("A-1.4"), Some("t1.4"), Some("r1.4")));
@@ -1703,7 +1722,27 @@ fn render_json_weights_match_derive() {
 fn render_json_key_order() {
     let json = json_of(&synth_input(&[(Tier::Core, &[Status::Met][..])]));
     let counts = ["full", "partial", "none", "na", "met", "applicable"];
-    let mut want = vec!["generated_by", "weights", "core", "standard", "extra", "clients", "id", "name", "version", "supported", "matrix", "A-1", "tier", "grade", "value", "url", "missing", "na", "rollup"];
+    let mut want = vec![
+        "generated_by",
+        "weights",
+        "core",
+        "standard",
+        "extra",
+        "clients",
+        "id",
+        "name",
+        "version",
+        "supported",
+        "matrix",
+        "A-1",
+        "tier",
+        "grade",
+        "value",
+        "url",
+        "missing",
+        "na",
+        "rollup",
+    ];
     for t in ["core", "standard", "extra", "total"] {
         want.push(t);
         want.extend(counts);
@@ -1762,7 +1801,10 @@ fn render_compare_planted_difference_is_item_10() {
     let (md, json) = (md_of(&x), json_of(&x));
     let planted = md.replacen("](https://example.com/beta/transport)", "](https://example.com/beta/transporT)", 1);
     assert_ne!(planted, md);
-    for (m, j, path) in [(planted.as_str(), json.as_str(), "docs/conformance.md"), (md.as_str(), &json.replacen("\"meets bar\"", "\"below bar\"", 1)[..], "docs/conformance.json")] {
+    for (m, j, path) in [
+        (planted.as_str(), json.as_str(), "docs/conformance.md"),
+        (md.as_str(), &json.replacen("\"meets bar\"", "\"below bar\"", 1)[..], "docs/conformance.json"),
+    ] {
         let dir = docs_root(m, j);
         let f = render::compare_or_write_mode(dir.path(), &md, &json, false).unwrap_err();
         assert_eq!(f.item, 10);
@@ -1806,11 +1848,7 @@ fn tree_check(root: &Path, dir: &Path) -> (Registry, Vec<GradeFile>, Vec<Client>
     let clients = clients();
     let resolved = resolve_unchanged(root, &grades);
     let faults = check(root, &reg, &grades, &clients, &resolved);
-    assert!(
-        faults.is_empty(),
-        "{}",
-        faults.iter().map(|f| format!("item {}: {}", f.item, f.text)).collect::<Vec<_>>().join("\n")
-    );
+    assert!(faults.is_empty(), "{}", faults.iter().map(|f| format!("item {}: {}", f.item, f.text)).collect::<Vec<_>>().join("\n"));
     (reg, grades, clients, resolved)
 }
 
@@ -1929,10 +1967,7 @@ fn tree_grade_file_extension_any_case() {
     std::fs::write(d.path().join("codex.Toml"), &text).unwrap();
     assert_eq!(
         tree_item_1(d.path()),
-        [
-            "client `opencode` has 2 grade files, not one",
-            "grade file `codex.Toml`: its stem `codex` is not its client `opencode`",
-        ]
+        ["client `opencode` has 2 grade files, not one", "grade file `codex.Toml`: its stem `codex` is not its client `opencode`",]
     );
 }
 
@@ -1944,10 +1979,7 @@ fn tree_misnamed_grade_file_fails() {
     std::fs::copy(d.path().join("opencode.toml"), d.path().join("open-code.toml")).unwrap();
     assert_eq!(
         tree_item_1(d.path()),
-        [
-            "client `opencode` has 2 grade files, not one",
-            "grade file `open-code.toml`: its stem `open-code` is not its client `opencode`",
-        ]
+        ["client `opencode` has 2 grade files, not one", "grade file `open-code.toml`: its stem `open-code` is not its client `opencode`",]
     );
     std::fs::remove_file(d.path().join("opencode.toml")).unwrap();
     let e = grade_files(d.path()).unwrap_err();

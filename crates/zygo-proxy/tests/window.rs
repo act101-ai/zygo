@@ -25,9 +25,7 @@ use zygo_proxy::server::StartOpts;
 use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest, WindowArg};
 use zygo_proxy::tee::{Usage, HOLD_MAX};
 use zygo_proxy::translate::SseEvent;
-use zygo_proxy::window::{
-    agent_window, compact_tool, context_window, one_m, prompt, rewrite_usage, safety, soft_threshold, window, ONE_M_WINDOW,
-};
+use zygo_proxy::window::{agent_window, compact_tool, context_window, one_m, prompt, rewrite_usage, safety, soft_threshold, window, ONE_M_WINDOW};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RequestRow, Store};
@@ -130,10 +128,13 @@ async fn upstream_handler(st: Arc<UpState>, req: Request) -> Response {
         };
         let parts = futures_util::stream::iter(parts);
         if r.pings {
-            Body::from_stream(futures_util::StreamExt::chain(parts, futures_util::stream::unfold((), |()| async {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                Some((Ok::<_, std::io::Error>(Bytes::from_static(b"event: ping\ndata: {\"type\":\"ping\"}\n\n")), ()))
-            })))
+            Body::from_stream(futures_util::StreamExt::chain(
+                parts,
+                futures_util::stream::unfold((), |()| async {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Some((Ok::<_, std::io::Error>(Bytes::from_static(b"event: ping\ndata: {\"type\":\"ping\"}\n\n")), ()))
+                }),
+            ))
         } else {
             Body::from_stream(parts)
         }
@@ -205,7 +206,8 @@ fn model(id: &str, soft: Option<u64>, cw: u64, url: &str, openai: bool) -> Strin
 
 fn config(u: &str, lead: &str) -> String {
     let mut t = String::from("[proxy]\nstrict_schemas = true\n\n");
-    for (role, m) in [("lead", lead), ("plan", "claude-ns"), ("triage", "claude-big"), ("code", "gpt-t-1"), ("review", "gpt-t-2"), ("read", "n-t-1")] {
+    for (role, m) in [("lead", lead), ("plan", "claude-ns"), ("triage", "claude-big"), ("code", "gpt-t-1"), ("review", "gpt-t-2"), ("read", "n-t-1")]
+    {
         t += &format!("[role.{role}]\nmodel = \"{m}\"\n\n");
     }
     t += &model("claude-t-1", Some(150_000), 200_000, &format!("{u}/c"), false);
@@ -416,10 +418,7 @@ fn S0() -> Value {
 
 #[allow(non_snake_case)]
 fn TEXT() -> Vec<(&'static str, Value)> {
-    vec![
-        ("content_block_start", json!({"index":0,"content_block":{"type":"text","text":""}})),
-        ("content_block_stop", json!({"index":0})),
-    ]
+    vec![("content_block_start", json!({"index":0,"content_block":{"type":"text","text":""}})), ("content_block_stop", json!({"index":0}))]
 }
 
 fn tool(name: &str) -> Vec<(&'static str, Value)> {
@@ -504,10 +503,7 @@ fn unit_rewrite_usage() {
         Some(r#"data: {"type":"message\u005fdelta","usage":{"input_tokens":120,"cache_creation_input_tokens":7,"cache_read_input_tokens":199873,"output_tokens":42}}"#.to_string())
     );
     // (c) An empty object.
-    assert_eq!(
-        rw(&l("{}"), u, 200_000),
-        Some(l(r#"{"input_tokens":120,"cache_creation_input_tokens":7,"cache_read_input_tokens":199873}"#))
-    );
+    assert_eq!(rw(&l("{}"), u, 200_000), Some(l(r#"{"input_tokens":120,"cache_creation_input_tokens":7,"cache_read_input_tokens":199873}"#)));
     // (d) Only the last iterations entry changes.
     let it = r#"{"input_tokens":1,"cache_creation_input_tokens":2,"cache_read_input_tokens":3,"output_tokens":4}"#;
     let it2 = r#"{"input_tokens":120,"cache_creation_input_tokens":7,"cache_read_input_tokens":199873,"output_tokens":4}"#;
@@ -768,7 +764,7 @@ fn one_m_beta_safety_200k() {
     let (fable, opus) = (fable.as_str(), opus.as_str());
     let over = u4(1, 0, 180_000, 5); // prompt 180,001
     let at = u4(1, 0, 179_999, 5); // prompt 180,000
-    // With the 1M beta, over the safety window: rewritten to window 1M, code context_safety.
+                                   // With the 1M beta, over the safety window: rewritten to window 1M, code context_safety.
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     let (_, b) = run(&t, &g, "/ns", &reply(S0(), &TEXT(), "end_turn", over.clone()), "plan", &[MAIN, ("anthropic-beta", fable)]);
     assert_eq!(b, reply(S0(), &TEXT(), "end_turn", u4(1, 0, 999_999, 5)));
@@ -882,7 +878,10 @@ fn safety_restore_native() {
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     let up = sse(&[
-        ("message_start", json!({"message":{"id":"msg_2","type":"message","role":"assistant","model":"gpt-t-1","content":[],"stop_reason":null,"stop_sequence":null,"usage":S0()}})),
+        (
+            "message_start",
+            json!({"message":{"id":"msg_2","type":"message","role":"assistant","model":"gpt-t-1","content":[],"stop_reason":null,"stop_sequence":null,"usage":S0()}}),
+        ),
         ("content_block_start", json!({"index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"get","input":{}}})),
         ("content_block_delta", json!({"index":0,"delta":{"type":"input_json_delta","partial_json":"{\"p24\":nu"}})),
         ("content_block_delta", json!({"index":0,"delta":{"type":"input_json_delta","partial_json":"ll,\"p0\":\"x\",\"n\":2}"}})),
@@ -906,11 +905,20 @@ fn safety_restore_translated() {
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     let up = sse(&[
         ("response.created", json!({"response":{"id":"resp_2","model":"gpt-t-2","status":"in_progress","output":[],"usage":null}})),
-        ("response.output_item.added", json!({"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_9","name":"get","arguments":""}})),
+        (
+            "response.output_item.added",
+            json!({"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_9","name":"get","arguments":""}}),
+        ),
         ("response.function_call_arguments.delta", json!({"output_index":0,"delta":"{\"a\":nu"})),
         ("response.function_call_arguments.delta", json!({"output_index":0,"delta":"ll,\"b\":2}"})),
-        ("response.output_item.done", json!({"output_index":0,"item":{"type":"function_call","call_id":"call_9","name":"get","arguments":"{\"a\":null,\"b\":2}"}})),
-        ("response.completed", json!({"response":{"id":"resp_2","status":"completed","model":"gpt-t-2","usage":{"input_tokens":360001,"output_tokens":3}}})),
+        (
+            "response.output_item.done",
+            json!({"output_index":0,"item":{"type":"function_call","call_id":"call_9","name":"get","arguments":"{\"a\":null,\"b\":2}"}}),
+        ),
+        (
+            "response.completed",
+            json!({"response":{"id":"resp_2","status":"completed","model":"gpt-t-2","usage":{"input_tokens":360001,"output_tokens":3}}}),
+        ),
     ]);
     t.up.script("/o", vec![sse_reply(&up)]);
     let mut body = req_body("review");
@@ -918,10 +926,7 @@ fn safety_restore_translated() {
     let (s, _, b) = post_body(&t, &g, &body, &[MAIN]);
     assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
     assert_eq!(assemble(&events(&b))[0]["input"], json!({"b":2}));
-    assert_eq!(
-        delta_usage(&b),
-        json!({"input_tokens":360001,"cache_read_input_tokens":639999,"cache_creation_input_tokens":0,"output_tokens":3})
-    );
+    assert_eq!(delta_usage(&b), json!({"input_tokens":360001,"cache_read_input_tokens":639999,"cache_creation_input_tokens":0,"output_tokens":3}));
     assert_eq!(codes(&last(&t, &g)), ["context_safety"]);
 }
 
@@ -1132,7 +1137,8 @@ fn status_used_and_effective() {
 }
 
 #[test]
-fn unit_soft_threshold_public() { // H§7.2 `threshold`
+fn unit_soft_threshold_public() {
+    // H§7.2 `threshold`
     let (t1, ns) = (row("claude-t-1"), row("claude-ns"));
     assert_eq!(soft_threshold(None, &t1, None), Some(150_000));
     assert_eq!(soft_threshold(None, &ns, None), None);
@@ -1141,7 +1147,8 @@ fn unit_soft_threshold_public() { // H§7.2 `threshold`
 }
 
 #[test]
-fn status_follows_one_m_request() { // AU29 `[1m]` name; AU28 example: 190k clamped by safety 180k → 180k
+fn status_follows_one_m_request() {
+    // AU29 `[1m]` name; AU28 example: 190k clamped by safety 180k → 180k
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     let small = reply(S0(), &TEXT(), "end_turn", u4(1, 0, 5000, 1));
@@ -1154,7 +1161,8 @@ fn status_follows_one_m_request() { // AU29 `[1m]` name; AU28 example: 190k clam
 }
 
 #[test]
-fn status_follows_one_m_beta() { // AU29: the `context-1m-` beta form of `[1m]` (Q7 capture)
+fn status_follows_one_m_beta() {
+    // AU29: the `context-1m-` beta form of `[1m]` (Q7 capture)
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     let fable = q7_beta("fable");
@@ -1163,7 +1171,8 @@ fn status_follows_one_m_beta() { // AU29: the `context-1m-` beta form of `[1m]` 
 }
 
 #[test]
-fn status_follows_other_role() { // AU29: `/model` picks another role; a subagent request stores nothing
+fn status_follows_other_role() {
+    // AU29: `/model` picks another role; a subagent request stores nothing
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
@@ -1173,7 +1182,8 @@ fn status_follows_other_role() { // AU29: `/model` picks another role; a subagen
 }
 
 #[test]
-fn status_ignores_compaction_request() { // AU29: class `compaction` stores nothing
+fn status_ignores_compaction_request() {
+    // AU29: class `compaction` stores nothing
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
@@ -1185,7 +1195,8 @@ fn status_ignores_compaction_request() { // AU29: class `compaction` stores noth
 }
 
 #[test]
-fn status_ignores_non_2xx_reply() { // AU29: only a 2xx main-loop reply stores
+fn status_ignores_non_2xx_reply() {
+    // AU29: only a 2xx main-loop reply stores
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
@@ -1203,7 +1214,8 @@ fn status_ignores_non_2xx_reply() { // AU29: only a 2xx main-loop reply stores
 }
 
 #[test]
-fn status_ignores_count_tokens() { // AU29: requests on other routes store nothing
+fn status_ignores_count_tokens() {
+    // AU29: requests on other routes store nothing
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
@@ -1223,7 +1235,8 @@ fn status_ignores_count_tokens() { // AU29: requests on other routes store nothi
 }
 
 #[test]
-fn status_follows_non_streamed_request() { // AU29: the condition does not test streaming
+fn status_follows_non_streamed_request() {
+    // AU29: the condition does not test streaming
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     let m = json!({"id":"msg_1","type":"message","role":"assistant","model":"gpt-t-1",
@@ -1238,7 +1251,8 @@ fn status_follows_non_streamed_request() { // AU29: the condition does not test 
 }
 
 #[test]
-fn status_follows_dropped_stream() { // AU29: stored under the used_context condition, with no message_delta
+fn status_follows_dropped_stream() {
+    // AU29: stored under the used_context condition, with no message_delta
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     let start = json!({"message":{"id":"msg_1","type":"message","role":"assistant","content":[],"usage":u4(1, 0, 5000, 1)}});
@@ -1254,7 +1268,8 @@ fn status_follows_dropped_stream() { // AU29: stored under the used_context cond
 }
 
 #[test]
-fn status_follows_opencode_request() { // AU29: OpenCode stores its model with agent_window(row)
+fn status_follows_opencode_request() {
+    // AU29: OpenCode stores its model with agent_window(row)
     let t = setup("claude-t-1");
     let o = grant(&t, "opencode".parse::<Agent>().unwrap());
     assert_eq!(windows(&t, &o), (Some("claude-t-1".into()), Some(200000), Some(150000), Some(150000)));
@@ -1273,7 +1288,8 @@ fn passthrough_request(t: &T, g: &SessionGrant, name: &str) {
 }
 
 #[test]
-fn status_passthrough_no_model_until_served() { // AU29, H§7.2 `model`
+fn status_passthrough_no_model_until_served() {
+    // AU29, H§7.2 `model`
     let t = setup("claude-t-1");
     let g = grant_with(&t, "claude-code".parse::<Agent>().unwrap(), true);
     assert_eq!(windows(&t, &g), (None, None, None, None));
@@ -1282,7 +1298,8 @@ fn status_passthrough_no_model_until_served() { // AU29, H§7.2 `model`
 }
 
 #[test]
-fn status_model_name_capped() { // author's call (HUD-5 review): at most 128 bytes, cut on a char boundary
+fn status_model_name_capped() {
+    // author's call (HUD-5 review): at most 128 bytes, cut on a char boundary
     let t = setup("claude-t-1");
     let g = grant_with(&t, "claude-code".parse::<Agent>().unwrap(), true);
     passthrough_request(&t, &g, &format!("x{}", "é".repeat(100))); // 201 bytes, no catalog row
@@ -1292,7 +1309,8 @@ fn status_model_name_capped() { // author's call (HUD-5 review): at most 128 byt
 }
 
 #[test]
-fn status_ignores_zero_prompt_reply() { // AU29 (HUD-5 round 2, F3): a 2xx main-loop reply with prompt 0 stores nothing
+fn status_ignores_zero_prompt_reply() {
+    // AU29 (HUD-5 round 2, F3): a 2xx main-loop reply with prompt 0 stores nothing
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
     run(&t, &g, "/b", &reply(S0(), &TEXT(), "end_turn", U15()), "triage", &[MAIN]);
@@ -1318,7 +1336,8 @@ fn status_ignores_zero_prompt_reply() { // AU29 (HUD-5 round 2, F3): a 2xx main-
 // ---- HUD-8: H§14 #8, proxy part ----
 
 #[test]
-fn h14_08_status_windows_follow_the_served_request() { // H§14 #8 (proxy part): AU28, AU29, S3
+fn h14_08_status_windows_follow_the_served_request() {
+    // H§14 #8 (proxy part): AU28, AU29, S3
     let t = setup("claude-t-1");
     let used = |g: &SessionGrant| t.h.session(&g.session).unwrap().status().used_context;
     // A prompt of 150,000 tokens.

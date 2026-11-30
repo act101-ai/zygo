@@ -140,7 +140,11 @@ pub fn icon_set_on(env: &dyn Fn(&str) -> Option<OsString>, windows: bool) -> Ico
         _ => {}
     }
     let console = matches!(var(env, "TERM").as_deref(), Some("linux" | "dumb"));
-    if console || windows { IconSet::Plain } else { IconSet::Nerd }
+    if console || windows {
+        IconSet::Plain
+    } else {
+        IconSet::Nerd
+    }
 }
 
 /// `Off` when `NO_COLOR` is set and not empty (https://no-color.org). Else AU23: 256 colors when `COLORTERM` is
@@ -152,7 +156,11 @@ pub fn color_mode(env: &dyn Fn(&str) -> Option<OsString>) -> ColorMode {
     let rich = matches!(var(env, "COLORTERM").as_deref(), Some("truecolor" | "24bit"))
         || var(env, "TERM").is_some_and(|t| t.contains("256color"))
         || var(env, "WT_SESSION").is_some();
-    if rich { ColorMode::Ansi256 } else { ColorMode::Ansi16 }
+    if rich {
+        ColorMode::Ansi256
+    } else {
+        ColorMode::Ansi16
+    }
 }
 
 // ---- icons (H§6.5) ----
@@ -472,23 +480,10 @@ const COMPACT: &[&[Seg]] = &[
     &[Seg::Marker],
 ];
 /// AU9, verbose: two spaces after the logo or the reflection, three between groups, one inside a group.
-const ROW_1: &[&[Seg]] = &[
-    &[Seg::Phase],
-    &[Seg::Name, Seg::Mail],
-    &[Seg::Work, Seg::Worktree, Seg::Git],
-    &[Seg::Model],
-    &[Seg::Profile],
-    &[Seg::Mode],
-    &[Seg::RunTime],
-];
-const ROW_2: &[&[Seg]] = &[
-    &[Seg::Ctx, Seg::Bar, Seg::Percent, Seg::Threshold],
-    &[Seg::Tokens],
-    &[Seg::Spend],
-    &[Seg::Cache],
-    &[Seg::Trimmed],
-    &[Seg::Marker],
-];
+const ROW_1: &[&[Seg]] =
+    &[&[Seg::Phase], &[Seg::Name, Seg::Mail], &[Seg::Work, Seg::Worktree, Seg::Git], &[Seg::Model], &[Seg::Profile], &[Seg::Mode], &[Seg::RunTime]];
+const ROW_2: &[&[Seg]] =
+    &[&[Seg::Ctx, Seg::Bar, Seg::Percent, Seg::Threshold], &[Seg::Tokens], &[Seg::Spend], &[Seg::Cache], &[Seg::Trimmed], &[Seg::Marker]];
 
 /// H§6.7: the segments to remove, first to last, while a row is wider than W.
 const COMPACT_DROPS: &[Seg] = &[
@@ -507,17 +502,7 @@ const COMPACT_DROPS: &[Seg] = &[
     Seg::Work,
 ];
 const ROW_1_DROPS: &[Seg] = &[Seg::Mode, Seg::RunTime, Seg::Profile, Seg::Effort, Seg::Git, Seg::Model, Seg::Worktree, Seg::Work];
-const ROW_2_DROPS: &[Seg] = &[
-    Seg::Trimmed,
-    Seg::Cache,
-    Seg::Tokens,
-    Seg::Spend,
-    Seg::Percent,
-    Seg::Threshold,
-    Seg::Bar,
-    Seg::Marker,
-    Seg::Ctx,
-];
+const ROW_2_DROPS: &[Seg] = &[Seg::Trimmed, Seg::Cache, Seg::Tokens, Seg::Spend, Seg::Percent, Seg::Threshold, Seg::Bar, Seg::Marker, Seg::Ctx];
 
 /// Maximum widths in cells (H§6.6, AU19).
 const WORK_CELLS: usize = 32;
@@ -535,7 +520,11 @@ fn name(text: &str, max: usize) -> String {
 
 /// An icon and the space after it are in the run of their text (H§6.4 step 2); a set with no icon has the text alone.
 fn iconed(icon: &str, text: &str) -> String {
-    if icon.is_empty() { text.to_string() } else { format!("{icon} {text}") }
+    if icon.is_empty() {
+        text.to_string()
+    } else {
+        format!("{icon} {text}")
+    }
 }
 
 fn present(v: &Option<String>) -> Option<&str> {
@@ -573,7 +562,11 @@ impl<'a> Hud<'a> {
 
     /// The style of a run of a proxy-derived segment.
     fn proxy(&self, sgr: Sgr) -> Sgr {
-        if self.dim { DIM } else { sgr }
+        if self.dim {
+            DIM
+        } else {
+            sgr
+        }
     }
 
     fn phase(&self) -> Option<Vec<Run>> {
@@ -673,10 +666,7 @@ impl<'a> Hud<'a> {
     fn ctx(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let number = |n: Option<u64>| n.map_or_else(|| "-".to_string(), short);
-        Some(vec![
-            run(self.proxy(EMPTY), format!("ctx {}/", number(s.used_context))),
-            run(self.proxy(DIM), number(s.context_window)),
-        ])
+        Some(vec![run(self.proxy(EMPTY), format!("ctx {}/", number(s.used_context))), run(self.proxy(DIM), number(s.context_window))])
     }
 
     /// AU7, AU17: (used, D), where D is `effective_window` when it is below the model window, else the model
@@ -732,11 +722,7 @@ impl<'a> Hud<'a> {
     fn tokens(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let (tin, tout) = (short(s.tokens_in?), short(s.tokens_out?));
-        let text = if self.verbose() {
-            format!("{AHEAD} {tin} in  {BEHIND} {tout} out")
-        } else {
-            format!("{AHEAD}{tin} {BEHIND}{tout}")
-        };
+        let text = if self.verbose() { format!("{AHEAD} {tin} in  {BEHIND} {tout} out") } else { format!("{AHEAD}{tin} {BEHIND}{tout}") };
         Some(vec![run(self.proxy(DIM), text)])
     }
 

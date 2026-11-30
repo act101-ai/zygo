@@ -45,12 +45,7 @@ pub struct Lookup {
 
 impl Lookup {
     pub fn system() -> Lookup {
-        Lookup {
-            env: Box::new(|k| std::env::var_os(k)),
-            home: dirs::home_dir(),
-            known_config: dirs::config_dir(),
-            windows: cfg!(windows),
-        }
+        Lookup { env: Box::new(|k| std::env::var_os(k)), home: dirs::home_dir(), known_config: dirs::config_dir(), windows: cfg!(windows) }
     }
 
     /// act-lite reads variables with `std::env::var` (Unicode only).
@@ -69,17 +64,13 @@ pub fn read_with(repo: &Path, l: &Lookup) -> Result<Vec<StoredValue>> {
     let path = store_path(repo, l);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(anyhow!("no act-lite store at {}", path.display()))
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(anyhow!("no act-lite store at {}", path.display())),
         Err(e) => return Err(anyhow!("cannot read act-lite store {}: {}", path.display(), e.kind())),
     };
     match parse(&text) {
         Ok(v) => Ok(v.into_iter().filter(|v| v.len() >= MIN_VALUE_BYTES).map(StoredValue).collect()),
         Err(ParseErr::Line(n)) => Err(anyhow!("act-lite store {} line {n}: cannot parse", path.display())),
-        Err(ParseErr::Duplicate { line, key }) => {
-            Err(anyhow!("act-lite store {} line {line}: duplicate key {key}", path.display()))
-        }
+        Err(ParseErr::Duplicate { line, key }) => Err(anyhow!("act-lite store {} line {line}: duplicate key {key}", path.display())),
     }
 }
 

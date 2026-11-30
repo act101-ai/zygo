@@ -94,9 +94,7 @@ fn run(e: &mut Encoder, events: &[Value]) -> Vec<SseEvent> {
 /// Every `id` and `item_id` key removed, recursively.
 fn norm(v: &Value) -> Value {
     match v {
-        Value::Object(m) => {
-            Value::Object(m.iter().filter(|(k, _)| *k != "id" && *k != "item_id").map(|(k, v)| (k.clone(), norm(v))).collect())
-        }
+        Value::Object(m) => Value::Object(m.iter().filter(|(k, _)| *k != "id" && *k != "item_id").map(|(k, v)| (k.clone(), norm(v))).collect()),
         Value::Array(a) => Value::Array(a.iter().map(norm).collect()),
         x => x.clone(),
     }
@@ -200,10 +198,7 @@ fn stream_sequence_text_tool_thinking_redacted() {
     );
     assert_eq!(items[1]["type"], "reasoning");
     assert_eq!(items[1]["summary"], json!([]));
-    assert_eq!(
-        decode_thinking(items[1]["encrypted_content"].as_str().unwrap(), &tgt()),
-        Some(json!({"type":"redacted_thinking","data":"R1"}))
-    );
+    assert_eq!(decode_thinking(items[1]["encrypted_content"].as_str().unwrap(), &tgt()), Some(json!({"type":"redacted_thinking","data":"R1"})));
     assert_eq!(items[2]["type"], "message");
     assert_eq!(items[2]["role"], "assistant");
     assert_eq!(items[2]["content"], json!([{"type":"output_text","text":"Hello","annotations":[]}]));
@@ -218,10 +213,7 @@ fn stream_sequence_text_tool_thinking_redacted() {
     assert_eq!(last["id"], id);
     assert_eq!(last["status"], "completed");
     assert_eq!(last["output"], json!([]));
-    assert_eq!(
-        last["usage"],
-        json!({"input_tokens":17,"input_tokens_details":{"cached_tokens":5},"output_tokens":7,"total_tokens":24})
-    );
+    assert_eq!(last["usage"], json!({"input_tokens":17,"input_tokens_details":{"cached_tokens":5},"output_tokens":7,"total_tokens":24}));
     assert!(e.ended());
     assert_eq!(e.adjustments(), vec![]);
     assert_eq!(e.held(), 0);
@@ -336,10 +328,7 @@ fn stream_unparsable_after_start_fails() {
     evs.extend(e.push(b"event: content_block_delta\ndata: {not json\n\n"));
     assert_sequence(&evs);
     assert_eq!(types(&evs), vec!["response.created", "response.in_progress", "response.failed"]);
-    assert_eq!(
-        evs[2].data["response"]["error"],
-        json!({"code":"api_error","message":"upstream event is not JSON"})
-    );
+    assert_eq!(evs[2].data["response"]["error"], json!({"code":"api_error","message":"upstream event is not JSON"}));
     assert!(e.ended());
     assert_eq!(e.held(), 0);
 }
@@ -502,10 +491,7 @@ fn custom_tool_call_round_trip() {
     assert_eq!(evs[3].data["delta"], patch);
     assert_eq!(evs[4].data["input"], patch);
     let item = items_done(&evs).remove(0);
-    assert_eq!(
-        norm(&item),
-        json!({"type":"custom_tool_call","call_id":"toolu_p","name":"apply_patch","input":patch,"status":"completed"})
-    );
+    assert_eq!(norm(&item), json!({"type":"custom_tool_call","call_id":"toolu_p","name":"apply_patch","input":patch,"status":"completed"}));
     assert!(item["id"].as_str().unwrap().starts_with("ctc_"));
 
     let req = json!({"model":"role-x","max_output_tokens":100,"tools":tools,
@@ -570,10 +556,7 @@ fn json_response_same_content() {
     assert_eq!(r["model"], "role-x");
     assert_eq!(r["status"], "completed");
     assert_eq!(norm(&r["output"]), norm(&Value::Array(stream_items)));
-    assert_eq!(
-        r["usage"],
-        json!({"input_tokens":17,"input_tokens_details":{"cached_tokens":5},"output_tokens":7,"total_tokens":24})
-    );
+    assert_eq!(r["usage"], json!({"input_tokens":17,"input_tokens_details":{"cached_tokens":5},"output_tokens":7,"total_tokens":24}));
     assert_eq!(codes, vec![adj("server_tool_dropped")]);
 
     msg["stop_reason"] = json!("max_tokens");
@@ -851,9 +834,8 @@ fn refusal_echo_maps_to_assistant_text() {
     let (m, _) = request(&body, &tgt(), None).unwrap();
     let text = m["messages"].to_string();
     assert!(text.contains("pc12-turn-rfc-end"), "{text}");
-    let assistant_has = |msgs: &Value| {
-        msgs.as_array().unwrap().iter().any(|x| x["role"] == "assistant" && x["content"].to_string().contains(REFUSAL_TEXT))
-    };
+    let assistant_has =
+        |msgs: &Value| msgs.as_array().unwrap().iter().any(|x| x["role"] == "assistant" && x["content"].to_string().contains(REFUSAL_TEXT));
     assert!(assistant_has(&m["messages"]), "{text}");
     // Chat form: the same text in an assistant message.
     let (c, _) = translate_request(&m, Dialect::OpenaiChat, &other()).unwrap();
@@ -880,8 +862,12 @@ fn assert_rfd(evs: &[SseEvent]) {
 /// (no `function_call_arguments.done`, no `custom_tool_call_input.*`, no `output_item.done`), and the event just after
 /// its last added or delta event is the one terminal event.
 fn assert_open_call_dropped(evs: &[SseEvent], oi: u64) {
-    let done = ["response.function_call_arguments.done", "response.custom_tool_call_input.delta",
-        "response.custom_tool_call_input.done", "response.output_item.done"];
+    let done = [
+        "response.function_call_arguments.done",
+        "response.custom_tool_call_input.delta",
+        "response.custom_tool_call_input.done",
+        "response.output_item.done",
+    ];
     let of_call: Vec<&SseEvent> = evs.iter().filter(|e| e.data["output_index"] == oi).collect();
     assert!(!of_call.is_empty(), "{:?}", types(evs));
     assert!(!of_call.iter().any(|e| done.contains(&e.event.as_str())), "{:?}", types(evs));
@@ -962,9 +948,7 @@ const CUT: &str = "{\"cmd\":";
 
 /// A chat stream: text "pc", one call with `CUT` arguments, then `finish_reason` `content_filter`.
 fn chat_filtered_stream() -> String {
-    let chunk = |delta: Value, finish: Value| {
-        json!({"id":"c1","object":"chat.completion.chunk","model":"up","choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
-    };
+    let chunk = |delta: Value, finish: Value| json!({"id":"c1","object":"chat.completion.chunk","model":"up","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
     let call = json!({"index":0,"id":"call_1","type":"function","function":{"name":"exec_command","arguments":CUT}});
     let chunks = [
         chunk(json!({"role":"assistant","content":"pc"}), Value::Null),
@@ -1114,8 +1098,11 @@ fn rfd_usage_equals_other_endings_usage() {
         evs_usage(&run(&mut enc(), &ev))
     };
     let rfd = usage_of("refusal");
-    assert_eq!(rfd, json!({"input_tokens":17,"input_tokens_details":{"cached_tokens":5},"output_tokens":7,
-        "total_tokens":24}));
+    assert_eq!(
+        rfd,
+        json!({"input_tokens":17,"input_tokens_details":{"cached_tokens":5},"output_tokens":7,
+        "total_tokens":24})
+    );
     for reason in ["tool_use", "end_turn", "max_tokens"] {
         assert_eq!(usage_of(reason), rfd, "{reason}");
     }
@@ -1225,8 +1212,7 @@ fn f6_signature_only_thinking() {
     assert_sequence(&evs);
     assert_eq!(
         types(&evs),
-        vec!["response.created", "response.in_progress", "response.output_item.added", "response.output_item.done",
-            "response.completed"]
+        vec!["response.created", "response.in_progress", "response.output_item.added", "response.output_item.done", "response.completed"]
     );
     let item = &items_done(&evs)[0];
     assert_eq!(item["summary"], json!([]));

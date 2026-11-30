@@ -14,10 +14,16 @@ fn lk(vars: &[(&str, &str)], home: Option<&str>, known: Option<&str>, windows: b
     let m: HashMap<String, OsString> = vars.iter().map(|(k, v)| (k.to_string(), OsString::from(v))).collect();
     Lookup { env: Box::new(move |k| m.get(k).cloned()), home: home.map(PathBuf::from), known_config: known.map(PathBuf::from), windows }
 }
-fn act(cfg: &Path) -> Lookup { lk(&[("ACT_CONFIG_DIR", cfg.to_str().unwrap())], None, None, false) }
+fn act(cfg: &Path) -> Lookup {
+    lk(&[("ACT_CONFIG_DIR", cfg.to_str().unwrap())], None, None, false)
+}
 
 /// A repository with `.git` and an act-lite store under its own config directory.
-struct Fx { _t: tempfile::TempDir, repo: PathBuf, cfg: PathBuf }
+struct Fx {
+    _t: tempfile::TempDir,
+    repo: PathBuf,
+    cfg: PathBuf,
+}
 fn fixture(store: Option<&str>) -> Fx {
     let t = tempfile::tempdir().unwrap();
     let base = t.path().canonicalize().unwrap();
@@ -101,8 +107,12 @@ fn act_lite_duplicate_key_with_another_value_is_an_error() {
     assert!(e.contains("line 3: duplicate key K") && !e.contains(&a) && !e.contains(&b), "{e}");
 }
 
-fn e() -> Entry { Entry { replacement: None, findings: vec![] } }
-fn k(n: u8) -> cache::CacheKey { [n; 16] }
+fn e() -> Entry {
+    Entry { replacement: None, findings: vec![] }
+}
+fn k(n: u8) -> cache::CacheKey {
+    [n; 16]
+}
 
 #[test]
 fn cache_lru_within_session() {
@@ -153,7 +163,9 @@ fn cache_session_cap_and_drop() {
 fn cache_counts_at_least_256_bytes_per_entry() {
     let p = CachePool::new(1 << 20, SESSION_CAP_BYTES);
     let mut s = SessionCache::new(p.clone());
-    for n in 0..10u8 { s.insert(k(n), e()); }
+    for n in 0..10u8 {
+        s.insert(k(n), e());
+    }
     assert!(p.used_bytes() >= 10 * 256, "{}", p.used_bytes());
 }
 
@@ -163,34 +175,56 @@ fn samples() -> Vec<(&'static str, String, String, String)> {
     let rows: Vec<(&'static str, String, String)> = vec![
         ("anthropic_api_key", ["sk-", "ant-api03-", &"Ab1_".repeat(24)].concat(), ["sk-", "ant-api03-short"].concat()),
         ("openrouter_api_key", ["sk-", "or-v1-", &"0a".repeat(32)].concat(), ["sk-", "or-v1-", &"0a".repeat(10)].concat()),
-        ("openai_api_key", ["sk-", "proj-", &"a1".repeat(10), "T3Blbk", "FJ", &"b2".repeat(10)].concat(), ["sk-", "proj-", &"a1".repeat(30)].concat()),
+        (
+            "openai_api_key",
+            ["sk-", "proj-", &"a1".repeat(10), "T3Blbk", "FJ", &"b2".repeat(10)].concat(),
+            ["sk-", "proj-", &"a1".repeat(30)].concat(),
+        ),
         ("google_api_key", ["AI", "za", &"B".repeat(35)].concat(), ["AI", "za", &"B".repeat(20)].concat()),
         ("aws_access_key_id", ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat(), ["AK", "IA", "ABCDEFGH"].concat()),
         ("azure_storage_key", ["Account", "Key=", &"Ab+/".repeat(21), "Ab", "=="].concat(), ["Account", "Key=", &"Ab".repeat(10), "=="].concat()),
-        ("gcp_service_account_key", format!(r#""private_key": "{d}BEGIN PRIVATE KEY{d}\nMIIEvQIBADAN\n{d}END PRIVATE KEY{d}\n""#), r#""private_key": "none""#.to_string()),
+        (
+            "gcp_service_account_key",
+            format!(r#""private_key": "{d}BEGIN PRIVATE KEY{d}\nMIIEvQIBADAN\n{d}END PRIVATE KEY{d}\n""#),
+            r#""private_key": "none""#.to_string(),
+        ),
         ("github_token", ["gh", "p_", &"a1B2".repeat(9)].concat(), ["gh", "p_", "short1"].concat()),
         ("gitlab_token", ["gl", "pat-", &"x1y2".repeat(5)].concat(), ["gl", "pat-", "abc"].concat()),
         ("slack_token", ["xo", "xb-", "1234567890-abcdef"].concat(), ["xo", "xb-", "123"].concat()),
-        ("private_key_pem", format!("{d}BEGIN RSA PRIVATE KEY{d}\nMIIBOgIBAAJB\n{d}END RSA PRIVATE KEY{d}"), format!("{d}BEGIN PUBLIC KEY{d}\nMIIB\n{d}END PUBLIC KEY{d}")),
-        ("pgp_private_key_block", format!("{d}BEGIN PGP PRIVATE KEY BLOCK{d}\n\nlQOYBGX\n{d}END PGP PRIVATE KEY BLOCK{d}"), format!("{d}BEGIN PGP PUBLIC KEY BLOCK{d}\nmQIN\n{d}END PGP PUBLIC KEY BLOCK{d}")),
+        (
+            "private_key_pem",
+            format!("{d}BEGIN RSA PRIVATE KEY{d}\nMIIBOgIBAAJB\n{d}END RSA PRIVATE KEY{d}"),
+            format!("{d}BEGIN PUBLIC KEY{d}\nMIIB\n{d}END PUBLIC KEY{d}"),
+        ),
+        (
+            "pgp_private_key_block",
+            format!("{d}BEGIN PGP PRIVATE KEY BLOCK{d}\n\nlQOYBGX\n{d}END PGP PRIVATE KEY BLOCK{d}"),
+            format!("{d}BEGIN PGP PUBLIC KEY BLOCK{d}\nmQIN\n{d}END PGP PUBLIC KEY BLOCK{d}"),
+        ),
         ("jwt", ["ey", "JhbGciOiJIUzI1NiJ9", ".", "ey", "JzdWIiOiIxMjM0In0", ".", "c2lnbmF0dXJlLXNhbXBsZQ"].concat(), "eyJhbGci.notjwt".to_string()),
         ("zygo_token", ["zyg_", "s_", &"a1".repeat(21), "Z"].concat(), ["zyg_", "s_", "short"].concat()),
         ("generic_secret_assignment", ["password = \"", "fixture-pass-123\""].concat(), ["password = ", "request.form.get(\"password\")"].concat()),
     ];
-    rows.into_iter().map(|(id, pos, neg)| {
-        let want = if id == "generic_secret_assignment" {
-            format!("x password = \"[REDACTED:{id}]\" y")
-        } else {
-            format!("x [REDACTED:{id}] y")
-        };
-        (id, pos, neg, want)
-    }).collect()
+    rows.into_iter()
+        .map(|(id, pos, neg)| {
+            let want = if id == "generic_secret_assignment" { format!("x password = \"[REDACTED:{id}]\" y") } else { format!("x [REDACTED:{id}] y") };
+            (id, pos, neg, want)
+        })
+        .collect()
 }
-fn key() -> String { samples()[0].1.clone() }
+fn key() -> String {
+    samples()[0].1.clone()
+}
 const R: &str = "[REDACTED:anthropic_api_key]";
-fn tool(t: &str) -> Value { json!({"messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": t}]}]}) }
-fn text(b: &Value) -> String { b["messages"][0]["content"][0]["content"].as_str().unwrap().to_string() }
-fn pool() -> Arc<CachePool> { CachePool::new(256 << 20, SESSION_CAP_BYTES) }
+fn tool(t: &str) -> Value {
+    json!({"messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": t}]}]})
+}
+fn text(b: &Value) -> String {
+    b["messages"][0]["content"][0]["content"].as_str().unwrap().to_string()
+}
+fn pool() -> Arc<CachePool> {
+    CachePool::new(256 << 20, SESSION_CAP_BYTES)
+}
 /// A deadline no test run reaches, so a slow or loaded machine cannot change the result.
 fn no_deadline() -> DeadlinePolicy {
     DeadlinePolicy { base: Duration::from_secs(86_400), per_mib: Duration::ZERO, expire_after_scans: None }
@@ -198,7 +232,11 @@ fn no_deadline() -> DeadlinePolicy {
 fn run(b: &mut Value, c: &Compiled) -> Result<Findings, RedactError> {
     redact(b, c, &mut SessionCache::new(pool()), &no_deadline())
 }
-fn red(c: &Compiled, t: &str) -> String { let mut b = tool(t); run(&mut b, c).unwrap(); text(&b) }
+fn red(c: &Compiled, t: &str) -> String {
+    let mut b = tool(t);
+    run(&mut b, c).unwrap();
+    text(&b)
+}
 fn pat(id: &str, re: &str, action: Action) -> RedactionPattern {
     RedactionPattern { id: id.into(), pattern: re.into(), action, description: String::new() }
 }
@@ -206,7 +244,9 @@ fn pat(id: &str, re: &str, action: Action) -> RedactionPattern {
 fn cfg(p: Vec<RedactionPattern>) -> RedactionConfig {
     RedactionConfig { pattern: builtin_patterns().into_iter().chain(p).collect(), ..Default::default() }
 }
-fn base() -> RedactionConfig { cfg(vec![]) }
+fn base() -> RedactionConfig {
+    cfg(vec![])
+}
 
 #[test]
 fn builtin_ids_and_samples() {
@@ -234,15 +274,20 @@ fn builtin_edge_cases() {
     assert_eq!(red(&c, &("QUJD".repeat(3) + &aws)), "QUJDQUJDQUJD[REDACTED:aws_access_key_id]"); // glued to base64
     assert_eq!(red(&c, &["xo", "xe-", "1234567890-abc"].concat()), "[REDACTED:slack_token]");
     assert_eq!(red(&c, &["xa", "pp-", "1-A0123456789-abc"].concat()), "[REDACTED:slack_token]");
-    assert_eq!(red(&c, &format!("x {d}BEGIN RSA PRIVATE KEY{d}\nMIIBOgIBAAJB")), "x [REDACTED:private_key_pem]"); // truncated
+    assert_eq!(red(&c, &format!("x {d}BEGIN RSA PRIVATE KEY{d}\nMIIBOgIBAAJB")), "x [REDACTED:private_key_pem]");
+    // truncated
 }
 
 #[test]
 fn generic_assignment_matches_values_not_code() {
     let c = compile(&base()).unwrap();
     let g = "[REDACTED:generic_secret_assignment]";
-    for code in ["password = request.form.get(\"password\")", "const cfg = { secret: process.env.CLIENT_SECRET };",
-                 "self.password = hashlib.sha256(x)", "if password == \"abcdefghijklmn\":"] {
+    for code in [
+        "password = request.form.get(\"password\")",
+        "const cfg = { secret: process.env.CLIENT_SECRET };",
+        "self.password = hashlib.sha256(x)",
+        "if password == \"abcdefghijklmn\":",
+    ] {
         assert_eq!(red(&c, code), code);
     }
     let aws_secret = "abcdEFGH1234/+".repeat(3)[..40].to_string();
@@ -255,7 +300,10 @@ fn generic_assignment_matches_values_not_code() {
 
 #[test]
 fn compile_uses_exactly_the_config_patterns_in_order() {
-    let only = RedactionConfig { pattern: vec![pat("tracer_a", "tracera[0-9]{4}", Action::Redact), pat("jwt", "tracerjwt[0-9]{4}", Action::Redact)], ..Default::default() };
+    let only = RedactionConfig {
+        pattern: vec![pat("tracer_a", "tracera[0-9]{4}", Action::Redact), pat("jwt", "tracerjwt[0-9]{4}", Action::Redact)],
+        ..Default::default()
+    };
     let c = compile(&only).unwrap();
     assert_eq!(c.ids(), ["tracer_a", "jwt"]);
     assert_eq!(red(&c, &format!("tracerjwt1234 tracera5678 {}", key())), format!("[REDACTED:jwt] [REDACTED:tracer_a] {}", key())); // no built-in is added
@@ -344,9 +392,14 @@ fn scope_is_by_json_path() {
     });
     b["extra"] = Value::Object(Map::from_iter([(k.clone(), json!("v"))])); // keys are never scanned
     let mut want = b.clone();
-    for p in ["/messages/0/content/5/content/1/text", "/messages/0/content/6/input/a/summary",
-              "/messages/0/content/6/input/b/thinking", "/messages/0/content/6/input/c/source/data",
-              "/input/1/content/2/text", "/metadata/thinking"] {
+    for p in [
+        "/messages/0/content/5/content/1/text",
+        "/messages/0/content/6/input/a/summary",
+        "/messages/0/content/6/input/b/thinking",
+        "/messages/0/content/6/input/c/source/data",
+        "/input/1/content/2/text",
+        "/metadata/thinking",
+    ] {
         *want.pointer_mut(p).unwrap() = json!(R);
     }
     run(&mut b, &c).unwrap();
@@ -445,7 +498,9 @@ fn deadline_grows_with_uncached_bytes() {
 // ---- round 2 (2026-11-18) ----
 
 const G: &str = "[REDACTED:generic_secret_assignment]";
-fn pw() -> String { ["Hunter", "Pass", "-", "x9Qz7", "LmN2"].concat() }
+fn pw() -> String {
+    ["Hunter", "Pass", "-", "x9Qz7", "LmN2"].concat()
+}
 
 #[test]
 fn overlapping_matches_merge_so_no_part_of_a_secret_survives() {
@@ -473,7 +528,12 @@ fn ascii_escape(s: &str) -> String {
             '"' => o.push_str("\\\""),
             '\\' => o.push_str("\\\\"),
             c if c.is_ascii() => o.push(c),
-            c => { let mut u = [0u16; 2]; for x in c.encode_utf16(&mut u) { o.push_str(&format!("\\u{x:04x}")); } }
+            c => {
+                let mut u = [0u16; 2];
+                for x in c.encode_utf16(&mut u) {
+                    o.push_str(&format!("\\u{x:04x}"));
+                }
+            }
         }
     }
     o
@@ -510,10 +570,15 @@ fn generic_assignment_in_double_encoded_json() {
 #[test]
 fn generic_assignment_needs_the_key_word_at_the_end_of_the_name() {
     let c = compile(&base()).unwrap();
-    for s in ["TOKENIZER_PATH = \"/models/tokenizer.json\"", "tokenizer_name = \"bert-base-uncased\"",
-              "secretName: \"my-app-db-credentials\"", "password_field_id = \"login-password-input\"",
-              "const csrfTokenHeader = 'X-CSRF-Token-Header';", "MAX_TOKENS=4096000000000",
-              "SECRET_KEY_FILE=/etc/app/secret.key"] {
+    for s in [
+        "TOKENIZER_PATH = \"/models/tokenizer.json\"",
+        "tokenizer_name = \"bert-base-uncased\"",
+        "secretName: \"my-app-db-credentials\"",
+        "password_field_id = \"login-password-input\"",
+        "const csrfTokenHeader = 'X-CSRF-Token-Header';",
+        "MAX_TOKENS=4096000000000",
+        "SECRET_KEY_FILE=/etc/app/secret.key",
+    ] {
         let mut b = tool(s);
         let f = run(&mut b, &c).unwrap();
         assert_eq!(text(&b), s);
@@ -528,7 +593,8 @@ fn generic_assignment_needs_the_key_word_at_the_end_of_the_name() {
     ] {
         assert_eq!(red(&c, &s), want);
     }
-    assert_eq!(red(&c, "password = \"two\nlines-of-text\""), "password = \"two\nlines-of-text\""); // no newline in a value
+    assert_eq!(red(&c, "password = \"two\nlines-of-text\""), "password = \"two\nlines-of-text\"");
+    // no newline in a value
 }
 
 #[test]
@@ -648,8 +714,8 @@ fn round_3_second_pass_may_widen_a_redaction() {
 
 #[test] // D2: a block match across a placeholder or inside an unconfigured id is refused; wholly inside a configured one is dropped
 fn round_3_block_patterns_and_placeholders() {
-    let c = compile(&cfg(vec![pat("tracer_block", r"blockme\S*?[0-9]{3}", Action::Block),
-                              pat("tracer_inside", "anthropic_api", Action::Block)])).unwrap();
+    let c = compile(&cfg(vec![pat("tracer_block", r"blockme\S*?[0-9]{3}", Action::Block), pat("tracer_inside", "anthropic_api", Action::Block)]))
+        .unwrap();
     let go = |t: &str| run(&mut tool(t), &c).map(|f| f.counts);
     let refused = Err(RedactError::Blocked { ids: vec!["tracer_block".to_string()] });
     assert_eq!(go(&format!("a blockme{R}123 b")), refused); // across a placeholder: refused (tracer_inside, inside R, dropped)
@@ -753,7 +819,8 @@ fn round_4_every_secret_group_is_redacted() {
     let c = compile(&cfg(vec![
         pat("two_groups", r"(?P<secret>u[a-z]{5}):(?P<secret2>p[a-z]{5})@", Action::Redact),
         pat("emptyg", r"(?P<secret>)é", Action::Redact),
-    ])).unwrap();
+    ]))
+    .unwrap();
     let mut b = tool("x uabcde:pqrstu@host");
     let f = run(&mut b, &c).unwrap();
     assert_eq!(text(&b), "x [REDACTED:two_groups]:[REDACTED:two_groups]@host");

@@ -32,10 +32,7 @@ pub(crate) const SHIMS: &[Shim] = &[claude_code::SHIM, opencode::SHIM];
 /// The shim of `agent`, from its row of [`SHIMS`].
 pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
     let id = agent.spec().id;
-    SHIMS
-        .iter()
-        .find(|s| s.id == id)
-        .unwrap_or_else(|| panic!("client {id}: no row in the shim table (test the_shim_table_has_one_row_per_client)"))
+    SHIMS.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("client {id}: no row in the shim table (test the_shim_table_has_one_row_per_client)"))
 }
 
 /// K§6.2.7: a client is listed by `zygo --help` and `zygo doctor` only when its descriptor is supported.

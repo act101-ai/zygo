@@ -79,11 +79,31 @@ fn a_name_or_host_outside_its_form_is_bad_form() {
     let long_name = format!("a{}", "b".repeat(32));
     let long_host = "a".repeat(33);
     let bad = [
-        String::new(), "Bob".into(), "1bob".into(), "-bob".into(), "a_b".into(), "bob ".into(), long_name.clone(),
-        "@b".into(), "bob@".into(), "@".into(), "Bob@b".into(), "1bob@b".into(), "kabcdefgh@b".into(),
-        format!("{long_name}@b"), "bob@B".into(), "bob@-b".into(), "bob@a_b".into(), "bob@a.b".into(),
-        "bob@b/c".into(), "bob@b@c".into(), "bob@ b".into(), "bob @b".into(), "bob@b\n".into(),
-        format!("bob@{long_host}"), "cli@B".into(),
+        String::new(),
+        "Bob".into(),
+        "1bob".into(),
+        "-bob".into(),
+        "a_b".into(),
+        "bob ".into(),
+        long_name.clone(),
+        "@b".into(),
+        "bob@".into(),
+        "@".into(),
+        "Bob@b".into(),
+        "1bob@b".into(),
+        "kabcdefgh@b".into(),
+        format!("{long_name}@b"),
+        "bob@B".into(),
+        "bob@-b".into(),
+        "bob@a_b".into(),
+        "bob@a.b".into(),
+        "bob@b/c".into(),
+        "bob@b@c".into(),
+        "bob@ b".into(),
+        "bob @b".into(),
+        "bob@b\n".into(),
+        format!("bob@{long_host}"),
+        "cli@B".into(),
     ];
     for s in &bad {
         assert_eq!(resolve_to(s, &own()), Err(AddrError::BadForm), "{s:?}");
@@ -98,8 +118,7 @@ fn parse_takes_the_address_form() {
 
 #[test]
 fn parse_refuses_others() {
-    for s in ["bob", "all", "", "@", "@b", "bob@", "all@b", "cli@b", "zygo@b", "Bob@b", "bob@B", "bob@b@c",
-        "kabcdefgh@b", "bob@b/c", "bob@b\n"] {
+    for s in ["bob", "all", "", "@", "@b", "bob@", "all@b", "cli@b", "zygo@b", "Bob@b", "bob@B", "bob@b@c", "kabcdefgh@b", "bob@b/c", "bob@b\n"] {
         assert_eq!(parse(s), None, "{s:?}");
     }
 }
@@ -119,14 +138,27 @@ fn ulid_file_refuses_other_names() {
     let lower = GOOD.to_lowercase();
     let one_lower = format!("{}v", &GOOD[..25]);
     let bad = [
-        format!("{lower}.json"), format!("{one_lower}.json"),
-        format!("{}I.json", &GOOD[..25]), format!("{}L.json", &GOOD[..25]),
-        format!("{}O.json", &GOOD[..25]), format!("{}U.json", &GOOD[..25]),
-        format!("{}.json", &GOOD[..25]), format!("{GOOD}0.json"),
-        GOOD.to_string(), format!("{GOOD}.JSON"), format!("{GOOD}.json.tmp"), format!("{GOOD}.txt"),
-        format!("{GOOD}json"), format!("x{GOOD}.json"), format!("{GOOD}.json\n"), format!("{GOOD}.json/"),
-        format!("../{GOOD}.json"), String::new(), ".json".into(),
-        "80000000000000000000000000.json".into(), "ZZZZZZZZZZZZZZZZZZZZZZZZZZ.json".into(),
+        format!("{lower}.json"),
+        format!("{one_lower}.json"),
+        format!("{}I.json", &GOOD[..25]),
+        format!("{}L.json", &GOOD[..25]),
+        format!("{}O.json", &GOOD[..25]),
+        format!("{}U.json", &GOOD[..25]),
+        format!("{}.json", &GOOD[..25]),
+        format!("{GOOD}0.json"),
+        GOOD.to_string(),
+        format!("{GOOD}.JSON"),
+        format!("{GOOD}.json.tmp"),
+        format!("{GOOD}.txt"),
+        format!("{GOOD}json"),
+        format!("x{GOOD}.json"),
+        format!("{GOOD}.json\n"),
+        format!("{GOOD}.json/"),
+        format!("../{GOOD}.json"),
+        String::new(),
+        ".json".into(),
+        "80000000000000000000000000.json".into(),
+        "ZZZZZZZZZZZZZZZZZZZZZZZZZZ.json".into(),
         format!("{}é.json", &GOOD[..24]),
     ];
     for s in &bad {

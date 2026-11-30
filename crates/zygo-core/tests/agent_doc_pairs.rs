@@ -62,31 +62,11 @@ const BLOCKS: [Pinned; 8] = [
     // Pair 3: a construction.
     Pinned {
         info: "compile_fail,E0423",
-        body: &[
-            "use zygo_core::Agent;",
-            "",
-            "fn any<T>() -> T {",
-            "    unreachable!()",
-            "}",
-            "",
-            "fn _make() -> Agent {",
-            "    Agent(any())",
-            "}",
-        ],
+        body: &["use zygo_core::Agent;", "", "fn any<T>() -> T {", "    unreachable!()", "}", "", "fn _make() -> Agent {", "    Agent(any())", "}"],
     },
     Pinned {
         info: "",
-        body: &[
-            "use zygo_core::Agent;",
-            "",
-            "fn any<T>() -> T {",
-            "    unreachable!()",
-            "}",
-            "",
-            "fn _make() -> Agent {",
-            "    any()",
-            "}",
-        ],
+        body: &["use zygo_core::Agent;", "", "fn any<T>() -> T {", "    unreachable!()", "}", "", "fn _make() -> Agent {", "    any()", "}"],
     },
     // Pair 4: a constant of type `Agent` used as a pattern.
     Pinned {
@@ -128,12 +108,8 @@ const BLOCKS: [Pinned; 8] = [
 ];
 
 /// For each pair, the lines of the refused block that its twin replaces: the refused construct.
-const REFUSED: [&[&str]; 4] = [
-    &["let _ = Agent::OpenCode;"],
-    &["    match a.0 {"],
-    &["    Agent(any())"],
-    &["        Agent::DEFAULT => 0,", "        X => 1,"],
-];
+const REFUSED: [&[&str]; 4] =
+    [&["let _ = Agent::OpenCode;"], &["    match a.0 {"], &["    Agent(any())"], &["        Agent::DEFAULT => 0,", "        X => 1,"]];
 
 /// The item line that the doc comment is on.
 const ITEM: &str = "pub struct Agent(Kind);";
@@ -157,8 +133,7 @@ const DERIVE: &str = "#[derive(Clone, Copy)]";
 
 /// The fence lines that the doc region may hold: the opening fence of each pinned block (the plain one is also the
 /// opening fence of the first block) and the closing fence.
-const FENCES: [&str; 5] =
-    ["/// ```compile_fail,E0599", "/// ```compile_fail,E0616", "/// ```compile_fail,E0423", "/// ```compile_fail", "/// ```"];
+const FENCES: [&str; 5] = ["/// ```compile_fail,E0599", "/// ```compile_fail,E0616", "/// ```compile_fail,E0423", "/// ```compile_fail", "/// ```"];
 
 /// The lines of the `Agent` doc comment, each as (1-based source line, text after `///` and one space).
 ///
@@ -249,10 +224,7 @@ fn check(source: &str) -> Result<(), String> {
     };
     for block in &blocks[..first] {
         if !block.info.is_empty() {
-            return Err(format!(
-                "the block at line {} is `{}`, but each block before the pairs is plain",
-                block.line, block.info
-            ));
+            return Err(format!("the block at line {} is `{}`, but each block before the pairs is plain", block.line, block.info));
         }
     }
     for (i, (block, want)) in blocks[first..].iter().zip(BLOCKS.iter()).enumerate() {

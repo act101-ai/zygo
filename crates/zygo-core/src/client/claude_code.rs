@@ -3,8 +3,7 @@
 use serde_json::{json, Value};
 
 use super::{
-    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, LiveWindow, ModelAlias, PluginForm, ResumeKind,
-    SessionText, TurnEnd,
+    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, LiveWindow, ModelAlias, PluginForm, ResumeKind, SessionText, TurnEnd,
 };
 use crate::hook::HookReply;
 
@@ -94,9 +93,9 @@ const ARG_FLAGS: &[ArgFlag] = &[
     flag(&["-p", "--print"], Arity::None, ArgClass::Remove),
     // removed booleans (FIX-31 D7): one action and exit, an action that a restore would repeat, data of one launch, or the companion of a removed value flag
     flag(&["--init-only"], Arity::None, ArgClass::Remove), // (b) runs the Setup and SessionStart hooks, then exits
-    flag(&["--desktop"], Arity::None, ArgClass::Remove), // (b) opens the Claude Desktop app in place of the terminal
+    flag(&["--desktop"], Arity::None, ArgClass::Remove),   // (b) opens the Claude Desktop app in place of the terminal
     flag(&["--bg", "--background"], Arity::None, ArgClass::Remove), // (b) starts the session in the background and returns
-    flag(&["--init"], Arity::None, ArgClass::Remove), // (b) runs the Setup hooks with the init trigger again at each restore
+    flag(&["--init"], Arity::None, ArgClass::Remove),      // (b) runs the Setup hooks with the init trigger again at each restore
     flag(&["--maintenance"], Arity::None, ArgClass::Remove), // (b) runs the Setup hooks with the maintenance trigger again at each restore
     flag(&["--session-mirror"], Arity::None, ArgClass::Remove), // (a) SDK-internal, set by ProcessTransport
     flag(&["--await-claim"], Arity::None, ArgClass::Remove), // (a) pre-warmed spare of an SDK host
@@ -108,7 +107,7 @@ const ARG_FLAGS: &[ArgFlag] = &[
     flag(&["--managed-settings-in-initialize"], Arity::None, ArgClass::Remove), // (a), (c) SDK only; requires --await-initialize
     flag(&["--host-auth-is-org-sign-in"], Arity::None, ArgClass::Remove), // (a) desktop hosts only
     flag(&["--ignore-persisted-trust"], Arity::None, ArgClass::Remove), // (a) set by an IDE host for one process
-    flag(&["--tmux"], Arity::None, ArgClass::Remove), // (b), (d) creates a tmux session for the worktree; a restore would create another
+    flag(&["--tmux"], Arity::None, ArgClass::Remove),      // (b), (d) creates a tmux session for the worktree; a restore would create another
     flag(&["--agents-view-if-allowed"], Arity::None, ArgClass::Remove), // (a), (d) opens the agents view in place of a session
     flag(&["--plan-mode-required"], Arity::None, ArgClass::Remove), // (a) passed by a team lead with the teammate identity
     flag(&["--hold-repository-while-parked"], Arity::None, ArgClass::Remove), // (a) sent by a host on a spare
@@ -161,27 +160,27 @@ const ARG_FLAGS: &[ArgFlag] = &[
     flag(&["--task-budget"], Arity::Required, ArgClass::Keep), // plain setting: a positive integer
     flag(&["--permission-prompt-tool"], Arity::Required, ArgClass::Keep), // plain setting: an MCP tool name
     flag(&["--fast-mode"], Arity::Required, ArgClass::Keep), // plain setting
-    flag(&["--advisor"], Arity::Required, ArgClass::Keep), // plain setting: a model name
+    flag(&["--advisor"], Arity::Required, ArgClass::Keep),  // plain setting: a model name
     flag(&["--proactivity"], Arity::Required, ArgClass::Keep), // plain setting: a choice
     flag(&["--channels"], Arity::Variadic, ArgClass::Keep), // plain setting: MCP server names
     flag(&["--teammate-mode"], Arity::Required, ArgClass::Keep), // plain setting: a choice
-    flag(&["--pool"], Arity::Required, ArgClass::Keep), // alias of --environment, which the table keeps
-    flag(&["--rc"], Arity::Optional, ArgClass::Keep), // alias of --remote-control, which the table keeps
+    flag(&["--pool"], Arity::Required, ArgClass::Keep),     // alias of --environment, which the table keeps
+    flag(&["--rc"], Arity::Optional, ArgClass::Keep),       // alias of --remote-control, which the table keeps
     // hidden in 2.1.331, removed with the value: a secret, content, a prompt, a path to user content, a URL, or data of one launch (FIX-31 D4)
     flag(&["--append-subagent-system-prompt"], Arity::Required, ArgClass::Remove), // prompt text
     flag(&["--append-subagent-system-prompt-file"], Arity::Required, ArgClass::Remove), // path to user content (a prompt file)
-    flag(&["--plan-mode-instructions"], Arity::Required, ArgClass::Remove), // prompt text
+    flag(&["--plan-mode-instructions"], Arity::Required, ArgClass::Remove),        // prompt text
     flag(&["--inherit-permission-mode"], Arity::Required, ArgClass::Remove), // set by a parent session for one launch; can carry bypassPermissions past the AU70 printout
-    flag(&["--watch-artifact"], Arity::Required, ArgClass::Remove), // id or URL; a URL can hold a token
+    flag(&["--watch-artifact"], Arity::Required, ArgClass::Remove),          // id or URL; a URL can hold a token
     flag(&["--watch-artifact-no-autoreact"], Arity::Required, ArgClass::Remove), // same as --watch-artifact
-    flag(&["--prefill"], Arity::Required, ArgClass::Remove), // prompt text
-    flag(&["--deep-link-repo"], Arity::Required, ArgClass::Remove), // data of one deep-link launch
-    flag(&["--deep-link-last-fetch"], Arity::Required, ArgClass::Remove), // data of one deep-link launch
-    flag(&["--prefill-b64"], Arity::Required, ArgClass::Remove), // encoded prompt text
-    flag(&["--deep-link-cwd-b64"], Arity::Required, ArgClass::Remove), // encoded path of one deep-link launch
-    flag(&["--resume-session-at"], Arity::Required, ArgClass::Remove), // belongs to one truncating resume
-    flag(&["--resume-drops-turn"], Arity::Required, ArgClass::Remove), // belongs to one truncating resume
-    flag(&["--rewind-files"], Arity::Required, ArgClass::Remove), // one action: restores files and exits
+    flag(&["--prefill"], Arity::Required, ArgClass::Remove),                 // prompt text
+    flag(&["--deep-link-repo"], Arity::Required, ArgClass::Remove),          // data of one deep-link launch
+    flag(&["--deep-link-last-fetch"], Arity::Required, ArgClass::Remove),    // data of one deep-link launch
+    flag(&["--prefill-b64"], Arity::Required, ArgClass::Remove),             // encoded prompt text
+    flag(&["--deep-link-cwd-b64"], Arity::Required, ArgClass::Remove),       // encoded path of one deep-link launch
+    flag(&["--resume-session-at"], Arity::Required, ArgClass::Remove),       // belongs to one truncating resume
+    flag(&["--resume-drops-turn"], Arity::Required, ArgClass::Remove),       // belongs to one truncating resume
+    flag(&["--rewind-files"], Arity::Required, ArgClass::Remove),            // one action: restores files and exits
     flag(&["--workload"], Arity::Required, ArgClass::Remove), // process-scoped billing tag set by SDK daemon callers for cron work; only with --print
     flag(&["--client-data-url"], Arity::Required, ArgClass::Remove), // URL of a signed document; the help says to keep it out of the process list
     flag(&["--managed-settings"], Arity::Required, ArgClass::Remove), // content: policy settings JSON
@@ -196,7 +195,7 @@ const ARG_FLAGS: &[ArgFlag] = &[
     flag(&["--parent-session-id"], Arity::Required, ArgClass::Remove), // id of another session
     flag(&["--lead-verify-key"], Arity::Required, ArgClass::Remove), // key material
     flag(&["--agent-type"], Arity::Required, ArgClass::Remove), // teammate identity of one launch
-    flag(&["--sdk-url"], Arity::Required, ArgClass::Remove), // URL of an SDK endpoint; can hold a token or user info
+    flag(&["--sdk-url"], Arity::Required, ArgClass::Remove),  // URL of an SDK endpoint; can hold a token or user info
     flag(&["--runner-declares"], Arity::Required, ArgClass::Remove), // set by a runner host for one launch
     flag(&["--session-began-as-copy"], Arity::Required, ArgClass::Remove), // sent by the server for one session
     flag(&["--initialize-fields"], Arity::Required, ArgClass::Remove), // SDK only; needs --await-initialize
@@ -204,7 +203,7 @@ const ARG_FLAGS: &[ArgFlag] = &[
     flag(&["--attach-serve"], Arity::Required, ArgClass::Remove), // session id; started by the desktop app, not for interactive use
     flag(&["--correlation-id"], Arity::Required, ArgClass::Remove), // opaque id of one work order
     flag(&["--metadata"], Arity::Required, ArgClass::Remove), // free labels; can hold any text
-    flag(&["--ref"], Arity::Required, ArgClass::Remove), // needs --cloud or --environment; in doubt
+    flag(&["--ref"], Arity::Required, ArgClass::Remove),      // needs --cloud or --environment; in doubt
     flag(&["--on-branch"], Arity::Required, ArgClass::Remove), // needs --cloud or --environment, as --ref
     // kept, no value: listed so that `flags` and `occurrences` report it (the adapter logs it, AU30 keeps it)
     flag(&["--bare"], Arity::None, ArgClass::Keep),

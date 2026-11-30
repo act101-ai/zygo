@@ -29,14 +29,29 @@ use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RedactionCount, RequestRow, Store};
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"), sessions_dir: p.join("cache/sessions"),
-            marketplaces_dir: p.join("cache/marketplaces"), plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"),
-            usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
-fn ctx(p: &Path) -> LoadContext { LoadContext { paths: paths(p), repo: None, team: None } }
-fn load_in(p: &Path) -> Merged { load(&ctx(p)).unwrap() }
-fn hex256(s: &str) -> String { hex::encode(Sha256::digest(s.as_bytes())) }
-fn labels(m: &Merged) -> Vec<(String, String)> { m.config.serve.tokens.iter().map(|t| (t.label.clone(), t.sha256.clone())).collect() }
+fn ctx(p: &Path) -> LoadContext {
+    LoadContext { paths: paths(p), repo: None, team: None }
+}
+fn load_in(p: &Path) -> Merged {
+    load(&ctx(p)).unwrap()
+}
+fn hex256(s: &str) -> String {
+    hex::encode(Sha256::digest(s.as_bytes()))
+}
+fn labels(m: &Merged) -> Vec<(String, String)> {
+    m.config.serve.tokens.iter().map(|t| (t.label.clone(), t.sha256.clone())).collect()
+}
 
 const BASE: &str = r#"
 [serve]
@@ -93,12 +108,15 @@ enable = ["team:extra"]
 "team:prof" = true
 "#;
 
-fn commit() -> String { "4f2c".repeat(10) }
-fn digest() -> String { "ab12".repeat(16) }
+fn commit() -> String {
+    "4f2c".repeat(10)
+}
+fn digest() -> String {
+    "ab12".repeat(16)
+}
 /// `BASE` with the placeholders filled.
 fn base(alice_hash: &str, bob_hash: &str, url: &str) -> String {
-    BASE.replace("{ALICE}", alice_hash).replace("{BOB}", bob_hash).replace("{URL}", url)
-        .replace("{COMMIT}", &commit()).replace("{DIGEST}", &digest())
+    BASE.replace("{ALICE}", alice_hash).replace("{BOB}", bob_hash).replace("{URL}", url).replace("{COMMIT}", &commit()).replace("{DIGEST}", &digest())
 }
 
 // ---- team tokens and known plugins ----
@@ -157,7 +175,8 @@ fn token_append_temp_mode_0600() {
     std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o640)).unwrap();
     append_token(&f, "b", &new_token().1).unwrap();
     assert_eq!(mode(&f), 0o640);
-    let left: Vec<_> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().ends_with(".tmp")).collect();
+    let left: Vec<_> =
+        std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().ends_with(".tmp")).collect();
     assert!(left.is_empty(), "{left:?}");
 }
 
@@ -197,7 +216,12 @@ type Got = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 /// The fake upstream's reply when a test sets no other.
 const UP_REPLY: &str = r#"{"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":1}}"#;
 
-struct Upstream { addr: SocketAddr, got: Got, reply: Arc<Mutex<String>>, _stop: tokio::sync::oneshot::Sender<()> }
+struct Upstream {
+    addr: SocketAddr,
+    got: Got,
+    reply: Arc<Mutex<String>>,
+    _stop: tokio::sync::oneshot::Sender<()>,
+}
 impl Upstream {
     /// 127.0.0.1:0, own runtime thread; every request is recorded (path with query, body) and answered 200 JSON:
     /// `UP_REPLY` until `reply` holds another body.
@@ -239,8 +263,12 @@ impl Upstream {
         });
         Upstream { addr, got, reply, _stop: tx }
     }
-    fn url(&self) -> String { format!("http://127.0.0.1:{}", self.addr.port()) }
-    fn bodies(&self) -> Vec<Vec<u8>> { self.got.lock().unwrap().iter().map(|g| g.1.clone()).collect() }
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.addr.port())
+    }
+    fn bodies(&self) -> Vec<Vec<u8>> {
+        self.got.lock().unwrap().iter().map(|g| g.1.clone()).collect()
+    }
     /// The next replies are a Messages reply with this `usage` object.
     fn set_usage(&self, usage: Value) {
         *self.reply.lock().unwrap() = json!({"id":"m","type":"message","role":"assistant","content":[],"usage":usage}).to_string();
@@ -248,7 +276,11 @@ impl Upstream {
 }
 
 /// A self-signed certificate for 127.0.0.1, made at run time.
-struct Tls { _d: TempDir, files: TlsFiles, pem: String }
+struct Tls {
+    _d: TempDir,
+    files: TlsFiles,
+    pem: String,
+}
 fn tls() -> Tls {
     let ck = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
     let d = TempDir::new().unwrap();
@@ -258,7 +290,9 @@ fn tls() -> Tls {
     std::fs::write(&key, ck.signing_key.serialize_pem()).unwrap();
     Tls { _d: d, files: TlsFiles { cert, key }, pem }
 }
-fn tls_files(t: &Tls) -> TlsFiles { TlsFiles { cert: t.files.cert.clone(), key: t.files.key.clone() } }
+fn tls_files(t: &Tls) -> TlsFiles {
+    TlsFiles { cert: t.files.cert.clone(), key: t.files.key.clone() }
+}
 /// Trusts only `t`'s certificate (`None`: plain http).
 fn client(t: Option<&Tls>) -> reqwest::Client {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -273,9 +307,20 @@ fn client(t: Option<&Tls>) -> reqwest::Client {
 
 type Lines = Arc<Mutex<Vec<String>>>;
 
-struct Srv { d: TempDir, up: Upstream, h: ServeHandle, alice: String, bob: String, lines: Lines, clock: Arc<ManualClock>, tls: Option<Tls> }
+struct Srv {
+    d: TempDir,
+    up: Upstream,
+    h: ServeHandle,
+    alice: String,
+    bob: String,
+    lines: Lines,
+    clock: Arc<ManualClock>,
+    tls: Option<Tls>,
+}
 
-fn cfg_path(d: &Path) -> PathBuf { d.join("config.toml") }
+fn cfg_path(d: &Path) -> PathBuf {
+    d.join("config.toml")
+}
 /// `BASE` with new tokens for alice and bob and the upstream URL; returns the tokens.
 fn write_base(d: &Path, up: &Upstream) -> (String, String) {
     let (alice, ah) = new_token();
@@ -335,10 +380,18 @@ fn rewrite(s: &Srv, edit: impl Fn(String) -> String) {
     let p = cfg_path(s.d.path());
     std::fs::write(&p, edit(std::fs::read_to_string(&p).unwrap())).unwrap();
 }
-fn lines(l: &Lines) -> Vec<String> { l.lock().unwrap().clone() }
+fn lines(l: &Lines) -> Vec<String> {
+    l.lock().unwrap().clone()
+}
 
 /// (status, headers, body), or the transport error text.
-fn request(c: &reqwest::Client, url: reqwest::Url, method: &str, headers: &[(&str, &str)], body: Option<Vec<u8>>) -> Result<(u16, HeaderMap, Vec<u8>), String> {
+fn request(
+    c: &reqwest::Client,
+    url: reqwest::Url,
+    method: &str,
+    headers: &[(&str, &str)],
+    body: Option<Vec<u8>>,
+) -> Result<(u16, HeaderMap, Vec<u8>), String> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
@@ -448,7 +501,9 @@ fn start_check_error_refused() {
 
 /// A user `[workspace] default_loadout = "repository"` with no user `[loadout.repository]` (workspace definition
 /// design R§10; FX-29 F1).
-fn repository_default(t: String) -> String { format!("{t}\n[workspace]\ndefault_loadout = \"repository\"\n") }
+fn repository_default(t: String) -> String {
+    format!("{t}\n[workspace]\ndefault_loadout = \"repository\"\n")
+}
 /// The `config check` error that a check with no read of the workspace files gives for `repository_default`.
 fn has_unknown_loadout_error(m: &Merged) -> bool {
     check(&m.config).iter().any(|v| v.severity == Severity::Error && v.path == "workspace.default_loadout")
@@ -479,12 +534,16 @@ fn pid_second_instance_refused() {
     let pid_file = a.d.path().join("data/serve.pid");
     let mine = format!("{}\n", std::process::id());
     // Windows locks are mandatory: the running server's pid file cannot be read (os error 33).
-    if cfg!(unix) { assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), mine); }
+    if cfg!(unix) {
+        assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), mine);
+    }
     let o = opts(a.d.path(), "127.0.0.1:0", None, &Lines::default(), ManualClock::new(), true, false);
     let e = serve::start(o).err().unwrap();
     assert!(e.downcast_ref::<AlreadyRunning>().is_some(), "{e}");
     assert_eq!(e.to_string(), "zygo serve is already running");
-    if cfg!(unix) { assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), mine); }
+    if cfg!(unix) {
+        assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), mine);
+    }
     a.h.shutdown();
     assert!(!pid_file.exists());
 }
@@ -503,7 +562,9 @@ fn pid_stale_file_no_signal() {
     assert_eq!(e.to_string(), "no running zygo serve");
     let h = serve::start(opts(d.path(), "127.0.0.1:0", None, &Lines::default(), ManualClock::new(), true, false)).unwrap();
     // Windows locks are mandatory: the running server's pid file cannot be read (os error 33).
-    if cfg!(unix) { assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), format!("{}\n", std::process::id())); }
+    if cfg!(unix) {
+        assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), format!("{}\n", std::process::id()));
+    }
     #[cfg(unix)]
     {
         std::fs::write(&pid_file, "1\n").unwrap();
@@ -557,7 +618,9 @@ fn pid_symlink_refused() {
 
 // ---- team routes ----
 
-fn bearer(t: &str) -> String { format!("Bearer {t}") }
+fn bearer(t: &str) -> String {
+    format!("Bearer {t}")
+}
 /// (status, error.type); asserts the Anthropic error shape.
 fn err(r: &(u16, HeaderMap, Vec<u8>)) -> (u16, String) {
     let v: Value = serde_json::from_slice(&r.2).unwrap_or_else(|_| panic!("not JSON: {}", String::from_utf8_lossy(&r.2)));
@@ -577,24 +640,33 @@ fn team_get(s: &Srv, path: &str, token: &str) -> (u16, HeaderMap, Vec<u8>) {
     send(s, "GET", path, &[("authorization", b.as_str())], None)
 }
 fn session_body(passthrough: bool, profile: Option<Value>) -> Vec<u8> {
-    serde_json::to_vec(&json!({"agent":"claude-code","agent_version":"2.1.328","profile":profile,"passthrough":passthrough,"repo":null,"work":null})).unwrap()
+    serde_json::to_vec(&json!({"agent":"claude-code","agent_version":"2.1.328","profile":profile,"passthrough":passthrough,"repo":null,"work":null}))
+        .unwrap()
 }
 fn create(s: &Srv, token: &str, body: Vec<u8>) -> (u16, HeaderMap, Vec<u8>) {
     let b = bearer(token);
     send(s, "POST", "v1/zygo/sessions", &[("authorization", b.as_str())], Some(body))
 }
-fn grant_with(s: &Srv, token: &str, profile: Option<Value>) -> SessionGrant { json_of(&create(s, token, session_body(false, profile))) }
-fn grant(s: &Srv, token: &str) -> SessionGrant { grant_with(s, token, None) }
+fn grant_with(s: &Srv, token: &str, profile: Option<Value>) -> SessionGrant {
+    json_of(&create(s, token, session_body(false, profile)))
+}
+fn grant(s: &Srv, token: &str) -> SessionGrant {
+    grant_with(s, token, None)
+}
 /// A model request on `g` for `model` with `content` as the user text.
 fn msg_with(s: &Srv, g: &SessionGrant, model: &str, content: Value) -> (u16, HeaderMap, Vec<u8>) {
     let b = serde_json::to_vec(&json!({"model": model, "max_tokens": 64, "messages": [{"role": "user", "content": content}]})).unwrap();
     send(s, "POST", "anthropic/v1/messages", &[("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str())], Some(b))
 }
-fn msg(s: &Srv, g: &SessionGrant, model: &str) -> (u16, HeaderMap, Vec<u8>) { msg_with(s, g, model, json!("hi")) }
+fn msg(s: &Srv, g: &SessionGrant, model: &str) -> (u16, HeaderMap, Vec<u8>) {
+    msg_with(s, g, model, json!("hi"))
+}
 fn hdr(r: &(u16, HeaderMap, Vec<u8>), name: &str) -> String {
     r.1.get(name).map(|v| v.to_str().unwrap().to_string()).unwrap_or_default()
 }
-fn requests(s: &Srv, id: &str, token: &str) -> (u16, HeaderMap, Vec<u8>) { team_get(s, &format!("v1/zygo/sessions/{id}/requests"), token) }
+fn requests(s: &Srv, id: &str, token: &str) -> (u16, HeaderMap, Vec<u8>) {
+    team_get(s, &format!("v1/zygo/sessions/{id}/requests"), token)
+}
 fn keys_of(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::Object(o) => o.iter().for_each(|(k, x)| {
@@ -628,11 +700,34 @@ fn config_reply_has_no_provider_data() {
     let v: Value = serde_json::from_slice(&r.2).unwrap();
     let mut keys = Vec::new();
     keys_of(&v, &mut keys);
-    for k in ["provider", "base_url", "upstream_model", "key", "price_usd_per_mtok", "flags", "forward_headers", "zdr", "serve", "tokens", "sha256", "proxy", "server"] {
+    for k in [
+        "provider",
+        "base_url",
+        "upstream_model",
+        "key",
+        "price_usd_per_mtok",
+        "flags",
+        "forward_headers",
+        "zdr",
+        "serve",
+        "tokens",
+        "sha256",
+        "proxy",
+        "server",
+    ] {
         assert!(!keys.iter().any(|x| x == k), "key {k}");
     }
     let text = String::from_utf8(r.2.clone()).unwrap();
-    for x in ["p-sentinel-name", "sentinel-path", "up-sentinel-model", "ZYGO_SENTINEL_KEY_NAME", "1234.5", "flag-sentinel-value", "x-sentinel-header", &hex256(&s.alice)] {
+    for x in [
+        "p-sentinel-name",
+        "sentinel-path",
+        "up-sentinel-model",
+        "ZYGO_SENTINEL_KEY_NAME",
+        "1234.5",
+        "flag-sentinel-value",
+        "x-sentinel-header",
+        &hex256(&s.alice),
+    ] {
         assert!(!text.contains(x), "{x}");
     }
     s.h.shutdown();
@@ -694,7 +789,8 @@ fn plugins_reply_lists_marketplaces() {
 }
 
 #[test]
-fn config_reply_holds_only_file_keys() { // §6.1 layer 7 owner note, §7.2
+fn config_reply_holds_only_file_keys() {
+    // §6.1 layer 7 owner note, §7.2
     let s = setup_with(|b| b + "[guards]\nclaims = \"enforce\"\n", |_| {});
     let r = team_get(&s, "v1/zygo/config", &s.alice);
     let v: Value = json_of(&r);
@@ -715,7 +811,8 @@ fn config_reply_holds_only_file_keys() { // §6.1 layer 7 owner note, §7.2
 } // mutations: the full typed config sent; defaults included; act101 sent
 
 #[test]
-fn config_reply_drops_keys_the_schema_ignores() { // B3 probe
+fn config_reply_drops_keys_the_schema_ignores() {
+    // B3 probe
     let s = setup_with(
         |b| {
             b.replace(
@@ -817,7 +914,8 @@ fn rows_reply(r: &(u16, HeaderMap, Vec<u8>)) -> (u16, usize, Option<bool>) {
 }
 
 #[test]
-fn requests_reply_waits_for_the_session_rows() { // §14, Q2
+fn requests_reply_waits_for_the_session_rows() {
+    // §14, Q2
     let hold = UsageHold::new();
     let h2 = hold.clone();
     let s = setup_with(|b| b, |o| o.usage_hold = Some(h2));
@@ -831,13 +929,17 @@ fn requests_reply_waits_for_the_session_rows() { // §14, Q2
 } // mutation: no wait → the GET returns at once with 0 rows
 
 #[test]
-fn requests_reply_ends_at_the_rows_bound_incomplete() { // §7 note: 25 s; B2
+fn requests_reply_ends_at_the_rows_bound_incomplete() {
+    // §7 note: 25 s; B2
     let hold = UsageHold::new();
     let h2 = hold.clone();
-    let s = setup_with(|b| b, |o| {
-        o.usage_hold = Some(h2);
-        o.rows_wait = Duration::from_millis(300);
-    });
+    let s = setup_with(
+        |b| b,
+        |o| {
+            o.usage_hold = Some(h2);
+            o.rows_wait = Duration::from_millis(300);
+        },
+    );
     let (id, rx) = rows_after_one_request(&s);
     let r = rx.recv_timeout(Duration::from_secs(10)).unwrap(); // ends at the bound, the writer still paused
     assert_eq!(rows_reply(&r), (200, 0, Some(false)));
@@ -850,7 +952,8 @@ fn requests_reply_ends_at_the_rows_bound_incomplete() { // §7 note: 25 s; B2
 
 #[test]
 #[ignore = "timing: asserts the rows reply comes within 10 s of wall-clock time"]
-fn a_dying_writer_leaves_no_row_count() { // S6
+fn a_dying_writer_leaves_no_row_count() {
+    // S6
     let s = setup_with(|b| b, |o| o.usage_panic = true); // the writer panics on its first row
     let g = grant(&s, &s.alice);
     assert_eq!(msg(&s, &g, "code").0, 200);
@@ -882,7 +985,10 @@ fn requests_estimated_usd_zero() {
     let up = Upstream::start();
     let (alice, bob) = write_base(d.path(), &up);
     let p = cfg_path(d.path());
-    let t = std::fs::read_to_string(&p).unwrap().replace("upstream_model = \"up-code\"\n", "upstream_model = \"up-code\"\nprice_usd_per_mtok = { input = 777000.0, output = 777000.0, cache_read = 0.0, cache_write = 0.0 }\n");
+    let t = std::fs::read_to_string(&p).unwrap().replace(
+        "upstream_model = \"up-code\"\n",
+        "upstream_model = \"up-code\"\nprice_usd_per_mtok = { input = 777000.0, output = 777000.0, cache_read = 0.0, cache_write = 0.0 }\n",
+    );
     std::fs::write(&p, t).unwrap();
     let lines = Lines::default();
     let clock = ManualClock::new();
@@ -899,8 +1005,12 @@ fn requests_estimated_usd_zero() {
 
 // ---- liveness and redaction on the server ----
 
-fn key_sample() -> String { ["sk-", "ant-api03-", &"Ab1_".repeat(24)].concat() } // built-in `anthropic_api_key`
-fn session_hd(g: &SessionGrant) -> Vec<(&str, &str)> { vec![("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str())] }
+fn key_sample() -> String {
+    ["sk-", "ant-api03-", &"Ab1_".repeat(24)].concat()
+} // built-in `anthropic_api_key`
+fn session_hd(g: &SessionGrant) -> Vec<(&str, &str)> {
+    vec![("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str())]
+}
 fn row_of(s: &Srv, g: &SessionGrant) -> RequestRow {
     let mut v = Store::open(&s.d.path().join("data/usage.db")).unwrap().requests_for_session(&g.session).unwrap();
     assert_eq!(v.len(), 1);
@@ -945,7 +1055,10 @@ fn redact_secret_on_server() {
 fn redact_count_tokens_on_server() {
     let s = setup(true, false, false);
     let g = grant(&s, &s.alice);
-    let b = serde_json::to_vec(&json!({"model": "code", "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": key_sample()}]}]})).unwrap();
+    let b = serde_json::to_vec(
+        &json!({"model": "code", "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": key_sample()}]}]}),
+    )
+    .unwrap();
     let r = send(&s, "POST", "anthropic/v1/messages/count_tokens", &session_hd(&g), Some(b));
     assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
     assert_eq!(hdr(&r, "x-zygo-redacted"), "1");
@@ -985,7 +1098,9 @@ fn without_model(t: String, id: &str) -> String {
     let end = start + 1 + rest.find("\n[[model]]\n").or_else(|| rest.find("\n[[marketplace]]\n")).unwrap() + 1;
     format!("{}{}", &t[..start], &t[end..])
 }
-fn last_line(s: &Srv) -> String { lines(&s.lines).last().unwrap().clone() }
+fn last_line(s: &Srv) -> String {
+    lines(&s.lines).last().unwrap().clone()
+}
 fn reload_failed_line(s: &Srv) -> String {
     format!("zygo serve: reload failed ({}); run zygo config check", cfg_path(s.d.path()).display())
 }
@@ -1192,7 +1307,8 @@ fn header_read_bound_drops_a_stalled_next_request() {
 
 #[test]
 #[ignore = "timing: asserts the 1 s header bound closes within 10 s"]
-fn http2_prior_knowledge_is_refused() { // §7 note (N60 review): HTTP/1.1 only, so the header bound covers an idle connection
+fn http2_prior_knowledge_is_refused() {
+    // §7 note (N60 review): HTTP/1.1 only, so the header bound covers an idle connection
     let s = setup_with(|t| t, |o| o.header_read = Duration::from_secs(1));
     let mut c = raw(&s);
     // The preface, an empty SETTINGS frame and one complete request (HEADERS, END_STREAM: GET http /), then idle.
@@ -1204,7 +1320,8 @@ fn http2_prior_knowledge_is_refused() { // §7 note (N60 review): HTTP/1.1 only,
 } // mutation: no `.http1_only()` (the h2 connection stays open)
 
 #[test]
-fn tls_alpn_offers_http1_only() { // §7 note (N60 review): ALPN `http/1.1`
+fn tls_alpn_offers_http1_only() {
+    // §7 note (N60 review): ALPN `http/1.1`
     use rustls::pki_types::pem::PemObject;
     let s = setup(true, false, false);
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -1264,11 +1381,15 @@ fn raw_err(got: &[u8]) -> (String, String) {
 
 #[test]
 #[ignore = "timing: asserts the 1 s body bound ends the upload within 10 s"]
-fn a_stalled_session_create_ends_at_the_body_bound() { // §7 note (N60 review): the body bound covers every route
-    let s = setup_with(|t| t, |o| {
-        o.body_read_idle = Duration::from_secs(1);
-        o.max_connections = 1;
-    });
+fn a_stalled_session_create_ends_at_the_body_bound() {
+    // §7 note (N60 review): the body bound covers every route
+    let s = setup_with(
+        |t| t,
+        |o| {
+            o.body_read_idle = Duration::from_secs(1);
+            o.max_connections = 1;
+        },
+    );
     let head = format!(
         "POST /v1/zygo/sessions HTTP/1.1\r\nhost: x\r\nauthorization: {}\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n",
         bearer(&s.alice)
@@ -1281,11 +1402,15 @@ fn a_stalled_session_create_ends_at_the_body_bound() { // §7 note (N60 review):
 
 #[test]
 #[ignore = "timing: asserts the 1 s body bound ends the upload within 10 s"]
-fn a_stalled_upload_ends_at_the_body_bound() { // §7 note (N60 plan review): 60 s between body reads
-    let s = setup_with(|t| t, |o| {
-        o.body_read_idle = Duration::from_secs(1);
-        o.max_connections = 1;
-    });
+fn a_stalled_upload_ends_at_the_body_bound() {
+    // §7 note (N60 plan review): 60 s between body reads
+    let s = setup_with(
+        |t| t,
+        |o| {
+            o.body_read_idle = Duration::from_secs(1);
+            o.max_connections = 1;
+        },
+    );
     let g = grant(&s, &s.alice);
     let head = format!(
         "POST /anthropic/v1/messages HTTP/1.1\r\nhost: x\r\nx-api-key: {}\r\nx-zygo-session: {}\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n",
@@ -1298,7 +1423,8 @@ fn a_stalled_upload_ends_at_the_body_bound() { // §7 note (N60 plan review): 60
 } // mutation: no body bound (the read times out at 10 s)
 
 #[test]
-fn status_windows_after_reload() { // AU29: snapshot before the first main-loop request; then the served row
+fn status_windows_after_reload() {
+    // AU29: snapshot before the first main-loop request; then the served row
     let s = setup_with(|t| format!("main_role = \"code\"\n{t}"), |_| {});
     let g = grant(&s, &s.alice);
     let status = |s: &Srv, g: &SessionGrant, rows: u64| {
@@ -1326,7 +1452,8 @@ fn status_windows_after_reload() { // AU29: snapshot before the first main-loop 
 }
 
 #[test]
-fn status_keeps_served_row_across_reload() { // AU29 (HUD-5 round 2, F2): values stored at request time survive a reload
+fn status_keeps_served_row_across_reload() {
+    // AU29 (HUD-5 round 2, F2): values stored at request time survive a reload
     let s = setup_with(|t| format!("main_role = \"code\"\n{t}"), |_| {});
     let g = grant(&s, &s.alice);
     let status = |s: &Srv, g: &SessionGrant, rows: u64| {
@@ -1358,7 +1485,9 @@ fn status_keeps_served_row_across_reload() { // AU29 (HUD-5 round 2, F2): values
 
 /// The test server's configured rates: none is a rate of the built-in catalog, and none is a whole number (a
 /// request count of the reply is never equal to one).
-fn team_prices() -> Prices { Prices { input: 7.25, output: 11.5, cache_read: 3.75, cache_write: 13.5, ..Default::default() } }
+fn team_prices() -> Prices {
+    Prices { input: 7.25, output: 11.5, cache_read: 3.75, cache_write: 13.5, ..Default::default() }
+}
 /// `BASE` with the configured rates on `test-code` (a model the built-in catalog does not have) and on a
 /// `claude-haiku-5-5` row that replaces the built-in one.
 fn team_priced(t: String) -> String {
@@ -1377,7 +1506,9 @@ fn status_json(s: &Srv, g: &SessionGrant, rows: u64) -> Value {
     assert!(s.h.usage_written(rows, Duration::from_secs(10)), "usage rows not written");
     json_of(&send(s, "GET", &format!("v1/zygo/sessions/{}/status", g.session), &session_hd(g), None))
 }
-fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-9 * b.abs().max(1.0) }
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * b.abs().max(1.0)
+}
 /// No number of the reply is one of `secret` (configured rates, and costs at them).
 fn holds_none_of(v: &Value, secret: &[f64]) {
     fn walk(v: &Value, out: &mut Vec<f64>) {
@@ -1413,7 +1544,14 @@ fn h14_15_team_session_spend_at_builtin_list_prices() {
     assert_eq!((v["spend_usd"].as_f64(), v["requests_total"].clone(), v["requests_priced"].clone()), (Some(0.0), json!(0), json!(0)));
 
     // Request 1: a prompt below the tier, with a cache-write split. Request 2: a prompt above the tier.
-    let short = TokenUsage { input: 60_000, output: 20_000, cache_read: 30_000, cache_write: 5_000, cache_write_5m: Some(3_000), cache_write_1h: Some(2_000) };
+    let short = TokenUsage {
+        input: 60_000,
+        output: 20_000,
+        cache_read: 30_000,
+        cache_write: 5_000,
+        cache_write_5m: Some(3_000),
+        cache_write_1h: Some(2_000),
+    };
     let long = TokenUsage { input: above + 50_000, output: 10_000, cache_read: 50_000, ..Default::default() };
     assert!(short.input + short.cache_read + short.cache_write <= above);
     s.up.set_usage(json!({"input_tokens": short.input, "output_tokens": short.output, "cache_read_input_tokens": short.cache_read, "cache_creation_input_tokens": short.cache_write,
@@ -1460,12 +1598,28 @@ fn h14_15_team_session_spend_at_builtin_list_prices() {
     assert_eq!(v["tokens_in"], json!(tokens_in + other.input));
     holds_none_of(&v, &[&secret[..], &[own_other, own_short + own_long + own_other]].concat());
     let rows = Store::open(&s.d.path().join("data/usage.db")).unwrap().requests_for_session(&g.session).unwrap();
-    assert!(rows.iter().any(|r| r.model == "test-code" && close(r.estimated_usd, own_other)), "{:?}", rows.iter().map(|r| (&r.model, r.estimated_usd)).collect::<Vec<_>>());
+    assert!(
+        rows.iter().any(|r| r.model == "test-code" && close(r.estimated_usd, own_other)),
+        "{:?}",
+        rows.iter().map(|r| (&r.model, r.estimated_usd)).collect::<Vec<_>>()
+    );
 
     // A local proxy on the same config: not a team session, and its spend is not notional.
     let local = Proxy::start_local(Arc::new(load_in(s.d.path()))).unwrap();
-    let lg = local.create_session(SessionRequest { agent: "claude-code".parse::<zygo_core::Agent>().unwrap(), agent_version: "2.1.328".into(), profile: None, passthrough: false, repo: None, work: None, stored_values: Vec::new(), known_plugins: Default::default() }).unwrap();
-    let r = request(&client(None), local.url().join(&format!("v1/zygo/sessions/{}/status", lg.session)).unwrap(), "GET", &session_hd(&lg), None).unwrap();
+    let lg = local
+        .create_session(SessionRequest {
+            agent: "claude-code".parse::<zygo_core::Agent>().unwrap(),
+            agent_version: "2.1.328".into(),
+            profile: None,
+            passthrough: false,
+            repo: None,
+            work: None,
+            stored_values: Vec::new(),
+            known_plugins: Default::default(),
+        })
+        .unwrap();
+    let r =
+        request(&client(None), local.url().join(&format!("v1/zygo/sessions/{}/status", lg.session)).unwrap(), "GET", &session_hd(&lg), None).unwrap();
     let v: Value = json_of(&r);
     assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["spend_usd"].as_f64()), (json!(false), json!(false), Some(0.0)));
     local.shutdown();

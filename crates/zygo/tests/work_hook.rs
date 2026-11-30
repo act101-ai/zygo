@@ -17,25 +17,55 @@ fn session(home: &Path) -> SessionDir {
     std::fs::write(home.join("config.toml"), "").unwrap();
     let sd = SessionDir::new(home.join("s"));
     sd.create().unwrap();
-    SessionView { session: "S1".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: None, role_prompt: None,
-        user_prompt: None, profile: None, profile_prompt: None, work_item: None, legend: vec![], disabled_roles: vec![],
-        work_units: true, results: true, compact_tool: true, navigation: false,
-        trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }.save(&sd).unwrap();
+    SessionView {
+        session: "S1".into(),
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        main_role: "lead".into(),
+        effective_role: None,
+        role_prompt: None,
+        user_prompt: None,
+        profile: None,
+        profile_prompt: None,
+        work_item: None,
+        legend: vec![],
+        disabled_roles: vec![],
+        work_units: true,
+        results: true,
+        compact_tool: true,
+        navigation: false,
+        trim_threshold_bytes: 16384,
+        head_lines: 60,
+        tail_lines: 20,
+        ..Default::default()
+    }
+    .save(&sd)
+    .unwrap();
     sd
 }
 fn hook(home: &Path, sd: &SessionDir, event: Option<&str>, stdin: &[u8]) -> (Option<i32>, String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     cmd.args(["hook", "work"]);
-    if let Some(e) = event { cmd.args(["--event", e]); }
-    cmd.env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home).env("ZYGO_CONFIG", home.join("config.toml"))
-        .env("ZYGO_SESSION_DIR", &sd.root).env_remove("ZYGO_AGENT").current_dir(home);
+    if let Some(e) = event {
+        cmd.args(["--event", e]);
+    }
+    cmd.env("HOME", home)
+        .env("LOCALAPPDATA", home)
+        .env("APPDATA", home)
+        .env("ZYGO_CONFIG", home.join("config.toml"))
+        .env("ZYGO_SESSION_DIR", &sd.root)
+        .env_remove("ZYGO_AGENT")
+        .current_dir(home);
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     common::write_stdin(child.stdin.take().unwrap(), stdin);
     let out = child.wait_with_output().unwrap();
     (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
 }
 fn usage_db(home: &Path) -> PathBuf {
-    if cfg!(windows) { home.join("zygo").join("usage.db") } else { home.join(".local/share/zygo/usage.db") }
+    if cfg!(windows) {
+        home.join("zygo").join("usage.db")
+    } else {
+        home.join(".local/share/zygo/usage.db")
+    }
 }
 fn agent(mut v: Value, home: &Path) -> Value {
     v["agent_id"] = json!(ZSUB);
@@ -107,8 +137,10 @@ fn binary_denies_work_verdict_inside_a_subagent() {
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let out: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
-    assert_eq!(out["hookSpecificOutput"]["permissionDecisionReason"],
-               "zygo: work_verdict is for the lead only. Report your result to the lead; the lead records the verdict.");
+    assert_eq!(
+        out["hookSpecificOutput"]["permissionDecisionReason"],
+        "zygo: work_verdict is for the lead only. Report your result to the lead; the lead records the verdict."
+    );
     let o = v.as_object_mut().unwrap();
     o.remove("agent_id");
     o.remove("agent_type");

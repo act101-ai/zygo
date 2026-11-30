@@ -80,11 +80,7 @@ mod tests {
         }
         let valid = br#"{"results":false,"guards":{"claims":"enforce"}}"#;
         std::fs::write(sd.overrides_json(), valid).unwrap();
-        let want = Overrides {
-            results: Some(false),
-            guards: BTreeMap::from([("claims".to_string(), "enforce".to_string())]),
-            ..Default::default()
-        };
+        let want = Overrides { results: Some(false), guards: BTreeMap::from([("claims".to_string(), "enforce".to_string())]), ..Default::default() };
         assert_eq!(Overrides::load(&sd), want);
         assert_eq!(Overrides::parse(Some(valid)), want);
     }

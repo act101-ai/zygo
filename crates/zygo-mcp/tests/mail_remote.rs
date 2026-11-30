@@ -41,20 +41,37 @@ const BAD_FORM: &str = "zygo: not an address; send to a member name, a pane key,
 const NO_CONFIG: &str = "zygo: mail sync cannot run: the config does not load";
 const SEND_TEXT: &str = "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. Do not poll; zygo wakes you when mail arrives.";
 
-fn at(s: u64) -> SystemTime { UNIX_EPOCH + Duration::from_secs(s) }
+fn at(s: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(s)
+}
 /// A built-in AWS access key id pattern match, split so the source holds no key.
-fn aws() -> String { ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat() }
-fn far() -> DeadlinePolicy { DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() } }
+fn aws() -> String {
+    ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat()
+}
+fn far() -> DeadlinePolicy {
+    DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() }
+}
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 /// Workspace `app`, phase Up, main worktree `root`; members LEAD "lead", ELENA "elena", ANON no name.
 fn ws(root: &Path) -> Workspace {
     let mut ws = Workspace::new(ID);
-    ws.name = "app".into(); ws.common_dir = root.join(".git"); ws.main_root = root.to_path_buf();
-    ws.tmux_session = "zygo-app".into(); ws.loadout = "solo".into(); ws.phase = Phase::Up;
+    ws.name = "app".into();
+    ws.common_dir = root.join(".git");
+    ws.main_root = root.to_path_buf();
+    ws.tmux_session = "zygo-app".into();
+    ws.loadout = "solo".into();
+    ws.phase = Phase::Up;
     for (k, n) in [(LEAD, Some("lead")), (ELENA, Some("elena")), (ANON, None)] {
         let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         m.name = n.map(String::from);
@@ -64,16 +81,31 @@ fn ws(root: &Path) -> Workspace {
 }
 
 /// The spawn seam: each start records the number of outbox files at that moment; `fail` makes the start an error.
-struct Spawns { sp: SyncPaths, seen: Arc<Mutex<Vec<usize>>>, fail: bool }
+struct Spawns {
+    sp: SyncPaths,
+    seen: Arc<Mutex<Vec<usize>>>,
+    fail: bool,
+}
 impl Spawner for Spawns {
     fn spawn_sync(&self, ws_id: &str) -> std::io::Result<()> {
         assert_eq!(ws_id, ID);
         self.seen.lock().unwrap().push(pending(&self.sp).unwrap().len());
-        if self.fail { Err(std::io::Error::other("seam: no child")) } else { Ok(()) }
+        if self.fail {
+            Err(std::io::Error::other("seam: no child"))
+        } else {
+            Ok(())
+        }
     }
 }
 
-struct X { _d: TempDir, p: Paths, sd: SessionDir, sp: SyncPaths, seen: Arc<Mutex<Vec<usize>>>, woke: Arc<Mutex<Vec<Vec<String>>>> }
+struct X {
+    _d: TempDir,
+    p: Paths,
+    sd: SessionDir,
+    sp: SyncPaths,
+    seen: Arc<Mutex<Vec<usize>>>,
+    woke: Arc<Mutex<Vec<Vec<String>>>>,
+}
 
 /// Sync on with host `a`, a member cache that holds `bob@b`, and the session view of `pane`.
 fn setup(pane: &str) -> X {
@@ -82,14 +114,21 @@ fn setup(pane: &str) -> X {
     let root = d.path().join("repo");
     fs::create_dir_all(root.join(".git")).unwrap();
     fs::write(&p.config_file, SYNC_ON).unwrap();
-    Store::open(&p, ID).update(Duration::from_secs(1), &mut |w| { *w = ws(&root); Ok(()) }).unwrap();
+    Store::open(&p, ID)
+        .update(Duration::from_secs(1), &mut |w| {
+            *w = ws(&root);
+            Ok(())
+        })
+        .unwrap();
     let sd = SessionDir::new(d.path().join("session"));
     sd.create().unwrap();
     SessionView {
         mail: true,
         workspace: Some(ViewWorkspace { member: Member { ws_id: ID.into(), pane: pane.into(), ..Default::default() }, ..Default::default() }),
         ..Default::default()
-    }.save(&sd).unwrap();
+    }
+    .save(&sd)
+    .unwrap();
     let sp = SyncPaths::new(&p, ID).unwrap();
     cache(&sp, &[("b", &["bob"])]);
     X { _d: d, p, sd, sp, seen: Arc::new(Mutex::new(Vec::new())), woke: Arc::new(Mutex::new(Vec::new())) }
@@ -102,34 +141,55 @@ fn cache(sp: &SyncPaths, hosts: &[(&str, &[&str])]) {
     write_cache(sp, &c).unwrap();
 }
 fn public(x: &X) {
-    save(&x.sp, &State { public: Some(PublicCache { url_sha256: vec!["0".repeat(64)], verdict: "public".into(), at: T0 }), ..Default::default() }).unwrap();
+    save(&x.sp, &State { public: Some(PublicCache { url_sha256: vec!["0".repeat(64)], verdict: "public".into(), at: T0 }), ..Default::default() })
+        .unwrap();
 }
-fn tools_p(x: &X, fail: bool, policy: DeadlinePolicy) -> Vec<Box<dyn Tool>> { tools_c(x, fail, policy, Arc::new(|| at(T0))) }
+fn tools_p(x: &X, fail: bool, policy: DeadlinePolicy) -> Vec<Box<dyn Tool>> {
+    tools_c(x, fail, policy, Arc::new(|| at(T0)))
+}
 /// `tools_p` with the clock of the send given: `mail_send` reads it after its state read and right before the outbox
 /// send, so a test clock can change the state between the two.
 fn tools_c(x: &X, fail: bool, policy: DeadlinePolicy, clock: mail::Clock) -> Vec<Box<dyn Tool>> {
-    let ctx = McpCtx { agent: "claude-code".parse::<Agent>().unwrap(), features: Features { mail: true, ..Default::default() }, session_dir: Some(x.sd.clone()) };
+    let ctx = McpCtx {
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        features: Features { mail: true, ..Default::default() },
+        session_dir: Some(x.sd.clone()),
+    };
     let woke = Arc::clone(&x.woke);
-    mail::tools_with_sync(&ctx, x.p.clone(), MailConfig::default(), clock,
+    mail::tools_with_sync(
+        &ctx,
+        x.p.clone(),
+        MailConfig::default(),
+        clock,
         Arc::new(move |_: &Paths, _: &Workspace, k: &[String], _: &MailConfig| woke.lock().unwrap().push(k.to_vec())),
-        Box::new(Spawns { sp: x.sp.clone(), seen: Arc::clone(&x.seen), fail }), policy)
+        Box::new(Spawns { sp: x.sp.clone(), seen: Arc::clone(&x.seen), fail }),
+        policy,
+    )
 }
-fn tools(x: &X) -> Vec<Box<dyn Tool>> { tools_p(x, false, far()) }
+fn tools(x: &X) -> Vec<Box<dyn Tool>> {
+    tools_p(x, false, far())
+}
 fn tool<'a>(t: &'a [Box<dyn Tool>], name: &str) -> &'a dyn Tool {
     t.iter().find(|t| t.def().name == name).map(|b| b.as_ref()).unwrap_or_else(|| panic!("no tool {name}"))
 }
 fn send(t: &[Box<dyn Tool>], to: &str, body: &str) -> Result<Value, ToolError> {
     tool(t, "mail_send").call(json!({"to": to, "subject": SUBJECT, "body": body}))
 }
-fn spawns(x: &X) -> Vec<usize> { x.seen.lock().unwrap().clone() }
-fn woke(x: &X) -> Vec<Vec<String>> { x.woke.lock().unwrap().clone() }
+fn spawns(x: &X) -> Vec<usize> {
+    x.seen.lock().unwrap().clone()
+}
+fn woke(x: &X) -> Vec<Vec<String>> {
+    x.woke.lock().unwrap().clone()
+}
 fn new_ids(p: &Paths, key: &str) -> Vec<String> {
     let Ok(rd) = fs::read_dir(mail_dir(p, ID).join(key).join("new")) else { return Vec::new() };
     let mut v: Vec<String> = rd.map(|e| e.unwrap().path().file_stem().unwrap().to_string_lossy().into_owned()).collect();
     v.sort();
     v
 }
-fn errors(x: &X) -> String { fs::read_to_string(Store::open(&x.p, ID).dir().join("errors.log")).unwrap_or_default() }
+fn errors(x: &X) -> String {
+    fs::read_to_string(Store::open(&x.p, ID).dir().join("errors.log")).unwrap_or_default()
+}
 /// Nothing in `outbox/` or `outbox/tmp/`, and no child started.
 fn nothing_sent(x: &X) {
     assert!(pending(&x.sp).unwrap().is_empty());
@@ -150,8 +210,10 @@ fn remote_send_with_an_aws_key_is_refused_with_the_pattern_id_and_writes_nothing
 fn remote_send_when_the_secret_check_cannot_run_is_refused_and_writes_nothing() {
     let x = setup(LEAD);
     let t = tools_p(&x, false, DeadlinePolicy { expire_after_scans: Some(0), ..far() });
-    assert_eq!(send(&t, "bob@b", BODY),
-        Err(ToolError::Failed("zygo: message not sent: the secret check could not run (secret_timeout); send it again".into())));
+    assert_eq!(
+        send(&t, "bob@b", BODY),
+        Err(ToolError::Failed("zygo: message not sent: the secret check could not run (secret_timeout); send it again".into()))
+    );
     nothing_sent(&x);
 }
 
@@ -164,8 +226,10 @@ fn clear_remote_send_writes_one_outbox_file_then_starts_one_child_with_no_gap() 
     assert_eq!(files.len(), 1);
     assert_eq!(v, json!({"sent": [{"id": files[0].0.to_string(), "to": "bob@b"}], "refused": []}));
     let m: Message = serde_json::from_slice(&fs::read(&files[0].1).unwrap()).unwrap();
-    assert_eq!((m.from.as_str(), m.to.as_str(), m.subject.as_str(), m.body.as_str(), m.sent_at.as_str()),
-        ("lead@a", "bob@b", SUBJECT, BODY, "2023-11-14T22:13:20Z"));
+    assert_eq!(
+        (m.from.as_str(), m.to.as_str(), m.subject.as_str(), m.body.as_str(), m.sent_at.as_str()),
+        ("lead@a", "bob@b", SUBJECT, BODY, "2023-11-14T22:13:20Z")
+    );
     assert_eq!(spawns(&x), vec![1]); // one child, and the outbox file was there when it started
     assert_eq!(read_last_start(&x.sp), Some(T0)); // a send writes no last_start
     assert!(woke(&x).is_empty());
@@ -226,8 +290,7 @@ fn own_host_address_is_a_local_send() {
 fn an_older_own_host_is_refused_by_the_member_cache_rule() {
     let x = setup(LEAD);
     fs::write(&x.p.config_file, "[mail]\nhost = \"a2\"\n[mail.workspace.app]\nsync = \"zygo/mail\"\n").unwrap();
-    assert_eq!(send(&tools(&x), "elena@a", BODY),
-        Err(ToolError::Failed("zygo: unknown address; known addresses: bob@b".into())));
+    assert_eq!(send(&tools(&x), "elena@a", BODY), Err(ToolError::Failed("zygo: unknown address; known addresses: bob@b".into())));
     assert!(new_ids(&x.p, ELENA).is_empty());
     nothing_sent(&x);
 }
@@ -275,8 +338,7 @@ fn config_that_does_not_load_refuses_an_addressed_send_only() {
 #[test] // R17: S§8.1 row 1, S§7.6 step 4 (FX-28): mail/lock held exclusive for the whole wait
 fn remote_send_with_mail_lock_held_is_busy_and_starts_no_child() {
     let x = setup(LEAD);
-    let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
-        .open(mail_dir(&x.p, ID).join("lock")).unwrap();
+    let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(mail_dir(&x.p, ID).join("lock")).unwrap();
     lock.try_lock().unwrap();
     assert_eq!(send(&tools(&x), "bob@b", BODY), Err(ToolError::Failed("zygo: mail is busy; try again".into())));
     nothing_sent(&x);
@@ -302,10 +364,15 @@ fn remote_send_with_no_workspace_state_is_refused_and_starts_no_child() {
     // read panics at the `remove_file` of a file that is gone. Each differs from the line asserted below.
     fs::write(&state, &saved).unwrap();
     let gone = state.clone();
-    let t = tools_c(&x, false, far(), Arc::new(move || {
-        fs::remove_file(&gone).unwrap();
-        at(T0)
-    }));
+    let t = tools_c(
+        &x,
+        false,
+        far(),
+        Arc::new(move || {
+            fs::remove_file(&gone).unwrap();
+            at(T0)
+        }),
+    );
     assert_eq!(send(&t, "bob@b", BODY), Err(ToolError::Failed("zygo: the workspace has no state; nothing sent".into())));
     nothing_sent(&x);
     assert!(fs::symlink_metadata(&state).is_err());

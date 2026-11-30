@@ -66,16 +66,19 @@ pub fn run(a: &UpArgs) -> i32 {
         Ok(p) => p,
         Err(code) => return code,
     };
-    let opts = UpOpts {
-        default_loadout_set: default_loadout_set(&merged),
-        ..opts(a, cwd, zygo, paths, config, &|k| std::env::var_os(k))
-    };
-    if a.all { up::up_all(&opts) } else { up::up(&opts) }
+    let opts = UpOpts { default_loadout_set: default_loadout_set(&merged), ..opts(a, cwd, zygo, paths, config, &|k| std::env::var_os(k)) };
+    if a.all {
+        up::up_all(&opts)
+    } else {
+        up::up(&opts)
+    }
 }
 
 /// R§10 `up` row: true when the user config file sets `[workspace] default_loadout` (as `definition_lines`,
 /// `cmd/doctor.rs`).
-fn default_loadout_set(m: &Merged) -> bool { m.source_of("workspace.default_loadout") == Layer::User }
+fn default_loadout_set(m: &Merged) -> bool {
+    m.source_of("workspace.default_loadout") == Layer::User
+}
 
 /// R§9.4 bullet 1, FX-17: the `config check` rule `limits.max_members` (`zygo-config/src/check.rs:119-120`) on the
 /// `max_members` that `up` uses (user layer, or team-merged as `with_team` gives it), as `check_jobs` applies the
@@ -196,7 +199,8 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let paths = crate::cmd::compact::tests::paths(t.path());
         let team: toml::Table = toml::from_str("[limits]\nmax_members = 4\nsubagent_max_turns = 7\n").unwrap();
-        let load = |team: Option<toml::Table>| zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team }).unwrap().config;
+        let load =
+            |team: Option<toml::Table>| zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team }).unwrap().config;
         let user = load(None);
         let merged = load(Some(team.clone()));
         let c = with_team_max_members(user.clone(), Some(&merged));
@@ -290,16 +294,16 @@ mod tests {
         std::fs::write(dir.join("team.toml"), "[limits\n").unwrap();
         let (c, lines) = with_team(&ctx, &user(), crate::cmd::verbs::team(&ctx, "up"));
         assert_eq!(c.limits.max_members, default);
-        assert_eq!(
-            lines,
-            ["zygo up: team config not read (cannot read team.toml: not valid TOML); [limits] max_members from user config"]
-        );
+        assert_eq!(lines, ["zygo up: team config not read (cannot read team.toml: not valid TOML); [limits] max_members from user config"]);
         // A team layer that does not load.
         std::fs::write(dir.join("team.toml"), "[limits]\nmax_members = \"x\"\n").unwrap();
         let (c, lines) = with_team(&ctx, &user(), crate::cmd::verbs::team(&ctx, "up"));
         assert_eq!(c.limits.max_members, default);
         assert_eq!(lines.len(), 1);
-        assert!(lines[0].starts_with("zygo up: team config not read (") && lines[0].ends_with("); [limits] max_members from user config"), "{lines:?}");
+        assert!(
+            lines[0].starts_with("zygo up: team config not read (") && lines[0].ends_with("); [limits] max_members from user config"),
+            "{lines:?}"
+        );
     }
 
     /// R§9.4, FX-14 (2): `up` prints the warnings the team layer causes, not the user-layer ones (`layers.rs:330-332`,
@@ -317,10 +321,13 @@ mod tests {
         assert_eq!(user.warnings, ["config: user marketplace[0]: a user entry cannot change the built-in source; ignored"]);
         let (c, lines) = with_team(&ctx, &user, crate::cmd::verbs::team(&ctx, "up"));
         assert_eq!(c.limits.max_members, 4);
-        assert_eq!(lines, [
-            "zygo: config: [statusline] in team config ignored; only user config may set them",
-            "zygo: [loadout] and [workspace] are read from user config only; ignored",
-        ]);
+        assert_eq!(
+            lines,
+            [
+                "zygo: config: [statusline] in team config ignored; only user config may set them",
+                "zygo: [loadout] and [workspace] are read from user config only; ignored",
+            ]
+        );
     }
 
     /// R§9.4, FX-14 (4): the server branch of `verbs::team` (`verbs.rs:118-127`) as `up` uses it: the user
@@ -347,7 +354,10 @@ mod tests {
         let closed = super::dead_port::closed_url();
         let (c, lines) = read(&user(&format!("[server]\nurl = \"{closed}\"\n")));
         assert_eq!(c.limits.max_members, 3);
-        assert_eq!(lines, [format!("zygo up: team config not read (serve mode needs a team token: [server] token is not set or names an empty value{TAIL}")]);
+        assert_eq!(
+            lines,
+            [format!("zygo up: team config not read (serve mode needs a team token: [server] token is not set or names an empty value{TAIL}")]
+        );
         // Server unreachable: the closed port, token `keychain:fx14` from the keys file (Decision 3).
         std::fs::create_dir_all(&ctx.paths.data_dir).unwrap();
         std::fs::write(ctx.paths.data_dir.join("keys.toml"), "fx14 = \"t\"\n").unwrap();

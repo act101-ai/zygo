@@ -104,12 +104,7 @@ fn unread_matches_the_store_count() {
     let t = tempfile::tempdir().unwrap();
     let p = paths(&t);
     let new = inbox(&p, ID, KEY, 2);
-    for name in [
-        "junk.json",
-        "01MCC5RM00000000000000000I.json",
-        "01MCC5RM00000000000000000L.json",
-        "01MCC5RM00000000000000000O.json",
-    ] {
+    for name in ["junk.json", "01MCC5RM00000000000000000I.json", "01MCC5RM00000000000000000L.json", "01MCC5RM00000000000000000O.json"] {
         std::fs::write(new.join(name), b"{}").unwrap();
     }
     std::fs::create_dir(new.join("01MCC5RM000000000000000020.json")).unwrap();

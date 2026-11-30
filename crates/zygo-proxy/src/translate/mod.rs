@@ -128,12 +128,7 @@ pub(crate) fn context_error(err: &Value, estimate: u64) -> Option<Value> {
         let digits: String = m[i..].chars().take_while(char::is_ascii_digit).collect();
         digits.parse::<u64>().ok()
     };
-    let n = err
-        .get("n_prompt_tokens")
-        .and_then(Value::as_u64)
-        .or_else(|| after("resulted in "))
-        .or_else(|| after("requested "))
-        .unwrap_or(estimate);
+    let n = err.get("n_prompt_tokens").and_then(Value::as_u64).or_else(|| after("resulted in ")).or_else(|| after("requested ")).unwrap_or(estimate);
     // A known `max`: `n` is at least `max + 1`, so the message always reads `n > max`.
     let (n, max) = match err.get("n_ctx").and_then(Value::as_u64).or_else(|| after("maximum context length is ")) {
         Some(max) => (n.max(max.saturating_add(1)), max),

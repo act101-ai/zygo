@@ -34,7 +34,9 @@ pub struct Activity {
     pub tools_running: u32,
 }
 
-fn is_zero(n: &u32) -> bool { *n == 0 }
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
 
 impl Default for Activity {
     /// The state of a member with no `activity.json` (W§9.1): not busy, nothing running.
@@ -177,10 +179,7 @@ fn lenient(fields: &serde_json::Map<String, serde_json::Value>) -> Activity {
             .and_then(Value::as_object)
             .map(|m| m.iter().map(|(k, v)| (k.clone(), agent_type(v))).collect())
             .unwrap_or_default(),
-        updated_at: fields
-            .get("updated_at")
-            .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f as u64)))
-            .unwrap_or(0),
+        updated_at: fields.get("updated_at").and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f as u64))).unwrap_or(0),
         tools_running: match fields.get("tools_running") {
             None => 0,
             Some(v) => v.as_u64().map_or(1, |n| u32::try_from(n).unwrap_or(u32::MAX)),
@@ -259,17 +258,16 @@ pub fn update(dir: &SessionDir, bound: Duration, f: &mut dyn FnMut(&mut Activity
         None => {}
     }
     let lock = dir.activity_lock();
-    let opened = crate::state::lock_file(&lock, bound)
-        .map_err(|e| {
-            // The store's open names the path itself for a link or an entry that is not a regular file (FX-28): the
-            // line names it once.
-            let (text, shown) = (e.to_string(), lock.display().to_string());
-            if text.starts_with(&format!("{shown}: ")) {
-                FileCondition(text)
-            } else {
-                FileCondition(format!("{shown}: open lock file: {text}"))
-            }
-        })?;
+    let opened = crate::state::lock_file(&lock, bound).map_err(|e| {
+        // The store's open names the path itself for a link or an entry that is not a regular file (FX-28): the
+        // line names it once.
+        let (text, shown) = (e.to_string(), lock.display().to_string());
+        if text.starts_with(&format!("{shown}: ")) {
+            FileCondition(text)
+        } else {
+            FileCondition(format!("{shown}: open lock file: {text}"))
+        }
+    })?;
     let Some(_lock) = opened else {
         anyhow::bail!("{}: lock not taken within {} ms", lock.display(), bound.as_millis());
     };

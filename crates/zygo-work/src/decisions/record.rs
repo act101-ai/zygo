@@ -111,9 +111,8 @@ pub struct Record {
 
 /// D§6.1: `DDR-` then 26 Crockford base32 characters, upper case.
 pub fn valid_id(s: &str) -> bool {
-    s.strip_prefix("DDR-").is_some_and(|u| {
-        u.len() == 26 && u.bytes().all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b)))
-    })
+    s.strip_prefix("DDR-")
+        .is_some_and(|u| u.len() == 26 && u.bytes().all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b))))
 }
 
 /// What a file name of the records directory is (D§6.8).
@@ -245,8 +244,7 @@ pub fn parse_record(stem: &str, bytes: &[u8]) -> Result<Record, Vec<String>> {
     }
     let text = std::str::from_utf8(bytes).map_err(|_| vec!["not UTF-8".to_string()])?;
     let (front, body) = split(text).map_err(|e| vec![e])?;
-    let t: toml::Table = toml::from_str(front)
-        .map_err(|e| vec![format!("front matter is not TOML: {}", e.message().replace(['\n', '\r'], " "))])?;
+    let t: toml::Table = toml::from_str(front).map_err(|e| vec![format!("front matter is not TOML: {}", e.message().replace(['\n', '\r'], " "))])?;
 
     let mut k = Keys { t: &t, faults: Vec::new() };
     let id = k.string("id", true, valid_id);

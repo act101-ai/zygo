@@ -56,10 +56,7 @@ mod tests {
     fn team_set_refused() {
         let d = TempDir::new().unwrap();
         let team: toml::Table = "[features]\ncompact_tool = true\n".parse().unwrap();
-        assert_eq!(
-            err_text(run(&ctx(d.path(), None), &v(&["off"]), Some(team))),
-            "refused: `features.compact_tool` is set by the team config"
-        );
+        assert_eq!(err_text(run(&ctx(d.path(), None), &v(&["off"]), Some(team))), "refused: `features.compact_tool` is set by the team config");
         assert!(!d.path().join("config.toml").exists());
     }
 }

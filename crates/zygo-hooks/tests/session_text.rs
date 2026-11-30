@@ -1,4 +1,8 @@
 use serde_json::Value;
+#[cfg(unix)]
+use std::time::{Duration, SystemTime};
+#[cfg(unix)]
+use zygo_core::paths::Paths;
 use zygo_core::{
     hook::{guarded, HookInput, HookOutput},
     overrides::Overrides,
@@ -12,10 +16,6 @@ use zygo_hooks::{
 };
 use zygo_work::log::{lock, Begin};
 use zygo_workspace::state::{MemberRecord, Workspace};
-#[cfg(unix)]
-use std::time::{Duration, SystemTime};
-#[cfg(unix)]
-use zygo_core::paths::Paths;
 #[cfg(unix)]
 use zygo_workspace::state::{Phase, Store};
 
@@ -153,11 +153,8 @@ fn session_text_default_roles() {
     assert!(lead.starts_with("You are the lead of this session: the elephant of the elephant-goldfish model."));
     assert!(lead.ends_with("Running a check to confirm a subagent's report is yours."));
     let order = ["design", "plan", "triage", "review", "code", "read"];
-    let v = SessionView {
-        role_prompt: Some(lead.clone()),
-        legend: order.iter().map(|r| entry(r, &d.role[*r].description, false)).collect(),
-        ..view()
-    };
+    let v =
+        SessionView { role_prompt: Some(lead.clone()), legend: order.iter().map(|r| entry(r, &d.role[*r].description, false)).collect(), ..view() };
     let t = build(&v);
     assert!(t.starts_with(&lead));
     for r in order {
@@ -334,10 +331,7 @@ fn pre_compact_without_open_unit() {
 fn pre_compact_one_open_unit() {
     let (_t, d) = sd();
     open(&d, "main", begin("gh:1", 2, "cargo test", &["src/a.rs", "docs/"], None));
-    assert_eq!(
-        text(pre_compact::run_in(Some(&d))),
-        keep_units("gh:1 (round 2, check: `cargo test`, files: `src/a.rs`, `docs/`)")
-    );
+    assert_eq!(text(pre_compact::run_in(Some(&d))), keep_units("gh:1 (round 2, check: `cargo test`, files: `src/a.rs`, `docs/`)"));
 }
 
 #[test]
@@ -347,10 +341,7 @@ fn pre_compact_two_units_and_stopped_unit() {
     open(&d, "a1", begin("b:2", 1, "", &[], None));
     open(&d, "main", begin("a:1", 1, "make", &["x"], None));
     open(&d, "a9", begin("z:9", 1, "t", &[], Some(5)));
-    assert_eq!(
-        text(pre_compact::run_in(Some(&d))),
-        keep_units("a:1 (round 1, check: `make`, files: `x`); b:2 (round 1, check: none, files: none)")
-    );
+    assert_eq!(text(pre_compact::run_in(Some(&d))), keep_units("a:1 (round 1, check: `make`, files: `x`); b:2 (round 1, check: none, files: none)"));
 }
 
 #[test]
@@ -415,10 +406,7 @@ fn session_start_json_envelope_claude_code() {
     v.save(&d).unwrap();
     let out = text(session_start::run_in(&hook("SessionStart-main"), &d));
     let got: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(
-        got,
-        serde_json::json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": build(&v)}})
-    );
+    assert_eq!(got, serde_json::json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": build(&v)}}));
     assert!(!got["hookSpecificOutput"]["additionalContext"].as_str().unwrap().is_empty());
 }
 
@@ -505,9 +493,16 @@ struct Mx {
 fn mx(agent: Agent, mail: bool, member: bool, note: Option<ResumeNote>, members: &[(&str, Option<&str>)]) -> Mx {
     let t = tempfile::tempdir().unwrap();
     let p = t.path();
-    let paths = Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") };
+    let paths = Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    };
     let dir = SessionDir::new(paths.sessions_dir.join("S1"));
     dir.create().unwrap();
     let workspace = member.then(|| ViewWorkspace {
@@ -554,7 +549,8 @@ fn start(agent: Agent) -> HookInput {
         _ => HookInput::parse("opencode".parse::<Agent>().unwrap(), b"{}").unwrap(),
     }
 }
-const ORCHESTRATOR_JOB: &str = "Your job: orchestrator. Give work to the workers with mail_send, collect their results with mail_read, and check each result against its brief.";
+const ORCHESTRATOR_JOB: &str =
+    "Your job: orchestrator. Give work to the workers with mail_send, collect their results with mail_read, and check each result against its brief.";
 const JOB_LIST: &str = "orchestrator (orchestrator), worker-1 (worker), elena";
 fn worker_job(o: &str) -> String {
     format!("Your job: worker. Take your work from {o} by mail, do it through your zygo-<role> subagents, and send the result to {o} with mail_send.")
@@ -602,7 +598,8 @@ fn job_orchestrator_text_gets_the_orchestrator_sentence() {
 #[test] // R§9.3: no orchestrator in the workspace
 fn job_worker_with_no_orchestrator_names_the_member_that_gave_you_the_work() {
     let ws = ws_jobs(&[(OWN, Some("worker-1"), Some("worker")), (PEER, Some("elena"), None)]);
-    let want = format!("{} {}", item8("you are `worker-1` in workspace `app`", "worker-1 (worker), elena"), worker_job("the member that gave you the work"));
+    let want =
+        format!("{} {}", item8("you are `worker-1` in workspace `app`", "worker-1 (worker), elena"), worker_job("the member that gave you the work"));
     assert_eq!(mail::session_item(&ws, OWN), Some(want));
 }
 
@@ -754,7 +751,17 @@ fn mail_item_absent_when_workspace_state_is_unreadable() {
 fn mail_item_holds_no_subject_or_body_text() {
     let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
     let ws = Store::open(&x.paths, WS_ID).read().unwrap().unwrap();
-    let r = zygo_workspace::mail::send(&x.paths, &ws, Some(PEER), "elena", "subj-7f3a", "body-9c1d", &zygo_config::MailConfig::default(), SystemTime::now()).unwrap();
+    let r = zygo_workspace::mail::send(
+        &x.paths,
+        &ws,
+        Some(PEER),
+        "elena",
+        "subj-7f3a",
+        "body-9c1d",
+        &zygo_config::MailConfig::default(),
+        SystemTime::now(),
+    )
+    .unwrap();
     assert_eq!(r.sent.len(), 1);
     let got = member_text(&x, &start("claude-code".parse::<Agent>().unwrap()));
     assert!(got.contains(&item8("you are `elena` in workspace `app`", "elena, kai")), "{got}");
@@ -859,8 +866,11 @@ fn claude_code_item_8_is_built_at_each_session_start() {
 #[test] // FX-9 Decision 3: an id that fails the `flag_path` rule, or no id, keeps the per-request build; nothing stored
 fn opencode_session_id_that_fails_the_rule_is_not_stored() {
     let no_id = || {
-        HookInput::parse("opencode".parse::<Agent>().unwrap(), br#"{"input": {"model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}"#)
-            .unwrap()
+        HookInput::parse(
+            "opencode".parse::<Agent>().unwrap(),
+            br#"{"input": {"model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}"#,
+        )
+        .unwrap()
     };
     let long = "a".repeat(65);
     for input in [oc("../x"), oc(""), oc(&long), no_id()] {

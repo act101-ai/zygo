@@ -1,10 +1,10 @@
 //! OS-42: runner dispatch under wrappers and unseen live output (O§7.6, O-C9).
 
-use zygo_results::Kind;
-use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
 use zygo_results::shape::command::parse;
+use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
 use zygo_results::shape::runner::{libtest, view};
 use zygo_results::shape::{self, ShapeInput, Shaped, Shaper, Step};
+use zygo_results::Kind;
 
 const WRAPPERS: [&str; 5] = ["make test", "just test", "npm test", "pnpm test", "yarn test"];
 
@@ -114,12 +114,7 @@ fn captured_cargo_lines_in_pytest_failures_stay() {
 #[test]
 fn libtest_lines_before_the_pytest_section_are_still_hidden() {
     let t = [L, A].concat();
-    let want = Shaped {
-        text: [L_VIEW, A].concat(),
-        steps: vec![Step::PassedTestsHidden],
-        shaper: Some(Shaper::Libtest),
-        size_view: false,
-    };
+    let want = Shaped { text: [L_VIEW, A].concat(), steps: vec![Step::PassedTestsHidden], shaper: Some(Shaper::Libtest), size_view: false };
     for cmd in WRAPPERS.into_iter().chain(["cargo test"]) {
         assert_eq!(run(&t, cmd), want, "{cmd}");
     }

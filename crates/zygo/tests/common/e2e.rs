@@ -40,8 +40,7 @@ pub fn text(b: &[u8]) -> String {
 
 /// A JSON file (as `workspace_member.rs:40-42`).
 pub fn json_file(p: &Path) -> Value {
-    serde_json::from_slice(&std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display())))
-        .unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    serde_json::from_slice(&std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
 /// Polls `f` every 20 ms until it is true or `bound` is over (as `workspace_member.rs:44-56`).
@@ -149,10 +148,8 @@ pub fn mock_upstream() -> (u16, Arc<Mutex<Vec<String>>>) {
             buf.extend_from_slice(&chunk[..n]);
             if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                 let head = String::from_utf8_lossy(&buf[..i]).to_ascii_lowercase();
-                let len = head
-                    .split("\r\n")
-                    .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
-                    .unwrap_or(0);
+                let len =
+                    head.split("\r\n").find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
                 *g.lock().unwrap() = head.split("\r\n").map(String::from).collect();
                 break (i + 4, len);
             }
@@ -165,11 +162,7 @@ pub fn mock_upstream() -> (u16, Arc<Mutex<Vec<String>>>) {
             buf.extend_from_slice(&chunk[..n]);
         }
         let reply = r#"{"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":1}}"#;
-        let _ = write!(
-            s,
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
-            reply.len()
-        );
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len());
     });
     (port, got)
 }
@@ -331,12 +324,7 @@ pub fn win(ws: &Workspace, i: usize) -> u32 {
 /// The key of the pane `index` of the `i`-th saved window.
 pub fn key_at(ws: &Workspace, i: usize, index: u32) -> String {
     let w = win(ws, i);
-    ws.panes
-        .iter()
-        .find(|p| p.window == w && p.index == index)
-        .unwrap_or_else(|| panic!("no pane {index} in window {w}: {:?}", ws.panes))
-        .key
-        .clone()
+    ws.panes.iter().find(|p| p.window == w && p.index == index).unwrap_or_else(|| panic!("no pane {index} in window {w}: {:?}", ws.panes)).key.clone()
 }
 
 /// The first member key, in key order, whose record matches `pred`.
@@ -404,11 +392,7 @@ pub fn window_count(h: &Harness, session: &str) -> usize {
 
 /// `#{pane_current_command}` of `pane`.
 pub fn cmd_of(h: &Harness, pane: &str) -> String {
-    h.server
-        .as_ref()
-        .unwrap()
-        .run(&["display-message", "-p", "-t", pane, "#{pane_current_command}"])
-        .unwrap_or_default()
+    h.server.as_ref().unwrap().run(&["display-message", "-p", "-t", pane, "#{pane_current_command}"]).unwrap_or_default()
 }
 
 /// Waits ([`BOUND`]) until `pane` runs `cmd`.
@@ -587,12 +571,7 @@ pub fn sig_masks(pid: i32) -> (u64, u64, u64) {
 
 /// Every entry named `pwned` under `dir`.
 pub fn pwned_under(dir: &Path) -> Vec<PathBuf> {
-    walkdir::WalkDir::new(dir)
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name() == "pwned")
-        .map(|e| e.path().to_path_buf())
-        .collect()
+    walkdir::WalkDir::new(dir).into_iter().filter_map(Result::ok).filter(|e| e.file_name() == "pwned").map(|e| e.path().to_path_buf()).collect()
 }
 
 // ---- E2 helpers (node E2, plan steps 2 and 3): added items only; no E1 item above is moved or changed ----
@@ -757,11 +736,8 @@ pub fn old_status_server(session: &str) -> u16 {
                     Ok(n) => buf.extend_from_slice(&chunk[..n]),
                 }
             }
-            let _ = write!(
-                s,
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            let _ =
+                write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         }
     });
     port
@@ -900,10 +876,7 @@ pub fn mail_send_cli(h: &Harness, to: &str, subject: &str, body: &str) -> String
     let o = cli(h, &["mail", "send", to, "--subject", subject, "--file", f.to_str().unwrap()], &[]);
     assert_eq!(o.status.code(), Some(0), "mail send: {}{}", text(&o.stdout), text(&o.stderr));
     let out = text(&o.stdout);
-    let id = out
-        .strip_prefix("sent ")
-        .and_then(|r| r.strip_suffix(&format!(" to {to}\n")))
-        .unwrap_or_else(|| panic!("mail send stdout: {out:?}"));
+    let id = out.strip_prefix("sent ").and_then(|r| r.strip_suffix(&format!(" to {to}\n"))).unwrap_or_else(|| panic!("mail send stdout: {out:?}"));
     assert_eq!(id.len(), 26, "{out:?}");
     id.to_string()
 }

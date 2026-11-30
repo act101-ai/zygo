@@ -13,7 +13,11 @@ use super::verbs::VerbCtx;
 use super::UsageError;
 
 fn on_off(b: bool) -> &'static str {
-    if b { "on" } else { "off" }
+    if b {
+        "on"
+    } else {
+        "off"
+    }
 }
 
 fn scope_text(s: Scope) -> &'static str {
@@ -28,7 +32,11 @@ fn scope_text(s: Scope) -> &'static str {
 }
 
 fn usage(s: &VerbSpec) -> String {
-    if s.args.is_empty() { s.name.to_string() } else { format!("{} {}", s.name, s.args) }
+    if s.args.is_empty() {
+        s.name.to_string()
+    } else {
+        format!("{} {}", s.name, s.args)
+    }
 }
 
 /// The current value of a verb with a setting. `compact` asks the session; C7 (`hide`) keeps its number out.

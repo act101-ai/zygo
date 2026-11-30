@@ -94,8 +94,7 @@ impl Catalog {
                 let dialects = if m.provider.is_empty() {
                     m.dialects.iter().copied().collect()
                 } else {
-                    let mut d: BTreeSet<Dialect> =
-                        m.provider.iter().filter(|p| p.enabled).flat_map(|p| p.dialects.iter().copied()).collect();
+                    let mut d: BTreeSet<Dialect> = m.provider.iter().filter(|p| p.enabled).flat_map(|p| p.dialects.iter().copied()).collect();
                     if d.contains(&Dialect::Openai) || d.contains(&Dialect::OpenaiChat) {
                         d.insert(Dialect::Anthropic);
                     }
@@ -350,7 +349,9 @@ impl Serialize for KeyRef {
 
 impl<'de> Deserialize<'de> for KeyRef {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        String::deserialize(d)?.parse().map_err(|_: String| serde::de::Error::invalid_value(serde::de::Unexpected::Other("another string"), &"env:<NAME> or keychain:<name>"))
+        String::deserialize(d)?
+            .parse()
+            .map_err(|_: String| serde::de::Error::invalid_value(serde::de::Unexpected::Other("another string"), &"env:<NAME> or keychain:<name>"))
     }
 }
 
@@ -697,14 +698,7 @@ pub struct MailConfig {
 
 impl Default for MailConfig {
     fn default() -> Self {
-        MailConfig {
-            keep: "30d".into(),
-            max_unread: 500,
-            wake_gap: "30s".into(),
-            host: None,
-            sync_gap: "60s".into(),
-            workspace: BTreeMap::new(),
-        }
+        MailConfig { keep: "30d".into(), max_unread: 500, wake_gap: "30s".into(), host: None, sync_gap: "60s".into(), workspace: BTreeMap::new() }
     }
 }
 
@@ -730,9 +724,7 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
 pub fn valid_mail_host(s: &str) -> bool {
     let b = s.as_bytes();
     let lower_digit = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
-    matches!(b.first(), Some(c) if lower_digit(c))
-        && b.len() <= 32
-        && b[1..].iter().all(|c| lower_digit(c) || *c == b'-')
+    matches!(b.first(), Some(c) if lower_digit(c)) && b.len() <= 32 && b[1..].iter().all(|c| lower_digit(c) || *c == b'-')
 }
 
 /// The mail sync branch form (mail sync design S§11): `^zygo/[a-z0-9][a-z0-9-]{0,31}$`.
@@ -785,12 +777,7 @@ pub fn sync_for(cfg: &Config, ws_name: &str) -> Result<SyncSettings, SyncOff> {
         return Err(SyncOff::BadHost);
     }
     let sync_gap = parse_sync_gap(&cfg.mail.sync_gap).ok_or(SyncOff::BadGap)?;
-    Ok(SyncSettings {
-        branch: branch.clone(),
-        remote: ws.remote.clone().unwrap_or_else(|| "origin".into()),
-        host: host.clone(),
-        sync_gap,
-    })
+    Ok(SyncSettings { branch: branch.clone(), remote: ws.remote.clone().unwrap_or_else(|| "origin".into()), host: host.clone(), sync_gap })
 }
 
 /// The loadout that needs no config (workspaces design W§11, AU45): one pane of the default client (`Agent::DEFAULT`)
@@ -869,12 +856,7 @@ pub struct WorkspaceConfig {
 
 impl Default for WorkspaceConfig {
     fn default() -> Self {
-        WorkspaceConfig {
-            default_loadout: BUILTIN_LOADOUT.into(),
-            drain_block_dispatch: true,
-            drain_timeout: "10m".into(),
-            pool: None,
-        }
+        WorkspaceConfig { default_loadout: BUILTIN_LOADOUT.into(), drain_block_dispatch: true, drain_timeout: "10m".into(), pool: None }
     }
 }
 

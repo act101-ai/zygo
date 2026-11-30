@@ -7,10 +7,10 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use zygo_core::{
-    Agent,
-    hook::{HookInput, guarded},
+    hook::{guarded, HookInput},
     session_dir::SessionDir,
     session_view::SessionView,
+    Agent,
 };
 use zygo_hooks::trim::{self, TrimOpts};
 
@@ -34,47 +34,20 @@ fn run_off_at(agent: Agent, input: &[u8], threshold: u64) -> Got {
     let t = tempfile::tempdir().unwrap();
     let dir = SessionDir::new(t.path().join("s"));
     dir.create().unwrap();
-    SessionView {
-        session: "sess-1".into(),
-        agent,
-        results: true,
-        shape: false,
-        trim_threshold_bytes: threshold,
-        ..Default::default()
-    }
-    .save(&dir)
-    .unwrap();
+    SessionView { session: "sess-1".into(), agent, results: true, shape: false, trim_threshold_bytes: threshold, ..Default::default() }
+        .save(&dir)
+        .unwrap();
     assert!(!SessionView::load(&dir).unwrap().shape);
     let db = t.path().join("usage.db");
-    let (out, code) = guarded(
-        &|b| {
-            trim::trim_in_with(
-                &HookInput::parse(agent, b)?,
-                &dir,
-                &db,
-                &TrimOpts::default(),
-            )
-        },
-        input,
-    );
+    let (out, code) = guarded(&|b| trim::trim_in_with(&HookInput::parse(agent, b)?, &dir, &db, &TrimOpts::default()), input);
     assert_eq!(code, 0);
     let ids: Vec<String> = std::fs::read_dir(dir.results())
-        .map(|d| {
-            d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-                .filter(|n| zygo_results::is_id(n))
-                .collect()
-        })
+        .map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| zygo_results::is_id(n)).collect())
         .unwrap_or_default();
     assert!(ids.len() <= 1, "{ids:?}");
     match ids.first() {
-        Some(id) => Got {
-            stdout: mask(&out, id),
-            stored: Some(std::fs::read(dir.results().join(id)).unwrap()),
-        },
-        None => Got {
-            stdout: out,
-            stored: None,
-        },
+        Some(id) => Got { stdout: mask(&out, id), stored: Some(std::fs::read(dir.results().join(id)).unwrap()) },
+        None => Got { stdout: out, stored: None },
     }
 }
 
@@ -82,14 +55,8 @@ fn run_off_at(agent: Agent, input: &[u8], threshold: u64) -> Got {
 /// before masking.
 fn mask(out: &str, id: &str) -> String {
     assert_ne!(id, ZERO_ID, "the stored id is the masked id");
-    assert!(
-        !out.contains(ZERO_ID),
-        "a result was stored as {id}, but the hook stdout names {ZERO_ID}: {out}"
-    );
-    assert!(
-        out.contains(id),
-        "a result was stored as {id}, but the hook stdout does not name it: {out}"
-    );
+    assert!(!out.contains(ZERO_ID), "a result was stored as {id}, but the hook stdout names {ZERO_ID}: {out}");
+    assert!(out.contains(id), "a result was stored as {id}, but the hook stdout does not name it: {out}");
     out.replace(id, ZERO_ID)
 }
 
@@ -112,13 +79,9 @@ fn compare(p: &Path, want: Option<&[u8]>, problems: &mut Vec<String>) {
     }
     match (want, std::fs::read(p).ok()) {
         (Some(w), Some(g)) if w == g.as_slice() => {}
-        (Some(_), Some(_)) => {
-            problems.push(format!("{}: differs from the hook result", p.display()))
-        }
+        (Some(_), Some(_)) => problems.push(format!("{}: differs from the hook result", p.display())),
         (Some(_), None) => problems.push(format!("{}: missing", p.display())),
-        (None, Some(_)) => {
-            problems.push(format!("{}: present, but nothing was stored", p.display()))
-        }
+        (None, Some(_)) => problems.push(format!("{}: present, but nothing was stored", p.display())),
         (None, None) => {}
     }
 }
@@ -143,10 +106,7 @@ fn check(rel: &str, got: &Got) -> Vec<String> {
 fn empty(rel: &str, got: &Got) -> Vec<String> {
     let mut p = vec![];
     if !got.stdout.is_empty() {
-        p.push(format!(
-            "{rel}: PostToolUseFailure gave stdout {:?}",
-            got.stdout
-        ));
+        p.push(format!("{rel}: PostToolUseFailure gave stdout {:?}", got.stdout));
     }
     if got.stored.is_some() {
         p.push(format!("{rel}: PostToolUseFailure stored a result"));
@@ -169,10 +129,7 @@ fn shape_off_shaping_cases_match_goldens() {
     let mut p = vec![];
     for c in &cases {
         let rel = format!("shaping/{}/{}", c.shaper, c.name);
-        let got = run_off(
-            agent_of(c),
-            &serde_json::to_vec(&shaping::hook_input(c)).unwrap(),
-        );
+        let got = run_off(agent_of(c), &serde_json::to_vec(&shaping::hook_input(c)).unwrap());
         if c.meta["event"] == "PostToolUseFailure" {
             p.extend(empty(&rel, &got));
             continue;
@@ -190,18 +147,13 @@ fn shape_off_shaping_cases_match_goldens() {
 
 /// A `*.json` file of `fixtures/claude-code/hooks/` whose stem has `Bash` as its second `-` field.
 fn is_bash_fixture(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e == "json")
-        && p.file_stem().unwrap().to_string_lossy().split('-').nth(1) == Some("Bash")
+    p.extension().is_some_and(|e| e == "json") && p.file_stem().unwrap().to_string_lossy().split('-').nth(1) == Some("Bash")
 }
 
 /// The Bash fixtures of `fixtures/claude-code/hooks/`, sorted.
 fn bash_fixtures() -> Vec<PathBuf> {
     let dir = shaping::repo().join("fixtures/claude-code/hooks");
-    let mut files: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| is_bash_fixture(p))
-        .collect();
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| is_bash_fixture(p)).collect();
     files.sort();
     files
 }
@@ -227,14 +179,8 @@ fn shape_off_claude_code_bash_fixtures_match_goldens() {
 
 #[test]
 fn shape_off_opencode_after_bash_matches_golden() {
-    let input = std::fs::read(
-        shaping::repo().join("fixtures/opencode/plugin-hooks/tool.execute.after-bash.json"),
-    )
-    .unwrap();
-    let p = check(
-        "opencode/tool.execute.after-bash",
-        &run_off("opencode".parse::<Agent>().unwrap(), &input),
-    );
+    let input = std::fs::read(shaping::repo().join("fixtures/opencode/plugin-hooks/tool.execute.after-bash.json")).unwrap();
+    let p = check("opencode/tool.execute.after-bash", &run_off("opencode".parse::<Agent>().unwrap(), &input));
     assert!(p.is_empty(), "{}", p.join("\n"));
 }
 
@@ -242,10 +188,7 @@ fn shape_off_opencode_after_bash_matches_golden() {
 /// over the trim threshold.
 #[test]
 fn shape_off_failure_cases_over_threshold_give_nothing() {
-    let cases: Vec<_> = shaping::cases(None)
-        .into_iter()
-        .filter(|c| c.meta["event"] == "PostToolUseFailure")
-        .collect();
+    let cases: Vec<_> = shaping::cases(None).into_iter().filter(|c| c.meta["event"] == "PostToolUseFailure").collect();
     assert!(!cases.is_empty());
     let mut p = vec![];
     for c in &cases {
@@ -269,10 +212,7 @@ fn golden_rels() -> BTreeSet<String> {
     for f in bash_fixtures() {
         let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
         if v["hook_event_name"] != "PostToolUseFailure" {
-            s.insert(format!(
-                "claude-code/{}",
-                f.file_stem().unwrap().to_string_lossy()
-            ));
+            s.insert(format!("claude-code/{}", f.file_stem().unwrap().to_string_lossy()));
         }
     }
     s.insert("opencode/tool.execute.after-bash".into());
@@ -286,11 +226,7 @@ fn files_under(root: &Path, dir: &Path, out: &mut Vec<String>) {
         if p.is_dir() {
             files_under(root, &p, out);
         } else {
-            let rel = p
-                .strip_prefix(root)
-                .unwrap()
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned());
+            let rel = p.strip_prefix(root).unwrap().components().map(|c| c.as_os_str().to_string_lossy().into_owned());
             out.push(rel.collect::<Vec<_>>().join("/"));
         }
     }
@@ -310,10 +246,7 @@ fn shape_off_goldens_are_unshaped_and_not_stale() {
         if !want.contains(dir) || !matches!(name, "hook_stdout" | "stored") {
             p.push(format!("{GOLDEN}/{f}: no input maps to it (stale golden)"));
         }
-        if name == "hook_stdout"
-            && String::from_utf8_lossy(&std::fs::read(Path::new(GOLDEN).join(f)).unwrap())
-                .contains(SHAPED)
-        {
+        if name == "hook_stdout" && String::from_utf8_lossy(&std::fs::read(Path::new(GOLDEN).join(f)).unwrap()).contains(SHAPED) {
             p.push(format!("{GOLDEN}/{f}: holds `{SHAPED}`"));
         }
     }

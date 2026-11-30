@@ -19,14 +19,7 @@ pub struct Features {
 
 impl Default for Features {
     fn default() -> Self {
-        Features {
-            results: true,
-            work_units: true,
-            compact_tool: true,
-            workspace_tool: false,
-            mail: true,
-            redaction: RedactionFeatures::default(),
-        }
+        Features { results: true, work_units: true, compact_tool: true, workspace_tool: false, mail: true, redaction: RedactionFeatures::default() }
     }
 }
 

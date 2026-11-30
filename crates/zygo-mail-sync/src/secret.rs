@@ -1,7 +1,7 @@
 //! The secret pass on one message before it leaves the machine (S§8.6, S-G4).
 use serde_json::Value;
-use std::path::Path;
 use std::collections::BTreeSet;
+use std::path::Path;
 use zygo_config::schema::{Action, RedactionConfig};
 use zygo_redact::act_lite_store::{read_with, store_path, Lookup};
 use zygo_redact::cache::{CachePool, SessionCache, SESSION_CAP_BYTES};

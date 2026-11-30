@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use anyhow::{Context, bail};
+use anyhow::{bail, Context};
 use serde::Deserialize;
 use zygo_core::file_lock::{FileLock, Mode};
 
@@ -41,9 +41,7 @@ fn hex64(s: &str) -> bool {
 
 impl File {
     fn has(&self, ws_id: &str, digest: &str) -> bool {
-        self.workspace
-            .iter()
-            .any(|e| e.id == ws_id && e.digest == digest)
+        self.workspace.iter().any(|e| e.id == ws_id && e.digest == digest)
     }
 }
 
@@ -70,15 +68,9 @@ pub fn approve_workspace_in(file: &Path, ws_id: &str, digest: &str) -> anyhow::R
     if !hex64(digest) {
         bail!("digest is not 64 lower-case hex characters");
     }
-    let dir = file
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
-    let name = file
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lock_path = dir.join(format!("{name}.lock"));
     let lock_file = std::fs::OpenOptions::new()
         .read(true)
@@ -94,8 +86,7 @@ pub fn approve_workspace_in(file: &Path, ws_id: &str, digest: &str) -> anyhow::R
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| file.display().to_string()),
     };
-    let parsed = toml::from_str::<File>(&text)
-        .with_context(|| format!("{}: invalid approvals file", file.display()))?;
+    let parsed = toml::from_str::<File>(&text).with_context(|| format!("{}: invalid approvals file", file.display()))?;
     if parsed.has(ws_id, digest) {
         return Ok(Stored::AlreadyPresent);
     }
@@ -108,13 +99,8 @@ pub fn approve_workspace_in(file: &Path, ws_id: &str, digest: &str) -> anyhow::R
     if !out.is_empty() {
         out.push('\n');
     }
-    out.push_str(&format!(
-        "[[workspace]]\nid = {}\ndigest = {}\n",
-        q(ws_id),
-        q(digest)
-    ));
-    toml::from_str::<File>(&out)
-        .with_context(|| format!("{}: workspace is not an array of tables", file.display()))?;
+    out.push_str(&format!("[[workspace]]\nid = {}\ndigest = {}\n", q(ws_id), q(digest)));
+    toml::from_str::<File>(&out).with_context(|| format!("{}: workspace is not an array of tables", file.display()))?;
 
     let tmp = dir.join(format!(".{name}.{}.tmp", zygo_core::ids::ulid()));
     write_replace(&tmp, &out, file, |from, to| std::fs::rename(from, to))?;
@@ -123,17 +109,9 @@ pub fn approve_workspace_in(file: &Path, ws_id: &str, digest: &str) -> anyhow::R
 }
 
 /// Writes `out` to the new file `tmp`, `fsync`, then `rename(tmp, file)`; on any error `tmp` is removed.
-fn write_replace(
-    tmp: &Path,
-    out: &str,
-    file: &Path,
-    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
-) -> anyhow::Result<()> {
+fn write_replace(tmp: &Path, out: &str, file: &Path, rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>) -> anyhow::Result<()> {
     let res = (|| -> std::io::Result<()> {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(tmp)?;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(tmp)?;
         f.write_all(out.as_bytes())?;
         f.sync_all()?;
         rename(tmp, file)
@@ -163,10 +141,7 @@ mod tests {
         });
         assert!(r.is_err());
         assert_eq!(std::fs::read(&file).unwrap(), b"# before\n");
-        let names: Vec<_> = std::fs::read_dir(t.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
+        let names: Vec<_> = std::fs::read_dir(t.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["approvals.toml"]);
     }
 }

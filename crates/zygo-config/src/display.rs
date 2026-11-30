@@ -24,7 +24,9 @@ fn is_local(s: &str) -> bool {
 ///    ` git+https://u:T@h/o` -> `h/o`. Any `@` counts, so a path `@` can mangle the host (`https://h/o/r@v1` -> `https://v1`); a mangled host leaks nothing;
 /// 3. else `s` is returned unchanged (`github:o/r`, empty).
 pub fn display_source(s: &str) -> String {
-    if is_local(s) { return s.to_string(); }
+    if is_local(s) {
+        return s.to_string();
+    }
     let Some(at) = s.rfind('@') else { return s.to_string() };
     let keep = s.find("://").filter(|&p| p + 3 <= at && valid_scheme(&s[..p])).map_or(0, |p| p + 3);
     format!("{}{}", &s[..keep], &s[at + 1..])
@@ -50,7 +52,9 @@ impl EscapedLines {
     }
 }
 impl std::fmt::Display for EscapedLines {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) }
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 impl std::error::Error for EscapedLines {}
 

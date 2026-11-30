@@ -123,10 +123,8 @@ pub fn request(req: &Value, t: &Target, facts: Option<&Facts>) -> Result<(Value,
     if verbosity.is_some_and(|v| !matches!(v.as_str(), Some("low" | "medium" | "high"))) {
         return Err(bad("text.verbosity must be one of low, medium, high"));
     }
-    let format = text_obj
-        .map(|x| typed(x, "format", "an object", Value::is_object).map_err(|_| bad("text.format must be an object")))
-        .transpose()?
-        .flatten();
+    let format =
+        text_obj.map(|x| typed(x, "format", "an object", Value::is_object).map_err(|_| bad("text.format must be an object"))).transpose()?.flatten();
     let (output_format, format_codes) = output_format(format)?;
     typed(req, "parallel_tool_calls", "a boolean", Value::is_boolean)?;
     let mut scalars = Vec::new();
@@ -278,9 +276,10 @@ fn field<'a>(it: &'a Value, ty: &str, k: &str) -> Result<&'a str, ZygoError> {
 /// The client's `max_output_tokens`, else the catalog's (obligation 7).
 fn max_tokens(req: &Value, facts: Option<&Facts>) -> Result<u64, ZygoError> {
     match req.get("max_output_tokens") {
-        None | Some(Value::Null) => facts.map(|f| f.max_output_tokens).filter(|&n| n > 0).ok_or_else(|| {
-            bad("max_output_tokens is required: the model's catalog states no max_output_tokens")
-        }),
+        None | Some(Value::Null) => facts
+            .map(|f| f.max_output_tokens)
+            .filter(|&n| n > 0)
+            .ok_or_else(|| bad("max_output_tokens is required: the model's catalog states no max_output_tokens")),
         Some(v) => v.as_u64().filter(|&n| n > 0).ok_or_else(|| bad("max_output_tokens must be a positive integer")),
     }
 }
@@ -289,7 +288,11 @@ fn max_tokens(req: &Value, facts: Option<&Facts>) -> Result<u64, ZygoError> {
 /// `other` (a code is one header value; a newline, comma or colon would break or forge one).
 fn code_type(ty: &str) -> &str {
     let ok = (1..=32).contains(&ty.len()) && ty.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    if ok { ty } else { "other" }
+    if ok {
+        ty
+    } else {
+        "other"
+    }
 }
 
 /// What the translation removed or changed, for the adjustment codes.
@@ -574,11 +577,8 @@ fn tools(req: &Value, d: &mut Drops) -> Result<Vec<Value>, ZygoError> {
             "function" => parameters(tool),
             "custom" => {
                 let mut input = json!({"type":"string"});
-                if let Some(def) = tool
-                    .get("format")
-                    .filter(|f| s(f, "type") == Some("grammar"))
-                    .and_then(|f| f.get("definition"))
-                    .filter(|v| v.is_string())
+                if let Some(def) =
+                    tool.get("format").filter(|f| s(f, "type") == Some("grammar")).and_then(|f| f.get("definition")).filter(|v| v.is_string())
                 {
                     input["description"] = def.clone();
                 }
@@ -612,16 +612,12 @@ fn adjacency(messages: &[(&'static str, Vec<Value>)]) -> Result<(), ZygoError> {
             return Err(bad("input: a reasoning item follows a tool call in the same assistant turn"));
         }
         let answered = |id: &str| match messages.get(i + 1) {
-            Some(("user", next)) => {
-                next.iter().any(|b| s(b, "type") == Some("tool_result") && s(b, "tool_use_id") == Some(id))
-            }
+            Some(("user", next)) => next.iter().any(|b| s(b, "type") == Some("tool_result") && s(b, "tool_use_id") == Some(id)),
             _ => false,
         };
         let ids = content.iter().filter(|b| s(b, "type") == Some("tool_use")).filter_map(|b| s(b, "id"));
         if !ids.into_iter().all(answered) {
-            return Err(bad(
-                "input: each tool call's output must come in the next user turn, before other assistant content",
-            ));
+            return Err(bad("input: each tool call's output must come in the next user turn, before other assistant content"));
         }
     }
     Ok(())
@@ -653,9 +649,7 @@ fn tool_choice(req: &Value, tools: &[Value], kinds: &HashMap<String, ToolKind>) 
             (None, Some(ty @ ("function" | "custom")), Some(name)) => {
                 let name = match v.get("namespace") {
                     None | Some(Value::Null) => name.to_owned(),
-                    Some(Value::String(_)) if ty == "custom" => {
-                        return Err(bad("tool_choice: a custom tool has no namespace"))
-                    }
+                    Some(Value::String(_)) if ty == "custom" => return Err(bad("tool_choice: a custom tool has no namespace")),
                     Some(Value::String(ns)) => {
                         let flat = flat_name(ns, name);
                         if kinds.get(&flat) != Some(&ToolKind::Namespaced(ns.clone(), name.to_owned())) {
@@ -745,9 +739,7 @@ fn table(req: &Value) -> Result<HashMap<String, ToolKind>, ZygoError> {
     }
     for it in list(req, "input") {
         match (s(it, "type"), s(it, "name"), s(it, "namespace")) {
-            (Some("function_call"), Some(n), Some(ns)) => {
-                add(flat_name(ns, n), ToolKind::Namespaced(ns.to_owned(), n.to_owned()))?
-            }
+            (Some("function_call"), Some(n), Some(ns)) => add(flat_name(ns, n), ToolKind::Namespaced(ns.to_owned(), n.to_owned()))?,
             (Some("function_call"), Some(n), None) if sent.contains(n) => {}
             (Some("function_call"), Some(n), None) => add(n.to_owned(), ToolKind::Function)?,
             (Some("custom_tool_call"), Some(n), _) => add(n.to_owned(), ToolKind::Custom)?,
@@ -802,10 +794,7 @@ impl Calls {
 
 /// A custom tool call's `input`: the string field `input` of the arguments, else the arguments as received.
 fn custom_input(args: &str) -> String {
-    serde_json::from_str::<Value>(args)
-        .ok()
-        .and_then(|v| s(&v, "input").map(str::to_owned))
-        .unwrap_or_else(|| args.to_owned())
+    serde_json::from_str::<Value>(args).ok().and_then(|v| s(&v, "input").map(str::to_owned)).unwrap_or_else(|| args.to_owned())
 }
 
 fn item_id(p: &str, ulid: &str, oi: usize) -> String {
@@ -931,15 +920,8 @@ const BLOCK_TOO_LONG: &str = "upstream content block too long";
 const CALL_TOO_LONG: &str = "upstream tool call too long";
 
 /// The Messages event types the encoder reads; any other (`ping` too) is dropped (stream obligation 7).
-const EVENTS: [&str; 7] = [
-    "message_start",
-    "content_block_start",
-    "content_block_delta",
-    "content_block_stop",
-    "message_delta",
-    "message_stop",
-    "error",
-];
+const EVENTS: [&str; 7] =
+    ["message_start", "content_block_start", "content_block_delta", "content_block_stop", "message_delta", "message_stop", "error"];
 
 /// A Messages body as one Response object (stream obligation 8), with its adjustment codes; the items are those of
 /// the stream's `output_item.done` events. A body holds whole blocks only, so each call in it is closed and kept,
@@ -986,7 +968,12 @@ enum Kind {
     Redacted,
     /// A tool call; `delta`: a non-empty `input_json_delta` came (until then the block's `text` holds the start's
     /// `input` as compact JSON).
-    Call { custom: bool, call_id: String, name: String, delta: bool },
+    Call {
+        custom: bool,
+        call_id: String,
+        name: String,
+        delta: bool,
+    },
 }
 
 /// The open content block: its Messages `index`, its item's `output_index` and id, and its held text, thinking,
@@ -1207,11 +1194,8 @@ impl Encoder {
     /// and `response.failed` names the largest held part.
     fn hold(&mut self, extra: [usize; 3], out: &mut Vec<SseEvent>) -> bool {
         let block = self.open.as_ref();
-        let [mut line, mut data, mut held] = [
-            self.buf.len() + extra[0],
-            self.data.as_ref().map_or(0, Vec::len) + extra[1],
-            block.map_or(0, Block::held) + extra[2],
-        ];
+        let [mut line, mut data, mut held] =
+            [self.buf.len() + extra[0], self.data.as_ref().map_or(0, Vec::len) + extra[1], block.map_or(0, Block::held) + extra[2]];
         if block.is_some_and(|b| matches!(b.kind, Kind::Call { .. })) {
             if extra[2] > 0 {
                 [line, data] = [0, 0];
@@ -1312,9 +1296,7 @@ impl Encoder {
             "message_stop" => {
                 // A call still open at a refusal gets no done events: dropped as on every other failure path (PC18
                 // `xt`, obligation 5). A call closed before it already reached the client.
-                if self.stop_reason.as_deref() == Some("refusal")
-                    && self.open.as_ref().is_some_and(|b| matches!(b.kind, Kind::Call { .. }))
-                {
+                if self.stop_reason.as_deref() == Some("refusal") && self.open.as_ref().is_some_and(|b| matches!(b.kind, Kind::Call { .. })) {
                     self.open = None;
                 }
                 self.close(out);

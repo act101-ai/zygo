@@ -13,7 +13,9 @@ const NEW: [&str; 11] = ["new", "--kind", "decision", "--title", "T", "--unit", 
 /// Sets mode 0o755 again on drop, also on a panic.
 struct Restore(PathBuf);
 impl Drop for Restore {
-    fn drop(&mut self) { let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755)); }
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+    }
 }
 /// `top/docs/decisions` with one file, then `top/rel` at mode 000. `None` (after a printed reason) when
 /// `docs/decisions` can still be listed (root).
@@ -30,7 +32,11 @@ fn locked(top: &Path, rel: &str) -> Option<Restore> {
     }
     Some(g)
 }
-struct Ran { code: i32, out: String, err: String }
+struct Ran {
+    code: i32,
+    out: String,
+    err: String,
+}
 fn run(top: &Path, args: &[&str]) -> Ran {
     let list = |_: &Path, _: &str, _: usize| Ok(vec![]);
     let checkout = || Some((top.to_path_buf(), top.join(".git")));
@@ -51,15 +57,20 @@ fn assert_cannot_read(rel: &str) {
         let r = run(&top, a);
         assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (1, "", CANNOT), "{a:?}");
     }
-    assert_eq!(report(&t.path().join("absent.db"), Some(&top), None, None).unwrap(),
-        "no work units\n\ndecision records: cannot read docs/decisions");
+    assert_eq!(report(&t.path().join("absent.db"), Some(&top), None, None).unwrap(), "no work units\n\ndecision records: cannot read docs/decisions");
     drop(g); // the mode is back, so the listing below can be read
     let names: Vec<_> = fs::read_dir(top.join("docs/decisions")).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(names, ["README.md"], "`new` wrote nothing");
 }
 
-#[test] fn decisions_at_mode_000_cannot_be_read() { assert_cannot_read("docs/decisions"); } // D§6.8 listing error
-#[test] fn docs_at_mode_000_cannot_be_read() { assert_cannot_read("docs"); }                // D§6.8 lstat error
+#[test]
+fn decisions_at_mode_000_cannot_be_read() {
+    assert_cannot_read("docs/decisions");
+} // D§6.8 listing error
+#[test]
+fn docs_at_mode_000_cannot_be_read() {
+    assert_cannot_read("docs");
+} // D§6.8 lstat error
 /// The operator verbs first lstat `docs/decisions` and stop only on `NotFound` (D§14 row 1). With `docs` at mode 000
 /// that lstat fails with a permission error, which must reach `cannot read` and not `no open records`.
 fn assert_operator_verbs_cannot_read(rel: &str) {
@@ -72,9 +83,17 @@ fn assert_operator_verbs_cannot_read(rel: &str) {
         assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (1, "", CANNOT), "{a:?}");
     }
 }
-#[test] fn operator_verbs_with_decisions_at_mode_000() { assert_operator_verbs_cannot_read("docs/decisions"); }
-#[test] fn operator_verbs_with_docs_at_mode_000() { assert_operator_verbs_cannot_read("docs"); } // first lstat fails
-#[test] fn regular_file_is_still_not_a_directory() {                                       // D§6.8 case 1
+#[test]
+fn operator_verbs_with_decisions_at_mode_000() {
+    assert_operator_verbs_cannot_read("docs/decisions");
+}
+#[test]
+fn operator_verbs_with_docs_at_mode_000() {
+    assert_operator_verbs_cannot_read("docs");
+} // first lstat fails
+#[test]
+fn regular_file_is_still_not_a_directory() {
+    // D§6.8 case 1
     let t = tempfile::tempdir().unwrap();
     let top = t.path().join("repo");
     fs::create_dir_all(top.join("docs")).unwrap();

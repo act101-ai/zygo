@@ -76,7 +76,11 @@ fn schema(properties: Value, required: &[&str]) -> Value {
 }
 
 fn load(dir: &Path, args: &Value) -> Result<Stored, ToolError> {
-    let id = args.get("id").and_then(Value::as_str).filter(|id| is_id(id)).ok_or_else(|| ToolError::InvalidParams("id must be a result id".to_string()))?;
+    let id = args
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| is_id(id))
+        .ok_or_else(|| ToolError::InvalidParams("id must be a result id".to_string()))?;
     Store::get(dir, id).map_err(|e| ToolError::Failed(e.to_string()))
 }
 
@@ -98,7 +102,8 @@ impl Tool for ResultView {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "result_view".to_string(),
-            description: "Read lines of a stored tool output. `lines` is a range such as \"61-120\" (at most 400 lines per call; default \"1-400\").".to_string(),
+            description: "Read lines of a stored tool output. `lines` is a range such as \"61-120\" (at most 400 lines per call; default \"1-400\")."
+                .to_string(),
             input_schema: schema(json!({"id": {"type": "string"}, "lines": {"type": "string"}}), &["id"]),
         }
     }
@@ -106,7 +111,9 @@ impl Tool for ResultView {
         let stored = load(&self.dir, &args)?;
         let (first, last) = match args.get("lines") {
             None => (1, zygo_results::store::MAX_RANGE_LINES),
-            Some(v) => v.as_str().and_then(parse_range).ok_or_else(|| ToolError::InvalidParams("lines must be a range such as \"61-120\"".to_string()))?,
+            Some(v) => {
+                v.as_str().and_then(parse_range).ok_or_else(|| ToolError::InvalidParams("lines must be a range such as \"61-120\"".to_string()))?
+            }
         };
         let text = stored.range(first, last).map_err(ToolError::InvalidParams)?;
         Ok(reply(&self.rb, &stored, "result_view", text))
@@ -122,7 +129,9 @@ impl Tool for ResultSearch {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "result_search".to_string(),
-            description: "Search a stored tool output with a Rust regex. Returns at most 50 matches, each with its line number and one line of context.".to_string(),
+            description:
+                "Search a stored tool output with a Rust regex. Returns at most 50 matches, each with its line number and one line of context."
+                    .to_string(),
             input_schema: schema(json!({"id": {"type": "string"}, "pattern": {"type": "string"}}), &["id", "pattern"]),
         }
     }

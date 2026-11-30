@@ -17,7 +17,9 @@ fn constants_have_the_spec_values() {
 }
 
 /// The answer to an object-id argument that is not 40 or 64 lower-case hex.
-fn refused<T>() -> Result<T, BranchError> { Err(BranchError::Refused("object id")) }
+fn refused<T>() -> Result<T, BranchError> {
+    Err(BranchError::Refused("object id"))
+}
 
 #[test]
 fn object_id_arguments_refuse_option_like_values() {
@@ -88,8 +90,7 @@ fn fetch_never_reads_the_remote_as_an_option() {
     let r = Remote::new();
     let m = Machine::new(&r);
     let spy = spy(r.dir.path(), "git-upload-pack");
-    assert_eq!(fetch(&m.root, &format!("--upload-pack={spy}"), "zygo/mail", far()),
-        Err(BranchError::Git(RunError::Failed, "fetch")));
+    assert_eq!(fetch(&m.root, &format!("--upload-pack={spy}"), "zygo/mail", far()), Err(BranchError::Git(RunError::Failed, "fetch")));
     assert!(!r.dir.path().join("spy-ran").exists());
 }
 
@@ -117,9 +118,10 @@ fn bootstrap_makes_one_marker_root_and_the_worktree() {
     let m = Machine::new(&r);
     let rt = bootstrap(&m.root, &m.wt, far()).unwrap();
     let b = blob(&m.root, b"1\n");
-    assert_eq!(entries(&m.wt, &rt, None), vec![Entry {
-        mode: "100644".into(), kind: "blob".into(), id: b.clone(), size: Some(2), path: "ZYGO-MAIL".into(),
-    }]);
+    assert_eq!(
+        entries(&m.wt, &rt, None),
+        vec![Entry { mode: "100644".into(), kind: "blob".into(), id: b.clone(), size: Some(2), path: "ZYGO-MAIL".into() }]
+    );
     assert_eq!(cat(&m.wt, &b, 2, far()), Ok(b"1\n".to_vec()));
     assert_eq!(git(&m.root, &["rev-list", "--parents", "-n1", &rt]), rt);
     let mktree = git_in(&m.root, &["mktree"], format!("100644 blob {b}\tZYGO-MAIL\n").as_bytes());
@@ -158,14 +160,15 @@ fn ls_passes_hostile_names_as_data() {
     let root = &m.root;
     let b = blob(root, b"1\n");
     let long = [b'x'; 300];
-    let inner = tree_literally(root, &[("100644", b"..", &b), ("100644", b"a\tb", &b), ("100644", b"a\nb", &b),
-        ("100644", &long, &b), ("100644", b"\xff\xfe", &b)]);
+    let inner = tree_literally(
+        root,
+        &[("100644", b"..", &b), ("100644", b"a\tb", &b), ("100644", b"a\nb", &b), ("100644", &long, &b), ("100644", b"\xff\xfe", &b)],
+    );
     let top = tree_literally(root, &[("100644", b"ZYGO-MAIL", &b), ("40000", b"bob@b", &inner)]);
     let c = commit_tree(root, &top, None);
     assert_eq!(ensure_worktree(root, &m.wt, &c, far()), Ok(()));
     let paths: Vec<String> = entries(&m.wt, &c, Some("bob@b/")).into_iter().map(|e| e.path).collect();
-    assert_eq!(paths, ["bob@b/..".to_string(), "bob@b/a\tb".into(), "bob@b/a\nb".into(),
-        format!("bob@b/{}", "x".repeat(300))]);
+    assert_eq!(paths, ["bob@b/..".to_string(), "bob@b/a\tb".into(), "bob@b/a\nb".into(), format!("bob@b/{}", "x".repeat(300))]);
     assert_eq!(names(&m.wt), [".git"]);
 }
 
@@ -234,10 +237,17 @@ fn two_commits(m: &Machine) -> (String, String) {
     std::fs::create_dir_all(m.root.join(".git/info")).unwrap();
     std::fs::write(m.root.join(".git/info/attributes"), "* text eol=crlf\n").unwrap();
     let rt = bootstrap(&m.root, &m.wt, far()).unwrap();
-    let c1 = commit(&m.wt, &rt, Some(&rt), &[
-        Change::Add { path: MSG_PATH.into(), bytes: b"{\"a\":1}\n".to_vec() },
-        Change::Add { path: "registry/a.json".into(), bytes: b"r\r\n".to_vec() },
-    ], far()).unwrap();
+    let c1 = commit(
+        &m.wt,
+        &rt,
+        Some(&rt),
+        &[
+            Change::Add { path: MSG_PATH.into(), bytes: b"{\"a\":1}\n".to_vec() },
+            Change::Add { path: "registry/a.json".into(), bytes: b"r\r\n".to_vec() },
+        ],
+        far(),
+    )
+    .unwrap();
     (rt, c1)
 }
 
@@ -266,8 +276,7 @@ fn commit_applies_adds_and_removes_on_base() {
 /// The bytes of each `path` in `c`, read by one `git cat-file --batch`.
 fn blobs(cwd: &std::path::Path, c: &str, paths: &[String]) -> Vec<Vec<u8>> {
     let input: String = paths.iter().map(|p| format!("{c}:{p}\n")).collect();
-    let mut o = plain(cwd).args(["cat-file", "--batch"]).stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut o = plain(cwd).args(["cat-file", "--batch"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
     std::io::Write::write_all(&mut o.stdin.take().unwrap(), input.as_bytes()).unwrap();
     let out = o.wait_with_output().unwrap().stdout;
     let (mut rest, mut got) = (&out[..], Vec::new());
@@ -288,8 +297,7 @@ fn commit_of_450_adds_and_3_removes_keeps_the_last_change_of_each_path() {
     let r = Remote::new();
     let m = Machine::new(&r);
     let (_, c1) = two_commits(&m);
-    let olds: Vec<Change> = (0..5).map(|i| Change::Add { path: format!("old/{i}"), bytes: format!("old {i}\n").into_bytes() })
-        .collect();
+    let olds: Vec<Change> = (0..5).map(|i| Change::Add { path: format!("old/{i}"), bytes: format!("old {i}\n").into_bytes() }).collect();
     let base = commit(&m.wt, &c1, Some(&c1), &olds, far()).unwrap();
     let body = |i: usize| format!("{{\"n\":{i}}}\r\n").into_bytes();
     let mut changes: Vec<Change> = (0..450).map(|i| Change::Add { path: format!("new/{i:03}"), bytes: body(i) }).collect();
@@ -307,8 +315,7 @@ fn commit_of_450_adds_and_3_removes_keeps_the_last_change_of_each_path() {
         ("old/3".into(), b"again\n".to_vec()),
         ("old/4".into(), b"old 4\n".to_vec()),
     ];
-    want.extend((0..450).filter(|&i| i != 7)
-        .map(|i| (format!("new/{i:03}"), if i == 8 { b"second\n".to_vec() } else { body(i) })));
+    want.extend((0..450).filter(|&i| i != 7).map(|i| (format!("new/{i:03}"), if i == 8 { b"second\n".to_vec() } else { body(i) })));
     want.sort();
     let got = files(&m.root, &c);
     assert_eq!(got, want.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>());
@@ -318,7 +325,9 @@ fn commit_of_450_adds_and_3_removes_keeps_the_last_change_of_each_path() {
 }
 
 /// A 97-character message path, the longest that `<name>@<host>/<ULID>.json` makes (name and host 32 each).
-fn long_path(i: usize) -> String { format!("{}@{}/{i:026}.json", "n".repeat(32), "h".repeat(32)) }
+fn long_path(i: usize) -> String {
+    format!("{}@{}/{i:026}.json", "n".repeat(32), "h".repeat(32))
+}
 
 /// The adds of `long_path(i)` = `long <i>\n` for `i` in `range`.
 fn long_adds(range: std::ops::Range<usize>) -> Vec<Change> {
@@ -387,8 +396,7 @@ fn commit_without_parent_is_a_root() {
     let (_, c1) = two_commits(&m);
     let c3 = commit(&m.wt, &c1, None, &[], far()).unwrap();
     assert_eq!(git(&m.root, &["rev-list", "--parents", "-n1", &c3]), c3);
-    assert_eq!(git(&m.root, &["rev-parse", &format!("{c3}^{{tree}}")]),
-        git(&m.root, &["rev-parse", &format!("{c1}^{{tree}}")]));
+    assert_eq!(git(&m.root, &["rev-parse", &format!("{c3}^{{tree}}")]), git(&m.root, &["rev-parse", &format!("{c1}^{{tree}}")]));
 }
 
 #[test]
@@ -409,16 +417,18 @@ fn commit_neither_signs_nor_prompts() {
     let ctl = tempfile::TempDir::new().unwrap();
     git(ctl.path(), &["init", "-q"]);
     let n0 = gpg_calls();
-    let o = plain(ctl.path()).args(["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "--allow-empty",
-        "-m", "x"]).stdin(std::process::Stdio::null()).output().unwrap();
+    let o = plain(ctl.path())
+        .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "--allow-empty", "-m", "x"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
     assert!(!o.status.success());
     assert_eq!(gpg_calls(), n0 + 1);
     let r = Remote::new();
     let m = Machine::new(&r);
     let n = gpg_calls();
     let rt = bootstrap(&m.root, &m.wt, far()).unwrap();
-    let c = commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: "registry/a.json".into(), bytes: b"r\n".to_vec() }],
-        far()).unwrap();
+    let c = commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: "registry/a.json".into(), bytes: b"r\n".to_vec() }], far()).unwrap();
     assert_eq!(gpg_calls(), n);
     for id in [rt, c] {
         let raw = git(&m.root, &["cat-file", "commit", &id]);
@@ -451,14 +461,23 @@ fn classify_reads_only_the_target_ref_line() {
     let failed = Pushed::Other("push failed".into());
     let rejected = Pushed::Other("push rejected".into());
     for flag in ["*", " ", "+", "="] {
-        assert_eq!(classify(true, format!("{flag}\tC:refs/heads/zygo/mail\t[new branch]\nDone\n").as_bytes(), "zygo/mail", 1),
-            Pushed::Accepted, "flag {flag:?}");
+        assert_eq!(
+            classify(true, format!("{flag}\tC:refs/heads/zygo/mail\t[new branch]\nDone\n").as_bytes(), "zygo/mail", 1),
+            Pushed::Accepted,
+            "flag {flag:?}"
+        );
     }
     assert_eq!(classify(false, b"!\tC:refs/heads/zygo/other\t[rejected] (fetch first)\n", "zygo/mail", 1), failed);
     assert_eq!(classify(false, b"!\tC:refs/heads/zygo/mail-2\t[rejected] (fetch first)\n", "zygo/mail", 1), failed);
-    assert_eq!(classify(false,
-        b"remote: [rejected] (fetch first)\n!\tC:refs/heads/zygo/mail\t[remote rejected] (pre-receive hook declined)\n",
-        "zygo/mail", 1), rejected);
+    assert_eq!(
+        classify(
+            false,
+            b"remote: [rejected] (fetch first)\n!\tC:refs/heads/zygo/mail\t[remote rejected] (pre-receive hook declined)\n",
+            "zygo/mail",
+            1
+        ),
+        rejected
+    );
     assert_eq!(classify(false, b"!\tC:refs/heads/zygo/mail\t[remote rejected] (fetch first)\n", "zygo/mail", 1), rejected);
     assert_eq!(classify(false, b"", "zygo/mail", 1), failed);
     assert_eq!(classify(false, b"*\tC:refs/heads/zygo/mail\t[new branch]\n", "zygo/mail", 1), failed);
@@ -478,8 +497,13 @@ fn classify_one_accept_and_one_reject_is_not_accepted() {
     let c = |ok: bool, out: String, urls: usize| classify(ok, out.as_bytes(), "zygo/mail", urls);
     for ok in [true, false] {
         // one URL accepted, the other did not: never Accepted, never Moved
-        for out in [format!("To a\n{accept}Done\nTo b\n{moved}Done\n"), format!("To b\n{moved}Done\nTo a\n{accept}Done\n"),
-            format!("{accept}{stale}"), format!("{accept}{server}"), format!("{server}{accept}")] {
+        for out in [
+            format!("To a\n{accept}Done\nTo b\n{moved}Done\n"),
+            format!("To b\n{moved}Done\nTo a\n{accept}Done\n"),
+            format!("{accept}{stale}"),
+            format!("{accept}{server}"),
+            format!("{server}{accept}"),
+        ] {
             assert_eq!(c(ok, out.clone(), 2), Pushed::Split, "ok {ok}: {out:?}");
         }
         assert_eq!(c(ok, format!("{moved}{stale}"), 2), Pushed::Moved, "ok {ok}");
@@ -508,8 +532,7 @@ fn push_to_two_urls_one_moved_is_split() {
     let r2 = r.mirror();
     push_urls(&m, &[&r.url, &r2.url]);
     let moved = advance(&r2, "zygo/mail");
-    let c1 = commit(&m.wt, &c0, Some(&c0), &[Change::Add { path: "registry/x.json".into(), bytes: b"{}\n".to_vec() }],
-        far()).unwrap();
+    let c1 = commit(&m.wt, &c0, Some(&c0), &[Change::Add { path: "registry/x.json".into(), bytes: b"{}\n".to_vec() }], far()).unwrap();
     assert_eq!(push(&m.wt, "origin", "zygo/mail", &c1, None, far()), Ok(Pushed::Split));
     assert_eq!((r.tip("zygo/mail"), r2.tip("zygo/mail")), (Some(c1), Some(moved)));
 }
@@ -525,8 +548,7 @@ fn push_with_a_missing_url_and_a_moved_one_is_other() {
     let missing = format!("file://{}/missing.git", r.dir.path().display());
     push_urls(&m, &[&r.url, &missing]);
     advance(&r, "zygo/mail");
-    let c1 = commit(&m.wt, &c0, Some(&c0), &[Change::Add { path: "registry/x.json".into(), bytes: b"{}\n".to_vec() }],
-        far()).unwrap();
+    let c1 = commit(&m.wt, &c0, Some(&c0), &[Change::Add { path: "registry/x.json".into(), bytes: b"{}\n".to_vec() }], far()).unwrap();
     assert_eq!(push(&m.wt, "origin", "zygo/mail", &c1, None, far()), Ok(Pushed::Other("push failed".into())));
 }
 
@@ -549,8 +571,7 @@ fn lease_push_taken_by_one_url_only_is_split() {
 /// roots are made in the same second.
 fn first(m: &Machine, who: &str) -> String {
     let rt = bootstrap(&m.root, &m.wt, far()).unwrap();
-    commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: format!("registry/{who}.json"), bytes: b"{}\n".to_vec() }],
-        far()).unwrap()
+    commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: format!("registry/{who}.json"), bytes: b"{}\n".to_vec() }], far()).unwrap()
 }
 
 #[test]
@@ -586,8 +607,7 @@ fn moved_under_a(a: &Machine, b: &Machine) -> (String, String) {
     assert_eq!(fetch(&a.wt, "origin", "zygo/mail", far()), Ok(Fetched::Tip(c1.clone())));
     assert_eq!(fetch(&b.root, "origin", "zygo/mail", far()), Ok(Fetched::Tip(c1.clone())));
     assert_eq!(ensure_worktree(&b.root, &b.wt, &c1, far()), Ok(()));
-    let c2 = commit(&b.wt, &c1, Some(&c1), &[Change::Add { path: "registry/b.json".into(), bytes: b"{}\n".to_vec() }],
-        far()).unwrap();
+    let c2 = commit(&b.wt, &c1, Some(&c1), &[Change::Add { path: "registry/b.json".into(), bytes: b"{}\n".to_vec() }], far()).unwrap();
     assert_eq!(push(&b.wt, "origin", "zygo/mail", &c2, None, far()), Ok(Pushed::Accepted));
     (c1, c2)
 }
@@ -640,8 +660,7 @@ fn push_never_reads_the_remote_as_an_option() {
     // test's spy ssh. Read as a remote after `--`, git blocks it as a strange pathname before any transport.
     assert_eq!(git(&m.root, &["config", "--global", "push.default"]), "matching");
     let n = ssh_calls();
-    assert_eq!(push(&m.wt, &format!("--receive-pack={spy}"), "zygo/mail", &c, None, far()),
-        Ok(Pushed::Other("push failed".into())));
+    assert_eq!(push(&m.wt, &format!("--receive-pack={spy}"), "zygo/mail", &c, None, far()), Ok(Pushed::Other("push failed".into())));
     assert_eq!(ssh_calls(), n);
     assert!(!r.dir.path().join("spy-ran").exists());
 }
@@ -657,8 +676,12 @@ fn push_to_a_missing_remote_is_other() {
 /// The state of the user checkout at `root`: the bytes of `.git/HEAD` and `.git/index`, its branches and tags, and
 /// its status.
 fn checkout_state(root: &std::path::Path) -> (Vec<u8>, Vec<u8>, String, String) {
-    (std::fs::read(root.join(".git/HEAD")).unwrap(), std::fs::read(root.join(".git/index")).unwrap(),
-        git(root, &["for-each-ref", "refs/heads", "refs/tags"]), git(root, &["--no-optional-locks", "status", "--porcelain"]))
+    (
+        std::fs::read(root.join(".git/HEAD")).unwrap(),
+        std::fs::read(root.join(".git/index")).unwrap(),
+        git(root, &["for-each-ref", "refs/heads", "refs/tags"]),
+        git(root, &["--no-optional-locks", "status", "--porcelain"]),
+    )
 }
 
 #[test]
@@ -668,8 +691,7 @@ fn index_only_steps_leave_the_user_checkout_and_the_worktree_folder_alone() {
     let before = checkout_state(&m.root);
     assert_eq!(fetch(&m.root, "origin", "zygo/mail", far()), Ok(Fetched::NoBranch));
     let rt = bootstrap(&m.root, &m.wt, far()).unwrap();
-    let c = commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: MSG_PATH.into(), bytes: b"{}\n".to_vec() }], far())
-        .unwrap();
+    let c = commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: MSG_PATH.into(), bytes: b"{}\n".to_vec() }], far()).unwrap();
     assert_eq!(push(&m.wt, "origin", "zygo/mail", &c, None, far()), Ok(Pushed::Accepted));
     assert_eq!(set_tracking(&m.wt, "origin", "zygo/mail", &c, far()), Ok(()));
     assert_eq!(checkout_state(&m.root), before);
@@ -741,8 +763,7 @@ fn ensure_worktree_recovers_a_folder_whose_admin_dir_is_gone() {
     assert_eq!(ensure_worktree(&m.root, &m.wt, &rt, far()), Ok(()));
     assert_eq!(git(&m.wt, &["rev-parse", "HEAD"]), rt);
     assert_eq!(names(&m.wt), [".git"]);
-    let c = commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: "registry/a.json".into(), bytes: b"{}\n".to_vec() }],
-        far()).unwrap();
+    let c = commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: "registry/a.json".into(), bytes: b"{}\n".to_vec() }], far()).unwrap();
     assert_eq!(git(&m.wt, &["rev-parse", "HEAD"]), c);
 }
 
@@ -764,8 +785,7 @@ fn object_temp_folder_is_private_and_left_clean() {
     let tmp = m.wt.parent().unwrap();
     assert_eq!(std::fs::metadata(tmp).unwrap().permissions().mode() & 0o777, 0o700);
     std::fs::write(tmp.join(".zygo-object-stale"), "x").unwrap();
-    commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: "registry/a.json".into(), bytes: b"{}\n".to_vec() }], far())
-        .unwrap();
+    commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: "registry/a.json".into(), bytes: b"{}\n".to_vec() }], far()).unwrap();
     assert!(!names(tmp).iter().any(|n| n.starts_with(".zygo-object")), "{:?}", names(tmp));
 }
 

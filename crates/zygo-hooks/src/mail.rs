@@ -13,7 +13,8 @@ use zygo_workspace::state::{MemberRecord, Workspace};
 const MAIL_TAIL: &str = "Send with mail_send (to a name, or `all`); read with mail_read; mail_list shows unread mail and the current members. zygo tells you when mail arrives: before your turn ends, at your next prompt, or with a wake line. Do not poll or wait for mail: end your turn, and you will be woken.";
 
 /// The job sentence of the orchestrator (workspace definition design R§9.3).
-const ORCHESTRATOR_JOB: &str = "Your job: orchestrator. Give work to the workers with mail_send, collect their results with mail_read, and check each result against its brief.";
+const ORCHESTRATOR_JOB: &str =
+    "Your job: orchestrator. Give work to the workers with mail_send, collect their results with mail_read, and check each result against its brief.";
 
 /// The `<orchestrator>` of the worker sentence when no member has the job `orchestrator` (R§9.3).
 const NO_ORCHESTRATOR: &str = "the member that gave you the work";

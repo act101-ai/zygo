@@ -1,11 +1,15 @@
-use std::process::{Command, Stdio};
 use serde_json::Value;
+use std::process::{Command, Stdio};
 use zygo_core::{session_dir::SessionDir, session_view::SessionView, Agent};
 
 mod common;
 
 #[derive(Clone, Copy)]
-enum View { None, CompactOff, Corrupt }
+enum View {
+    None,
+    CompactOff,
+    Corrupt,
+}
 
 fn run_mcp(agent: &str, config: &str, view: View, input: &str) -> (Option<i32>, Vec<Value>, String) {
     let d = tempfile::tempdir().unwrap();
@@ -18,16 +22,35 @@ fn run_mcp(agent: &str, config: &str, view: View, input: &str) -> (Option<i32>, 
         let sd = SessionDir::new(d.path().join("s"));
         sd.create().unwrap();
         match view {
-            View::CompactOff => SessionView { session: "s".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: None,
-                role_prompt: None, user_prompt: None, profile: None, profile_prompt: None, work_item: None, legend: vec![],
-                disabled_roles: vec![], work_units: true, results: true, compact_tool: false, navigation: false,
-                trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }.save(&sd).unwrap(),
+            View::CompactOff => SessionView {
+                session: "s".into(),
+                agent: "claude-code".parse::<Agent>().unwrap(),
+                main_role: "lead".into(),
+                effective_role: None,
+                role_prompt: None,
+                user_prompt: None,
+                profile: None,
+                profile_prompt: None,
+                work_item: None,
+                legend: vec![],
+                disabled_roles: vec![],
+                work_units: true,
+                results: true,
+                compact_tool: false,
+                navigation: false,
+                trim_threshold_bytes: 16384,
+                head_lines: 60,
+                tail_lines: 20,
+                ..Default::default()
+            }
+            .save(&sd)
+            .unwrap(),
             _ => std::fs::write(sd.view_json(), b"{broken").unwrap(),
         }
         cmd.env("ZYGO_SESSION_DIR", &sd.root);
     }
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    common::write_stdin(child.stdin.take().unwrap(), input.as_bytes());   // dropped here: EOF
+    common::write_stdin(child.stdin.take().unwrap(), input.as_bytes()); // dropped here: EOF
     let out = child.wait_with_output().unwrap();
     let lines = String::from_utf8(out.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     (out.status.code(), lines, String::from_utf8(out.stderr).unwrap())
@@ -57,9 +80,9 @@ fn binary_honours_config_session_view_and_agent() {
     assert_eq!(code, Some(0));
     assert_eq!(out[1]["result"]["tools"], serde_json::json!([]));
     assert_eq!(out[2]["error"]["code"], -32602);
-    let (_, out, _) = run_mcp("claude-code", "", View::CompactOff, SESSION);      // session view outranks config
+    let (_, out, _) = run_mcp("claude-code", "", View::CompactOff, SESSION); // session view outranks config
     let names: Vec<_> = out[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["result_view", "result_search", "result_tree", "work_begin", "work_verdict"]);     // view has results and work units on (N18, N24)
+    assert_eq!(names, ["result_view", "result_search", "result_tree", "work_begin", "work_verdict"]); // view has results and work units on (N18, N24)
     let (_, out, _) = run_mcp("opencode", "", View::None, SESSION);
     assert_eq!(out[1]["result"]["tools"], serde_json::json!([]));
 }

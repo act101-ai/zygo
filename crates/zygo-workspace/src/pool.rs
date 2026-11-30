@@ -8,7 +8,9 @@ use std::path::{Component, Path, PathBuf};
 const NOT_ABSOLUTE: &str = "must be absolute after ~ expansion";
 
 /// The home directory of the `~` rule: `HOME` (`USERPROFILE` on Windows) when it is absolute, else `std::env::home_dir`.
-pub fn home() -> Option<PathBuf> { home_in(|k| std::env::var_os(k)) }
+pub fn home() -> Option<PathBuf> {
+    home_in(|k| std::env::var_os(k))
+}
 
 /// `home` with the variables read through `var` (`zygo claude` reads them from the environment it builds for the agent).
 pub fn home_in(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -38,7 +40,9 @@ pub fn expand(pool: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn unreadable(e: io::Error) -> String { format!("not readable ({:?})", e.kind()) }
+fn unreadable(e: io::Error) -> String {
+    format!("not readable ({:?})", e.kind())
+}
 
 /// A link whose target is missing or that loops: skipped.
 fn broken(e: &io::Error) -> bool {

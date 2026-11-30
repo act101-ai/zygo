@@ -169,8 +169,7 @@ pub fn lock(dir: &Path, agent: &str) -> anyhow::Result<AgentLock> {
     check_agent(agent)?;
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let path = dir.join(format!("{agent}.lock"));
-    let f = private().read(true).write(true).create(true).truncate(false).open(&path)
-        .with_context(|| format!("opening {}", path.display()))?;
+    let f = private().read(true).write(true).create(true).truncate(false).open(&path).with_context(|| format!("opening {}", path.display()))?;
     let f = FileLock::lock(f, Mode::Exclusive).with_context(|| format!("locking {}", path.display()))?;
     Ok(AgentLock { _file: f, dir: dir.to_path_buf(), agent: agent.to_string() })
 }
@@ -225,9 +224,7 @@ impl AgentLock {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (0, Vec::new(), None),
             Err(e) => return Err(e.into()),
         };
-        let last = last_n(&end)
-            .or_else(|| tail_window(&path).and_then(|(_, b)| last_n(&b)))
-            .unwrap_or(0);
+        let last = last_n(&end).or_else(|| tail_window(&path).and_then(|(_, b)| last_n(&b))).unwrap_or(0);
         if last >= MAX_LINES {
             return Ok(None);
         }
@@ -239,8 +236,7 @@ impl AgentLock {
         if text.len() > MAX_LINE_BYTES {
             bail!("work log line over 1 KiB");
         }
-        let mut f = private().append(true).create(true).open(&path)
-            .with_context(|| format!("opening {}", path.display()))?;
+        let mut f = private().append(true).create(true).open(&path).with_context(|| format!("opening {}", path.display()))?;
         if last_byte.is_some_and(|b| b != b'\n') {
             f.write_all(b"\n")?;
             len += 1;

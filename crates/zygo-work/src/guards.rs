@@ -684,8 +684,7 @@ const TAG: Grammar = Grammar { valued: "mFu", optional: "n", long: &TAG_LONG, na
 /// `git merge` (FIX-21 round 2 F5): `-m`, `-F`, `-s`, `-X` take a value; `-S` an attached one.
 const MERGE: Grammar = Grammar { valued: "mFsX", optional: "S", long: &MERGE_LONG, names: &[('m', "message"), ('F', "file")] };
 /// `git commit-tree` (FIX-21 round 2 F5): `-p`, `-m`, `-F` take a value; `-S` an attached one.
-const COMMIT_TREE: Grammar =
-    Grammar { valued: "pmF", optional: "S", long: &[("gpg-sign", false)], names: &[('m', "message"), ('F', "file")] };
+const COMMIT_TREE: Grammar = Grammar { valued: "pmF", optional: "S", long: &[("gpg-sign", false)], names: &[('m', "message"), ('F', "file")] };
 /// `git notes add` and `git notes append` (FIX-21 round 2 F5): `-m`, `-F`, `-c`, `-C` take a value.
 const NOTES: Grammar = Grammar { valued: "mFcC", optional: "", long: &NOTES_LONG, names: &[('m', "message"), ('F', "file")] };
 
@@ -896,7 +895,11 @@ fn shell_string(w: &[String]) -> Option<&str> {
             _ => break,
         }
     }
-    if c { w.get(k).map(String::as_str) } else { None }
+    if c {
+        w.get(k).map(String::as_str)
+    } else {
+        None
+    }
 }
 
 /// The shell `-c` strings the attribution guard follows inside one another.
@@ -970,7 +973,11 @@ fn redirect_target(x: &str) -> Option<&str> {
     let r = r.strip_prefix('>')?;
     let r = r.strip_prefix('>').unwrap_or(r);
     let r = r.strip_prefix('|').unwrap_or(r);
-    if r.starts_with('&') { None } else { Some(r) }
+    if r.starts_with('&') {
+        None
+    } else {
+        Some(r)
+    }
 }
 
 /// FIX-32 B4: the files that segment `s` writes, as typed: each redirection target ([`redirect_target`]), and, when its
@@ -1101,42 +1108,122 @@ fn attribution_text(label: &str, place: &str) -> String {
 /// `git commit`'s long options (git 2.50 `builtin/commit.c`, hidden ones included) and whether each takes a value in
 /// the next word. `--gpg-sign` and `--untracked-files` take one only after `=`.
 const COMMIT_LONG: [(&str, bool); 40] = [
-    ("quiet", false), ("verbose", false), ("file", true), ("author", true), ("date", true), ("message", true),
-    ("reedit-message", true), ("reuse-message", true), ("fixup", true), ("squash", true), ("reset-author", false),
-    ("trailer", true), ("signoff", false), ("template", true), ("edit", false), ("cleanup", true), ("status", false),
-    ("gpg-sign", false), ("all", false), ("include", false), ("interactive", false), ("patch", false), ("only", false),
-    ("no-verify", false), ("verify", false), ("dry-run", false), ("short", false), ("branch", false), ("ahead-behind", false),
-    ("porcelain", false), ("long", false), ("null", false), ("amend", false), ("no-post-rewrite", false),
-    ("post-rewrite", false), ("untracked-files", false), ("pathspec-from-file", true), ("pathspec-file-nul", false),
-    ("allow-empty", false), ("allow-empty-message", false),
+    ("quiet", false),
+    ("verbose", false),
+    ("file", true),
+    ("author", true),
+    ("date", true),
+    ("message", true),
+    ("reedit-message", true),
+    ("reuse-message", true),
+    ("fixup", true),
+    ("squash", true),
+    ("reset-author", false),
+    ("trailer", true),
+    ("signoff", false),
+    ("template", true),
+    ("edit", false),
+    ("cleanup", true),
+    ("status", false),
+    ("gpg-sign", false),
+    ("all", false),
+    ("include", false),
+    ("interactive", false),
+    ("patch", false),
+    ("only", false),
+    ("no-verify", false),
+    ("verify", false),
+    ("dry-run", false),
+    ("short", false),
+    ("branch", false),
+    ("ahead-behind", false),
+    ("porcelain", false),
+    ("long", false),
+    ("null", false),
+    ("amend", false),
+    ("no-post-rewrite", false),
+    ("post-rewrite", false),
+    ("untracked-files", false),
+    ("pathspec-from-file", true),
+    ("pathspec-file-nul", false),
+    ("allow-empty", false),
+    ("allow-empty-message", false),
 ];
 
 /// `git tag`'s long options (git 2.50 `builtin/tag.c`) and whether each takes a value in the next word (FIX-21).
 /// `--column` and `--color` take one only after `=`; `--contains`, `--merged` and `--points-at` take the next word.
 const TAG_LONG: [(&str, bool); 24] = [
-    ("list", false), ("delete", false), ("verify", false), ("annotate", false), ("message", true), ("file", true),
-    ("trailer", true), ("edit", false), ("sign", false), ("cleanup", true), ("local-user", true), ("force", false),
-    ("create-reflog", false), ("column", false), ("contains", true), ("no-contains", true), ("merged", true),
-    ("no-merged", true), ("points-at", true), ("sort", true), ("color", false), ("ignore-case", false),
-    ("omit-empty", false), ("format", true),
+    ("list", false),
+    ("delete", false),
+    ("verify", false),
+    ("annotate", false),
+    ("message", true),
+    ("file", true),
+    ("trailer", true),
+    ("edit", false),
+    ("sign", false),
+    ("cleanup", true),
+    ("local-user", true),
+    ("force", false),
+    ("create-reflog", false),
+    ("column", false),
+    ("contains", true),
+    ("no-contains", true),
+    ("merged", true),
+    ("no-merged", true),
+    ("points-at", true),
+    ("sort", true),
+    ("color", false),
+    ("ignore-case", false),
+    ("omit-empty", false),
+    ("format", true),
 ];
 
 /// `git merge`'s long options (git 2.50 `builtin/merge.c`) and whether each takes a value in the next word (FIX-21 round
 /// 2 F5). `--log` and `--gpg-sign` take one only after `=`.
 const MERGE_LONG: [(&str, bool); 29] = [
-    ("stat", false), ("summary", false), ("log", false), ("compact-summary", false), ("squash", false), ("commit", false),
-    ("edit", false), ("cleanup", true), ("ff", false), ("ff-only", false), ("rerere-autoupdate", false),
-    ("verify-signatures", false), ("strategy", true), ("strategy-option", true), ("message", true), ("file", true),
-    ("into-name", true), ("verbose", false), ("quiet", false), ("abort", false), ("quit", false), ("continue", false),
-    ("allow-unrelated-histories", false), ("progress", false), ("gpg-sign", false), ("autostash", false),
-    ("overwrite-ignore", false), ("signoff", false), ("verify", false),
+    ("stat", false),
+    ("summary", false),
+    ("log", false),
+    ("compact-summary", false),
+    ("squash", false),
+    ("commit", false),
+    ("edit", false),
+    ("cleanup", true),
+    ("ff", false),
+    ("ff-only", false),
+    ("rerere-autoupdate", false),
+    ("verify-signatures", false),
+    ("strategy", true),
+    ("strategy-option", true),
+    ("message", true),
+    ("file", true),
+    ("into-name", true),
+    ("verbose", false),
+    ("quiet", false),
+    ("abort", false),
+    ("quit", false),
+    ("continue", false),
+    ("allow-unrelated-histories", false),
+    ("progress", false),
+    ("gpg-sign", false),
+    ("autostash", false),
+    ("overwrite-ignore", false),
+    ("signoff", false),
+    ("verify", false),
 ];
 
 /// `git notes add|append`'s long options (git 2.50 `builtin/notes.c`) and whether each takes a value in the next word
 /// (FIX-21 round 2 F5). `--separator` takes one only after `=`.
 const NOTES_LONG: [(&str, bool); 8] = [
-    ("message", true), ("file", true), ("reuse-message", true), ("reedit-message", true), ("force", false),
-    ("allow-empty", false), ("separator", false), ("stripspace", false),
+    ("message", true),
+    ("file", true),
+    ("reuse-message", true),
+    ("reedit-message", true),
+    ("force", false),
+    ("allow-empty", false),
+    ("separator", false),
+    ("stripspace", false),
 ];
 
 /// The long option of `table` that `name` names, exactly or as a unique abbreviation, with whether it takes the next word

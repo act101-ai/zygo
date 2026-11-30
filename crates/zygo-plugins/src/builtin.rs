@@ -18,15 +18,41 @@ const NEUTRAL: &str = "act101";
 const EMAIL: &str = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}";
 /// The JSON keys of the kept files that are schema, not data; the name scan skips them and scans every other key.
 const SCHEMA_KEYS: [&str; 22] = [
-    "$schema", "args", "author", "authors", "category", "command", "contributors", "description", "email", "homepage",
-    "keywords", "license", "maintainers", "mcpServers", "name", "owner", "plugins", "repository", "skills", "source",
-    "url", "version",
+    "$schema",
+    "args",
+    "author",
+    "authors",
+    "category",
+    "command",
+    "contributors",
+    "description",
+    "email",
+    "homepage",
+    "keywords",
+    "license",
+    "maintainers",
+    "mcpServers",
+    "name",
+    "owner",
+    "plugins",
+    "repository",
+    "skills",
+    "source",
+    "url",
+    "version",
 ];
 
 #[derive(Deserialize)]
-struct File { #[serde(default)] approval: Vec<Row> }
+struct File {
+    #[serde(default)]
+    approval: Vec<Row>,
+}
 #[derive(Deserialize)]
-struct Row { marketplace: String, plugin: String, digest: String }
+struct Row {
+    marketplace: String,
+    plugin: String,
+    digest: String,
+}
 
 /// The pre-approvals compiled into the binary, from `data/act101-approved.toml`.
 pub fn approved() -> Vec<PreApproval> {
@@ -39,12 +65,16 @@ pub fn approved_from(text: &str) -> anyhow::Result<Vec<PreApproval>> {
     Ok(f.approval.into_iter().map(|r| PreApproval { marketplace: r.marketplace, plugin: r.plugin, digest: r.digest }).collect())
 }
 
-fn q(s: &str) -> String { toml::Value::String(s.into()).to_string() }
+fn q(s: &str) -> String {
+    toml::Value::String(s.into()).to_string()
+}
 
 /// The checked plugin `name` of `r`; an error when it is missing or has a violation.
 fn checked<'a>(r: &'a CheckReport, name: &str) -> anyhow::Result<&'a PluginReport> {
     let p = r.plugins.iter().find(|p| p.name == name).ok_or_else(|| anyhow!("{name} is not in the marketplace"))?;
-    if let Some(v) = p.violations.first() { bail!("{name}: {}", crate::sync::check_failed(v)); }
+    if let Some(v) = p.violations.first() {
+        bail!("{name}: {}", crate::sync::check_failed(v));
+    }
     Ok(p)
 }
 
@@ -68,24 +98,32 @@ pub fn render_approved(root: &Path, git_ref: &str, commit: &str, plugins: &[Stri
 /// D2: writes the trimmed, neutralized copy of the checkout at `clone` to `tree` (which must not exist),
 /// keeping `.claude-plugin/marketplace.json` and the directories of `plugins`; stops when a digest changes.
 pub fn write_fixture(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Result<()> {
-    if tree.symlink_metadata().is_ok() { bail!("{}: exists", tree.display()); }
+    if tree.symlink_metadata().is_ok() {
+        bail!("{}: exists", tree.display());
+    }
     let r = write_fixture_in(clone, tree, plugins);
-    if r.is_err() { let _ = std::fs::remove_dir_all(tree); }
+    if r.is_err() {
+        let _ = std::fs::remove_dir_all(tree);
+    }
     r
 }
 
 fn write_fixture_in(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Result<()> {
     let src = check_dir(clone);
     let mut digests = Vec::new();
-    for name in plugins { digests.push(checked(&src, name)?.digest.clone()); }
+    for name in plugins {
+        digests.push(checked(&src, name)?.digest.clone());
+    }
     let mut ids = history_ids(clone)?;
 
-    let mut m: Value = serde_json::from_str(&std::fs::read_to_string(clone.join(MARKETPLACE_JSON))?)
-        .map_err(|_| anyhow!("{MARKETPLACE_JSON}: not JSON"))?;
+    let mut m: Value =
+        serde_json::from_str(&std::fs::read_to_string(clone.join(MARKETPLACE_JSON))?).map_err(|_| anyhow!("{MARKETPLACE_JSON}: not JSON"))?;
     let mut dirs = Vec::new();
     for name in plugins {
         let entry = m["plugins"].as_array().into_iter().flatten().find(|e| e["name"].as_str() == Some(name.as_str()));
-        let dir = entry.and_then(|e| e["source"].as_str()).and_then(|s| s.strip_prefix("./"))
+        let dir = entry
+            .and_then(|e| e["source"].as_str())
+            .and_then(|s| s.strip_prefix("./"))
             .ok_or_else(|| anyhow!("{name}: source is not a relative path"))?;
         dirs.push(dir.trim_end_matches('/').to_string());
     }
@@ -102,10 +140,17 @@ fn write_fixture_in(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Re
         for e in walkdir::WalkDir::new(clone.join(dir)).follow_links(false).sort_by_file_name() {
             let e = e?;
             let rel = rel_of(clone, e.path());
-            if rel.split('/').any(|s| s == ".git") { continue; }
-            if e.path_is_symlink() { bail!("{rel}: symlink"); }
+            if rel.split('/').any(|s| s == ".git") {
+                continue;
+            }
+            if e.path_is_symlink() {
+                bail!("{rel}: symlink");
+            }
             let dst = tree.join(&rel);
-            if e.file_type().is_dir() { std::fs::create_dir_all(&dst)?; continue; }
+            if e.file_type().is_dir() {
+                std::fs::create_dir_all(&dst)?;
+                continue;
+            }
             if rel.ends_with(".json") {
                 let mut v: Value = serde_json::from_slice(&std::fs::read(e.path())?).map_err(|_| anyhow!("{rel}: not JSON"))?;
                 if neutralize(&mut v, &mut ids) {
@@ -118,12 +163,16 @@ fn write_fixture_in(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Re
         }
     }
 
-    if let Some(hit) = name_hit(tree, &ids) { bail!("{hit}"); }
+    if let Some(hit) = name_hit(tree, &ids) {
+        bail!("{hit}");
+    }
 
     let out = check_on_disk(tree);
     for (name, d) in plugins.iter().zip(&digests) {
         let same = out.plugins.iter().find(|p| &p.name == name).is_some_and(|p| p.ok() && &p.digest == d);
-        if !same { bail!("{name}: digest changed by the fixture rewrite"); }
+        if !same {
+            bail!("{name}: digest changed by the fixture rewrite");
+        }
     }
     Ok(())
 }
@@ -160,7 +209,11 @@ fn person(v: &mut Value, seen: &mut Vec<String>) -> bool {
             let mut changed = false;
             for k in ["name", "url", "email"] {
                 let Some(x) = o.get_mut(k) else { continue };
-                if k != "url" && let Some(s) = x.as_str() { seen.push(s.to_string()); }
+                if k != "url"
+                    && let Some(s) = x.as_str()
+                {
+                    seen.push(s.to_string());
+                }
                 changed |= replace(x);
             }
             changed
@@ -181,8 +234,11 @@ fn disk_modes(root: &Path) -> HashMap<String, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        walkdir::WalkDir::new(root).follow_links(false).into_iter()
-            .filter_entry(|e| e.file_name() != ".git").flatten()
+        walkdir::WalkDir::new(root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| e.file_name() != ".git")
+            .flatten()
             .filter(|e| e.file_type().is_file())
             .filter_map(|e| {
                 let mode = e.metadata().ok()?.permissions().mode();
@@ -200,16 +256,19 @@ fn disk_modes(root: &Path) -> HashMap<String, String> {
 /// The author and committer names and e-mails of the history of `clone`, without the service accounts:
 /// GitHub's web-merge committer (`noreply@github.com`) and any name that ends with `-bot` or `[bot]`.
 fn history_ids(clone: &Path) -> anyhow::Result<Vec<String>> {
-    let out = crate::sync::git_command(clone).args(["log", "--format=%an%n%ae%n%cn%n%ce"]).output()
-        .map_err(|_| anyhow!("git log failed"))?;
-    if !out.status.success() { bail!("git log failed"); }
+    let out = crate::sync::git_command(clone).args(["log", "--format=%an%n%ae%n%cn%n%ce"]).output().map_err(|_| anyhow!("git log failed"))?;
+    if !out.status.success() {
+        bail!("git log failed");
+    }
     let text = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = text.lines().collect();
     let mut ids = BTreeSet::new();
     for pair in lines.chunks(2) {
         if let [name, email] = pair {
             let n = name.to_lowercase();
-            if email.eq_ignore_ascii_case("noreply@github.com") || n.ends_with("-bot") || n.ends_with("[bot]") { continue; }
+            if email.eq_ignore_ascii_case("noreply@github.com") || n.ends_with("-bot") || n.ends_with("[bot]") {
+                continue;
+            }
             ids.insert(name.to_string());
             ids.insert(email.to_string());
         }
@@ -222,7 +281,9 @@ fn norm(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut lower = false;
     for c in s.chars() {
-        if lower && c.is_uppercase() { out.push(' '); }
+        if lower && c.is_uppercase() {
+            out.push(' ');
+        }
         lower = c.is_lowercase();
         out.push(c);
     }
@@ -249,16 +310,25 @@ fn name_hit(tree: &Path, ids: &[String]) -> Option<String> {
     let handle = regex::Regex::new(r"^(?:[0-9]+\+)?([^@]+)@users\.noreply\.github\.com$").unwrap();
     let keep = |s: &String| s.chars().count() >= 3 && s != NEUTRAL;
     let ids: BTreeSet<String> = ids.iter().map(|s| norm(s)).filter(keep).collect();
-    let mut words: BTreeSet<String> = ids.iter().filter(|s| !s.contains('@')).flat_map(|s| s.split([' ', '-']))
+    let mut words: BTreeSet<String> = ids
+        .iter()
+        .filter(|s| !s.contains('@'))
+        .flat_map(|s| s.split([' ', '-']))
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
-        .filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 3 && keep(w)).collect();
+        .filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 3 && keep(w))
+        .collect();
     words.extend(ids.iter().filter_map(|s| handle.captures(s)).map(|c| c[1].to_string()).filter(keep));
     let hit = |s: &str| {
         let s = norm(s);
         email.is_match(&s) || ids.iter().any(|id| s.contains(id.as_str())) || words.iter().any(|w| has_word(&s, w))
     };
-    let files: BTreeSet<String> = walkdir::WalkDir::new(tree).follow_links(false).into_iter().flatten()
-        .filter(|e| e.file_type().is_file()).map(|e| rel_of(tree, e.path())).collect();
+    let files: BTreeSet<String> = walkdir::WalkDir::new(tree)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+        .map(|e| rel_of(tree, e.path()))
+        .collect();
     files.into_iter().find_map(|rel| {
         let parts: Vec<&str> = rel.split('/').collect();
         if let Some(i) = parts.iter().position(|p| hit(p)) {
@@ -267,7 +337,11 @@ fn name_hit(tree: &Path, ids: &[String]) -> Option<String> {
         }
         let text = String::from_utf8_lossy(&std::fs::read(tree.join(&rel)).unwrap_or_default()).into_owned();
         let values = match rel.ends_with(".json").then(|| serde_json::from_str::<Value>(&text)) {
-            Some(Ok(v)) => { let mut out = Vec::new(); strings(&v, &mut out); out }
+            Some(Ok(v)) => {
+                let mut out = Vec::new();
+                strings(&v, &mut out);
+                out
+            }
             _ => vec![text.clone()],
         };
         let found = email.is_match(&text) || values.iter().any(|s| hit(s));
@@ -281,7 +355,9 @@ fn strings(v: &Value, out: &mut Vec<String>) {
         Value::String(s) => out.push(s.clone()),
         Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
         Value::Object(o) => o.iter().for_each(|(k, x)| {
-            if !SCHEMA_KEYS.contains(&k.as_str()) { out.push(k.clone()); }
+            if !SCHEMA_KEYS.contains(&k.as_str()) {
+                out.push(k.clone());
+            }
             strings(x, out);
         }),
         _ => {}
