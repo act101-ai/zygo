@@ -1,6 +1,6 @@
 # zygo: CI result cascade and blast-radius scope — design
 
-**Status:** proposed 2026-11-29
+**Status:** approved by operator 2026-11-30
 **Scope:** `.github/workflows/ci.yml`, `.github/workflows/release.yml`, one new workflow, `scripts/ci/`, one new workspace member. No change to the zygo binary.
 
 Each decision has a mark. **(operator)**: the operator made the decision. **(author)**: the author made it; the operator can change it before approval. Code references are `file:line` at commit `3fefd031` (`main` on 2026-11-30). `C§n` is a section of this document.
@@ -170,17 +170,17 @@ Today `tests/forbidden_content.rs` is a test target of crate `zygo` (`crates/zyg
 
 The change:
 
-- A new workspace member `zygo-scan` in `crates/zygo-scan/`. It depends on no other member. It has an empty `src/lib.rs` (cargo needs one target that is not a test) and the test target `forbidden_content`.
-- Its dev-dependencies are `regex`, `sha2` and `walkdir`. The test uses `walkdir` by its full path (`tests/forbidden_content.rs:52`) when git is not available.
+- A new workspace member `zygo-scan` in `crates/zygo-scan/`. It has an empty `src/lib.rs` (cargo needs one target that is not a test) and the test target `forbidden_content`. Its one dependency on a member is the dev-dependency `zygo-config`: the test calls `zygo_config::builtin_patterns()` (`tests/forbidden_content.rs:118,185`). The closure of `zygo-config` is `zygo-config` and `zygo-core`.
+- Its dev-dependencies are `regex`, `sha2`, `hex`, `walkdir`, `tempfile` and `zygo-config`. The test uses `hex::encode` (`tests/forbidden_content.rs:77`), `tempfile::tempdir()` (line 199) and, when git is not available, `walkdir` by its full path (line 52). The scan is not made weaker: it keeps each check that it has today.
 - The `[[test]]` entry leaves `crates/zygo/Cargo.toml`. The other dependencies of `zygo` stay: other tests of `zygo` use `walkdir` (`crates/zygo/tests/decision_gate.rs:300`).
-- The input of the unit is the whole tree: the root tree id. `scope.py` gets a table of whole-tree crates with one entry, `zygo-scan`. The hash of `zygo-scan` is SHA-256 of `SCHEMA` and the root tree id.
+- The input of the unit is the whole tree: the root tree id. `scope.py` gets a table of whole-tree crates with one entry, `zygo-scan`. The hash of `zygo-scan` is SHA-256 of `SCHEMA` and the root tree id. The root tree id holds each file of the tree, so it also holds the inputs of `zygo-config` and of its closure, as the closure rule of C§6.3 requires.
 - `SCAN_CRATE`, its branch in `select()` and the `OUTSIDE_READS` line `scope.py:73` go away.
 - The scan keeps its three systems.
 
 Effects:
 
-- A change outside `crates/` runs the scan (seconds of test time), not all tests of `zygo`.
-- Each change to a tracked file changes the root tree id, so the scan runs for each new tree, on three systems. Each system thus has a test leg for each new tree. A leg with the scan only does a checkout, a cache restore and one small test binary.
+- A change outside `crates/` runs the scan (seconds of test time, after the build of `zygo-config` and `zygo-core`), not all tests of `zygo`.
+- Each change to a tracked file changes the root tree id, so the scan runs for each new tree, on three systems. Each system thus has a test leg for each new tree. A leg with the scan only does a checkout, a cache restore, the build of `zygo-config` and `zygo-core` (from the cache when they did not change) and one test binary. This is much less than all tests of `zygo`.
 - The scan covers `docs/` in the run of the docs change (C§6.7, D11). Today a docs-only change never starts the scan (`scope.py:41`).
 
 The command to run the scan becomes `cargo test -p zygo-scan`. No document, spec or conformance file cites `cargo test -p zygo --test forbidden_content` (`git grep` finds none). The references to the file are `CLAUDE.md:36`, `scripts/check-premises.sh:344`, `tools/test-edits/src/main.rs:2420` and `scripts/ci/scope.py:19,39,73`, `scripts/ci/scope_test.py:73`. If the file stays at `tests/forbidden_content.rs`, only `CLAUDE.md:36` and the two `scripts/ci/` files change.
@@ -522,3 +522,7 @@ If the two aliases of one mutation are not independent (one failure stops the ot
 ## 13. Open questions
 
 None.
+
+## Change log
+
+- 2026-11-30, C§6.4: the dependencies of `zygo-scan`. The first text gave `regex`, `sha2` and `walkdir` and no dependency on a member. `tests/forbidden_content.rs` also uses `hex`, `tempfile` and `zygo_config::builtin_patterns()`. Decided by the audit of the work graph (pull request #302, decision G1); it is the author's call until the operator approves it. Reason: the scan must keep each check that it has today.
