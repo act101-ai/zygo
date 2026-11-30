@@ -1,7 +1,8 @@
 name: ci
 # Docs-only, README-only and CLAUDE.md-only changes start no CI, on a push to main or on a pull request, except for the
 # docs files listed below as read by the tests. When the workflow starts, its scope job selects the jobs the change
-# needs. Branch pushes run CI through their pull request only.
+# needs. A push to main is scoped the same as a pull request: by its diff from the commit that main had before the
+# push. Branch pushes run CI through their pull request only.
 on:
   push:
     branches: [main]
@@ -42,9 +43,12 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  # Selects the crates the change touches plus their dependents (scripts/ci/scope.py), once, on Linux. A push to main
-  # tests all. The test matrix starts only when this job selects crates or the install scripts. The premises job
-  # starts only when a file it reads changed (premises=true).
+  # Selects the crates the change touches plus their dependents (scripts/ci/scope.py), once, on Linux. A pull request
+  # is scoped by its diff from the base branch. A push to main is scoped by its diff from the commit that main had
+  # before the push (github.event.before), because the pull request already ran the tests for the change. When that
+  # commit is not known (empty, all zeros, or not in the checkout, for example after a force push), and for any other
+  # event, the job selects all. The test matrix starts only when this job selects crates or the install scripts. The
+  # premises job starts only when a file it reads changed (premises=true).
   scope:
     runs-on: ubuntu-latest
     outputs:
@@ -56,7 +60,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          # The diff against the base branch needs its history.
+          # The diff against the base branch, or against the commit before the push, needs the history.
           fetch-depth: 0
       - name: Scope
         id: scope
@@ -64,10 +68,23 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          # base: the commit that the change is compared with. Empty: not known, so the job selects all.
+          base=
           if [ "$EVENT" = pull_request ]; then
             base="origin/$BASE_REF"
+          elif [ "$EVENT" = push ]; then
+            # BEFORE is 40 hex digits; all zeros when the push made the branch. After a force push it can be a
+            # commit that the checkout does not have.
+            if grep -Eq '^[0-9a-f]{40}$' <<<"$BEFORE" && ! grep -Eq '^0+$' <<<"$BEFORE" \
+              && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              base=$BEFORE
+            fi
+          fi
+          if [ -n "$base" ]; then
+            # scope.py and the list below read the same diff: <base>...HEAD.
             sel=$(python3 scripts/ci/scope.py "$base")
             # core.quotePath=false: a non-ASCII name is printed as it is, not C-quoted, so the greps below match it.
             changed=$(git -c core.quotePath=false diff --name-only --no-renames "$base...HEAD")
@@ -117,6 +134,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # Keeps the cargo registry and the dependency builds between runs; with no cache, cargo test compiles for 5 to 6
+      # minutes.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.scope.outputs.sel != 'none'
       - name: Install libdbus (keyring Secret Service)
         if: matrix.os == 'ubuntu-latest' && needs.scope.outputs.sel != 'none'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
@@ -135,7 +156,8 @@ jobs:
         run: pwsh scripts/test-install.ps1
   # The premise test scripts (TF-2): POSIX sh, python3, cc; unix only, so no Windows. They use stubs
   # and 127.0.0.1 only; no real agent runs. No case passes or fails by wall-clock time; the job
-  # timeout is a backstop only.
+  # timeout is a backstop only. The step `Premise check tests` runs on Ubuntu only: the suite takes about 60 minutes
+  # on the macOS runner. All other steps, with `Premise check`, run on the two operating systems.
   premises:
     needs: scope
     if: needs.scope.outputs.premises == 'true'
@@ -154,6 +176,7 @@ jobs:
       - name: Premise re-scrub tests
         run: python3 -I scripts/premises/rescrub_test.py
       - name: Premise check tests
+        if: matrix.os == 'ubuntu-latest'
         run: sh scripts/test-check-premises.sh
       - name: Premise harness tests
         run: sh scripts/premises/lib_test.sh
