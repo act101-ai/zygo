@@ -361,6 +361,22 @@ pub fn unread_ids(mail_dir: &Path, key: &str) -> Result<Vec<String>, MailError> 
     Ok(ids(&maildir(mail_dir, key)?.join("new"))?)
 }
 
+/// Deletes each message of `new/` of `key` that is older than `keep` at `now`, by the ULID time of its file name; no
+/// file is opened (M-C2). For the mailbox of a stale direct record (automatic enlistment E§5.6): mail older than
+/// `[mail] keep` does not pass to the session that takes the mailbox. Returns the count of files deleted; a file that
+/// cannot be deleted stays.
+pub fn drop_unread_older(mail_dir: &Path, key: &str, keep: Duration, now: SystemTime) -> Result<usize, MailError> {
+    let new = maildir(mail_dir, key)?.join("new");
+    let mut n = 0;
+    for id in ids(&new)? {
+        let Ok(u) = ulid::Ulid::from_string(&id) else { continue };
+        if now.duration_since(u.datetime()).is_ok_and(|age| age > keep) && fs::remove_file(new.join(format!("{id}.json"))).is_ok() {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 /// Deletes `cur/` files older than `keep` and `tmp/` files older than 1 h in each maildir; `new/` and folders that
 /// are not pane keys (such as `sync/`) are never touched. A `cur/` or `tmp/` that is not a real folder is skipped,
 /// and a symlink in one is deleted itself, never its target. Every error is ignored.

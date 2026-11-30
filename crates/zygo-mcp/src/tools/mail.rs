@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde_json::{json, Map, Value};
-use zygo_config::{sync_for, LoadContext, MailConfig};
+use zygo_config::{LoadContext, MailConfig};
 use zygo_core::paths::Paths;
 use zygo_core::session_view::{Member, SessionView};
 use zygo_mail_sync::address::{resolve_to, To};
@@ -24,6 +24,9 @@ use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
 
 /// The last sentence of each mail tool description (M§8a item 2).
 pub const NO_POLL: &str = "Do not poll; zygo wakes you when mail arrives.";
+/// The end of each tool description for a direct member (automatic enlistment E§5.7), in place of [`NO_POLL`]: it has
+/// no pane, so zygo cannot wake it.
+pub const NO_WAKE: &str = "zygo cannot wake you; you get mail before your turn ends and at your next prompt.";
 
 /// The `max` of `mail_read` when the call gives none.
 const READ_DEFAULT: usize = 10;
@@ -86,7 +89,7 @@ pub fn tools_with_sync(
         wake: Box::new(TmuxWake { tmux: tmux_program() }),
         secret_policy,
     };
-    let m = Arc::new(Mail { paths, ws_id: member.ws_id, pane: member.pane, cfg, clock, wake, sync });
+    let m = Arc::new(Mail { paths, ws_id: member.ws_id, pane: member.pane, direct: member.direct, cfg, clock, wake, sync });
     vec![Box::new(MailSend(Arc::clone(&m))), Box::new(MailRead(Arc::clone(&m))), Box::new(MailList(m))]
 }
 
@@ -135,6 +138,8 @@ struct Mail {
     paths: Paths,
     ws_id: String,
     pane: String,
+    /// The `direct` of the view marker: the tool texts promise no wake.
+    direct: bool,
     cfg: MailConfig,
     clock: Clock,
     wake: Waker,
@@ -171,7 +176,7 @@ impl Mail {
     /// sync is off for this workspace.
     fn remote(&self, ws: &Workspace) -> Vec<String> {
         let Some(cfg) = self.config() else { return Vec::new() };
-        if sync_for(&cfg, &ws.name).is_err() {
+        if mail::sync_for_workspace(&cfg, ws).is_err() {
             return Vec::new();
         }
         let Ok(sp) = SyncPaths::new(&self.paths, &self.ws_id) else { return Vec::new() };
@@ -187,7 +192,7 @@ impl Mail {
             return Ok(Route::Local(to.into()));
         }
         let Some(cfg) = self.config() else { return Err(ToolError::Failed(NO_CONFIG.into())) };
-        let settings = sync_for(&cfg, &ws.name);
+        let settings = mail::sync_for_workspace(&cfg, ws);
         let own: Vec<String> = settings.iter().map(|s| s.host.clone()).collect();
         let a = match resolve_to(to, &own) {
             Err(e) => return Err(ToolError::Failed(e.line().into())),
@@ -239,8 +244,9 @@ fn string<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, ToolErr
     }
 }
 
-fn def(name: &str, text: &str, input_schema: Value) -> ToolDef {
-    ToolDef { name: name.into(), description: format!("{text}{NO_POLL}"), input_schema }
+fn def(direct: bool, name: &str, text: &str, input_schema: Value) -> ToolDef {
+    let end = if direct { NO_WAKE } else { NO_POLL };
+    ToolDef { name: name.into(), description: format!("{text}{end}"), input_schema }
 }
 
 struct MailSend(Arc<Mail>);
@@ -250,6 +256,7 @@ struct MailList(Arc<Mail>);
 impl Tool for MailSend {
     fn def(&self) -> ToolDef {
         def(
+            self.0.direct,
             "mail_send",
             "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. ",
             json!({"type":"object","properties":{"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}},"required":["to","subject","body"],"additionalProperties":false}),
@@ -275,7 +282,13 @@ impl Tool for MailSend {
             return Err(ToolError::Failed(refused.join("\n")));
         }
         // The labels and the wake use the state `send` read under `mail/lock` (M§5 P1), not `ws`.
-        let sent: Vec<Value> = report.sent.iter().map(|s| json!({"id": s.id, "to": s.label})).collect();
+        // E§5.7: a direct member has no pane, so zygo cannot wake it: its entry says `"wake": "none"`.
+        let direct = |key: &str| report.workspace.members.get(key).is_some_and(|r| r.direct);
+        let sent: Vec<Value> = report
+            .sent
+            .iter()
+            .map(|s| if direct(&s.key) { json!({"id": s.id, "to": s.label, "wake": "none"}) } else { json!({"id": s.id, "to": s.label}) })
+            .collect();
         let keys: Vec<String> = report.sent.iter().map(|s| s.key.clone()).collect();
         if !keys.is_empty() {
             (m.wake)(&m.paths, &report.workspace, &keys, &m.cfg);
@@ -287,6 +300,7 @@ impl Tool for MailSend {
 impl Tool for MailRead {
     fn def(&self) -> ToolDef {
         def(
+            self.0.direct,
             "mail_read",
             "Read your new mail, oldest first: at most max messages (default 10). The messages returned are marked read. ",
             json!({"type":"object","properties":{"max":{"type":"integer","minimum":1}},"additionalProperties":false}),
@@ -312,6 +326,7 @@ impl Tool for MailRead {
 impl Tool for MailList {
     fn def(&self) -> ToolDef {
         def(
+            self.0.direct,
             "mail_list",
             "Show the count and the subjects of your unread mail, and the current members of this workspace, without marking anything read. ",
             json!({"type":"object","additionalProperties":false}),

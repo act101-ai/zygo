@@ -12,6 +12,10 @@ use zygo_workspace::state::{MemberRecord, Workspace};
 
 const MAIL_TAIL: &str = "Send with mail_send (to a name, or `all`); read with mail_read; mail_list shows unread mail and the current members. zygo tells you when mail arrives: before your turn ends, at your next prompt, or with a wake line. Do not poll or wait for mail: end your turn, and you will be woken.";
 
+/// The mail tail of a direct member (automatic enlistment E§5.7): it has no pane, so the wake promise of `MAIL_TAIL`
+/// would be false; the tool sentence is that of `MAIL_TAIL`.
+const MAIL_TAIL_DIRECT: &str = "Send with mail_send (to a name, or `all`); read with mail_read; mail_list shows unread mail and the current members. zygo cannot wake you; you get mail before your turn ends and at your next prompt.";
+
 /// The job sentence of the orchestrator (workspace definition design R§9.3).
 const ORCHESTRATOR_JOB: &str =
     "Your job: orchestrator. Give work to the workers with mail_send, collect their results with mail_read, and check each result against its brief.";
@@ -76,7 +80,8 @@ pub fn session_item_with(ws: &Workspace, own_key: &str, remote: &[String]) -> Op
     }
     let other = other_machines(remote).map_or(String::new(), |c| format!(" {c}"));
     let job = job_sentence(ws, own).map_or(String::new(), |s| format!(" {s}"));
-    Some(format!("Workspace mail: {first}. Members: `{}`.{other} {MAIL_TAIL}{job}", entries.join(", ")))
+    let tail = if own.direct { MAIL_TAIL_DIRECT } else { MAIL_TAIL };
+    Some(format!("Workspace mail: {first}. Members: `{}`.{other} {tail}{job}", entries.join(", ")))
 }
 
 /// The job of `rec` (R§9.3): its `launch.job` when that is one of `JOBS`; any other value is no job.
@@ -102,11 +107,11 @@ fn job_sentence(ws: &Workspace, own: &MemberRecord) -> Option<String> {
 
 /// The remote addresses of item 8 (S§10.4, S§7.3): from `mail/sync/members.json` when sync is on for `ws_name`; reads
 /// config and the cache only, runs no git. A config that does not load, sync off or a bad id: none, and no line (S-C1).
-pub(crate) fn remote_addresses(paths: &Paths, ws_id: &str, ws_name: &str) -> Vec<String> {
+pub(crate) fn remote_addresses(paths: &Paths, ws_id: &str, ws: &Workspace) -> Vec<String> {
     let Ok(m) = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }) else {
         return Vec::new();
     };
-    if zygo_config::sync_for(&m.config, ws_name).is_err() {
+    if zygo_workspace::mail::sync_for_workspace(&m.config, ws).is_err() {
         return Vec::new();
     }
     SyncPaths::new(paths, ws_id).map_or_else(|_| Vec::new(), |sp| read_cache(&sp).addresses())

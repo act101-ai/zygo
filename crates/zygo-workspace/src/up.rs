@@ -297,11 +297,11 @@ pub(crate) fn exited_line(key: &str, status: &str, socket: &Path, pane: &str) ->
     format!("zygo: pane {key} exited during up ({how}); its dead pane stays: tmux -S '{}' respawn-pane -t {pane} starts it again", socket.display())
 }
 
-/// Whether the launcher of the member `key` alone is live (D15, AU75 per member).
+/// Whether the launcher of the member `key` alone is live (D15, AU75 per member); also for a member with no pane.
 pub(crate) fn member_live(store: &Store, ws: &Workspace, key: &str) -> bool {
     let mut one = ws.clone();
     one.members.retain(|k, _| k == key);
-    store.live_launcher(&one).is_some()
+    store.live_member(&one).is_some()
 }
 
 /// Whether the member has an agent session id: `agent_session` or `pending.agent_session` (Round 3 R3-4). No undo and
@@ -1279,6 +1279,21 @@ fn restore_plan(store: &Store, cur: &Workspace, report: &mut Report) -> Plan {
     out
 }
 
+/// Automatic enlistment: the refusal line of a plan whose pane name `names[i]` is the name of a direct member of `ws`
+/// whose launcher is live, else none. Two members with one name would make that mail address ambiguous, and `up`
+/// cannot rename a running session.
+#[doc(hidden)]
+pub fn direct_name_clash(store: &Store, ws: &Workspace, names: &[String]) -> Option<String> {
+    names.iter().find_map(|n| {
+        ws.members.iter().find(|(_, m)| m.direct && m.valid_name() == Some(n.as_str()) && store.live_session(m).is_some()).map(|(k, _)| {
+            format!(
+                "zygo: pane name {} is the name of the running session {k} of this workspace, which has no pane; end that session or choose another name",
+                esc(n)
+            )
+        })
+    })
+}
+
 /// The plan-time checks of D31.
 fn check_plan(plan: &Plan) -> Result<(), Exit> {
     for (w, idx) in plan.windows.iter().zip(&plan.indexes) {
@@ -1498,6 +1513,17 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         _ => loadout_plan(opts, &target, ws.as_ref(), repo_read, &mut report, err)?,
     };
     check_plan(&plan)?;
+    // Automatic enlistment: a pane name of the plan that a live direct member holds refuses the plan, before any write.
+    if let Some(cur) = &ws {
+        let names: Vec<String> = if plan.from_loadout {
+            plan.fresh.values().filter_map(|m| m.valid_name().map(String::from)).collect()
+        } else {
+            cur.panes.iter().filter_map(|p| p.valid_name().map(String::from)).collect()
+        };
+        if let Some(line) = direct_name_clash(&store, cur, &names) {
+            return Err(fail(line));
+        }
+    }
     check_separators(&opts.zygo, &id, &target.main_root, &plan, repaired)?;
     if let Some(path) = &bad {
         let to = store.dir().join("workspace.json.bad");
@@ -1506,7 +1532,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if opts.reset
         && let Some(cur) = &ws
     {
-        for (k, m) in &cur.members {
+        // A member with no pane stays a member (see the plan write below).
+        for (k, m) in cur.members.iter().filter(|(_, m)| !m.direct) {
             if let (MemberState::Running | MemberState::Resumable, Some(s)) = (m.state, m.agent_session.as_deref()) {
                 say(err, &format!("zygo: --reset drops {} agent session {} (pane {k})", kind_name(m), esc(s)));
             }
@@ -1537,6 +1564,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             cur.common_dir = target.common_dir.clone();
             cur.main_root = target.main_root.clone();
             cur.loadout = plan.loadout.clone();
+            // E AU13: a person ran `zygo up`, so a state that a launch made is confirmed.
+            cur.auto_enlisted = false;
             cur.phase = Phase::Building;
             cur.phase_since = now_secs();
             // Round 3 R3-2: the plan kind and the records that this write creates, for the undo and AU67.
@@ -1544,7 +1573,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             cur.fresh_members = if plan.from_loadout { plan.fresh.keys().cloned().collect() } else { Vec::new() };
             if plan.from_loadout {
                 if opts.reset {
-                    cur.members.clear();
+                    // A member with no pane is not part of the layout: its session runs outside tmux and stays a member.
+                    cur.members.retain(|_, m| m.direct);
                 }
                 cur.windows = plan
                     .windows

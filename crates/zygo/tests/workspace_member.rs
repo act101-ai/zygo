@@ -1771,7 +1771,9 @@ fn errors_log(h: &Harness) -> Vec<String> {
 
 // ---- The member name of a hand start and of `ws run` (M§6, M§9a; ML-7) ----
 
-const NAME_NEEDS_PANE: &str = "zygo: --name needs a pane of a workspace; nothing started\n";
+/// E§8 (automatic enlistment): `--name` outside a git repository. It takes the place of the M§6 line `--name needs a
+/// pane of a workspace`: a launch in a repository is now a direct member and takes the name.
+const NAME_NEEDS_REPO: &str = "zygo: --name needs a git repository; nothing started\n";
 
 fn taken(n: &str, key: &str) -> String {
     format!("zygo: name {n} belongs to pane {key}; nothing started\n")
@@ -1922,7 +1924,7 @@ fn member_name_after_a_not_saved_line_prints_only_that_line() {
     assert!(!h.store(WS_ID).dir().exists());
 }
 
-#[test] // M§6: `--name` outside a pane of a workspace exits 1 with one line and starts nothing
+#[test] // M§6, E§8: `--name` outside a pane of a workspace and outside a git repository exits 1 with one line and starts nothing
 fn member_name_outside_a_workspace_pane_exits_1_and_starts_nothing() {
     let h = Harness::no_tmux();
     for (kind, verb, stub) in [("claude-code".parse::<Agent>().unwrap(), "claude", "a"), ("opencode".parse::<Agent>().unwrap(), "opencode", "o")] {
@@ -1931,7 +1933,7 @@ fn member_name_outside_a_workspace_pane_exits_1_and_starts_nothing() {
         extra.push(no_check());
         let o = Guarded::spawn(h.zygo(&[verb, "--name", "elena"], &extra)).output(verb);
         assert_eq!(o.status.code(), Some(1), "{verb}: {}", text(&o.stderr));
-        assert_eq!(text(&o.stderr), NAME_NEEDS_PANE, "{verb}");
+        assert_eq!(text(&o.stderr), NAME_NEEDS_REPO, "{verb}");
         assert!(!out.join("argv.json").exists(), "{verb}");
         assert!(!h.store(WS_ID).dir().exists(), "{verb}");
     }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ulid::Ulid;
-use zygo_config::{sync_for, Config, LoadContext, SyncOff, SyncSettings};
+use zygo_config::{Config, LoadContext, SyncOff, SyncSettings};
 use zygo_core::file_lock::{FileLock, Mode as LockMode, NotLocked, TryLockError};
 use zygo_work::repo::Flow;
 use zygo_workspace::mail::{names, store, Delivery, MailError, Message, MAIL_LOCK_WAIT};
@@ -353,7 +353,7 @@ fn gate<'a>(env: &'a Env, ws_id: &'a str) -> Result<Ctx<'a>, SyncError> {
     let Ok(Some(ws)) = store.read() else { return Err(record()) };
     let ctx = LoadContext { paths: env.paths.clone(), repo: Some(ws.main_root.clone()), team: None };
     let cfg = zygo_config::load(&ctx).map_err(|_| SyncError::Stopped { line: GATE_CONFIG_LINE.into(), check: "config" })?.config;
-    let s = sync_for(&cfg, &ws.name).map_err(SyncError::Off)?;
+    let s = zygo_workspace::mail::sync_for_workspace(&cfg, &ws).map_err(SyncError::Off)?;
     let state_dir = open_state_dir(store.dir()).map_err(|_| record())?;
     Ok(Ctx { env, ws_id, sp, store, ws, state_dir, cfg, s })
 }
@@ -1043,9 +1043,11 @@ fn own_files(wt: &Path, tip: &str, own: &[String], deadline: Instant) -> Result<
     Ok(out)
 }
 
-/// S§7.3: the valid member names of `ws`, sorted, without duplicates: the `members` of the own registry.
+/// S§7.3: the valid member names of `ws`, sorted, without duplicates: the `members` of the own registry. A name that
+/// zygo derived for a direct member (`name_derived`, E AU14) is left out: zygo publishes no name that the operator did
+/// not choose.
 pub(crate) fn own_names(ws: &Workspace) -> Vec<String> {
-    let mut names: Vec<String> = ws.members.values().filter_map(|m| m.valid_name().map(String::from)).collect();
+    let mut names: Vec<String> = ws.members.values().filter(|m| !m.name_derived).filter_map(|m| m.valid_name().map(String::from)).collect();
     names.sort();
     names.dedup();
     names

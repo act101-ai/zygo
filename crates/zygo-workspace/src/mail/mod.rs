@@ -318,6 +318,46 @@ fn remove_entry(path: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// The mail sync settings of the workspace `ws` (E AU13, S-G6): [`zygo_config::sync_for`] of its name, but
+/// `SyncOff::Unconfirmed` when user config turns sync on and a launch made the state (`auto_enlisted`). A clone whose
+/// folder has the name of a configured workspace thus starts no sync until a person runs `zygo up` or `zygo mail
+/// sync` there. With no sync key the answer is `NotOn`, as before.
+pub fn sync_for_workspace(cfg: &zygo_config::Config, ws: &Workspace) -> Result<zygo_config::SyncSettings, zygo_config::SyncOff> {
+    match zygo_config::sync_for(cfg, &ws.name) {
+        Err(zygo_config::SyncOff::NotOn) => Err(zygo_config::SyncOff::NotOn),
+        _ if ws.auto_enlisted => Err(zygo_config::SyncOff::Unconfirmed),
+        r => r,
+    }
+}
+
+/// Runs `f` with `mail/lock` held exclusive (at most `bound`), for the removal of a direct member's record with its
+/// maildir (E§5.5, E§5.6: `mail/lock` first, then `lock`). A delivery holds `mail/lock` shared from its record read to
+/// its last link, so no message lands between the unread check and the removal of `f`. `f` gets `true` when the lock
+/// is held, and when `mail/` does not exist (no message is there); `false` when the lock was not taken or `mail/` is
+/// not a real folder: `f` then removes no record.
+pub fn with_exclusive<T>(store: &Store, bound: Duration, f: impl FnOnce(bool) -> T) -> T {
+    match checked_mail(store) {
+        Ok(None) => f(true),
+        Ok(Some(mail)) => match lock_file_as(&mail.join("lock"), bound, false) {
+            Ok(Some(_held)) => f(true),
+            _ => f(false),
+        },
+        Err(_) => f(false),
+    }
+}
+
+/// Removes `mail/<key>/` with no lock of its own: for a caller inside [`with_exclusive`] that removed the record of
+/// `key`. A key that fails `^k[a-z2-7]{8}$` removes nothing.
+pub fn remove_maildir_held(store: &Store, key: &str) -> std::io::Result<bool> {
+    if !valid_pane_key(key) {
+        return Err(std::io::Error::new(ErrorKind::InvalidInput, "invalid pane key"));
+    }
+    match checked_mail(store)? {
+        Some(mail) => remove_entry(&mail.join(key)),
+        None => Ok(false),
+    }
+}
+
 /// Removes `mail/<key>/` of `store`'s workspace when `key` has no member record (M§5 P1): it takes `mail/lock`
 /// exclusive (at most `bound`) and reads the state under it. `Ok(true)` when something was removed; `Ok(false)` when
 /// `mail/` or `mail/<key>` is missing, the key has a record, or the state is gone. A missing `mail/` takes no lock and

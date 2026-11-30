@@ -803,8 +803,10 @@ pub(crate) fn conflict(
     let holds = |r: &MemberRecord, id: &str| {
         r.agent_session.as_deref() == Some(id) || (r.pending.as_ref().and_then(|p| p.agent_session.as_deref()) == Some(id) && pending_live(r))
     };
+    // A member with no pane (automatic enlistment) holds no id here: the workspace does not save or resume it, and its
+    // record can stay after a killed launcher until the next enlistment.
     if let Some(own) = own
-        && let Some((other, _)) = ws.members.iter().find(|(k, r)| k.as_str() != key && r.state != MemberState::Ended && holds(r, own))
+        && let Some((other, _)) = ws.members.iter().find(|(k, r)| k.as_str() != key && !r.direct && r.state != MemberState::Ended && holds(r, own))
     {
         return Some(Conflict::OtherKey { id: own.to_string(), other: other.clone() });
     }
@@ -1066,14 +1068,26 @@ pub(crate) fn launch_hand(
     }
     let paths = opts.paths.clone();
     let named = name.is_some();
-    match hand_start(launch, name, &|k| std::env::var_os(k), &paths, &tmux_program) {
-        // M§6: `--name` asks for a named member or nothing.
-        HandStart::V1 if named => {
+    match hand_start(launch, name.clone(), &|k| std::env::var_os(k), &paths, &tmux_program) {
+        // M§6: `--name` asks for a named member or nothing. Where zygo has no workspaces (OP5) it has no member.
+        HandStart::V1 if named && !cfg!(unix) => {
             print_err(&format!("{NAME_NEEDS_PANE}\n"));
             1
         }
         HandStart::V1Said if named => 1,
-        HandStart::V1 | HandStart::V1Said => Launcher::run(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code,
+        // Automatic enlistment (E AU1): a launch that is not a pane member is a direct member of the workspace of its
+        // repository; the launcher enlists it (`LaunchOpts.enlist`). Outside a repository it is a plain launch, and a
+        // `--name` there stops the launch (E§8).
+        HandStart::V1 | HandStart::V1Said => {
+            // E§8: `--name` outside a git repository stops before the launcher starts anything.
+            if named && zygo_workspace::up::find_checkout(&opts.cwd, zygo_workspace::up::GIT_BOUND, &paths.workspace_cache_dir()).is_err() {
+                print_err(&format!("{}\n", zygo_workspace::enlist::NAME_NEEDS_REPO));
+                return 1;
+            }
+            opts.enlist = true;
+            opts.enlist_name = name;
+            Launcher::run(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
+        }
         HandStart::Member(m) => {
             opts.definition = m.launch.definition.clone();
             let zygo = zygo_binary(&std::env::current_exe().and_then(std::fs::canonicalize));

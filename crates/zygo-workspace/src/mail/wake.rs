@@ -142,6 +142,11 @@ pub fn wake(store: &Store, ws: &Workspace, mux: &dyn Multiplexer, key: &str, gap
     let Some(m) = ws.members.get(key) else {
         return Outcome::NotLive;
     };
+    // A member with no pane (automatic enlistment) has nothing to type into: no tmux call, no lock, no log line. Its
+    // hooks deliver the mail at its next turn or start (M§7.1, M§7.2).
+    if m.direct {
+        return Outcome::NoPane;
+    }
     let Some(dir) = store.live_session(m) else {
         return Outcome::NotLive;
     };

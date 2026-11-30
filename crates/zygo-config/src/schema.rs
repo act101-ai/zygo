@@ -773,6 +773,10 @@ pub enum SyncOff {
     BadBranch,
     /// `[mail] sync_gap` is not `<n>s`, `<n>m` or `<n>h`.
     BadGap,
+    /// The sync key is set, and a launch made the state of the workspace (`auto_enlisted`); no person confirmed it
+    /// with `zygo up` or `zygo mail sync` (automatic enlistment E AU13). [`sync_for`] never gives it;
+    /// `zygo_workspace::mail::sync_for_workspace` does.
+    Unconfirmed,
 }
 
 /// The mail sync settings of workspace `ws_name` (mail sync design S§11, S§7.1). Checks in order: not on, branch form,

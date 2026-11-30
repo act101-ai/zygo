@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{anyhow, bail};
 use clap::{Args, Subcommand};
-use zygo_config::{sync_for, Config, SyncOff};
+use zygo_config::{Config, SyncOff};
 use zygo_core::esc;
 use zygo_core::paths::Paths;
 use zygo_core::verbs::MAIL_SLASH_ARGS;
@@ -23,6 +23,7 @@ use zygo_mail_sync::state::{load as load_sync_state, SyncPaths};
 use zygo_mail_sync::sync::{run_with, Mode, Opts, Report, SyncError};
 use zygo_redact::secret::DeadlinePolicy;
 use zygo_workspace::identity::{valid_ws_id, workspace_id};
+use zygo_workspace::mail::sync_for_workspace;
 use zygo_workspace::mail::{self, mail_dir, names, store, MailError, BODY_MAX};
 use zygo_workspace::state::{list_all, Store, Workspace};
 use zygo_workspace::up::{find_checkout, GIT_BOUND};
@@ -34,6 +35,9 @@ use super::{cwd_error, cwd_or_exit, finish, op5, op5_exit, print_err, print_out,
 /// `zygo workspace`, with the `zygo: ` prefix of every mail CLI error line (FX-28 step 10; the slash form gives the
 /// same line, N42).
 const NO_WORKSPACE: &str = "zygo: no workspace for this session or folder";
+
+/// E§5.7: the end of the `sent` line of `zygo mail send` for a direct member.
+const NO_WAKE_TAIL: &str = " (no pane: zygo cannot wake it; it reads at its turn end or its next prompt)";
 
 /// The git bound of the `/zygo:mail` checkout lookup: the bound of `admin::status`, so `/zygo:mail` fits the 4.5 s
 /// hook bound as `/zygo:workspace` does (`crates/zygo-workspace/src/admin.rs:29-30`, W§12). The CLI keeps `GIT_BOUND`.
@@ -229,7 +233,7 @@ pub fn send_cli(
     let now = env.clock.now();
     let mut to = to.to_string();
     if to.contains('@') {
-        let settings = sync_for(cfg, &ws.name);
+        let settings = sync_for_workspace(cfg, ws);
         let own: Vec<String> = settings.iter().map(|s| s.host.clone()).collect();
         match resolve_to(&to, &own) {
             Err(e) => {
@@ -272,7 +276,9 @@ pub fn send_cli(
     };
     // The labels, the wake and the refused lines use the state `send` read under `mail/lock` (M§5 P1), not `ws`.
     for s in &r.sent {
-        let _ = writeln!(out, "sent {} to {}", esc(&s.id), esc(&s.label));
+        // E§5.7: a direct member has no pane, so the sender is told that zygo cannot wake it.
+        let tail = if r.workspace.members.get(&s.key).is_some_and(|m| m.direct) { NO_WAKE_TAIL } else { "" };
+        let _ = writeln!(out, "sent {} to {}{tail}", esc(&s.id), esc(&s.label));
     }
     let keys: Vec<String> = r.sent.iter().map(|s| s.key.clone()).collect();
     if !keys.is_empty() {
@@ -343,7 +349,7 @@ pub fn watch_with(
 /// line, as `trigger` does. A config that does not load, or sync off, makes the step do nothing; the config is read
 /// once, when the step is made.
 pub fn watch_sync_step<'a>(env: &'a Env, ws: &'a Workspace) -> impl FnMut() + 'a {
-    let gap = user_config(&env.paths).ok().and_then(|c| sync_for(&c, &ws.name).ok()).map(|s| s.sync_gap);
+    let gap = user_config(&env.paths).ok().and_then(|c| sync_for_workspace(&c, ws).ok()).map(|s| s.sync_gap);
     let store = Store::open(&env.paths, &ws.id);
     move || {
         if let Some(gap) = gap {
@@ -424,8 +430,12 @@ fn off_line(off: SyncOff, ws_name: &str) -> String {
             format!("zygo: mail sync is off: sync in [mail.workspace.{name}] is not zygo/ and 1 to 32 of a-z, 0-9 and -")
         }
         SyncOff::BadGap => "zygo: mail sync is off: sync_gap in [mail] is not <n>s, <n>m or <n>h".into(),
+        SyncOff::Unconfirmed => format!("zygo: mail sync of {name} waits for the operator; run zygo mail sync or zygo up in a terminal"),
     }
 }
+
+/// E§7.2: the sync line of `zygo mail ls` for a state that a launch made and no person confirmed.
+const UNCONFIRMED_LS_LINE: &str = "mail sync: off until the operator runs zygo mail sync or zygo up for this workspace";
 
 /// D6: the workspace whose name is `name`, resolved as `ws forget-pane --name` resolves it
 /// (`zygo_workspace::admin::named`): a readable state in a real state folder; a shared name is its line (exit 1).
@@ -454,10 +464,23 @@ fn sync_run(a: SyncArgs) -> i32 {
             workspace_of(&paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), GIT_BOUND)
         }
     };
-    let ws = match ws {
+    let mut ws = match ws {
         Ok(w) => w,
         Err(e) => return finish(Err(e)),
     };
+    // E AU13: `zygo mail sync` by a person (no `ZYGO_SESSION`) confirms a state that a launch made; an agent's call
+    // does not, and the pass then refuses with the `Unconfirmed` line.
+    if ws.auto_enlisted && std::env::var_os("ZYGO_SESSION").is_none() {
+        let cleared = Store::open(&paths, &ws.id).update_existing(zygo_workspace::enlist::WAIT, &mut |w| {
+            w.auto_enlisted = false;
+            Ok(())
+        });
+        match cleared {
+            Ok(Some(w)) => ws = w,
+            Ok(None) => {}
+            Err(e) => return finish(Err(anyhow!("zygo: {e}"))),
+        }
+    }
     let (stdin, stdout, stderr) = (std::io::stdin(), std::io::stdout(), std::io::stderr());
     sync_cli(&sync_env(paths), &ws, &a, &mut stdin.lock(), &mut stdout.lock(), &mut stderr.lock())
 }
@@ -630,9 +653,10 @@ fn rfc3339(secs: u64) -> Option<String> {
 /// no line. Reads config and files only (no git).
 fn sync_line(paths: &Paths, ws: &Workspace) -> Option<String> {
     let cfg = user_config(paths).ok()?;
-    match sync_for(&cfg, &ws.name) {
+    match sync_for_workspace(&cfg, ws) {
         Err(SyncOff::NotOn) => None,
         Err(SyncOff::NoHost) => Some(NO_HOST_LINE.into()),
+        Err(SyncOff::Unconfirmed) => Some(UNCONFIRMED_LS_LINE.into()),
         Err(o) => Some(off_line(o, &ws.name)),
         Ok(_) => {
             let sp = SyncPaths::new(paths, &ws.id).ok()?;
@@ -665,7 +689,7 @@ fn member_arg(paths: &Paths, ws: &Workspace, n: &str) -> anyhow::Result<String> 
     if !n.contains('@') {
         return Ok(n.to_string());
     }
-    let own = user_config(paths).ok().and_then(|c| sync_for(&c, &ws.name).ok()).map(|s| vec![s.host]).unwrap_or_default();
+    let own = user_config(paths).ok().and_then(|c| sync_for_workspace(&c, ws).ok()).map(|s| vec![s.host]).unwrap_or_default();
     match resolve_to(n, &own) {
         Ok(To::Local(name)) => Ok(name),
         _ => Err(anyhow!("zygo: {n} is not a local address; zygo mail read, ls and watch take a member of this machine")),
