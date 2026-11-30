@@ -10,6 +10,7 @@ use std::str::FromStr;
 use anyhow::{anyhow, bail, Context};
 use zygo_config::profile::Profile;
 use zygo_config::{Layer, Merged, Refusal};
+use zygo_core::file_lock::{FileLock, Mode};
 use zygo_core::paths::Paths;
 
 use crate::approve::PreApproval;
@@ -197,9 +198,9 @@ pub(crate) fn edit_user_config<T>(config_file: &Path,
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lock_path = dir.join(format!("{name}.lock"));
-    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path)
+    let lock_file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path)
         .with_context(|| lock_path.display().to_string())?;
-    fs4::FileExt::lock(&lock).with_context(|| lock_path.display().to_string())?;
+    let lock = FileLock::lock(lock_file, Mode::Exclusive).with_context(|| lock_path.display().to_string())?;
 
     let text = match std::fs::read_to_string(&target) {
         Ok(t) => t,
@@ -293,5 +294,62 @@ mod tests {
         let e = r.unwrap_err().to_string();
         assert!(e.starts_with("user config ") && e.contains(": TOML parse error at line 2, column "), "{e}");
         assert!(!e.contains(&value) && !e.contains("sk-ant"), "{e}");
+    }
+
+    /// The user config lock is free when `edit_user_config` returns, also while a child forked during the edit
+    /// holds a copy of the lock descriptor (to its exit here; to its exec for a spawned program). A close frees a
+    /// `flock` lock only with the last descriptor of the open file; an unlock frees it.
+    #[cfg(unix)]
+    #[test]
+    fn edit_user_config_frees_its_lock_while_a_forked_child_holds_the_descriptor() {
+        /// The forked child and its pipe. On drop (also in a panic) it closes the write end, which lets the child
+        /// exit, reaps the child only if the fork made one, and closes the read end.
+        struct Reap {
+            w: Option<std::io::PipeWriter>,
+            r: Option<std::io::PipeReader>,
+            child: libc::pid_t,
+        }
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                drop(self.w.take());
+                if self.child > 0 {
+                    unsafe { libc::waitpid(self.child, std::ptr::null_mut(), 0) };
+                }
+                drop(self.r.take());
+            }
+        }
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("config.toml");
+        std::fs::write(&f, "[user]\n").unwrap();
+        let lock_path = std::fs::canonicalize(&f).unwrap().with_file_name("config.toml.lock");
+        let (r, w) = std::io::pipe().unwrap();
+        let mut g = Reap { w: Some(w), r: Some(r), child: 0 };
+        let (r_fd, w_fd) = (g.r.as_ref().unwrap().as_raw_fd(), g.w.as_ref().unwrap().as_raw_fd());
+        let res = edit_user_config(&f, |_| {
+            // The lock is held here, before the fork; the probe's descriptor closes before the fork.
+            let held = std::fs::File::open(&lock_path).map_err(fs4::TryLockError::from).and_then(|l| fs4::FileExt::try_lock(&l));
+            assert!(matches!(held, Err(fs4::TryLockError::WouldBlock)), "edit_user_config must hold the lock in its closure: {held:?}");
+            g.child = unsafe { libc::fork() };
+            if g.child == 0 {
+                // The child: only async-signal-safe calls; it waits until the parent closes the write end.
+                let mut b = 0u8;
+                unsafe {
+                    libc::close(w_fd);
+                    libc::read(r_fd, (&mut b as *mut u8).cast(), 1);
+                    libc::_exit(0);
+                }
+            }
+            Ok(())
+        });
+        // A panic here releases and reaps the child through `g`.
+        assert!(res.is_ok(), "{res:?}");
+        let lock = std::fs::File::open(&lock_path).unwrap();
+        let free = fs4::FileExt::try_lock(&lock).is_ok();
+        drop(lock);
+        let child = g.child;
+        drop(g);
+        assert!(child > 0);
+        assert!(free, "the user config lock is still held through the child's copy of the descriptor");
     }
 }

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use zygo_core::file_lock::{FileLock, Mode, NotLocked};
 
 use crate::check::{check_dir_modes, valid_name, CheckReport, Rule, Violation};
 
@@ -339,9 +340,9 @@ pub fn finish(root: &Path, swapped: Vec<Swapped>, old: &Manifest, new: &Manifest
     }
 }
 
-/// Holds `<store>/.lock`; released on drop.
+/// Holds `<store>/.lock`; released on drop: unlocked, then closed (§4 C11).
 #[derive(Debug)]
-pub struct StoreLock { _file: File }
+pub struct StoreLock { _file: FileLock }
 
 /// Takes `<root>/.lock` shared or exclusive, trying until `deadline`; `None` when not obtained.
 pub fn lock_until(root: &Path, exclusive: bool, deadline: Instant) -> anyhow::Result<Option<StoreLock>> {
@@ -349,15 +350,21 @@ pub fn lock_until(root: &Path, exclusive: bool, deadline: Instant) -> anyhow::Re
     let p = root.join(".lock");
     let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&p)
         .with_context(|| p.display().to_string())?;
-    Ok(try_lock_until(&f, exclusive, deadline).then_some(StoreLock { _file: f }))
+    Ok(try_lock_until(f, exclusive, deadline).map(|l| StoreLock { _file: l }))
 }
 
-/// `fs4` try-lock polled every 5 ms until `deadline` (one try when it has passed).
-pub(crate) fn try_lock_until(f: &File, exclusive: bool, deadline: Instant) -> bool {
+/// `fs4` try-lock of `f` polled every 5 ms until `deadline` (one try when it has passed); `None` when not obtained.
+pub(crate) fn try_lock_until(f: File, exclusive: bool, deadline: Instant) -> Option<FileLock> {
+    let mode = if exclusive { Mode::Exclusive } else { Mode::Shared };
+    let mut f = f;
     loop {
-        let r = if exclusive { fs4::FileExt::try_lock(f) } else { fs4::FileExt::try_lock_shared(f) };
-        if r.is_ok() { return true; }
-        if Instant::now() >= deadline { return false; }
-        std::thread::sleep(Duration::from_millis(5));
+        match FileLock::try_lock(f, mode) {
+            Ok(l) => return Some(l),
+            Err(NotLocked { file, .. }) => {
+                if Instant::now() >= deadline { return None; }
+                std::thread::sleep(Duration::from_millis(5));
+                f = file;
+            }
+        }
     }
 }

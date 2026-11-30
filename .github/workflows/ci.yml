@@ -1,5 +1,7 @@
 name: ci
-# Docs-only and README-only changes run no CI. Branch pushes run CI through their pull request only.
+# A push to main runs no CI for docs-only and README-only changes. Every pull request starts the workflow; its scope job
+# selects the jobs the change needs (a docs-only change runs only the scope and scope-test jobs, plus the premises job
+# when it changes a file that job reads). Branch pushes run CI through their pull request only.
 on:
   push:
     branches: [main]
@@ -12,23 +14,84 @@ on:
       - 'docs/passthrough.md'
       - 'docs/premises.md'
       - 'docs/specs/2026-11-18-zygo-design.md'
+      - 'docs/specs/2026-11-20-workspaces-design.md'
+      - 'docs/conformance/**'
+      - 'docs/conformance.md'
+      - 'docs/conformance.json'
+      - 'docs/live-checks.md'
   pull_request:
-    paths:
-      - '**'
-      - '!docs/**'
-      - '!LICENSE'
-      - '!README.md'
-      # Read by the tests (cargo test), so they still run CI:
-      - 'docs/passthrough.md'
-      - 'docs/premises.md'
-      - 'docs/specs/2026-11-18-zygo-design.md'
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
+  # Selects the crates the change touches plus their dependents (scripts/ci/scope.py), once, on Linux. A push to main
+  # tests all. The test matrix starts only when this job selects crates or the install scripts. The premises job
+  # starts only when a file it reads changed (premises=true).
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      sel: ${{ steps.scope.outputs.sel }}
+      args: ${{ steps.scope.outputs.args }}
+      install: ${{ steps.scope.outputs.install }}
+      premises: ${{ steps.scope.outputs.premises }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # The diff against the base branch needs its history.
+          fetch-depth: 0
+      - name: Scope
+        id: scope
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            base="origin/$BASE_REF"
+            sel=$(python3 scripts/ci/scope.py "$base")
+            # core.quotePath=false: a non-ASCII name is printed as it is, not C-quoted, so the greps below match it.
+            changed=$(git -c core.quotePath=false diff --name-only --no-renames "$base...HEAD")
+            install=false
+            # scripts/test-install.* exercise scripts/install.*, so a change to either runs them.
+            if grep -Eq '^scripts/(test-)?install\.(sh|ps1)$' <<<"$changed"; then install=true; fi
+            premises=false
+            # The files the premises job reads: its scripts (check-premises.sh, test-check-premises.sh,
+            # scripts/premises/), docs/premises.md, the fixtures, the specs, the work node files that rows cite,
+            # docs/live-checks.md and docs/conformance.md (N38 scan), and this workflow.
+            if grep -Eq '^(\.github/workflows/ci\.yml|scripts/(test-)?check-premises\.sh|scripts/premises/|fixtures/|docs/premises\.md|docs/specs/|docs/work/[^/]+/nodes/|docs/live-checks\.md|docs/conformance\.md)' <<<"$changed"; then premises=true; fi
+          else
+            sel=all
+            install=true
+            premises=true
+          fi
+          case " $sel " in " all "|*" -p zygo "*) install=true ;; esac
+          if [ "$sel" = all ]; then args=--workspace; else args=$sel; fi
+          echo "selection: $sel"
+          {
+            echo "sel=$sel"
+            echo "args=$args"
+            echo "install=$install"
+            echo "premises=$premises"
+          } >> "$GITHUB_OUTPUT"
+  # The scope-script tests run in their own job, so their failure does not stop the test matrix. They run on every
+  # workflow start (a few seconds), with no `needs`, so they run also when the scope job fails:
+  # test_table_covers_every_outside_read scans the crate sources, so a change in crates/ can make OUTSIDE_READS
+  # incomplete.
+  scope-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Scope script tests
+        run: python3 scripts/ci/scope_test.py
   test:
+    needs: scope
+    if: needs.scope.outputs.sel != 'none' || needs.scope.outputs.install == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -39,13 +102,49 @@ jobs:
         with:
           persist-credentials: false
       - name: Install libdbus (keyring Secret Service)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && needs.scope.outputs.sel != 'none'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Test
-        run: cargo test --workspace --locked --no-fail-fast
+        if: needs.scope.outputs.sel != 'none'
+        shell: bash
+        env:
+          ARGS: ${{ needs.scope.outputs.args }}
+        # ARGS is unquoted on purpose: it holds several `-p <crate>` words.
+        run: cargo test --locked --no-fail-fast $ARGS
       - name: Install script (sh)
-        if: matrix.os != 'windows-latest'
+        if: matrix.os != 'windows-latest' && needs.scope.outputs.install == 'true'
         run: sh scripts/test-install.sh
       - name: Install script (PowerShell)
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && needs.scope.outputs.install == 'true'
         run: pwsh scripts/test-install.ps1
+  # The premise test scripts (TF-2): POSIX sh, python3, cc; unix only, so no Windows. They use stubs
+  # and 127.0.0.1 only; no real agent runs. No case passes or fails by wall-clock time; the job
+  # timeout is a backstop only.
+  premises:
+    needs: scope
+    if: needs.scope.outputs.premises == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Premise scrub tests
+        run: python3 -I scripts/premises/scrub_test.py
+      - name: Premise re-scrub tests
+        run: python3 -I scripts/premises/rescrub_test.py
+      - name: Premise check tests
+        run: sh scripts/test-check-premises.sh
+      - name: Premise harness tests
+        run: sh scripts/premises/lib_test.sh
+      # CI scans for the fixed name zzcinameq: it only exercises the scan path. The runner user
+      # ("runner") is a whole word in a fixture (--runner-declares), so it cannot be used. The
+      # privacy check is the operator's local run with the real user name in N2_FORBIDDEN_NAMES.
+      - name: Premise check
+        env:
+          N2_FORBIDDEN_NAMES: zzcinameq
+        run: sh scripts/check-premises.sh

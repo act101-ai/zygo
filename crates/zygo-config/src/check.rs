@@ -1,7 +1,19 @@
+use std::collections::BTreeSet;
 use std::fmt;
 
+use zygo_core::ids::{reserved_member_name, valid_member_name};
+use zygo_core::ClientSpec;
+
 use crate::layers::{join, seg};
-use crate::schema::{BUILTIN_LOADOUT, Config, KeyRef, LOADOUT_KINDS, Reasoning, STATUSLINE_STYLES};
+use crate::profile::valid_name;
+use crate::schema::{kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_passthrough, takes_pool, valid_mail_host, valid_sync_branch, BUILTIN_LOADOUT, Config, KeyRef, JOBS, LOADOUT_KINDS, Reasoning, REPOSITORY_LOADOUT, STATUSLINE_STYLES};
+
+const MAIL_HOST_FORM: &str = "must match ^[a-z0-9][a-z0-9-]{0,31}$";
+const MAIL_SYNC_FORM: &str = "must match ^zygo/[a-z0-9][a-z0-9-]{0,31}$";
+const MAIL_WORKSPACE_NAME_FORM: &str = "must match ^[a-z0-9-]{1,32}$";
+const MAIL_SYNC_GAP_FORM: &str = "must be <n>s, <n>m or <n>h";
+/// Mail sync design S§7.1.
+const MAIL_NO_HOST: &str = "set [mail] host to turn on mail sync; zygo does not publish the system host name";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -30,8 +42,64 @@ fn bad_rates(input: f64, output: f64, cache_read: f64, cache_write: f64, cache_w
     rates.into_iter().filter(|(_, r)| r.is_some_and(|r| !r.is_finite() || r < 0.0)).map(|(k, _)| k)
 }
 
-/// `zygo config check` (§6.3, §7.5, §7.6, §16; prices: H§6.1 AU32).
+/// What the R§10 read of the workspace files gave for their `repository` loadout (workspace definition design R§10
+/// `zygo config check` row; node FX-29). It decides `[workspace] default_loadout = "repository"` when the user config
+/// has no `[loadout.repository]`, as `zygo up` decides it (`zygo-workspace` `up.rs` `choose`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryLoadout {
+    /// The read found approved files that hold `.zygo/workspace.toml`: `zygo up` plans their loadout.
+    Added,
+    /// The read was made and adds no loadout (absent, not approved, invalid, or profiles only): `zygo up` refuses.
+    NotAdded,
+    /// No read: no checkout at the folder, or the read failed. The files that `zygo up` will find are not known.
+    NotRead,
+}
+
+/// The warning for `default_loadout = "repository"` when no workspace files were read (FX-29 author's call).
+const REPOSITORY_NOT_READ: &str =
+    "no workspace files were read here; zygo up uses \"repository\" only from approved files that hold .zygo/workspace.toml";
+
+/// The variable that lets a client below the conformance bar run (K§6.2.7): its value is one client id.
+pub const PREVIEW_CLIENT: &str = "ZYGO_PREVIEW_CLIENT";
+
+/// K§6.2.7: the release gate, a pure function of the descriptor. `Ok` when `spec.supported`, or when `preview` (the
+/// value of `ZYGO_PREVIEW_CLIENT`) is `spec.id`; else the text `zygo: <name> is below the conformance bar; see
+/// docs/conformance.md`, `<name>` being `spec.name`.
+pub fn preview_gate(spec: &ClientSpec, preview: Option<&str>) -> Result<(), String> {
+    if spec.supported || preview == Some(spec.id) {
+        Ok(())
+    } else {
+        Err(format!("zygo: {} is below the conformance bar; see docs/conformance.md", spec.name))
+    }
+}
+
+/// K§6.2.7: the loadout check of the release gate (`zygo config check`): each loadout pane whose kind is the `id` of a
+/// descriptor of `specs` that fails [`preview_gate`] is an error at `loadout.<name>.window[<i>].pane[<j>].kind` (the
+/// path form of `loadout_violations`), with the gate's text.
+pub fn release_violations(cfg: &Config, preview: Option<&str>, specs: &[&ClientSpec]) -> Vec<Violation> {
+    let mut v = Vec::new();
+    for (name, l) in &cfg.loadout {
+        let lp = join(&["loadout", name.as_str()]);
+        for (wi, w) in l.window.iter().enumerate() {
+            for (pi, p) in w.pane.iter().enumerate() {
+                let Some(spec) = specs.iter().find(|s| s.id == p.kind) else { continue };
+                if let Err(message) = preview_gate(spec, preview) {
+                    v.push(Violation { severity: Severity::Error, path: format!("{lp}.window[{wi}].pane[{pi}].kind"), message });
+                }
+            }
+        }
+    }
+    v
+}
+
+/// `zygo config check` (§6.3, §7.5, §7.6, §16; prices: H§6.1 AU32), for a caller that makes no read of the workspace
+/// files: [`check_with`] and [`RepositoryLoadout::NotAdded`].
 pub fn check(cfg: &Config) -> Vec<Violation> {
+    check_with(cfg, RepositoryLoadout::NotAdded)
+}
+
+/// `zygo config check` with what the read of the workspace files gave for their `repository` loadout (R§10).
+pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
     let mut e = |path: String, message: String| v.push((Severity::Error, path, message));
     for (mi, m) in cfg.catalog.0.iter().enumerate() {
@@ -105,6 +173,39 @@ pub fn check(cfg: &Config) -> Vec<Violation> {
         let [compact, verbose] = STATUSLINE_STYLES;
         e("statusline.style".into(), format!("must be \"{compact}\" or \"{verbose}\""));
     }
+    if !(1..=32).contains(&cfg.limits.max_members) {
+        e("limits.max_members".into(), "must be 1-32".into());
+    }
+    for (key, text) in [("keep", &cfg.mail.keep), ("wake_gap", &cfg.mail.wake_gap)] {
+        if parse_duration(text).is_none() {
+            e(format!("mail.{key}"), "must be <n>s, <n>m, <n>h or <n>d".into());
+        }
+    }
+    if cfg.mail.host.as_deref().is_some_and(|h| !valid_mail_host(h)) {
+        e("mail.host".into(), MAIL_HOST_FORM.into());
+    }
+    if parse_sync_gap(&cfg.mail.sync_gap).is_none() {
+        e("mail.sync_gap".into(), MAIL_SYNC_GAP_FORM.into());
+    }
+    let mut sync_without_host = false;
+    for (name, ws) in &cfg.mail.workspace {
+        let path = join(&["mail", "workspace", name.as_str()]);
+        // The table key is a workspace name (workspaces design W§5); zygo-workspace depends on this crate, so the form
+        // comes from `profile::valid_name`, the same `^[a-z0-9-]{1,32}$`.
+        if !valid_name(name) {
+            e(path.clone(), MAIL_WORKSPACE_NAME_FORM.into());
+        }
+        if ws.sync.as_deref().is_some_and(|b| !valid_sync_branch(b)) {
+            e(format!("{path}.sync"), MAIL_SYNC_FORM.into());
+        }
+        if ws.host.as_deref().is_some_and(|h| !valid_mail_host(h)) {
+            e(format!("{path}.host"), MAIL_HOST_FORM.into());
+        }
+        sync_without_host |= ws.sync.is_some() && ws.host.is_none();
+    }
+    if cfg.mail.host.is_none() && sync_without_host {
+        e("mail.host".into(), MAIL_NO_HOST.into());
+    }
     let code_ok = regex::Regex::new("^[a-z0-9_]{1,64}$").expect("static pattern");
     for (i, r) in cfg.schema_rule.iter().enumerate() {
         let rp = format!("schema_rule[{i}]");
@@ -115,7 +216,7 @@ pub fn check(cfg: &Config) -> Vec<Violation> {
             e(format!("{rp}.limit"), "must be > 0".into());
         }
     }
-    v.extend(loadout_violations(cfg));
+    v.extend(loadout_violations(cfg, repository));
     for (mi, m) in cfg.catalog.0.iter().enumerate() {
         for (pi, p) in m.provider.iter().enumerate() {
             for k in p.flags.other.keys() {
@@ -149,18 +250,37 @@ pub fn check(cfg: &Config) -> Vec<Violation> {
 
 /// The structural rules of `[workspace]` and `[loadout.<name>]` (workspaces design W§11). The rules that need the
 /// launch-argument filter or the compact-window parser are not here: this crate depends on neither (AU103).
-fn loadout_violations(cfg: &Config) -> Vec<(Severity, String, String)> {
-    const CLAUDE_ONLY: &str = "only with kind = \"claude-code\"";
+/// `job` only on an agent pane (a client id) and a refused `job` takes no orchestrator slot (R§9.1).
+/// `default_loadout = "repository"` with no user table follows `repository` (R§10 `zygo config check` row, FX-29).
+fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Severity, String, String)> {
+    let quoted = |kinds: &[&str]| kinds.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>();
+    let only_with = |f: fn(&zygo_core::ClientSpec) -> bool| format!("only with kind = {}", or_list(&quoted(&kinds_where(f))));
+    let passthrough_only = only_with(takes_passthrough);
+    let config_dir_only = only_with(takes_config_dir);
+    let pool_only = only_with(takes_pool);
+    let agent_only = only_with(|_| true);
     let mut v = Vec::new();
     let default = cfg.workspace.default_loadout.as_str();
     if default != BUILTIN_LOADOUT && !cfg.loadout.contains_key(default) {
-        v.push((Severity::Error, "workspace.default_loadout".into(), "unknown loadout".into()));
+        let path = "workspace.default_loadout".to_string();
+        match repository {
+            RepositoryLoadout::Added if default == REPOSITORY_LOADOUT => {}
+            RepositoryLoadout::NotRead if default == REPOSITORY_LOADOUT => {
+                v.push((Severity::Warning, path, REPOSITORY_NOT_READ.into()));
+            }
+            _ => v.push((Severity::Error, path, "unknown loadout".into())),
+        }
+    }
+    if cfg.workspace.pool.as_deref().is_some_and(|p| !absolute_after_tilde(p)) {
+        v.push((Severity::Error, "workspace.pool".into(), "must be absolute after ~ expansion".into()));
     }
     for (name, l) in &cfg.loadout {
         let lp = join(&["loadout", name.as_str()]);
         if l.window.is_empty() {
             v.push((Severity::Error, lp.clone(), "must have at least one window".into()));
         }
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut orchestrator = false;
         for (wi, w) in l.window.iter().enumerate() {
             let wp = format!("{lp}.window[{wi}]");
             if w.pane.is_empty() {
@@ -168,24 +288,67 @@ fn loadout_violations(cfg: &Config) -> Vec<(Severity, String, String)> {
             }
             for (pi, p) in w.pane.iter().enumerate() {
                 let pp = format!("{wp}.pane[{pi}]");
-                let claude = p.kind == "claude-code";
+                let spec = p.kind.parse::<zygo_core::Agent>().ok().map(zygo_core::Agent::spec);
+                let agent = spec.is_some();
                 if !LOADOUT_KINDS.contains(&p.kind.as_str()) {
-                    let [claude_code, opencode, shell] = LOADOUT_KINDS;
-                    v.push((Severity::Error, format!("{pp}.kind"), format!("must be \"{claude_code}\", \"{opencode}\" or \"{shell}\"")));
+                    v.push((Severity::Error, format!("{pp}.kind"), format!("must be {}", or_list(&quoted(&LOADOUT_KINDS)))));
                 }
-                if p.passthrough && !claude {
-                    v.push((Severity::Error, format!("{pp}.passthrough"), CLAUDE_ONLY.into()));
+                if p.passthrough && !spec.is_some_and(takes_passthrough) {
+                    v.push((Severity::Error, format!("{pp}.passthrough"), passthrough_only.clone()));
                 }
-                if p.config_dir.is_some() && !claude {
-                    v.push((Severity::Error, format!("{pp}.config_dir"), CLAUDE_ONLY.into()));
+                if p.config_dir.is_some() && !spec.is_some_and(takes_config_dir) {
+                    v.push((Severity::Error, format!("{pp}.config_dir"), config_dir_only.clone()));
+                }
+                if let Some(job) = p.job.as_deref() {
+                    if !agent {
+                        v.push((Severity::Error, format!("{pp}.job"), agent_only.clone()));
+                    } else if !JOBS.contains(&job) {
+                        let [orch, worker] = JOBS;
+                        v.push((Severity::Error, format!("{pp}.job"), format!("must be \"{orch}\" or \"{worker}\"")));
+                    } else if job == "orchestrator" {
+                        if orchestrator {
+                            v.push((Severity::Error, format!("{pp}.job"), "only one orchestrator per loadout".into()));
+                        }
+                        orchestrator = true;
+                    }
+                }
+                if p.pool && !spec.is_some_and(takes_pool) {
+                    v.push((Severity::Error, format!("{pp}.pool"), pool_only.clone()));
+                }
+                if p.pool && p.config_dir.is_some() {
+                    v.push((Severity::Error, format!("{pp}.pool"), "not with config_dir".into()));
                 }
                 if p.profile.as_ref().is_some_and(|name| !cfg.profile.contains_key(name)) {
                     v.push((Severity::Warning, format!("{pp}.profile"), "unknown profile".into()));
+                }
+                // M§6; the message never echoes the name (it is user text)
+                if let Some(n) = &p.name {
+                    // a shell pane has no member record (W AU53): its name has no effect
+                    let msg = if p.kind == "shell" {
+                        Some(agent_only.as_str())
+                    } else if reserved_member_name(n) {
+                        Some("is reserved")
+                    } else if !valid_member_name(n) {
+                        Some("must be 1-32 of [a-z0-9-], starting with a letter")
+                    } else if !seen.insert(n) {
+                        Some("is used by another pane in the loadout")
+                    } else {
+                        None
+                    };
+                    if let Some(msg) = msg {
+                        v.push((Severity::Error, format!("{pp}.name"), msg.into()));
+                    }
                 }
             }
         }
     }
     v
+}
+
+/// `[workspace] pool` is absolute once `~` and `~/` expand to the home directory, as `--config-dir` expands them (R§9.5).
+/// It reads the text only: no home lookup, no file access.
+fn absolute_after_tilde(p: &str) -> bool {
+    p == "~" || p.starts_with("~/") || std::path::Path::new(p).is_absolute()
 }
 
 /// Why `pattern` does not compile, from the parser's error kind and position; `regex::Error`'s text quotes the

@@ -605,7 +605,7 @@ fn pinned() -> zygo_config::Marketplace { zygo_config::builtin::defaults().marke
 
 fn toml_of(p: &Path) -> toml::Table { std::fs::read_to_string(p).unwrap().parse().unwrap() }
 
-const COMMIT: &str = "409b9dad5da85a9857e8d584d1c6a9fe4136c3e3";
+const COMMIT: &str = "9d82bd9714927ac713212c07b60d87fd73a7500f";
 #[cfg(unix)]
 const ACT_LITE_DIGEST: &str = "8f7ac593245afb9c4cf3ca294e83d2648d76310026ac1f7865acb8476eda496d";
 
@@ -793,7 +793,7 @@ fn pinned_act_lite_is_delivered_with_no_prompt() {
     assert!(rep.lines.is_empty(), "{:?}", rep.lines);
     assert_eq!(digest(&p, "act101", "act-lite"), ACT_LITE_DIGEST);
     let session = fx.path("s1");
-    let s = snap(&p, &session, Agent::ClaudeCode, &sel, Some(bin(&fx).as_os_str())).unwrap();
+    let s = snap(&p, &session, "claude-code".parse::<Agent>().unwrap(), &sel, Some(bin(&fx).as_os_str())).unwrap();
     assert!(s.lines.is_empty(), "{:?}", s.lines);
     assert!(session.join("plugins/act-lite/.claude-plugin/plugin.json").is_file());
     assert!(session.join("plugins/act-lite/.mcp.json").is_file());
@@ -810,13 +810,13 @@ fn enabling_act101_needs_its_own_approval() {
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
     let sel = selection(&cfg, None);
     let s1 = fx.path("s1");
-    let out = snap(&p, &s1, Agent::ClaudeCode, &sel, Some(bin(&fx).as_os_str())).unwrap();
+    let out = snap(&p, &s1, "claude-code".parse::<Agent>().unwrap(), &sel, Some(bin(&fx).as_os_str())).unwrap();
     assert!(s1.join("plugins/act-lite").exists());
     assert!(!s1.join("plugins/act101").exists());
     assert_eq!(out.lines, ["plugin act101:act101: code needs approval; run zygo plugins approve act101:act101"]);
     approve(&p, "act101", "act101");
     let s2 = fx.path("s2");
-    let out = snap(&p, &s2, Agent::ClaudeCode, &sel, Some(bin(&fx).as_os_str())).unwrap();
+    let out = snap(&p, &s2, "claude-code".parse::<Agent>().unwrap(), &sel, Some(bin(&fx).as_os_str())).unwrap();
     assert!(s2.join("plugins/act-lite").exists());
     assert!(s2.join("plugins/act101").exists());
     assert!(out.lines.is_empty(), "{:?}", out.lines);
@@ -836,7 +836,7 @@ fn changed_code_at_another_ref_needs_approval() {
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
     assert_ne!(digest(&p, "act101", "act-lite"), ACT_LITE_DIGEST);
     let s1 = fx.path("s1");
-    let out = snap(&p, &s1, Agent::ClaudeCode, &selection(&cfg, None), Some(bin(&fx).as_os_str())).unwrap();
+    let out = snap(&p, &s1, "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), Some(bin(&fx).as_os_str())).unwrap();
     assert!(!s1.join("plugins/act-lite").exists());
     assert_eq!(out.lines, ["plugin act101:act-lite: code needs approval; run zygo plugins approve act101:act-lite"]);
     assert!(!p.approvals_file.exists());

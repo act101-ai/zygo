@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::{hook_opencode, Agent};
+use crate::Agent;
 
 pub struct HookInput {
     pub agent: Agent,
@@ -20,9 +20,7 @@ pub struct HookInput {
 impl HookInput {
     pub fn parse(agent: Agent, bytes: &[u8]) -> anyhow::Result<HookInput> {
         let mut v: Value = serde_json::from_slice(bytes)?;
-        if agent == Agent::OpenCode {
-            v = hook_opencode::normalize(v);
-        }
+        v = (agent.spec().hook_input)(v);
         let Some(obj) = v.as_object() else {
             anyhow::bail!("hook input is not a JSON object");
         };
@@ -68,6 +66,19 @@ impl HookOutput {
             HookOutput::Text(s) => s.clone(),
         }
     }
+}
+
+/// A hook's reply in the common form (K§6.1.2 concern 3); `ClientSpec::hook_output` renders it in the client's shape.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HookReply<'a> {
+    /// Text the model gets as context at the hook event `event`.
+    Context { event: &'a str, text: &'a str },
+    /// A `PreToolUse` refusal of the tool call.
+    Deny { reason: &'a str },
+    /// A blocked prompt or stop; `suppress_prompt` also drops the user's prompt (`UserPromptSubmit`).
+    Block { reason: &'a str, suppress_prompt: bool },
+    /// A `PostToolUse` replacement of the tool output, with optional context text.
+    ToolOutput { output: &'a Value, context: Option<&'a str> },
 }
 
 pub type HookFn = fn(&HookInput) -> anyhow::Result<HookOutput>;

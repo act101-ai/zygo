@@ -2,13 +2,14 @@
 //! The functions compare names only. They read no value and write no log and no output (W-C7).
 use std::ffi::{OsStr, OsString};
 
+use zygo_core::Agent;
+
 /// The internal mark of a `ws run` that relaunched itself after an installed update (W§8.2 step 1a): that `ws run`
 /// does not run the update check again.
 pub const RELAUNCHED: &str = "ZYGO_RELAUNCHED";
 
-/// Removed in every case: the per-session zygo values (AU39), the relaunch mark (W§8.2 step 1a) and the Claude Code
-/// markers (AU64).
-pub const REMOVE_ALWAYS: &[&str] = &[
+/// The per-session zygo values (AU39) and the relaunch mark (W§8.2 step 1a).
+const ZYGO_ROWS: [&str; 10] = [
     "ZYGO_SESSION",
     "ZYGO_SESSION_DIR",
     "ZYGO_AGENT",
@@ -19,29 +20,65 @@ pub const REMOVE_ALWAYS: &[&str] = &[
     "ZYGO_PANE",
     "ZYGO_WORKSPACE",
     RELAUNCHED,
-    "CLAUDECODE",
-    "CLAUDE_CODE_CHILD_SESSION",
-    "CLAUDE_CODE_SESSION_ID",
-    "CLAUDE_CODE_BRIDGE_SESSION_ID",
 ];
 
+/// A list of client rows (K§6.1.2 concern 11).
+#[derive(Clone, Copy)]
+enum Rows {
+    Markers,
+    Set,
+}
+
+const fn rows(a: Agent, r: Rows) -> &'static [&'static str] {
+    match r {
+        Rows::Markers => a.spec().env_markers,
+        Rows::Set => a.spec().env_set,
+    }
+}
+
+/// The length of `head` and then the rows `r` of each client of `Agent::ALL`.
+const fn joined_len(head: &[&str], r: Rows) -> usize {
+    let mut n = head.len();
+    let mut i = 0;
+    while i < Agent::COUNT {
+        n += rows(Agent::ALL[i], r).len();
+        i += 1;
+    }
+    n
+}
+
+/// `head`, then the rows `r` of each client of `Agent::ALL`, in that order.
+const fn joined<const N: usize>(head: &[&'static str], r: Rows) -> [&'static str; N] {
+    let mut out = [""; N];
+    let mut k = 0;
+    while k < head.len() {
+        out[k] = head[k];
+        k += 1;
+    }
+    let mut i = 0;
+    while i < Agent::COUNT {
+        let part = rows(Agent::ALL[i], r);
+        let mut j = 0;
+        while j < part.len() {
+            out[k] = part[j];
+            k += 1;
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+const ALWAYS: [&str; joined_len(&ZYGO_ROWS, Rows::Markers)] = joined(&ZYGO_ROWS, Rows::Markers);
+const INSIDE: [&str; joined_len(&[], Rows::Set)] = joined(&[], Rows::Set);
+
+/// Removed in every case: the per-session zygo values (AU39), the relaunch mark (W§8.2 step 1a) and each client's
+/// session markers (`ClientSpec::env_markers`, AU64).
+pub const REMOVE_ALWAYS: &[&str] = &ALWAYS;
+
 /// Removed only when `ZYGO_SESSION` is set (the caller runs inside a zygo agent): the values that the launcher
-/// sets for its agent child (AU64).
-pub const REMOVE_INSIDE_AGENT: &[&str] = &[
-    "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_CUSTOM_HEADERS",
-    "ANTHROPIC_MODEL",
-    "ANTHROPIC_DEFAULT_FABLE_MODEL",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-    "CLAUDE_CODE_SUBAGENT_MODEL",
-    "CLAUDE_CODE_GATEWAY_HINT_HEADERS",
-    "DISABLE_LOGIN_COMMAND",
-    "DISABLE_LOGOUT_COMMAND",
-    "OPENCODE_CONFIG_CONTENT",
-    "OPENCODE_CONFIG_DIR",
-];
+/// sets for its agent child (`ClientSpec::env_set`, AU64).
+pub const REMOVE_INSIDE_AGENT: &[&str] = &INSIDE;
 
 fn listed(list: &[&str], name: &OsStr) -> bool {
     list.iter().any(|n| name == OsStr::new(n))

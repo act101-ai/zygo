@@ -1,4 +1,4 @@
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::SystemTime;
 use zygo_core::exit::ExitCode;
@@ -6,13 +6,15 @@ use zygo_core::hook::set_slash_dispatch;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
+use zygo_core::ClientSpec;
 use zygo_proxy::client::ClientError;
 
 pub mod attach;
-pub mod claude;
+pub mod client;
 pub mod compact;
 pub mod compact_tool;
 pub mod config;
+pub mod decision;
 pub mod doctor;
 pub mod down;
 pub mod guards;
@@ -21,10 +23,10 @@ pub mod hook;
 pub mod keys;
 pub mod loadout;
 pub mod ls;
+pub mod mail;
 pub mod marketplace;
 pub mod mcp;
 pub mod member;
-pub mod opencode;
 pub mod plugin;
 pub mod plugins;
 pub mod profile;
@@ -40,9 +42,13 @@ pub mod usage;
 pub mod verbs;
 pub mod work;
 pub mod workspace;
+mod workspace_approve;
+mod workspace_files;
 pub mod ws;
 
 pub use zygo_config::display::EscapedLines;
+use client::claude_code::Launch;
+use client::opencode::LaunchOpenCode;
 use verbs::{VerbCtx, VERBS};
 
 /// Writes `text` to stdout and flushes. A closed reader (`BrokenPipe`) ends the write silently; any other error is one
@@ -118,17 +124,27 @@ pub(crate) fn usable_session_id(env: &dyn Fn(&str) -> Option<std::ffi::OsString>
     env("ZYGO_SESSION").filter(|v| !v.is_empty())
 }
 
+/// The merged user config only (D3, AU10, AU22): no repository and no team layer.
+pub(crate) fn user_merged(paths: &Paths) -> Result<zygo_config::Merged, zygo_config::ConfigError> {
+    zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None })
+}
+
+/// `user_merged` for a CLI arm (D3): a load error prints `zygo <verb>: <error escaped>` and gives exit 11.
+pub(crate) fn user_merged_or_exit(paths: &Paths, verb: &str) -> Result<zygo_config::Merged, i32> {
+    user_merged(paths).map_err(|e| {
+        print_err(&format!("zygo {verb}: {}\n", zygo_core::esc(&e.to_string())));
+        ExitCode::ConfigInvalid as i32
+    })
+}
+
 /// The user config only (D3, AU10, AU22): no repository and no team layer.
 pub(crate) fn user_config(paths: &Paths) -> Result<zygo_config::Config, zygo_config::ConfigError> {
-    zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).map(|m| m.config)
+    user_merged(paths).map(|m| m.config)
 }
 
 /// `user_config` for a CLI arm (D3): a load error prints `zygo <verb>: <error escaped>` and gives exit 11.
 pub(crate) fn user_config_or_exit(paths: &Paths, verb: &str) -> Result<zygo_config::Config, i32> {
-    user_config(paths).map_err(|e| {
-        print_err(&format!("zygo {verb}: {}\n", zygo_core::esc(&e.to_string())));
-        ExitCode::ConfigInvalid as i32
-    })
+    user_merged_or_exit(paths, verb).map(|m| m.config)
 }
 
 /// The D10 text of a failed `std::env::current_dir()`, without the `zygo: ` prefix.
@@ -194,6 +210,17 @@ struct Cli {
     command: Cmd,
 }
 
+/// The `zygo` command, with the subcommand of each client that is not `client::listed` hidden (K§6.2.7).
+pub fn cli_command() -> clap::Command {
+    hide_unlisted(Cli::command(), &Agent::ALL.map(Agent::spec))
+}
+
+/// `cmd` with the subcommand `spec.verb` of each of `specs` hidden when the client is not `client::listed`, and
+/// shown when it is.
+pub fn hide_unlisted(cmd: clap::Command, specs: &[&ClientSpec]) -> clap::Command {
+    specs.iter().fold(cmd, |cmd, spec| cmd.mut_subcommand(spec.verb, |s| s.hide(!client::listed(spec))))
+}
+
 /// Trailing words and `--save` for a verb; the handler gets the raw argv.
 #[derive(Args)]
 struct VerbArgs {
@@ -202,45 +229,6 @@ struct VerbArgs {
     /// Also write the change to user config
     #[arg(long)]
     save: bool,
-}
-
-#[derive(Args)]
-pub(crate) struct Launch {
-    /// Model profile
-    #[arg(long)]
-    pub(crate) profile: Option<String>,
-    /// Use the passthrough credential
-    #[arg(long, hide = false)]
-    pub(crate) passthrough: bool,
-    /// Server URL
-    #[arg(long)]
-    pub(crate) server: Option<String>,
-    /// Compaction window in tokens, or off
-    #[arg(long)]
-    pub(crate) compact: Option<String>,
-    /// Skip permission prompts
-    #[arg(long)]
-    pub(crate) yolo: bool,
-    /// Claude Code config directory (sets CLAUDE_CONFIG_DIR)
-    #[arg(long)]
-    pub(crate) config_dir: Option<String>,
-    /// Arguments passed to the agent
-    #[arg(last = true)]
-    pub(crate) rest: Vec<String>,
-}
-
-#[derive(Args)]
-pub(crate) struct LaunchOpenCode {
-    #[arg(long)]
-    pub(crate) profile: Option<String>,
-    #[arg(long)]
-    pub(crate) server: Option<String>,
-    #[arg(long)]
-    pub(crate) compact: Option<String>,
-    #[arg(long)]
-    pub(crate) yolo: bool,
-    #[arg(last = true)]
-    pub(crate) rest: Vec<String>,
 }
 
 /// The `--compact` error line shared by the launch subcommands (exit 2).
@@ -357,10 +345,19 @@ enum Cmd {
     Attach(attach::AttachArgs),
     /// Loadouts and their source
     Loadout(loadout::LoadoutArgs),
-    /// Status of this session's or this folder's workspace
-    Workspace,
+    /// Decision records: new, ls, show, deps, check
+    // `-h`/`--help` reach `decision::run_in` in any position, which prints the usage line.
+    #[command(disable_help_flag = true)]
+    Decision {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Status of this session's or this folder's workspace; approve: approve this repository's workspace files
+    Workspace(VerbArgs),
     /// Workspace tools: forget, forget-pane
     Ws(ws::WsArgs),
+    /// Workspace mail: send, read, ls, watch, sync
+    Mail(mail::MailArgs),
     /// Internal: MCP server started by the agents
     Mcp {
         #[arg(long)]
@@ -492,13 +489,14 @@ fn verb_tokens(raw: Vec<String>) -> (bool, Vec<String>) {
     (save, args)
 }
 
-/// Runs a verb: `args` are the raw tokens after the verb, split by `verb_tokens`.
+/// Runs a verb: `args` are the raw tokens after the verb, split by `verb_tokens` (not for `decision`).
 fn run_verb(name: &str, raw: Vec<String>, slash: bool) -> anyhow::Result<String> {
     let verb = VERBS
         .iter()
         .find(|v| v.spec.name == name)
         .ok_or_else(|| anyhow::anyhow!("unknown verb `{name}`; try help"))?;
-    let (save, args) = verb_tokens(raw);
+    // D§10.1: the `decision` reply carries `<args>` as given, so its tokens are not split.
+    let (save, args) = if name == "decision" { (false, raw) } else { verb_tokens(raw) };
     let ctx = VerbCtx { slash, save, session_dir: SessionDir::from_env(), paths: Paths::from_env() };
     (verb.handler)(&ctx, &args)
 }
@@ -528,10 +526,35 @@ fn start_check(rest: &[String]) -> Option<i32> {
     }
 }
 
+/// `zygo <verb>` (K§6.8 flow 1): the release gate of K§6.2.7 directly after the CLI shim's parse, before the results
+/// and mail sweeps, the update check and the shim's `run` (the `--name` grammar, the hand-start checks, any write).
+/// `Some(2)` after the K§6.2.7 line for a refused client, as the launcher's gate does; `None` for a client that passes
+/// and for every other command.
+fn verb_gate(c: &Cmd) -> Option<i32> {
+    let agent = match c {
+        Cmd::Claude(_) => client::claude_code::this_client(),
+        Cmd::Opencode(_) => client::opencode::this_client(),
+        _ => return None,
+    };
+    let line = zygo_launch::gate::launch_gate(agent.spec(), &zygo_launch::env::Env::from_process()).err()?;
+    print_err(&format!("{line}\n"));
+    Some(2)
+}
+
+/// The commands that run no results sweep and no mail sweep at their start: hooks and `zygo mcp` (time-bounded; C6),
+/// `zygo ws` (AU71) and the sync child `zygo mail sync --background` (AU71; mail sync design S§17 row `cmd/mod.rs`).
+fn skips_sweep(c: &Cmd) -> bool {
+    match c {
+        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) => true,
+        Cmd::Mail(mail::MailArgs { sub: Some(mail::MailCmd::Sync(s)) }) => s.background,
+        _ => false,
+    }
+}
+
 /// Entry point of the binary; returns the process exit code.
 pub fn run() -> i32 {
     set_slash_dispatch(slash);
-    let cli = match Cli::try_parse() {
+    let cli = match cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map_err(|e| e.format(&mut cli_command()))) {
         Ok(cli) => cli,
         Err(e) => {
             use clap::error::ErrorKind;
@@ -544,19 +567,29 @@ pub fn run() -> i32 {
             e.exit()
         }
     };
+    // K§6.2.7: a refused `zygo <verb>` ends here, before any sweep (its file deletes) and any other step.
+    if let Some(code) = verb_gate(&cli.command) {
+        return code;
+    }
     // §10.1 and its N71 note: results of ended sessions are swept at the next `zygo` command, except hooks,
-    // `zygo mcp` (time-bounded; C6) and `zygo ws` (AU71). I/O errors are ignored.
-    if !matches!(cli.command, Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_)) {
+    // `zygo mcp` (time-bounded; C6), `zygo ws` and `zygo mail sync --background` (AU71; mail sync design S§17).
+    // I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
+    if !skips_sweep(&cli.command) {
         let p = Paths::from_env();
         zygo_results::sweep(&p.cache_dir, &p.workspace_cache_dir(), SystemTime::now());
+        // OP5: native Windows has no workspace features, so it has no mail sweep (the cfg of `op5`).
+        if !cfg!(windows) {
+            mail::sweep(&p, SystemTime::now());
+        }
     }
     let command = match cli.command {
         Cmd::Ws(a) => return ws::dispatch(a),
+        Cmd::Mail(a) => return mail::run(a),
         c => c,
     };
     let verb = match &command {
-        Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| claude::run(l)),
-        Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| opencode::run(a)),
+        Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| client::claude_code::run(l)),
+        Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| client::opencode::run(a)),
         Cmd::Serve { .. } => return serve::run(),
         Cmd::Doctor => return doctor::run(),
         Cmd::Plugin { sub: PluginCmd::Check { dir } } => return plugin::run(dir),
@@ -570,8 +603,10 @@ pub fn run() -> i32 {
         Cmd::Ls => return finish(ls::verb(&cli_ctx(), &[])),
         Cmd::Attach(a) => return attach::run(a),
         Cmd::Loadout(a) => return loadout::run(a),
-        Cmd::Workspace => return finish(workspace::verb(&cli_ctx(), &[])),
+        Cmd::Decision { args } => return decision::run(args),
         Cmd::Ws(_) => unreachable!("taken above"),
+        Cmd::Mail(_) => unreachable!("taken above"),
+        Cmd::Workspace(_) => "workspace",
         Cmd::Status => "status",
         Cmd::Compact { .. } => "compact",
         Cmd::Profile { .. } => "profile",
@@ -593,8 +628,8 @@ pub fn run() -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{verb_tokens, Cli};
-    use clap::Parser;
+    use super::{verb_tokens, Cli, Cmd};
+    use clap::{CommandFactory, Parser};
 
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|t| t.to_string()).collect()
@@ -607,6 +642,15 @@ mod tests {
         assert_eq!(verb_tokens(v(&["on"])), (false, v(&["on"])));
         assert_eq!(verb_tokens(v(&["--", "--save"])), (false, v(&["--save"])));
         assert_eq!(verb_tokens(v(&["a", "--save", "--", "b", "--save", "--"])), (true, v(&["a", "b", "--save", "--"])));
+    }
+
+    /// D§10.1: the `/zygo:decision` reply carries `<args>` as given, `--` and `--save` included.
+    #[test]
+    fn slash_decision_keeps_its_args() {
+        let r = super::slash("decision", "show -- X").unwrap();
+        assert_eq!(r, "run in your shell: zygo decision show -- X");
+        let r = super::slash("decision", "ls --save -- --save").unwrap();
+        assert_eq!(r, "run in your shell: zygo decision ls --save -- --save");
     }
 
     #[test]
@@ -636,5 +680,86 @@ mod tests {
         assert!(Cli::try_parse_from(["zygo", "compact", "600k", "--session", "S1"]).is_ok());
         assert!(Cli::try_parse_from(["zygo", "compact", "600k", "--session", "S1", "--save"]).is_err());
         assert!(Cli::try_parse_from(["zygo", "compact", "600k", "--session"]).is_err());
+    }
+
+    #[test] // M§6: `--name <n>` on both launch verbs; DR-4 carried item: the help names `new`
+    fn launch_name_parses_for_both_agents_and_help_lists_decision_new() {
+        let Cmd::Claude(l) = Cli::try_parse_from(["zygo", "claude", "--name", "elena", "--", "-p"]).unwrap().command else { panic!() };
+        assert_eq!((l.name.as_deref(), l.rest.clone()), (Some("elena"), vec!["-p".to_string()]));
+        let Cmd::Opencode(a) = Cli::try_parse_from(["zygo", "opencode", "--name", "elena"]).unwrap().command else { panic!() };
+        assert_eq!(a.name.as_deref(), Some("elena"));
+        let Cmd::Claude(l) = Cli::try_parse_from(["zygo", "claude"]).unwrap().command else { panic!() };
+        assert_eq!(l.name, None);
+        assert!(Cli::command().render_help().to_string().contains("Decision records: new, ls, show, deps, check"));
+    }
+
+    #[test] // M§8 CLI rows send, read, ls
+    fn mail_args_parse() {
+        use super::mail::{MailArgs, MailCmd};
+        use std::path::PathBuf;
+        let mail = |a: &[&str]| -> Result<MailArgs, clap::Error> {
+            let argv: Vec<&str> = ["zygo", "mail"].iter().chain(a).copied().collect();
+            Cli::try_parse_from(argv).map(|c| match c.command {
+                Cmd::Mail(m) => m,
+                _ => panic!("not mail"),
+            })
+        };
+        let Some(MailCmd::Send { to, subject, file, stdin }) = mail(&["send", "bob", "--subject", "s", "--file", "f"]).unwrap().sub else { panic!() };
+        assert_eq!((to.as_str(), subject.as_deref(), file, stdin), ("bob", Some("s"), Some(PathBuf::from("f")), None));
+        let Some(MailCmd::Send { stdin, .. }) = mail(&["send", "bob", "-"]).unwrap().sub else { panic!() };
+        assert_eq!(stdin.as_deref(), Some("-"));
+        assert!(mail(&["send", "bob", "--file", "f", "-"]).is_err());
+        assert!(mail(&["send", "bob", "x"]).is_err());
+        let Some(MailCmd::Read { name, max }) = mail(&["read", "--name", "n", "--max", "3"]).unwrap().sub else { panic!() };
+        assert_eq!((name.as_deref(), max), (Some("n"), 3));
+        let Some(MailCmd::Read { max, .. }) = mail(&["read"]).unwrap().sub else { panic!() };
+        assert_eq!(max, 10);
+        let Some(MailCmd::Ls { name }) = mail(&["ls", "bob"]).unwrap().sub else { panic!() };
+        assert_eq!(name.as_deref(), Some("bob"));
+        assert!(mail(&[]).unwrap().sub.is_none());
+    }
+
+    #[test] // AU71, S§17 row cmd/mod.rs: the sweep rule
+    fn sweep_skips_hooks_mcp_ws_and_mail_sync_background() { // U2
+        let cmd = |a: &[&str]| Cli::try_parse_from(a).unwrap().command;
+        assert!(super::skips_sweep(&cmd(&["zygo", "mail", "sync", "--ws-id", "0123456789abcdef", "--background"])));
+        assert!(super::skips_sweep(&cmd(&["zygo", "ws", "forget", "app"])));
+        assert!(super::skips_sweep(&cmd(&["zygo", "mcp"])));
+        assert!(!super::skips_sweep(&cmd(&["zygo", "mail", "sync"])));
+        assert!(!super::skips_sweep(&cmd(&["zygo", "mail", "ls"])));
+        assert!(!super::skips_sweep(&cmd(&["zygo", "status"])));
+    }
+
+    #[test] // S§8.1 row 4, AU44: the options of zygo mail sync and the hidden child form
+    fn mail_sync_args_parse() { // U1
+        use super::mail::{MailArgs, MailCmd, SyncArgs};
+        let sync = |a: &[&str]| -> Result<SyncArgs, clap::Error> {
+            let argv: Vec<&str> = ["zygo", "mail", "sync"].iter().chain(a).copied().collect();
+            match Cli::try_parse_from(argv)?.command {
+                Cmd::Mail(MailArgs { sub: Some(MailCmd::Sync(s)) }) => Ok(s),
+                _ => panic!("not mail sync"),
+            }
+        };
+        let s = sync(&[]).unwrap();
+        assert!(s.name.is_none() && !s.prune && !s.take_host && !s.new_identity && s.drop_host.is_none() && !s.yes);
+        assert!(s.ws_id.is_none() && !s.background);
+        let s = sync(&["--name", "app", "--prune"]).unwrap();
+        assert_eq!((s.name.as_deref(), s.prune), (Some("app"), true));
+        let s = sync(&["--drop-host", "b", "--yes"]).unwrap();
+        assert_eq!((s.drop_host.as_deref(), s.yes), (Some("b"), true));
+        assert!(sync(&["--take-host"]).unwrap().take_host);
+        assert!(sync(&["--new-identity"]).unwrap().new_identity);
+        let s = sync(&["--ws-id", "0123456789abcdef", "--background"]).unwrap();
+        assert_eq!((s.ws_id.as_deref(), s.background), (Some("0123456789abcdef"), true));
+        for bad in [
+            &["--yes"][..], &["--prune", "--take-host"], &["--take-host", "--new-identity"],
+            &["--new-identity", "--drop-host", "b"], &["--prune", "--drop-host", "b"],
+            &["--ws-id", "0123456789abcdef"], &["--background"],
+            &["--ws-id", "0123456789abcdef", "--background", "--name", "app"],
+            &["--ws-id", "0123456789abcdef", "--background", "--take-host"],
+            &["--ws-id", "0123456789abcdef", "--background", "--drop-host", "b"],
+        ] {
+            assert!(sync(bad).is_err(), "{bad:?}");
+        }
     }
 }

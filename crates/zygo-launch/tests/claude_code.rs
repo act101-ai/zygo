@@ -14,9 +14,9 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
-use zygo_launch::claude_code::{shell_quote, simple_mode, ClaudeCode};
+use zygo_launch::client::claude_code::{shell_quote, simple_mode, ClaudeCode};
 use zygo_launch::env::{child_env, Env};
-use zygo_launch::{AgentAdapter, LaunchCtx, LaunchOpts, Launcher, Plugins, Preflight};
+use zygo_launch::{AgentAdapter, LaunchCtx, LaunchOpts, Launcher, PluginValue, Preflight};
 use zygo_plugins::snapshot::{Snapshot, SnapshotPlugin};
 use zygo_proxy::session::SessionConfig;
 use zygo_proxy::Url;
@@ -87,7 +87,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
     };
     let view = SessionView {
         session: "s-n32".into(),
-        agent: Agent::ClaudeCode,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         main_role: "lead".into(),
         effective_role: Some("lead".into()),
         role_prompt: None,
@@ -116,7 +116,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
         mcp: vec![],
     };
     LaunchCtx {
-        agent: Agent::ClaudeCode,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         program: PathBuf::from("claude"),
         agent_version: "2.1.328".into(),
         cfg,
@@ -139,7 +139,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
             files_hint: vec![],
             lookup_failed: None,
         }),
-        plugins: Plugins::Snapshot(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![] }),
+        plugins: PluginValue::new(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![] }),
         args: vec![],
         passthrough: false,
         yolo: false,
@@ -333,7 +333,7 @@ fn user_prompt_is_not_taken_by_mcp_config() {
 fn no_plugins_no_plugin_dir() {
     let fx = fx();
     let mut c = ctx(&fx, "");
-    c.plugins = Plugins::Snapshot(Snapshot::default());
+    c.plugins = PluginValue::new(Snapshot::default());
     c.args = strings(&["fix the bug"]);
     let spec = cc(&fx).build(&c).unwrap();
     let a = &spec.args;
@@ -532,6 +532,32 @@ fn work_units_off_keeps_only_the_redaction_guard() {
     }
     let guard = (Some("Edit|Write|NotebookEdit|Read|Bash".to_string()), format!("{} hook guard", shell_quote(&cc.zygo)));
     assert!(hook_commands(&s, "PreToolUse").contains(&guard));
+}
+
+#[test]
+fn po1_failed_bash_has_no_trim_entry() {
+    // O§7.13 "If PO1 fails", O§16 item 18 (fail): no `trim` under `PostToolUseFailure`, for every launch kind
+    assert!(!zygo_hooks::trim::PO1_HOLDS);
+    for (units, member) in [(false, false), (true, false), (false, true), (true, true)] {
+        let fx = fx();
+        let cc = cc(&fx);
+        let c = if member {
+            member_ctx(&fx, units)
+        } else {
+            let mut c = ctx(&fx, "");
+            c.view.work_units = units;
+            c
+        };
+        cc.build(&c).unwrap();
+        let s = settings(&fx);
+        let failure = hook_commands(&s, "PostToolUseFailure");
+        assert!(!failure.iter().any(|(_, cmd)| cmd.ends_with(" hook trim")), "units {units} member {member}: {failure:?}");
+        if !units && !member {
+            assert!(s["hooks"].get("PostToolUseFailure").is_none());
+        }
+        let trim = (Some("Bash|Read|Grep|Glob|WebFetch".to_string()), format!("{} hook trim", shell_quote(&cc.zygo)));
+        assert!(hook_commands(&s, "PostToolUse").contains(&trim));
+    }
 }
 
 #[test]
@@ -1259,7 +1285,7 @@ fn gh_token_reaches_the_child_env() {
     let fx = fx();
     let c = ctx(&fx, "");
     let spec = cc(&fx).build(&c).unwrap();
-    assert_eq!(child_env(&c.env, &c.cfg, &spec.env).0.get("GH_TOKEN"), Some(OsStr::new("gh-n32")));
+    assert_eq!(child_env(&c.env, &c.cfg, c.agent.spec(), &spec.env).0.get("GH_TOKEN"), Some(OsStr::new("gh-n32")));
 }
 
 const PT_MODEL: &str = "--passthrough sends model names to the vendor; use a vendor model id";
@@ -1668,7 +1694,7 @@ fn no_workspace_hook(s: &Value) {
     for event in s["hooks"].as_object().unwrap().keys() {
         assert!(!hook_commands(s, event).iter().any(|(_, cmd)| cmd.contains("hook workspace")), "{event}");
     }
-    for e in ["Stop", "StopFailure", "SubagentStart", "SessionEnd"] {
+    for e in ["Stop", "StopFailure", "SessionEnd"] {
         assert!(s["hooks"].get(e).is_none(), "{e}");
     }
 }
@@ -1705,7 +1731,7 @@ fn member_settings_hold_every_workspace_hook() {
         assert_eq!(hook_commands(&s, "SessionStart"), [(None, format!("{z} hook session-start --event member"))], "{work_units}");
         assert_eq!(hook_commands(&s, "Stop"), [(None, ws("stop"))], "{work_units}");
         assert_eq!(hook_commands(&s, "StopFailure"), [(None, ws("stop"))], "{work_units}");
-        assert_eq!(hook_commands(&s, "SubagentStart"), [(None, ws("subagent-start"))], "{work_units}");
+        assert_eq!(hook_commands(&s, "SubagentStart"), [(None, format!("{z} hook session-start")), (None, ws("subagent-start"))], "{work_units}");
         let sub: BTreeSet<(Option<String>, String)> = hook_commands(&s, "SubagentStop").into_iter().collect();
         let mut want = BTreeSet::from([(None, ws("subagent-stop"))]);
         if work_units {
@@ -1727,6 +1753,56 @@ fn non_member_settings_hold_no_workspace_hook() {
     }
 }
 
+#[test] // T§17 check 1, T§6.3 item 1: every launch that is not a member; review focus 72
+fn subagent_start_plain_launch_is_one_session_start_entry() {
+    for (units, passthrough) in [(true, false), (false, false), (true, true), (false, true)] {
+        let fx = fx();
+        let cc = cc(&fx);
+        let mut c = ctx(&fx, "");
+        c.view.work_units = units;
+        c.passthrough = passthrough;
+        assert!(c.view.workspace.is_none());
+        cc.build(&c).unwrap();
+        let s = settings(&fx);
+        let cmd = format!("{} hook session-start", shell_quote(&cc.zygo));
+        assert_eq!(s["hooks"]["SubagentStart"], json!([{"hooks": [{"type": "command", "command": cmd}]}]), "units {units} passthrough {passthrough}");
+    }
+}
+
+#[test] // T§17 check 1, T§6.3 item 1: member order `session-start`, then `workspace --event subagent-start`; no matcher, no `--event` on the first; review focus 72
+fn subagent_start_member_launch_is_session_start_then_workspace() {
+    for work_units in [true, false] {
+        let fx = fx();
+        let cc = cc(&fx);
+        cc.build(&member_ctx(&fx, work_units)).unwrap();
+        let s = settings(&fx);
+        let z = shell_quote(&cc.zygo);
+        assert_eq!(
+            s["hooks"]["SubagentStart"],
+            json!([
+                {"hooks": [{"type": "command", "command": format!("{z} hook session-start")}]},
+                {"hooks": [{"type": "command", "command": format!("{z} hook workspace --event subagent-start")}]}
+            ]),
+            "{work_units}"
+        );
+    }
+}
+
+#[test] // T§17 check 9, T§6.3 item 3, T§8.4: the launch-time prompt is unchanged
+fn zygo_role_prompt_is_role_prompt_space_mechanics() {
+    let fx = fx();
+    let c = ctx(&fx, "");
+    let spec = cc(&fx).build(&c).unwrap();
+    let m = mechanics(&c.view);
+    assert!(!m.is_empty());
+    let a = agents_of(&spec.args);
+    let names: BTreeSet<&str> = a.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(names, BTreeSet::from(["zygo-code", "zygo-design", "zygo-probe", "zygo-read"]));
+    for (name, p) in [("zygo-code", "P-code"), ("zygo-design", "P-design"), ("zygo-probe", "P-probe"), ("zygo-read", "P-read")] {
+        assert_eq!(a[name]["prompt"], json!(format!("{p} {m}")), "{name}");
+    }
+}
+
 #[test] // D5: arguments after `--` are not flags
 fn settings_after_double_dash_is_not_a_flag() {
     let fx = fx();
@@ -1743,7 +1819,7 @@ fn settings_after_double_dash_is_not_a_flag() {
 fn session_args_follow_w4_and_the_pinned_help() {
     let help = help_names();
     let cc = ClaudeCode::default();
-    let names = zygo_workspace::args::session_flags(Agent::ClaudeCode);
+    let names = zygo_workspace::args::session_flags("claude-code".parse::<Agent>().unwrap());
     assert_eq!(names, ["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--cloud", "--teleport", "--remote"]);
     let binary = binary_option_names();
     for f in names {
@@ -1766,7 +1842,7 @@ fn session_args_follow_w4_and_the_pinned_help() {
         assert!(help.contains(a[0].split('=').next().unwrap()), "{}", a[0]);
         // the parse check: W4's walk reads one session flag with the value `U1`
         assert!(cc.has_session_arg(&a), "{a:?}");
-        let o = zygo_workspace::args::occurrences(Agent::ClaudeCode, &a);
+        let o = zygo_workspace::args::occurrences("claude-code".parse::<Agent>().unwrap(), &a);
         assert_eq!(o.iter().map(|o| (o.name, o.values.clone())).collect::<Vec<_>>(), [(name, strings(&["U1"]))]);
     }
 }
@@ -1802,7 +1878,7 @@ fn flags_after_double_dash_are_prompt_words() {
 
 #[test] // AU59, AU102: the cmd layer uses the launcher's rule
 fn user_settings_rule_is_public_and_stops_at_double_dash() {
-    use zygo_launch::claude_code::has_user_settings;
+    use zygo_launch::client::claude_code::has_user_settings;
     assert!(has_user_settings(&strings(&["--settings", "f"])));
     assert!(has_user_settings(&strings(&["--model", "opus", "--settings=f"])));
     assert!(!has_user_settings(&strings(&["--", "--settings", "f"])));
@@ -1813,7 +1889,7 @@ fn user_settings_rule_is_public_and_stops_at_double_dash() {
 struct Bare;
 impl AgentAdapter for Bare {
     fn agent(&self) -> Agent {
-        Agent::ClaudeCode
+        "claude-code".parse::<Agent>().unwrap()
     }
     fn program(&self) -> &str {
         "bare"

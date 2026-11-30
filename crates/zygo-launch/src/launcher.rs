@@ -1,25 +1,26 @@
-//! The launch sequence (§8.2): config (with the team layer in serve mode), profile, repository and work item, proxy
-//! or team server and session, plugins, the agent's config, the child, and the cleanup at exit.
+//! The launch sequence (§8.2): the release gate (K§6.2.7), config (with the team layer in serve mode), profile,
+//! repository and work item, proxy or team server and session, plugins, the agent's config, the child, and the cleanup
+//! at exit.
 
 use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::Arc;
-#[cfg(feature = "test-hooks")]
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use zygo_config::profile::{requested, select, validate, Profile};
+use zygo_config::profile::{requested, select, valid_name, validate, Profile};
 use zygo_config::keys::default_store;
-use zygo_config::{load, Dialect, LoadContext, Merged};
+use zygo_config::repo_def::{check_default, check_pinned, is_workspace_approved_in, short, GitRunner, Pin, PinnedUse, SystemGit, Use};
+use zygo_config::{load, LoadContext, Merged};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
 use zygo_core::Agent;
+#[cfg(feature = "test-hooks")]
+use zygo_core::ClientSpec;
 use zygo_plugins::select::{known_plugins, selection};
-use zygo_plugins::snapshot::{delivered_in, missing_commands, snapshot_in, Snapshot};
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
 use zygo_proxy::server::StartOpts;
@@ -30,9 +31,10 @@ use zygo_usage::Store;
 use zygo_work::current::{resolve_noted, stderr_lines};
 use zygo_work::repo::{checkout, repository_id};
 use zygo_work::WorkItem;
+use zygo_workspace::identity::workspace_id;
 
-use crate::adapter::{AgentAdapter, LaunchCtx, Plugins};
-use crate::env::{child_env, Env};
+use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
+use crate::env::Env;
 use crate::serve_client::{self, end_rows, write_team, Bounds, Heartbeat, Refused, ServeClient, HEARTBEAT_EVERY};
 use crate::{session_dir, signals};
 
@@ -143,6 +145,20 @@ pub struct LaunchOpts {
     pub agent_session: Option<AgentSession>,
     /// An error is logged to the session log and the launch goes on.
     pub on_session: Option<SessionCallback>,
+    /// R§7.4: the saved pin of this member. `Some`: a repository profile resolves only by the pinned read of this
+    /// commit and digest, never by a default-branch read; a pin that is gone, not approved or unread stops the launch.
+    pub definition: Option<Pin>,
+    /// R§7.4 "The repository of a member launch" (FX-39 R1): the main worktree of the member's workspace (`main_root`
+    /// of the workspace record). `Some`: every definition step (the approval check, the pinned read, the default-branch
+    /// read) runs at the checkout there, with the workspace id that git gives there; a launch with a pin stops when git
+    /// finds no checkout there. `None`: a launch that is not a member reads at its current folder; a launch with a pin
+    /// stops.
+    pub definition_root: Option<PathBuf>,
+    /// R§7.4: set to the pin of this launch's own default-branch read when that read is approved and gives the
+    /// requested profile, and that profile passes `validate` and is applied; cleared when the session grant refuses
+    /// the profile (`profile_warning`, serve mode); never set by a pinned launch. The member callback reads it before
+    /// its start write.
+    pub definition_out: Option<Arc<Mutex<Option<Pin>>>>,
     /// `Some`: the built-in layer is this table (`load_with_builtin`).
     #[cfg(feature = "test-hooks")]
     pub builtin: Option<toml::Table>,
@@ -155,6 +171,15 @@ pub struct LaunchOpts {
     /// `Some`: the serve client's bounds in place of the §7 values.
     #[cfg(feature = "test-hooks")]
     pub serve_bounds: Option<Bounds>,
+    /// `Some`: the repository top level in place of the `checkout` call; `Some(None)`: no repository.
+    #[cfg(feature = "test-hooks")]
+    pub top: Option<Option<PathBuf>>,
+    /// `Some`: the git runner of the workspace-files read (R§8) in place of `SystemGit`.
+    #[cfg(feature = "test-hooks")]
+    pub definition_git: Option<Arc<dyn GitRunner + Send + Sync>>,
+    /// `Some`: the descriptor that the release gate (K§6.2.7) reads in place of the adapter's.
+    #[cfg(feature = "test-hooks")]
+    pub gate_spec: Option<ClientSpec>,
 }
 
 impl LaunchOpts {
@@ -173,6 +198,9 @@ impl LaunchOpts {
             resume_note: None,
             agent_session: None,
             on_session: None,
+            definition: None,
+            definition_root: None,
+            definition_out: None,
             #[cfg(feature = "test-hooks")]
             builtin: None,
             #[cfg(feature = "test-hooks")]
@@ -181,6 +209,12 @@ impl LaunchOpts {
             heartbeat: None,
             #[cfg(feature = "test-hooks")]
             serve_bounds: None,
+            #[cfg(feature = "test-hooks")]
+            top: None,
+            #[cfg(feature = "test-hooks")]
+            definition_git: None,
+            #[cfg(feature = "test-hooks")]
+            gate_spec: None,
         }
     }
 }
@@ -254,8 +288,16 @@ impl Launcher {
             #[cfg(feature = "test-hooks")]
             buf: opts.stderr.clone(),
         };
+        // K§6.2.7: the release gate, before the config, the serve client, the proxy and the session folder (exit 2).
+        let spec = adapter.agent().spec();
+        #[cfg(feature = "test-hooks")]
+        let spec = opts.gate_spec.as_ref().unwrap_or(spec);
+        if let Err(line) = crate::gate::launch_gate(spec, &opts.env) {
+            out.line(&line);
+            return 2;
+        }
         let search = opts.env.get("PATH").map(OsStr::to_os_string);
-        let top = checkout(&opts.cwd, Instant::now() + BOUND).map(|c| c.top);
+        let (top, common_dir) = launch_checkout(&opts);
         let cfg = match load_cfg(&opts, LoadContext { paths: opts.paths.clone(), repo: top.clone(), team: None }) {
             Ok(c) => c,
             Err(e) => {
@@ -311,7 +353,7 @@ impl Launcher {
             out.line(adapter.install_hint());
             return 13;
         };
-        let probe_env = child_env(&opts.env, &cfg, &[]).0;
+        let probe_env = adapter.env_rows(&opts.env, &cfg, &[]).0;
         let agent_version = agent_version(&program, &probe_env, &opts.cwd);
 
         let repo = repository_id(&opts.cwd);
@@ -324,22 +366,91 @@ impl Launcher {
         let mut profile = None;
         let known = known_plugins(&selection(&cfg, None), &zygo_plugins::store::state(&opts.paths.plugin_store));
         let name = requested(&cfg, opts.profile.as_deref());
-        match (name, select(&cfg, opts.profile.as_deref())) {
-            (Some(n), None) => out.line(&format!("zygo: profile {n} not found; launching without it")),
-            (_, Some(p)) => {
+        // R§7.4 "The repository of a member launch" (FX-39 R1): the checkout of every definition step. A member reads at
+        // its workspace's main worktree; a launch that is not a member at its current folder.
+        let (def_top, def_cd) = match &opts.definition_root {
+            Some(r) if *r == opts.cwd => (top.clone(), common_dir.clone()),
+            Some(r) => checkout(r, Instant::now() + BOUND).map_or((None, None), |c| (Some(c.top), Some(c.common_dir))),
+            None => (top.clone(), common_dir.clone()),
+        };
+        // R§7.4 approval bullet, R§11 (FX-31 review F1, FX-39): a withdrawn approval of the pin stops every pinned member
+        // launch, whatever its profile and in passthrough too, before the passthrough drop and the profile step. It
+        // reads the approvals file only (no workspace file), under the workspace id that git gives at the main worktree,
+        // so the pane folder does not change the check. No main worktree, or no checkout there (no work tree, a failed
+        // call, a call past its bound): the check cannot be made, and the launch stops.
+        if let Some(pin) = &opts.definition {
+            // The profile name is in the line only for a launch that makes the pinned read; else "this member".
+            let reads = name.as_deref().filter(|n| !opts.passthrough && valid_name(n) && !cfg.config.profile.contains_key(*n));
+            let line = |which: &str| pin_line(reads.map(zygo_core::esc).as_deref(), pin, which);
+            let (Some(_), Some(def_top), Some(cd)) = (&opts.definition_root, def_top.as_deref(), def_cd.as_deref()) else {
+                out.line(&line(NO_CHECKOUT));
+                return 1;
+            };
+            if !is_workspace_approved_in(&opts.paths.approvals_file, &workspace_id(cd), &pin.digest) {
+                out.line(&line(NO_LONGER));
+                return 1;
+            }
+            // R§7.4 "The pane folder" (FX-39 R2): a pane folder that resolves into a git dir stops the launch.
+            if let Some(p) = in_git_dir(&opts.cwd, def_top, cd) {
+                out.line(&format!(
+                    "zygo: the folder of this member is inside a git dir ({}); the agent was not started",
+                    zygo_core::esc(&p.to_string_lossy())
+                ));
+                return 1;
+            }
+        }
+        // R§8 "Passthrough": no profile from any source, and no read; a requested name is reported.
+        let name = match name {
+            Some(n) if opts.passthrough => {
+                out.line(&format!("zygo: profile {} does not apply in passthrough", zygo_core::esc(&n)));
+                None
+            }
+            n => n,
+        };
+        // R§7.4 bullet 2: the pin of a default-branch read goes to the caller only when its profile is applied.
+        let mut read_pin = None;
+        if let Some(n) = name {
+            if !cfg.config.profile.contains_key(&n) {
+                // A name that no profile can have reads nothing.
+                let read = if !valid_name(&n) {
+                    Err(format!("zygo: profile {} not found; launching without it", zygo_core::esc(&n)))
+                } else if let Some(pin) = &opts.definition {
+                    match pinned_profile(&opts, &cfg, &n, pin, def_top.as_deref(), def_cd.as_deref()) {
+                        Pinned::Apply(m) => Ok(m),
+                        Pinned::NotFound(line) => Err(line),
+                        // R§7.4: before the proxy, the session and the callback, so the record does not change (AU92).
+                        Pinned::Stop(line) => {
+                            out.line(&line);
+                            return 1;
+                        }
+                    }
+                } else {
+                    repository_profile(&opts, &cfg, &n, def_top.as_deref(), def_cd.as_deref()).map(|(m, pin)| {
+                        read_pin = Some(pin);
+                        m
+                    })
+                };
+                match read {
+                    Ok(m) => cfg = m,
+                    Err(line) => out.line(&line),
+                }
+            }
+            if let Some(p) = select(&cfg, Some(&n)) {
                 let c = &cfg.config;
-                match validate(&p, &c.role, &c.main_role, &c.catalog.view(), Dialect::Anthropic, &known) {
+                match validate(&p, &c.role, &c.main_role, &c.catalog.view(), adapter.agent().spec().dialect, &known) {
                     Err(v) => out.line(&format!("zygo: {v}; launching without the profile")),
                     Ok(()) => match cfg.apply_profile(&p.name) {
                         Ok(m) => {
                             cfg = m;
                             profile = Some(p);
+                            if let (Some(o), Some(pin)) = (&opts.definition_out, read_pin.take()) {
+                                *o.lock().unwrap_or_else(|e| e.into_inner()) = Some(pin);
+                            }
                         }
                         Err(e) => out.line(&format!("zygo: {e}; launching without the profile")),
                     },
                 }
             }
-            (None, None) => {}
         }
         let cfg = Arc::new(cfg);
 
@@ -407,6 +518,11 @@ impl Launcher {
         };
         if let Some(w) = &grant.profile_warning {
             out.line(&format!("zygo: {}; launching without the profile", zygo_plugins::check::esc(w)));
+            // R§7.4 bullet 2, R§12: the session refused the profile, so this start did not apply it; no pin goes to
+            // the callback.
+            if let Some(o) = &opts.definition_out {
+                *o.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
         }
         if let Some(n) = &grant.usage_note {
             out.line(&format!("zygo: {}", zygo_plugins::check::esc(n)));
@@ -516,36 +632,13 @@ impl Session<'_> {
         let sel = selection(&self.cfg, self.profile.as_ref());
         let deadline = Instant::now() + TOTAL;
         let search = self.search.as_deref();
-        let (plugins, navigation) = match adapter.agent() {
-            Agent::ClaudeCode => {
-                let snap = match snapshot_in(paths, &sd.root, Agent::ClaudeCode, &sel, search, deadline) {
-                    Ok(s) => {
-                        for l in &s.lines {
-                            out.line(l);
-                        }
-                        s
-                    }
-                    Err(_) => {
-                        out.line("plugins: partial");
-                        Snapshot::default()
-                    }
-                };
-                let nav = snap.plugins.iter().any(|p| p.marketplace == "act101" && p.name == "act-lite" && !p.mcp.is_empty());
-                (Plugins::Snapshot(snap), nav)
-            }
-            Agent::OpenCode => {
-                let d = delivered_in(paths, &sel, deadline).ok();
-                let nav = d.iter().flat_map(|d| &d.plugins).any(|p| {
-                    p.id.marketplace == "act101"
-                        && p.id.plugin == "act-lite"
-                        && p.entry.files.contains_key(".mcp.json")
-                        && missing_commands(&p.dir, search).is_empty()
-                });
-                (Plugins::Delivered(d), nav)
-            }
-        };
+        let delivery = adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline });
+        for l in &delivery.lines {
+            out.line(l);
+        }
+        let navigation = delivery.navigation;
         if navigation && let Ok(p) = which::which_in("act-lite", self.search.as_ref(), &opts.cwd) {
-            let env = child_env(&opts.env, &self.cfg, &[]).0;
+            let env = adapter.env_rows(&opts.env, &self.cfg, &[]).0;
             let compiled = compiled_act_lite();
             if let Some(v) = version_within_bound(&p, &env, &opts.cwd)
                 && v != compiled
@@ -596,12 +689,15 @@ impl Session<'_> {
             work_units: c.features.work_units,
             results: c.features.results,
             compact_tool: c.features.compact_tool,
+            mail: c.features.mail,
             navigation,
             trim_threshold_bytes: c.results.trim_threshold_bytes,
             head_lines: c.results.head_lines,
             tail_lines: c.results.tail_lines,
+            shape: c.results.shape,
             statusline_style: c.statusline.style.clone(),
             workspace: member.clone().map(|member| ViewWorkspace { member, resume_note: opts.resume_note.clone(), ..Default::default() }),
+            repo_root: self.top.as_deref().and_then(Path::to_str).map(String::from),
             ..Default::default()
         };
         if let Err(e) = view.save(sd) {
@@ -624,7 +720,7 @@ impl Session<'_> {
             effective_role: effective_role.clone(),
             repo: self.repo.clone(),
             work: self.work.clone(),
-            plugins,
+            plugins: delivery.value,
             args: opts.args.clone(),
             passthrough: opts.passthrough,
             yolo: opts.yolo,
@@ -673,7 +769,7 @@ impl Session<'_> {
             set.push(("ZYGO_WORKSPACE".into(), m.ws_id.clone()));
             set.push(("ZYGO_PANE".into(), m.pane.clone()));
         }
-        let (env, removed) = child_env(&opts.env, &self.cfg, &set);
+        let (env, removed) = adapter.env_rows(&opts.env, &self.cfg, &set);
         if !removed.is_empty() {
             sd.append_log(&format!("env: removed {}", removed.join(", ")));
         }
@@ -726,14 +822,11 @@ pub fn resume_argv(adapter: &dyn AgentAdapter, args: &[String], id: &str) -> (Ve
 }
 
 /// Inserts the agent session arguments `extra` into `args` (W§8.3, AU3) and gives the range of the inserted tokens.
-/// They go before the user's arguments, so before any `--`. For OpenCode, when the subcommand is `run`, they go right
-/// after it; the subcommand comes from `zygo_workspace::args::opencode_subcommand`, the walk that `events_off` uses
-/// (FIX-24 diff review round 3, finding 5).
+/// They go at the client's insertion point (`zygo_workspace::args::session_args_at`): right after the descriptor's
+/// subcommand (`run` for OpenCode) when it is the subcommand of `args`, by the walk that `events_off` uses (FIX-24 diff
+/// review round 3, finding 5); else before the user's arguments, so before any `--`.
 fn insert_session_args(agent: Agent, args: &mut Vec<String>, extra: Vec<String>) -> std::ops::Range<usize> {
-    let at = match agent {
-        Agent::ClaudeCode => 0,
-        Agent::OpenCode => zygo_workspace::args::opencode_subcommand(args).filter(|(_, s)| *s == "run").map_or(0, |(i, _)| i + 1),
-    };
+    let at = zygo_workspace::args::session_args_at(agent, args);
     let n = extra.len();
     args.splice(at..at, extra);
     at..at + n
@@ -761,7 +854,7 @@ struct Finish<'a> {
     paths: &'a Paths,
     /// The lock on `pid` (U3): dropped after `drop` ran `finish`, so `zygo usage --sync` skips the session until its
     /// rows are fetched.
-    _pid: std::fs::File,
+    _pid: Option<zygo_core::file_lock::FileLock>,
 }
 
 impl Drop for Finish<'_> {
@@ -815,6 +908,109 @@ fn heartbeat_every(#[allow(unused_variables)] opts: &LaunchOpts) -> Duration {
         return d;
     }
     HEARTBEAT_EVERY
+}
+
+/// The checkout's top level and git common dir (§8.2 step 1); the test hook `top` gives no common dir.
+fn launch_checkout(#[allow(unused_variables)] opts: &LaunchOpts) -> (Option<PathBuf>, Option<PathBuf>) {
+    #[cfg(feature = "test-hooks")]
+    if let Some(t) = &opts.top {
+        return (t.clone(), None);
+    }
+    checkout(&opts.cwd, Instant::now() + BOUND).map_or((None, None), |c| (Some(c.top), Some(c.common_dir)))
+}
+
+/// The git runner of the workspace-files read: the test hook, else `SystemGit`.
+fn definition_git(#[allow(unused_variables)] opts: &LaunchOpts) -> Arc<dyn GitRunner + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(g) = &opts.definition_git {
+        return g.clone();
+    }
+    Arc::new(SystemGit)
+}
+
+/// R§8 "When the launcher reads": one default-branch read and check (R§7.3) for profile `name`, which neither the user
+/// nor the team config has. `Ok`: `cfg` with the approved definition added (`Merged::with_definition`), and the pin of
+/// that read. `Err`: the one line printed in place of the profile.
+fn repository_profile(
+    opts: &LaunchOpts,
+    cfg: &Merged,
+    name: &str,
+    top: Option<&Path>,
+    common_dir: Option<&Path>,
+) -> Result<(Merged, Pin), String> {
+    let n = zygo_core::esc(name);
+    let not_found = format!("zygo: profile {n} not found; launching without it");
+    let (Some(top), Some(cd)) = (top, common_dir) else {
+        return Err(not_found);
+    };
+    match check_default(top, &workspace_id(cd), &opts.paths.approvals_file, definition_git(opts).as_ref()) {
+        Use::Approved { def, pin, .. } if def.profiles.contains_key(name) => Ok((cfg.with_definition(&def), pin)),
+        Use::NotApproved { digest, def, .. } if def.profiles.contains_key(name) => Err(format!(
+            "zygo: profile {n} is in this repository's workspace files, which are not approved on this machine (digest {}); launching without it; see zygo workspace approve",
+            short(&digest)
+        )),
+        Use::Invalid { why, .. } => Err(format!(
+            "zygo: profile {n}: this repository's workspace files are invalid ({}); launching without it",
+            zygo_core::esc(&why)
+        )),
+        Use::Unread { why } => Err(format!(
+            "zygo: profile {n}: this repository's workspace files were not read ({}); launching without it",
+            zygo_core::esc(&why)
+        )),
+        _ => Err(not_found),
+    }
+}
+
+/// The R§7.4 stop text of a pin that is gone or no longer approved.
+const NO_LONGER: &str = "this repository no longer has or no longer approves";
+/// The R§7.4 stop text of a launch with a pin whose main worktree gives no checkout (FX-39 R1).
+const NO_CHECKOUT: &str = "were not read (git found no checkout at the main worktree of the workspace)";
+
+/// R§7.4 "The pane folder" (FX-39 R2): the resolved pane folder `cwd` when it is inside the common dir `common_dir` of
+/// the main worktree's checkout, or has more path parts named `.git` (any ASCII letter case) than the resolved main
+/// worktree `top` (a nested repository's git dir). `top` and `common_dir` come resolved from `checkout`. A folder that
+/// cannot be resolved is left to the launch (none).
+fn in_git_dir(cwd: &Path, top: &Path, common_dir: &Path) -> Option<PathBuf> {
+    let c = cwd.canonicalize().ok()?;
+    let gits = |p: &Path| p.components().filter(|c| c.as_os_str().to_str().is_some_and(|s| s.eq_ignore_ascii_case(".git"))).count();
+    (c.starts_with(common_dir) || gits(&c) > gits(top)).then_some(c)
+}
+
+/// What a pinned read (R§7.4) gives the launch.
+enum Pinned {
+    /// The approved pinned definition is added; the profile applies.
+    Apply(Merged),
+    /// The approved pinned definition has no profile of the name: the R§8 not-found line; the launch goes on.
+    NotFound(String),
+    /// The launch stops before the session with this line (exit 1).
+    Stop(String),
+}
+
+/// The R§7.4 line; `n` is the escaped name of the repository profile that the launch asks for, `None` for a launch that
+/// asks for no such profile ("this member"); the commit and the digest are escaped after `short` (C6).
+fn pin_line(n: Option<&str>, pin: &Pin, which: &str) -> String {
+    let who = n.map_or_else(|| "this member".to_string(), |n| format!("profile {n} of this member"));
+    format!(
+        "zygo: {who} comes from the workspace files at commit {} (digest {}), which {which}; the agent was not started; to start from the current files: zygo down, then zygo up --reset",
+        zygo_core::esc(short(&pin.commit)),
+        zygo_core::esc(short(&pin.digest))
+    )
+}
+
+/// R§7.4: one pinned read (`check_pinned`) for profile `name`, which neither the user nor the team config has, at the
+/// checkout of the definition steps (`top`, `common_dir`: the main worktree of a member, R§7.4 "The repository of a
+/// member launch"), with the workspace id that git gives there. No checkout: the `NO_LONGER` stop.
+fn pinned_profile(opts: &LaunchOpts, cfg: &Merged, name: &str, pin: &Pin, top: Option<&Path>, common_dir: Option<&Path>) -> Pinned {
+    let n = zygo_core::esc(name);
+    let (Some(top), Some(cd)) = (top, common_dir) else {
+        return Pinned::Stop(pin_line(Some(&n), pin, NO_LONGER));
+    };
+    match check_pinned(top, &workspace_id(cd), pin, &opts.paths.approvals_file, definition_git(opts).as_ref()) {
+        PinnedUse::Approved { def } if def.profiles.contains_key(name) => Pinned::Apply(cfg.with_definition(&def)),
+        PinnedUse::Approved { .. } => Pinned::NotFound(format!("zygo: profile {n} not found; launching without it")),
+        PinnedUse::Gone | PinnedUse::NotApproved => Pinned::Stop(pin_line(Some(&n), pin, NO_LONGER)),
+        PinnedUse::Unread { why } => Pinned::Stop(pin_line(Some(&n), pin, &format!("were not read ({})", zygo_core::esc(&why)))),
+    }
 }
 
 fn serve_bounds(#[allow(unused_variables)] opts: &LaunchOpts) -> Bounds {

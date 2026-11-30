@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::{self, SessionDir, write_atomic};
 
@@ -88,8 +89,27 @@ pub struct Pane {
     pub active: bool,
     pub cwd: PathBuf,
     pub kind: PaneKind,
+    /// The member name (M§6); checked at each read by [`Pane::valid_name`] (AU84).
+    #[serde(default, deserialize_with = "lenient_name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// A stored `name` (M§6): a string is kept as it is (its grammar is checked at each read, AU84); any other JSON value
+/// reads as none, so a bad `name` does not refuse the whole file.
+fn lenient_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => Some(s),
+        _ => None,
+    })
+}
+
+impl Pane {
+    /// The stored name only when it passes `zygo_core::ids::valid_member_name` (M§6, AU84); a name that fails reads as none.
+    pub fn valid_name(&self) -> Option<&str> {
+        self.name.as_deref().filter(|n| zygo_core::ids::valid_member_name(n))
+    }
 }
 
 /// One member of `members`, by pane key.
@@ -99,10 +119,16 @@ pub struct MemberRecord {
     pub zygo_session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<Pending>,
+    /// Unix time (seconds) of the first committed start of this record (W§7.2, W AU92 as amended by T§3.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_started_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<String>,
     pub state: MemberState,
     pub launch: Launch,
+    /// The member name (M§6); checked at each read by [`MemberRecord::valid_name`] (AU84).
+    #[serde(default, deserialize_with = "lenient_name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,6 +192,14 @@ pub struct Launch {
     /// sets it from the arguments of that start; absent when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub events_off: bool,
+    /// W§7.2 member.launch.job (R§9.3 effect 2): "orchestrator" or "worker"; absent for no job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// W§7.2 member.launch.definition = { commit, digest } (R§7.4): the pin of the approved read of the workspace files.
+    /// A member launch checks it at the checkout of the workspace's main worktree (`main_root`), with the workspace id
+    /// that git gives there (R§7.4 "The repository of a member launch").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<zygo_config::repo_def::Pin>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -206,15 +240,85 @@ pub enum MemberState {
     Ended,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// What a pane runs: a client or a shell. Serialized as the client id or `shell`, the values of
+/// `zygo_config::LOADOUT_KINDS` (W§7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaneKind {
-    #[serde(rename = "claude-code")]
-    ClaudeCode,
-    #[serde(rename = "opencode")]
-    OpenCode,
+    Agent(zygo_core::Agent),
     #[default]
-    #[serde(rename = "shell")]
     Shell,
+}
+
+impl PaneKind {
+    /// The serialized name: the client id, or `shell`.
+    pub fn name(self) -> &'static str {
+        match self {
+            PaneKind::Agent(a) => a.spec().id,
+            PaneKind::Shell => "shell",
+        }
+    }
+
+    /// The position of `name()` in `zygo_config::LOADOUT_KINDS` (the variant index of the serde enum form).
+    fn index(self) -> u32 {
+        let name = self.name();
+        zygo_config::LOADOUT_KINDS.iter().position(|k| *k == name).expect("every pane kind is in LOADOUT_KINDS") as u32
+    }
+
+    /// The pane kind whose serialized name is `s`.
+    fn from_name(s: &str) -> Option<PaneKind> {
+        if s == "shell" {
+            return Some(PaneKind::Shell);
+        }
+        zygo_core::Agent::ALL.into_iter().find(|a| a.spec().id == s).map(PaneKind::Agent)
+    }
+}
+
+impl Serialize for PaneKind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_unit_variant("PaneKind", self.index(), self.name())
+    }
+}
+
+/// The serde enum form that `#[derive(Deserialize)]` gives, with `zygo_config::LOADOUT_KINDS` as the variant list.
+impl<'de> Deserialize<'de> for PaneKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{DeserializeSeed, EnumAccess, Error, VariantAccess, Visitor};
+        use std::fmt;
+
+        struct Kind;
+        impl<'de> Visitor<'de> for Kind {
+            type Value = PaneKind;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("enum PaneKind")
+            }
+            fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<PaneKind, A::Error> {
+                let (kind, variant) = data.variant_seed(Name)?;
+                variant.unit_variant()?;
+                Ok(kind)
+            }
+        }
+
+        struct Name;
+        impl<'de> DeserializeSeed<'de> for Name {
+            type Value = PaneKind;
+            fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<PaneKind, D::Error> {
+                d.deserialize_identifier(Ident)
+            }
+        }
+
+        struct Ident;
+        impl<'de> Visitor<'de> for Ident {
+            type Value = PaneKind;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("variant identifier")
+            }
+            fn visit_str<E: Error>(self, s: &str) -> Result<PaneKind, E> {
+                PaneKind::from_name(s).ok_or_else(|| E::unknown_variant(s, &zygo_config::LOADOUT_KINDS))
+            }
+        }
+
+        d.deserialize_enum("PaneKind", &zygo_config::LOADOUT_KINDS, Kind)
+    }
 }
 
 /// The member's compaction override as the text `set <w>` or `cleared` (W§7.2); `<w>` is the `--compact` text.
@@ -285,6 +389,8 @@ impl Launch {
             config_dir: None,
             args: Vec::new(),
             events_off: false,
+            job: None,
+            definition: None,
             extra: Extra::new(),
         }
     }
@@ -296,9 +402,11 @@ impl MemberRecord {
         MemberRecord {
             zygo_session: None,
             pending: None,
+            first_started_at: None,
             agent_session: None,
             state: MemberState::Ended,
             launch: Launch::new(kind),
+            name: None,
             config_dir: None,
             program: None,
             overrides: None,
@@ -311,6 +419,11 @@ impl MemberRecord {
             saved_for: None,
             extra: Extra::new(),
         }
+    }
+
+    /// The stored name only when it passes `zygo_core::ids::valid_member_name` (M§6, AU84); a name that fails reads as none.
+    pub fn valid_name(&self) -> Option<&str> {
+        self.name.as_deref().filter(|n| zygo_core::ids::valid_member_name(n))
     }
 }
 
@@ -578,11 +691,25 @@ impl Store {
     /// link or not a folder, and an `op.lock` that is a link or not a regular file, give `true` with nothing opened
     /// through the link and no wait; `op_lock` then gives the refusal (FIX-17 Round 2 F3-F5).
     pub fn op_lock_free(&self) -> bool {
+        self.op_lock_free_with(&mut || {})
+    }
+
+    /// [`Store::op_lock_free`] with a test seam: `probed` runs while the check holds the free `op.lock`.
+    pub(crate) fn op_lock_free_with(&self, probed: &mut dyn FnMut()) -> bool {
         if !valid_ws_id(&self.id) || self.check_dir().is_err() {
             return true;
         }
         match open_regular(fs::OpenOptions::new().read(true), &self.dir.join(OP_LOCK_FILE)) {
-            Ok(f) => !matches!(fs4::FileExt::try_lock(&f), Err(fs4::TryLockError::WouldBlock)),
+            Ok(f) => match FileLock::try_lock(f, Mode::Exclusive) {
+                Ok(held) => {
+                    probed();
+                    // Unlocks, then closes (§4 C11).
+                    drop(held);
+                    true
+                }
+                Err(NotLocked { error: TryLockError::WouldBlock, .. }) => false,
+                Err(_) => true,
+            },
             Err(_) => true,
         }
     }
@@ -601,6 +728,18 @@ impl Store {
             let pending = m.pending.as_ref().map(|p| p.zygo_session.as_str());
             committed.into_iter().chain(pending).any(live).then(|| key.clone())
         })
+    }
+
+    /// The live session folder of a member (D14): `sessions/<pending.zygo_session>` when live, else
+    /// `sessions/<zygo_session>` when live; an id that fails `valid_session_id` is not looked up.
+    pub fn live_session(&self, m: &MemberRecord) -> Option<PathBuf> {
+        let pending = m.pending.as_ref().map(|p| p.zygo_session.as_str());
+        pending
+            .into_iter()
+            .chain(m.zygo_session.as_deref())
+            .filter(|id| valid_session_id(id))
+            .map(|id| self.sessions_dir.join(id))
+            .find(|d| session_dir::live(d))
     }
 
     /// Adds the line `<unix seconds> <text>` to `errors.log`. The caller has no place to report a failure of the
@@ -695,12 +834,24 @@ pub(crate) fn open_nofollow(o: &mut fs::OpenOptions, path: &Path) -> std::io::Re
 }
 
 /// [`open_nofollow`] for a file the store locks or writes: a link or an entry that is not a regular file is an error
-/// whose text names the path.
+/// whose text names the path (`<path>: is a link; it is not followed`, `<path>: is not a regular file`). A folder is
+/// such an entry too: an open for write fails on it (`EISDIR`) before the handle can be checked, so a failed open is
+/// looked at again by the path, no link followed, as [`take_lock`] does (FX-28). A failed open of kind `NotFound` is
+/// not looked at again (nothing is at the path, or its folder is missing), and every error that the second look does
+/// not explain is returned as it is, with its kind.
 fn open_regular(o: &mut fs::OpenOptions, path: &Path) -> std::io::Result<File> {
-    match open_nofollow(o, path)? {
-        Opened::File(f) => Ok(f),
-        Opened::Link => Err(std::io::Error::other(format!("{}: is a link; it is not followed", path.display()))),
-        Opened::NotFile => Err(std::io::Error::other(format!("{}: is not a regular file", path.display()))),
+    let link = || std::io::Error::other(format!("{}: is a link; it is not followed", path.display()));
+    let not_file = || std::io::Error::other(format!("{}: is not a regular file", path.display()));
+    match open_nofollow(o, path) {
+        Ok(Opened::File(f)) => Ok(f),
+        Ok(Opened::Link) => Err(link()),
+        Ok(Opened::NotFile) => Err(not_file()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(e),
+        Err(e) => match fs::symlink_metadata(path) {
+            Ok(m) if m.file_type().is_symlink() => Err(link()),
+            Ok(m) if !m.is_file() => Err(not_file()),
+            _ => Err(e),
+        },
     }
 }
 
@@ -730,10 +881,10 @@ pub(crate) fn read_state_capped(path: &Path) -> std::io::Result<StateBytes> {
     Ok(if bytes.len() as u64 > STATE_FILE_MAX { StateBytes::TooLarge } else { StateBytes::Bytes(bytes) })
 }
 
-/// `op.lock` held by this process; the lock ends when the value is dropped.
+/// `op.lock` held by this process; the lock ends when the value is dropped: unlocked, then closed (§4 C11).
 #[derive(Debug)]
 pub struct OpLock {
-    _file: File,
+    _file: FileLock,
 }
 
 /// Open options for a file that only its owner can read: mode 0600 on unix. Windows has no file mode: the file
@@ -769,21 +920,88 @@ pub(crate) fn sweep_tmp(dir: &Path) {
 }
 
 /// Opens (and creates) the lock file `path` and takes its lock: tries each 5 ms until `bound` ends. `Ok(None)` when
-/// another holder kept the lock for the whole bound. The lock ends when the file is dropped. A link at `path` is not
-/// followed and an entry that is not a regular file is refused ([`open_regular`], FIX-17 Round 2 F3).
-pub(crate) fn lock_file(path: &Path, bound: Duration) -> std::io::Result<Option<File>> {
+/// another holder kept the lock for the whole bound. The lock ends when the value is dropped: unlocked, then closed
+/// (§4 C11). A link at `path` is not followed and an entry that is not a regular file is refused ([`open_regular`],
+/// FIX-17 Round 2 F3).
+pub(crate) fn lock_file(path: &Path, bound: Duration) -> std::io::Result<Option<FileLock>> {
+    lock_file_as(path, bound, false)
+}
+
+/// The locked file `lock` is still the file at `path`: the same device and inode by `fstat` of the open file and by
+/// `lstat` of `path`, no link followed (unix). `zygo ws forget` renames the state folder, with its lock files, while
+/// another taker waits for a lock; that taker then holds the lock of a file that is no longer at `path`, and a third
+/// can lock a new file there. Every taker of `mail/lock` (M§5 P1; FX-24 review R2 F3) and of `mail/sync/lock` (mail
+/// sync design S§8.3 step 3, MS-21 review R2-2) checks this after it gets the lock. On other platforms it is always
+/// `true` (`zygo ws forget` does not run there: every workspace verb exits 2, OP5).
+pub fn lock_is_at(lock: &File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (lock.metadata(), fs::symlink_metadata(path)) {
+            (Ok(open), Ok(at)) => (open.dev(), open.ino()) == (at.dev(), at.ino()),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (lock, path);
+        true
+    }
+}
+
+/// [`lock_file`] with the kind of lock chosen: shared when `shared` (holders of a shared lock do not wait for each
+/// other), else exclusive (M§5 `mail/lock`, FX-13).
+pub(crate) fn lock_file_as(path: &Path, bound: Duration, shared: bool) -> std::io::Result<Option<FileLock>> {
     let f = open_regular(private().read(true).write(true).create(true).truncate(false), path)?;
+    lock_open(f, bound, shared)
+}
+
+/// What [`take_lock`] found at the lock file.
+pub(crate) enum Taken {
+    /// The lock is held; it ends when the value is dropped: unlocked, then closed (§4 C11).
+    Held(FileLock),
+    /// Another holder kept the lock for the whole bound.
+    Busy,
+    /// The lock file is a link or not a regular file (a folder, a FIFO, a socket, a device). No taker of the lock can
+    /// hold it, because every taker refuses to open such a file (FX-24 review R2 F4).
+    NotRegular,
+}
+
+/// [`lock_file`] (`shared`: as [`lock_file_as`]) that tells a lock file that is a link or not a regular file
+/// (`NotRegular`) apart from every other error. Nothing is followed, and a folder at `path` is `NotRegular`, as a
+/// link is. `zygo ws forget` takes `mail/lock` and `mail/sync/lock` with it: no delivery or sync can hold such a
+/// file, so the forget goes on without that lock (S§7.6 steps 1 and 4).
+pub(crate) fn take_lock(path: &Path, bound: Duration, shared: bool) -> std::io::Result<Taken> {
+    let f = match open_nofollow(private().read(true).write(true).create(true).truncate(false), path) {
+        Ok(Opened::File(f)) => f,
+        Ok(Opened::Link | Opened::NotFile) => return Ok(Taken::NotRegular),
+        // A folder at `path` fails the open for write (`EISDIR`) before the handle can be checked.
+        Err(_) if fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_file()) => return Ok(Taken::NotRegular),
+        Err(e) => return Err(e),
+    };
+    Ok(match lock_open(f, bound, shared)? {
+        Some(f) => Taken::Held(f),
+        None => Taken::Busy,
+    })
+}
+
+/// Takes the lock of the open file `f`: tries each 5 ms until `bound` ends; `Ok(None)` when another holder kept it
+/// for the whole bound.
+fn lock_open(f: File, bound: Duration, shared: bool) -> std::io::Result<Option<FileLock>> {
     // `None`: the bound is past the end of the clock, so no deadline exists.
     let deadline = Instant::now().checked_add(bound);
+    let mode = if shared { Mode::Shared } else { Mode::Exclusive };
+    let mut f = f;
     loop {
-        match fs4::FileExt::try_lock(&f) {
-            Ok(()) => return Ok(Some(f)),
-            Err(fs4::TryLockError::Error(e)) => return Err(e),
-            Err(fs4::TryLockError::WouldBlock) => {
+        match FileLock::try_lock(f, mode) {
+            Ok(l) => return Ok(Some(l)),
+            Err(NotLocked { error: TryLockError::Error(e), .. }) => return Err(e),
+            Err(NotLocked { file, error: TryLockError::WouldBlock }) => {
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     return Ok(None);
                 }
                 std::thread::sleep(LOCK_POLL);
+                f = file;
             }
         }
     }
@@ -804,4 +1022,139 @@ pub fn list_all(paths: &Paths) -> Vec<(String, Result<Workspace, StateError>)> {
         .collect();
     ids.sort();
     ids.into_iter().filter_map(|id| Store::open(paths, &id).read().transpose().map(|r| (id, r))).collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A child process held before its exec: from its fork it holds a copy of each descriptor of this process. No sleep.
+    struct ExecWindow {
+        go: Option<std::io::PipeWriter>,
+        spawner: Option<std::thread::JoinHandle<std::process::ExitStatus>>,
+        _one: OneWindow,
+    }
+
+    /// One open window at a time in this process: two children that wait at once would each hold a copy of the other's
+    /// `go` write end, so neither read of `go` would end. Released after the window's child was joined.
+    struct OneWindow;
+
+    static WINDOW: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+    impl OneWindow {
+        fn take() -> OneWindow {
+            let mut open = WINDOW.0.lock().unwrap_or_else(|e| e.into_inner());
+            while *open {
+                open = WINDOW.1.wait(open).unwrap_or_else(|e| e.into_inner());
+            }
+            *open = true;
+            OneWindow
+        }
+    }
+
+    impl Drop for OneWindow {
+        fn drop(&mut self) {
+            *WINDOW.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+            WINDOW.1.notify_all();
+        }
+    }
+
+    impl ExecWindow {
+        /// Spawns `/bin/sh -c 'exit 0'` from another thread, with a `pre_exec` that closes each fd of `close_in_child`
+        /// and its copy of the write end of `go`, writes one byte to `ready` and reads `go`; returns when `ready` gave its
+        /// byte (a failed spawn ends that read with EOF).
+        fn open(close_in_child: &[std::os::fd::RawFd]) -> ExecWindow {
+            use std::io::Read;
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+            let one = OneWindow::take();
+            let (mut ready_r, ready_w) = std::io::pipe().unwrap();
+            let (go_r, go_w) = std::io::pipe().unwrap();
+            let (ready_fd, go_fd, go_w_fd) = (ready_w.as_raw_fd(), go_r.as_raw_fd(), go_w.as_raw_fd());
+            let close = close_in_child.to_vec();
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", "exit 0"]);
+            // SAFETY: the closure calls only `close`, `write` and `read`, which are async-signal-safe, on descriptors that
+            // stay open in the child until its `exec`; it allocates nothing.
+            unsafe {
+                c.pre_exec(move || {
+                    for &fd in &close {
+                        libc::close(fd);
+                    }
+                    // The child's copy of the write end of `go` closes, so its read ends when the test closes `go`.
+                    libc::close(go_w_fd);
+                    let b = [1u8];
+                    libc::write(ready_fd, b.as_ptr().cast(), 1);
+                    let mut g = [0u8];
+                    libc::read(go_fd, g.as_mut_ptr().cast(), 1);
+                    Ok(())
+                });
+            }
+            // The spawner owns the ends the child uses and closes them when `spawn` returns, so a failed spawn ends the
+            // read of `ready` with EOF.
+            let spawner = std::thread::spawn(move || {
+                let child = c.spawn();
+                drop((ready_w, go_r));
+                child.expect("spawn /bin/sh").wait().expect("wait for the child")
+            });
+            // From here a panic drops the window: `go` closes and the spawner is joined.
+            let w = ExecWindow { go: Some(go_w), spawner: Some(spawner), _one: one };
+            let mut b = [0u8];
+            ready_r.read_exact(&mut b).expect("the child waits before its exec");
+            w
+        }
+
+        /// Closes `go` (the child execs and exits), joins, and asserts the child's exit status is success.
+        fn close(mut self) {
+            drop(self.go.take());
+            let status = self.spawner.take().expect("the spawner").join().expect("the spawner thread");
+            assert!(status.success(), "the child exits 0: {status:?}");
+        }
+    }
+
+    impl Drop for ExecWindow {
+        /// On a panic: closes `go` and joins, ignoring the result, so no test leaves a child or hangs.
+        fn drop(&mut self) {
+            drop(self.go.take());
+            if let Some(s) = self.spawner.take() {
+                let _ = s.join();
+            }
+        }
+    }
+
+    /// True when a second handle's exclusive fs4 `try_lock` on `p` gets `WouldBlock`; a lock it gets is unlocked, and the
+    /// handle closes, before the return.
+    fn held(p: &std::path::Path) -> bool {
+        let f = std::fs::File::open(p).unwrap_or_else(|e| panic!("open {}: {e}", p.display()));
+        match fs4::FileExt::try_lock(&f) {
+            Ok(()) => {
+                fs4::FileExt::unlock(&f).unwrap();
+                false
+            }
+            Err(fs4::TryLockError::WouldBlock) => true,
+            Err(fs4::TryLockError::Error(e)) => panic!("try_lock {}: {e}", p.display()),
+        }
+    }
+
+    #[test] // AU83, §4 C11: the check that locks a free op.lock releases it
+    fn op_lock_free_frees_the_lock_it_probed_while_a_spawning_child_holds_a_copy() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path();
+        let paths = Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
+            sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
+            plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") };
+        let store = Store::open(&paths, "0123456789abcdef");
+        // Makes `op.lock`; the drop frees it.
+        drop(store.op_lock().unwrap());
+        let op = store.dir().join(OP_LOCK_FILE);
+        let mut w = None;
+        let free = store.op_lock_free_with(&mut || {
+            assert!(held(&op), "op_lock_free must hold op.lock while it probes");
+            w = Some(ExecWindow::open(&[]));
+        });
+        assert!(free, "a free op.lock reads free");
+        let after = !held(&op);
+        w.expect("the check probed").close();
+        assert!(after, "op.lock is still held through the child's copy of the check's descriptor");
+    }
 }
