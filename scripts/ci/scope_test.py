@@ -93,7 +93,8 @@ class ConformanceReads(unittest.TestCase):
 
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
 LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
-HELPER = re.compile(r'(?<![.\w])(?:\w+::)?(?:repo|root|repo_root|ws_root)\(\)')
+HELPER = re.compile(r'(?<![.\w])(?:\w+::)?(?:repo|root|repo_root|ws_root|workspace_root)\(\)')
+ROOT_VAR = re.compile(r'\blet\s+(?:mut\s+)?(\w+)\s*=\s*&?\s*(?:\w+::)?(?:repo|root|repo_root|ws_root|workspace_root)\(\)\s*;')
 TARGET_PATH = re.compile(r'^\s*path\s*=\s*"([^"]+)"')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 FN = re.compile(r'\bfn\s+(\w+)\s*(?:<[^>]*>)?\(\s*(\w+)\s*:')
@@ -257,6 +258,17 @@ def scan(root, members):
                         reads.update(paths)
                         if not known:
                             unresolved.append(f"{scope.rel_posix(f, root)}:{i + 1}")
+                    # `let root = workspace_root();` then `root.join("crates")` in the same fn: the folder is read (a
+                    # walk of it, for example). The fn ends at the next line that starts with `}`.
+                    vm = ROOT_VAR.search(line)
+                    if vm:
+                        use = re.compile(r'\b' + vm.group(1) + r'\.join\(\s*"((?:[^"\\]|\\.)*)"')
+                        for later in lines[i + 1:]:
+                            if later.startswith("}"):
+                                break
+                            for mt in use.finditer(later):
+                                if cut(mt.group(1)):
+                                    reads.add(os.path.join(root, cut(mt.group(1))))
         for p in reads:
             rel = scope.rel_posix(os.path.normpath(p), root)
             if rel and not rel.startswith("../") and rel != ".." and not scope.under(rel, m["dir"]) \
@@ -419,7 +431,20 @@ class OutsideReads(unittest.TestCase):
     def test_table_covers_every_outside_read(self):
         reads = outside_reads(self.root, self.members)
         self.assertTrue(any(p == "docs/premises.md" for _, p in reads), "the scan finds no known read")
-        self.assertEqual(uncovered(reads, scope.OUTSIDE_READS, self.tracked, self.members), [])
+        # An alone input covers a read too: it is an input of the crate that reads it.
+        self.assertEqual(uncovered(reads, scope.OUTSIDE_READS + scope.ALONE_READS, self.tracked, self.members), [])
+
+    def test_scan_finds_a_walk_below_a_root_folder(self):
+        # crates/zygo-core/tests/client_boundary.rs: `let root = workspace_root();` then `root.join("crates")`, and a
+        # walk of each crates/*/src. The scan gives the folder that is joined to the root.
+        self.assertIn(("zygo-core", "crates"), outside_reads(self.root, self.members))
+
+    def test_each_crate_source_folder_is_an_input_of_zygo_core(self):
+        for name, m in sorted(self.members.items()):
+            if scope.under(m["dir"], "crates"):
+                self.assertIn("zygo-core", self.changed(m["dir"] + "/src/lib.rs"), name)
+        # It is an alone input: a crate that depends on zygo-core and not on zygo-usage does not get it.
+        self.assertNotIn("zygo-config", self.changed("crates/zygo-usage/src/lib.rs"))
 
     def test_scan_resolves_the_fixture_helpers(self):
         reads, unresolved = scan(self.root, self.members)
@@ -442,12 +467,12 @@ class OutsideReads(unittest.TestCase):
                 continue
             for c in crates:
                 table = tuple((e, tuple(x for x in cs if e != entry or x != c)) for e, cs in scope.OUTSIDE_READS)
-                missing = uncovered(reads, table, self.tracked, self.members)
+                missing = uncovered(reads, table + scope.ALONE_READS, self.tracked, self.members)
                 self.assertTrue(any(m.startswith(c + " reads fixtures/") for m in missing), (entry, c))
         # A read of a new folder by a crate that has no entry for it is reported.
         more = reads | {("zygo-redact", "fixtures/opencode/help.txt")}
         f = "fixtures/opencode/help.txt"
-        self.assertEqual(uncovered(more, scope.OUTSIDE_READS, self.tracked, self.members),
+        self.assertEqual(uncovered(more, scope.OUTSIDE_READS + scope.ALONE_READS, self.tracked, self.members),
                          [f"zygo-redact reads {f} ({f}); add it to OUTSIDE_READS"])
 
     def test_no_entry_names_the_whole_fixtures_folder(self):
@@ -457,12 +482,8 @@ class OutsideReads(unittest.TestCase):
     def changed(self, *files):
         """The units whose hash changes when `files` change. A changed file changes the object id of each input path
         that holds it, and the root tree id. The tables and the member graph are the real ones."""
-        inputs = scope.unit_inputs(self.members, ("rust-toolchain.toml",), scope.programs(self.root),
-                                   scope.OUTSIDE_READS, scope.conformance_reads(self.root))
-        paths = set(inputs["mechanism"] + inputs["build"] + inputs["install"] + inputs["premises"])
-        for group in ("own", "alone"):
-            for entries in inputs[group].values():
-                paths.update(entries)
+        inputs = scope.real_inputs(self.root, self.members)
+        paths = scope.input_paths(inputs)
         before = {p: "a" for p in paths}
         after = {p: "b" if any(scope.under(f, p) for f in files) else "a" for p in paths}
         h0 = scope.unit_hashes(self.members, inputs, before, "t0")
@@ -611,6 +632,46 @@ def quiet(fn, *args, **kwargs):
     with contextlib.redirect_stdout(text):
         result = fn(*args, **kwargs)
     return result, text.getvalue()
+
+
+def real_members(root):
+    meta = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=root, check=True,
+                          capture_output=True, text=True).stdout
+    return scope.members_from_metadata(json.loads(meta))
+
+
+class Ids(unittest.TestCase):
+    """The object ids of the input paths, from a real repository on the disk."""
+
+    def test_nested_paths_each_get_their_own_id(self):
+        with tempfile.TemporaryDirectory() as d:
+            def git(*a):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a], cwd=d,
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            for path in ("a/b/c.txt", "a/b/deep/e.txt", "a/d.txt", "f.txt", "name with space/g.txt"):
+                os.makedirs(os.path.dirname(os.path.join(d, path)) or d, exist_ok=True)
+                with open(os.path.join(d, path), "w") as fh:
+                    fh.write(path + "\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "c")
+            # A folder, a folder below it, a file below that, and paths that do not exist.
+            paths = ["a", "a/b", "a/b/c.txt", "a/b/deep", "a/d.txt", "f.txt", "name with space", "missing",
+                     "a/missing", "a/b/c.txt/below-a-file"]
+            ids, root_tree = scope.object_ids(d, paths)
+            self.assertEqual(root_tree, git("rev-parse", "HEAD^{tree}"))
+            want = {p: git("rev-parse", "HEAD:" + p) for p in paths[:7]}
+            self.assertEqual(ids, want)
+            self.assertEqual(len(set(ids.values())), 7)
+            self.assertEqual(scope.labelled(ids, ["a", "missing"]), {"a": want["a"], "missing": "absent"})
+            # The same ids for a tree in place of a commit, and with the paths in a different order.
+            self.assertEqual(scope.object_ids(d, list(reversed(paths)), root_tree), (want, root_tree))
+            # A change to a file below `a/b` changes the id of `a` and of `a/b`, and not of `a/d.txt`.
+            with open(os.path.join(d, "a/b/c.txt"), "w") as fh:
+                fh.write("changed\n")
+            git("commit", "-q", "-a", "-m", "c2")
+            after, _ = scope.object_ids(d, paths)
+            self.assertEqual({p for p in want if after[p] != want[p]}, {"a", "a/b", "a/b/c.txt"})
 
 
 class C11(unittest.TestCase):
@@ -914,16 +975,107 @@ class C11(unittest.TestCase):
             text=True).stdout))
         calls = []
 
-        def run(cmd, cwd):
+        def run(cmd, cwd, text=None):
             calls.append(cmd[:2])
-            return scope.run(cmd, cwd)
+            return scope.run(cmd, cwd, text)
 
         hashes = scope.real_hashes(root, members, run)
-        # The number of git processes is constant.
-        self.assertEqual(calls, [["git", "rev-parse"], ["git", "ls-tree"]])
+        # The number of git processes is constant: one.
+        self.assertEqual(calls, [["git", "cat-file"]])
         self.assertEqual(set(hashes), set(members) | {"install", "premises"})
         self.assertEqual(len(scope.record_names(hashes)), len(members) + 3 + 2)
         self.assertGreater(len(set(hashes.values())), len(members) // 2)
+
+    def test_each_input_path_of_the_real_tree_has_an_id(self):
+        root = repo_root()
+        members = real_members(root)
+        paths = scope.input_paths(scope.real_inputs(root, members))
+        ids, root_tree = scope.object_ids(root, paths)
+        self.assertRegex(root_tree, "^[0-9a-f]{40,64}$")
+        tracked = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True,
+                                 text=True).stdout.splitlines()
+        # The table holds a folder and also a path below it (crates/zygo and crates/zygo/tests/common, for example).
+        self.assertTrue([p for p in paths if any(q != p and scope.under(q, p) for q in paths)])
+        there = [p for p in paths if any(scope.under(t, p) for t in tracked)]
+        self.assertGreater(len(there), 40)
+        self.assertEqual([p for p in there if p not in ids], [])
+        for p in there:
+            want = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+            self.assertEqual(ids[p], want, p)
+        # A path with no object has no id; it hashes as `absent`.
+        self.assertEqual([p for p in paths if p in ids and p not in there], [])
+
+    def test_changed_file_changes_the_units_that_must_run(self):
+        # The hashes of the real tree with one changed file. The changed tree is made with a temporary index and a
+        # temporary object folder, so the checkout does not change.
+        root = repo_root()
+        members = real_members(root)
+        base = scope.real_hashes(root, members)
+        every = set(base)
+        objects = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", "objects"], cwd=root,
+                                 check=True, capture_output=True, text=True).stdout.strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, "objects"))
+            env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, "index"),
+                       GIT_OBJECT_DIRECTORY=os.path.join(tmp, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
+
+            def run(cmd, cwd, text=None):
+                return subprocess.run(cmd, cwd=cwd, env=env, check=True, capture_output=True, text=True,
+                                      input=text).stdout
+
+            def changed(path):
+                run(["git", "read-tree", "HEAD"], root)
+                blob = run(["git", "hash-object", "-w", "--stdin"], root, "a change of " + path + "\n").strip()
+                run(["git", "update-index", "--add", "--cacheinfo", "100644," + blob + "," + path], root)
+                tree = run(["git", "write-tree"], root).strip()
+                hashes = scope.real_hashes(root, members, run, tree)
+                return {u for u in every if hashes[u] != base[u]}
+
+            # (the changed file, units that must run, units that must not run)
+            cases = [
+                ("crates/zygo/src/main.rs", {"zygo", "zygo-core", "zygo-scan"}, {"zygo-proxy", "premises", "install"}),
+                ("crates/zygo-hooks/src/lib.rs", {"zygo-hooks", "zygo", "zygo-launch", "zygo-core", "zygo-scan"},
+                 {"zygo-proxy", "zygo-config", "premises"}),
+                ("crates/zygo-usage/src/lib.rs", {"zygo-usage", "zygo", "zygo-core", "zygo-scan"}, {"zygo-config"}),
+                ("fixtures/claude-code/help.txt",
+                 {"premises", "zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace",
+                  "zygo-scan"}, {"zygo-config", "zygo-usage", "install"}),
+                ("fixtures/tmux/a-new-capture.txt", {"premises", "zygo-scan"}, every - {"premises", "zygo-scan"}),
+                ("docs/specs/2026-11-20-workspaces-design.md", {"premises", "zygo-scan"}, {"install"}),
+                ("docs/specs/2026-11-18-zygo-design.md", {"premises", "zygo-config", "zygo-scan"}, {"install"}),
+                # A spec file that no premise script reads.
+                ("docs/specs/2026-11-29-ci-result-cascade-design.md", {"zygo-scan"}, every - {"zygo-scan"}),
+                ("scripts/install.sh", {"install", "zygo-scan"}, every - {"install", "zygo-scan"}),
+                ("scripts/ci/scope.py", every, set()),
+            ]
+            for path, must, must_not in cases:
+                got = changed(path)
+                self.assertEqual(must - got, set(), path)
+                self.assertEqual(must_not & got, set(), path)
+            # The checkout has no change: the index and the objects of the test are in the temporary folder.
+            self.assertTrue(os.listdir(os.path.join(tmp, "objects")))
+
+    def test_premises_inputs_name_the_spec_files_that_the_scripts_read(self):
+        # Each docs/specs/ file that a premise script names is an input of `premises`, and no other spec file is.
+        root = repo_root()
+        files = [os.path.join(root, "scripts", "check-premises.sh"), os.path.join(root, "scripts", "test-check-premises.sh")]
+        for folder, _, names in os.walk(os.path.join(root, "scripts", "premises")):
+            files += [os.path.join(folder, n) for n in names]
+        named, whole = set(), []
+        for f in sorted(files):
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            named.update(re.findall(r"docs/specs/[A-Za-z0-9._-]+\.md", text))
+            # A script that reads the folder as a whole: a pattern after the folder name, or a `find` of it.
+            if re.search(r"docs/specs/?[\"']?/?[*?\[]|find [^\n|;]*docs/specs", text):
+                whole.append(scope.rel_posix(f, root))
+        self.assertEqual(whole, [])
+        self.assertIn("docs/specs/2026-11-18-zygo-design.md", named)
+        specs = sorted(p for p in scope.PREMISES_INPUTS if scope.under(p, "docs/specs"))
+        self.assertEqual(specs, sorted(named))
+        for p in specs:
+            self.assertTrue(os.path.isfile(os.path.join(root, p)), p)
 
     def test_plan_command_with_no_repository_plans_each_unit(self):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scope.py")

@@ -92,6 +92,14 @@ OUTSIDE_READS = (
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
 )
 
+# The alone inputs that are fixed: a path that one test of a crate reads, and that is no input of the dependents of
+# the crate. conformance_reads() gives more alone inputs of zygo-core at run time.
+# crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an input
+# of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
+ALONE_READS = (
+    ("crates", ("zygo-core",)),
+)
+
 # The whole-tree crates: the input of each is the root tree id (C§6.4).
 WHOLE_TREE = ("zygo-scan",)
 
@@ -184,8 +192,9 @@ def members_from_metadata(meta):
     return members
 
 
-def run(cmd, cwd):
-    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout
+def run(cmd, cwd, text=None):
+    """The stdout of the command. `text`, when given, is its stdin."""
+    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True, input=text).stdout
 
 
 # ---- Unit hashes, the record read and the plan (spec C§6.2 to C§6.6) ----
@@ -200,6 +209,7 @@ SYSTEMS = ("ubuntu", "macos", "windows")
 RESERVED = {"install": ("ubuntu", "macos", "windows"), "premises": ("ubuntu", "macos")}
 CRATE_SYSTEMS = ("ubuntu",)
 UNIT_NAME = re.compile(r"[a-z0-9-]+")
+OBJECT_ID = re.compile(r"[0-9a-f]{40,64}")
 
 # The inputs of each unit, and the inputs of each crate unit but a whole-tree crate. A root entry whose name starts
 # with `rust-toolchain` is a build input too.
@@ -210,7 +220,12 @@ INSTALL_INPUTS = ("scripts/install.sh", "scripts/install.ps1", "scripts/test-ins
 # The paths that the premises job reads. docs/work/<program>/nodes of each program is an input too.
 # scope_test.py fails when docs/premises.md cites a path outside this list.
 PREMISES_INPUTS = ("scripts/check-premises.sh", "scripts/test-check-premises.sh", "scripts/premises", "fixtures",
-                   "docs/premises.md", "docs/specs", "docs/live-checks.md", "docs/conformance.md")
+                   "docs/premises.md", "docs/live-checks.md", "docs/conformance.md",
+                   # The spec files that the premise scripts name. No script reads docs/specs/ as a whole.
+                   # scope_test.py fails when a premise script names a spec file that is not here.
+                   "docs/specs/2026-11-18-zygo-design.md", "docs/specs/2026-11-20-workspaces-design.md",
+                   "docs/specs/2026-11-21-statusline-hud-design.md", "docs/specs/2026-11-24-mail-sync-design.md",
+                   "docs/specs/2026-11-24-session-text-design.md", "docs/specs/2026-11-25-client-model-design.md")
 WORK_DIR = "docs/work"
 
 
@@ -294,22 +309,49 @@ def unit_hashes(members, inputs, ids, root_tree, whole_tree=WHOLE_TREE, schema=S
     return hashes
 
 
-def real_hashes(root, members, run_cmd=None):
-    """The unit hashes of the checked-out HEAD, with two git processes."""
-    run_cmd = run_cmd or run
-    toolchain = sorted(n for n in os.listdir(root) if n.startswith("rust-toolchain"))
-    inputs = unit_inputs(members, toolchain, programs(root), OUTSIDE_READS, conformance_reads(root))
+def input_paths(inputs):
+    """Each input path of each unit, sorted. The root folder (the directory of a member in the root) is not in it."""
     paths = set(inputs["mechanism"] + inputs["build"] + inputs["install"] + inputs["premises"])
     for group in ("own", "alone"):
         for entries in inputs[group].values():
             paths.update(entries)
-    root_tree = run_cmd(["git", "rev-parse", "HEAD^{tree}"], root).strip()
-    listed = run_cmd(["git", "ls-tree", "-z", "HEAD", "--"] + sorted(p for p in paths if p), root)
-    ids = {}
-    for line in listed.split("\0"):
-        if line:
-            meta, path = line.split("\t", 1)
-            ids[path] = meta.split()[2]
+    return sorted(p for p in paths if p)
+
+
+def object_ids(root, paths, rev="HEAD", run_cmd=None):
+    """({path: object id}, root tree id) of the commit or tree `rev`. A path with no object is not in the result.
+
+    One git process: `git cat-file --batch-check` reads one name `<rev>:<path>` for each path and prints one line for
+    each name, the object id or `<name> missing`. The id of a path does not depend on the other paths of the list.
+    (`git ls-tree <rev> -- <paths>` is not used: for a folder and a path below it, it prints the path below and no
+    line for the folder.) The cost grows with the number of paths, not with the size of the tree."""
+    run_cmd = run_cmd or run
+    names = sorted(p for p in paths if p)
+    for name in names:
+        if "\n" in name:
+            sys.exit("scope.py: an input path holds a line feed")
+    text = rev + "^{tree}\n" + "".join("%s:%s\n" % (rev, name) for name in names)
+    lines = run_cmd(["git", "cat-file", "--batch-check=%(objectname)"], root, text).split("\n")[:-1]
+    if len(lines) != len(names) + 1 or not OBJECT_ID.fullmatch(lines[0]):
+        sys.exit("scope.py: git cat-file did not give the object ids of %s" % rev)
+    return {name: line for name, line in zip(names, lines[1:]) if OBJECT_ID.fullmatch(line)}, lines[0]
+
+
+def alone_reads(root):
+    """The alone inputs: ALONE_READS and the paths that conformance_reads gives."""
+    return ALONE_READS + conformance_reads(root)
+
+
+def real_inputs(root, members):
+    """The input paths of each unit (unit_inputs) for the work tree at `root`."""
+    toolchain = sorted(n for n in os.listdir(root) if n.startswith("rust-toolchain"))
+    return unit_inputs(members, toolchain, programs(root), OUTSIDE_READS, alone_reads(root))
+
+
+def real_hashes(root, members, run_cmd=None, rev="HEAD"):
+    """The unit hashes of the checked-out HEAD, or of the commit or tree `rev`."""
+    inputs = real_inputs(root, members)
+    ids, root_tree = object_ids(root, input_paths(inputs), rev, run_cmd)
     return unit_hashes(members, inputs, ids, root_tree)
 
 
