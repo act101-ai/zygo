@@ -1,0 +1,22 @@
+# These values describe the style that the code already has. They are the stable
+# rustfmt options that gave the smallest `cargo fmt --all --check` diff in a
+# search of the stable options (the table is in the pull request that added this file).
+#
+# The tree is not yet reformatted: `cargo fmt --all --check` still reports diffs,
+# and CI does not run it. Do not run `cargo fmt` on the full tree as part of
+# other work; the reformat is a change of its own.
+
+# The edition of the workspace (`Cargo.toml`). `cargo fmt` supplies it; this line
+# gives the same edition to a direct `rustfmt` call.
+edition = "2024"
+
+# The import order and the layout rules are those of the 2021 style
+# (`use a::b::C;` before `use a::D;`, `{parse_window, Change}`).
+style_edition = "2021"
+
+# The code keeps a statement on one line up to approximately 150 columns.
+max_width = 150
+
+# The widths of calls, chains, struct literals, arrays and one-line `if`/`let else`
+# are equal to `max_width`.
+use_small_heuristics = "Max"
