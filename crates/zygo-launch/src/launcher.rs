@@ -676,6 +676,8 @@ impl Session<'_> {
             tail_lines: c.results.tail_lines,
             shape: c.results.shape,
             statusline_style: c.statusline.style.clone(),
+            lead_edit_lines: c.limits.lead_edit_lines,
+            lead_edit_files: c.limits.lead_edit_files,
             workspace: member.clone().map(|member| ViewWorkspace { member, resume_note: opts.resume_note.clone(), ..Default::default() }),
             repo_root: self.top.as_deref().and_then(Path::to_str).map(String::from),
             ..Default::default()

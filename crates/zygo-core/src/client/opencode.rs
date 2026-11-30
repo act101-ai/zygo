@@ -17,6 +17,8 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     max_version: Some("2.0.0"),
     supported: true,
     status_line: false,
+    // The launcher keeps `permission.edit = "deny"` for the lead until the V2 plugin (P5-35; L§6.9).
+    lead_quick_edit: false,
     hook_input: normalize,
     dialect: Dialect::Anthropic,
     request_class_header: None,

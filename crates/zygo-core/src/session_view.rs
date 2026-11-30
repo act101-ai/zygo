@@ -46,6 +46,12 @@ pub struct SessionView {
     /// `[features] mail` of the launch (M§8, M§8a): item 8 of the session text; `false` for a `view.json` without the field.
     #[serde(default)]
     pub mail: bool,
+    /// `[limits] lead_edit_lines` of the launch (lead quick-edit design L§6.7); 40 for a `view.json` without the field.
+    #[serde(default = "default_lead_edit_lines")]
+    pub lead_edit_lines: u32,
+    /// `[limits] lead_edit_files` of the launch (L§6.7); 5 for a `view.json` without the field.
+    #[serde(default = "default_lead_edit_files")]
+    pub lead_edit_files: u32,
     /// The top-level fields of `view.json` that this zygo does not know; a save puts them back, so a read, change and
     /// save of the view (the member hooks, H1) keeps the fields of a newer zygo (the AU78 pattern of `workspace.json`).
     /// `workspace`, its `member`, its `resume_note` and each `interrupted` entry keep theirs the same way (R5).
@@ -80,6 +86,8 @@ impl Default for SessionView {
             workspace: None,
             repo_root: None,
             mail: false,
+            lead_edit_lines: default_lead_edit_lines(),
+            lead_edit_files: default_lead_edit_files(),
             extra: UnknownFields::default(),
         }
     }
@@ -123,6 +131,14 @@ fn default_tail_lines() -> u32 {
 
 fn default_statusline_style() -> String {
     "compact".into()
+}
+
+fn default_lead_edit_lines() -> u32 {
+    40
+}
+
+fn default_lead_edit_files() -> u32 {
+    5
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -189,6 +205,15 @@ pub struct ViewWorkspace {
 }
 
 impl SessionView {
+    /// Lead quick-edit design L§6.8: quick edit is on for this view when the client has the rule, the effective role
+    /// is the main role, and the two limits are not 0.
+    pub fn lead_quick_edit(&self) -> bool {
+        self.agent.spec().lead_quick_edit
+            && self.effective_role.as_deref() == Some(self.main_role.as_str())
+            && self.lead_edit_lines != 0
+            && self.lead_edit_files != 0
+    }
+
     /// Reads `view.json`. A FIFO does not make the read wait: on unix the open is `O_NONBLOCK`, and a FIFO is the
     /// error `<path>: is a FIFO`; every other entry gives the result of a plain read (`O_NONBLOCK` is cleared before
     /// it). A link is followed. The whole file is read; there is no size cap (FIX-22). Because of the `O_NONBLOCK`
