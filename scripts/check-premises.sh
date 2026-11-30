@@ -75,8 +75,17 @@ NTEXT='([^)*`]|`[^`]*`|\)+[^)*`]|\)+`[^`]*`)*\)+\*'
 # of K§6.3.7, docs/specs/2026-11-25-client-model-design.md, "fixture:<path>"; a file of only NULs or
 # only blanks passes, as it did before TF-3). NUL bytes are deleted with the blanks, as the shell did
 # in the command substitution before TF-3, so no shell sees a NUL there (bash >=4.4 warns on stderr).
+# NT_TEXT (set below, after $W/rf): the paths, one on each line, of files that hold three bytes in
+# sequence from "!" to "~" (printable ASCII, no blank). Such a file has more than 2 bytes and is not
+# {} or [], so it passes with no process of its own; one grep run finds them all (two processes for
+# each evidence path were a large part of the run time). A path that is not in NT_TEXT gets the two
+# tests of the rule. No file changes during a run.
+NL='
+'
+NT_TEXT=""
 nontrivial() {
   [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  case $NL$NT_TEXT$NL in *"$NL$1$NL"*) return 0 ;; esac
   [ "$(wc -c <"$1" | tr -d ' ')" -gt 2 ] || return 1
   case "$(tr -d ' \t\r\n\000' <"$1")" in '{}'|'[]') return 1 ;; esac
   return 0
@@ -86,11 +95,21 @@ REAL=$(pwd -P)
 # in_repo <path>: true when the directory of the repository-relative <path> resolves to the same path
 # under the repository's real root (no component is a symlink, '.' or empty, and the directory is
 # readable), or does not exist (nontrivial then
-# reports the path).
+# reports the path). For a relative path with a "/", no "//" and no "/" at its end, the directory is
+# the path without its last "/" and the text after it, which is what dirname prints; dirname runs for
+# any other path. IR_OK: the directories (with no white space) that passed, which are not resolved again.
+IR_OK=""
 in_repo() {
-  edir=$(dirname "$1")
+  case $1 in
+    *//* | */) edir=$(dirname "$1") ;;
+    [!/]*/*) edir=${1%/*} ;;
+    *) edir=$(dirname "$1") ;;
+  esac
+  case " $IR_OK " in *" $edir "*) return 0 ;; esac
   [ -d "$edir" ] || return 0
-  [ "$(cd -P "$REAL/$edir" 2>/dev/null && pwd -P)" = "$REAL/$edir" ]
+  [ "$(cd -P "$REAL/$edir" 2>/dev/null && pwd -P)" = "$REAL/$edir" ] || return 1
+  case $edir in *[[:space:]]*) ;; *) IR_OK="$IR_OK $edir" ;; esac
+  return 0
 }
 
 [ -s "$P" ] || fail "$P is missing or empty"
@@ -136,8 +155,20 @@ EOF_DUP
   fail "$P:$ln: header '$h1' differs from the first header line '$h0'"
 fi
 
-# version_of <name>: the header value for that name (the first line wins), or nothing.
-version_of() { printf '%s\n' "$HDR" | N="$1" awk -F'\t' '!f && $1 == ENVIRON["N"] { v = $2; f = 1 } END { if (f) print v }'; }
+# version_of <name>: sets want to the header value for that name (the first line wins), or to nothing.
+# VER_SEEN keeps each answer as "<name><SOH><value><newline>" after a newline, so awk runs one time
+# for a name. A name comes from a row with no SOH and no newline, so the key "<newline><name><SOH>"
+# finds only the entry of that name; an answer that holds a SOH or a newline is not kept.
+VER_SEEN=$NL
+version_of() {
+  case $VER_SEEN in *"$NL$1$SOH"*)
+    want=${VER_SEEN#*"$NL$1$SOH"}
+    want=${want%%"$NL"*}
+    return 0 ;;
+  esac
+  want=$(printf '%s\n' "$HDR" | N="$1" awk -F'\t' '!f && $1 == ENVIRON["N"] { v = $2; f = 1 } END { if (f) print v }')
+  case $1$want in *"$SOH"* | *"$NL"*) ;; *) VER_SEEN="$VER_SEEN$1$SOH$want$NL" ;; esac
+}
 
 # TROWS: "line<TAB>id<TAB>r|o" for every table line of the file (it starts with zero to three
 # blanks and "|"; a line with four or more leading blanks or a leading tab is not a table line, as
@@ -163,19 +194,72 @@ done <<EOF_ROWS
 $ROWS
 EOF_ROWS
 IDLIST=$(printf '%s\n' "$TROWS" | cut -f2)
-# rows_of <id>: how many table lines of the whole file have that id as their first cell.
-rows_of() { printf '%s\n' "$IDLIST" | grep -cxF -- "$1"; }
+# $W/ids: IDLIST as a file. The number of rows of an id is how many table lines of the whole file have
+# that id as their first cell (the lines of $W/ids that are exactly the id); awk counts them for all
+# the ids in one run (below, and in the run that makes $W/rf).
+printf '%s\n' "$IDLIST" >"$W/ids" || fail "no scratch file"
 CHECKED=""
 
-trim() { sed 's/^[[:blank:]]*//; s/[[:blank:]]*$//'; }
-# cells <from> [<to>]: cells <from> to <to> (default: the last cell) of $row, joined by "|". An
-# escaped "\|" is a literal "|" inside a cell, not a cell border.
-cells() {
-  printf '%s\n' "$row" | awk -F'|' -v a="$1" -v b="${2:-}" '{
-    p = "\001"; gsub(/\\[|]/, p); if (b == "") b = NF - 1
-    s = ""; for (i = a; i <= b; i++) s = s (i > a ? "|" : "") $i
-    gsub(p, "|", s); print s }'
+# trim <text>: sets _t to the text without the blanks and tabs at its ends.
+trim() {
+  _t=${1#"${1%%[! $TAB]*}"}
+  _t=${_t%"${_t##*[! $TAB]}"}
 }
+# plus_n <text>: sets _n to the number of values that " + " joins in the text (text that is not
+# empty): 1 and the number of " + ", found from the left, each after the end of the one before it.
+plus_n() {
+  _n=1 _pn_r=$1
+  while :; do
+    case $_pn_r in *' + '*) _n=$((_n + 1)) _pn_r=${_pn_r#*' + '} ;; *) return 0 ;; esac
+  done
+}
+# $W/rf: the cells of every Results row, from one awk run (a process for each cell of each row was
+# most of the run time). Ten lines for each row, in the order of ROWS: its line number, its id, the
+# number of rows of that id, 1 when the row holds a SOH byte (else 0), its cells 4 to 7 (Agent, Version, Date, Result), each
+# without the blanks and tabs at its ends, its cells 8 to the last (Evidence) joined by "|", and the
+# evidence paths. An escaped "\|" is a literal "|" inside a cell, not a cell border. Each NUL of the
+# file is deleted first, as in HDR and TROWS.
+printf '%s\n' "$ROWS" >"$W/rows" || fail "no scratch file"
+tr -d '\000' <"$P" >"$W/p"
+awk -F'|' '
+  function cells(a, b,   i, s) {
+    s = ""; for (i = a; i <= b; i++) s = s (i > a ? "|" : "") $i
+    gsub(p, "|", s); return s
+  }
+  function trimmed(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+  BEGIN { p = "\001" }
+  FNR == 1 { file++ }   # the first two files hold one line or more
+  file == 1 { c[$0]++; next }
+  file == 2 { i = index($0, "\t"); id[substr($0, 1, i - 1)] = substr($0, i + 1); next }
+  FNR in id {
+    soh = index($0, p) ? 1 : 0
+    gsub(/\\[|]/, p)
+    print FNR; print id[FNR]; print c[id[FNR]] + 0; print soh
+    print trimmed(cells(4, 4)); print trimmed(cells(5, 5)); print trimmed(cells(6, 6)); print trimmed(cells(7, 7))
+    ev = cells(8, NF - 1); print ev
+    # The evidence paths: each `(fixtures|docs|scripts)/...` code span with no blank, from the left,
+    # without its two backticks, joined by one blank.
+    ps = ""
+    while (match(ev, /`(fixtures|docs|scripts)\/[^` ]+`/)) {
+      ps = ps (ps == "" ? "" : " ") substr(ev, RSTART + 1, RLENGTH - 2)
+      ev = substr(ev, RSTART + RLENGTH)
+    }
+    print ps
+  }' "$W/ids" "$W/rows" "$W/p" >"$W/rf"
+# NT_TEXT (see nontrivial): grep reads each evidence path of $W/rf (line 10 of each row; the paths are
+# split at the single blanks, and each is one word for grep, with IFS a newline) and the required
+# files of the loop after the rows. It is a shortcut only, so it is not a tool() call: a path that
+# grep cannot read or does not list gets the tests of nontrivial, which report it.
+# shellcheck disable=SC2046
+NT_TEXT=$(IFS=$NL
+  LC_ALL=C command grep -alE -e '[!-~][!-~][!-~]' -- $(command awk '
+    NR % 10 == 0 { n = split($0, a, /[ ]/); for (i = 1; i <= n; i++) if (!(a[i] in seen)) { seen[a[i]] = 1; print a[i] } }' "$W/rf" 2>/dev/null) \
+    fixtures/claude-code/help.txt fixtures/opencode/help.txt \
+    fixtures/claude-code/tool-output/Bash.json fixtures/claude-code/tool-output/Read.json \
+    fixtures/claude-code/tool-output/Grep.json fixtures/claude-code/tool-output/Glob.json \
+    fixtures/claude-code/tool-output/WebFetch.json fixtures/claude-code/settings-schema.json \
+    fixtures/opencode/config-precedence.json fixtures/opencode/load-result.json \
+    fixtures/act-lite/status.json fixtures/act-lite/README.md fixtures/act-lite/languages.json /dev/null 2>/dev/null)
 
 # Spec sections: §19 is from "## 19." to "## 19a."; §19a is from "## 19a." to "## 20.".
 S19=$(awk '/^## 19\. /{f=1;next} /^## 19a\. /{f=0} f' "$SPEC" | tr -d '\000')
@@ -213,10 +297,11 @@ sp_answered() {
   return 1
 }
 
-for id in $IDS $WIDS $MIDS $SIDS; do
-  n=$(rows_of "$id")
-  [ "$n" -eq 1 ] || fail "$id: expected exactly one row, found $n"
-done
+# Each id of IDS, WIDS, MIDS and SIDS has exactly one row. bad: the first id that does not, a blank
+# and its number of rows.
+bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS" '{ c[$0]++ }
+  END { n = split(req, r, " "); for (i = 1; i <= n; i++) if (c[r[i]] != 1) { print r[i] " " (c[r[i]] + 0); exit } }' "$W/ids")
+[ -z "$bad" ] || fail "${bad%% *}: expected exactly one row, found ${bad#* }"
 
 # A table line outside the Results table whose first cell has the form of a premise id
 # (capital letters, then a digit: P1, P6a, Q7, PW15-bash, PC1) is a Results row in the wrong place.
@@ -225,36 +310,40 @@ if [ -n "$out" ]; then
   fail "$P:${out%%"$TAB"*}: row '${out#*"$TAB"}' is outside the Results table"
 fi
 
-# Each entry is "line:id"; an id holds no blank and no colon (checked above).
-for e in $(printf '%s\n' "$ROWS" | tr '\t' ':'); do
-  ln=${e%%:*} id=${e#*:}
-  n=$(rows_of "$id")
+# Each row is the ten lines of $W/rf (on descriptor 3; a row holds no newline, and read -r with an
+# empty IFS keeps each line as it is).
+while IFS= read -r ln <&3; do
+  IFS= read -r id <&3 && IFS= read -r n <&3 && IFS= read -r soh <&3 && IFS= read -r agent <&3 && IFS= read -r ver <&3 &&
+    IFS= read -r date <&3 && IFS= read -r result <&3 && IFS= read -r evidence <&3 && IFS= read -r paths <&3 ||
+    fail "$P:$ln: the cells of the row were not read"
   [ "$n" -eq 1 ] || fail "$id: expected exactly one row, found $n"
-  row=$(sed -n "${ln}p" "$P" | tr -d '\000')
-  # cells uses \001 as the placeholder of an escaped "|", so a row that holds one fails closed.
-  case $row in *"$SOH"*) fail "$P:$ln: row '$id' holds a SOH byte (\\001), the placeholder of an escaped '|'" ;; esac
-  agent=$(cells 4 4 | trim)
-  ver=$(cells 5 5 | trim)
-  date=$(cells 6 6 | trim)
-  result=$(cells 7 7 | trim)
-  evidence=$(cells 8)
+  # The awk run above uses \001 as the placeholder of an escaped "|", so a row that holds one fails closed.
+  [ "$soh" = 0 ] || fail "$P:$ln: row '$id' holds a SOH byte (\\001), the placeholder of an escaped '|'"
 
-  printf '%s\n' "$date" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || fail "$id: date '$date' is not YYYY-MM-DD"
+  # Four digits, "-", two digits, "-", two digits.
+  case $date in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+    *) fail "$id: date '$date' is not YYYY-MM-DD" ;;
+  esac
 
   # Agent and Version may each list several values joined by " + ", in the same order.
   [ -n "$agent" ] || fail "$id: the Agent cell is empty"
   [ -n "$ver" ] || fail "$id: the Version cell is empty"
-  na=$(printf '%s\n' "$agent" | awk -F' [+] ' '{print NF}')
-  nv=$(printf '%s\n' "$ver" | awk -F' [+] ' '{print NF}')
+  plus_n "$agent"; na=$_n
+  plus_n "$ver"; nv=$_n
   [ "$na" -eq "$nv" ] || fail "$id: $na agent(s) but $nv version(s)"
-  i=1
+  i=1 ar=$agent vr=$ver
   while [ "$i" -le "$na" ]; do
-    a=$(printf '%s\n' "$agent" | awk -F' [+] ' -v i="$i" '{print $i}' | trim)
-    v=$(printf '%s\n' "$ver" | awk -F' [+] ' -v i="$i" '{print $i}' | trim)
-    want=$(version_of "$a")
+    # a, v: value i of each cell (the text before the next " + "), without the blanks and tabs at its ends.
+    trim "${ar%%' + '*}"; a=$_t
+    trim "${vr%%' + '*}"; v=$_t
+    ar=${ar#*' + '} vr=${vr#*' + '}
+    version_of "$a"
     [ -n "$want" ] || fail "$id: agent '$a' has no header line '$a: <version>' before the first '## ' of $P"
-    printf '%s\n' "$want" | grep -Eq '^[0-9]+(\.[0-9]+)*$' ||
-      fail "$id: header '$a: $want': header version must be a bare dotted version"
+    # A bare dotted version: digits and single dots, with a digit at each end.
+    case $want in '' | .* | *. | *..* | *[!0-9.]*)
+      fail "$id: header '$a: $want': header version must be a bare dotted version" ;;
+    esac
     # The rule is chosen per header name (K§6.2.5): an agent version is a minimum (operator,
     # 2026-11-21); act-lite stays exact; tmux is a minimum with at most one letter after it.
     case "$a" in
@@ -272,15 +361,15 @@ for e in $(printf '%s\n' "$ROWS" | tr '\t' ':'); do
     *) fail "$id: result '$result' is not verified or failed" ;;
   esac
 
-  paths=$(printf '%s\n' "$evidence" | grep -oE '`(fixtures|docs|scripts)/[^` ]+`' | tr -d '`')
+  # paths: the evidence paths of the row, joined by one blank (a path holds no blank).
   [ -n "$paths" ] || fail "$id: evidence names no path"
-  while IFS= read -r f; do
+  while [ -n "$paths" ]; do
+    f=${paths%% *}
+    case $paths in *' '*) paths=${paths#* } ;; *) paths="" ;; esac
     case "$f" in /* | .. | ../* | */.. | */../*) fail "$id: evidence path $f is absolute or holds a '..' component" ;; esac
     in_repo "$f" || fail "$id: evidence path $f is not a plain path inside the repository (a symlink, \`.\`/\`//\` part, or unreadable directory)"
     nontrivial "$f" || fail "$id: evidence path $f is missing, not a regular file, or trivial"
-  done <<EOF_PATHS
-$paths
-EOF_PATHS
+  done
 
   # Node MS-25 Produces: SP1-SP6 are checked against the mail-sync spec (its S§20 items).
   case "$id" in SP*)
@@ -325,7 +414,7 @@ EOF_PATHS
     fi ;;
   esac
   CHECKED="${CHECKED:+$CHECKED }$id"
-done
+done 3<"$W/rf"
 
 for f in fixtures/claude-code/help.txt fixtures/opencode/help.txt \
   fixtures/claude-code/tool-output/Bash.json fixtures/claude-code/tool-output/Read.json \
@@ -415,12 +504,32 @@ NOTES=$( (grep -anH 'N38' "$SPEC" docs/conformance.md 2>/dev/null | tr -d '\000'
 # before it get no EPIPE when SIGPIPE is ignored (bash: "printf: write error: Broken pipe"; TF-3 round
 # 2), and many hit lines cost no more than one (round 3). read takes one byte at a time from a pipe,
 # so cat gets every byte after the hit line.
+# The hit lines go to the file $W/h, and the loop reads that file. Before the loop, all_dropped
+# applies the drop script to all the hit lines in one sed run and looks for the ERE in the result with
+# one grep run (the loop starts two processes for each hit line, which was most of the scan time).
+# When that sed gives exit 0 and that grep gives exit 1, no line is left a hit, so the loop does not
+# run. For any other result (a line still matches, or sed or grep fails) the loop runs as before and
+# gives the answer, so a tool failure still leaves the line a hit.
+# all_dropped <ERE> <drop sed -E script> <file> <grep option>...: 0 only when sed gives exit 0 on the
+# file and grep, with the options, then finds the ERE in no line of the result. It writes no tool
+# failure: the loop does that.
+all_dropped() {
+  _ad_e=$1 _ad_s=$2 _ad_f=$3
+  shift 3
+  LC_ALL=C command sed -E "$_ad_s" <"$_ad_f" >"$W/d" 2>/dev/null || return 1
+  LC_ALL=C command grep "$@" -- "$_ad_e" <"$W/d" >/dev/null 2>&1
+  [ $? -eq 1 ]
+}
 scan() {
   RULE=$3
   o=-aE; [ "${4:-}" != i ] || o=-aiE
   # shellcheck disable=SC2086
-  hit=$( (LC_ALL=C grep -rn $o -- "$1" $SCOPE; printf '%s\n' "$NOTES" | LC_ALL=C grep $o -- "$1") |
-    LC_ALL=C grep -av -E -- "${2:-^\$}" | tr '\000' ' ' | while IFS= read -r ln; do
+  (LC_ALL=C grep -rn $o -- "$1" $SCOPE; printf '%s\n' "$NOTES" | LC_ALL=C grep $o -- "$1") |
+    LC_ALL=C grep -av -E -- "${2:-^\$}" | tr '\000' ' ' >"$W/h"
+  hit=""
+  # shellcheck disable=SC2086
+  if [ -s "$W/h" ] && { [ -z "${5:-}" ] || ! all_dropped "$1" "$5" "$W/h" -q $o; }; then
+    hit=$(while IFS= read -r ln; do
       if [ -n "${5:-}" ]; then
         d=$(printf '%s\n' "$ln" | LC_ALL=C sed -E "$5") || d=$ln
         printf '%s\n' "$d" | LC_ALL=C grep -q $o -- "$1"
@@ -429,7 +538,8 @@ scan() {
       printf '%s\n' "$ln"
       cat >/dev/null
       break
-    done)
+    done <"$W/h")
+  fi
   [ -z "$hit" ] || fail "forbidden content ($3): $(printf '%s\n' "$hit" | cut -c1-160)"
   tool_check
 }
@@ -479,8 +589,11 @@ cx_scan() {
   RULE=$2
   o=-aE; [ "${3:-}" != i ] || o=-aiE
   # shellcheck disable=SC2086
-  hit=$(LC_ALL=C grep -rn $o -- "$1" fixtures/codex | LC_ALL=C grep -av -E -- "$VX" | tr '\000' ' ' |
-    while IFS= read -r ln; do
+  LC_ALL=C grep -rn $o -- "$1" fixtures/codex | LC_ALL=C grep -av -E -- "$VX" | tr '\000' ' ' >"$W/h"
+  hit=""
+  # shellcheck disable=SC2086
+  if [ -s "$W/h" ] && { [ -z "${4:-}" ] || ! all_dropped "$1" "$4" "$W/h" -q $o; }; then
+    hit=$(while IFS= read -r ln; do
       if [ -n "${4:-}" ]; then
         d=$(printf '%s\n' "$ln" | LC_ALL=C sed -E "$4") || d=$ln
         printf '%s\n' "$d" | LC_ALL=C grep -q $o -- "$1"
@@ -489,7 +602,8 @@ cx_scan() {
       printf '%s\n' "$ln"
       cat >/dev/null
       break
-    done)
+    done <"$W/h")
+  fi
   [ -z "$hit" ] || fail "forbidden content ($2): $(printf '%s\n' "$hit" | cut -c1-160)"
   tool_check
 }
@@ -520,8 +634,12 @@ cx_scan "${L}[a-z]{1,8}_[0-7][0-9A-HJKMNP-TV-Z]{25}([^0-9A-Za-z]|\$)" 'time-bear
 # drop sed that fails leaves the text a hit (TF-5 round 2). The verbatim files are exempt.
 env_scan() {
   RULE=$2
-  hit=$(LC_ALL=C grep -rn -aE -- "$1" fixtures/claude-code fixtures/opencode | LC_ALL=C grep -av -E -- "$VX" | tr '\000' ' ' |
-    while IFS= read -r ln; do
+  LC_ALL=C grep -rn -aE -- "$1" fixtures/claude-code fixtures/opencode | LC_ALL=C grep -av -E -- "$VX" | tr '\000' ' ' >"$W/h"
+  hit=""
+  # $W/t: the text of each hit line (the line without the text up to its second ":", as ${ln#*:*:}).
+  if [ -s "$W/h" ] && { [ -z "${3:-}" ] || ! { LC_ALL=C command sed 's/^[^:]*:[^:]*://' <"$W/h" >"$W/t" 2>/dev/null &&
+    all_dropped "$1" "$3" "$W/t" -qaE; }; }; then
+    hit=$(while IFS= read -r ln; do
       if [ -n "${3:-}" ]; then
         d=$(printf '%s\n' "${ln#*:*:}" | LC_ALL=C sed -E "$3") || d=${ln#*:*:}
         printf '%s\n' "$d" | LC_ALL=C grep -qaE -- "$1"
@@ -530,7 +648,8 @@ env_scan() {
       printf '%s\n' "$ln"
       cat >/dev/null
       break
-    done)
+    done <"$W/h")
+  fi
   [ -z "$hit" ] || fail "forbidden content ($2): $(printf '%s\n' "$hit" | cut -c1-160)"
   tool_check
 }

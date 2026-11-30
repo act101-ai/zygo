@@ -1804,7 +1804,7 @@ fn tree_check(root: &Path, dir: &Path) -> (Registry, Vec<GradeFile>, Vec<Client>
     let reg = Registry::load(&dir.join("capabilities.toml")).unwrap_or_else(|e| panic!("capabilities.toml: {e}"));
     let grades = grade_files(dir).unwrap_or_else(|e| panic!("{e}"));
     let clients = clients();
-    let resolved = resolve(root, &grades);
+    let resolved = resolve_unchanged(root, &grades);
     let faults = check(root, &reg, &grades, &clients, &resolved);
     assert!(
         faults.is_empty(),
@@ -1812,6 +1812,24 @@ fn tree_check(root: &Path, dir: &Path) -> (Registry, Vec<GradeFile>, Vec<Client>
         faults.iter().map(|f| format!("item {}: {}", f.item, f.text)).collect::<Vec<_>>().join("\n")
     );
     (reg, grades, clients, resolved)
+}
+
+/// `resolve_unchanged` gives the result of `resolve`: on its first call, and again from what it kept.
+#[test]
+fn resolve_unchanged_gives_the_result_of_resolve() {
+    let (_, g, _) = base();
+    let want = resolve(&repo(), &g);
+    let results = || want.grade.iter().flat_map(|x| &x.evidence).map(|e| &e.result);
+    assert!(results().any(|r| r.is_ok()) && results().count() > 1, "{want:?}");
+    assert_eq!(resolve_unchanged(&repo(), &g), want);
+    assert_eq!(resolve_unchanged(&repo(), &g), want);
+    // An item that does not count is kept with its reason.
+    let mut bad = g.clone();
+    entry(&mut bad[0], "A-3.1").evidence = vec!["test:crates/demo/tests/ev.rs::no_such_fn".into()];
+    let want = resolve(&repo(), &bad);
+    assert!(want.grade.iter().flat_map(|x| &x.evidence).any(|e| e.result.is_err()), "{want:?}");
+    assert_eq!(resolve_unchanged(&repo(), &bad), want);
+    assert_eq!(resolve_unchanged(&repo(), &bad), want);
 }
 
 /// A copy of `docs/conformance/` in a temporary folder.
@@ -1868,7 +1886,7 @@ fn tree_item_1(dir: &Path) -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let reg = Registry::load(&dir.join("capabilities.toml")).unwrap();
     let grades = grade_files(dir).unwrap_or_else(|e| panic!("{e}"));
-    let resolved = resolve(&root, &grades);
+    let resolved = resolve_unchanged(&root, &grades);
     let faults = check(&root, &reg, &grades, &clients(), &resolved);
     faults.into_iter().filter(|f| f.item == 1).map(|f| f.text).collect()
 }
