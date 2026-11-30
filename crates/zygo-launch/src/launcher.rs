@@ -41,6 +41,8 @@ use crate::{session_dir, signals};
 /// The bound of the repository lookup (§8.2 step 1), of `act-lite --version` (§10.5) and of the agent `--version`
 /// probe (spec §7 note 2026-11-19: as act-lite, §10.5).
 const BOUND: Duration = Duration::from_secs(2);
+/// The bound of the git calls of an enlistment that makes a workspace state (E AU2).
+const ENLIST_GIT_BOUND: Duration = Duration::from_secs(5);
 
 pub struct Launcher;
 
@@ -139,6 +141,12 @@ pub struct LaunchOpts {
     pub paths: Paths,
     /// `Some`: this launch is a workspace member (workspaces design AU58, AU102).
     pub member: Option<Member>,
+    /// `true`: a launch with no `member` that starts in a git
+    /// repository joins the workspace of that repository as a direct member (automatic enlistment, E AU1). `zygo
+    /// claude` and `zygo opencode` set it for a launch that is not a pane member; `ws run` does not.
+    pub enlist: bool,
+    /// The `--name` of a launch with `enlist` (E AU5): the name of the direct member, or the launch stops.
+    pub enlist_name: Option<String>,
     /// The inputs of the resume note; written to the session view only with `member` (AU72).
     pub resume_note: Option<ResumeNote>,
     /// `Some`: the launcher adds the session arguments of the adapter for it (W§8.3, AU3).
@@ -195,6 +203,8 @@ impl LaunchOpts {
             cwd,
             paths,
             member: None,
+            enlist: false,
+            enlist_name: None,
             resume_note: None,
             agent_session: None,
             on_session: None,
@@ -572,20 +582,49 @@ impl Launcher {
                 opts.agent_session = None;
             }
         }
-        // Automatic enlistment: a launch in a git repository that is not the member of a pane joins the workspace of
-        // that repository as a member with no pane (`zygo_workspace::enlist`), so it has the marker, a name and a
-        // mailbox. A failure writes one session-log line and the launch goes on without a membership (C6).
+        // Automatic enlistment (E AU1): a launch in a git repository that is not the member of a pane joins the
+        // workspace of that repository as a direct member (`zygo_workspace::enlist`), so it has the marker, a name and
+        // a mailbox. A launch never fails because of it (E AU11): a failure prints one line and the launch goes on
+        // with no membership. Only a `--name` asks for a named member or nothing (M§6).
         let mut enlisted = None;
-        if cfg!(unix)
-            && opts.member.is_none()
-            && let (Some(t), Some(cd)) = (&top, &common_dir)
-        {
-            match zygo_workspace::enlist::join(&opts.paths, t, cd, &grant.session, adapter.agent(), BOUND) {
-                Ok(e) => {
-                    opts.member = Some(Member { ws_id: e.ws_id.clone(), pane: e.key.clone(), name: Some(e.name.clone()), ..Default::default() });
+        if cfg!(unix) && opts.enlist && opts.member.is_none() {
+            let named = opts.enlist_name.is_some();
+            let joined = match (&top, &common_dir) {
+                (Some(t), Some(cd)) => Some(zygo_workspace::enlist::join(
+                    &opts.paths,
+                    t,
+                    cd,
+                    &grant.session,
+                    adapter.agent(),
+                    opts.enlist_name.as_deref(),
+                    ENLIST_GIT_BOUND,
+                )),
+                _ if named => {
+                    out.line(zygo_workspace::enlist::NAME_NEEDS_REPO);
+                    return signals::or_stopped(1);
+                }
+                // E AU15: no git repository, no workspace.
+                _ => None,
+            };
+            match joined {
+                None => {}
+                Some(Ok(e)) => {
+                    opts.member =
+                        Some(Member { ws_id: e.ws_id.clone(), pane: e.key.clone(), name: e.name.clone(), direct: true, ..Default::default() });
                     enlisted = Some(e);
                 }
-                Err(e) => sd.append_log(&format!("workspace: not enlisted: {}", zygo_plugins::check::esc(&format!("{e:#}")))),
+                Some(Err(zygo_workspace::enlist::JoinError::NameHeld(line))) => {
+                    out.line(&line);
+                    return signals::or_stopped(1);
+                }
+                Some(Err(zygo_workspace::enlist::JoinError::Failed(why))) => {
+                    let line = format!("zygo: this session is not in the workspace: {}", zygo_plugins::check::esc(&why));
+                    if named {
+                        out.line(&format!("{line}; nothing started"));
+                        return signals::or_stopped(1);
+                    }
+                    out.line(&line);
+                }
             }
         }
         if let Some(t) = &team
@@ -603,10 +642,12 @@ impl Launcher {
         let session = grant.session.clone();
         let s = Session { opts: &opts, out: &out, cfg, profile, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
         let code = s.run(adapter, marks);
-        // The end of a member with no pane: its record and its maildir go, so no dead member stays. A launcher that
-        // is killed leaves the record; the next enlistment of the workspace removes it.
-        if let Some(e) = &enlisted {
-            let _ = zygo_workspace::enlist::leave(&opts.paths, e, &session);
+        // The end of a direct member (E§5.5): its record and its maildir go when it has no unread mail; else the
+        // record stays `ended`. A launcher that is killed leaves the record; the next enlistment sweeps it (E§5.6).
+        if let Some(e) = &enlisted
+            && let Err(why) = zygo_workspace::enlist::leave(&opts.paths, e, &session)
+        {
+            out.line(&format!("zygo: could not save the exit record of session {}: {}", e.key, zygo_plugins::check::esc(&format!("{why:#}"))));
         }
         drop(guard);
         code

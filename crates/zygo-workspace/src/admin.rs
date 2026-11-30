@@ -375,7 +375,7 @@ fn agents(store: &Store, ws: &Workspace) -> (usize, usize, usize) {
     for (key, m) in &ws.members {
         if member_live(store, ws, key) {
             running += 1;
-        } else if m.no_pane {
+        } else if m.direct {
             // A dead member with no pane is neither saved nor detached; the next enlistment removes its record.
         } else if matches!(m.state, MemberState::Running | MemberState::Resumable) && m.agent_session.is_some() {
             if ws.panes.iter().any(|p| p.key == *key) {

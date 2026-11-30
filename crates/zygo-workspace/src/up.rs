@@ -1507,7 +1507,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         && let Some(cur) = &ws
     {
         // A member with no pane stays a member (see the plan write below).
-        for (k, m) in cur.members.iter().filter(|(_, m)| !m.no_pane) {
+        for (k, m) in cur.members.iter().filter(|(_, m)| !m.direct) {
             if let (MemberState::Running | MemberState::Resumable, Some(s)) = (m.state, m.agent_session.as_deref()) {
                 say(err, &format!("zygo: --reset drops {} agent session {} (pane {k})", kind_name(m), esc(s)));
             }
@@ -1538,6 +1538,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             cur.common_dir = target.common_dir.clone();
             cur.main_root = target.main_root.clone();
             cur.loadout = plan.loadout.clone();
+            // E AU13: a person ran `zygo up`, so a state that a launch made is confirmed.
+            cur.auto_enlisted = false;
             cur.phase = Phase::Building;
             cur.phase_since = now_secs();
             // Round 3 R3-2: the plan kind and the records that this write creates, for the undo and AU67.
@@ -1546,7 +1548,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             if plan.from_loadout {
                 if opts.reset {
                     // A member with no pane is not part of the layout: its session runs outside tmux and stays a member.
-                    cur.members.retain(|_, m| m.no_pane);
+                    cur.members.retain(|_, m| m.direct);
                 }
                 cur.windows = plan
                     .windows

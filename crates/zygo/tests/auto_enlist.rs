@@ -120,7 +120,7 @@ fn zygo_as(h: &Harness, cwd: &Path, env: &Value, args: &[&str]) -> (Option<i32>,
 /// in that member's mailbox only; `zygo down` signals neither agent; the end of a session removes its record.
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn a_session_in_a_repository_joins_its_workspace() {
+fn enlist_a_session_in_a_repository_joins_its_workspace() {
     let h = Harness::no_tmux();
     let (root, side) = repo(&h);
     let id = workspace_id(&root.join(".git"));
@@ -136,6 +136,7 @@ fn a_session_in_a_repository_joins_its_workspace() {
     for (out, key, name) in [(&out_a, &key_a, "repo"), (&out_b, &key_b, "phase-5")] {
         let m = &view(out)["workspace"]["member"];
         assert_eq!((m["ws_id"].as_str(), m["pane"].as_str(), m["name"].as_str()), (Some(id.as_str()), Some(key.as_str()), Some(name)), "{m}");
+        assert_eq!(m["direct"], Value::Bool(true), "{m}");
     }
     // The Claude Code member has the member hooks.
     assert!(std::fs::read_to_string(out_a.join("settings.json")).unwrap().contains("workspace --event prompt"));
@@ -144,7 +145,7 @@ fn a_session_in_a_repository_joins_its_workspace() {
     assert_eq!((ws.name.as_str(), ws.phase, ws.tmux_socket.clone(), ws.panes.len()), ("repo", Phase::Down, None, 0));
     for (key, session, name) in [(&key_a, &env_a["ZYGO_SESSION"], "repo"), (&key_b, &env_b["ZYGO_SESSION"], "phase-5")] {
         let m = &ws.members[key];
-        assert!(m.no_pane);
+        assert!(m.direct && m.name_derived);
         assert_eq!((m.state, m.zygo_session.as_deref(), m.name.as_deref()), (MemberState::Running, session.as_str(), Some(name)));
     }
     // `zygo workspace` and `zygo mail ls` with the session environment.
@@ -175,6 +176,12 @@ fn a_session_in_a_repository_joins_its_workspace() {
     common::write_stdin(child.stdin().unwrap(), b"the body\n");
     let o = child.output("zygo mail send");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    // E§5.7: the sender is told that zygo cannot wake a direct member.
+    let line = text(&o.stdout);
+    assert!(
+        line.starts_with("sent ") && line.ends_with(" to repo (no pane: zygo cannot wake it; it reads at its turn end or its next prompt)\n"),
+        "{line}"
+    );
     let (_, out, err) = zygo_as(&h, &root, &env_a, &["mail", "ls", "repo"]);
     assert!(out.ends_with(" phase-5 hello\n"), "{out}{err}");
     let (_, out, _) = zygo_as(&h, &side, &env_b, &["mail", "ls", "phase-5"]);
@@ -193,7 +200,7 @@ fn a_session_in_a_repository_joins_its_workspace() {
     }
     let ws = h.store(&id).read().unwrap().unwrap();
     assert_eq!(ws.members.len(), 2);
-    assert!(ws.members.values().all(|m| m.no_pane && m.state == MemberState::Running && !m.clean_stop));
+    assert!(ws.members.values().all(|m| m.direct && m.state == MemberState::Running && !m.clean_stop));
     // The end of `b`: its record goes; `a` stays.
     common::stub_control(&ctl_b, "exit 0").unwrap();
     assert_eq!(b.wait("zygo opencode").code(), Some(0));
@@ -207,7 +214,7 @@ fn a_session_in_a_repository_joins_its_workspace() {
 /// launcher that was killed) does not stop the next launch in the repository: the launch removes it.
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn outside_a_repository_there_is_no_marker_and_a_stale_record_goes() {
+fn enlist_outside_a_repository_there_is_no_marker_and_a_stale_record_goes() {
     let h = Harness::no_tmux();
     let agent: Agent = "claude-code".parse().unwrap();
     // Outside a repository: `root/plain`.
@@ -245,4 +252,42 @@ fn outside_a_repository_there_is_no_marker_and_a_stale_record_goes() {
     assert_eq!(ws.members[&key_b].name.as_deref(), Some("repo"));
     common::stub_control(&ctl_b, "exit 0").unwrap();
     assert_eq!(b.wait("zygo claude").code(), Some(0));
+}
+
+/// E AU5: `--name` in a repository, outside tmux, names the direct member; a name that a running session holds stops
+/// the second launch with one line, and no agent starts.
+#[test]
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_a_name_flag_names_the_direct_member() {
+    let h = Harness::no_tmux();
+    let (root, _) = repo(&h);
+    let id = workspace_id(&root.join(".git"));
+    let agent: Agent = "claude-code".parse().unwrap();
+    let (out, mut env) = h.stub(agent, "a");
+    let ctl = h.root().join("ctl").join("a");
+    env.push(("ZYGO_STUB_CONTROL", ctl.clone().into_os_string()));
+    let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let mut cmd = h.zygo(&["claude", "--name", "elena"], &extra);
+    cmd.current_dir(&root);
+    let mut a = Guarded::spawn(cmd);
+    assert!(until(Duration::from_secs(30), || std::fs::read_to_string(ctl.join("done")).is_ok_and(|d| d.starts_with("start "))));
+    let key = json_file(&out.join("env.json"))["ZYGO_PANE"].as_str().unwrap().to_string();
+    let ws = h.store(&id).read().unwrap().unwrap();
+    let m = &ws.members[&key];
+    assert!(m.direct && !m.name_derived);
+    assert_eq!(m.name.as_deref(), Some("elena"));
+    assert_eq!(view(&out)["workspace"]["member"]["name"].as_str(), Some("elena"));
+    // The name is held: the second launch stops.
+    let (out_b, env_b) = h.stub(agent, "b");
+    let extra_b: Vec<(&str, &OsStr)> = env_b.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let mut cmd = h.zygo(&["claude", "--name", "elena"], &extra_b);
+    cmd.current_dir(&root);
+    let o = Guarded::spawn(cmd).output("zygo claude --name elena");
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).ends_with(&format!("zygo: name elena belongs to a running session ({key}); nothing started\n")), "{}", text(&o.stderr));
+    assert!(!out_b.join("argv.json").exists());
+    assert_eq!(h.store(&id).read().unwrap().unwrap().members.len(), 1);
+    common::stub_control(&ctl, "exit 0").unwrap();
+    assert_eq!(a.wait("zygo claude").code(), Some(0));
+    assert!(h.store(&id).read().unwrap().unwrap().members.is_empty());
 }

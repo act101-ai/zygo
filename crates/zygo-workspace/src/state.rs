@@ -56,6 +56,11 @@ pub struct Workspace {
     pub panes: Vec<Pane>,
     #[serde(default)]
     pub members: BTreeMap<String, MemberRecord>,
+    /// `true` in a state that a launch made (`crate::enlist`, E AU3) and that no person confirmed: `zygo up` (step 8)
+    /// and `zygo mail sync` from a terminal clear it. While it is `true` the mail sync of the workspace is off
+    /// (E AU13, `crate::mail::sync_for_workspace`). Absent means `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_enlisted: bool,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -151,11 +156,15 @@ pub struct MemberRecord {
     /// The zygo session whose stop by `down` wrote `closed_units`, `interrupted` and `clean_stop` (W§9.3 step 8, AU60).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_for: Option<String>,
-    /// `true`: a member with no pane (automatic enlistment, `crate::enlist`): a session that the operator started
+    /// `true`: a direct member (automatic enlistment, `crate::enlist`, E AU1): a session that the operator started
     /// outside the workspace's tmux session. Its key is on no pane. `up`, `down`, the drain, the repair and the mail
-    /// wake do not start, stop, wait for or type into it.
+    /// wake do not start, stop, wait for or type into it. Absent means `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub no_pane: bool,
+    pub direct: bool,
+    /// `true`: zygo derived `name` from a folder name (E AU5); the mail sync registry leaves such a name out
+    /// (E AU14). Absent means `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_derived: bool,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -377,6 +386,7 @@ impl Workspace {
             windows: Vec::new(),
             panes: Vec::new(),
             members: BTreeMap::new(),
+            auto_enlisted: false,
             extra: Extra::new(),
         }
     }
@@ -422,7 +432,8 @@ impl MemberRecord {
             clean_stop: false,
             note_pending: false,
             saved_for: None,
-            no_pane: false,
+            direct: false,
+            name_derived: false,
             extra: Extra::new(),
         }
     }
@@ -725,7 +736,7 @@ impl Store {
     /// The pane key of the first member with a pane, in key order, whose launcher is live: its `zygo_session` or its
     /// `pending.zygo_session` (a start that is not committed yet) names a live session directory (AU87 (2)). An id
     /// that is empty or has a byte outside `[A-Za-z0-9]` is not looked up, so no id names a path outside the
-    /// sessions directory. It takes no lock of this store and writes nothing. A member with no pane (`no_pane`) is
+    /// sessions directory. It takes no lock of this store and writes nothing. A member with no pane (`direct`) is
     /// skipped: its launcher runs outside the workspace's tmux session and says nothing about that session.
     pub fn live_launcher(&self, ws: &Workspace) -> Option<String> {
         self.live_key(ws, false)
@@ -736,12 +747,12 @@ impl Store {
         self.live_key(ws, true)
     }
 
-    fn live_key(&self, ws: &Workspace, no_pane: bool) -> Option<String> {
+    fn live_key(&self, ws: &Workspace, direct: bool) -> Option<String> {
         if !valid_ws_id(&self.id) {
             return None;
         }
         let live = |id: &str| valid_session_id(id) && session_dir::live(&self.sessions_dir.join(id));
-        ws.members.iter().filter(|(_, m)| no_pane || !m.no_pane).find_map(|(key, m)| {
+        ws.members.iter().filter(|(_, m)| direct || !m.direct).find_map(|(key, m)| {
             let committed = m.zygo_session.as_deref();
             let pending = m.pending.as_ref().map(|p| p.zygo_session.as_str());
             committed.into_iter().chain(pending).any(live).then(|| key.clone())

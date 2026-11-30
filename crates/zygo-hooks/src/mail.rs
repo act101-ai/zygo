@@ -102,11 +102,11 @@ fn job_sentence(ws: &Workspace, own: &MemberRecord) -> Option<String> {
 
 /// The remote addresses of item 8 (S§10.4, S§7.3): from `mail/sync/members.json` when sync is on for `ws_name`; reads
 /// config and the cache only, runs no git. A config that does not load, sync off or a bad id: none, and no line (S-C1).
-pub(crate) fn remote_addresses(paths: &Paths, ws_id: &str, ws_name: &str) -> Vec<String> {
+pub(crate) fn remote_addresses(paths: &Paths, ws_id: &str, ws: &Workspace) -> Vec<String> {
     let Ok(m) = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }) else {
         return Vec::new();
     };
-    if zygo_config::sync_for(&m.config, ws_name).is_err() {
+    if zygo_workspace::mail::sync_for_workspace(&m.config, ws).is_err() {
         return Vec::new();
     }
     SyncPaths::new(paths, ws_id).map_or_else(|_| Vec::new(), |sp| read_cache(&sp).addresses())

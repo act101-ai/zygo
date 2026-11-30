@@ -1238,7 +1238,7 @@ impl Run<'_> {
         let name = self.jobs[i].name.clone();
         // A member with no pane runs outside the tmux session: `down` does not wait for it, save it or stop it.
         let members: Vec<(String, MemberRecord)> =
-            self.jobs[i].ws.members.iter().filter(|(_, m)| !m.no_pane).map(|(k, m)| (k.clone(), m.clone())).collect();
+            self.jobs[i].ws.members.iter().filter(|(_, m)| !m.direct).map(|(k, m)| (k.clone(), m.clone())).collect();
         let mut lines: Vec<String> = Vec::new();
         let mut busy: Vec<String> = Vec::new();
         for (key, m) in members {
@@ -1373,7 +1373,7 @@ impl Run<'_> {
         let name = self.jobs[i].name.clone();
         // A member with no pane runs outside the tmux session: `down` does not wait for it, save it or stop it.
         let members: Vec<(String, MemberRecord)> =
-            self.jobs[i].ws.members.iter().filter(|(_, m)| !m.no_pane).map(|(k, m)| (k.clone(), m.clone())).collect();
+            self.jobs[i].ws.members.iter().filter(|(_, m)| !m.direct).map(|(k, m)| (k.clone(), m.clone())).collect();
         let mut live: BTreeMap<String, PathBuf> = BTreeMap::new();
         let mut values: BTreeMap<String, (Vec<String>, Vec<Subagent>, String)> = BTreeMap::new();
         for (key, m) in members {

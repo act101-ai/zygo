@@ -363,7 +363,7 @@ fn schedule_after_turn(c: &Ctx, turn_wake: &dyn TurnWake) {
     }
     let Ok(Some(ws)) = c.store.read() else { return };
     // A member with no pane has no tmux server to run the job and no pane to wake; its next message gets the line.
-    if ws.members.get(&c.pane).is_some_and(|m| m.no_pane) {
+    if ws.members.get(&c.pane).is_some_and(|m| m.direct) {
         return;
     }
     if let Err(e) = turn_wake.schedule(&ws, &c.dir.root) {
@@ -588,7 +588,7 @@ pub fn run_with_wake(
             if c.view.agent.spec().blocks_prompt_while_stopping
                 && c.store.phase_unlocked() == Some(Phase::Stopping)
                 && !c.store.op_lock_free()
-                && !no_pane(&c)
+                && !direct(&c)
             {
                 let block = HookReply::Block { reason: STOPPING, suppress_prompt: false };
                 return Ok(Some((c.view.agent.spec().hook_output)(&block).to_string()));
@@ -729,7 +729,7 @@ fn start_sync(c: &Ctx, sync: &Env) {
         return;
     }
     let Ok(Some(ws)) = c.store.read() else { return };
-    let Ok(s) = zygo_config::sync_for(&m.config, &ws.name) else { return };
+    let Ok(s) = zygo_workspace::mail::sync_for_workspace(&m.config, &ws) else { return };
     zygo_mail_sync::spawn::trigger(sync, &c.ws_id, Some(s.sync_gap), &|t| elog(c, t));
 }
 
@@ -743,8 +743,8 @@ fn block_dispatch(paths: &Paths) -> bool {
 /// opened only in phase `draining` with blocking on and in phase `stopping`, and a free lock gives no deny.
 fn deny_reason(c: &Ctx) -> Option<&'static str> {
     match c.store.phase_unlocked() {
-        Some(Phase::Draining) if block_dispatch(c.paths) && !c.store.op_lock_free() && !no_pane(c) => Some(DRAINING),
-        Some(Phase::Stopping) if !c.store.op_lock_free() && !no_pane(c) => Some(STOPPING),
+        Some(Phase::Draining) if block_dispatch(c.paths) && !c.store.op_lock_free() && !direct(c) => Some(DRAINING),
+        Some(Phase::Stopping) if !c.store.op_lock_free() && !direct(c) => Some(STOPPING),
         _ => None,
     }
 }
@@ -752,8 +752,8 @@ fn deny_reason(c: &Ctx) -> Option<&'static str> {
 /// True for a member with no pane (automatic enlistment): `down` does not stop it, so the drain and the stop of the
 /// workspace's tmux session block none of its prompts and none of its `Agent` calls. Read only in phase `draining`
 /// or `stopping`, after the lock check.
-fn no_pane(c: &Ctx) -> bool {
-    matches!(c.store.read(), Ok(Some(ws)) if ws.members.get(&c.pane).is_some_and(|m| m.no_pane))
+fn direct(c: &Ctx) -> bool {
+    matches!(c.store.read(), Ok(Some(ws)) if ws.members.get(&c.pane).is_some_and(|m| m.direct))
 }
 
 /// The `PreToolUse` refusal with `reason`, rendered for `agent`.
@@ -804,10 +804,12 @@ fn record_session(c: &Ctx, id: Option<&str>, zygo: &Path) {
     }
     let session = c.view.session.clone();
     let mut id_changed = false;
+    let mut is_direct = false;
     let result = c.store.update(snapshot::HOOK_WAIT, &mut |w| {
         let Some(m) = w.members.get_mut(&c.pane) else {
             bail!("no member record for pane {}; not changed", c.pane);
         };
+        is_direct = m.direct;
         let read = m.clone();
         let before = m.agent_session.clone();
         match m.pending.clone() {
@@ -848,6 +850,10 @@ fn record_session(c: &Ctx, id: Option<&str>, zygo: &Path) {
         Ok(_) => {}
         Err(StateError::Refused(e)) if e.is::<Unchanged>() => return,
         Err(e) => return log_state(c, &e),
+    }
+    // E§5.4: a direct member is on no pane, so its session commit starts no snapshot.
+    if is_direct {
+        return;
     }
     let want = id_changed.then_some(false);
     let taken = snapshot::take_pending(c.paths, &c.ws_id);
@@ -1071,7 +1077,7 @@ pub fn session_start_with_sync(
             .read()
             .ok()
             .flatten()
-            .and_then(|ws| crate::mail::session_item_with(&ws, &c.pane, &crate::mail::remote_addresses(c.paths, &c.ws_id, &ws.name)))
+            .and_then(|ws| crate::mail::session_item_with(&ws, &c.pane, &crate::mail::remote_addresses(c.paths, &c.ws_id, &ws)))
     };
     // FX-9: OpenCode calls this per model request; the main-loop SessionStart of M§8a item 1 is the first request of
     // an OpenCode session id, and later requests of that id reuse its stored item 8.

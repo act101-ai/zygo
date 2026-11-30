@@ -22,7 +22,9 @@ use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind};
 const KEY: &str = "kaaaaaaaa";
 const BELOW_BAR: &str = "ZYGO_TEST_BELOW_BAR";
 const PREVIEW: &str = "ZYGO_PREVIEW_CLIENT";
-const NAME_NEEDS_PANE: &str = "zygo: --name needs a pane of a workspace; nothing started\n";
+/// E§8 (automatic enlistment): `--name` outside a git repository. It takes the place of the M§6 line `--name needs a
+/// pane of a workspace`: a launch in a repository is now a direct member and takes the name.
+const NAME_NEEDS_REPO: &str = "zygo: --name needs a git repository; nothing started\n";
 
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
@@ -79,14 +81,14 @@ fn the_verb_gate_comes_before_the_name_grammar_and_the_hand_start() {
             assert_eq!((o.status.code(), text(&o.stderr)), (Some(2), gate_line(a)), "{a} --name {name:?}");
         }
         // Control: the preview variable with its id, or another client below the bar, passes the gate; the M§6
-        // refusal of `--name` outside a pane follows.
+        // refusal of `--name` outside a pane and outside a git repository follows (E§8).
         let passes: [Vec<(&'static str, OsString)>; 2] =
             [vec![(BELOW_BAR, a.spec().id.into()), (PREVIEW, a.spec().id.into())], vec![(BELOW_BAR, other(a).spec().id.into())]];
         for extra in passes {
             let mut env = stub.clone();
             env.extend(extra.iter().cloned());
             let o = run(&h, &[verb, "--name", "elena"], &env);
-            assert_eq!((o.status.code(), text(&o.stderr)), (Some(1), NAME_NEEDS_PANE.to_string()), "{a} with {extra:?}");
+            assert_eq!((o.status.code(), text(&o.stderr)), (Some(1), NAME_NEEDS_REPO.to_string()), "{a} with {extra:?}");
         }
         assert!(!out.join("argv.json").exists(), "{a}: no agent started");
         assert!(!h.store(WS_ID).dir().exists(), "{a}: no workspace state");

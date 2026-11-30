@@ -168,6 +168,10 @@ pub struct Member {
     /// that is not a string reads as none (AU78, ML-7 review round 1, F5).
     #[serde(default, deserialize_with = "lenient_name", skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// `true` for a direct member (automatic enlistment, E AU1): `pane` is its member key, on no pane. Absent means
+    /// `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct: bool,
     #[serde(flatten)]
     pub extra: UnknownFields,
 }

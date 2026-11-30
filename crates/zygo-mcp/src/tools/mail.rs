@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde_json::{json, Map, Value};
-use zygo_config::{sync_for, LoadContext, MailConfig};
+use zygo_config::{LoadContext, MailConfig};
 use zygo_core::paths::Paths;
 use zygo_core::session_view::{Member, SessionView};
 use zygo_mail_sync::address::{resolve_to, To};
@@ -171,7 +171,7 @@ impl Mail {
     /// sync is off for this workspace.
     fn remote(&self, ws: &Workspace) -> Vec<String> {
         let Some(cfg) = self.config() else { return Vec::new() };
-        if sync_for(&cfg, &ws.name).is_err() {
+        if mail::sync_for_workspace(&cfg, ws).is_err() {
             return Vec::new();
         }
         let Ok(sp) = SyncPaths::new(&self.paths, &self.ws_id) else { return Vec::new() };
@@ -187,7 +187,7 @@ impl Mail {
             return Ok(Route::Local(to.into()));
         }
         let Some(cfg) = self.config() else { return Err(ToolError::Failed(NO_CONFIG.into())) };
-        let settings = sync_for(&cfg, &ws.name);
+        let settings = mail::sync_for_workspace(&cfg, ws);
         let own: Vec<String> = settings.iter().map(|s| s.host.clone()).collect();
         let a = match resolve_to(to, &own) {
             Err(e) => return Err(ToolError::Failed(e.line().into())),
@@ -275,7 +275,13 @@ impl Tool for MailSend {
             return Err(ToolError::Failed(refused.join("\n")));
         }
         // The labels and the wake use the state `send` read under `mail/lock` (M§5 P1), not `ws`.
-        let sent: Vec<Value> = report.sent.iter().map(|s| json!({"id": s.id, "to": s.label})).collect();
+        // E§5.7: a direct member has no pane, so zygo cannot wake it: its entry says `"wake": "none"`.
+        let direct = |key: &str| report.workspace.members.get(key).is_some_and(|r| r.direct);
+        let sent: Vec<Value> = report
+            .sent
+            .iter()
+            .map(|s| if direct(&s.key) { json!({"id": s.id, "to": s.label, "wake": "none"}) } else { json!({"id": s.id, "to": s.label}) })
+            .collect();
         let keys: Vec<String> = report.sent.iter().map(|s| s.key.clone()).collect();
         if !keys.is_empty() {
             (m.wake)(&m.paths, &report.workspace, &keys, &m.cfg);

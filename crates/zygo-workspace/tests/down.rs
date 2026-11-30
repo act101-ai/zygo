@@ -2663,7 +2663,7 @@ fn a_member_with_no_pane_is_not_drained_saved_or_stopped() {
         let t = t.path();
         let mut o = opts(t, &fake_tmux(t));
         let mut outside = member(Some(SID2));
-        outside.no_pane = true;
+        outside.direct = true;
         let store = ws_state(&o, ID, "app", Phase::Up, vec![(KEY, member(Some(SID))), (KEY2, outside.clone())]);
         owner(t, "zygo-app", ID);
         let mut l = launcher(&o, SID);
