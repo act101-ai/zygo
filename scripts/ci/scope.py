@@ -46,9 +46,15 @@ import tempfile
 import time
 import tomllib
 
-# The top-level folders of a crate folder that only the tests of that crate compile and read. They are no input of
-# the dependents of the crate (unit_hashes). Each other top-level entry (`src`, `Cargo.toml`, `build.rs`, a data
-# folder) is an input of the dependents.
+# The top-level folders of a crate folder that are no input of the dependents of the crate (unit_hashes). The rule
+# of cargo: a crate that needs crate A builds the library of A, and not the test, bench and example targets that
+# cargo finds in these folders. Each other top-level entry (`src`, `Cargo.toml`, `build.rs`, a data folder) is an
+# input of the dependents.
+# The rule has exceptions, because a file in these folders can be part of the crate outside its tests. In this tree
+# there are three, and each is an OUTSIDE_READS entry, so it stays an input of the dependents:
+# crates/zygo-launch/tests/stub_agent and .../stub_hook (the sources of two `[[bin]]` targets; the tests of zygo
+# build and run stub-agent) and crates/zygo/tests/dead_port (`#[path]` in crates/zygo/src). scope_test.py has the
+# guards that find such a file; the comment above OUTSIDE_READS says what they catch and what they cannot.
 TEST_FOLDERS = ("tests", "benches", "examples")
 
 # The files (or folders) that a crate reads at build or test time and that are not in the propagating part of its own
@@ -62,13 +68,38 @@ TEST_FOLDERS = ("tests", "benches", "examples")
 #     `tests/`, `benches/` or `examples/`.
 # One path can be in the two tables with different crates. When you are not sure, put the pair in OUTSIDE_READS:
 # that gives more tests, never fewer.
-# scope_test.py scans the crate sources and fails when:
+# scope_test.py has the guards of the two tables. They read text and do not follow the code.
+# The scan (test_table_covers_every_outside_read) finds these read forms, with the file that holds each: `include!`,
+# `include_str!`, `include_bytes!` with a literal path; `#[path = "…"]` and `#[cfg_attr(…, path = "…")]`; a literal
+# with `../` on a CARGO_MANIFEST_DIR line or on one of the next two lines; a literal joined to a root helper (`repo`,
+# `root`, `repo_root`, `ws_root`, `workspace_root`); a `path = "…"` line and the build script in Cargo.toml. It
+# fails when:
 #   - a crate reads a path that no table covers for it;
 #   - a file outside the TEST_FOLDERS of a crate reads a path that only ALONE_READS covers;
 #   - a crate reads a file in the TEST_FOLDERS of another crate, and no table names the path for the reading crate;
 #   - a file outside the TEST_FOLDERS of a crate (its `src/`, or `Cargo.toml` as the path of `[lib]`, a `[[bin]]` or
 #     the build script) reads a file in the crate's own TEST_FOLDERS, and OUTSIDE_READS does not name the path for
 #     the crate. Such a file is part of the crate also when a dependent builds it.
+# The coarse guards cover the forms that the scan does not read. They fail on:
+#   - a string literal, in each text file of a crate, with a path word that names an existing test folder (from the
+#     folder of the file, the crate folder, the folder above it or the repository root, or through the folder name
+#     of a member on the same line), when no table gives the named path to the crate: a test folder of its own or of
+#     another crate for a file outside the TEST_FOLDERS (OUTSIDE_READS only), a test folder of another crate for a
+#     file in them;
+#   - a tracked symbolic link in a crate folder;
+#   - a cargo call that names a package or a target: a literal `--example`, `--bin`, `--test`, `--bench`, `--package`
+#     or `--manifest-path`, `"-p", "<member>"`, or such a command in one literal.
+# A literal, a link or a cargo call that a person has judged is in a list in scope_test.py, with the reason.
+# What no guard catches:
+#   - a path that the code builds at run time with no literal that names the test folder: a folder name from a
+#     variable, an environment variable or a directory listing, or a walk of a whole crate folder from a base that
+#     the scan does not know;
+#   - a test-folder name and the member name in literals on different lines, joined to an unknown base;
+#   - a cargo call whose package or target is a variable, or that a script outside the crate folders makes;
+#   - a read by a tool that the test runs (a script, a binary), and a literal in a file that is not UTF-8 text;
+#   - a test folder that has no tracked file.
+# For these the tables are the only record: a person must add the entry. A missing propagating entry gives fewer
+# tests. An entry that is not necessary gives more tests.
 # Known exception: tests/forbidden_content.rs (crate zygo-scan) reads every tracked file with `git ls-files`; it is not
 # listed per file, and zygo-scan is in WHOLE_TREE. Thus the scan runs for each new tree.
 # zygo-core's conformance tests (tests/conformance.rs, conformance_tree) read docs/conformance/, docs/conformance.md,
@@ -344,7 +375,8 @@ def digest(value):
 
 def propagating_inputs(name, members, inputs, ids, root_tree, entries, whole_tree):
     """The labelled propagating inputs of the member `name`: {"reads": {path: id}} and, when `entries` holds its
-    manifest directory, {"folder": {entry name: id}} for each top-level entry of the directory but TEST_FOLDERS.
+    manifest directory, {"folder": {entry name: mode and id}} for each top-level entry of the directory but
+    TEST_FOLDERS.
 
     The whole directory stays in "reads", as before the split, for a member in the root folder (its directory is the
     root tree), for a whole-tree crate, and for a directory that `entries` does not hold. Each of these cases gives
@@ -360,8 +392,8 @@ def propagating_inputs(name, members, inputs, ids, root_tree, entries, whole_tre
 
 def unit_hashes(members, inputs, ids, root_tree, whole_tree=WHOLE_TREE, schema=SCHEMA, entries=None):
     """{unit: input hash} for each member, `install` and `premises`. `ids` is {path: object id} of HEAD. `entries` is
-    {manifest directory: {top-level entry name: object id}} (top_entries); a directory that is not in it propagates
-    as a whole."""
+    {manifest directory: {top-level entry name: mode and object id}} (top_entries); a directory that is not in it
+    propagates as a whole."""
     mechanism = labelled(ids, inputs["mechanism"])
     hashes = {}
     for name in members:
@@ -409,14 +441,18 @@ def object_ids(root, paths, rev="HEAD", run_cmd=None):
 
 
 def top_entries(root, members, rev="HEAD", run_cmd=None):
-    """{manifest directory: {top-level entry name: object id}} of the commit or tree `rev`, for each member that can
-    have its test folders apart: not in the root folder and not a whole-tree crate.
+    """{manifest directory: {top-level entry name: "<mode> <object id>"}} of the commit or tree `rev`, for each member
+    that can have its test folders apart: not in the root folder and not a whole-tree crate.
 
     One git process: `git ls-tree -z <rev> <dir>/ ...` prints the entries of each named folder of the revision (the
-    ids are of the revision, not of the work tree). A folder that the revision does not hold gives no line, thus no
-    entry. A member directory that holds the directory of another member, or is in one, is not in the result (for a
-    folder and a folder below it, ls-tree does not print the two full lists); its whole directory then propagates,
-    as before. The same applies to a directory name that git would read as a pattern or that holds a line feed."""
+    ids are of the revision, not of the work tree). The value holds the mode, as the object id of the folder does:
+    a file that becomes executable, or that a link with the same blob replaces, changes the mode and no object id.
+    A folder that the revision does not hold gives no line, thus no entry. A member directory that holds the
+    directory of another member, or is in one, is not in the result (for a folder and a folder below it, ls-tree
+    does not print the two full lists); its whole directory then propagates, as before. The same applies to a
+    directory name that git would read as a pattern or as an option, or that holds a control character.
+    A non-zero exit of git raises an error (run). Output that is not a list of entries of the named folders stops the
+    script."""
     run_cmd = run_cmd or run
     dirs = sorted({m["dir"] for n, m in members.items() if m["dir"] and n not in WHOLE_TREE})
     dirs = [d for d in dirs if not any(o != d and (under(o, d) or under(d, o)) for o in dirs)
@@ -429,9 +465,10 @@ def top_entries(root, members, rev="HEAD", run_cmd=None):
         meta, _, path = item.partition("\t")
         folder, _, name = path.rpartition("/")
         fields = meta.split(" ")
-        if folder not in entries or not name or len(fields) != 3 or not OBJECT_ID.fullmatch(fields[2]):
+        if folder not in entries or not name or len(fields) != 3 or not re.fullmatch("[0-7]{6}", fields[0]) \
+                or not OBJECT_ID.fullmatch(fields[2]):
             sys.exit("scope.py: git ls-tree did not give the entries of the member folders of %s" % rev)
-        entries[folder][name] = fields[2]
+        entries[folder][name] = fields[0] + " " + fields[2]
     return entries
 
 
