@@ -445,6 +445,25 @@ fn doctor_agents_below_minimum_missing_unreadable() {
 }
 
 #[test]
+fn doctor_agents_opencode_supported_range() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let o = mn("opencode".parse::<Agent>().unwrap());
+    let probe_oc = |v: &'static str| move |prog: &str| if prog == "opencode" { found(v) } else { Probe::NotFound };
+    let l = lines(&p, &probe_oc("1.19.6"));
+    assert!(has(&l, &format!("agent opencode: 1.19.6 (minimum {o})")), "{l:?}");
+    let l = lines(&p, &probe_oc("1.18.16"));
+    assert!(has(&l, &format!("agent opencode: 1.18.16 (minimum {o})")), "{l:?}");
+    let l = lines(&p, &probe_oc("1.0.0"));
+    assert!(has(&l, &format!("agent opencode: 1.0.0 (minimum {o}; below minimum)")), "{l:?}");
+    for v in ["2.0.0", "2.4.3"] {
+        let l = lines(&p, &probe_oc(v));
+        let want = format!("agent opencode: {v} (supported {o} up to but not including 2.0.0; not supported)");
+        assert!(has(&l, &want), "{l:?}");
+    }
+}
+
+#[test]
 fn doctor_agents_act_lite_versions() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
