@@ -29,6 +29,22 @@ pub fn mechanics(v: &SessionView) -> String {
     parts.join(" ")
 }
 
+/// §8.6 item 6a (lead quick-edit design L§6.8): the lead edit sentence, in the text when the effective role is the
+/// main role, whatever roles are enabled.
+fn lead_edit(v: &SessionView) -> Option<String> {
+    if v.effective_role.as_deref() != Some(v.main_role.as_str()) {
+        return None;
+    }
+    Some(if v.lead_quick_edit() {
+        format!(
+            "Your file edits: in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {}, files {}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there.",
+            v.lead_edit_lines, v.lead_edit_files
+        )
+    } else {
+        "Your file edits: each one is refused.".into()
+    })
+}
+
 /// §8.6 items 1 to 7, joined by a blank line.
 pub fn build(v: &SessionView) -> String {
     let mut parts: Vec<String> = Vec::new();
@@ -57,6 +73,7 @@ pub fn build(v: &SessionView) -> String {
     put(Some(legend.join("\n")));
     put(alias(v));
     put(capabilities(v));
+    put(lead_edit(v));
     put(Some(mechanics(v)));
     parts.join("\n\n")
 }
@@ -115,7 +132,11 @@ fn capabilities(v: &SessionView) -> Option<String> {
         clauses.push("`lookup` is `zygo-read`".into());
     }
     if enabled(v, "code") {
-        clauses.push("`mechanical` and `implementation` are `zygo-code`".into());
+        clauses.push(if v.lead_quick_edit() {
+            "`mechanical` inside the lead edit limit is yours and above it is `zygo-code`; `implementation` is `zygo-code`".into()
+        } else {
+            "`mechanical` and `implementation` are `zygo-code`".into()
+        });
     }
     let mut judgment: Vec<String> = Vec::new();
     if enabled(v, "design") {
