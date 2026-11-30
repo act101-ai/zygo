@@ -10,8 +10,8 @@
 # TUI run passes --no-daemon (no shared background server outside the run folder).
 # Writes fixtures/codex/workspace/, fixtures/codex/update/ and fixtures/codex/runs/resume/; one UUID
 # mapping (uuid-NNNN) covers all of them, so equal placeholders are equal ids. Prints the two
-# "Observed" lines of docs/work/phase4/nodes/PC-6.md last. Exit 0 whatever PC10 and PC16 measured;
-# 1 on a harness failure ("codex resume: <why>", a run the harness refused among them); 3 on a
+# "Observed" lines of docs/work/phase4/nodes/PC-6.md (in git history at ef45338a) last. Exit 0
+# whatever PC10 and PC16 measured; 1 on a harness failure ("codex resume: <why>", a run the harness refused among them); 3 on a
 # mock abort. Wait bounds (0.5 s polls up to a limit) are observation limits, not assertions (K-C5).
 # It kills only processes whose command line holds its own $RUN/codex-pkg.
 PREMISES_DIR=$(cd "$(dirname "$0")/.." && pwd)
