@@ -1,0 +1,53 @@
+//! K§6.2.7 (CC-11): the loadout check of the release gate. A pane whose client is below the conformance bar is a
+//! `zygo config check` error with the gate's text; a supported pane is not.
+use zygo_config::check::{preview_gate, release_violations};
+use zygo_config::{check, Config, Severity, Violation};
+use zygo_core::{Agent, ClientSpec};
+
+fn loadout(kind: &str) -> Config {
+    toml::from_str(&format!("[loadout.mine]\n[[loadout.mine.window]]\n[[loadout.mine.window.pane]]\nkind = \"{kind}\"\n")).unwrap()
+}
+
+fn below_bar(a: Agent) -> ClientSpec {
+    ClientSpec { supported: false, ..a.spec().clone() }
+}
+
+#[test] // K§6.2.7: the text, with the display name of each shipped client
+fn the_gate_text_is_the_k_6_2_7_text() {
+    let text = |id: &str| preview_gate(&below_bar(id.parse().unwrap()), None).unwrap_err();
+    assert_eq!(text("claude-code"), "zygo: Claude Code is below the conformance bar; see docs/conformance.md");
+    assert_eq!(text("opencode"), "zygo: OpenCode is below the conformance bar; see docs/conformance.md");
+}
+
+#[test] // K§6.2.7, K§11 item 31: an error unless ZYGO_PREVIEW_CLIENT is the pane's own client id
+fn an_unsupported_pane_is_a_check_error_with_the_gate_text() {
+    let mut checked = 0;
+    for a in Agent::ALL {
+        let copy = below_bar(a);
+        let specs: Vec<&ClientSpec> = Agent::ALL.iter().map(|b| if *b == a { &copy } else { b.spec() }).collect();
+        let cfg = loadout(a.spec().id);
+        let message = format!("zygo: {} is below the conformance bar; see docs/conformance.md", a.spec().name);
+        let want = vec![Violation { severity: Severity::Error, path: "loadout.mine.window[0].pane[0].kind".into(), message }];
+        assert_eq!(release_violations(&cfg, None, &specs), want, "{a}");
+        assert_eq!(release_violations(&cfg, Some(""), &specs), want, "{a}, empty value");
+        for b in Agent::ALL.into_iter().filter(|b| *b != a) {
+            assert_eq!(release_violations(&cfg, Some(b.spec().id), &specs), want, "{a}, the id of {b}");
+        }
+        assert_eq!(release_violations(&cfg, Some(a.spec().id), &specs), vec![], "{a}, its own id");
+        checked += 1;
+    }
+    assert_eq!(checked, Agent::COUNT);
+    assert!(checked > 0);
+}
+
+#[test] // K§6.2.7: the shipped (supported) clients and a shell pane are no error
+fn a_supported_pane_is_not_a_check_error() {
+    let specs: Vec<&ClientSpec> = Agent::ALL.iter().map(|a| a.spec()).collect();
+    let kinds: Vec<&str> = Agent::ALL.iter().map(|a| a.spec().id).chain(["shell"]).collect();
+    assert_eq!(kinds.len(), Agent::COUNT + 1);
+    for kind in kinds {
+        let cfg = loadout(kind);
+        assert_eq!(release_violations(&cfg, None, &specs), vec![], "{kind}");
+        assert!(check(&cfg).iter().all(|v| !v.path.ends_with(".kind")), "{kind}");
+    }
+}

@@ -8,19 +8,27 @@ use std::time::{Duration, Instant};
 
 use semver::Version;
 use zygo_config::keys::{default_store, error_kind, resolve_with, SecretStore};
-use zygo_config::{load, KeyRef, LoadContext, Merged};
+use zygo_config::repo_def::{
+    repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT,
+};
+use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, BUILTIN_LOADOUT};
 use zygo_core::exit::ExitCode;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
+use zygo_core::ClientSpec;
 use zygo_hooks::statusline::render::{glyphs, icon_set, IconSet};
+use zygo_mail_sync::identity::Stop;
 use zygo_plugins::check::esc;
 use zygo_plugins::select::selection;
 use zygo_plugins::snapshot::missing_commands;
 use zygo_plugins::store::{state, ManifestState};
 use zygo_work::policy::Policy;
+use zygo_workspace::loadout::builtin_solo;
 use zygo_workspace::mux::tmux::Tmux;
 use zygo_workspace::mux::{Multiplexer, MuxError, MIN_VERSION};
+use zygo_workspace::pool;
+use zygo_workspace::up::GIT_BOUND;
 
 use super::status::repo_top;
 use super::verbs::VerbCtx;
@@ -187,12 +195,15 @@ fn spawn_not_found(message: &str) -> bool {
     code.map(std::io::Error::from_raw_os_error).is_some_and(|e| e.kind() == kind && e.to_string() == message)
 }
 
-pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
+/// §8.1 A-13, K§6.2.7: the version line of each client of `specs` that is `client::listed`, in order; `probe` runs
+/// `<program> --version`.
+pub fn agent_lines(specs: &[&ClientSpec], probe: &dyn Fn(&str) -> Probe) -> Vec<String> {
     let mut out = Vec::new();
-    for (agent, program) in [(Agent::ClaudeCode, "claude"), (Agent::OpenCode, "opencode")] {
-        let min = zygo_config::builtin::min_agent_version(agent);
-        let name = agent.as_str();
-        let probe = (env.probe)(program);
+    for spec in specs.iter().filter(|s| super::client::listed(s)) {
+        let program = spec.program;
+        let min = Version::parse(spec.min_version).expect("minimum version is semver");
+        let name = spec.id;
+        let probe = probe(program);
         out.push(match (&probe, parsed_version(&probe)) {
             (Probe::NotFound, _) => format!("agent {name}: not found"),
             (_, None) => format!("agent {name}: unknown (minimum {min})"),
@@ -200,6 +211,11 @@ pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
             (_, Some(v)) => format!("agent {name}: {v} (minimum {min})"),
         });
     }
+    out
+}
+
+pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
+    let mut out = agent_lines(&Agent::ALL.map(Agent::spec), env.probe);
     let compiled = compiled_act_lite_version();
     let probe = (env.probe)("act-lite");
     out.push(match (&probe, parsed_version(&probe)) {
@@ -242,6 +258,121 @@ pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
     out
 }
 
+/// R§10 `zygo doctor`: the workspace files of the default branch (only where `zygo up` finds a checkout), the member maximum of their
+/// repository loadout, the `[workspace] pool` directory, and the pool directories that the loadout `zygo up` would
+/// choose shares. Never fails: each case is a line. R-C6: the pool is listed by names and types only, no file opened.
+pub fn definition_lines(cwd: &Path, merged: &Merged, approvals: &Path, cache: &Path, git: &dyn GitRunner) -> Vec<String> {
+    let mut out = Vec::new();
+    // The checkout of `zygo up` (a bare repository's folder and `.git` give the main worktree). Only its exit 2, up's
+    // "not a repository" (also a bare repository with no checkout), gives no workspace-files line; any other lookup
+    // error is the unread line with its reason (WD-16 review F1, `workspace_files::found`).
+    let found = super::workspace_files::found(super::workspace_files::read_here(cwd, approvals, cache, git)).into_use();
+    // R§10 `up` row: `[workspace] default_loadout` chooses only when the user config file sets it.
+    let user_default =
+        (merged.source_of("workspace.default_loadout") == Layer::User).then_some(&merged.config.workspace.default_loadout);
+    let c12 = |c: &str| c.get(..12).unwrap_or(c).to_string();
+    let def = match &found {
+        None => None,
+        Some(Use::Approved { full_ref, pin, def, .. }) => {
+            out.push(format!("workspace files: {} {} digest {}: approved", esc(full_ref), c12(&pin.commit), short(&pin.digest)));
+            Some(def)
+        }
+        Some(Use::NotApproved { full_ref, files, digest, def }) => {
+            out.push(format!("workspace files: {} {} digest {}: not approved", esc(full_ref), c12(&files.commit), short(digest)));
+            Some(def)
+        }
+        Some(Use::Invalid { why, .. }) => {
+            out.push(format!("workspace files: invalid ({})", esc(why)));
+            None
+        }
+        Some(Use::Absent { .. }) => {
+            out.push("workspace files: none".to_string());
+            None
+        }
+        Some(Use::Unread { why }) => {
+            out.push(format!("workspace files: unread ({})", esc(why)));
+            None
+        }
+    };
+    // R§9.4 applies to the repository loadout only: not when the user chooses another loadout, and not when a user
+    // `[loadout.repository]` is used in its place (R§10 `up` row).
+    let repository_chosen = user_default.is_none_or(|n| n == REPOSITORY_LOADOUT);
+    let used = repository_chosen && !merged.config.loadout.contains_key(REPOSITORY_LOADOUT);
+    if let Some(lo) = def.and_then(repository_loadout).filter(|_| used) {
+        let n = lo.window.iter().flat_map(|w| &w.pane).filter(|p| p.kind != "shell").count();
+        let m = merged.config.limits.max_members;
+        if n > m as usize {
+            out.push(format!("workspace files: {n} agents; [limits] max_members is {m}"));
+        }
+    }
+    let Some(text) = &merged.config.workspace.pool else { return out };
+    let dir = match pool::expand(text, pool::home().as_deref()) {
+        Ok(d) => d,
+        Err(why) => {
+            out.push(format!("pool: {}: {}", esc(text), esc(&why)));
+            return out;
+        }
+    };
+    let shown = esc(&dir.to_string_lossy());
+    let dirs = match pool::list(&dir) {
+        Ok(d) => d,
+        Err(why) => {
+            out.push(format!("pool: {shown}: {}", esc(&why)));
+            return out;
+        }
+    };
+    out.push(format!("pool: {shown}: {} directories", dirs.len()));
+    // The loadout of `zygo up` with no `--loadout` (R§10 `up` row).
+    let approved = match &found {
+        Some(Use::Approved { def, .. }) => Some(def),
+        _ => None,
+    };
+    let name = if let Some(n) = user_default {
+        n.clone()
+    } else if approved.is_some_and(|d| d.workspace.is_some()) {
+        REPOSITORY_LOADOUT.to_string()
+    } else {
+        BUILTIN_LOADOUT.to_string()
+    };
+    let with = approved.map(|d| merged.with_definition(d));
+    let lo = match with.as_ref().unwrap_or(merged).config.loadout.get(&name) {
+        Some(lo) => lo.clone(),
+        None if name == BUILTIN_LOADOUT => builtin_solo(),
+        None => return out,
+    };
+    // The name `zygo up` keeps (loadout.rs:212-214): an agent pane's valid member name that no earlier agent pane holds.
+    let mut seen: Vec<String> = Vec::new();
+    let members: Vec<(usize, &LoadoutPane, Option<String>)> = lo
+        .window
+        .iter()
+        .flat_map(|w| &w.pane)
+        .enumerate()
+        .map(|(i, p)| {
+            let name = p.name.clone().filter(|n| {
+                p.kind.parse::<Agent>().is_ok()
+                    && zygo_core::ids::valid_member_name(n)
+                    && !seen.contains(n)
+            });
+            seen.extend(name.clone());
+            (i, p, name)
+        })
+        .filter(|(_, p, _)| zygo_workspace::up::pool_member(p.pool, p.kind.parse::<Agent>().ok(), p.server.as_deref()))
+        .collect();
+    let names: Vec<Option<String>> = members.iter().map(|(_, _, n)| n.clone()).collect();
+    let dir_of: Vec<(String, PathBuf)> = members
+        .iter()
+        .zip(pool::assign(&names, dirs.len()))
+        .map(|((i, _, n), k)| {
+            (
+                n.clone().unwrap_or_else(|| format!("pane {}", i + 1)),
+                dirs[k].clone(),
+            )
+        })
+        .collect();
+    out.extend(pool::shared_lines(&dir_of));
+    out
+}
+
 /// The icon test line (AU2, H§14 #32): the icon set that the status line uses in this environment (`active`), the
 /// `ZYGO_NERD_FONT` value that selects the other set, and every Nerd glyph of H§6.5 in the order of its table. The
 /// glyphs are the Nerd ones with each set: a user who sees them all can use the Nerd set, and a user who sees boxes
@@ -255,7 +386,14 @@ fn icon_line(active: IconSet) -> String {
     format!("icons: {name} set ({other}); test: {}", test.join(" "))
 }
 
-/// §15.3 last bullet and §17: the plugin store, the selected plugins, and the same plugins in Claude Code's own config.
+/// The client whose config folder holds its own installed-plugins file (`ClientSpec::installed_plugins`, K§6.1.2
+/// concern 6).
+fn own_plugins_client() -> Option<&'static ClientSpec> {
+    Agent::ALL.iter().map(|a| a.spec()).find(|s| s.installed_plugins.is_some())
+}
+
+/// §15.3 last bullet and §17: the plugin store, the selected plugins, and the same plugins in the client's own config
+/// (`ClientSpec::installed_plugins`).
 fn plugin_lines(env: &Env, merged: &Merged, out: &mut Vec<String>) {
     let st = state(&env.paths.plugin_store);
     out.push(match &st.manifest {
@@ -263,7 +401,11 @@ fn plugin_lines(env: &Env, merged: &Merged, out: &mut Vec<String>) {
         ManifestState::Invalid(why) => format!("plugin store: manifest invalid ({})", esc(why.lines().next().unwrap_or_default())),
         ManifestState::Valid => format!("plugin store: manifest valid, plugins: {}", st.plugins.len()),
     });
-    let own = env.claude_config_dir.as_ref().map(|d| d.join("plugins").join("installed_plugins.json"));
+    let own = env
+        .claude_config_dir
+        .as_ref()
+        .zip(own_plugins_client().and_then(|s| s.installed_plugins))
+        .map(|(d, parts)| parts.iter().fold(d.clone(), |p, part| p.join(part)));
     let mut own_keys = Vec::new();
     if let Some(path) = &own {
         match std::fs::read(path) {
@@ -294,6 +436,15 @@ fn plugin_lines(env: &Env, merged: &Merged, out: &mut Vec<String>) {
     }
 }
 
+/// Mail sync design S§7.5: the twin line while the `state.json` `last_error` of workspace `ws_id` is the twin check,
+/// which the stopped pass writes and a pass that ends clears. Reads `state.json` only: no git, no lock. A missing or
+/// unreadable file gives no line, so `zygo doctor` still never fails (§8.2).
+pub fn twin_line(paths: &Paths, ws_id: &str) -> Option<String> {
+    let sp = zygo_mail_sync::state::SyncPaths::new(paths, ws_id).ok()?;
+    let st = zygo_mail_sync::state::load(&sp).ok()?;
+    (st.last_error.as_deref() == Some(Stop::Twin.check_name())).then(|| Stop::Twin.line())
+}
+
 /// Reports and never refuses: exit 0, except an invalid config (§8.2).
 pub fn run() -> i32 {
     let paths = Paths::from_env();
@@ -322,10 +473,15 @@ pub fn run() -> i32 {
     };
     let secrets = default_store(&paths);
     let search_path = std::env::var_os("PATH");
-    let claude_config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|h| h.join(".claude")));
+    let claude_config_dir = own_plugins_client().and_then(|s| {
+        s.config_dir_env
+            .and_then(std::env::var_os)
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|h| h.join(s.config_dir)))
+    });
     let probe_path = search_path.clone();
-    let lines = report(
+    let mut lines = report(
         &Env {
             paths: &paths,
             repo: repo.as_deref(),
@@ -342,6 +498,13 @@ pub fn run() -> i32 {
         },
         &merged,
     );
+    if let Ok(cwd) = std::env::current_dir() {
+        lines.extend(definition_lines(&cwd, &merged, &paths.approvals_file, &paths.workspace_cache_dir(), &SystemGit));
+        // S§7.5: the workspace of the mail verbs (`ZYGO_WORKSPACE`, else the checkout of this folder); none: no line.
+        if let Ok(ws) = super::mail::workspace_of(&paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), GIT_BOUND) {
+            lines.extend(twin_line(&paths, &ws.id));
+        }
+    }
     print_out(&(lines.join("\n") + "\n"));
     0
 }

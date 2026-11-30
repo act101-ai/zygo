@@ -5,6 +5,7 @@
 use std::str::FromStr;
 use std::time::Duration;
 
+use zygo_core::client::LiveWindow;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
 use zygo_plugins::check::esc;
@@ -58,8 +59,8 @@ pub fn client_timeout(slash: bool) -> Duration {
 }
 
 pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>, agent: Option<Agent>) -> anyhow::Result<String> {
-    if agent == Some(Agent::OpenCode) {
-        return Err(UsageError("OpenCode reads its window at start; relaunch with zygo opencode --compact <n>".into()).into());
+    if let Some(LiveWindow::Refused(text)) = agent.map(|a| a.spec().live_window) {
+        return Err(UsageError(text.into()).into());
     }
     if ctx.save {
         return Err(UsageError("compact failed: compact has no --save; it lasts for this session".into()).into());
@@ -126,6 +127,10 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/dead_port/mod.rs"]
+mod dead_port;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -166,7 +171,7 @@ pub(crate) mod tests {
         let h = Proxy::start_local(Arc::new(m)).unwrap();
         let g = h
             .create_session(SessionRequest {
-                agent: Agent::ClaudeCode,
+                agent: "claude-code".parse::<Agent>().unwrap(),
                 agent_version: "2.1.328".into(),
                 profile: None,
                 passthrough: false,
@@ -184,16 +189,13 @@ pub(crate) mod tests {
         (h, g.session, dir)
     }
 
-    /// A session dir `id` whose url is a closed loopback port.
+    /// A session dir `id` whose url is the closed port of `dead_port`.
     pub(crate) fn dead_session(d: &Path, id: &str) -> PathBuf {
         let dir = paths(d).sessions_dir.join(id);
         let sd = SessionDir::new(dir.clone());
         sd.create().unwrap();
         sd.write_token("t").unwrap();
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        drop(l);
-        std::fs::write(sd.url(), format!("http://127.0.0.1:{port}/")).unwrap();
+        std::fs::write(sd.url(), super::dead_port::closed_url()).unwrap();
         dir
     }
 
@@ -265,7 +267,7 @@ pub(crate) mod tests {
     #[test]
     fn opencode_refused_first() {
         let d = TempDir::new().unwrap();
-        let t = usage_text(run(&ctx(d.path(), None), &v(&["frob"]), None, Some(Agent::OpenCode)));
+        let t = usage_text(run(&ctx(d.path(), None), &v(&["frob"]), None, Some("opencode".parse::<Agent>().unwrap())));
         assert_eq!(t, "OpenCode reads its window at start; relaunch with zygo opencode --compact <n>");
     }
 
@@ -320,4 +322,13 @@ pub(crate) mod tests {
         assert!(e.downcast_ref::<CompactFailed>().is_some(), "{e}");
         assert_eq!(e.to_string(), "compact failed: bad: one\\ntwo\\u{1b}[31m");
     } // mutation: `esc` removed from `CompactFailed`'s Display
+
+    #[test]
+    fn closed_port_refuses_and_no_port_0_bind_gets_it() { // FX-6, CI run 45557591675
+        let port = super::dead_port::closed_port();
+        let e = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::ConnectionRefused, "{e}");
+        assert!(port < 1024, "{port} is in an ephemeral range, so a parallel `127.0.0.1:0` bind can get it");
+        assert_eq!(super::dead_port::closed_port(), port);
+    }
 }

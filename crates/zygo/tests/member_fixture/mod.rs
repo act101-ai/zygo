@@ -12,6 +12,9 @@ use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
 use zygo_workspace::state::{MemberRecord, MemberState, Phase, Store};
 
+#[path = "../dead_port/mod.rs"]
+mod dead_port;
+
 pub const WS_ID: &str = "0123456789abcdef";
 pub const WS_KEY: &str = "kaaaaaaaa";
 pub const OTHER_KEY: &str = "kbbbbbbbb";
@@ -35,7 +38,7 @@ pub fn view(dir: &Path, sid: &str, ws_id: &str, pane: &str) {
 
 /// A record in state `running` whose committed zygo session is `sid`.
 pub fn running(sid: &str) -> MemberRecord {
-    MemberRecord { zygo_session: Some(sid.into()), state: MemberState::Running, ..MemberRecord::new(Agent::ClaudeCode) }
+    MemberRecord { zygo_session: Some(sid.into()), state: MemberState::Running, ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) }
 }
 
 /// The state of workspace `app` (`WS_ID`) in phase `up` with `records` and `tmux_socket = socket`. The test process
@@ -67,27 +70,14 @@ pub fn record(store: &Store, key: &str) -> MemberRecord {
     store.read().unwrap().unwrap().members[key].clone()
 }
 
-/// Opens `path` (read, write, create, no truncate) and takes its fs4 lock until the file is dropped.
-///
-/// The lock can be busy for a short time although no test holds it: `Store::update` (in `state`) opens the same
-/// `lock` file with O_CLOEXEC and takes a flock, and a child that another test spawns on a parallel thread while that
-/// fd is open shares the open file description, so the child keeps the flock until its exec. Thus a `WouldBlock`
-/// is tried again every 1 ms for at most 2 s; after 2 s, or on any other error, the call panics.
+/// Opens `path` (read, write, create, no truncate) and takes its fs4 lock until the file is dropped. `Store::update`
+/// unlocks before it closes (§4 C11), so the lock is free here unless a holder has it.
 pub fn hold(path: PathBuf) -> std::fs::File {
-    const LIMIT: Duration = Duration::from_secs(2);
     let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).unwrap();
-    let t0 = Instant::now();
-    loop {
-        match fs4::FileExt::try_lock(&f) {
-            Ok(()) => return f,
-            Err(fs4::TryLockError::WouldBlock) => {
-                let waited = t0.elapsed();
-                assert!(waited < LIMIT, "lock {} still busy after {waited:?}", path.display());
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            Err(fs4::TryLockError::Error(e)) => panic!("lock {}: {e}", path.display()),
-        }
+    if let Err(e) = fs4::FileExt::try_lock(&f) {
+        panic!("lock {}: {e}", path.display());
     }
+    f
 }
 
 /// Drops `held` when `d` has passed since `t0`: held for the whole verb run and for `d` at least.
@@ -113,10 +103,7 @@ fn session_at(sessions: &Path, id: &str, url: &str) -> PathBuf {
 
 /// A session folder whose url is a closed loopback port.
 pub fn dead_session_at(sessions: &Path, id: &str) -> PathBuf {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = l.local_addr().unwrap().port();
-    drop(l);
-    session_at(sessions, id, &format!("http://127.0.0.1:{port}/"))
+    session_at(sessions, id, &dead_port::closed_url())
 }
 
 /// A session folder whose proxy reads each request (head and `content-length` body); then, with `rewrite`, it

@@ -14,10 +14,11 @@ use std::time::Duration;
 use anyhow::Context as _;
 use axum_server::tls_rustls::RustlsAcceptor;
 use axum_server::AddrListener;
-use fs4::TryLockError;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use zygo_config::{check, Merged, Severity};
+use zygo_config::check::{check_with, RepositoryLoadout};
+use zygo_config::{Merged, Severity};
+use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 use zygo_usage::Store;
 
 use crate::routes;
@@ -95,16 +96,18 @@ pub struct ServeHandle {
     load: Arc<dyn Fn() -> anyhow::Result<Merged> + Send + Sync>,
     report: Arc<dyn Fn(&str) + Send + Sync>,
     /// The locked pid file, held for the server's life (D6).
-    pid: Option<(PathBuf, File)>,
+    pid: Option<(PathBuf, FileLock)>,
     /// Reloads tried (done or failed).
     reloads: (Mutex<u64>, Condvar),
 }
 
-/// The config from `load`, refused on a load error or a `config check` error.
+/// The config from `load`, refused on a load error or a `config check` error. Serve reads no workspace files, so it
+/// checks as `zygo config check` does with no read ([`RepositoryLoadout::NotRead`]; workspace definition design R§10,
+/// FX-29): at start and at reload, a serve agrees with the `config check` that its refusal names.
 fn checked(load: &(dyn Fn() -> anyhow::Result<Merged> + Send + Sync), file: &Path) -> Result<Merged, ConfigInvalid> {
     let invalid = || ConfigInvalid { file: file.to_path_buf() };
     let m = load().map_err(|_| invalid())?;
-    if check(&m.config).iter().any(|v| v.severity == Severity::Error) {
+    if check_with(&m.config, RepositoryLoadout::NotRead).iter().any(|v| v.severity == Severity::Error) {
         return Err(invalid());
     }
     Ok(m)
@@ -325,7 +328,7 @@ fn install_signals(rt: &tokio::runtime::Runtime, tx: &mpsc::Sender<ServeEvent>) 
 
 /// D6: opens `p` (create, no truncate; unix: no symlink followed), refuses anything but a regular file, takes its
 /// lock or refuses with `AlreadyRunning` (the file untouched), then writes `"{pid}\n"`.
-fn lock_pid(p: &Path) -> anyhow::Result<File> {
+fn lock_pid(p: &Path) -> anyhow::Result<FileLock> {
     if let Some(d) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d).with_context(|| d.display().to_string())?;
     }
@@ -333,17 +336,18 @@ fn lock_pid(p: &Path) -> anyhow::Result<File> {
     o.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW);
-    let mut f = o.open(p).with_context(|| format!("pid file {}", p.display()))?;
+    let f = o.open(p).with_context(|| format!("pid file {}", p.display()))?;
     if !f.metadata().with_context(|| p.display().to_string())?.is_file() {
         anyhow::bail!("pid file {}: not a regular file", p.display());
     }
-    match fs4::FileExt::try_lock(&f) {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Err(AlreadyRunning.into()),
-        Err(TryLockError::Error(e)) => return Err(e).with_context(|| p.display().to_string()),
-    }
+    let l = match FileLock::try_lock(f, Mode::Exclusive) {
+        Ok(l) => l,
+        Err(NotLocked { error: TryLockError::WouldBlock, .. }) => return Err(AlreadyRunning.into()),
+        Err(NotLocked { error: TryLockError::Error(e), .. }) => return Err(e).with_context(|| p.display().to_string()),
+    };
+    let mut f = l.file();
     f.set_len(0).and_then(|()| f.write_all(format!("{}\n", std::process::id()).as_bytes())).with_context(|| p.display().to_string())?;
-    Ok(f)
+    Ok(l)
 }
 
 impl ServeHandle {
@@ -394,12 +398,14 @@ impl ServeHandle {
         let _ = self.stop.send(());
         let _ = self.thread.join();
         self.app.usage.close();
-        if let Some((p, mut f)) = self.pid {
+        if let Some((p, l)) = self.pid {
+            let mut f = l.file();
             let mut s = String::new();
             if f.rewind().and_then(|()| f.read_to_string(&mut s)).is_ok() && s == format!("{}\n", std::process::id()) {
                 let _ = std::fs::remove_file(&p);
             }
-            drop(f);
+            // Unlocks, then closes (§4 C11).
+            drop(l);
         }
     }
 
@@ -428,21 +434,30 @@ pub fn run(opts: ServeOpts) -> anyhow::Result<()> {
 
 /// `zygo serve reload`: signals the server only when one holds the pid-file lock (D6); else `NoServer`.
 pub fn reload_running(pid_file: &Path) -> anyhow::Result<u32> {
-    let mut f = match File::open(pid_file) {
+    reload_running_with(pid_file, &mut || {})
+}
+
+/// [`reload_running`] with a test seam: `probed` runs while the check holds the pid lock that no server holds.
+fn reload_running_with(pid_file: &Path, probed: &mut dyn FnMut()) -> anyhow::Result<u32> {
+    let f = match File::open(pid_file) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(NoServer.into()),
         Err(e) => return Err(e).with_context(|| pid_file.display().to_string()),
     };
-    match fs4::FileExt::try_lock(&f) {
-        // Dropping `f` unlocks.
-        Ok(()) => Err(NoServer.into()),
-        Err(TryLockError::WouldBlock) => {
+    match FileLock::try_lock(f, Mode::Exclusive) {
+        Ok(held) => {
+            probed();
+            // Unlocks, then closes (§4 C11).
+            drop(held);
+            Err(NoServer.into())
+        }
+        Err(NotLocked { mut file, error: TryLockError::WouldBlock }) => {
             // Windows: the locked file cannot be read, and `signal_reload` refuses anyway.
-            let pid = if cfg!(unix) { read_pid(&mut f).with_context(|| pid_file.display().to_string())? } else { 0 };
+            let pid = if cfg!(unix) { read_pid(&mut file).with_context(|| pid_file.display().to_string())? } else { 0 };
             signal_reload(pid)?;
             Ok(pid)
         }
-        Err(TryLockError::Error(e)) => Err(e).with_context(|| pid_file.display().to_string()),
+        Err(NotLocked { error: TryLockError::Error(e), .. }) => Err(e).with_context(|| pid_file.display().to_string()),
     }
 }
 
@@ -499,4 +514,127 @@ mod tests {
         let want = before.rlim_max;
         assert_eq!(after.rlim_cur, want.max(low.rlim_cur));
     } // mutation: no `setrlimit` call (the soft limit stays at 256)
+
+    /// A child process held before its exec: from its fork it holds a copy of each descriptor of this process. No sleep.
+    struct ExecWindow {
+        go: Option<std::io::PipeWriter>,
+        spawner: Option<std::thread::JoinHandle<std::process::ExitStatus>>,
+        _one: OneWindow,
+    }
+
+    /// One open window at a time in this process: two children that wait at once would each hold a copy of the other's
+    /// `go` write end, so neither read of `go` would end. Released after the window's child was joined.
+    struct OneWindow;
+
+    static WINDOW: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+    impl OneWindow {
+        fn take() -> OneWindow {
+            let mut open = WINDOW.0.lock().unwrap_or_else(|e| e.into_inner());
+            while *open {
+                open = WINDOW.1.wait(open).unwrap_or_else(|e| e.into_inner());
+            }
+            *open = true;
+            OneWindow
+        }
+    }
+
+    impl Drop for OneWindow {
+        fn drop(&mut self) {
+            *WINDOW.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+            WINDOW.1.notify_all();
+        }
+    }
+
+    impl ExecWindow {
+        /// Spawns `/bin/sh -c 'exit 0'` from another thread, with a `pre_exec` that closes each fd of `close_in_child`
+        /// and its copy of the write end of `go`, writes one byte to `ready` and reads `go`; returns when `ready` gave its
+        /// byte (a failed spawn ends that read with EOF).
+        fn open(close_in_child: &[std::os::fd::RawFd]) -> ExecWindow {
+            use std::io::Read;
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+            let one = OneWindow::take();
+            let (mut ready_r, ready_w) = std::io::pipe().unwrap();
+            let (go_r, go_w) = std::io::pipe().unwrap();
+            let (ready_fd, go_fd, go_w_fd) = (ready_w.as_raw_fd(), go_r.as_raw_fd(), go_w.as_raw_fd());
+            let close = close_in_child.to_vec();
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", "exit 0"]);
+            // SAFETY: the closure calls only `close`, `write` and `read`, which are async-signal-safe, on descriptors that
+            // stay open in the child until its `exec`; it allocates nothing.
+            unsafe {
+                c.pre_exec(move || {
+                    for &fd in &close {
+                        libc::close(fd);
+                    }
+                    // The child's copy of the write end of `go` closes, so its read ends when the test closes `go`.
+                    libc::close(go_w_fd);
+                    let b = [1u8];
+                    libc::write(ready_fd, b.as_ptr().cast(), 1);
+                    let mut g = [0u8];
+                    libc::read(go_fd, g.as_mut_ptr().cast(), 1);
+                    Ok(())
+                });
+            }
+            // The spawner owns the ends the child uses and closes them when `spawn` returns, so a failed spawn ends the
+            // read of `ready` with EOF.
+            let spawner = std::thread::spawn(move || {
+                let child = c.spawn();
+                drop((ready_w, go_r));
+                child.expect("spawn /bin/sh").wait().expect("wait for the child")
+            });
+            // From here a panic drops the window: `go` closes and the spawner is joined.
+            let w = ExecWindow { go: Some(go_w), spawner: Some(spawner), _one: one };
+            let mut b = [0u8];
+            ready_r.read_exact(&mut b).expect("the child waits before its exec");
+            w
+        }
+
+        /// Closes `go` (the child execs and exits), joins, and asserts the child's exit status is success.
+        fn close(mut self) {
+            drop(self.go.take());
+            let status = self.spawner.take().expect("the spawner").join().expect("the spawner thread");
+            assert!(status.success(), "the child exits 0: {status:?}");
+        }
+    }
+
+    impl Drop for ExecWindow {
+        /// On a panic: closes `go` and joins, ignoring the result, so no test leaves a child or hangs.
+        fn drop(&mut self) {
+            drop(self.go.take());
+            if let Some(s) = self.spawner.take() {
+                let _ = s.join();
+            }
+        }
+    }
+
+    #[test] // §14 Serve-mode note, §4 C11: the serve pid lock is free when its value is dropped
+    fn a_dropped_serve_pid_lock_is_free_while_a_spawning_child_holds_a_copy_of_its_descriptor() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("serve.pid");
+        let l = lock_pid(&p).unwrap();
+        assert!(lock_pid(&p).unwrap_err().is::<AlreadyRunning>(), "lock_pid must hold the pid lock");
+        let w = ExecWindow::open(&[]);
+        drop(l);
+        let free = lock_pid(&p).is_ok();
+        w.close();
+        assert!(free, "the dropped serve pid lock must be free although a child holds a copy of its descriptor");
+    }
+
+    #[test] // §14 Serve-mode note, §4 C11: the reload check that locks a free pid file releases it
+    fn reload_running_frees_the_free_pid_lock_it_probed_while_a_spawning_child_holds_a_copy() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("serve.pid");
+        std::fs::write(&p, "4242\n").unwrap();
+        let mut w = None;
+        let r = reload_running_with(&p, &mut || {
+            assert!(lock_pid(&p).unwrap_err().is::<AlreadyRunning>(), "reload_running must hold the pid lock while it probes");
+            w = Some(ExecWindow::open(&[]));
+        });
+        assert!(r.as_ref().is_err_and(|e| e.is::<NoServer>()), "a pid file that no server locks is NoServer: {r:?}");
+        let free = lock_pid(&p).is_ok();
+        w.expect("the check probed").close();
+        assert!(free, "the reload check's pid lock must be free although a child holds a copy of its descriptor");
+    }
 }

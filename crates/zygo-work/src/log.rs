@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
+use zygo_core::file_lock::{FileLock, Mode};
 
 /// §13.3 "Lines ≤ 1 KiB" (newline included).
 pub const MAX_LINE_BYTES: usize = 1024;
@@ -157,9 +158,9 @@ fn private() -> OpenOptions {
     o
 }
 
-/// An exclusive lock on `<dir>/<agent>.lock`, released on drop.
+/// An exclusive lock on `<dir>/<agent>.lock`, released on drop: unlocked, then closed (§4 C11).
 pub struct AgentLock {
-    _file: File,
+    _file: FileLock,
     dir: PathBuf,
     agent: String,
 }
@@ -170,7 +171,7 @@ pub fn lock(dir: &Path, agent: &str) -> anyhow::Result<AgentLock> {
     let path = dir.join(format!("{agent}.lock"));
     let f = private().read(true).write(true).create(true).truncate(false).open(&path)
         .with_context(|| format!("opening {}", path.display()))?;
-    fs4::FileExt::lock(&f).with_context(|| format!("locking {}", path.display()))?;
+    let f = FileLock::lock(f, Mode::Exclusive).with_context(|| format!("locking {}", path.display()))?;
     Ok(AgentLock { _file: f, dir: dir.to_path_buf(), agent: agent.to_string() })
 }
 

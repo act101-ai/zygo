@@ -1,15 +1,20 @@
 //! What each agent supplies to the launcher (§8.2 step 4): its program, its config builder and its preflight.
 
-use std::path::PathBuf;
+use std::any::Any;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use zygo_config::profile::Profile;
 use zygo_config::Merged;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
+use zygo_core::client::PluginForm;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
-use zygo_plugins::snapshot::{Delivered, Snapshot};
+use zygo_plugins::select::Selection;
+use zygo_plugins::snapshot::{delivered_in, missing_commands, snapshot_in, Snapshot};
 use zygo_proxy::client::WindowArg;
 use zygo_proxy::session::SessionConfig;
 use zygo_proxy::Url;
@@ -52,6 +57,110 @@ pub trait AgentAdapter {
     fn resume_args(&self, _id: &str) -> Vec<String> {
         vec![]
     }
+    /// The session's plugins in the client's form (K§6.1.3); by default the delivery of the descriptor's
+    /// `plugin_form`.
+    fn deliver_plugins(&self, req: &PluginRequest<'_>) -> PluginDelivery {
+        match self.agent().spec().plugin_form {
+            PluginForm::Snapshot => snapshot_delivery(self.agent(), req),
+            PluginForm::Converted => converted_delivery(req),
+        }
+    }
+    /// The client's child environment (§8.4): the parent rows without the common denylist and the descriptor's
+    /// denylist rows and without the names of `set`, then `set`; the second value is the removed names that are not
+    /// in `set`.
+    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
+        crate::env::child_env(parent, cfg, self.agent().spec(), set)
+    }
+    /// The client's resume preparation (W§8.3, AU61, D8); by default none.
+    fn prepare_resume(&self, _r: &mut ResumeCtx<'_>) -> Resumed {
+        Resumed::Keep
+    }
+}
+
+/// What `prepare_resume` reads and changes at a member resume (W§8.3, AU61, D8).
+pub struct ResumeCtx<'a> {
+    /// The launch environment; the adapter may change it.
+    pub env: &'a mut Env,
+    pub cwd: &'a Path,
+    /// The config folder saved at the member start (AU61, PW16).
+    pub config_dir: Option<&'a Path>,
+    /// The program saved at the member start (AU61).
+    pub program: Option<&'a Path>,
+}
+
+/// The outcome of `prepare_resume`.
+pub enum Resumed {
+    /// Launch with this adapter as it is.
+    Keep,
+    /// Launch with this adapter instead (the saved program).
+    Adapter(Box<dyn AgentAdapter>),
+    /// Launch with this adapter and the folder of this saved program at the end of `PATH` (D8); the caller makes the
+    /// folder in the workspace cache.
+    ProgramFolder(PathBuf),
+}
+
+/// The delivered plugins of one launch, as the adapter's own type (`Snapshot`, `Delivered`), carried type-erased in
+/// the launch context; empty when nothing was delivered. The launcher drops the context after preflight, which frees
+/// a store lock that the value holds (K§6.1.3).
+#[derive(Default)]
+pub struct PluginValue(Option<Box<dyn Any + Send>>);
+
+impl PluginValue {
+    pub fn none() -> PluginValue {
+        PluginValue(None)
+    }
+    pub fn new<T: Any + Send>(value: T) -> PluginValue {
+        PluginValue(Some(Box::new(value)))
+    }
+    /// The value when it is a `T`.
+    pub fn get<T: Any>(&self) -> Option<&T> {
+        self.0.as_deref().and_then(|v| v.downcast_ref::<T>())
+    }
+    pub fn is_none(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+/// What an adapter reads to deliver the session's plugins (§15.3).
+pub struct PluginRequest<'a> {
+    pub paths: &'a Paths,
+    pub session_dir: &'a SessionDir,
+    pub selection: &'a Selection,
+    /// The launch `PATH`, for the commands that a plugin needs.
+    pub search: Option<&'a OsStr>,
+    pub deadline: Instant,
+}
+
+/// The delivered plugins: the launch lines, whether the navigation plugin (`act101:act-lite` with its MCP server)
+/// is delivered (§10.5), and the value for `LaunchCtx::plugins`.
+#[derive(Default)]
+pub struct PluginDelivery {
+    pub lines: Vec<String>,
+    pub navigation: bool,
+    pub value: PluginValue,
+}
+
+/// The session snapshot (§15.3, D3) of `agent`: the snapshot's lines, or `plugins: partial` and an empty snapshot when
+/// it fails.
+pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDelivery {
+    let (lines, snap) = match snapshot_in(req.paths, &req.session_dir.root, agent, req.selection, req.search, req.deadline) {
+        Ok(s) => (s.lines.clone(), s),
+        Err(_) => (vec!["plugins: partial".to_string()], Snapshot::default()),
+    };
+    let navigation = snap.plugins.iter().any(|p| p.marketplace == "act101" && p.name == "act-lite" && !p.mcp.is_empty());
+    PluginDelivery { lines, navigation, value: PluginValue::new(snap) }
+}
+
+/// The approved store plugins under the shared store lock (§15.3); empty when the lock was not obtained.
+pub fn converted_delivery(req: &PluginRequest<'_>) -> PluginDelivery {
+    let d = delivered_in(req.paths, req.selection, req.deadline).ok();
+    let navigation = d.iter().flat_map(|d| &d.plugins).any(|p| {
+        p.id.marketplace == "act101"
+            && p.id.plugin == "act-lite"
+            && p.entry.files.contains_key(".mcp.json")
+            && missing_commands(&p.dir, req.search).is_empty()
+    });
+    PluginDelivery { lines: vec![], navigation, value: d.map_or_else(PluginValue::none, PluginValue::new) }
 }
 
 /// The agent's arguments, its environment rows (added after the denylist), stderr lines and session-log lines.
@@ -67,13 +176,6 @@ pub struct ChildSpec {
 pub struct Preflight {
     pub file: PathBuf,
     pub key: String,
-}
-
-/// Claude Code: the session snapshot (§15.3). OpenCode: the delivered plugins, `None` when the store lock was not
-/// obtained; `Delivered` holds the shared store lock until the context is dropped.
-pub enum Plugins {
-    Snapshot(Snapshot),
-    Delivered(Option<Delivered>),
 }
 
 /// Everything an adapter reads to build the agent's session config. No `Debug`: it holds the session token.
@@ -92,7 +194,9 @@ pub struct LaunchCtx {
     pub effective_role: Option<String>,
     pub repo: Option<String>,
     pub work: Option<WorkItem>,
-    pub plugins: Plugins,
+    /// The delivered plugins (`AgentAdapter::deliver_plugins`); the OpenCode value holds the shared store lock until the
+    /// context is dropped.
+    pub plugins: PluginValue,
     pub args: Vec<String>,
     pub passthrough: bool,
     pub yolo: bool,

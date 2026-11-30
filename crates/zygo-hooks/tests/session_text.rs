@@ -7,10 +7,17 @@ use zygo_core::{
     Agent,
 };
 use zygo_hooks::{
-    pre_compact, session_start,
+    mail, pre_compact, session_start,
     session_text::{build, mechanics},
 };
 use zygo_work::log::{lock, Begin};
+use zygo_workspace::state::{MemberRecord, Workspace};
+#[cfg(unix)]
+use std::time::{Duration, SystemTime};
+#[cfg(unix)]
+use zygo_core::paths::Paths;
+#[cfg(unix)]
+use zygo_workspace::state::{Phase, Store};
 
 const REDACT: &str = "`[REDACTED:<id>]` marks a secret zygo removed; never write it into a file.";
 const ATTRIBUTION: &str = "Never add Claude attribution to commits, pull request titles or bodies, tags, release notes or comments: no `Co-Authored-By: Claude` trailer, no `noreply@anthropic.com` address, no `Generated with Claude Code` line and no Claude session link.";
@@ -36,7 +43,7 @@ fn keep_units(u: &str) -> String {
 fn view() -> SessionView {
     SessionView {
         session: "S1".into(),
-        agent: Agent::ClaudeCode,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         main_role: "lead".into(),
         effective_role: None,
         role_prompt: Some("ROLE".into()),
@@ -90,7 +97,7 @@ fn open(d: &SessionDir, agent: &str, b: Begin) {
 }
 fn hook(name: &str) -> HookInput {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/hooks").join(format!("{name}.json"));
-    HookInput::parse(Agent::ClaudeCode, &std::fs::read(p).unwrap()).unwrap()
+    HookInput::parse("claude-code".parse::<Agent>().unwrap(), &std::fs::read(p).unwrap()).unwrap()
 }
 fn text(o: anyhow::Result<HookOutput>) -> String {
     o.unwrap().to_stdout()
@@ -129,7 +136,7 @@ fn mechanics_trailer_only_when_work_units_on() {
 
 #[test] // FIX-21, §8.6 item 7: kills: the attribution sentence behind a view flag, on one agent only, or out of the session text
 fn mechanics_always_forbid_claude_attribution() {
-    for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         for bits in 0..8u8 {
             let (results, navigation, work_units) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
             let v = SessionView { agent, results, navigation, work_units, ..view() };
@@ -284,7 +291,7 @@ fn session_text_legend_empty_description_prints_name_only() {
 
 #[test]
 fn session_text_opencode_no_alias() {
-    let v = SessionView { agent: Agent::OpenCode, ..view() };
+    let v = SessionView { agent: "opencode".parse::<Agent>().unwrap(), ..view() };
     let t = build(&v);
     assert!(!t.contains("A skill names a role"));
     assert!(!t.contains("fable"));
@@ -418,9 +425,9 @@ fn session_start_json_envelope_claude_code() {
 #[test]
 fn session_start_text_for_opencode() {
     let (_t, d) = sd();
-    let v = SessionView { agent: Agent::OpenCode, ..view() };
+    let v = SessionView { agent: "opencode".parse::<Agent>().unwrap(), ..view() };
     v.save(&d).unwrap();
-    let input = HookInput::parse(Agent::OpenCode, b"{}").unwrap();
+    let input = HookInput::parse("opencode".parse::<Agent>().unwrap(), b"{}").unwrap();
     assert_eq!(text(session_start::run_in(&input, &d)), build(&v));
 }
 
@@ -465,4 +472,763 @@ fn session_start_work_units_override() {
     SessionView { work_units: true, ..view() }.save(&d).unwrap();
     Overrides { work_units: Some(false), ..Default::default() }.save(&d).unwrap();
     assert!(!context(&d).contains("Zygo-Session"));
+}
+
+const MAIL_TAIL: &str = "Send with mail_send (to a name, or `all`); read with mail_read; mail_list shows unread mail and the current members. zygo tells you when mail arrives: before your turn ends, at your next prompt, or with a wake line. Do not poll or wait for mail: end your turn, and you will be woken.";
+const WS_ID: &str = "0123456789abcdef";
+const OWN: &str = "kaaaaaaaa";
+const PEER: &str = "kbbbbbbbb";
+const LATE: &str = "kcccccccc";
+#[cfg(unix)]
+const U1: &str = "Units u-1 were closed when zygo stopped this session; call work_begin to open them again if work continues.";
+
+fn item8(first: &str, names: &str) -> String {
+    format!("Workspace mail: {first}. Members: `{names}`. {MAIL_TAIL}")
+}
+fn rec(name: Option<&str>) -> MemberRecord {
+    MemberRecord { name: name.map(String::from), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) }
+}
+fn ws_of(name: &str, members: &[(&str, Option<&str>)]) -> Workspace {
+    let mut ws = Workspace::new(WS_ID);
+    ws.name = name.into();
+    ws.members = members.iter().map(|(k, n)| (k.to_string(), rec(*n))).collect();
+    ws
+}
+
+#[cfg(unix)]
+struct Mx {
+    t: tempfile::TempDir,
+    paths: Paths,
+    dir: SessionDir,
+}
+#[cfg(unix)]
+fn mx(agent: Agent, mail: bool, member: bool, note: Option<ResumeNote>, members: &[(&str, Option<&str>)]) -> Mx {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path();
+    let paths = Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") };
+    let dir = SessionDir::new(paths.sessions_dir.join("S1"));
+    dir.create().unwrap();
+    let workspace = member.then(|| ViewWorkspace {
+        member: Member { ws_id: WS_ID.into(), pane: OWN.into(), ..Default::default() },
+        resume_note: note,
+        ..Default::default()
+    });
+    SessionView { agent, mail, workspace, ..view() }.save(&dir).unwrap();
+    let x = Mx { t, paths, dir };
+    set_members(&x, members);
+    x
+}
+#[cfg(unix)]
+fn set_members(x: &Mx, members: &[(&str, Option<&str>)]) {
+    let root = x.t.path().join("app");
+    Store::open(&x.paths, WS_ID)
+        .update(Duration::from_secs(5), &mut |ws| {
+            ws.name = "app".into();
+            ws.tmux_session = "zygo-app".into();
+            ws.common_dir = root.join(".git");
+            ws.main_root = root.clone();
+            ws.loadout = "solo".into();
+            ws.phase = Phase::Up;
+            ws.members = members.iter().map(|(k, n)| (k.to_string(), rec(*n))).collect();
+            Ok(())
+        })
+        .unwrap();
+}
+#[cfg(unix)]
+fn member_text(x: &Mx, input: &HookInput) -> String {
+    let mut out = Vec::new();
+    let o = session_start::run_member(input, &x.dir, &x.paths, &x.t.path().join("missing"), &mut out).unwrap();
+    let ctx = |v: &Value| v["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string();
+    match o {
+        HookOutput::None => ctx(&serde_json::from_slice(&out).unwrap()),
+        HookOutput::Json(v) => ctx(&v),
+        HookOutput::Text(t) => t,
+    }
+}
+#[cfg(unix)]
+fn start(agent: Agent) -> HookInput {
+    match agent {
+        k if k == "claude-code".parse::<Agent>().unwrap() => hook("SessionStart-main"),
+        _ => HookInput::parse("opencode".parse::<Agent>().unwrap(), b"{}").unwrap(),
+    }
+}
+const ORCHESTRATOR_JOB: &str = "Your job: orchestrator. Give work to the workers with mail_send, collect their results with mail_read, and check each result against its brief.";
+const JOB_LIST: &str = "orchestrator (orchestrator), worker-1 (worker), elena";
+fn worker_job(o: &str) -> String {
+    format!("Your job: worker. Take your work from {o} by mail, do it through your zygo-<role> subagents, and send the result to {o} with mail_send.")
+}
+/// `ws_of("app", ..)` with `launch.job` of each member: (key, name, job).
+fn ws_jobs(members: &[(&str, Option<&str>, Option<&str>)]) -> Workspace {
+    let mut ws = ws_of("app", &members.iter().map(|(k, n, _)| (*k, *n)).collect::<Vec<_>>());
+    for (k, _, j) in members {
+        ws.members.get_mut(*k).unwrap().launch.job = j.map(String::from);
+    }
+    ws
+}
+/// R§9.3's example: an orchestrator, a worker and a member with no job, in key order.
+fn team() -> Workspace {
+    ws_jobs(&[(OWN, Some("orchestrator"), Some("orchestrator")), (PEER, Some("worker-1"), Some("worker")), (LATE, Some("elena"), None)])
+}
+#[cfg(unix)]
+fn set_jobs(x: &Mx, jobs: &[(&str, &str)]) {
+    Store::open(&x.paths, WS_ID)
+        .update(Duration::from_secs(5), &mut |ws| {
+            for (k, j) in jobs {
+                ws.members.get_mut(*k).unwrap().launch.job = Some(j.to_string());
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test] // R§9.3 effect 3, R§18 item 19
+fn job_worker_text_lists_each_job_and_names_the_orchestrator() {
+    let want = format!("{} {}", item8("you are `worker-1` in workspace `app`", JOB_LIST), worker_job("orchestrator"));
+    assert_eq!(mail::session_item(&team(), PEER), Some(want));
+    // The S§10.4 clause keeps its place; the job sentence stays last.
+    let got = mail::session_item_with(&team(), PEER, &["bob@b".to_string()]).unwrap();
+    let tail = format!("Members: `{JOB_LIST}`. Other machines: bob@b; mail them by the full address. {MAIL_TAIL} {}", worker_job("orchestrator"));
+    assert!(got.ends_with(&tail), "{got}");
+}
+
+#[test] // R§9.3 effect 3
+fn job_orchestrator_text_gets_the_orchestrator_sentence() {
+    let want = format!("{} {ORCHESTRATOR_JOB}", item8("you are `orchestrator` in workspace `app`", JOB_LIST));
+    assert_eq!(mail::session_item(&team(), OWN), Some(want));
+}
+
+#[test] // R§9.3: no orchestrator in the workspace
+fn job_worker_with_no_orchestrator_names_the_member_that_gave_you_the_work() {
+    let ws = ws_jobs(&[(OWN, Some("worker-1"), Some("worker")), (PEER, Some("elena"), None)]);
+    let want = format!("{} {}", item8("you are `worker-1` in workspace `app`", "worker-1 (worker), elena"), worker_job("the member that gave you the work"));
+    assert_eq!(mail::session_item(&ws, OWN), Some(want));
+}
+
+#[test] // R§9.3 "no job: no sentence", R§18 item 19
+fn job_absent_member_is_listed_by_name_alone_and_gets_no_sentence() {
+    assert_eq!(mail::session_item(&team(), LATE), Some(item8("you are `elena` in workspace `app`", JOB_LIST)));
+    let ws = ws_jobs(&[(OWN, Some("elena"), None), (PEER, Some("kai"), None)]);
+    assert_eq!(mail::session_item(&ws, OWN), Some(item8("you are `elena` in workspace `app`", "elena, kai")));
+}
+
+#[test] // Reading 4: the orchestrator's mail address is names::sender
+fn job_orchestrator_with_no_name_is_named_by_its_pane_key() {
+    let ws = ws_jobs(&[(OWN, None, Some("orchestrator")), (PEER, Some("worker-1"), Some("worker"))]);
+    let want = format!("{} {}", item8("you are `worker-1` in workspace `app`", "worker-1 (worker)"), worker_job("kaaaaaaaa"));
+    assert_eq!(mail::session_item(&ws, PEER), Some(want));
+}
+
+#[test] // Reading 3: R§9.3 defines two jobs; the text holds names and tool names only
+fn job_value_outside_jobs_reads_as_no_job() {
+    let ws = ws_jobs(&[(OWN, Some("elena"), Some("lead\n")), (PEER, Some("kai"), Some("worker"))]);
+    assert_eq!(mail::session_item(&ws, OWN), Some(item8("you are `elena` in workspace `app`", "elena, kai (worker)")));
+}
+
+#[cfg(unix)]
+#[test] // R§12 row member.launch.job: read by the session-start hook
+fn job_sentence_at_session_start_from_the_member_record() {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
+        let x = mx(agent, true, true, None, &[(OWN, Some("worker-1")), (PEER, Some("orchestrator"))]);
+        set_jobs(&x, &[(OWN, "worker"), (PEER, "orchestrator")]);
+        let base = build(&SessionView::load(&x.dir).unwrap());
+        let item = item8("you are `worker-1` in workspace `app`", "worker-1 (worker), orchestrator (orchestrator)");
+        assert_eq!(member_text(&x, &start(agent)), format!("{base}\n\n{item} {}", worker_job("orchestrator")), "{agent:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test] // R§9.3 "with mail off there is no job sentence"
+fn job_sentence_absent_with_mail_off() {
+    let x = mx("claude-code".parse::<Agent>().unwrap(), false, true, None, &[(OWN, Some("worker-1")), (PEER, Some("orchestrator"))]);
+    set_jobs(&x, &[(OWN, "worker"), (PEER, "orchestrator")]);
+    let got = member_text(&x, &start("claude-code".parse::<Agent>().unwrap()));
+    assert_eq!(got, build(&SessionView::load(&x.dir).unwrap()));
+    assert!(!got.contains("Your job:"), "{got}");
+}
+
+#[test] // M§8a item 1
+fn mail_item_named_member_lists_every_member_name() {
+    let ws = ws_of("app", &[(OWN, Some("elena")), (PEER, Some("kai")), (LATE, None)]);
+    assert_eq!(mail::session_item(&ws, OWN), Some(item8("you are `elena` in workspace `app`", "elena, kai")));
+}
+
+#[test] // M§8a item 1, review round 2 F4: a name shared by two members is listed once, in key order of its first member
+fn mail_item_lists_each_name_once() {
+    let ws = ws_of("app", &[(OWN, Some("kai")), (PEER, Some("elena")), (LATE, Some("kai"))]);
+    assert_eq!(mail::session_item(&ws, OWN), Some(item8("you are `kai` in workspace `app`", "kai, elena")));
+}
+
+#[test] // M§8a item 1, no-name clause
+fn mail_item_member_with_no_name_gets_the_pane_clause() {
+    let ws = ws_of("app", &[(OWN, None), (PEER, Some("kai"))]);
+    assert_eq!(mail::session_item(&ws, OWN), Some(item8("you have no mail name; others reach you by pane kaaaaaaaa", "kai")));
+}
+
+#[test] // M§8a item 1, review round 2 F1: a pane with no member record is not a mail member (names::resolve)
+fn mail_item_absent_for_a_pane_with_no_member_record() {
+    let ws = ws_of("app", &[(OWN, None), (PEER, Some("kai"))]);
+    assert_eq!(mail::session_item(&ws, LATE), None);
+}
+
+#[cfg(unix)]
+#[test] // review round 2 F1, at session start
+fn mail_item_absent_at_session_start_for_a_pane_with_no_member_record() {
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(PEER, Some("kai"))]);
+    assert_eq!(member_text(&x, &start("claude-code".parse::<Agent>().unwrap())), build(&SessionView::load(&x.dir).unwrap()));
+}
+
+#[test] // AU84, esc
+fn mail_item_escapes_every_name_and_skips_invalid_names() {
+    let ws = ws_of("a\u{1b}[2J\nb", &[(OWN, Some("elena")), (PEER, Some("Kai\u{202e}x"))]);
+    assert_eq!(mail::session_item(&ws, OWN), Some(item8("you are `elena` in workspace `a\\u{1b}[2J\\nb`", "elena")));
+    let ws = ws_of("app", &[(OWN, Some("bad\nname")), (PEER, Some("kai")), ("k\u{7}", None)]);
+    assert_eq!(mail::session_item(&ws, OWN), Some(item8("you have no mail name; others reach you by pane kaaaaaaaa", "kai")));
+    assert_eq!(mail::session_item(&ws, "k\u{7}"), Some(item8("you have no mail name; others reach you by pane k\\u{07}", "kai")));
+}
+
+#[cfg(unix)]
+#[test] // M§8a item 1 order, §8.6 items 7 and 8; M§13 #12 second half
+fn mail_item_at_session_start_after_mechanics_before_resume_note() {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
+        let note = ResumeNote { clean_stop: true, closed_units: vec!["u-1".into()], ..Default::default() };
+        let x = mx(agent, true, true, Some(note), &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+        let base = build(&SessionView::load(&x.dir).unwrap());
+        let first = "you are `elena` in workspace `app`";
+        assert_eq!(member_text(&x, &start(agent)), format!("{base}\n\n{}\n\n{U1}", item8(first, "elena, kai")), "{agent:?}");
+        set_members(&x, &[(OWN, Some("elena")), (PEER, Some("kai")), (LATE, Some("lena"))]);
+        let tail = if agent == "claude-code".parse::<Agent>().unwrap() { String::new() } else { format!("\n\n{U1}") };
+        assert_eq!(member_text(&x, &start(agent)), format!("{base}\n\n{}{tail}", item8(first, "elena, kai, lena")), "{agent:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test] // graph review focus 58: item 8 only with `features.mail` on, only in a workspace
+fn mail_item_absent_when_mail_off_or_outside_a_workspace() {
+    let x = mx("claude-code".parse::<Agent>().unwrap(), false, true, None, &[(OWN, Some("elena"))]);
+    let got = member_text(&x, &start("claude-code".parse::<Agent>().unwrap()));
+    assert_eq!(got, build(&SessionView::load(&x.dir).unwrap()));
+    assert!(!got.contains("Workspace mail:"));
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, false, None, &[(OWN, Some("elena"))]);
+    assert_eq!(member_text(&x, &start("claude-code".parse::<Agent>().unwrap())), build(&SessionView::load(&x.dir).unwrap()));
+}
+
+#[cfg(unix)]
+#[test] // M§8a item 1: not appended to subagent prompts
+fn mail_item_not_in_mechanics_or_subagent_text() {
+    assert_eq!(mechanics(&SessionView { mail: true, ..view() }), mechanics(&view()));
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena"))]);
+    let m = mechanics(&SessionView::load(&x.dir).unwrap());
+    assert_eq!(member_text(&x, &hook("SubagentStart-sub")), m);
+    let sub = HookInput { cli_event: Some("subagent".into()), ..HookInput::parse("opencode".parse::<Agent>().unwrap(), b"{}").unwrap() };
+    assert_eq!(member_text(&x, &sub), m);
+}
+
+#[cfg(unix)]
+#[test] // review round 2 F2: a `workspace.json` that does not read gives no item 8; the rest is as with `mail` off
+fn mail_item_absent_when_workspace_state_is_unreadable() {
+    let note = || Some(ResumeNote { clean_stop: true, closed_units: vec!["u-1".into()], ..Default::default() });
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
+        let text = |mail: bool| {
+            let x = mx(agent, mail, true, note(), &[(OWN, Some("elena"))]);
+            let state = x.paths.workspaces_dir().join(WS_ID);
+            std::fs::write(state.join("workspace.json"), b"{not json").unwrap();
+            let got = member_text(&x, &start(agent));
+            let errors = std::fs::read_to_string(state.join("errors.log")).unwrap_or_default();
+            (got, errors.lines().count(), build(&SessionView::load(&x.dir).unwrap()))
+        };
+        let (on, on_lines, base) = text(true);
+        let (off, off_lines, _) = text(false);
+        assert!(!on.contains("Workspace mail:"), "{agent:?}: {on}");
+        assert_eq!(on, off, "{agent:?}");
+        assert_eq!(on, format!("{base}\n\n{U1}"), "{agent:?}");
+        // Claude Code: record_session's read writes the one line (C6); OpenCode writes nothing (D10).
+        let lines = if agent == "claude-code".parse::<Agent>().unwrap() { 1 } else { 0 };
+        assert_eq!((on_lines, off_lines), (lines, lines), "{agent:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test] // M§8a "names and tool names only", M-C2
+fn mail_item_holds_no_subject_or_body_text() {
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    let ws = Store::open(&x.paths, WS_ID).read().unwrap().unwrap();
+    let r = zygo_workspace::mail::send(&x.paths, &ws, Some(PEER), "elena", "subj-7f3a", "body-9c1d", &zygo_config::MailConfig::default(), SystemTime::now()).unwrap();
+    assert_eq!(r.sent.len(), 1);
+    let got = member_text(&x, &start("claude-code".parse::<Agent>().unwrap()));
+    assert!(got.contains(&item8("you are `elena` in workspace `app`", "elena, kai")), "{got}");
+    assert!(!got.contains("subj-7f3a") && !got.contains("body-9c1d"), "{got}");
+}
+
+#[test] // Produces: `#[serde(default)]`
+fn mail_item_view_field_defaults_to_off() {
+    let (_t, d) = sd();
+    let mut json = serde_json::to_value(view()).unwrap();
+    json.as_object_mut().unwrap().remove("mail");
+    std::fs::write(d.view_json(), serde_json::to_vec(&json).unwrap()).unwrap();
+    assert!(!SessionView::load(&d).unwrap().mail);
+    assert!(!SessionView::default().mail);
+    SessionView { mail: true, ..view() }.save(&d).unwrap();
+    let raw: Value = serde_json::from_slice(&std::fs::read(d.view_json()).unwrap()).unwrap();
+    assert_eq!(raw["mail"], true);
+}
+
+/// The OpenCode transform payload of a main-role request (`crates/zygo-launch/src/client/opencode/opencode-plugin.js`, the
+/// `experimental.chat.system.transform` handler): `{input, output}` with `input.sessionID`
+/// (`fixtures/opencode/live/st-transform.jsonl`: keys `model,sessionID`).
+#[cfg(unix)]
+fn oc(session: &str) -> HookInput {
+    let p = serde_json::json!({"input": {"sessionID": session, "model": {"providerID": "zygo", "id": "lead"}},
+        "output": {"system": []}, "cwd": "/"});
+    HookInput::parse("opencode".parse::<Agent>().unwrap(), p.to_string().as_bytes()).unwrap()
+}
+#[cfg(unix)]
+const ELENA: &str = "you are `elena` in workspace `app`";
+#[cfg(unix)]
+fn joined(x: &Mx) {
+    set_members(x, &[(OWN, Some("elena")), (PEER, Some("kai")), (LATE, Some("lena"))]);
+}
+
+#[cfg(unix)]
+#[test] // FX-9 Acceptance, M§8a item 1: item 8 is built at the main-loop SessionStart, not at each OpenCode request
+fn opencode_item_8_is_fixed_for_the_session_after_a_member_joins() {
+    let x = mx("opencode".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    let base = build(&SessionView::load(&x.dir).unwrap());
+    let first = member_text(&x, &oc("ses_A"));
+    assert_eq!(first, format!("{base}\n\n{}", item8(ELENA, "elena, kai")));
+    joined(&x);
+    assert_eq!(member_text(&x, &oc("ses_A")), first);
+    assert_eq!(member_text(&x, &oc("ses_A")), first);
+}
+
+#[cfg(unix)]
+#[test] // FX-9: a new OpenCode session id is a new main-loop SessionStart and gets the current names
+fn opencode_new_session_after_a_join_gets_the_new_member() {
+    let x = mx("opencode".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    let base = build(&SessionView::load(&x.dir).unwrap());
+    let first = member_text(&x, &oc("ses_A"));
+    joined(&x);
+    assert_eq!(member_text(&x, &oc("ses_B")), format!("{base}\n\n{}", item8(ELENA, "elena, kai, lena")));
+    assert_eq!(member_text(&x, &oc("ses_A")), first);
+}
+
+#[cfg(unix)]
+#[test] // FX-9, S§10.4: the fixed item 8 holds the "Other machines" clause of its SessionStart
+fn opencode_fixed_item_8_holds_the_other_machines_clause() {
+    use zygo_mail_sync::registry::{write_cache, MemberCache};
+    use zygo_mail_sync::state::SyncPaths;
+    let x = mx("opencode".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    std::fs::write(&x.paths.config_file, "[mail]\nhost = \"studio\"\n\n[mail.workspace.app]\nsync = \"zygo/mail\"\n").unwrap();
+    let cache = |names: &[&str]| {
+        let c = MemberCache { hosts: [("b".to_string(), names.iter().map(|n| n.to_string()).collect())].into_iter().collect() };
+        write_cache(&SyncPaths::new(&x.paths, WS_ID).unwrap(), &c).unwrap();
+    };
+    cache(&["bob"]);
+    let base = build(&SessionView::load(&x.dir).unwrap());
+    let item = format!("Workspace mail: {ELENA}. Members: `elena, kai`. Other machines: bob@b; mail them by the full address. {MAIL_TAIL}");
+    assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\n{item}"));
+    cache(&["bob", "eve"]);
+    joined(&x);
+    assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\n{item}"));
+    assert_eq!(std::fs::read_to_string(session_start::item_path(&x.dir, "ses_A").unwrap()).unwrap(), item);
+}
+
+#[cfg(unix)]
+#[test] // FX-9 Decision 4: a text stored for the id (another request stored it first) is the item 8 of the output
+fn opencode_stored_item_8_is_used_as_it_is() {
+    let x = mx("opencode".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena"))]);
+    let base = build(&SessionView::load(&x.dir).unwrap());
+    std::fs::create_dir(x.dir.root.join("session-item")).unwrap();
+    std::fs::write(session_start::item_path(&x.dir, "ses_A").unwrap(), "STORED ITEM").unwrap();
+    assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\nSTORED ITEM"));
+}
+
+#[cfg(unix)]
+#[test] // FX-9: Claude Code is not changed; its item 8 is built at each SessionStart and nothing is stored
+fn claude_code_item_8_is_built_at_each_session_start() {
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    let base = build(&SessionView::load(&x.dir).unwrap());
+    assert_eq!(member_text(&x, &start("claude-code".parse::<Agent>().unwrap())), format!("{base}\n\n{}", item8(ELENA, "elena, kai")));
+    joined(&x);
+    assert_eq!(member_text(&x, &start("claude-code".parse::<Agent>().unwrap())), format!("{base}\n\n{}", item8(ELENA, "elena, kai, lena")));
+    assert!(!x.dir.root.join("session-item").exists());
+}
+
+#[cfg(unix)]
+#[test] // FX-9 Decision 3: an id that fails the `flag_path` rule, or no id, keeps the per-request build; nothing stored
+fn opencode_session_id_that_fails_the_rule_is_not_stored() {
+    let no_id = || {
+        HookInput::parse("opencode".parse::<Agent>().unwrap(), br#"{"input": {"model": {"providerID": "zygo", "id": "lead"}}, "output": {"system": []}}"#)
+            .unwrap()
+    };
+    let long = "a".repeat(65);
+    for input in [oc("../x"), oc(""), oc(&long), no_id()] {
+        let x = mx("opencode".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+        let base = build(&SessionView::load(&x.dir).unwrap());
+        assert_eq!(member_text(&x, &input), format!("{base}\n\n{}", item8(ELENA, "elena, kai")));
+        joined(&x);
+        assert_eq!(member_text(&x, &input), format!("{base}\n\n{}", item8(ELENA, "elena, kai, lena")));
+        assert!(!x.dir.root.join("session-item").exists());
+        assert!(!x.dir.root.join("x").exists() && !x.t.path().join("cache/sessions/x").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test] // FX-9 Decision 4: the request that loses the race (the name is taken after its read) returns the winner's text
+fn fixed_item_loser_of_a_race_returns_the_winner() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, d) = sd();
+    let mut loser = || {
+        // Another request stores its text while this one builds.
+        let mut winner = || Some("WINNER".to_string());
+        assert_eq!(session_start::fixed_item(&d, "ses_A", &mut winner).as_deref(), Some("WINNER"));
+        Some("LOSER".to_string())
+    };
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut loser).as_deref(), Some("WINNER"));
+    let mut later = || panic!("a stored item is not built again");
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut later).as_deref(), Some("WINNER"));
+    let folder = d.root.join("session-item");
+    let file = session_start::item_path(&d, "ses_A").unwrap();
+    assert_eq!(file.parent(), Some(folder.as_path()));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "the temp files are removed");
+    assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(session_start::item_path(&d, "../x"), None);
+}
+
+#[cfg(unix)]
+#[test] // FX-9 Decision 4: concurrent first requests of one session give one text
+fn fixed_item_from_threads_gives_one_text() {
+    let (_t, d) = sd();
+    let barrier = std::sync::Barrier::new(8);
+    let got: Vec<Option<String>> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let (d, barrier) = (&d, &barrier);
+                s.spawn(move || {
+                    barrier.wait();
+                    let mut build = || Some(format!("TEXT-{i}"));
+                    session_start::fixed_item(d, "ses_A", &mut build)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let stored = std::fs::read_to_string(session_start::item_path(&d, "ses_A").unwrap()).unwrap();
+    assert!(got.iter().all(|g| g.as_deref() == Some(stored.as_str())), "{got:?} vs {stored}");
+    assert_eq!(std::fs::read_dir(d.root.join("session-item")).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test] // FX-9 Decision 5, review F1 (D6): `None` stores nothing; a stored entry that is a link is not read, no line
+fn fixed_item_stores_no_none_and_reads_no_link() {
+    let (t, d) = sd();
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut || None), None);
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut || Some("NOW".into())).as_deref(), Some("NOW"));
+    std::fs::write(t.path().join("outside"), "OUTSIDE").unwrap();
+    std::os::unix::fs::symlink(t.path().join("outside"), session_start::item_path(&d, "ses_B").unwrap()).unwrap();
+    assert_eq!(session_start::fixed_item(&d, "ses_B", &mut || Some("BUILT".into())).as_deref(), Some("BUILT"));
+    assert_eq!(std::fs::read_to_string(t.path().join("outside")).unwrap(), "OUTSIDE");
+}
+
+/// The number of lines in the session log of `x`.
+#[cfg(unix)]
+fn log_lines(x: &Mx) -> usize {
+    std::fs::read_to_string(x.dir.log()).unwrap_or_default().lines().count()
+}
+/// The OpenCode member of `mx` with `elena` and `kai`, its session text and its item 8 before and after `lena` joins.
+#[cfg(unix)]
+fn two() -> (Mx, String, String, String) {
+    let x = mx("opencode".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    let base = build(&SessionView::load(&x.dir).unwrap());
+    (x, base, item8(ELENA, "elena, kai"), item8(ELENA, "elena, kai, lena"))
+}
+
+#[cfg(unix)]
+#[test] // review F1 (D6: the OpenCode call runs per model request): a bad stored entry writes no line and builds item 8
+fn opencode_bad_stored_entry_writes_no_line() {
+    let (x, base, before, after) = two();
+    std::fs::create_dir_all(session_start::item_path(&x.dir, "ses_A").unwrap()).unwrap();
+    let lines = log_lines(&x);
+    assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\n{before}"));
+    joined(&x);
+    for _ in 0..4 {
+        assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\n{after}"));
+    }
+    assert_eq!(log_lines(&x), lines, "{}", std::fs::read_to_string(x.dir.log()).unwrap_or_default());
+}
+
+#[cfg(unix)]
+#[test] // review F2: a FIFO at the stored name does not make the request wait (O_NONBLOCK); 60 s fail-safe bound
+#[ignore = "timing: asserts the request returns within a 60 s bound; run with --ignored"]
+fn opencode_fifo_at_the_stored_name_does_not_block() {
+    let (x, base, before, _) = two();
+    let path = session_start::item_path(&x.dir, "ses_A").unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    // SAFETY: `c` is a NUL-terminated path that lives for the call.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let x = std::sync::Arc::new(x);
+    let xc = x.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(member_text(&xc, &oc("ses_A")));
+    });
+    let got = rx.recv_timeout(Duration::from_secs(60)).expect("the request waited on a FIFO");
+    assert_eq!(got, format!("{base}\n\n{before}"));
+}
+
+#[cfg(unix)]
+#[test] // review F2: a stored file over MAX_ITEM (1 MiB) is not used
+fn opencode_stored_file_over_the_limit_is_not_used() {
+    let (x, base, before, _) = two();
+    let path = session_start::item_path(&x.dir, "ses_A").unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "x".repeat((1 << 20) + 1)).unwrap();
+    assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\n{before}"));
+}
+
+#[cfg(unix)]
+#[test] // review F2: a `session-item/` made before at 0755 ends at 0700
+fn opencode_store_folder_ends_at_0700() {
+    use std::os::unix::fs::PermissionsExt;
+    let (x, ..) = two();
+    let folder = x.dir.root.join("session-item");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    member_text(&x, &oc("ses_A"));
+    assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+    assert!(session_start::item_path(&x.dir, "ses_A").unwrap().is_file());
+}
+
+#[cfg(unix)]
+#[test] // review F2: mail off reads and stores nothing, also with a session id
+fn opencode_mail_off_makes_no_store() {
+    let x = mx("opencode".parse::<Agent>().unwrap(), false, true, None, &[(OWN, Some("elena"))]);
+    assert_eq!(member_text(&x, &oc("ses_A")), build(&SessionView::load(&x.dir).unwrap()));
+    assert!(!x.dir.root.join("session-item").exists());
+}
+
+#[cfg(unix)]
+#[test] // review F2: the OpenCode guard: a Claude Code payload that holds `input.sessionID` stores nothing
+fn claude_code_payload_with_a_session_id_makes_no_store() {
+    let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
+    let base = build(&SessionView::load(&x.dir).unwrap());
+    let mut input = start("claude-code".parse::<Agent>().unwrap());
+    input.raw["input"] = serde_json::json!({"sessionID": "ses_A"});
+    assert_eq!(member_text(&x, &input), format!("{base}\n\n{}", item8(ELENA, "elena, kai")));
+    joined(&x);
+    assert_eq!(member_text(&x, &input), format!("{base}\n\n{}", item8(ELENA, "elena, kai, lena")));
+    assert!(!x.dir.root.join("session-item").exists());
+}
+
+#[cfg(unix)]
+#[test] // review F5: an empty stored file is not usable: item 8 is built, with no line
+fn opencode_empty_stored_file_is_not_used() {
+    let (x, base, before, after) = two();
+    let path = session_start::item_path(&x.dir, "ses_A").unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "").unwrap();
+    let lines = log_lines(&x);
+    assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\n{before}"));
+    joined(&x);
+    assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\n{after}"));
+    assert_eq!(log_lines(&x), lines);
+}
+
+#[cfg(unix)]
+#[test] // review F6: a `session-item` that is a link to a folder is not used: built, no line, nothing written outside
+fn opencode_store_folder_that_is_a_link_is_not_used() {
+    use std::os::unix::fs::PermissionsExt;
+    let (x, base, before, after) = two();
+    let outside = x.t.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("keep"), "KEEP").unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&outside, x.dir.root.join("session-item")).unwrap();
+    let lines = log_lines(&x);
+    assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\n{before}"));
+    joined(&x);
+    assert_eq!(member_text(&x, &oc("ses_A")), format!("{base}\n\n{after}"));
+    assert_eq!(log_lines(&x), lines);
+    assert_eq!(std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o755);
+    let names: Vec<_> = std::fs::read_dir(&outside).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, [std::ffi::OsString::from("keep")]);
+}
+
+#[cfg(unix)]
+#[test] // review F7: leftover temp files with the old names (pid and counter only) do not stop the store
+fn opencode_leftover_temp_files_do_not_stop_the_store() {
+    let (x, base, before, _) = two();
+    let path = session_start::item_path(&x.dir, "ses_A").unwrap();
+    let folder = path.parent().unwrap();
+    std::fs::create_dir_all(folder).unwrap();
+    let encoded = path.file_name().unwrap().to_str().unwrap().to_string();
+    for name in ["ses_A".to_string(), encoded] {
+        for k in 0..256 {
+            std::fs::write(folder.join(format!(".{name}.{}.{k}.tmp", std::process::id())), "").unwrap();
+        }
+    }
+    let first = member_text(&x, &oc("ses_A"));
+    assert_eq!(first, format!("{base}\n\n{before}"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test] // review F8: ids that differ only in case get names that differ on a case-insensitive file system
+fn ids_that_differ_in_case_get_different_names() {
+    let (_t, d) = sd();
+    let a = session_start::item_path(&d, "ses_a").unwrap();
+    let b = session_start::item_path(&d, "ses_A").unwrap();
+    let low = |p: &std::path::Path| p.file_name().unwrap().to_str().unwrap().to_lowercase();
+    assert_ne!(low(&a), low(&b));
+    let long = session_start::item_path(&d, &"Z".repeat(64)).unwrap();
+    assert!(long.file_name().unwrap().len() <= 255);
+    assert_eq!(session_start::fixed_item(&d, "ses_a", &mut || Some("LOWER".into())).as_deref(), Some("LOWER"));
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut || Some("UPPER".into())).as_deref(), Some("UPPER"));
+    assert_eq!(std::fs::read_to_string(a).unwrap(), "LOWER");
+    assert_eq!(std::fs::read_to_string(b).unwrap(), "UPPER");
+}
+
+/// FX-44: the `session-item` folder of `d`, made at mode 0755, the path its swap hook renames it to, and a folder
+/// `outside` at mode 0755 with the one entry `keep`. The hook (one time, after the folder is opened) renames the
+/// folder and puts a link to `outside` in its place.
+#[cfg(unix)]
+fn swap_setup(t: &tempfile::TempDir, d: &SessionDir) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = d.root.join("session-item");
+    let real = d.root.join("session-item.real");
+    let outside = t.path().join("outside");
+    for f in [&folder, &outside] {
+        std::fs::create_dir(f).unwrap();
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(outside.join("keep"), "KEEP").unwrap();
+    let (f, r, o) = (folder.clone(), real.clone(), outside.clone());
+    session_start::testing::set_after_open(
+        &folder,
+        Some(std::sync::Arc::new(move || {
+            std::fs::rename(&f, &r).unwrap();
+            std::os::unix::fs::symlink(&o, &f).unwrap();
+        })),
+    );
+    (folder, real, outside)
+}
+
+#[cfg(unix)]
+#[test] // FX-44: a `session-item/` (0755) replaced by a link after it was opened: every write goes to the opened folder
+fn store_item_folder_swapped_after_open_writes_inside() {
+    use std::os::unix::fs::PermissionsExt;
+    let (t, d) = sd();
+    let (folder, real, outside) = swap_setup(&t, &d);
+    let got = session_start::fixed_item(&d, "ses_A", &mut || Some("BUILT".into()));
+    session_start::testing::set_after_open(&folder, None);
+    assert_eq!(got.as_deref(), Some("BUILT"));
+    assert!(std::fs::symlink_metadata(&folder).unwrap().file_type().is_symlink(), "the swap ran");
+    assert_eq!(std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o755);
+    let names: Vec<_> = std::fs::read_dir(&outside).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, [std::ffi::OsString::from("keep")]);
+    let name = session_start::item_path(&d, "ses_A").unwrap().file_name().unwrap().to_os_string();
+    let item = real.join(&name);
+    assert_eq!(std::fs::read_to_string(&item).unwrap(), "BUILT");
+    assert_eq!(std::fs::metadata(&item).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o700);
+    let left: Vec<_> = std::fs::read_dir(&real).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, [name], "the temp file is removed");
+}
+
+#[cfg(unix)]
+#[test] // FX-44 review 2: a non-empty file hard-linked at the item name is not read as item 8 and is not written
+fn store_item_hard_link_at_the_item_name_is_not_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let (t, d) = sd();
+    let path = session_start::item_path(&d, "ses_A").unwrap();
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    let outside = t.path().join("outside");
+    std::fs::write(&outside, "OUTSIDE").unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::hard_link(&outside, &path).unwrap();
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut || Some("BUILT".into())).as_deref(), Some("BUILT"));
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "OUTSIDE");
+    assert_eq!(std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o644);
+    assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "the temp file is removed");
+}
+
+#[cfg(unix)]
+#[test] // FX-44 CI: a store in progress (the item and its temp name, two links in the folder) is read as the item
+fn fixed_item_store_in_progress_is_read() {
+    let (_t, d) = sd();
+    let path = session_start::item_path(&d, "ses_A").unwrap();
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    let name = path.file_name().unwrap().to_str().unwrap().to_string();
+    std::fs::write(&path, "WINNER").unwrap();
+    std::fs::hard_link(&path, path.with_file_name(format!(".{name}.1.2.3.tmp"))).unwrap();
+    let mut later = || panic!("a stored item is not built again");
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut later).as_deref(), Some("WINNER"));
+}
+
+#[cfg(unix)]
+#[test] // FX-44 CI: an item with a temp-named link in the folder and a link outside it (three links) is not used
+fn fixed_item_temp_link_and_outside_link_is_not_used() {
+    let (t, d) = sd();
+    let path = session_start::item_path(&d, "ses_A").unwrap();
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    let name = path.file_name().unwrap().to_str().unwrap().to_string();
+    let outside = t.path().join("outside");
+    std::fs::write(&outside, "OUTSIDE").unwrap();
+    std::fs::hard_link(&outside, &path).unwrap();
+    std::fs::hard_link(&outside, path.with_file_name(format!(".{name}.1.2.3.tmp"))).unwrap();
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut || Some("BUILT".into())).as_deref(), Some("BUILT"));
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "OUTSIDE");
+}
+
+#[cfg(unix)]
+#[test] // FX-44 review 1: a `session-item/` replaced by a link after it was opened: the read never follows the link
+fn fixed_item_folder_swapped_before_the_read_reads_inside() {
+    let (t, d) = sd();
+    let (folder, real, outside) = swap_setup(&t, &d);
+    let name = session_start::item_path(&d, "ses_A").unwrap().file_name().unwrap().to_os_string();
+    std::fs::write(outside.join(&name), "OUTSIDE").unwrap();
+    let got = session_start::fixed_item(&d, "ses_A", &mut || Some("BUILT".into()));
+    session_start::testing::set_after_open(&folder, None);
+    assert_eq!(got.as_deref(), Some("BUILT"));
+    assert!(std::fs::symlink_metadata(&folder).unwrap().file_type().is_symlink(), "the swap ran");
+    assert_eq!(std::fs::read_to_string(real.join(&name)).unwrap(), "BUILT");
+    assert_eq!(std::fs::read_to_string(outside.join(&name)).unwrap(), "OUTSIDE");
+}
+
+#[cfg(unix)]
+#[test] // FX-44 review 1: the read after a lost store goes through the folder handle the store used
+fn fixed_item_read_after_a_lost_store_reads_inside() {
+    let (t, d) = sd();
+    let (folder, real, outside) = swap_setup(&t, &d);
+    let name = session_start::item_path(&d, "ses_A").unwrap().file_name().unwrap().to_os_string();
+    std::fs::write(outside.join(&name), "OUTSIDE").unwrap();
+    let winner = real.join(&name);
+    // Another request stores its text in the opened folder while this one builds.
+    let mut build = || {
+        std::fs::write(&winner, "WINNER").unwrap();
+        Some("LOSER".to_string())
+    };
+    let got = session_start::fixed_item(&d, "ses_A", &mut build);
+    session_start::testing::set_after_open(&folder, None);
+    assert_eq!(got.as_deref(), Some("WINNER"));
+    assert_eq!(std::fs::read_to_string(outside.join(&name)).unwrap(), "OUTSIDE");
+}
+
+#[cfg(unix)]
+#[test] // FX-44 review 3: a `session-item/` of mode 0300 (no owner read) ends at 0700 and the item is stored
+fn store_item_folder_without_owner_read_is_repaired() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, d) = sd();
+    let folder = d.root.join("session-item");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o300)).unwrap();
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut || Some("BUILT".into())).as_deref(), Some("BUILT"));
+    assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+    let path = session_start::item_path(&d, "ses_A").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "BUILT");
+    let mut later = || panic!("a stored item is not built again");
+    assert_eq!(session_start::fixed_item(&d, "ses_A", &mut later).as_deref(), Some("BUILT"));
 }

@@ -14,9 +14,9 @@ use zygo_config::repo_file::kill_group;
 use crate::identity::{valid_pane_key, valid_ws_id};
 
 use super::{
-    check_name, check_session, check_window_name, format_escape, is_gone_message, is_no_target_message, parse_version,
-    session_target, window_target, HookScope, Multiplexer, MuxError, NewSession, NewWindow, SessionAnswer, Split, BOUND,
-    PANE_FORMAT,
+    check_keys_text, check_name, check_pane, check_session, check_window_name, format_escape, is_gone_message,
+    is_no_target_message, parse_version, session_target, window_target, HookScope, Multiplexer, MuxError, NewSession,
+    NewWindow, SessionAnswer, Split, BOUND, PANE_FORMAT,
 };
 
 /// How often the runner checks for the exit.
@@ -205,6 +205,11 @@ impl Tmux {
     pub fn new(program: PathBuf, socket: Option<PathBuf>) -> Tmux { Tmux { program, socket } }
 
     pub fn socket(&self) -> Option<&Path> { self.socket.as_deref() }
+
+    /// `run-shell -b <command>` with the call bound (M§7.3 deferred wake, FX-35): the server runs `command` through
+    /// its shell as its own child and the call returns at once. tmux expands formats in `command`, so the caller
+    /// passes it with each `#` doubled (AU55).
+    pub fn run_shell_background(&self, command: &str) -> Result<(), MuxError> { self.run(&["run-shell", "-b", command]) }
 
     /// The program, then `-S <socket>` when set, then `-u` when `utf8`, with `LC_ALL=C` when `c_locale`.
     fn command(&self, c_locale: bool, utf8: bool) -> Command {
@@ -507,5 +512,22 @@ impl Multiplexer for Tmux {
     fn switch_client(&self, session: &str) -> Result<(), MuxError> {
         check_session(session)?;
         self.run(&["switch-client", "-t", &session_target(session)])
+    }
+
+    fn send_keys_literal(&self, pane: &str, text: &str) -> Result<(), MuxError> {
+        check_pane(pane)?;
+        check_keys_text(text)?;
+        // tmux reads an argument that ends in `;` as a command separator and removes one `\` before a final `;`, so
+        // one `\` before the final `;` gives the pane the exact text, `\` before it included; a `;` inside stays
+        let arg = match text.strip_suffix(';') {
+            Some(head) => format!("{head}\\;"),
+            None => text.to_string(),
+        };
+        self.run(&["send-keys", "-t", pane, "-l", "--", &arg])
+    }
+
+    fn send_enter(&self, pane: &str) -> Result<(), MuxError> {
+        check_pane(pane)?;
+        self.run(&["send-keys", "-t", pane, "Enter"])
     }
 }

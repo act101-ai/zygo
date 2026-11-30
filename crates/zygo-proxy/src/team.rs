@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Context};
 use serde::{Deserialize, Serialize};
 use zygo_config::{Config, Dialect, Facts, Marketplace, Merged, ServeToken};
+use zygo_core::file_lock::{FileLock, Mode};
 
 use crate::session::{random_token, sha256, TeamAuth};
 
@@ -26,14 +27,14 @@ pub fn append_token(config_file: &Path, label: &str, sha256_hex: &str) -> anyhow
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lock_path = dir.join(format!("{name}.lock"));
-    let lock = std::fs::OpenOptions::new()
+    let lock_file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(&lock_path)
         .with_context(|| lock_path.display().to_string())?;
-    fs4::FileExt::lock(&lock).with_context(|| lock_path.display().to_string())?;
+    let lock = FileLock::lock(lock_file, Mode::Exclusive).with_context(|| lock_path.display().to_string())?;
 
     let text = match std::fs::read_to_string(&target) {
         Ok(t) => t,

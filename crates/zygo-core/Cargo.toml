@@ -8,9 +8,16 @@ license.workspace = true
 anyhow.workspace = true
 fs4.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `preserve_order`: `ClientSpec::hook_output` writes the hook reply keys in their order (K-D3), in every build.
+serde_json = { workspace = true, features = ["preserve_order"] }
 tempfile.workspace = true
 ulid.workspace = true
+
+[dev-dependencies]
+# `span-locations`: `client_boundary` reports the line and column of each flagged literal.
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+syn.workspace = true
+toml.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

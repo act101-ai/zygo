@@ -5,6 +5,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context};
 use serde::Deserialize;
+use zygo_core::file_lock::{FileLock, Mode};
 use zygo_core::paths::Paths;
 
 use crate::check::valid_name;
@@ -42,9 +43,9 @@ pub fn approve_in(file: &Path, m: &str, p: &str, digest: &str) -> anyhow::Result
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lock_path = dir.join(format!("{name}.lock"));
-    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path)
+    let lock_file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path)
         .with_context(|| lock_path.display().to_string())?;
-    fs4::FileExt::lock(&lock).with_context(|| lock_path.display().to_string())?;
+    let lock = FileLock::lock(lock_file, Mode::Exclusive).with_context(|| lock_path.display().to_string())?;
 
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,

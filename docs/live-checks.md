@@ -1,21 +1,22 @@
 # Live checks (node N38)
 
-Checks on the real pinned agents, one dated result per check. A pinned agent version is a minimum (operator, 2026-11-21). Spec: `docs/specs/2026-11-18-zygo-design.md` §20 #16b, #21, #28, #40; §19 P1; §7.6; the N24, N25, N14, N15, N28, N33, N34, N35 notes; `docs/specs/2026-11-21-statusline-hud-design.md` H§12 (P-HUD-1, and the PRB-1 probe); `docs/specs/2026-11-20-workspaces-design.md` W§17 (node P2).
+Checks on the real pinned agents, one dated result per check. A pinned agent version is a minimum (operator, 2026-11-21). Spec: `docs/specs/2026-11-18-zygo-design.md` §20 #16b, #21, #28, #40; §19 P1; §7.6; the N24, N25, N14, N15, N28, N33, N34, N35 notes; `docs/specs/2026-11-21-statusline-hud-design.md` H§12 (P-HUD-1, and the PRB-1 probe); `docs/specs/2026-11-20-workspaces-design.md` W§17 (node P2); `docs/specs/2026-11-24-session-text-design.md` T§12.2 (P3-15); `docs/specs/2026-11-24-decision-records-design.md` D§18 (PD2, PD3); `docs/specs/2026-11-22-workspace-mail-design.md` M§14 (PM1, PM2, PM3), M§13 #12 (M12); `docs/specs/2026-11-24-mail-sync-design.md` S§20 (SP1); `docs/specs/2026-11-24-workspace-definition-design.md` R§19 (PR1, PR2).
 
 Claude Code: 2.1.328 or later
 OpenCode: 1.18.16 or later
+Codex: 0.172.0 or later
 
 ## Method
 
 - Harness: `scripts/premises/live-*.sh`, on the N2 harness (`lib.sh`, `mock_upstream.py`, `steps.py`, `hook_log.py`, `scrub.py`) plus `live.sh`. They run by hand only: no CI job and no Rust test calls them, and `run-all.sh` does not.
 - Setup, once per shell: `cargo build -p zygo --release` (the scripts use `target/release/zygo`; a debug build misses the 200 ms secret-redaction deadline on an interactive Claude Code body and answers 503: `sh scripts/premises/live-deadline.sh`, mock upstream, 2026-11-19, `fixtures/claude-code/live/deadline-debug.json` shows the first `main` request at 503 after 210 ms, then a second `main` request at 200 after 80 ms, and `fixtures/claude-code/live/deadline-release.json` the same `main` request at 200 after 15 ms), then Claude Code 2.1.328 or later first on `PATH` (the commands below link 2.1.328): `export N2_SCRATCH=$(mktemp -d)`; `mkdir -p "$N2_SCRATCH/bin" && ln -sf ~/.local/share/claude/versions/2.1.328 "$N2_SCRATCH/bin/claude" && export PATH="$N2_SCRATCH/bin:$PATH"` (when that version is gone: `npm install --prefix "$N2_SCRATCH/npm" @anthropic-ai/claude-code@2.1.328` and link `"$N2_SCRATCH/npm/node_modules/.bin/claude"`). Each script stops unless `claude --version` and `opencode --version` are at or above the minimum versions above.
-- Isolation: every run except #28, the passthrough parts of P-HUD-1, the Claude Code sessions of PRB-1 and part `c5l` of P2 (the real `HOME` and the caller's Claude Code config folder) gets a temporary `HOME` (`CLAUDE_CONFIG_DIR`, `XDG_*` under it), `ZYGO_CONFIG` = the run's own config file, and an environment emptied of every variable except the provider keys the check names. The P2 tmux panes are an exception: they get the temporary `HOME` and an emptied environment, but no `ZYGO_CONFIG`, since no zygo runs in them. The Claude Code panes get `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` under that `HOME` and no `XDG_STATE_HOME`, and they pass `ANTHROPIC_BASE_URL` (the mock), the dummy `ANTHROPIC_API_KEY`, `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` and `DISABLE_AUTOUPDATER=1`. The OpenCode TUI pane gets `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` under that `HOME`, `OPENCODE_DISABLE_AUTOUPDATE=1` and the plugin's log path, and reaches the mock through its config file. The P2 print-mode runs on the mock and the OpenCode commands use the isolated environment of this bullet, the print-mode runs with the mock URL, the dummy key and `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` added. Auto-update is off (`DISABLE_AUTOUPDATER`, `OPENCODE_DISABLE_AUTOUPDATE`).
-- Upstream per row: **mock** = `mock_upstream.py` behind zygo, answering only a dummy key built at run time, with authored replies (not model output); the P2 parts other than `c5l` point the agents at the mock directly, with no zygo between (PW7's API error: an upstream of the script that answers HTTP 400); **real** = the vendor API with the owner's key; #28, P-HUD-1 (all parts but C7, which uses the mock), PRB-1 and part `c5l` of P2 use the claude.ai login Claude Code already stores; N35-D reaches GitHub only.
+- Isolation: every run except #28, the passthrough parts of P-HUD-1, the Claude Code sessions of PRB-1, part `c5l` of P2 and M12 (the real `HOME` and the caller's Claude Code config folder) gets a temporary `HOME` (`CLAUDE_CONFIG_DIR`, `XDG_*` under it), `ZYGO_CONFIG` = the run's own config file, and an environment emptied of every variable except the provider keys the check names. The P2 tmux panes are an exception: they get the temporary `HOME` and an emptied environment, but no `ZYGO_CONFIG`, since no zygo runs in them. The Claude Code panes get `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` under that `HOME` and no `XDG_STATE_HOME`, and they pass `ANTHROPIC_BASE_URL` (the mock), the dummy `ANTHROPIC_API_KEY`, `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` and `DISABLE_AUTOUPDATER=1`. The OpenCode TUI pane gets `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` under that `HOME`, `OPENCODE_DISABLE_AUTOUPDATE=1` and the plugin's log path, and reaches the mock through its config file. The P2 print-mode runs on the mock and the OpenCode commands use the isolated environment of this bullet, the print-mode runs with the mock URL, the dummy key and `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` added. Auto-update is off (`DISABLE_AUTOUPDATER`, `OPENCODE_DISABLE_AUTOUPDATE`). The PR1, PR2 run uses a temporary `HOME` with no `CLAUDE_CONFIG_DIR` in the tmux server and zygo environment (so the `ctl` member gets the default folder of that `HOME`), `ZYGO_CONFIG` = the run's own file, `HTTPS_PROXY` = the TLS recorder on loopback, `SSL_CERT_FILE` = a CA made for the run only, `GIT_CONFIG_GLOBAL` = a run-local git config with `GIT_CONFIG_NOSYSTEM=1`, and `GIT_SSH_COMMAND`, `GIT_SSH` and the `ssh` on its `PATH` = wrappers that log and exit 1 (ssh finds its folder from the passwd entry, not from `HOME`).
+- Upstream per row: **mock** = `mock_upstream.py` behind zygo, answering only a dummy key built at run time, with authored replies (not model output); the P2 parts other than `c5l` point the agents at the mock directly, with no zygo between (PW7's API error: an upstream of the script that answers HTTP 400); **real** = the vendor API with the owner's key; #28, P-HUD-1 (all parts but C7, which uses the mock), PRB-1, part `c5l` of P2 and M12 use the claude.ai login Claude Code already stores; N35-D reaches GitHub only; **recorder** (PR1, PR2) = `tls_recorder.py` in place of `api.anthropic.com:443` (zygo's passthrough upstream reaches it through `HTTPS_PROXY` and trusts it through `SSL_CERT_FILE`), which records the sha256 prefix of each `Authorization` value and forwards `/v1/messages` to the mock with the dummy key; the logins are synthetic; nothing leaves the machine in that run, enforced by the environment (proxy variables, git config, ssh wrappers), not by a network sandbox.
 - Keys: only in the environment, read at a hidden prompt; never on a command line, never in a file. zygo reads them as `env:` references; the strict and effort checks hand them to `curl` on stdin (`-H @-`). An interactive (tmux) run refuses to start when a key is named.
-- Cleanup: each script removes its scratch tree (raw requests, hook logs, panes, debug files, usage copies) on exit, after the scrubbed fixtures are written. The traps (EXIT, INT, TERM, HUP, PIPE) also kill the mock and web servers, the background processes and tmux sessions the script started, and the whole process group of a command under the wall-clock bound; tmux targets are exact (`=name`), and a session the script did not start is left alone. These older cleanup paths were tested under `dash`: `dash scripts/premises/live-selftest.sh` (local only, no agent, no key) checks Ctrl-C, TERM and HUP during a bounded command, the `--scan-only` failure cases of #28 (links outside the zygo dirs, the strict liveness probe), the scan cases below, and the tmux targets on a private tmux server. It puts stub `claude`, `opencode` and `zygo` programs first on `PATH` and a dead loopback port in `MOCK_URL`, and stops unless the stubs resolve, so it cannot start a real agent; run it only on the scripts of the same checkout, never on older versions. The node PRB-2 changes ran under bash only (`dash` was not installed): the minimum-version rule (`sh scripts/premises/ver_test.sh`), and the scratch dir that `lib.sh` makes, removed after exit 0 and kept after an error, INT, TERM, HUP or PIPE, also through `live_end`, with a failed removal named on stderr (`sh scripts/premises/lib_test.sh`).
-- Fixtures pass `scrub.py` (run paths, home, user name, host name, e-mail addresses, header credentials and plain-text `x-api-key` values, bearer words, key forms, organization and project ids, zygo tokens, GitHub tokens, JWTs, Windows user paths, names with spaces included); `python3 -I scripts/premises/scrub_test.py` tests each rule. `scripts/check-premises.sh` scans `fixtures/`, the live scripts and their helpers, this file, and the spec and conformance lines that name N38. Keys, ids, tokens, the user name and host names are also found right after a JSON backslash escape (`\n`, `\t`, `\uXXXX`) in nested JSON text; host names come from `hostname` and, on macOS, `scutil` (`LocalHostName`, `ComputerName`); a host name shorter than 4 characters or `localhost` is skipped with a note.
+- Cleanup: each script removes its scratch tree (raw requests, hook logs, panes, debug files, usage copies) on exit, after the scrubbed fixtures are written; `live-mail.sh --m12` with `N2_SCRATCH` set keeps `<N2_SCRATCH>/live-<pid>`, with the raw record `ml-rec/M12.out` and the run folder `m12`, and the transcripts of alpha and beta stay in that Claude Code config's `projects` folder. The traps (EXIT, INT, TERM, HUP, PIPE) also kill the mock and web servers, the background processes and tmux sessions the script started, and the whole process group of a command under the wall-clock bound; tmux targets are exact (`=name`), and a session the script did not start is left alone. These older cleanup paths were tested under `dash`: `dash scripts/premises/live-selftest.sh` (local only, no agent, no key) checks Ctrl-C, TERM and HUP during a bounded command, the `--scan-only` failure cases of #28 (links outside the zygo dirs, the strict liveness probe), the scan cases below, and the tmux targets on a private tmux server. It puts stub `claude`, `opencode` and `zygo` programs first on `PATH` and a dead loopback port in `MOCK_URL`, and stops unless the stubs resolve, so it cannot start a real agent; run it only on the scripts of the same checkout, never on older versions. The node PRB-2 changes ran under bash only (`dash` was not installed): the minimum-version rule (`sh scripts/premises/ver_test.sh`), and the scratch dir that `lib.sh` makes, removed after exit 0 and kept after an error, INT, TERM, HUP or PIPE, also through `live_end`, with a failed removal named on stderr (`sh scripts/premises/lib_test.sh`).
+- Fixtures pass `scrub.py` (run paths, home, user name, host name, e-mail addresses, header credentials and plain-text `x-api-key` values, bearer words, key forms, organization and project ids, zygo tokens, GitHub tokens, JWTs, Windows user paths, names with spaces included); `python3 -I scripts/premises/scrub_test.py` tests each rule. `scripts/check-premises.sh` scans `fixtures/`, the folder `scripts/premises/live`, the files `scripts/premises/live*.sh` (the live scripts and `live.sh`), this file, and the spec and conformance lines that name N38 (its user-name scan also reads `docs/premises.md`); the other helpers in `scripts/premises/` (`lib.sh`, `workspace_lib.sh`, the `*.py` files) are not in its scope. The PR1, PR2 helpers (`tls_recorder.py`, `tls_recorder_test.py`, `pool_analyze.py`, `pool_analyze_test.py`) were checked by a manual scan in the run of 2026-11-27, with no hit: from `scripts/premises`, `grep -nE "sk-ant""-|Bearer [A-Za-z0-9]|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}|/Users[/]|/home/[a-z]" <the four files>` and `grep -niwE "$(id -un)|$(hostname)" <the four files>`. Keys, ids, tokens, the user name and host names are also found right after a JSON backslash escape (`\n`, `\t`, `\uXXXX`) in nested JSON text; host names come from `hostname` and, on macOS, `scutil` (`LocalHostName`, `ComputerName`); a host name shorter than 4 characters or `localhost` is skipped with a note.
 
-## Owner-run checks
+## Provider-key checks
 
 Each needs a provider key. Enter keys at a hidden prompt, never as a literal on the command line:
 
@@ -33,7 +34,7 @@ Then, from the checkout, after the setup above (each prints `LIVE <id> <result> 
 
 Spend bounds and cost estimates (prices from `crates/zygo-config/data/catalog.toml`, per million tokens; Claude Code's own prompt and tools are taken as about 20,000 tokens a request; no prompt caching counted, so the real cost is lower):
 
-| Owner script | Bound | Estimate |
+| Live check | Bound | Estimate |
 |---|---|---|
 | `live-window.sh` | `--max-turns 4` and 600 s per run (two runs) | `claude-haiku-5-5` ($0.10 input, $0.50 output): about 250,000 input and 10,000 output tokens, about $0.03 |
 | `live-16b.sh` | lead `--max-turns 3`; 26 subagent turns (one per file); 1800 s | the owner's model: about 1,800,000 input tokens (the subagent's context grows to the 128,000 limit over about 24 turns, then a few short turns after compaction) and 10,000 output tokens; about $3.70 at $2.00/$10.00 (the price of `gpt-6.2-sol`) |
@@ -145,6 +146,513 @@ PATH="$HOME/.opencode/bin:$PATH" sh scripts/premises/live-attribution.sh [login 
 - Tools: `Write`, and `Bash` only for `git add` and `git commit` (no `--yolo`). Spend: at most 8 turns on haiku in each of the two sign-in runs (the `bare` run stops before its first request).
 - It prints one `LIVE <id> pass|fail|recorded (agent <version>): …` line for each of FIX21-LOGIN, FIX21-BARE-ZYGO, FIX21-BARE and FIX21-MOCK, and writes `fixtures/claude-code/live/fix21-login.json`, `fix21-bare.json` and `fix21-mock.json`.
 
+## LC-CX1 (Codex update notice)
+
+K§6.3.7 PC16, K§6.5.4. No script yet. Owner-run only, never by an agent and never in CI. No key and no login: the check reads Codex's own update notice, not a model reply. The owner does these steps, in this order:
+
+1. Make a scratch folder, and set `HOME` and `CODEX_HOME` to folders in it (as `codex_env` in `scripts/premises/lib.sh` does), so `~/.codex` is never read. Touch a stamp file before the run.
+2. Do not run `codex login`, and give no real token: the provider key, if any, is the dummy key of the mock.
+3. Run the same steps with a stub `codex` first on `PATH` (a script that prints its `HOME`, `CODEX_HOME` and proxy variables and exits), to see the isolation before the real Codex starts.
+4. Set `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` to `scripts/premises/mock_upstream.py`, which refuses and records each `CONNECT` (`connect.txt`). The one exception for this check: real network to the release host `api.github.com` (port 443), which PC16 inferred as Codex's release source. It is the only allowed external host; every other host stays refused.
+5. Before the run, `pgrep` finds no Codex or `codex app-server` process and no Codex daemon socket. Start the TUI with no `check_for_update_on_startup` key, against a Codex older than the newest release; record the notice text. After the run, `find ~/.codex -newer <stamp>` prints nothing, and no Codex, app-server, mock or daemon process of the run is left running.
+6. Scrub what is kept with `scrub.py`, then run the privacy grep on it: the user name, a macOS home or temporary path (the forms of the `macOS home path` and `temporary path` scans of `scripts/check-premises.sh`), `Mac OS`, a timezone region (`America/`), the scratch folder path; then `python3 -I scripts/premises/rescrub_codex.py --check codex` and `N2_FORBIDDEN_NAMES=<user name> sh scripts/check-premises.sh`.
+
+Pass: the TUI shows Codex's update notice; `connect.txt` names no external host but `api.github.com`.
+
+## P3-15 (session text after a compaction and in subagents)
+
+Node SX-8; `docs/specs/2026-11-24-session-text-design.md` T§12.2 (ST1, ST2, ST3, ST4 of T§12.1). The text below is a copy of T§12.2; T§12.2 is the authority, and a change there is copied here. Results go to the `docs/premises.md` "Results" table (rows ST1 to ST4) as T§12.1 "How a result enters the repository" says, and a dated row goes to the "Results" table of this file, as for the other checks.
+
+Run on your own machine with your normal Claude Code and OpenCode logins. It runs no zygo and no CI job; from this repository it uses only `scripts/premises/scrub.py`. Claude Code runs once in print mode on Haiku with no compaction: about 5 model requests, about 80,000 input tokens in all (each request sends the whole context again; most of it is a cache read). OpenCode runs three short turns and one compaction on the models you pick.
+
+What it leaves on your machine, and how to remove it (step 8): Claude Code writes its transcripts to `~/.claude/projects/<folder name>/`, and it can add an entry for the scratch folder to `~/.claude.json`; OpenCode keeps the scratch session in its own data folder. It does not load your user settings or MCP servers (`--setting-sources project,local`, `--strict-mcp-config`), and it does not change your config files.
+
+**Claude Code (ST1, ST2)**
+
+1. Make a scratch folder with the probe hook, its settings file and a one-agent plugin:
+
+```sh
+S=$(mktemp -d "${TMPDIR:-/tmp}/p315.XXXXXX") && cd "$S" && git init -q
+cat > probe.py <<'EOF'
+import json, sys
+d = json.load(sys.stdin)
+open(sys.argv[1], "a").write(json.dumps(d) + "\n")
+ev = d.get("hook_event_name", "")
+if ev in ("SessionStart", "SubagentStart"):
+    who = "sub" if "agent_id" in d else "main"
+    tag = "CANARY-%s-%s-%s" % (ev, d.get("source", "na"), who)
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": ev, "additionalContext": "\n" + tag}}))
+EOF
+H="python3 -I $S/probe.py $S/hooks.jsonl"
+E='[{"hooks":[{"type":"command","command":"'"$H"'"}]}]'
+printf '{"hooks":{"SessionStart":%s,"SubagentStart":%s}}\n' "$E" "$E" > settings.json
+mkdir -p plug/p315/.claude-plugin plug/p315/agents
+printf '{"name":"p315","version":"0.0.1"}\n' > plug/p315/.claude-plugin/plugin.json
+printf -- '---\nname: probe\ndescription: Replies DONE.\n---\nReply with the word DONE and nothing else.\n' > plug/p315/agents/probe.md
+echo "$S"
+```
+
+2. Run Claude Code once. It waits for each subagent (no background subagents, no fork mode) and exits after its reply:
+
+```sh
+cd "$S" && CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 CLAUDE_CODE_FORK_SUBAGENT=0 claude -p --model haiku --setting-sources project,local --strict-mcp-config --settings "$S/settings.json" --plugin-dir "$S/plug/p315" "Call the general-purpose subagent with the task 'Reply with the word DONE.' and wait for its result. Then call the p315:probe subagent with the task 'Reply with the word DONE.' and wait for its result. Then reply with both results."
+```
+
+3. Read the evidence from the subagent transcripts (`~/.claude/projects/<project>/<session>/subagents/agent-<id>.jsonl`, https://code.claude.com/docs/en/sub-agents). Only entries that are not `assistant` entries count, so a model's own words are never evidence:
+
+```sh
+python3 -I - "$S/hooks.jsonl" > "$S/evidence.txt" <<'EOF'
+import json, os, sys
+hooks = [json.loads(l) for l in open(sys.argv[1])]
+main = next(h for h in hooks if h.get("hook_event_name") == "SessionStart" and "agent_id" not in h)
+base = main["transcript_path"][: -len(".jsonl")]
+for h in hooks:
+    if h.get("hook_event_name") != "SubagentStart":
+        continue
+    p = os.path.join(base, "subagents", "agent-%s.jsonl" % h["agent_id"])
+    kinds = []
+    if os.path.exists(p):
+        for line in open(p):
+            e = json.loads(line)
+            if e.get("type") != "assistant" and "CANARY-SubagentStart" in line:
+                kinds.append(str(e.get("type")))
+    print(h.get("agent_type"), "transcript" if os.path.exists(p) else "no-transcript", "canary:" + (",".join(kinds) or "none"))
+EOF
+cat "$S/evidence.txt"
+```
+
+**OpenCode (ST3, ST4)**
+
+4. Pick two different model ids of one OpenCode provider, `MAIN` and `SUB` (for example a Sonnet id and a Haiku id). `small_model` is set to `MAIN`, so a title request cannot look like a subagent request. Make the probe plugin and start OpenCode in the scratch folder:
+
+```sh
+mkdir -p "$S/oc/plugins" && cat > "$S/oc/plugins/probe.js" <<'EOF'
+import { appendFileSync } from "node:fs";
+const put = (o) => { try { appendFileSync(process.env.P315_LOG, JSON.stringify({ t: Date.now(), ...o }) + "\n"); } catch {} };
+export const P315 = async () => ({
+  "experimental.chat.system.transform": async (input) => put({ hook: "transform", model: input?.model?.id, session: input?.sessionID ?? null, keys: Object.keys(input ?? {}).sort() }),
+  "experimental.session.compacting": async (input) => put({ hook: "compacting", session: input?.sessionID ?? null, keys: Object.keys(input ?? {}).sort() }),
+});
+EOF
+cd "$S" && P315_LOG="$S/oc.jsonl" OPENCODE_CONFIG_DIR="$S/oc" OPENCODE_CONFIG_CONTENT='{"small_model":"<provider>/<MAIN>","agent":{"general":{"model":"<provider>/<SUB>"}}}' opencode -m <provider>/<MAIN>
+```
+
+5. Type: `Use the general subagent to read probe.py and tell me its first line.` Wait until its answer is shown. Type `/compact` and wait until the summary is shown. Type `Reply OK.` and wait for the reply. Exit OpenCode.
+
+**Capture**
+
+6. From the checkout of this repository:
+
+```sh
+python3 -I scripts/premises/scrub.py "$S" "$S/hooks.jsonl" > fixtures/claude-code/live/st-hooks.jsonl
+cp "$S/evidence.txt" fixtures/claude-code/live/st-evidence.txt
+python3 -I scripts/premises/scrub.py "$S" "$S/oc.jsonl" > fixtures/opencode/live/st-transform.jsonl
+claude --version; opencode --version
+```
+
+7. Send the three files, the two version lines, the MAIN and SUB model ids chosen in step 4, and whether the subagent's answer was shown in step 5 (yes or no) to the lead.
+
+8. Remove what the check left. Close every Claude Code session first, because `~/.claude.json` is shared:
+
+```sh
+rm -rf ~/.claude/projects/*p315*
+cp ~/.claude.json ~/.claude.json.bak-p315
+python3 -I -c 'import json,os; p=os.path.expanduser("~/.claude.json"); d=json.load(open(p)); r=[k for k in list(d.get("projects",{})) if "p315" in k]; [d["projects"].pop(k) for k in r]; json.dump(d,open(p,"w"),indent=2); print("removed", r)'
+rm -rf "$S"
+```
+
+Once Claude Code starts normally, delete `~/.claude.json.bak-p315`.
+
+The OpenCode session stays in OpenCode's data folder; delete it from OpenCode's session list if you want it gone.
+
+**Reading the result** (the lead, `docs/specs/2026-11-24-session-text-design.md` T§12.1 "How a result enters the repository"):
+
+- ST1 verified: the `general-purpose` line of `st-evidence.txt` says `transcript` and `canary:` with at least one entry. ST1 failed: it says `transcript` and `canary:none`. `no-transcript`: not decided; no row.
+- ST2: the same for the `p315:probe` line.
+- ST3 verified: `st-transform.jsonl` holds a `transform` line with model `MAIN` after the `compacting` line, with the same `session` when both lines have one. Failed: no such line, while the log shows the `Reply OK.` turn ran (a `transform` line before the `compacting` line exists).
+- ST4 verified: it holds a `transform` line with model `SUB`. Failed: none, while the subagent's answer was shown in step 5.
+- The `keys` lists go into the rows as information; they change no behavior in the session-text spec.
+- Last run: 2026-11-25, Claude Code 2.1.332, OpenCode 1.18.16: ST1, ST2, ST3 and ST4 verified. Run by the lead session, not the operator (operator decision, 2026-11-25); OpenCode ran through `zygo opencode --profile glm` (MAIN `zygo/lead`, SUB `zygo/code`), not as block 4 says ("It runs no zygo"; `small_model` = MAIN). Rows: `docs/premises.md` ST1 to ST4, and row P3-15 below; node record `docs/work/phase3/nodes/SX-9.md` (`## Result`, Deviation).
+
+## Mail premises (node ML-17)
+
+Node ML-17 (script: node ML-16); `docs/specs/2026-11-22-workspace-mail-design.md` M§14 (PM1, PM2, PM3). From the checkout, with tmux 3.2 or later, `jq`, `python3` and `perl`, and `claude` and `opencode` on `PATH` at or above the pinned versions (the caller adds the OpenCode folder to `PATH`). No login is read. Network needed: OpenCode fetches its provider package from the package registry into the temporary `HOME`.
+
+```sh
+N2_SCRATCH=/tmp/ml17-pm sh scripts/premises/live-mail.sh --pm
+```
+
+- It prints one `LIVE <id> verified|failed (agent <versions>): …` line for each of PM1, PM2 and PM3, also appended to `$N2_SCRATCH/results.txt`, and at the end of the run copies `fixtures/claude-code/mail/pm1.txt`, `pm2.txt`, `pm3.txt` and `fixtures/opencode/mail/pm2.txt`, `pm3.txt` into the checkout, a failed line included. Exit status: 0, the run finished (a failed line does not change it); 3, a request at the mock carried a credential other than the dummy key (the mock writes `ABORT` and stops); 1, a tool or agent is missing or below its minimum version, a path holds a quote or a space, the tmux socket path is longer than 100 characters (set `TMPDIR` to a short folder), or the fixtures could not be copied to the repository; 2, a usage error; 129, 130, 141 or 143 after a signal.
+- Each agent runs in a 200 x 50 pane of a tmux server of the script's own (`-S <socket in a private folder>`, `-f /dev/null`); text is typed with `send-keys -l`, then `Enter` 0.5 s later. Every part uses a temporary `HOME`, the dummy key and the mock upstream, with no zygo between. PM1: Claude Code with a probe MCP server (`scripts/premises/mcp_probe.py`) and a `Stop` hook that answers `decision: block` once. PM2 and PM3, Claude Code: `--tools ""`, with `SessionStart` and `UserPromptSubmit` hooks that return `additionalContext` lines, then the wake line typed into the idle pane. PM2 and PM3, OpenCode: the TUI with a probe plugin that pushes a mail line in `experimental.chat.system.transform`, then the wake line typed into the idle pane.
+- Bounds. Claude Code panes: 60 s for each session start (the first `SessionStart` input; the folder trust question is answered yes), then a 3 s pause. PM1: 60 s for the first `Stop` input, 5 s for its hook output, then 60 s each for the request with the block reason, the `PostToolUse` input of the probe tool, the request with the tool result and the second `Stop` input. PM2 and PM3, Claude Code: 60 s for a `Stop` input after the wake line (a timeout is note 2.4). OpenCode pane: 60 s for the plugin's first event, a 5 s pause, then 90 s for a request with the wake line. 5 s for each pane program to end after SIGTERM, then SIGKILL.
+- Side effects: the scratch folder. With `N2_SCRATCH` set, `<N2_SCRATCH>/live-<pid>` stays, with the raw records (`ml-rec/PM<n>.out`, `ml-rec/PM<n>-oc.out`), the temporary `HOME`s, the recorded requests, the hook logs and the pane text, and `<N2_SCRATCH>/results.txt` keeps each `LIVE` line. Without `N2_SCRATCH`, `lib.sh` makes a temporary folder and deletes it, raw output included, after exit 0 (it keeps and names it after any other exit). Nothing under the real `HOME` is written. The traps end the private tmux server, the mock and every agent and helper process, and remove the private folder (`${TMPDIR:-/tmp}/zm.XXXXXX`).
+- Last run: 2026-11-25, macOS, Claude Code 2.1.332, OpenCode 1.18.16, tmux 3.8: PM1, PM2 and PM3 verified. Rows: `docs/premises.md` PM1 to PM3.
+
+## PD2, PD3 (decision records premises)
+
+Node DR-15; `docs/specs/2026-11-24-decision-records-design.md` D§18 PD2, PD3; D§9.2; D§8.4.
+
+**Design.** One print-mode Claude Code run proves both premises. The upstream is `scripts/premises/mock_upstream.py`: its authored replies make the main loop call `mcp__zygo__work_verdict` twice. Call 1 is small (`discard`). Call 2 is the PD2 object: exactly 262,144 bytes of compact UTF-8 JSON (`ARGS_MAX`, `crates/zygo-mcp/src/tools/work.rs:37`; D§9.2), schema-valid, with 256 `dispositions`, quotes, backslashes, tabs, newlines and non-ASCII text. The mock streams call 2 the way the real API streams a large tool input: as many `input_json_delta` events of at most 512 bytes each, split on character boundaries (`split.py` below; `scripts/premises/sse.py` writes the other events). The MCP server is a stub stdio server named `zygo` (`stub.py` below). It lists `work_verdict` with zygo's description and input schema (`work.rs:72`, `:176-196`), writes each `tools/call` line to a file exactly as received, and records nothing else. A `PreToolUse` hook on `mcp__zygo__work_verdict` (the matcher zygo registers, `crates/zygo-launch/src/claude_code.rs:484`) runs `scripts/premises/hook_log.py`, which saves each hook input.
+- PD2 is `verified` when the arguments of call 2 that the stub received, written as compact JSON, are byte-equal to the 262,144 bytes that the mock sent, and the raw `tools/call` line that the stub received holds those 262,144 bytes unchanged (`raw_line_holds_sent_bytes` in `verify.py`). zygo measures the same compact form (`serde_json::to_vec`, `work.rs:201`).
+- PD3 is `verified` when both `PreToolUse` inputs (both main-loop calls) have no `agent_id` key. zygo's hook takes the key's presence as "subagent" (`crates/zygo-core/src/hook.rs:35`) and denies only then (`crates/zygo-work/src/hooks.rs:184-185`).
+
+**Why a mock and not the real API.** On this machine, `claude auth status` with a temporary `HOME` and `CLAUDE_CONFIG_DIR` gave `"loggedIn": false, "authMethod": "none"` (Claude Code 2.1.332, 2026-11-25). Thus `claude -p` with an isolated `HOME` cannot use the claude.ai login. Both premises concern only Claude Code: the path from an API `tool_use` block to the MCP server (PD2), and the hook input that Claude Code builds (PD3). Neither depends on the model, so authored replies are enough. The run uses no login and no key.
+
+**What the run touches.**
+- Reads: the Claude Code binary on `PATH`, and the repository's `scripts/premises/` files.
+- Writes: only `/private/tmp/dr15-live/`. Step L4 also writes the two scrubbed fixtures into this worktree.
+- Isolation: `env -i` with a temporary `HOME`, `CLAUDE_CONFIG_DIR` and `XDG_*`. `--strict-mcp-config` and `--settings` take only the run's files, and there are no managed settings (L1 checks).
+- Network: the API goes to the mock on 127.0.0.1 with the dummy key. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1` stop other traffic. The mock stops the run and writes `rec/ABORT` if any other credential arrives (`mock_upstream.py:125-134`).
+- zygo: no zygo process runs, so no verdict reaches any `usage.db` or session ledger.
+- The operator's state: the run does not touch the claude.ai login, `~/.claude.json`, or the lead's config folder. L4 checks that no transcript for the run is in the real config folders.
+
+**Spend.** No real-API run. Model: none (the mock sends authored replies). Turn bound: `--max-turns 4` (3 assistant turns are scripted). Cost: $0. Wall-clock bound: the Bash tool timeout of 300,000 ms on L3.
+
+L1. Preflight:
+
+```sh
+cd "$(git rev-parse --path-format=absolute --git-common-dir)/../.worktrees/phase3/DR-15-node" && test "$(git branch --show-current)" = phase3/DR-15--DR-15 && v=$(claude --version | awk '{print $1}') && echo "claude $v" && sh -c '. scripts/premises/ver.sh && ver_ge "$1" 2.1.328' sh "$v" && command -v python3 jq && test ! -e /private/tmp/dr15-live && test ! -e "/Library/Application Support/ClaudeCode/managed-settings.json" && echo "preflight ok"
+```
+
+Check: the output prints `claude <version>` (2.1.328 or later; the pinned version is a minimum), two tool paths and `preflight ok`. The shell is now in the worktree, and L2-L4 use it as `W`.
+
+L2. Build the run folder (writes only `/private/tmp/dr15-live`):
+
+```sh
+W=$(git rev-parse --show-toplevel) && D=/private/tmp/dr15-live && PY=$(command -v python3) && mkdir "$D" && mkdir -p "$D/home/.claude" "$D/home/.config" "$D/home/.local/share" "$D/home/.cache" "$D/repo" "$D/rec" "$D/hooks" "$D/mcp" "$D/sse" "$D/payload" "$D/out" && claude --version > "$D/version.txt" && git -C "$D/repo" init -q && git -C "$D/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init || { echo "L2 run folder failed"; false; }
+cat > "$D/gen.py" <<'EOF'
+"""gen.py <dir>: the PD2 and PD3 work_verdict arguments as compact UTF-8 JSON (DR-15)."""
+import json, os, sys
+
+ARGS_MAX = 262144  # crates/zygo-mcp/src/tools/work.rs ARGS_MAX (D§9.2: 256 KiB)
+CLASSES = ["none", "acceptance", "security", "irreversible", "contract", "spec", "rule"]
+KINDS = ["fixed", "rejected", "recorded"]
+
+
+def compact(o):
+    return json.dumps(o, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def text(seed, n):
+    unit = "dr15 %s é✂ \"q\" \\ \t|\n" % seed
+    return (unit * (n // len(unit) + 1))[:n]
+
+
+rows = []
+for i in range(256):
+    kind = KINDS[i % 3]
+    e = {"finding": text("f%03d" % i, 200), "class": CLASSES[i % 7], "disposition": kind}
+    if kind == "fixed":
+        e["commit"] = "%040x" % (i + 1)
+    elif kind == "rejected":
+        e["reason"] = text("r%03d" % i, 1000)
+    else:
+        e["record"] = "DDR-%026d" % i
+    rows.append(e)
+big = {"unit": "phase3:DR-15:probe", "round": 1, "verdict": "keep", "findings": "",
+       "head": "a" * 40, "base": "b" * 40, "dispositions": rows}
+pad = ARGS_MAX - len(compact(big))
+assert pad > 0, pad
+big["findings"] = ("pd2 padding " * (pad // 12 + 1))[:pad]
+data = compact(big)
+assert len(data) == ARGS_MAX, len(data)
+small = {"unit": "phase3:DR-15:probe", "round": 1, "verdict": "discard", "findings": "dr15 pd3 probe"}
+open(os.path.join(sys.argv[1], "big.json"), "wb").write(data)
+open(os.path.join(sys.argv[1], "small.json"), "wb").write(compact(small))
+print("big.json %d bytes, small.json %d bytes" % (len(data), len(compact(small))))
+EOF
+cat > "$D/split.py" <<'EOF'
+"""split.py <input json> <max bytes>: reads one sse.py tool reply on stdin and writes it with its single
+input_json_delta replaced by many, each partial_json at most <max bytes> of UTF-8, cut on character boundaries (DR-15)."""
+import json, sys
+
+text = open(sys.argv[1], "rb").read().decode("utf-8")
+limit = int(sys.argv[2])
+chunks, cur, size = [], [], 0
+for ch in text:
+    n = len(ch.encode("utf-8"))
+    if size + n > limit:
+        chunks.append("".join(cur))
+        cur, size = [], 0
+    cur.append(ch)
+    size += n
+if cur:
+    chunks.append("".join(cur))
+assert "".join(chunks) == text
+out = []
+for ev in sys.stdin.read().split("\n\n"):
+    if not ev.strip():
+        continue
+    name, data = ev.split("\n", 1)
+    d = json.loads(data[len("data: "):])
+    if d.get("type") == "content_block_delta" and d["delta"].get("type") == "input_json_delta":
+        for c in chunks:
+            e = {"type": "content_block_delta", "index": d["index"], "delta": {"type": "input_json_delta", "partial_json": c}}
+            out.append("%s\ndata: %s\n\n" % (name, json.dumps(e)))
+    else:
+        out.append(ev + "\n\n")
+sys.stdout.write("".join(out))
+EOF
+cat > "$D/stub.py" <<'EOF'
+"""stub.py <log dir>: stdio MCP server named zygo in the run's --mcp-config; one tool, work_verdict, with zygo's
+input schema (crates/zygo-mcp/src/tools/work.rs). Saves each tools/call line as received; records nothing else."""
+import json, os, sys
+
+REV = {"type": "string", "pattern": "^[0-9a-f]{7,64}$"}
+SCHEMA = {"type": "object", "properties": {
+    "unit": {"type": "string"},
+    "round": {"type": "integer", "minimum": 1},
+    "verdict": {"type": "string", "enum": ["keep", "discard", "rework"]},
+    "findings": {"type": "string"},
+    "head": REV,
+    "base": REV,
+    "dispositions": {"type": "array", "maxItems": 256, "items": {"type": "object", "properties": {
+        "finding": {"type": "string", "minLength": 1, "maxLength": 200},
+        "class": {"type": "string", "enum": ["none", "acceptance", "security", "irreversible", "contract", "spec", "rule"]},
+        "disposition": {"type": "string", "enum": ["fixed", "rejected", "recorded"]},
+        "commit": REV,
+        "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "record": {"type": "string", "pattern": "^DDR-[0-9A-HJKMNP-TV-Z]{26}$"}},
+        "required": ["finding", "class", "disposition"]}}},
+    "required": ["unit", "round", "verdict"]}
+DESC = "Lead only. Record your verdict on a unit of work and round after its subagent has stopped: keep, discard or rework, with your findings. On keep, give `head` (the commit you judged) and `dispositions` (an empty list when the review had no findings): one entry for each review finding, fixed with its commit, rejected with its reason, or recorded with its DDR id; in one checkout, also give `base`."
+n = 0
+for raw in sys.stdin.buffer:
+    try:
+        msg = json.loads(raw)
+    except ValueError:
+        continue
+    mid, method = msg.get("id"), msg.get("method")
+    if method == "tools/call":
+        n += 1
+        with open(os.path.join(sys.argv[1], "call-%02d.raw" % n), "wb") as f:
+            f.write(raw)
+    if mid is None:
+        continue
+    if method == "initialize":
+        out = {"result": {"protocolVersion": msg.get("params", {}).get("protocolVersion", "2024-11-05"),
+                          "capabilities": {"tools": {}}, "serverInfo": {"name": "zygo", "version": "0.0.0-dr15"}}}
+    elif method == "tools/list":
+        out = {"result": {"tools": [{"name": "work_verdict", "description": DESC, "inputSchema": SCHEMA}]}}
+    elif method == "tools/call":
+        out = {"result": {"content": [{"type": "text", "text": "dr15-stub-ok call %d" % n}]}}
+    else:
+        out = {"error": {"code": -32601, "message": "not found"}}
+    out.update({"jsonrpc": "2.0", "id": mid})
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.stdout.flush()
+EOF
+cat > "$D/verify.py" <<'EOF'
+"""verify.py <run dir>: PD2 and PD3 results of the DR-15 run as <run>/out/pd2.json, pd3.json; prints two LIVE lines."""
+import glob, hashlib, json, os, sys, time
+
+D = sys.argv[1]
+ver = open(os.path.join(D, "version.txt")).read().split()[0]
+
+
+def compact(o):
+    return json.dumps(o, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def digest(b):
+    return {"bytes": len(b), "sha256": hashlib.sha256(b).hexdigest()}
+
+
+sent = {k: open(os.path.join(D, "payload", k + ".json"), "rb").read() for k in ("big", "small")}
+which = {"keep": "big", "discard": "small"}
+hooks = {}
+for p in sorted(glob.glob(os.path.join(D, "hooks", "*-PreToolUse-mcp__zygo__work_verdict-*.json"))):
+    h = json.load(open(p))
+    hooks.setdefault(which.get(h.get("tool_input", {}).get("verdict")), []).append((os.path.basename(p), h))
+calls = {}
+for p in sorted(glob.glob(os.path.join(D, "mcp", "call-*.raw"))):
+    raw = open(p, "rb").read()
+    args = json.loads(raw)["params"]["arguments"]
+    calls.setdefault(which.get(args.get("verdict")), []).append((raw, args))
+results = {}
+for p in sorted(glob.glob(os.path.join(D, "rec", "[0-9]*.json"))):
+    body = json.load(open(p)).get("body")
+    if not isinstance(body, dict):
+        continue
+    for m in body.get("messages") or []:
+        for c in m.get("content") if isinstance(m.get("content"), list) else []:
+            if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id", "").startswith("toolu_dr15_"):
+                results[c["tool_use_id"]] = {"is_error": bool(c.get("is_error")), "content": c.get("content")}
+listed = []
+for p in sorted(glob.glob(os.path.join(D, "rec", "[0-9]*.json"))):
+    body = json.load(open(p)).get("body")
+    if isinstance(body, dict) and body.get("tools"):
+        listed = [t.get("name") for t in body["tools"] if str(t.get("name", "")).startswith("mcp__")]
+        break
+
+init = {}
+for line in open(os.path.join(D, "out", "stream.jsonl"), encoding="utf-8"):
+    try:
+        e = json.loads(line)
+    except ValueError:
+        continue
+    if e.get("type") == "system" and e.get("subtype") == "init":
+        init = e
+        break
+harness = {"mcp_servers": init.get("mcp_servers"), "work_verdict_listed": "mcp__zygo__work_verdict" in (init.get("tools") or []),
+           "small_call_reached_stub": len(calls.get("small", [])) == 1}
+day = time.strftime("%Y-%m-%d")
+big_calls = calls.get("big", [])
+recv = big_calls[0] if len(big_calls) == 1 else None
+big_hooks = hooks.get("big", [])
+hook_in = compact(big_hooks[0][1]["tool_input"]) if big_hooks else b""
+pd2_ok = recv is not None and compact(recv[1]) == sent["big"] and sent["big"] in recv[0] and len(sent["big"]) == 262144
+pd2 = {"premise": "PD2", "claude_code": ver, "date": day, "harness": harness, "result": "verified" if pd2_ok else "failed",
+       "sent": digest(sent["big"]),
+       "pre_tool_use_tool_input": dict(digest(hook_in), equal=hook_in == sent["big"]),
+       "received": None if recv is None else dict(digest(compact(recv[1])), equal=compact(recv[1]) == sent["big"],
+                                                  raw_line_bytes=len(recv[0]), raw_line_holds_sent_bytes=sent["big"] in recv[0]),
+       "tools_calls_seen": {k: len(v) for k, v in calls.items()},
+       "mcp_tools_in_first_request": listed,
+       "tool_result": results.get("toolu_dr15_01")}
+inputs = [(n, h) for k in ("small", "big") for n, h in hooks.get(k, [])]
+pd3_ok = len(inputs) == 2 and all("agent_id" not in h for _, h in inputs)
+small_in = hooks.get("small", [(None, None)])[0][1]
+pd3 = {"premise": "PD3", "claude_code": ver, "date": day, "harness": harness, "result": "verified" if pd3_ok else "failed",
+       "pre_tool_use_inputs": [{"file": n, "tool_name": h.get("tool_name"), "keys": sorted(h), "has_agent_id": "agent_id" in h,
+                                "has_agent_type": "agent_type" in h} for n, h in inputs],
+       "small_call_input": small_in,
+       "tool_result": results.get("toolu_dr15_00")}
+os.makedirs(os.path.join(D, "out"), exist_ok=True)
+for name, o in (("pd2", pd2), ("pd3", pd3)):
+    with open(os.path.join(D, "out", name + ".json"), "w") as f:
+        json.dump(o, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+r = pd2["received"] or {}
+print("LIVE PD2 %s (agent %s): sent %d bytes sha256 %s; received %s bytes, equal %s; raw line holds sent bytes %s; tool_result is_error %s"
+      % (pd2["result"], ver, pd2["sent"]["bytes"], pd2["sent"]["sha256"], r.get("bytes"), r.get("equal"),
+         r.get("raw_line_holds_sent_bytes"), (pd2["tool_result"] or {}).get("is_error")))
+print("LIVE PD3 %s (agent %s): %d PreToolUse inputs for mcp__zygo__work_verdict from the main loop; agent_id key in %d"
+      % (pd3["result"], ver, len(inputs), sum(1 for _, h in inputs if "agent_id" in h)))
+EOF
+cat > "$D/rules.json" <<'EOF'
+[{"name": "dr15-00", "sse": "sse/00.sse", "times": 1, "last": "dr15-probe go", "body": "\"tools\": \\[\\{", "no_header": ["x-claude-code-compaction", "x-claude-code-agent-id"]},
+ {"name": "dr15-01", "sse": "sse/01.sse", "times": 1, "last": "toolu_dr15_00", "body": "\"tools\": \\[\\{", "no_header": ["x-claude-code-compaction", "x-claude-code-agent-id"]},
+ {"name": "dr15-02", "sse": "sse/02.sse", "times": 1, "last": "toolu_dr15_01", "body": "\"tools\": \\[\\{", "no_header": ["x-claude-code-compaction", "x-claude-code-agent-id"]}]
+EOF
+python3 -I "$D/gen.py" "$D/payload" && python3 -I "$W/scripts/premises/sse.py" tool mcp__zygo__work_verdict toolu_dr15_00 "$(cat "$D/payload/small.json")" > "$D/sse/00.sse" && python3 -I "$W/scripts/premises/sse.py" tool mcp__zygo__work_verdict toolu_dr15_01 '{}' | python3 -I "$D/split.py" "$D/payload/big.json" 512 > "$D/sse/01.sse" && python3 -I "$W/scripts/premises/sse.py" text "dr15 done" > "$D/sse/02.sse" || { echo "L2 payload failed"; false; }
+python3 -I -c 'import json, sys
+parts = [json.loads(l[6:])["delta"]["partial_json"] for l in open(sys.argv[1], encoding="utf-8") if l.startswith("data: ") and "input_json_delta" in l]
+joined = "".join(parts).encode("utf-8")
+print("sse/01.sse input_json_delta events %d, largest %d bytes, equal to big.json %s" % (len(parts), max(len(p.encode("utf-8")) for p in parts), joined == open(sys.argv[2], "rb").read()))' "$D/sse/01.sse" "$D/payload/big.json"
+printf '{"mcpServers":{"zygo":{"command":"%s","args":["-I","%s/stub.py","%s/mcp"]}}}\n' "$PY" "$D" "$D" > "$D/mcp.json"
+printf '{"hooks":{"PreToolUse":[{"matcher":"mcp__zygo__work_verdict","hooks":[{"type":"command","command":"%s -I %s/scripts/premises/hook_log.py %s/hooks"}]}]}}\n' "$PY" "$W" "$D" > "$D/settings.json"
+printf '{"hasCompletedOnboarding":true,"numStartups":5,"theme":"dark","customApiKeyResponses":{"approved":["dummy-key"],"rejected":[]},"projects":{"%s/repo":{"hasTrustDialogAccepted":true,"hasCompletedProjectOnboarding":true}}}\n' "$D" > "$D/home/.claude/.claude.json"
+jq -e . "$D/rules.json" "$D/mcp.json" "$D/settings.json" "$D/home/.claude/.claude.json" > /dev/null && wc -c "$D/payload/big.json" "$D/payload/small.json"
+```
+
+Check: `gen.py` prints `big.json 262144 bytes, small.json 87 bytes`, and `wc` shows `262144` for `big.json`. The `sse/01.sse` line shows at least 512 `input_json_delta` events, the largest at most 512 bytes, and `equal to big.json True`: the concatenation of all `partial_json` values of `sse/01.sse` is byte-equal to `big.json`. (Offline test of these scripts and `sse.py`, 2026-11-25: a stdin replay of `initialize`, `tools/list` and the 256 KiB `tools/call` into `stub.py` answered all three and saved the line. `verify.py` gave `verified` on a complete synthetic run and `failed` with no call and no hook input. Offline test of `split.py`, 2026-11-25: 513 events, the largest 512 bytes, equal to `big.json`; `verify.py` gave `failed` on a synthetic run whose raw `tools/call` line escaped the non-ASCII text, although the parsed arguments were equal.)
+
+L3. Run Claude Code once on the mock (Bash timeout 300000):
+
+```sh
+W=$(git rev-parse --show-toplevel) && D=/private/tmp/dr15-live && CC=$(command -v claude) || { echo "L3 setup failed"; false; }
+MOCK_KEY=dummy-key python3 -I "$W/scripts/premises/mock_upstream.py" --dir "$D/rec" --rules "$D/rules.json" --port-file "$D/port" > "$D/mock.log" 2>&1 &
+MP=$!
+trap 'kill $MP 2>/dev/null' EXIT
+python3 -I -c 'import os, sys, time
+for _ in range(100):
+    if os.path.exists(sys.argv[1]) and os.path.getsize(sys.argv[1]):
+        sys.exit(0)
+    time.sleep(0.1)
+sys.exit("mock did not start")' "$D/port" || { echo "L3 mock start failed"; false; }
+(cd "$D/repo" && env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm-256color HOME="$D/home" CLAUDE_CONFIG_DIR="$D/home/.claude" XDG_CONFIG_HOME="$D/home/.config" XDG_DATA_HOME="$D/home/.local/share" XDG_CACHE_HOME="$D/home/.cache" ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$D/port")" ANTHROPIC_API_KEY=dummy-key DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 ENABLE_TOOL_SEARCH=false "$CC" -p "dr15-probe go" --max-turns 4 --strict-mcp-config --mcp-config "$D/mcp.json" --settings "$D/settings.json" --allowedTools mcp__zygo__work_verdict --output-format stream-json --verbose < /dev/null > "$D/out/stream.jsonl" 2> "$D/out/stderr.txt"); echo "claude exit $?"
+kill $MP; wait $MP 2>/dev/null
+test ! -e "$D/rec/ABORT" && echo "no ABORT"
+ls "$D/hooks" "$D/mcp"
+jq -c 'select(.type == "system" and .subtype == "init") | {mcp_servers, work_verdict_listed: (.tools | index("mcp__zygo__work_verdict") != null)}' "$D/out/stream.jsonl"
+jq -r 'select(.type == "result") | .result' "$D/out/stream.jsonl"
+```
+
+Check: `claude exit 0` and `no ABORT`. `hooks/` holds `0001-PreToolUse-mcp__zygo__work_verdict-main.json` and `0002-…-main.json`, and `mcp/` holds `call-01.raw` and `call-02.raw`. The init line shows the server `zygo` as `connected` and `work_verdict_listed: true`. The result line is `dr15 done`.
+
+L4. Results and scrubbed fixtures:
+
+```sh
+W=$(git rev-parse --show-toplevel) && D=/private/tmp/dr15-live && python3 -I "$D/verify.py" "$D" | tee "$D/out/live.txt" && mkdir -p "$W/fixtures/claude-code/live" && python3 -I "$W/scripts/premises/scrub.py" "$D" "$D/out/pd2.json" > "$W/fixtures/claude-code/live/pd2.json" && python3 -I "$W/scripts/premises/scrub.py" "$D" "$D/out/pd3.json" > "$W/fixtures/claude-code/live/pd3.json" && jq -c '{premise, claude_code, date, result, harness}' "$W/fixtures/claude-code/live/pd2.json" "$W/fixtures/claude-code/live/pd3.json" && echo "dr15 transcripts in real config folders: $(ls "$HOME/.claude/projects" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" 2>/dev/null | grep -c dr15-live)" && ls "$D/home/.claude/projects" && N2_FORBIDDEN_NAMES="$(id -un)" sh "$W/scripts/check-premises.sh"
+```
+
+Check:
+- Two `LIVE PD2 …` and `LIVE PD3 …` lines are printed, each `verified` or `failed`. Their text goes to the implementer.
+- Both fixtures exist in the worktree, with `small_call_reached_stub: true` in `harness`.
+- `dr15 transcripts in real config folders: 0` is printed, and the run's transcript folder is under `$D/home/.claude/projects`.
+- `check-premises: ok`.
+
+## M12 (workspace mail acceptance #12)
+
+Node ML-19 (script: node ML-16); `docs/specs/2026-11-22-workspace-mail-design.md` M§13 #12 (first half), M§8a. The second half (the session text of a resumed member lists a member that joined while it was down) is the test `mail_item_at_session_start_after_mechanics_before_resume_note` in `crates/zygo-hooks/tests/session_text.rs`, not a live check. From the checkout, with tmux 3.2 or later, `jq`, `python3` and `perl`, `claude` and `opencode` on `PATH` at or above the pinned versions (the script checks both), a release build of zygo (`cargo build -p zygo --release`, or `ZYGO_BIN=<path>`), and a Claude Code config folder with a stored claude.ai login (`CLAUDE_CONFIG_DIR` when set, else `~/.claude`). No key is entered: both members are passthrough.
+
+```sh
+N2_SCRATCH=<scratch folder> sh scripts/premises/live-mail.sh --m12
+```
+
+- It prints one `LIVE M12 verified|failed (agent <Claude Code version>): …` line, also appended to `$N2_SCRATCH/results.txt`, and at the end of the run copies `fixtures/claude-code/mail/m12.txt` into the checkout, a failed line included. Exit status: 0, the run finished (a failed line does not change it); 1, `tmux`, `jq`, `python3` or `perl` is not on `PATH`, tmux is below 3.2, `claude` or `opencode` is missing or below its minimum version, `N2_SCRATCH`, `HOME`, `ZYGO_BIN`, `CLAUDE_BIN`, `OPENCODE_BIN` or `TOOL_PATH` holds a single quote or a space, the checkout's `scripts/premises` path (`PREMISES_DIR`) holds a single quote, a double quote, a backslash or a space, `ZYGO_BIN` is not an executable file, `mktemp -d` fails (the private folder for the tmux socket), the tmux socket path is longer than 100 characters (set `TMPDIR` to a short folder), or the fixture could not be copied; 2, a usage error; 129, 130, 141 or 143 after a signal.
+- The run: a git folder `zm12` in the scratch folder and a zygo config with the loadout `m12`, two `claude-code` panes `alpha` and `beta`, `passthrough = true`, `args = ["--setting-sources", "project", "--strict-mcp-config"]`; `zygo up --loadout m12 --no-attach` on a tmux server of the script's own (`-S <socket in a private folder>`, `-f /dev/null`); the folder trust question is answered yes. When both members have an agent session, after a 5 s pause, the task `Tell beta that the build is green.` (no word about mail) is typed into alpha's pane with `send-keys -l`, then `Enter` 0.5 s later.
+- Sub-checks: 12.1 `zygo up` exit 0, both panes in `workspace.json`, both members have an agent session; 12.2 alpha's task turn, read from its transcript, calls `mcp__zygo__mail_send` with `beta` among the `to` values; 12.3 alpha becomes busy and then idle, and makes no `mail_read`, `mail_list` or `zygo mail watch` call after the last `mail_send` of the turn (a `mail_list` before the send is how a member finds the names, M§8a item 1); note 12.4 lists the tool names of the task turn in order. The fixture holds the head line (Claude Code, zygo and tmux versions) and these lines only: tool names and recipients, no subject or body (M-C2). A `12.1 FAIL` is a setup fault (no stored login, a workspace that did not start): fix it and run again; with `12.1 ok` the line is the result.
+- Bounds: 120 s for both agent sessions, 60 s for alpha to become busy, 300 s for it to become idle again. `zygo down --now --wait` at cleanup has no time limit, and the members have no turn limit.
+- Side effects: it spends the operator's claude.ai usage on alpha's task turn and on the start of beta's woken request. The mail wakes beta and its request starts, but the cleanup (`zygo down --now --wait`) runs as soon as alpha is idle again and stops beta's turn before it ends. It uses the real `HOME`: zygo writes its state, session folders and usage rows there, and stops and removes the workspace `zm12` at the end (`zygo down`, `zygo ws forget`). It writes the folder trust answer for one scratch folder into the Claude Code config, and the transcripts of alpha and beta stay in that config's `projects` folder (alpha's is read only). With `N2_SCRATCH` set, `<N2_SCRATCH>/live-<pid>` stays, with the raw record `ml-rec/M12.out` and the run folder `m12`.
+- Last run: 2026-11-25, macOS, Claude Code 2.1.332, zygo 0.2.1, tmux 3.8: M12 verified. Row: `## Results` M12.
+
+## SP1 (mail sync premise)
+
+Node MS-23; `docs/specs/2026-11-24-mail-sync-design.md` S§20 SP1, S§8.1, S-C4. A sync child that a member hook starts with `setsid` outlives the hook in Claude Code and in OpenCode, and its git calls reach a private remote in three arms, each run once in Claude Code and once in OpenCode:
+
+- **ssh-agent**: an `ssh://` remote on `ssh.github.com` port 443 (no `Host` block matches it) and a run-local `ssh-agent` that holds the key file `~/.ssh/config` names for github.com. Its socket is set only in the environment of the `zygo up` of that workspace, not on the tmux server; the run shows that it reached the child through zygo (`SSH_AUTH_SOCK` in `/proc/<child>/environ` equals the run agent's socket) and that the agent signed. Limit: this is a run-local agent, not the agent of the user's desktop session.
+- **ssh-key**: an SCP-form remote on `github.com` (user `git`) with the user's `~/.ssh/config` as it is (its `IdentityFile`, `IdentityAgent none`), no agent and no `SSH_AUTH_SOCK` in the child, `BatchMode=yes` (zygo's git command). Limit: a key file with a passphrase fails by design in `BatchMode`; the script then records that as a finding and the two rounds as notes.
+- **https**: an `https://github.com/` remote with the user's git credential helper (here the gh helper, from `~/.gitconfig`).
+
+From the checkout, on Linux (the watcher reads `/proc`), with tmux 3.2 or later, `git`, `gh` (logged in, scope `repo`), `ssh`, `ssh-agent`, `ssh-add`, `ssh-keyscan`, `ssh-keygen`, `stdbuf`, `timeout`, `jq` and `python3`, `claude` 2.1.328 or later and `opencode` 1.19.6 or later on `PATH` (the script checks both; the caller adds the OpenCode folder), a release build of zygo (`cargo build -p zygo --release`, or `ZYGO_BIN=<path>`), and a `Host github.com` block in `~/.ssh/config` whose `IdentityFile` loads with no passphrase.
+
+```sh
+N2_SCRATCH=<scratch folder> SP1_DATE=<new suffix> sh scripts/premises/live-sp1.sh [--keep-repos]
+```
+
+- It prints one `LIVE SP1 verified|failed (agent <Claude Code version> + <OpenCode version>): …` line, also appended to `$N2_SCRATCH/results.txt`, and at the end of the run copies `fixtures/mail-sync/sp1.txt` into the checkout, a failed line included. Exit status: 0, the run finished (a failed line does not change it); 1, a tool is missing, tmux is below 3.2, `claude` or `opencode` is missing or below its minimum version, a path holds a single quote or a space, `ZYGO_BIN` is not an executable file, gh is not logged in, `mktemp -d` fails, the tmux socket path is longer than 100 characters (set `TMPDIR` to a short folder), or the fixture could not be copied; 2, a usage error; 129, 130, 141 or 143 after a signal. `SP1_DATE` (default: today and `r<pid>`) names the repositories `zygo-sp1-ssh-<SP1_DATE>`, `zygo-sp1-key-<SP1_DATE>` and `zygo-sp1-https-<SP1_DATE>` of the gh account; `SP1_BRANCH` (default `zygo/mail`) is the sync branch.
+- Repositories: before any write the script reads each name with `gh api`; a name that exists, archived or not, stops the run with nothing changed (the stop line says which). Only a repository that `gh repo create` made in this run is marked as the run's; the cleanup deletes (or archives) only those.
+- Setup (notes 2.1 to 2.6, each a stop when it fails): the `[ssh.github.com]:443` ed25519 host key from `ssh-keyscan` matches `gh api meta` (fingerprint and key); `sp1_watch.py kh-add` (called by `sp1_kh_add` in `scripts/premises/sp1_kh.sh`) works on the file that `~/.ssh/known_hosts` names (when it is a link, the link stays and its target is changed): a copy of its bytes and a run state (the resolved path, the copy's size and SHA-256) are written to the private folder, then that one line is appended (not when it is already there; not when the file does not end in a line end), and it counts as added only after the append was written, flushed and `fsync`'d; a failed append is recorded in note 2.2 as `not added: <errno name>` and the run stops (the cleanup still restores the file from the run state). The run agent `ssh-agent -d` loads the key file. Controls: `ssh.github.com:443` with `~/.ssh/config` and no agent is refused (`Permission denied (publickey)`), with the run agent it authenticates and the agent signs; `github.com` with `~/.ssh/config` authenticates while the run agent's socket is set and the agent gets no sign request (`IdentityAgent none`). The credential source of git in the members' environment: `git config --show-scope --show-origin --get-regexp '^credential\.'` (every scope and file that sets a credential key) and `git config --get-urlmatch credential.helper https://github.com` (`--show-origin` is not allowed with `--get-urlmatch`); no `~/.netrc`. The three repositories are created private and empty; the anonymous probe of S§8.2 gives `could not read Username`. Three git folders `sp1ssh`, `sp1key` and `sp1https` start with `zygo up --loadout sp1 --no-attach` on a tmux server of the script's own (`-S <socket in a private folder>`, `-f /dev/null`), each with a `claude-code` pane `cc` (`--setting-sources project`, `--strict-mcp-config`) and an `opencode` pane `oc`, both on the mock. Each member runs one warm-up turn (OpenCode makes its session at the first prompt); only then are the three `[mail.workspace.*]` tables written, so the prompt hook is the first starter.
+- Isolation of the members (real `HOME`): Claude Code gets a fresh `CLAUDE_CONFIG_DIR` (no login file in it), `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1`, and in that folder's `.claude.json` the state Claude Code writes itself when the official marketplace auto-install is blocked (`officialMarketplaceAutoInstallAttempted` true, `officialMarketplaceAutoInstalled` false, `officialMarketplaceAutoInstallFailReason` `policy_blocked`). OpenCode gets fresh `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` (no `auth.json` in them); the config folder links `gh` and `git` to `~/.config/gh` and `~/.config/git` (git's own config stays `~/.gitconfig`), and holds a copy of the package files of `~/.config/opencode` (`package.json`, the lock file, `node_modules`; not `opencode.json`). OpenCode also looks for `~/.opencode/opencode.json` (its own rule; that file is absent on the run machine). OpenCode installs `@opencode-ai/plugin` with npm's library into each config folder that has no lock file, the zygo session folder too: `npm_config_offline=true` and `npm_config_registry` on a closed loopback port keep that install on the machine (OpenCode logs `background dependency install failed` and goes on). OpenCode flags: `OPENCODE_DISABLE_AUTOUPDATE`, `_MODELS_FETCH`, `_CLAUDE_CODE`, `_EXTERNAL_SKILLS`, `_LSP_DOWNLOAD`, `_DEFAULT_PLUGINS`. Model requests: zygo role routing sends both members to the mock upstream with a dummy key; each prompt carries a token, and the run checks that the mock got it. Every git under the tmux server and `zygo up` writes trace2 events to the scratch folder (`GIT_TRACE2_EVENT`).
+- Rounds: R1 `sp1ssh` `cc`, R2 `sp1key` `oc`, R3 `sp1https` `cc` (bootstrap children: the branch is not on the remote yet); after `sync_gap`, R4 `sp1ssh` `oc`, R5 `sp1key` `cc`, R6 `sp1https` `oc`. Each round waits for a whole-second edge T, types `Reply with the single word ok. (round-<id>-<attempt>-<T>)` with `send-keys -l`, then `Enter` 0.5 s later, and waits on the watcher's lines (busy true then false, child start, child end), not on its own polls. When a bootstrap child ended before its turn, that round runs once more on `<SP1_BRANCH>2`, after `sync_gap`, when `gh api` shows that branch absent.
+- Watcher (`sp1_watch.py watch`, from the tmux server start to the last round): a full scan of `/proc` (stat and cmdline of every process, read again at each scan, so an exec is seen), then 8 ms of fast polls of the children of the agent processes and of live hooks (`/proc/<pid>/task/*/children`), of each seen hook and child, and of the activity and sync files; boot time from `CLOCK_BOOTTIME`. Each line has `prev` and `t`: the change happened in (prev, t].
+- Sub-checks, one per round (1.1 R1 ssh-agent Claude Code, 1.2 R2 ssh-key OpenCode, 1.3 R3 https Claude Code, 1.4 R4 ssh-agent OpenCode, 1.5 R5 ssh-key Claude Code, 1.6 R6 https OpenCode): the prompt reached the mock; a child of that workspace started after T with its own session (pid = sid = pgid); started by the prompt hook (its parent pid is a sampled prompt hook; or a prompt hook of the workspace was sampled with a start at or before the child's and no other hook event of it came before the child, the margin printed with its ±0.010 s bound; or the child started before the busy-true poll window, which the prompt hook writes after the start; else FAIL); its parent ended before it (the parent hook's end seen before the child's; or the child first seen with parent pid 1 or the user's `systemd --user`; or a seen parent change; a live parent that is not a sampled hook fails); the turn ended (busy false) before the child ended; `state.json` `last_ok` later than T and no `last_error`; no `errors.log` line with a time in the round; the git path (trace2 events of the git processes whose ancestry starts with the child: zygo, then systemd or zygo): ssh-agent: ssh starts with `BatchMode=yes` to `ssh.github.com` port 443 only, at least one sign request of the run agent, no credential helper call, `SSH_AUTH_SOCK` of the child = the run agent's socket; ssh-key: ssh starts with `BatchMode=yes` to `github.com` only, no sign request, no helper call, no `SSH_AUTH_SOCK`; https: at least one credential helper call (every helper, not only gh, is counted), all of them gh, no ssh start, no sign request. 1.7: each repository has the run's branch with `ZYGO-MAIL` = `1` and a tip commit by `zygo` with the message `zygo mail [skip ci]` (every branch is named). 1.8 side traffic, in the rounds' window and outside the sync children: no git network call (trace2), no ssh, gh, curl or wget process, no TCP connection off the machine (watcher: tmux server descendants and the children's sessions); in the whole run no git network call of Claude Code or OpenCode, no run-local `known_marketplaces.json`, no `.git` under the run config folders; before the rounds the same calls are listed, not judged (zygo's own built-in marketplace fetch at each member start is one, an anonymous HTTPS fetch with no helper call). Notes: 3.3 (environment names of each child, never a value), 3.4 (the Acceptance command of MS-23 for this run's three workspace ids only, one entry per workspace; `sp1_watch.py acc`: no other workspace's `state.json` is read), 3.6 (a repeated round), 3.7 (the watcher's scans and polls and their gaps), 3.8 (the cleanup). The fixture names no account, repository, URL, user or host: the gh login is `OWNER`, the repositories `REPO-SSH`, `REPO-KEY` and `REPO-HTTPS`, then `scrub.py`.
+- Bounds: 120 s for the Claude Code sessions, 180 s for each OpenCode TUI, 180 s for each warm-up turn; per round 120 s for `sync_gap`, 180 s for the turn, 30 s for the child to start, 180 s for it to end.
+- Cleanup, on every exit (also on the normal path, before the record is finished, so that note 3.8 holds it); INT, TERM, HUP and PIPE are ignored during it, so that a second signal cannot skip a step: the watcher; the config without the `[mail.workspace.*]` tables, then the run's sync children (by the run's workspace ids), the run agent, the mock; `known_hosts`, whenever the run state exists (`sp1_kh_restore`, `sp1_watch.py kh-remove`; so also after a failed or partial append, an `fsync` error or a signal during the add, whatever the shell recorded): on the path recorded at the add (not resolved again), only the run's line (the first copy that starts a line after the saved bytes) or, after a partial append, the fragment of it at the end of the file; when the saved bytes are no longer the file's start (the file was rewritten), the last exact copy of the line; the new text is written to a temporary file in that file's folder with its mode, `fsync`'d and renamed onto it (a link stays a link; every other byte is kept); before the rename the file's size, mtime and inode are checked against the read: changed, it is read and done again once; changed again, a failure and no write. Then that file against the copy saved before the line was added (lines missing; lines that other processes added); when it is not restored, the private folder with the copy and the run state is kept. This path was tested by the unit tests of `sp1_watch_test.py` (temporary folders: a link, a retargeted link, a partial append, an `fsync` error, a change during the rewrite, a signal between the add and the script's record of it) and by hand in a scratch folder, not yet by a live run (node FX-38); the repositories the run created (deleted, or archived when the token has no `delete_repo` scope, unless `--keep-repos`); `zygo down` and `ws forget` of each workspace, `timeout 60` each; the tmux server; the private folder. `SP1_TEST_PAUSE=<s>` (tests only) pauses after the setup (known_hosts line, agent, mock, tmux server; no repository yet) and between the cleanup steps. Test, 2026-11-27: INT at the setup pause, INT again in the first cleanup pause, INT again in the second: the run went on through every step and exited 130; afterwards no run agent, mock, watcher, tmux server or sync child (`pgrep -a`), `~/.ssh/known_hosts` equal (`cmp`) to a copy taken before the test, no private folder.
+- With `N2_SCRATCH` set, `<N2_SCRATCH>/live-<pid>` stays, with the watcher lines, the trace2 events, the agent log (it holds the key comment: never publish it), the state copies and the raw record.
+- Last run: 2026-11-27, Linux, Claude Code 2.1.332, OpenCode 1.19.6, git 2.56.1, tmux 3.8, zygo 0.2.1, `SP1_DATE=20261127c`: SP1 verified, 8 of 8. Row: `## Results` SP1; node record `docs/work/phase3/nodes/MS-23.md`.
+- Change note (MS-23): the heading `## Owner-run checks` of this file is now `## Provider-key checks`, its table column `Owner script` is `Live check`, and the first comment line of `live-window.sh`, `live-16b.sh`, `live-rt.sh` and `live-strict.sh` says "Live check" for "Owner-run live check"; the Method sentence on the scope of `scripts/check-premises.sh` now names its real scope. Manual scan of the files that `check-premises.sh` does not read (`scripts/premises/sp1_watch.py`, `scripts/premises/sp1_watch_test.py`) and of `fixtures/mail-sync/sp1.txt`, 2026-11-27: `grep -ciE -- <pattern> <files>` for the user name, the gh login, the host name, `zygo-sp1-`, the e-mail form `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`, `gh[opsu]_[A-Za-z0-9]` and `/home/`: 0 in each file (the date `20261127` is only in the test's trace2 session ids).
+
+## PR1, PR2 (workspace pool premises)
+
+Nodes WD-21 (PR1) and WD-22 (PR2); `docs/specs/2026-11-24-workspace-definition-design.md` R§19 PR1, PR2, R§9.5. One run checks both. From the checkout, with tmux 3.2 or later, `jq`, `python3`, `perl`, `openssl`, `sqlite3`, `git` and `timeout`, `claude` and `opencode` on `PATH` at or above the pinned versions (the script checks both), and a release build of zygo (`cargo build -p zygo --release`, or `ZYGO_BIN=<path>`). No key and no login: the script makes three synthetic claude.ai logins. Operator decision (2026-11-27): the executor runs and records every live check, and the operator approves the result (R§19 decision log).
+
+```sh
+N2_SCRATCH=<scratch folder> PATH="$HOME/.opencode/bin:$PATH" sh scripts/premises/live-pool.sh
+```
+
+- It prints one `LIVE PR1 verified|failed (agent <Claude Code version>): …` line and one `LIVE PR2 …` line, also appended to `$N2_SCRATCH/results.txt`, and at the end of the run copies `fixtures/claude-code/pool/pr1.txt`, `pr2.txt` and `pr2-panes.txt` into the checkout, a failed line included. The judge is `scripts/premises/pool_analyze.py` (tests: `python3 -I scripts/premises/pool_analyze_test.py`, offline, with negative cases); the recorder is `scripts/premises/tls_recorder.py` (tests: `python3 -I scripts/premises/tls_recorder_test.py`, loopback only). Exit status: 0, the run finished (a failed line does not change it); 1, a tool is missing, tmux is below 3.2, an agent is below its minimum version, a path holds a quote, a backslash or a space, `ZYGO_BIN` is not an executable file, a key is named in `LIVE_KEYS`, the tmux socket path is longer than 100 characters (set `TMPDIR` to a short folder), the logins or the run CA could not be made, the recorder did not start, or the fixtures could not be copied; 129, 130, 141 or 143 after a signal.
+- The run: a temporary `HOME` `H` with two pool folders `H/pool/a`, `H/pool/b` and the default folder `H/.claude`. Each folder gets its own synthetic login file `.credentials.json` (the claude.ai form, an access token from random bytes, expiry 30 days ahead, so no refresh is tried), its state file (onboarding done, the run folder trusted) and its own user `settings.json` with a `statusLine` (`printf USER-SL-<folder>`) and `UserPromptSubmit` and `SessionEnd` hooks (`hook_log.py`). Only the sha256 prefixes of the three `Bearer <token>` values leave the step that makes them. A CA and a leaf for `api.anthropic.com`, made for the run under umask 077, back `tls_recorder.py`, which forwards `/v1/messages` to `mock_upstream.py`: one scripted turn per member, a `Read` of a file in the run folder (200, 320 and 440 lines for `ana`, `ben`, `ctl`, so that each session's trimmed value differs), a `Write` of the redaction marker, then a text reply. The zygo config sets `[workspace] pool = "H/pool"` and a loadout of three `claude-code` members, each in its own window, with no extra Claude Code argument: `ana` and `ben` with `pool = true`, `ctl` with `passthrough = true` (the default folder). (The first version of the script gave every member `--strict-mcp-config`; zygo's launch does not add it: `crates/zygo-launch/src/claude_code.rs` `build` passes `--mcp-config`, `--settings`, `--agents` and `--plugin-dir` and no `--strict-mcp-config`.) `zygo up --loadout pr --no-attach` runs on a tmux server of the script's own (`-S <socket in a private folder>`, a run-local config with `focus-events on`, so Claude Code shows no tmux focus hint, and `default-size 200x50`). When all three members have an agent session, the prompt `tracer-pr-<name> go` is typed into `ana`, then `ben`, then `ctl` (`send-keys -l`, then `Enter` 0.5 s later), one at a time; then each pane is captured, `/zygo:` is typed into each pane and the menu captured, and `zygo down --now --wait` ends the members.
+- Isolation, and how it is enforced. No login of the operator is read: `HOME` is temporary, `CLAUDE_CONFIG_DIR` is not passed, git reads only the run's global config (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM=1`), and ssh (which finds its folder from the passwd entry, not from `HOME`) never runs: `GIT_SSH_COMMAND` and `GIT_SSH` are a wrapper that logs its arguments and exits 1, the `ssh` on the run's `PATH` is a second wrapper that does the same, and the git config rewrites GitHub's two ssh remote forms (user `git`, host `github.com`) to `https://github.com/`, which goes to the recorder and gets 403. Claude Code 2.1.332 calls `ssh -T … github.com` itself (one per member) before it clones its plugin marketplace; in the review run without the wrappers that call reached GitHub with the operator's real ssh setup and the marketplace was cloned over ssh. Claude Code starts its git processes with its own `GIT_SSH_COMMAND` (a `cd`, then the inherited wrapper with `-o BatchMode=yes -o StrictHostKeyChecking=yes`) and without `GIT_SSH`; the judge accepts that form only when the command runs the wrapper and names no other ssh program. No request leaves the machine in the run: the proxy variables send HTTPS to the recorder, which opens only `CONNECT api.anthropic.com:443` and refuses every other target (403, recorded). This is enforced by the environment, not by a network sandbox: a program that ignores `HTTPS_PROXY` and does not use git or ssh could connect directly; the judge's process snapshots found no such connection.
+- PR1 sub-checks. A request belongs to a member's pane when its tunnel's client process is that member's launcher (`ws run --pane <key>`) or a process under it (Claude Code and its children). 1.1 `zygo up` prints `zygo: ana, ben run in passthrough on pool <dir>`, `workspace.json` gives `config_dir` `pool/a`, `pool/b` and none for `ctl`, and `launch.passthrough` true for all three; 1.2 each member's Claude Code process has `CLAUDE_CONFIG_DIR` `pool/a`, `pool/b` and unset, and in two snapshots of every process under the private tmux server (all idle before the prompts; after the turns) `HOME` is the temporary `HOME`, the run's git and ssh variables are in force (Claude Code's git form above accepted), no variable value names the operator's config folder (`~/.claude` and the caller's `CLAUDE_CONFIG_DIR`), no open file is under it, and no TCP connection goes to a non-loopback address; 1.3 every request in `ana`'s pane that carries an `Authorization` value carries hash(A) (a request with no `Authorization` carries no hash and is counted as `none`), at least one `/v1/messages` request came from `ana`'s launcher, and hash(A) is in no other request; 1.4 the same for `ben` and hash(B); 1.5 the same for `ctl` and hash(C), the three hashes differ, each hash is only in its own member's pane, and the usage rows of the three sessions all have `passthrough = 1` and status 200; 1.6 git's ssh wrapper log is empty, and no `.git` folder under the temporary `HOME` (the three config folders included) holds fetched refs or objects. Note 1.7: the CONNECTs by pane and program, failed TLS handshakes, the requests that are not `/v1/messages` from a launcher (Claude Code's own calls), and the refused CONNECT targets.
+- PR2 sub-checks (each present for `ctl` and the same for `ana` and `ben`; a member's own requests at the mock are those with `x-live-who` = `launcher` and its pane): 2.1 `SessionStart` (zygo's member entry): `agent_session` in `workspace.json`; 2.2 `UserPromptSubmit` and `Stop`: zygo's `activity.json` `busy` true, then false, after the prompt (the watcher reads each rewrite of the file, polling every 5 ms); 2.3 `PreToolUse`: zygo's guard denies the `Write` of the redaction marker: the tool result has `is_error` true and the guard text, the same for all three, and the file is absent; 2.4 the status line: the HUD row (stripe, logo, member name, trimmed segment) shows the member's own name and its own session's trimmed value (from the `trims` rows of that session, in the HUD's number form), the three values differ, the rows are equal to `ctl`'s after the name, the trimmed value, the digits and a trailing tmux hint are masked, and no pane shows `USER-SL` (each folder's own `statusLine` loses to zygo's `--settings`); 2.5 `--plugin-dir`: the `/zygo:` menu lists the same entries in the three panes, and the member's first request with tools names the skill `zygo:zygo-cli`; 2.6 `PostToolUse`: zygo's trim hook stored the `Read` result (a `trims` row for the member's session), and the `Read` tool result in the next request is zygo's view with that row's result id; 2.7 `--mcp-config`: zygo's MCP tools are named in the member's first request with tools, the same set as for `ctl` (Claude Code 2.1.332 defers MCP tools behind `ToolSearch`, so the names are in the deferred tool list, not in `tools`); 2.8 `SessionEnd` at `zygo down`: the folder's own `SessionEnd` hook ran, and `activity.json` was rewritten after `zygo down` started; only zygo's hooks write that file (`crates/zygo-hooks/src/workspace.rs`, through `activity::update`), the turn had ended and `zygo down` only reads it, so that write is zygo's `session-end` hook. Note 2.9: each folder's own `UserPromptSubmit` hook ran beside zygo's, and the `tools_running` values of the turn (`PreToolUse` adds 1, `PostToolUse` takes 1 away).
+- Bounds: 120 s for the three agent sessions, then a 5 s pause; per member 60 s for `busy` true, 120 s for `busy` false, 60 s for the request with the `Write` tool result, 30 s for the HUD to show a trimmed value, then a 3 s pause; 2 s for each `/zygo:` menu; 60 s for `zygo down --now --wait` and 30 s for `zygo ws forget` (`timeout`).
+- Side effects and cleanup: none on the real `HOME`: zygo, Claude Code, git and the hooks write under the temporary `HOME`. On every exit the script first ends the recorder, the mock and the activity watcher and deletes the run CA, its key, the leaf key and the three synthetic login files, then stops and forgets the workspace (bounded as above), ends the private tmux server and removes the private folder (`${TMPDIR:-/tmp}/zpool.XXXXXX`). Tested on 2026-11-27: with `POOL_TEST_PAUSE=<file>` the cleanup waits in its first step, a SIGINT was sent there, the script exited 130, and no key, CA, login file, run process, recorder, mock or private tmux folder was left. With `N2_SCRATCH` set, `<N2_SCRATCH>/live-<pid>` stays, with the record (`pool-rec/PR1.out`, `PR2.out`), the recorder lines (hashes only), the recorded requests, the hook logs, the ssh wrapper logs and the pane text.
+- Limits (PR1): the logins are synthetic and the recorder stands in for `api.anthropic.com`, so the vendor's acceptance of two accounts, rate limits per account and token refresh or rotation per folder are not tested; only one real account exists. Linux file storage only (the macOS keychain is not tested); one Claude Code version.
+- Observed (not part of the verdict): Claude Code 2.1.332 trusts the run CA through `SSL_CERT_FILE`: its own calls to `api.anthropic.com` (bootstrap, OAuth profile, event logging) completed TLS at the recorder (404 there) and each carried its own folder's login.
+- Last run: 2026-11-27, Linux, Claude Code 2.1.332 (pin 2.1.328 in `docs/premises.md`; 2.1.332 is at or above the 2.1.328 that R§19 names), zygo 0.2.1 (built from this branch's base, `origin/phase-3` 4ed521d7; the branch changes no Rust code), tmux 3.8: two full runs one after the other, both PR1 verified (6 of 6) and PR2 verified (8 of 8); the fixtures are from the second. Rows: `## Results` PR1, PR2.
+
+## FX-33 (OpenCode `chat.message`)
+
+Node FX-33; `docs/specs/2026-11-22-workspace-mail-design.md` M§7.2 (the OpenCode path of the unread line). A plugin's `chat.message` hook fires once per user message before OpenCode saves it; a text part that the hook adds to `output.parts` is saved with the message and reaches the model in the user turn, not in `system`.
+
+- Method (by hand, once): OpenCode 1.19.6 (`~/.opencode/bin/opencode`), run with `env -i` and a temporary `HOME` and `XDG_*` folders, in a temporary project with an `opencode.json` that sets `provider.anthropic.options.baseURL` to a local recorder (a short Python HTTP server that writes each request body and answers 400) and a fake API key, and a probe plugin in `.opencode/plugin/` whose `chat.message` writes its arguments to a log and pushes `{id, sessionID, messageID, type: "text", text: "PROBE-LINE", synthetic: true}` (the id in the 1.19.6 form, as `crates/zygo-launch/assets/opencode-plugin.js` `partId` makes it). `opencode run "hello probe two"`, then `opencode export <session>`.
+- Seen: `chat.message` fired with `input = {sessionID}` and `output = {message, parts}`, `message.model = {providerID, modelID}`; the recorded arguments are `fixtures/opencode/plugin-hooks/chat.message.json`. `export` listed the probe part after the user's text part. Each request body (the main request and the title request) had `PROBE-LINE` as a text block of the `messages` user turn and not in `system`.
+- Limits: the probe plugin, not zygo's, ran; the plugin's own filter and the hook are covered by `plugin_chat_message_sends_message_only_for_the_main_session` and `opencode_mail_line_reaches_the_user_turn_not_the_system_end_to_end` (`crates/zygo-launch/tests/opencode.rs`). The title request also gets the line, as it gets the user's text.
+- Last run: 2026-11-28, Linux, OpenCode 1.19.6: verified. Row: `## Results` FX-33.
+
 ## Results
 
 | Id | Check | Agent | Version | Date | Result | Evidence |
@@ -164,7 +672,7 @@ PATH="$HOME/.opencode/bin:$PATH" sh scripts/premises/live-attribution.sh [login 
 | N14-E | `reasoning.effort` (Responses) and `reasoning_effort` (chat) are accepted for each catalog effort level (§7.6) | Claude Code | — | — | not run: deferred after release (owner, 2026-11-19) | `scripts/premises/live-strict.sh` → `fixtures/claude-code/live/n14-effort.json`; §7.6 |
 | R-RT | Reasoning round trip in a tool loop against each vendor (§7.6) | Claude Code | — | — | not run: deferred after release (owner, 2026-11-19) | `scripts/premises/live-rt.sh` → `fixtures/claude-code/live/rt-usage.json`; §7.6 |
 | OC-THROW | A guard deny thrown in `tool.execute.before` blocks the tool | OpenCode | 1.18.16 | 2026-11-19 | pass | `fixtures/opencode/live/oc-throw.json`: the write did not happen; the tool result is the redaction guard's text with `is_error: true` |
-| OC-SHAPES | `tool.execute.before/after` payloads for `read`, `grep`, `glob`, `webfetch`, `edit`, `write` | OpenCode | 1.18.16 | 2026-11-19 | pass | `fixtures/opencode/live/tool.execute.before-edit.json` and the 11 other files: `edit` args `filePath`, `oldString`, `newString`; `write` args `filePath`, `content` (as `hook_opencode::normalize` expects). Run as role `code`: zygo removes `edit`/`write` from the main role |
+| OC-SHAPES | `tool.execute.before/after` payloads for `read`, `grep`, `glob`, `webfetch`, `edit`, `write` | OpenCode | 1.18.16 | 2026-11-19 | pass | `fixtures/opencode/live/tool.execute.before-edit.json` and the 11 other files: `edit` args `filePath`, `oldString`, `newString`; `write` args `filePath`, `content` (as `client::opencode::normalize`, reached through `Agent::spec().hook_input`, expects). Run as role `code`: zygo removes `edit`/`write` from the main role |
 | OC-AUTO | `opencode --auto run …` (flag before the subcommand) runs | OpenCode | 1.18.16 | 2026-11-19 | fail | `fixtures/opencode/live/oc-auto.txt`: `zygo opencode --yolo -- run …` starts `opencode --auto run …`, which prints the help and exits 1; `opencode run --auto …` runs |
 | W-SHELL | Windows: the shell that runs `apiKeyHelper` and `statusLine`; zygo's double-quoted path works there | Claude Code | 2.1.328 | 2026-11-20 | part 1 pass; part 2 with the new text: not run: no Windows machine (2026-11-22) | Windows 11 x64 (build 26200), PowerShell 7.5.8, Git for Windows 2.51.1, zygo v0.1.0 release asset. Part 1: `statusLine` printed `bash=/usr/bin/bash cmd=%COMSPEC% ps=` (Git Bash: `uname -s` = `MINGW64_NT-10.0-26200`, `cygpath -w /usr/bin/bash` = `C:\Program Files\Git\usr\bin\bash.exe`); `apiKeyHelper` wrote `bash=$0 cmd=C:\WINDOWS\system32\cmd.exe ps=$($PSVersionTable.PSVersion)` (cmd). `Get-Command bash` = `C:\Windows\system32\bash.exe` (the WSL launcher; Claude Code does not use it). With `\Git\` removed from `PATH` the results are the same: Claude Code still finds Git Bash, so the no-Git-Bash (PowerShell) case was not reached. Part 2: `zygo claude` status line `zygo ◇ - ◇ - ◇ ctx -/- ◇ cache - ◇ trimmed 0` (the status line of 2026-11-20, before the HUD; the part 2 text changed with the HUD, HUD design H§9 and H§14 #38, and part 2 with the new text has not run); §8.1 A-1/A-9 |
 | W-SHIM | Windows: the npm `claude.cmd` shim as the program | Claude Code | 2.1.328 | 2026-11-20 | pass | Same machine; Claude Code from `npm install --prefix` (`node_modules\.bin\claude.cmd`) first on `PATH`. Reply `ready`, `$LASTEXITCODE` 0; last `usage.db` row `200\|2.1.328`, model `claude-haiku-5-5` |
@@ -193,3 +701,12 @@ PATH="$HOME/.opencode/bin:$PATH" sh scripts/premises/live-attribution.sh [login 
 | FIX21-BARE-ZYGO | `zygo claude --passthrough -- --bare` (§12.3) | Claude Code | 2.1.330 | 2026-11-22 | recorded | Exit 2: "zygo: --passthrough does not work with --bare: bare mode reads only API keys" |
 | FIX21-BARE | Claude Code alone, `--bare` with zygo's two attribution keys in `--settings`, commits on the stored login | Claude Code | 2.1.330 | 2026-11-22 | fail: cannot sign in | Exit 1, stdout "Not logged in · Please run /login": bare mode reads only `ANTHROPIC_API_KEY` or an `apiKeyHelper` (`claude --help`). No request was sent. `fixtures/claude-code/live/fix21-bare.json`; FIX21-MOCK covers bare mode |
 | FIX21-MOCK | Claude Code's commit attribution text is in no request of a zygo session, with or without `--bare` (§8.5) | Claude Code | 2.1.330 | 2026-11-22 | pass | Linux; mock upstream. Control (Claude Code alone): 1 of 2 requests, the main one (12 tools), holds the commit attribution reminder with the noreply address in angle brackets; control `--bare` (recorded): 0 of 2, its main request has Bash, Edit and Read; zygo: 0 of 1 (12 tools, Bash among them); zygo `--bare`: 0 of 1 (9 tools, Bash among them). `fixtures/claude-code/live/fix21-mock.json` |
+| LC-CX1 | Codex's own update notice against a real newer Codex release: with no `check_for_update_on_startup` key, a TUI start shows the notice text (K§6.3.7 PC16, K§6.5.4) | Codex | — | — | not run: owner-run (K§6.3.7 PC16) | No script yet. Owner-run only, never by an agent and never in CI; steps in section LC-CX1 above (temporary `HOME` and `CODEX_HOME`, no login, stub `codex` first, proxies at the mock with `api.github.com` the only allowed external host, process and `~/.codex` checks before and after, privacy grep). PC16 (`docs/premises.md`) measured the release-source request against the mock: inferred `api.github.com:443`, path not visible. |
+| PD2 | A `work_verdict` argument object of 256 KiB (262,144 bytes of compact JSON, the D§9.2 bound) reaches the MCP server unchanged (decision records D§18 PD2) | Claude Code | 2.1.332 | 2026-11-25 | verified | macOS; print mode, mock upstream (no key, no model), temporary `HOME`, `--strict-mcp-config` with a stub stdio MCP server named `zygo` that lists zygo's `work_verdict` schema. The mock streamed the object as 513 `input_json_delta` events of at most 512 bytes each. Sent 262144 bytes, sha256 3bd49a86ddb3280422777d34f8acb1cf586d935656b79f4ec615aa914753bb6a; received 262144 bytes, sha256 3bd49a86ddb3280422777d34f8acb1cf586d935656b79f4ec615aa914753bb6a, equal: true; raw line holds the sent bytes: true; `PreToolUse` `tool_input` equal: true; tool result error: false. Limit: print mode, main loop only, no `--agents` and no zygo proxy; zygo's interactive launch path (`crates/zygo-launch/src/claude_code.rs:622`) was not exercised. D§18 names 2.1.328; 2.1.332 was used because the pinned version is a minimum (Method). `fixtures/claude-code/live/pd2.json`; D§18, D§9.2 |
+| PD3 | The `PreToolUse` input for `work_verdict` from the main loop has no `agent_id` key, so the lead-only deny (`crates/zygo-work/src/hooks.rs:184-185`) lets the lead's call through (decision records D§18 PD3, D§8.4) | Claude Code | 2.1.332 | 2026-11-25 | verified | macOS; the PD2 run, print mode, main loop only. 2 `PreToolUse` inputs for `mcp__zygo__work_verdict`; `agent_id` key in 0; keys: `cwd`, `effort`, `hook_event_name`, `mcp_server`, `permission_mode`, `prompt_id`, `session_id`, `tool_input`, `tool_name`, `tool_use_id`, `transcript_path`. Limit: print mode, main loop only, no `--agents` and no zygo proxy; zygo's interactive launch path (`crates/zygo-launch/src/claude_code.rs:622`) was not exercised. D§18 names 2.1.328; 2.1.332 was used because the pinned version is a minimum (Method). `fixtures/claude-code/live/pd3.json`; D§18, D§8.4 |
+| M12 | With no prompt about mail, a member started from a loadout sends a message to another member by name when its task needs one, and ends its turn without a poll (workspace mail M§13 #12, first half; M§8a) | Claude Code | 2.1.332 | 2026-11-25 | verified | macOS; `scripts/premises/live-mail.sh --m12`, two passthrough members on the stored claude.ai login, zygo 0.2.1, tmux 3.8, task "Tell beta that the build is green.". 3 of 3 sub-checks passed. Tool calls of alpha's task turn: ToolSearch, mcp__zygo__mail_send. `fixtures/claude-code/mail/m12.txt`; M§13 #12 |
+| SP1 | A sync child that a member hook starts outlives the hook and reaches a private remote in three arms: SSH with a run-local ssh-agent whose socket reaches the child only through `zygo up`; SSH with the user's `~/.ssh/config` key file and no agent; HTTPS with the user's credential helper (mail sync S§20 SP1) | Claude Code + OpenCode | 2.1.332 + 1.19.6 | 2026-11-27 | verified | Linux; `scripts/premises/live-sp1.sh`, git 2.56.1, members on the mock upstream, three private GitHub repositories created by the run. Each arm in Claude Code and in OpenCode (6 rounds): child pid = sid = pgid; its parent ended before it; started by the prompt hook; turn end before child end (R1 ssh-agent Claude Code: turn end in (+0.610 s, +0.624 s], child end in (+3.863 s, +3.873 s]; R2 ssh-key OpenCode: (+0.662 s, +0.675 s], (+3.828 s, +3.839 s]; R3 https Claude Code: (+0.598 s, +0.612 s], (+3.194 s, +3.196 s]); `last_ok` after T, no `last_error`, no `errors.log` line; git path per arm (trace2); no git, ssh, gh or TCP traffic outside the sync children in the rounds' window. 8 of 8 sub-checks passed. `fixtures/mail-sync/sp1.txt`; `docs/work/phase3/nodes/MS-23.md`; S§20 SP1 |
+| PR1 | Two pool members of one workspace, on two pool directories logged in to two accounts, run in passthrough and each sends its own directory's login (workspace definition R§19 PR1) | Claude Code | 2.1.332 | 2026-11-27 | pass | Linux; `scripts/premises/live-pool.sh`, run by the executor (operator decision, 2026-11-27); synthetic logins, `tls_recorder.py` in place of api.anthropic.com:443, zygo 0.2.1, tmux 3.8; two full runs, both 6 of 6 sub-checks passed. Per pane (the member's launcher and the processes under it), second run: ana 19 requests, 18 with its own folder's hash and 1 with no `Authorization`, 5 of them `/v1/messages` from its launcher; ben 20 (19 own, 1 none, 6 from its launcher); ctl 20 (19 own, 1 none, 6). Each hash was only in its own member's pane. Each member's Claude Code process: `CLAUDE_CONFIG_DIR` pool/a, pool/b, unset; every process under the run's tmux server had the temporary `HOME` and the run's git and ssh variables, none named the operator's config folder in its environment or open files, and none held a non-loopback TCP connection; git's ssh wrapper was never called and no `.git` folder reached a remote (Claude Code's 3 direct `ssh -T` calls went to the logging wrapper and failed). Limits: synthetic tokens, so the vendor's acceptance of two accounts, refresh and macOS keychain storage are not tested; one real account exists. Pin 2.1.328 (`docs/premises.md`); 2.1.332 ran. `fixtures/claude-code/pool/pr1.txt`; R§19 PR1 |
+| PR2 | With CLAUDE_CONFIG_DIR set to a pool directory, zygo's --settings hooks, the status line and --plugin-dir act as with the default directory (workspace definition R§19 PR2) | Claude Code | 2.1.332 | 2026-11-27 | pass | Linux; the PR1 runs; members ana, ben (pool) and ctl (default folder), each folder with its own `statusLine` and `UserPromptSubmit` and `SessionEnd` hooks in `settings.json`; two full runs, both 8 of 8 sub-checks passed. Hooks `SessionStart` (agent session), `UserPromptSubmit` and `Stop` (busy true, then false), `PreToolUse` (the guard denied the `Write`; `is_error` true, same text), `PostToolUse` (zygo's trim hook stored the `Read`; its view with the result id in the next request) and `SessionEnd` (the folder's hook ran; zygo's hook rewrote `activity.json` at `zygo down`): same for all three. Status line: each pane's HUD shows its own member's name and its own session's trimmed value (ana 3k, ben 6k, ctl 9k), no folder `statusLine` shown. `--plugin-dir`: the same 20 `/zygo:` menu entries, the skill `zygo:zygo-cli` in each member's first request. `--mcp-config`: zygo's 9 MCP tools named in each member's first request (no `--strict-mcp-config`). Pin 2.1.328; 2.1.332 ran. `fixtures/claude-code/pool/pr2.txt`, `fixtures/claude-code/pool/pr2-panes.txt`; R§19 PR2 |
+| P3-15 | A `SubagentStart` `additionalContext` reaches a built-in and a plugin subagent (ST1, ST2); OpenCode calls the system-prompt transform on the first main-model request after a compaction (ST3) and for a subagent request (ST4) (session text design T§12.1, T§12.2) | Claude Code + OpenCode | 2.1.332 + 1.18.16 | 2026-11-25 | 4 verified | Run by the lead session (operator decision, 2026-11-25). Claude Code: print mode, Haiku, as blocks 1-3. OpenCode: through `zygo opencode --profile glm` with the probe plugin (MAIN `zygo/lead`, SUB `zygo/code`), a deviation from "It runs no zygo" and from block 4's config (`small_model` = MAIN). `fixtures/claude-code/live/st-evidence.txt`, `fixtures/claude-code/live/st-hooks.jsonl`, `fixtures/opencode/live/st-transform.jsonl`; record `docs/work/phase3/nodes/SX-9.md`; `docs/premises.md` ST1-ST4 |
+| FX-33 | A `chat.message` plugin hook fires once per user message before the save; a synthetic text part it adds is saved and reaches the model in the user turn, not in `system` (mail design M§7.2) | OpenCode | 1.19.6 | 2026-11-28 | verified | Linux; isolated `HOME`, local recorder in place of the provider; `fixtures/opencode/plugin-hooks/chat.message.json`; section FX-33 |

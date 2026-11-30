@@ -13,9 +13,10 @@ use zygo_config::{load_with_builtin, LoadContext, Merged};
 use zygo_core::paths::Paths;
 use zygo_core::session_view::{SessionView, WorkItemView};
 use zygo_core::Agent;
-use zygo_launch::claude_code::ClaudeCode;
+use zygo_launch::client::claude_code::ClaudeCode;
 use zygo_launch::env::{child_env_with, Env};
-use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Plugins, Preflight};
+use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Preflight};
+use zygo_plugins::snapshot::{Delivered, Snapshot};
 use zygo_proxy::client::{SessionClient, WindowArg};
 use zygo_redact::act_lite_store::{store_path, Lookup};
 
@@ -203,6 +204,7 @@ struct Seen {
     agent_version: String,
     repo: Option<String>,
     work: Option<String>,
+    view: Option<SessionView>,
 }
 
 struct Stub {
@@ -216,7 +218,7 @@ struct Stub {
 
 fn stub() -> Stub {
     Stub {
-        agent: Agent::ClaudeCode,
+        agent: "claude-code".parse::<Agent>().unwrap(),
         program: std::env::current_exe().unwrap().display().to_string(),
         picked: None,
         preflight: None,
@@ -246,9 +248,10 @@ impl AgentAdapter for Stub {
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
         assert!(!self.panic_in_build, "stub: build panics");
-        let (plugin_ids, delivered) = match &ctx.plugins {
-            Plugins::Snapshot(s) => (s.plugins.iter().map(|p| format!("{}:{}", p.marketplace, p.name)).collect(), None),
-            Plugins::Delivered(d) => {
+        let (plugin_ids, delivered) = match ctx.plugins.get::<Snapshot>() {
+            Some(s) => (s.plugins.iter().map(|p| format!("{}:{}", p.marketplace, p.name)).collect(), None),
+            None => {
+                let d = ctx.plugins.get::<Delivered>();
                 let ids: Vec<String> = d.iter().flat_map(|d| &d.plugins).map(|p| p.id.to_string()).collect();
                 let has = ids.iter().any(|i| i == "act101:act-lite");
                 (ids, Some(has))
@@ -262,6 +265,7 @@ impl AgentAdapter for Stub {
             agent_version: ctx.agent_version.clone(),
             repo: ctx.repo.clone(),
             work: ctx.work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
+            view: SessionView::load(&ctx.session_dir).ok(),
         });
         let args = ["--exact", "stub_child", "--ignored", "--nocapture", "--test-threads=1"];
         Ok(ChildSpec {
@@ -669,7 +673,7 @@ fn valid_profile_and_settings_reach_the_view() {
 #[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
 fn statusline_style_of_the_user_config_reaches_the_view() {
     // Statusline HUD design H§8 row Launch, acceptance 35. Both agents get the same handling.
-    for agent in [Agent::ClaudeCode, Agent::OpenCode] {
+    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let fx = fx();
         let (code, err) = run(&Stub { agent, ..stub() }, opts(&fx, "dump", &[]));
         assert_eq!(code, 0, "{err}");
@@ -813,7 +817,7 @@ fn opencode_navigation_follows_the_delivered_plugin() {
     let fx = fx();
     with_act_lite(&fx, "");
     let mut st = stub();
-    st.agent = Agent::OpenCode;
+    st.agent = "opencode".parse::<Agent>().unwrap();
     stub_act_lite(&fx);
     let (code, err) = run(&st, opts(&fx, "dump", &[]));
     assert_eq!(code, 0, "{err}");
@@ -1532,4 +1536,69 @@ fn ctrl_break_reaches_only_the_child() {
     assert_eq!(r("launcher-exit"), "0", "{}", h.log());
     assert_eq!(r("ctrlbreak"), "1");
     assert_eq!(json(&root.join("status-after.json"))["session"], env_json_at(&root)["ZYGO_SESSION"].as_str());
+}
+
+// ---- DR-8: the launcher writes `repo_root` into view.json (decision records D§13 item 6) ----
+// The preflight refusal stops the launch after `build`: no child, no status call, no timing (as
+// `failed_preflight_exits_2_and_starts_nothing`).
+
+fn refused(fx: &Fx) -> Stub {
+    Stub { preflight: Some(Preflight { file: fx.root.join("settings.json"), key: "env.ANTHROPIC_API_KEY".into() }), ..stub() }
+}
+
+#[test]
+fn repo_root_is_the_top_the_launcher_holds() {
+    let fx = fx();
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(Some(fx.cwd.clone())); // the test hook in place of the 2 s `checkout`
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().view.expect("view.json was written").repo_root.as_deref(), Some(fx.cwd.to_str().unwrap()));
+}
+
+#[test]
+fn repo_root_is_none_outside_a_repository() {
+    // The hook says "no top level" (no git, no clock): the view holds `None`.
+    let fx = fx();
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None);
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().view.expect("view.json was written").repo_root, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn repo_root_is_none_for_a_non_utf8_top() {
+    use std::os::unix::ffi::OsStringExt;
+    let fx = fx();
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(Some(PathBuf::from(OsString::from_vec(b"/tmp/\xff".to_vec()))));
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().view.expect("view.json was written").repo_root, None);
+}
+
+// ---- OS-9: the launcher copies `[results] shape` into view.json (output shaping O§9, O§11) ----
+
+#[test]
+fn view_shape_of_the_user_config_reaches_the_view() {
+    let fx = fx();
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert!(st.last().view.expect("view.json was written").shape, "the default");
+    fx.config("[results]\nshape = false\n");
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None);
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    // The serde default is `true`: a `false` read means the file holds `"shape": false`.
+    assert!(!st.last().view.expect("view.json was written").shape);
 }

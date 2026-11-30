@@ -1,0 +1,204 @@
+//! The OpenCode CLI shim (K§6.1.1): the `zygo opencode` flags, their conversion to launch options, and the shim row.
+
+use std::path::PathBuf;
+
+use clap::Args;
+use zygo_core::paths::Paths;
+use zygo_core::Agent;
+use zygo_launch::env::Env;
+use zygo_launch::client::adapter_for;
+use zygo_launch::LaunchOpts;
+use zygo_workspace::state::MemberRecord;
+
+use super::super::compact::{parse_window, Change};
+use super::super::{bad_compact, member, print_err};
+use super::{ResumeFlags, Shim};
+
+#[derive(Args)]
+pub(crate) struct LaunchOpenCode {
+    #[arg(long)]
+    pub(crate) profile: Option<String>,
+    #[arg(long)]
+    pub(crate) server: Option<String>,
+    #[arg(long)]
+    pub(crate) compact: Option<String>,
+    #[arg(long)]
+    pub(crate) yolo: bool,
+    #[arg(long)]
+    pub(crate) name: Option<String>,
+    /// R§7.4: the saved pin of a `ws run` start; never a flag.
+    #[arg(skip)]
+    pub(crate) definition: Option<zygo_config::repo_def::Pin>,
+    #[arg(last = true)]
+    pub(crate) rest: Vec<String>,
+}
+
+/// The OpenCode row of the shim table (K§6.1.1).
+pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::opencode::ID, member_launch_opts, resume_flags };
+
+/// The client of this shim: the launch adapter's id read as a client of `Agent::ALL`.
+pub(crate) fn this_client() -> Agent {
+    zygo_launch::client::opencode::ID.parse().expect("the shim's ID is the id of a client of Agent::ALL")
+}
+
+/// `zygo opencode`: launches OpenCode (§8.2); returns the process exit code.
+pub(crate) fn run(a: &LaunchOpenCode) -> i32 {
+    let cwd = match std::env::current_dir() {
+        Ok(c) => c,
+        Err(e) => {
+            print_err(&format!("zygo opencode: cannot read the current directory: {e}\n"));
+            return 1;
+        }
+    };
+    match launch_opts(a, Env::from_process(), cwd, Paths::from_env()) {
+        Ok(opts) => {
+            let launch = saved_launch(a);
+            let kind = launch.kind;
+            member::launch_hand(&|z| adapter_for(kind, z), opts, launch, a.name.clone())
+        }
+        Err(m) => {
+            print_err(&format!("{m}\n"));
+            2
+        }
+    }
+}
+
+pub(crate) fn launch_opts(a: &LaunchOpenCode, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
+    let compact = match a.compact.as_deref() {
+        None => None,
+        Some(v) => match parse_window(v) {
+            Some(Change::Set(w)) => Some(w),
+            _ => return Err(bad_compact(this_client().spec().verb, v)),
+        },
+    };
+    let mut o = LaunchOpts::new(env, cwd, paths);
+    o.args = a.rest.clone();
+    o.profile = a.profile.clone();
+    o.server = a.server.clone();
+    o.compact = compact;
+    o.yolo = a.yolo;
+    o.definition = a.definition.clone();
+    Ok(o)
+}
+
+/// The saved launch of a hand-started member (W§8.4, AU45): every flag as typed, the arguments after `--`.
+fn saved_launch(a: &LaunchOpenCode) -> zygo_workspace::state::Launch {
+    zygo_workspace::state::Launch {
+        profile: a.profile.clone(),
+        server: a.server.clone(),
+        compact: a.compact.clone(),
+        yolo: a.yolo,
+        args: a.rest.clone(),
+        ..zygo_workspace::state::Launch::new(this_client())
+    }
+}
+
+/// The `zygo opencode` flags of a saved member launch (AU45, AU32), and the saved pin (R§7.4).
+pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
+    let l = &rec.launch;
+    LaunchOpenCode {
+        profile: l.profile.clone(),
+        server: l.server.clone(),
+        compact: super::super::ws::effective_compact(rec),
+        yolo: l.yolo,
+        name: None,
+        definition: l.definition.clone(),
+        rest: l.args.clone(),
+    }
+}
+
+/// W§8.2 step 2: the launch options of the saved launch of `rec` ([`launch_open_code_of`] mapped by [`launch_opts`]).
+fn member_launch_opts(rec: &MemberRecord, _resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
+    launch_opts(&launch_open_code_of(rec), env, cwd, paths)
+}
+
+/// D7: the `zygo opencode` flags of the resume command of `rec`, from [`launch_open_code_of`]: `--profile`, `--server`,
+/// `--compact`, `--yolo` in that order, each when set; then the saved agent arguments.
+fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
+    let l = launch_open_code_of(rec);
+    let mut named = Vec::new();
+    if let Some(p) = l.profile {
+        named.push(("profile", Some(p)));
+    }
+    if let Some(s) = l.server {
+        named.push(("server", Some(s)));
+    }
+    if let Some(c) = l.compact {
+        named.push(("compact", Some(c)));
+    }
+    if l.yolo {
+        named.push(("yolo", None));
+    }
+    (named, l.rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use zygo_proxy::client::WindowArg;
+
+    use super::*;
+
+    fn args(compact: Option<&str>) -> LaunchOpenCode {
+        LaunchOpenCode {
+            profile: Some("p1".into()),
+            server: Some("https://example.invalid".into()),
+            compact: compact.map(String::from),
+            yolo: true,
+            name: None,
+            definition: None,
+            rest: vec!["run".into(), "x".into()],
+        }
+    }
+
+    fn opts(a: &LaunchOpenCode) -> Result<zygo_launch::LaunchOpts, String> {
+        let p = |s: &str| PathBuf::from(s);
+        let paths = Paths {
+            config_file: p("c"),
+            cache_dir: p("k"),
+            data_dir: p("d"),
+            sessions_dir: p("s"),
+            marketplaces_dir: p("m"),
+            plugin_store: p("ps"),
+            approvals_file: p("a"),
+            usage_db: p("u"),
+        };
+        launch_opts(a, Env::default(), p("w"), paths)
+    }
+
+    #[test]
+    fn launch_opts_maps_flags() {
+        let o = opts(&args(Some("600k"))).unwrap();
+        assert_eq!(o.profile.as_deref(), Some("p1"));
+        assert_eq!(o.server.as_deref(), Some("https://example.invalid"));
+        assert_eq!(o.args, ["run", "x"]);
+        assert!(o.yolo);
+        assert!(!o.passthrough);
+        assert_eq!(o.compact, Some(WindowArg::Tokens(600_000)));
+        assert_eq!(opts(&args(Some("off"))).unwrap().compact, Some(WindowArg::Off));
+        assert_eq!(opts(&args(None)).unwrap().compact, None);
+    }
+
+    #[test]
+    fn launch_opts_rejects_a_bad_compact() {
+        for v in ["on", "12x"] {
+            assert_eq!(opts(&args(Some(v))).err(), Some(bad_compact("opencode", v)));
+        }
+    }
+
+    #[test]
+    fn bad_compact_text() {
+        assert_eq!(
+            bad_compact("opencode", "on"),
+            "zygo opencode: bad --compact value `on`: use <tokens>, <n>k or <n>m from 100k to 10m, or off"
+        );
+    }
+
+    #[test]
+    fn saved_launch_keeps_the_flags_as_typed() {
+        let s = saved_launch(&args(Some("600k")));
+        assert_eq!(s.kind, "opencode".parse::<zygo_core::Agent>().unwrap());
+        assert_eq!((s.profile.as_deref(), s.server.as_deref(), s.compact.as_deref()), (Some("p1"), Some("https://example.invalid"), Some("600k")));
+        assert_eq!((s.yolo, s.passthrough, s.config_dir.as_deref()), (true, false, None));
+        assert_eq!(s.args, ["run", "x"]);
+    }
+}

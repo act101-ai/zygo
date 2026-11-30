@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::process::{Command, Stdio};
 use serde_json::Value;
 use zygo_core::{session_dir::SessionDir, session_view::SessionView, Agent};
@@ -19,7 +18,7 @@ fn run_mcp(agent: &str, config: &str, view: View, input: &str) -> (Option<i32>, 
         let sd = SessionDir::new(d.path().join("s"));
         sd.create().unwrap();
         match view {
-            View::CompactOff => SessionView { session: "s".into(), agent: Agent::ClaudeCode, main_role: "lead".into(), effective_role: None,
+            View::CompactOff => SessionView { session: "s".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: None,
                 role_prompt: None, user_prompt: None, profile: None, profile_prompt: None, work_item: None, legend: vec![],
                 disabled_roles: vec![], work_units: true, results: true, compact_tool: false, navigation: false,
                 trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }.save(&sd).unwrap(),
@@ -28,7 +27,7 @@ fn run_mcp(agent: &str, config: &str, view: View, input: &str) -> (Option<i32>, 
         cmd.env("ZYGO_SESSION_DIR", &sd.root);
     }
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();   // dropped here: EOF
+    common::write_stdin(child.stdin.take().unwrap(), input.as_bytes());   // dropped here: EOF
     let out = child.wait_with_output().unwrap();
     let lines = String::from_utf8(out.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     (out.status.code(), lines, String::from_utf8(out.stderr).unwrap())

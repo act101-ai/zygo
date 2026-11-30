@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Install scripts: `sh scripts/test-install.sh` (macOS, Linux), `pwsh scripts/test-install.ps1` (Windows)
 - Docs checks, by hand: `sh scripts/check-premises.sh`, `sh scripts/check-conformance.sh`
 
-CI (`.github/workflows/ci.yml`) runs the tests and the install-script test on ubuntu-latest, macos-latest and windows-latest (Ubuntu first installs `libdbus-1-dev` and `pkg-config`). A branch gets CI through its pull request only. Changes to `docs/**`, `README.md`, `CLAUDE.md` or `LICENSE` alone start no CI, except three docs files that the tests read: `docs/passthrough.md`, `docs/premises.md`, `docs/specs/2026-11-18-zygo-design.md`.
+CI (`.github/workflows/ci.yml`) runs the tests and the install-script test on ubuntu-latest, macos-latest and windows-latest (Ubuntu first installs `libdbus-1-dev` and `pkg-config`). A branch gets CI through its pull request only. On a push to main, changes to `docs/**`, `README.md`, `CLAUDE.md` or `LICENSE` alone start no CI, except the docs files that the tests read (listed in `ci.yml`). Every pull request starts the workflow; its scope job (`scripts/ci/scope.py`) selects the crates and jobs that the change needs.
 
 ## Architecture
 

@@ -1,9 +1,8 @@
 pub mod compact;
+pub mod mail;
 pub mod results;
 pub mod work;
 pub mod workspace_down;
-
-use zygo_core::Agent;
 
 use crate::tool::{McpCtx, Tool};
 
@@ -18,7 +17,7 @@ pub fn build_with(
     work: impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>>,
 ) -> anyhow::Result<Vec<Box<dyn Tool>>> {
     let mut v: Vec<Box<dyn Tool>> = Vec::new();
-    if ctx.agent == Agent::ClaudeCode && ctx.features.compact_tool {
+    if ctx.agent.spec().lists_compact_tool && ctx.features.compact_tool {
         v.push(Box::new(compact::Compact));
     }
     if ctx.features.results {
@@ -28,6 +27,7 @@ pub fn build_with(
         v.extend(work(ctx));
     }
     v.extend(workspace_down::tools(ctx));
+    v.extend(mail::tools(ctx));
     let mut seen = std::collections::BTreeSet::new();
     for t in &v {
         let name = t.def().name;

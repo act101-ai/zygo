@@ -7,12 +7,13 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use zygo_config::{Level, Merged};
-use zygo_core::hook::{HookInput, HookOutput};
+use zygo_core::hook::{HookInput, HookOutput, HookReply};
 use zygo_core::overrides::Overrides;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
+use zygo_core::Agent;
 
 use crate::hooks::{self, HookCtx};
 use crate::log::{self, AgentLock, Begin, CheckResult, Kind, LogLine};
@@ -116,7 +117,7 @@ fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx) -> an
         }
     }
     let written = record(ctx, &agent, events)?;
-    Ok(print(&written, "PreToolUse"))
+    Ok(print(input.agent, &written, GuardEvent::PreToolUse))
 }
 
 /// One `guard` line per event; the events to print. A line that cannot be written is an error for every guard (G4, C6).
@@ -140,8 +141,28 @@ fn guard_line(g: Guard, l: Level) -> Kind {
     Kind::Guard { guard: g.name().into(), level: l.name().into() }
 }
 
-/// §13.4 output: enforce wins; the enforce texts, then the notify texts, joined by `\n` (G2).
-fn print(events: &[Event], hook_event: &str) -> HookOutput {
+/// The hook events whose guard output `print` renders (CC-6 review round 2 F3): each has its enforce reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuardEvent {
+    /// Enforce refuses the tool call (`HookReply::Deny`).
+    PreToolUse,
+    /// Enforce blocks the stop (`HookReply::Block`).
+    SubagentStop,
+}
+
+impl GuardEvent {
+    /// The hook event name (the `hookEventName` of a notify reply).
+    fn name(self) -> &'static str {
+        match self {
+            GuardEvent::PreToolUse => "PreToolUse",
+            GuardEvent::SubagentStop => "SubagentStop",
+        }
+    }
+}
+
+/// §13.4 output: enforce wins; the enforce texts, then the notify texts, joined by `\n` (G2), rendered for `agent`.
+/// Enforce is a refusal on `PreToolUse` and a block on `SubagentStop`; notify is context text at `event`.
+fn print(agent: Agent, events: &[Event], event: GuardEvent) -> HookOutput {
     let texts = |l: Level| events.iter().filter(move |e| e.level == l).map(|e| e.text.as_str());
     let enforce: Vec<&str> = texts(Level::Enforce).collect();
     let all: Vec<&str> = texts(Level::Enforce).chain(texts(Level::Notify)).collect();
@@ -149,11 +170,12 @@ fn print(events: &[Event], hook_event: &str) -> HookOutput {
         return HookOutput::None;
     }
     let t = all.join("\n");
-    HookOutput::Json(match (enforce.is_empty(), hook_event) {
-        (false, "SubagentStop") => json!({"decision": "block", "reason": t}),
-        (false, _) => json!({"hookSpecificOutput": {"hookEventName": hook_event, "permissionDecision": "deny", "permissionDecisionReason": t}}),
-        (true, _) => json!({"hookSpecificOutput": {"hookEventName": hook_event, "additionalContext": t}}),
-    })
+    let reply = match (enforce.is_empty(), event) {
+        (false, GuardEvent::PreToolUse) => HookReply::Deny { reason: &t },
+        (false, GuardEvent::SubagentStop) => HookReply::Block { reason: &t, suppress_prompt: false },
+        (true, _) => HookReply::Context { event: event.name(), text: &t },
+    };
+    HookOutput::Json((agent.spec().hook_output)(&reply))
 }
 
 /// G15: the new content of `Write`, `Edit` or `NotebookEdit` holds `[REDACTED:` (§16.1).
@@ -1152,7 +1174,7 @@ fn lacks_trailers(text: &str, unit_open: bool) -> bool {
 }
 
 /// The levels in force: config, then each session override alone, clamped to `min_level` (M7). Also feeds the begin hook's `levels` line.
-pub(crate) fn policy(m: &Merged, sd: &SessionDir, top: &Path) -> Policy {
+pub fn policy(m: &Merged, sd: &SessionDir, top: &Path) -> Policy {
     let mut cur = m.clone();
     for (g, l) in Overrides::load(sd).guards {
         let Ok(l) = l.parse::<Level>() else { continue };
@@ -1171,7 +1193,7 @@ pub(crate) fn top(cwd: &Path) -> PathBuf {
 }
 
 /// Claims (§13.4) from the `work` hook's SubagentStop path, under `g`, before `stopped_at` and the fold.
-pub(crate) fn claims(g: &AgentLock, b: &Begin, p: &Policy, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
+pub(crate) fn claims(g: &AgentLock, b: &Begin, p: &Policy, ctx: &HookCtx, agent: Agent) -> anyhow::Result<HookOutput> {
     let tail = g.tail();
     // G5: only when the log shows the whole unit.
     if !tail.iter().any(|(o, _)| *o == b.offset) || tail.iter().any(|(_, l)| l.kind == Kind::Overflow) {
@@ -1201,7 +1223,7 @@ pub(crate) fn claims(g: &AgentLock, b: &Begin, p: &Policy, ctx: &HookCtx) -> any
         ),
         Level::Enforce => return Ok(HookOutput::None),
     };
-    Ok(print(&[Event { guard: Guard::Claims, level, text }], "SubagentStop"))
+    Ok(print(agent, &[Event { guard: Guard::Claims, level, text }], GuardEvent::SubagentStop))
 }
 
 /// `{"t":"guard","guard":"repeat","level":"monitor"}` (§13.4: monitor only).

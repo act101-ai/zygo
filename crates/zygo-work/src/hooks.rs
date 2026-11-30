@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anyhow::anyhow;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use zygo_config::{LoadContext, Merged, RepoFile};
-use zygo_core::hook::{HookInput, HookOutput};
+use zygo_core::hook::{HookInput, HookOutput, HookReply};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -167,8 +167,8 @@ pub const VERDICT_LEAD_ONLY: &str = "zygo: work_verdict is for the lead only. Re
 pub const MAX_PATH_BYTES: usize = 4096;
 pub const PATH_OVER_4096: &str = "`files` has a path over 4,096 bytes";
 
-fn deny(reason: &str) -> HookOutput {
-    HookOutput::Json(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
+fn deny(agent: Agent, reason: &str) -> HookOutput {
+    HookOutput::Json((agent.spec().hook_output)(&HookReply::Deny { reason }))
 }
 
 /// The open unit under `g`; a `begin.json` that does not parse is one stderr line and no open unit (C6).
@@ -182,7 +182,7 @@ fn open_unit(g: &AgentLock, agent: &str, ctx: &HookCtx) -> Option<Begin> {
 pub fn run_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
     // `PreToolUse` on `work_verdict` (`--event verdict`): an `agent_id` key, any value, is a subagent (§8.3 mechanism).
     if input.cli_event.as_deref() == Some("verdict") {
-        return Ok(if input.has_agent_id { deny(VERDICT_LEAD_ONLY) } else { HookOutput::None });
+        return Ok(if input.has_agent_id { deny(input.agent, VERDICT_LEAD_ONLY) } else { HookOutput::None });
     }
     let cwd = cwd_of(input)?;
     if !units_on(ctx, &cwd) {
@@ -364,15 +364,9 @@ pub(crate) fn normalize(p: &Path) -> PathBuf {
     out
 }
 
+/// `name` is one of act-lite's navigation tools in the client's MCP tool-name form (`ClientSpec::mcp_server`, §10.5).
 fn nav_tool(name: &str, agent: Agent) -> bool {
-    NAV_TOOLS.iter().any(|t| {
-        let Some(server) = name.strip_suffix(t) else { return false };
-        let server = match agent {
-            Agent::ClaudeCode => server.strip_prefix("mcp__").and_then(|s| s.strip_suffix("__")),
-            Agent::OpenCode => server.strip_suffix('_'),
-        };
-        server.is_some_and(|s| s.ends_with("act-lite"))
-    })
+    NAV_TOOLS.iter().any(|t| (agent.spec().mcp_server)(name, t).is_some_and(|s| s.ends_with("act-lite")))
 }
 
 fn nav_paths(input: &Value, cwd: &Path) -> Vec<String> {
@@ -524,7 +518,7 @@ fn subagent_stop_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOu
     let Some(b) = open_unit(&g, &agent, ctx) else { return Ok(HookOutput::None) };
     // Claims (§13.4) under the lock, before `stopped_at` and the fold, so the folded row counts its line.
     let claims = match &p {
-        Some(p) if !b.check.is_empty() => guards::claims(&g, &b, p, ctx),
+        Some(p) if !b.check.is_empty() => guards::claims(&g, &b, p, ctx, input.agent),
         _ => Ok(HookOutput::None),
     };
     // C6 (Round 3 fix 4): any internal error prints nothing that changes a decision, and one stderr line in all. A fold
