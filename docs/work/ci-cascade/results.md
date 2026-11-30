@@ -1,6 +1,6 @@
 # Results
 
-The results of the live checks and of the premise probes of the CI cascade program. The form of a line and the reason for this file are in `graph.md`, section "Live runs". Each node contract names its keys and their values.
+The results of the live checks and of the premise probes of the CI cascade program. A line has the form `result.<key> = <value> (<evidence>)`, with no space before `result`; one key has one line. The node tracking of this program is dropped (decision D-32 in `decisions.md`). The work graph and the node contracts, which named the keys, are in the git history.
 
 This file is no input of a unit but the scan (C§6.3), so a new line starts no premises leg.
 
