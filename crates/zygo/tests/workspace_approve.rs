@@ -22,17 +22,22 @@ use zygo_workspace::identity::workspace_id;
 const WS: &str = ".zygo/workspace.toml";
 const MIN: &str = "version = 1\n";
 const NEXT: &str = "to start it: zygo up (a workspace that exists already: zygo down, then zygo up --reset)";
-const REFUSED: &str =
-    "zygo: approval is not available inside an agent session; run it in your own shell: zygo workspace approve";
+const REFUSED: &str = "zygo: approval is not available inside an agent session; run it in your own shell: zygo workspace approve";
 const SLASH: &str = "run in your shell: zygo workspace approve";
 const USAGE: &str = "zygo workspace: usage: workspace approve [--yes] [--digest <hex>]";
 
 static LIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-fn serial() -> std::sync::MutexGuard<'static, ()> { LIVE.lock().unwrap_or_else(|e| e.into_inner()) }
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// The file that turns user and system git config off.
 fn no_config() -> &'static str {
-    if cfg!(windows) { "NUL" } else { "/dev/null" }
+    if cfg!(windows) {
+        "NUL"
+    } else {
+        "/dev/null"
+    }
 }
 
 /// `git -C <dir> <args>` with no user or system config, no template, no signing, a fixed identity,
@@ -128,7 +133,11 @@ fn home(f: &Fx, user_toml: &str) -> PathBuf {
 
 /// `Paths.approvals_file` of `Paths::from_env` under `common::scratch_home`.
 fn approvals(home: &Path) -> PathBuf {
-    if cfg!(windows) { home.join("zygo").join("approvals.toml") } else { home.join(".local/share/zygo/approvals.toml") }
+    if cfg!(windows) {
+        home.join("zygo").join("approvals.toml")
+    } else {
+        home.join(".local/share/zygo/approvals.toml")
+    }
 }
 
 fn id(c: &Path) -> String {
@@ -190,13 +199,7 @@ fn entries(file: &Path) -> Vec<(String, String)> {
     let t: toml::Table = toml::from_str(&s).unwrap();
     t.get("workspace")
         .and_then(|w| w.as_array())
-        .map(|a| {
-            a.iter()
-                .map(|e| {
-                    (e["id"].as_str().unwrap().to_string(), e["digest"].as_str().unwrap().to_string())
-                })
-                .collect()
-        })
+        .map(|a| a.iter().map(|e| (e["id"].as_str().unwrap().to_string(), e["digest"].as_str().unwrap().to_string())).collect())
         .unwrap_or_default()
 }
 
@@ -233,12 +236,7 @@ fn answer_no_or_end_of_input_stores_nothing() {
         let h = home(&f, "");
         let o = approve(&f, &h, &[], stdin, &[]);
         let out = text(&o.stdout);
-        assert_eq!(
-            (o.status.code(), out.as_str()),
-            (Some(0), "not approved; run zygo workspace approve\n"),
-            "{stdin:?}: {}",
-            text(&o.stderr)
-        );
+        assert_eq!((o.status.code(), out.as_str()), (Some(0), "not approved; run zygo workspace approve\n"), "{stdin:?}: {}", text(&o.stderr));
         assert!(!approvals(&h).exists());
     }
 }
@@ -272,17 +270,11 @@ fn digest_of_another_value_stores_nothing() {
     let other = "a".repeat(64);
     let o = approve(&f, &h, &["--yes", "--digest", &other], None, &[]);
     assert_eq!(o.status.code(), Some(1));
-    assert_eq!(
-        text(&o.stderr),
-        format!("zygo: the workspace files changed: their digest is {d}, not {other}; nothing approved\n")
-    );
+    assert_eq!(text(&o.stderr), format!("zygo: the workspace files changed: their digest is {d}, not {other}; nothing approved\n"));
     assert!(!approvals(&h).exists());
 
     let o = approve(&f, &h, &["--yes", "--digest", "abc"], None, &[]);
-    assert_eq!(
-        (o.status.code(), text(&o.stderr).as_str()),
-        (Some(2), "zygo workspace: --digest takes 64 hex characters\n")
-    );
+    assert_eq!((o.status.code(), text(&o.stderr).as_str()), (Some(2), "zygo workspace: --digest takes 64 hex characters\n"));
     assert!(!approvals(&h).exists());
 
     let o = approve(&f, &h, &["--yes", "--digest", &d.to_ascii_uppercase()], None, &[]);
@@ -361,24 +353,13 @@ fn two_approvals_store_one_entry() {
     let f = min();
     let h = home(&f, "");
     let d = digest(&f);
-    let spawn = || {
-        cmd(&h, &f.c, &["--yes"], &[])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("zygo binary")
-    };
+    let spawn = || cmd(&h, &f.c, &["--yes"], &[]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("zygo binary");
     let (c1, c2) = (spawn(), spawn());
     let (o1, o2) = (c1.wait_with_output().unwrap(), c2.wait_with_output().unwrap());
     common::assert_no_marketplace_sync(&h);
     let (out1, out2) = (text(&o1.stdout), text(&o2.stdout));
     for out in [&out1, &out2] {
-        assert!(
-            out.ends_with(&format!("approved {d}\n{NEXT}\n"))
-                || out.ends_with(&format!("workspace files already approved ({d})\n")),
-            "{out}"
-        );
+        assert!(out.ends_with(&format!("approved {d}\n{NEXT}\n")) || out.ends_with(&format!("workspace files already approved ({d})\n")), "{out}");
     }
     assert_eq!((o1.status.code(), o2.status.code()), (Some(0), Some(0)));
     assert_eq!(entries(&approvals(&h)), vec![(id(&f.c), d.clone())]);
@@ -390,10 +371,7 @@ fn absent_exits_1() {
     let f = fx(&[]);
     let h = home(&f, "");
     let o = approve(&f, &h, &["--yes"], None, &[]);
-    assert_eq!(
-        (o.status.code(), text(&o.stderr).as_str()),
-        (Some(1), "zygo: this repository has no workspace files at refs/remotes/origin/main\n")
-    );
+    assert_eq!((o.status.code(), text(&o.stderr).as_str()), (Some(1), "zygo: this repository has no workspace files at refs/remotes/origin/main\n"));
     assert!(!approvals(&h).exists());
 }
 
@@ -409,10 +387,8 @@ fn worktree_list_failure_exits_1_with_the_reason() {
     let bin = f.t.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let stub = bin.join("git");
-    let body = format!(
-        "#!/bin/sh\ncase \" $* \" in *\" worktree list \"*) echo 'fatal: stub' >&2; exit 1;; esac\nexec '{}' \"$@\"\n",
-        real.display()
-    );
+    let body =
+        format!("#!/bin/sh\ncase \" $* \" in *\" worktree list \"*) echo 'fatal: stub' >&2; exit 1;; esac\nexec '{}' \"$@\"\n", real.display());
     std::fs::write(&stub, body).unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
     // `PATH` goes to the child only; the test process keeps its own.
@@ -433,10 +409,7 @@ fn outside_a_repository_exits_2() {
     let plain = f.t.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let o = run_in(&h, &plain, &["--yes"], None, &[]);
-    assert_eq!(
-        (o.status.code(), text(&o.stderr).as_str()),
-        (Some(2), "zygo: workspace approve needs a git repository\n")
-    );
+    assert_eq!((o.status.code(), text(&o.stderr).as_str()), (Some(2), "zygo: workspace approve needs a git repository\n"));
     assert!(!approvals(&h).exists());
 }
 
@@ -483,10 +456,7 @@ fn unread_exits_1_with_the_reason() {
 #[test] // R§18 item 7 as rewritten 2026-11-26; R-C7; review focus 36
 fn listing_escapes_terminal_and_bidi_characters() {
     let _g = serial();
-    let f = fx(&[
-        (WS, "version = 1\r\n# caf\u{e9} \u{202e}evil\r\n".as_bytes()),
-        (".zygo/a\u{1b}[2Jb\rc", b"x"),
-    ]);
+    let f = fx(&[(WS, "version = 1\r\n# caf\u{e9} \u{202e}evil\r\n".as_bytes()), (".zygo/a\u{1b}[2Jb\rc", b"x")]);
     let h = home(&f, "");
     let o = approve(&f, &h, &["--yes"], None, &[]);
     let out = text(&o.stdout);
@@ -504,7 +474,12 @@ fn listing_escapes_terminal_and_bidi_characters() {
     let err = text(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(!err.contains('\u{1b}'), "{err:?}");
-    assert!(err.starts_with("zygo: this repository's workspace files (refs/remotes/origin/main) are invalid (.zygo/workspace.toml: TOML parse error at line 2"), "{err}");
+    assert!(
+        err.starts_with(
+            "zygo: this repository's workspace files (refs/remotes/origin/main) are invalid (.zygo/workspace.toml: TOML parse error at line 2"
+        ),
+        "{err}"
+    );
     assert!(err.contains("invalid comment character") && err.ends_with("; nothing approved\n"), "{err}");
     assert!(!approvals(&h).exists());
 
@@ -523,10 +498,7 @@ fn listing_escapes_terminal_and_bidi_characters() {
 fn listing_keeps_printable_ascii_and_escapes_the_rest() {
     assert_eq!(listing(b"a\tb\n"), "a\\tb");
     assert_eq!(listing(b"x\r\ny\n"), "x\\u{d}\ny");
-    assert_eq!(
-        listing("caf\u{e9}\u{202e}\u{1b}[2J\u{7f}\u{2028}".as_bytes()),
-        "caf\\u{e9}\\u{202e}\\u{1b}[2J\\u{7f}\\u{2028}"
-    );
+    assert_eq!(listing("caf\u{e9}\u{202e}\u{1b}[2J\u{7f}\u{2028}".as_bytes()), "caf\\u{e9}\\u{202e}\\u{1b}[2J\\u{7f}\\u{2028}");
     assert_eq!(listing(b"a\n\nb"), "a\n\nb");
     assert_eq!(listing(b""), "");
     assert_eq!(listing(b"\xff"), "\\u{fffd}");
@@ -569,9 +541,7 @@ fn summary_names_passthrough_members_and_the_profile_that_does_not_apply() {
         assert!(out.lines().any(|l| l == line), "{line:?} not in {out}");
     }
     let shown = zygo_core::esc(&p.display().to_string());
-    let pt = format!(
-        "  worker-1 run in passthrough on pool {shown}; profile rust of worker-1 does not apply in passthrough"
-    );
+    let pt = format!("  worker-1 run in passthrough on pool {shown}; profile rust of worker-1 does not apply in passthrough");
     assert!(out.lines().any(|l| l == pt), "{out}");
 
     // The same files without a pool: no passthrough line.
@@ -589,10 +559,8 @@ fn summary_names_passthrough_members_and_the_profile_that_does_not_apply() {
     let o = approve(&f3, &h3, &["--yes"], None, &[]);
     let out = text(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    let pt = format!(
-        "  orchestrator, worker-1, worker-2, worker-3, worker-4 run in passthrough on pool {}",
-        zygo_core::esc(&p3.display().to_string())
-    );
+    let pt =
+        format!("  orchestrator, worker-1, worker-2, worker-3, worker-4 run in passthrough on pool {}", zygo_core::esc(&p3.display().to_string()));
     assert!(out.lines().any(|l| l == pt), "{out}");
 }
 
@@ -634,19 +602,15 @@ fn summary_with_a_user_repository_loadout_counts_what_zygo_up_starts() {
     let _g = serial();
     let f = fx(&[(WS, POOL_WS.as_bytes()), (".zygo/profiles/p.toml", POOL_P.as_bytes())]);
     let p = pool(&f);
-    let user = format!(
-        "{}[loadout.repository]\n[[loadout.repository.window]]\n[[loadout.repository.window.pane]]\nkind = \"shell\"\n",
-        pool_toml(&p)
-    );
+    let user =
+        format!("{}[loadout.repository]\n[[loadout.repository.window]]\n[[loadout.repository.window.pane]]\nkind = \"shell\"\n", pool_toml(&p));
     let h = home(&f, &user);
     let o = approve(&f, &h, &["--yes"], None, &[]);
     let out = text(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    for line in [
-        "  repository loadout not used: the user config has [loadout.repository]",
-        "  agents: 0",
-        "  profile p: overrides -; disabled design",
-    ] {
+    for line in
+        ["  repository loadout not used: the user config has [loadout.repository]", "  agents: 0", "  profile p: overrides -; disabled design"]
+    {
         assert!(out.lines().any(|l| l == line), "{line:?} not in {out}");
     }
     assert!(!out.lines().any(|l| l == "  agents: 1"), "{out}");
@@ -695,9 +659,7 @@ fn invalid_approvals_file_is_left_as_it_is() {
     let (out, err) = (text(&o.stdout), text(&o.stderr));
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(
-        err.starts_with("zygo: cannot store the approval: ")
-            && err.contains("invalid approvals file")
-            && err.ends_with("; nothing approved\n"),
+        err.starts_with("zygo: cannot store the approval: ") && err.contains("invalid approvals file") && err.ends_with("; nothing approved\n"),
         "{err}"
     );
     assert_eq!(std::fs::read(&file).unwrap(), b"workspace = 3\n");
@@ -824,26 +786,17 @@ fn summary_quotes_free_text_values() {
     let line = |prefix: &str| out.lines().find(|l| l.starts_with(prefix)).unwrap_or_else(|| panic!("{prefix:?} in {out}"));
 
     let rust = line("  profile rust:");
-    assert_eq!(
-        rust,
-        r#"  profile rust: overrides review = "opus; disabled -", x = "y, implement = haiku"; disabled design"#
-    );
+    assert_eq!(rust, r#"  profile rust: overrides review = "opus; disabled -", x = "y, implement = haiku"; disabled design"#);
     assert_eq!(
         profile_clauses(rust),
-        (
-            vec![("review".into(), "opus; disabled -".into()), ("x".into(), "y, implement = haiku".into())],
-            vec!["design".to_string()]
-        )
+        (vec![("review".into(), "opus; disabled -".into()), ("x".into(), "y, implement = haiku".into())], vec!["design".to_string()])
     );
 
     let tricky = line("  profile tricky:");
     assert_eq!(tricky, r#"  profile tricky: overrides a = "b\\\" c\\"; disabled -"#);
     assert_eq!(profile_clauses(tricky), (vec![("a".into(), "b\\\" c\\".into())], vec![]));
 
-    assert_eq!(
-        line("  member w:"),
-        r#"  member w: kind claude-code, job worker, profile rust, pool false, cwd "a \"b\", pool true""#
-    );
+    assert_eq!(line("  member w:"), r#"  member w: kind claude-code, job worker, profile rust, pool false, cwd "a \"b\", pool true""#);
 }
 
 /// `f.t/b.git`: a bare clone of `o.git` with `refs/remotes/origin/*` fetched and `origin/HEAD` set to `main`.

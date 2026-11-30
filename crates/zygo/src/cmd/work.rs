@@ -34,11 +34,7 @@ fn parse_report(rest: &[String]) -> Result<Action> {
     let (mut unit, mut since) = (None, None);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
-        let d = if a == "--since" {
-            Some(it.next().ok_or_else(usage)?.clone())
-        } else {
-            a.strip_prefix("--since=").map(String::from)
-        };
+        let d = if a == "--since" { Some(it.next().ok_or_else(usage)?.clone()) } else { a.strip_prefix("--since=").map(String::from) };
         match d {
             Some(d) if since.is_none() => since = Some(d),
             None if unit.is_none() && !a.starts_with('-') => unit = Some(a.clone()),
@@ -62,7 +58,11 @@ fn describe(item: Option<&current::WorkItem>) -> String {
 /// argument) is a usage error (exit 2).
 fn map_err(e: anyhow::Error) -> anyhow::Error {
     let msg = format!("zygo work: {e}");
-    if e.downcast_ref::<current::UsageError>().is_some() { UsageError(msg).into() } else { anyhow::anyhow!(msg) }
+    if e.downcast_ref::<current::UsageError>().is_some() {
+        UsageError(msg).into()
+    } else {
+        anyhow::anyhow!(msg)
+    }
 }
 
 /// The bound of the records lookup (D§9.5).
@@ -71,7 +71,11 @@ const RECORDS_BOUND: Duration = Duration::from_secs(2);
 /// The repository top whose decision records `work report` counts: looked up only in the CLI form (the slash form
 /// reads no record, D-C2).
 fn records_root(slash: bool, find: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
-    if slash { None } else { find() }
+    if slash {
+        None
+    } else {
+        find()
+    }
 }
 
 /// `git rev-parse --show-toplevel` at `cwd` until `deadline` (D§9.5), as `repo::git_cmd` builds a git call; `None`
@@ -86,20 +90,14 @@ fn show_toplevel(cwd: &Path, deadline: Instant) -> Option<PathBuf> {
     (!top.is_empty()).then(|| PathBuf::from(top))
 }
 
-fn run(
-    cwd: &Path,
-    cfg: &WorkConfig,
-    db: &Path,
-    records: impl FnOnce() -> Option<PathBuf>,
-    args: &[String],
-    err: &mut dyn Write,
-) -> Result<String> {
+fn run(cwd: &Path, cfg: &WorkConfig, db: &Path, records: impl FnOnce() -> Option<PathBuf>, args: &[String], err: &mut dyn Write) -> Result<String> {
     match parse(args)? {
         Action::Report { unit, since } => {
             let since = match since {
-                Some(s) => Some(zygo_work::report::parse_since(&s).map_err(|_| {
-                    UsageError(format!("zygo work report: --since takes a date YYYY-MM-DD, not `{s}`"))
-                })?),
+                Some(s) => Some(
+                    zygo_work::report::parse_since(&s)
+                        .map_err(|_| UsageError(format!("zygo work report: --since takes a date YYYY-MM-DD, not `{s}`")))?,
+                ),
                 None => None,
             };
             let top = records();
@@ -251,7 +249,8 @@ mod tests {
         let want = top.canonicalize().unwrap();
         assert_eq!(show_toplevel(&top.join("a/b"), Instant::now() + HOUR).map(|p| p.canonicalize().unwrap()), Some(want));
         assert_eq!(show_toplevel(&top, Instant::now() - Duration::from_millis(1)), None); // bound passed: no spawn
-        assert_eq!(show_toplevel(&t.path().join("missing"), Instant::now() + HOUR), None); // git error
+        assert_eq!(show_toplevel(&t.path().join("missing"), Instant::now() + HOUR), None);
+        // git error
     }
 
     /// A git repository with one open record of `phase-3:N12`, and a store with one round of that unit.

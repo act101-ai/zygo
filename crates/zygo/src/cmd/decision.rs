@@ -74,8 +74,7 @@ struct Filter {
 
 impl Filter {
     fn keeps(&self, r: &Record) -> bool {
-        let pending = r.status == Status::Overturned
-            || (r.status == Status::Ratified && r.promoted_to.is_some() && r.promoted_by.is_none());
+        let pending = r.status == Status::Overturned || (r.status == Status::Ratified && r.promoted_to.is_some() && r.promoted_by.is_none());
         self.status.is_none_or(|s| r.status == s)
             && self.kind.is_none_or(|k| r.kind == k)
             && self.unit.as_ref().is_none_or(|u| r.unit.starts_with(u.as_str()))
@@ -91,7 +90,10 @@ enum Sub {
     Check,
     Decide(DecideArgs),
     /// `review [--kind <k>] [--unit <prefix>]` (D§11.2).
-    Review { kind: Option<Kind>, unit: Option<String> },
+    Review {
+        kind: Option<Kind>,
+        unit: Option<String>,
+    },
 }
 
 /// The arguments of `ratify` and `overturn` (D§10.1).
@@ -242,8 +244,8 @@ fn wants_help(args: &[String]) -> bool {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-h" | "--help" => return true,
-            "--kind" | "--title" | "--unit" | "--round" | "--role" | "--class" | "--depends-on" | "--supersedes"
-            | "--status" | "--note" | "--promote" | "--as" | "--reason" => {
+            "--kind" | "--title" | "--unit" | "--round" | "--role" | "--class" | "--depends-on" | "--supersedes" | "--status" | "--note"
+            | "--promote" | "--as" | "--reason" => {
                 it.next();
             }
             _ => {}
@@ -265,9 +267,7 @@ pub fn run_in(repo: &Repo, env: &dyn Fn(&str) -> Option<OsString>, args: &[Strin
     };
     if let Sub::New(a) = &sub {
         // The session legend; `None` outside a session or when the view does not load.
-        let legend = session_dir(env)
-            .and_then(|sd| SessionView::load(&sd).ok())
-            .map(|v| v.legend.into_iter().map(|e| e.role).collect::<Vec<_>>());
+        let legend = session_dir(env).and_then(|sd| SessionView::load(&sd).ok()).map(|v| v.legend.into_iter().map(|e| e.role).collect::<Vec<_>>());
         if let Err(e) = check_args(a, legend.as_deref()) {
             line(io.err, &e);
             return 2;
@@ -418,8 +418,7 @@ fn decide(repo: &Repo, top: &Path, lock: &Path, set: &RecordSet, a: &DecideArgs,
         let _ = write!(io.out, "{} {}? [y/N] ", a.verb, esc(&r.id));
         let _ = io.out.flush();
         let mut answer = String::new();
-        let yes = io.input.read_line(&mut answer).is_ok()
-            && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+        let yes = io.input.read_line(&mut answer).is_ok() && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
         if !yes {
             line(io.err, &format!("zygo decision: {} not changed", r.id));
             return 1;
@@ -493,8 +492,7 @@ fn choose(io: &mut DecisionIo) -> Pick {
     let outcome = match picked.as_deref() {
         Some("r") => ask_text(io, "note (empty for none): ", NOTE_MAX, true).map(|note| Outcome::Ratify { note, promote: None }),
         Some("p") => ask_until(io, "promote to adr, spec or rule: ", |t| Promotion::parse(t.trim())).and_then(|p| {
-            ask_text(io, "promotion text: ", PROMOTION_MAX, false)
-                .map(|t| Outcome::Ratify { note: String::new(), promote: Some((p, t)) })
+            ask_text(io, "promotion text: ", PROMOTION_MAX, false).map(|t| Outcome::Ratify { note: String::new(), promote: Some((p, t)) })
         }),
         Some("o") => ask_text(io, "reason: ", NOTE_MAX, false).map(|reason| Outcome::Overturn { reason }),
         Some("s") => return Pick::Skip,

@@ -4,14 +4,12 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use http::StatusCode;
 use serde_json::{json, Value};
-use zygo_proxy::errors::ZygoError;
-use zygo_proxy::translate::reasoning::{
-    decode, decode_thinking, encode, encode_thinking, MARK_MAX, THINKING_PREFIX,
-};
 use zygo_config::builtin::schema_rules;
 use zygo_config::{Dialect, Effort, Facts, Family, Reasoning, SchemaRule, StructuredOutput};
+use zygo_proxy::errors::ZygoError;
 use zygo_proxy::translate::facts;
 use zygo_proxy::translate::facts::SCHEMA_PROMPT;
+use zygo_proxy::translate::reasoning::{decode, decode_thinking, encode, encode_thinking, MARK_MAX, THINKING_PREFIX};
 use zygo_proxy::translate::responses_client::{check_fields, flat_name, request, IGNORED, NO_STATE, REFUSED};
 use zygo_proxy::translate::schema::rewrite;
 use zygo_proxy::translate::{translate_request, Target, DOC_OMITTED};
@@ -251,10 +249,7 @@ fn assert_valid(m: &Value) {
     }
     for b in blocks(m) {
         let ty = b["type"].as_str().unwrap();
-        assert!(
-            ["text", "image", "document", "tool_use", "tool_result", "thinking", "redacted_thinking"].contains(&ty),
-            "{ty}"
-        );
+        assert!(["text", "image", "document", "tool_use", "tool_result", "thinking", "redacted_thinking"].contains(&ty), "{ty}");
     }
     for to in [Dialect::Openai, Dialect::OpenaiChat] {
         let (_, codes) = translate_request(m, to, &tgt()).unwrap();
@@ -347,10 +342,9 @@ fn ob2_message_parts() {
 
 #[test]
 fn ob2_unknown_part_400() {
-    for (part, message) in [
-        (json!({"type":"input_audio"}), "unknown content part type: input_audio"),
-        (json!({"type":"input_image"}), "input_image: missing image_url"),
-    ] {
+    for (part, message) in
+        [(json!({"type":"input_audio"}), "unknown content part type: input_audio"), (json!({"type":"input_image"}), "input_image: missing image_url")]
+    {
         let b = body(json!([{"type":"message","role":"user","content":[part]}]));
         assert_400(err(request(&b, &tgt(), Some(&facts()))), message);
     }
@@ -374,24 +368,17 @@ fn ob3_function_calls_grouped() {
         ])
     );
     let (m, _) = tr(&body(json!([user("go"), fc("c1", "f", "{}"), dev("D"), fco("c1", "r")])));
-    assert_eq!(
-        m["messages"][2]["content"],
-        json!([{"type":"tool_result","tool_use_id":"c1","content":"r"}, text("D")])
-    );
+    assert_eq!(m["messages"][2]["content"], json!([{"type":"tool_result","tool_use_id":"c1","content":"r"}, text("D")]));
 }
 
 #[test]
 fn ob4_custom_tool_call_and_definition() {
     let b = fixture("after-custom-tool-call-output.json");
     let def = b["tools"].as_array().unwrap().iter().find(|t| t["type"] == "custom").unwrap()["format"]["definition"].clone();
-    let call_input =
-        b["input"].as_array().unwrap().iter().find(|i| i["type"] == "custom_tool_call").unwrap()["input"].clone();
+    let call_input = b["input"].as_array().unwrap().iter().find(|i| i["type"] == "custom_tool_call").unwrap()["input"].clone();
     let (m, codes) = tr(&b);
     let tool = m["tools"].as_array().unwrap().iter().find(|t| t["name"] == "apply_patch").unwrap();
-    assert_eq!(
-        tool["input_schema"],
-        json!({"type":"object","properties":{"input":{"type":"string","description":def}},"required":["input"]})
-    );
+    assert_eq!(tool["input_schema"], json!({"type":"object","properties":{"input":{"type":"string","description":def}},"required":["input"]}));
     let all = blocks(&m);
     let tu = all.iter().find(|x| x["type"] == "tool_use" && x["id"] == "call_pc3_2").unwrap();
     assert_eq!(tu["name"], "apply_patch");
@@ -410,10 +397,7 @@ fn ob5_marked_reasoning_in_place() {
         fco("c1", "r")
     ]));
     let (m, codes) = tr(&b);
-    assert_eq!(
-        m["messages"][1],
-        json!({"role":"assistant","content":[think(), redacted(), {"type":"tool_use","id":"c1","name":"f","input":{}}]})
-    );
+    assert_eq!(m["messages"][1], json!({"role":"assistant","content":[think(), redacted(), {"type":"tool_use","id":"c1","name":"f","input":{}}]}));
     assert!(!codes.iter().any(|c| c.starts_with("reasoning_dropped")), "{codes:?}");
 }
 
@@ -526,8 +510,7 @@ fn ob9_unknown_or_incomplete_item_400() {
 
 #[test]
 fn ob10_ignored_fields_absent() {
-    let allowed =
-        ["model", "system", "messages", "max_tokens", "temperature", "top_p", "stream", "tools", "tool_choice", "output_config"];
+    let allowed = ["model", "system", "messages", "max_tokens", "temperature", "top_p", "stream", "tools", "tool_choice", "output_config"];
     for (name, mut b) in fixtures() {
         for f in IGNORED {
             b[f] = ignored_value(f);
@@ -559,12 +542,7 @@ const NO_USER_FIRST: &str = "input: the conversation must start with a user mess
 
 #[test]
 fn f1_conversation_must_start_with_user() {
-    for input in [
-        json!([dev("D"), asst("a"), user("u")]),
-        json!([dev("D"), fc("c1", "f", "{}"), fco("c1", "r")]),
-        json!([]),
-        json!([dev("D")]),
-    ] {
+    for input in [json!([dev("D"), asst("a"), user("u")]), json!([dev("D"), fc("c1", "f", "{}"), fco("c1", "r")]), json!([]), json!([dev("D")])] {
         assert_400(err(rq(&body(input.clone()))), NO_USER_FIRST);
     }
 }
@@ -795,8 +773,16 @@ fn g1_compaction_request_declares_history_tools() {
 
 #[test]
 fn g1_no_tools_with_history() {
-    let mut b = body(json!([user("go"), fc("c1", "f", "{}"), fco("c1", "r"), fc("c2", "g", "{}"), fco("c2", "r"),
-        fc("c3", "f", "{}"), fco("c3", "r"), user("compact")]));
+    let mut b = body(json!([
+        user("go"),
+        fc("c1", "f", "{}"),
+        fco("c1", "r"),
+        fc("c2", "g", "{}"),
+        fco("c2", "r"),
+        fc("c3", "f", "{}"),
+        fco("c3", "r"),
+        user("compact")
+    ]));
     b["tools"] = json!([]);
     b["tool_choice"] = json!("auto");
     b["parallel_tool_calls"] = json!(false);
@@ -1051,10 +1037,7 @@ fn namespace_tools_flatten_history_collision_400() {
         // F2: a sent custom tool of the flat name.
         (json!([{"type":"custom","name":"ns__x"}]), vec![json!({"name":"x","namespace":"ns"})]),
         // F3: a sent nested tool of another pair with the same flat name.
-        (
-            json!([{"type":"namespace","name":"a","tools":[{"type":"function","name":"b__c"}]}]),
-            vec![json!({"name":"c","namespace":"a__b"})],
-        ),
+        (json!([{"type":"namespace","name":"a","tools":[{"type":"function","name":"b__c"}]}]), vec![json!({"name":"c","namespace":"a__b"})]),
         // Two history pairs with one flat name.
         (json!([]), vec![json!({"name":"c","namespace":"a__b"}), json!({"name":"b__c","namespace":"a"})]),
         // A plain history call of the flat name of a history-only pair (no sent namespaced pair), either order.
@@ -1154,8 +1137,7 @@ fn namespace_tools_flatten_tool_choice_selects_only_a_sent_pair() {
 
 // ---- RS-11: text.format json_schema → output_config.format (K§6.4.3 request obligation 11) ----
 
-const TITLE_FIXTURES: [&str; 2] =
-    ["compaction/requests/pc8-tui-high-0028.json", "compaction/requests/pc8-tui-low-0025.json"];
+const TITLE_FIXTURES: [&str; 2] = ["compaction/requests/pc8-tui-high-0028.json", "compaction/requests/pc8-tui-low-0025.json"];
 
 fn fam(f: Family) -> Vec<SchemaRule> {
     schema_rules().into_iter().filter(|r| r.family == f).collect()
@@ -1191,10 +1173,7 @@ fn text_format_json_schema_codex_title_fixtures() {
         // No structured output: the schema goes into the system text.
         let mut p = m.clone();
         let none = Facts { structured_output: StructuredOutput::None, ..f };
-        assert_eq!(
-            facts::apply(&mut p, &none).into_iter().map(|c| c.0).collect::<Vec<_>>(),
-            vec!["structured_output_prompted"]
-        );
+        assert_eq!(facts::apply(&mut p, &none).into_iter().map(|c| c.0).collect::<Vec<_>>(), vec!["structured_output_prompted"]);
         assert!(p.get("output_config").is_none());
         assert!(p["system"].as_str().unwrap().ends_with(&format!("{SCHEMA_PROMPT}{schema}")));
     }

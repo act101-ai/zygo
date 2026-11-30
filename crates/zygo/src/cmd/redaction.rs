@@ -6,7 +6,11 @@ use super::verbs::{base, set_session, with_session, SessionChange, Setting, Verb
 use super::UsageError;
 
 fn on_off(b: bool) -> &'static str {
-    if b { "on" } else { "off" }
+    if b {
+        "on"
+    } else {
+        "off"
+    }
 }
 
 /// D5: turning the secret pass off is refused before any other check, in or out of a session.

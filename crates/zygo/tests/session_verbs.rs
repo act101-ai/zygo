@@ -110,12 +110,7 @@ fn cli_bounded(home: &Path, env: &Env, line: &str, bound: std::time::Duration) -
 /// The zygo child of `zygo` and `cli_bounded`, with piped stdio.
 fn spawn(home: &Path, args: &[&str], env: &Env) -> std::process::Child {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-    cmd.args(args)
-        .current_dir(home)
-        .env("HOME", home)
-        .env("LOCALAPPDATA", home)
-        .env("APPDATA", home)
-        .env("ZYGO_CONFIG", home.join("config.toml"));
+    cmd.args(args).current_dir(home).env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home).env("ZYGO_CONFIG", home.join("config.toml"));
     for (k, v) in [("ZYGO_SESSION", env.session.map(Path::new)), ("ZYGO_SESSION_DIR", env.dir), ("ZYGO_AGENT", env.agent.map(Path::new))] {
         match v {
             Some(v) => cmd.env(k, v),
@@ -195,16 +190,12 @@ fn slash_and_cli_same_reply_and_effect() {
     assert_eq!(slash, "compact-tool off (applies at next launch)");
     assert_eq!(compact_tool(home), Some(false));
     std::fs::write(home.join("config.toml"), "").unwrap();
-    assert_eq!(
-        cli(home, &in_s(&id2, &s2), "compact-tool off"),
-        (0, "compact-tool off (applies at next launch)\n".into(), String::new())
-    );
+    assert_eq!(cli(home, &in_s(&id2, &s2), "compact-tool off"), (0, "compact-tool off (applies at next launch)\n".into(), String::new()));
     assert_eq!(compact_tool(home), Some(false));
 
-    for (line, code, text) in [
-        ("redaction off", 1, "refused: secret redaction cannot be turned off in a session"),
-        ("units maybe", 2, "zygo units: usage: units on|off"),
-    ] {
+    for (line, code, text) in
+        [("redaction off", 1, "refused: secret redaction cannot be turned off in a session"), ("units maybe", 2, "zygo units: usage: units on|off")]
+    {
         let (c, out, err) = cli(home, &in_s(&id2, &s2), line);
         assert_eq!((c, out.as_str()), (code, ""), "{line}");
         assert_eq!(err, format!("{}\n", reason(&hook_prompt(home, &in_s(&id1, &s1), &format!("/zygo:{line}")))), "{line}");
@@ -231,10 +222,7 @@ fn save_writes_user_config() {
     let d = home();
     let home = d.path();
     let (_h1, id1, s1) = proxy(home);
-    assert_eq!(
-        cli(home, &in_s(&id1, &s1), "units off --save"),
-        (0, "units off for this session; saved to user config\n".into(), String::new())
-    );
+    assert_eq!(cli(home, &in_s(&id1, &s1), "units off --save"), (0, "units off for this session; saved to user config\n".into(), String::new()));
     assert_eq!(user_config(home)["features"]["work_units"].as_bool(), Some(false));
     let (_h2, id2, s2) = proxy(home);
     assert!(cli(home, &in_s(&id2, &s2), "help units").1.ends_with("now: off\n"));
@@ -259,14 +247,8 @@ fn limits_are_refused_with_the_limit_named() {
     std::fs::write(home.join("config.toml"), floor).unwrap();
     let (_h1, id1, s1) = proxy(home);
     let env = in_s(&id1, &s1);
-    assert_eq!(
-        cli(home, &env, "guards claims monitor"),
-        (1, String::new(), "refused: guard claims cannot go below min_level notify\n".into())
-    );
-    assert_eq!(
-        reason(&hook_prompt(home, &env, "/zygo:guards claims monitor")),
-        "refused: guard claims cannot go below min_level notify"
-    );
+    assert_eq!(cli(home, &env, "guards claims monitor"), (1, String::new(), "refused: guard claims cannot go below min_level notify\n".into()));
+    assert_eq!(reason(&hook_prompt(home, &env, "/zygo:guards claims monitor")), "refused: guard claims cannot go below min_level notify");
     let (code, _, err) = cli(home, &env, "redaction off");
     assert_eq!((code, err.as_str()), (1, "refused: secret redaction cannot be turned off in a session\n"));
     assert!(!s1.join("overrides.json").exists());
@@ -278,19 +260,10 @@ fn outside_a_session_needs_save_and_compact_tool_writes_user_config() {
     let d = home();
     let home = d.path();
     let env = Env::default();
-    assert_eq!(
-        cli(home, &env, "units off"),
-        (2, String::new(), "zygo units: not in a zygo session; add --save to change user config\n".into())
-    );
+    assert_eq!(cli(home, &env, "units off"), (2, String::new(), "zygo units: not in a zygo session; add --save to change user config\n".into()));
     assert_eq!(std::fs::read_to_string(home.join("config.toml")).unwrap(), "");
-    assert_eq!(
-        cli(home, &env, "redaction off"),
-        (1, String::new(), "refused: secret redaction cannot be turned off in a session\n".into())
-    );
-    assert_eq!(
-        cli(home, &env, "compact-tool off"),
-        (0, "compact-tool off (applies at next launch)\n".into(), String::new())
-    );
+    assert_eq!(cli(home, &env, "redaction off"), (1, String::new(), "refused: secret redaction cannot be turned off in a session\n".into()));
+    assert_eq!(cli(home, &env, "compact-tool off"), (0, "compact-tool off (applies at next launch)\n".into(), String::new()));
     assert_eq!(compact_tool(home), Some(false));
 }
 
@@ -467,9 +440,7 @@ fn overrides_swapped_after_the_read_is_not_read_again() {
             let mut w = loop {
                 match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&url) {
                     Ok(w) => break w,
-                    Err(_) if t0.elapsed() < std::time::Duration::from_secs(10) => {
-                        std::thread::sleep(std::time::Duration::from_millis(5))
-                    }
+                    Err(_) if t0.elapsed() < std::time::Duration::from_secs(10) => std::thread::sleep(std::time::Duration::from_millis(5)),
                     Err(e) => panic!("the verb never read the url file: {e}"),
                 }
             };
@@ -588,7 +559,10 @@ fn au105_not_saved_text_goes_at_the_end() {
         cli(h, &env, "units off --save"),
         (0, "units off for this session; saved to user config; not saved for the workspace\n".into(), String::new())
     );
-    assert_eq!(reason(&hook_prompt(h, &env, "/zygo:units on --save")), "units on for this session; saved to user config; not saved for the workspace");
+    assert_eq!(
+        reason(&hook_prompt(h, &env, "/zygo:units on --save")),
+        "units on for this session; saved to user config; not saved for the workspace"
+    );
     assert_eq!(reason(&hook_prompt(h, &env, "/zygo:results off")), "results off for this session; not saved for the workspace");
     let (code, out, err) = cli(h, &env, "redaction content off");
     assert_eq!((code, out.as_str()), (1, ""));

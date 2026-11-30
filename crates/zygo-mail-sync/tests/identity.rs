@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use zygo_core::paths::Paths;
 use zygo_mail_sync::identity::*;
-use zygo_mail_sync::registry::{Ack, Check, REGISTRY_MAX, Registry};
+use zygo_mail_sync::registry::{Ack, Check, Registry, REGISTRY_MAX};
 use zygo_mail_sync::state::{State, SyncPaths};
 
 const ME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -20,7 +20,8 @@ const B2: &str = "2222222222222222222222222222222222222222";
 const B3: &str = "3333333333333333333333333333333333333333";
 const MOVED_WS: &str = "fedcba9876543210";
 const COLLISION: &str = "zygo: the mail host name is taken on the side branch by another identity. If that is another machine, set another [mail] host. If it is this workspace from before (a moved repository, a ws forget, a restored backup), run zygo mail sync --take-host.";
-const TWIN: &str = "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
+const TWIN: &str =
+    "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
 
 fn reg(host: &str, id: &str) -> Registry {
     Registry { host: host.into(), identity: id.into(), members: vec!["alice".into()] }
@@ -33,12 +34,8 @@ fn ack(host: &str, id: &str) -> Ack {
 /// Each `(file host, identity, blob)` is a valid file under key `file host`.
 fn meta(regs: &[(&str, &str, &str)], acks: &[(&str, &str, &str)]) -> TipMeta {
     TipMeta {
-        registries: regs.iter()
-            .map(|(h, i, b)| (h.to_string(), Read { blob: b.to_string(), value: Ok(reg(h, i)) }))
-            .collect(),
-        acks: acks.iter()
-            .map(|(h, i, b)| (h.to_string(), Read { blob: b.to_string(), value: Ok(ack(h, i)) }))
-            .collect(),
+        registries: regs.iter().map(|(h, i, b)| (h.to_string(), Read { blob: b.to_string(), value: Ok(reg(h, i)) })).collect(),
+        acks: acks.iter().map(|(h, i, b)| (h.to_string(), Read { blob: b.to_string(), value: Ok(ack(h, i)) })).collect(),
     }
 }
 
@@ -73,8 +70,8 @@ fn tip(m: &Machine, files: &[(&str, &str, &str, &[u8])]) -> String {
     let marker = blob(&m.root, b"1\n");
     let mut top: Vec<(&str, &[u8], String)> = vec![("100644", b"ZYGO-MAIL", marker)];
     for folder in ["ack", "registry"] {
-        let ids: Vec<(&str, &str, String)> = files.iter().filter(|f| f.0 == folder)
-            .map(|(_, name, mode, bytes)| (*mode, *name, blob(&m.root, bytes))).collect();
+        let ids: Vec<(&str, &str, String)> =
+            files.iter().filter(|f| f.0 == folder).map(|(_, name, mode, bytes)| (*mode, *name, blob(&m.root, bytes))).collect();
         if ids.is_empty() {
             continue;
         }
@@ -95,10 +92,13 @@ fn read_meta_reads_valid_registry_and_ack() {
     let t = tip(&m, &[("ack", "x.json", "100644", &ab), ("registry", "x.json", "100644", &rb)]);
     let mut log = Vec::new();
     let got = read_meta(&m.root, &t, far(), &mut |l| log.push(l.to_string())).unwrap();
-    assert_eq!(got, TipMeta {
-        registries: BTreeMap::from([("x".to_string(), Read { blob: blob(&m.root, &rb), value: Ok(reg("x", ME)) })]),
-        acks: BTreeMap::from([("x".to_string(), Read { blob: blob(&m.root, &ab), value: Ok(a) })]),
-    });
+    assert_eq!(
+        got,
+        TipMeta {
+            registries: BTreeMap::from([("x".to_string(), Read { blob: blob(&m.root, &rb), value: Ok(reg("x", ME)) })]),
+            acks: BTreeMap::from([("x".to_string(), Read { blob: blob(&m.root, &ab), value: Ok(a) })]),
+        }
+    );
     assert!(log.is_empty());
 }
 
@@ -109,17 +109,27 @@ fn read_meta_logs_one_line_per_invalid_file_with_check_and_blob_only() {
     let big = reg("big", ME).to_bytes();
     let huge = vec![b' '; REGISTRY_MAX as usize + 1];
     let forged = ack("z", ME).to_bytes(); // in ack/y.json: host is not the file name
-    let t = tip(&m, &[("ack", "y.json", "100644", &forged),
-        ("registry", "README", "100644", b"x"), ("registry", "big.json", "100755", &big),
-        ("registry", "huge.json", "100644", &huge), ("registry", "x.json", "100644", b"{")]);
+    let t = tip(
+        &m,
+        &[
+            ("ack", "y.json", "100644", &forged),
+            ("registry", "README", "100644", b"x"),
+            ("registry", "big.json", "100755", &big),
+            ("registry", "huge.json", "100644", &huge),
+            ("registry", "x.json", "100644", b"{"),
+        ],
+    );
     let mut log = Vec::new();
     let got = read_meta(&m.root, &t, far(), &mut |l| log.push(l.to_string())).unwrap();
-    assert_eq!(log, vec![
-        format!("mail sync: registry file refused: check mode, object {}", blob(&m.root, &big)),
-        format!("mail sync: registry file refused: check size, object {}", blob(&m.root, &huge)),
-        format!("mail sync: registry file refused: check json, object {}", blob(&m.root, b"{")),
-        format!("mail sync: ack file refused: check host, object {}", blob(&m.root, &forged)),
-    ]);
+    assert_eq!(
+        log,
+        vec![
+            format!("mail sync: registry file refused: check mode, object {}", blob(&m.root, &big)),
+            format!("mail sync: registry file refused: check size, object {}", blob(&m.root, &huge)),
+            format!("mail sync: registry file refused: check json, object {}", blob(&m.root, b"{")),
+            format!("mail sync: ack file refused: check host, object {}", blob(&m.root, &forged)),
+        ]
+    );
     assert_eq!(got.registries.keys().collect::<Vec<_>>(), ["big", "huge", "x"]); // README: not a .json name, not read
     assert_eq!(got.registries["big"].value, Err(Check("mode")));
     assert_eq!(got.registries["x"].value, Err(Check("json")));
@@ -180,16 +190,18 @@ fn collision_names_the_other_workspace_state_that_holds_that_identity() {
     drop(d);
     // this workspace's own state is never named
     let (_d2, p2) = states(&[(WS_ID, OTHER)]);
-    assert_eq!(check(&meta(&[("x", OTHER, B1)], &[]), "x", ME, &State::default(), &p2, WS_ID),
-        Err(Stop::Collision { moved_from: None }));
+    assert_eq!(check(&meta(&[("x", OTHER, B1)], &[]), "x", ME, &State::default(), &p2, WS_ID), Err(Stop::Collision { moved_from: None }));
 }
 
 #[test]
 fn an_own_blob_that_is_neither_pushed_nor_pending_is_a_twin() {
     // S§19 #11 detection
     let (_d, p) = states(&[]);
-    let st = State { pushed: BTreeMap::from([("ack/x.json".into(), B2.into())]),
-        pending: BTreeMap::from([("ack/x.json".into(), B3.into())]), ..Default::default() };
+    let st = State {
+        pushed: BTreeMap::from([("ack/x.json".into(), B2.into())]),
+        pending: BTreeMap::from([("ack/x.json".into(), B3.into())]),
+        ..Default::default()
+    };
     let e = check(&meta(&[], &[("x", ME, B1)]), "x", ME, &st, &p, WS_ID).unwrap_err();
     assert_eq!(e, Stop::Twin);
     assert_eq!(e.line(), TWIN);
@@ -259,11 +271,14 @@ fn read_meta_refuses_links_submodules_and_trees_by_mode_without_a_read() {
     assert_eq!(got.registries["l"], Read { blob: link.clone(), value: Err(Check("mode")) });
     assert_eq!(got.registries["s"], Read { blob: missing.into(), value: Err(Check("mode")) });
     assert_eq!(got.acks["t"], Read { blob: missing.into(), value: Err(Check("mode")) });
-    assert_eq!(log, vec![
-        format!("mail sync: registry file refused: check mode, object {link}"),
-        format!("mail sync: registry file refused: check mode, object {missing}"),
-        format!("mail sync: ack file refused: check mode, object {missing}"),
-    ]);
+    assert_eq!(
+        log,
+        vec![
+            format!("mail sync: registry file refused: check mode, object {link}"),
+            format!("mail sync: registry file refused: check mode, object {missing}"),
+            format!("mail sync: ack file refused: check mode, object {missing}"),
+        ]
+    );
 }
 
 #[test]
@@ -280,18 +295,28 @@ fn read_meta_refuses_a_name_that_is_not_a_host_without_a_key() {
     let r = Remote::new();
     let m = Machine::new(&r);
     let (b, c) = (reg("x", ME).to_bytes(), ack("x", ME).to_bytes());
-    let t = tip(&m, &[("ack", "Bad.json", "100644", &c), ("registry", ".json", "100644", &b),
-        ("registry", "a\tb.json", "100644", &b), ("registry", "x.json", "100644", &b)]);
+    let t = tip(
+        &m,
+        &[
+            ("ack", "Bad.json", "100644", &c),
+            ("registry", ".json", "100644", &b),
+            ("registry", "a\tb.json", "100644", &b),
+            ("registry", "x.json", "100644", &b),
+        ],
+    );
     let mut log = Vec::new();
     let got = read_meta(&m.root, &t, far(), &mut |l| log.push(l.to_string())).unwrap();
     assert_eq!(got.registries.keys().collect::<Vec<_>>(), ["x"]);
     assert!(got.acks.is_empty());
     let (bb, cb) = (blob(&m.root, &b), blob(&m.root, &c));
-    assert_eq!(log, vec![
-        format!("mail sync: registry file refused: check name, object {bb}"),
-        format!("mail sync: registry file refused: check name, object {bb}"),
-        format!("mail sync: ack file refused: check name, object {cb}"),
-    ]);
+    assert_eq!(
+        log,
+        vec![
+            format!("mail sync: registry file refused: check name, object {bb}"),
+            format!("mail sync: registry file refused: check name, object {bb}"),
+            format!("mail sync: ack file refused: check name, object {cb}"),
+        ]
+    );
 }
 
 #[test]
@@ -313,12 +338,28 @@ fn the_moved_scan_skips_unreadable_invalid_and_linked_states() {
     use std::os::unix::fs::symlink;
     let m = meta(&[("x", OTHER, B1)], &[]);
     let setups: [fn(&Path, &Path); 6] = [
-        |ws, _| { std::fs::create_dir_all(ws.join("mail/sync/identity")).unwrap(); },           // unreadable
-        |ws, _| { std::fs::create_dir_all(ws.join("mail/sync")).unwrap(); std::fs::write(ws.join("mail/sync/identity"), "zz").unwrap(); },
-        |ws, real| { std::fs::create_dir_all(ws.join("mail/sync")).unwrap(); symlink(real.join("mail/sync/identity"), ws.join("mail/sync/identity")).unwrap(); },
-        |ws, real| { symlink(real, ws).unwrap(); },                                               // workspaces/<id> link
-        |ws, real| { std::fs::create_dir_all(ws).unwrap(); symlink(real.join("mail"), ws.join("mail")).unwrap(); },
-        |ws, real| { std::fs::create_dir_all(ws.join("mail")).unwrap(); symlink(real.join("mail/sync"), ws.join("mail/sync")).unwrap(); },
+        |ws, _| {
+            std::fs::create_dir_all(ws.join("mail/sync/identity")).unwrap();
+        }, // unreadable
+        |ws, _| {
+            std::fs::create_dir_all(ws.join("mail/sync")).unwrap();
+            std::fs::write(ws.join("mail/sync/identity"), "zz").unwrap();
+        },
+        |ws, real| {
+            std::fs::create_dir_all(ws.join("mail/sync")).unwrap();
+            symlink(real.join("mail/sync/identity"), ws.join("mail/sync/identity")).unwrap();
+        },
+        |ws, real| {
+            symlink(real, ws).unwrap();
+        }, // workspaces/<id> link
+        |ws, real| {
+            std::fs::create_dir_all(ws).unwrap();
+            symlink(real.join("mail"), ws.join("mail")).unwrap();
+        },
+        |ws, real| {
+            std::fs::create_dir_all(ws.join("mail")).unwrap();
+            symlink(real.join("mail/sync"), ws.join("mail/sync")).unwrap();
+        },
     ];
     for (i, setup) in setups.iter().enumerate() {
         let (d, p) = states(&[]);

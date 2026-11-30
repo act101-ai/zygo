@@ -15,8 +15,7 @@ use zygo_workspace::identity::workspace_id;
 const MIN: &str = "version = 1\n";
 const WS: &str = ".zygo/workspace.toml";
 const INVALID: &str = "version = 1\n[members.a]\nargs = [\"x\"]\n";
-const INVALID_LINE: &str =
-    "workspace files: invalid (.zygo/workspace.toml: members.a.args: not allowed in a repository file)";
+const INVALID_LINE: &str = "workspace files: invalid (.zygo/workspace.toml: members.a.args: not allowed in a repository file)";
 
 /// `git -C <dir> <args>` with no user or system config, no signing, a fixed identity, `core.autocrlf=false` and
 /// `core.protectNTFS=false`.
@@ -45,15 +44,8 @@ fn git_cmd(dir: &Path, args: &[&str]) -> Command {
 
 /// Runs it, asserts success, returns stdout trimmed.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let o = git_cmd(dir, args)
-        .stdin(Stdio::null())
-        .output()
-        .expect("git on PATH");
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
+    let o = git_cmd(dir, args).stdin(Stdio::null()).output().expect("git on PATH");
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap().trim().to_string()
 }
 
@@ -67,11 +59,7 @@ fn blob(dir: &Path, bytes: &[u8]) -> String {
         .expect("git on PATH");
     common::write_stdin(child.stdin.take().unwrap(), bytes);
     let o = child.wait_with_output().unwrap();
-    assert!(
-        o.status.success(),
-        "hash-object: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
+    assert!(o.status.success(), "hash-object: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap().trim().to_string()
 }
 
@@ -79,15 +67,7 @@ fn blob(dir: &Path, bytes: &[u8]) -> String {
 fn commit_files(dir: &Path, ents: &[(&str, &[u8])]) {
     for (path, bytes) in ents {
         let oid = blob(dir, bytes);
-        git(
-            dir,
-            &[
-                "update-index",
-                "--add",
-                "--cacheinfo",
-                &format!("100644,{oid},{path}"),
-            ],
-        );
+        git(dir, &["update-index", "--add", "--cacheinfo", &format!("100644,{oid},{path}")]);
     }
     git(dir, &["commit", "-q", "-m", "c"]);
 }
@@ -114,10 +94,7 @@ impl Fx {
 fn fx(ents: &[(&str, &[u8])]) -> Fx {
     let t = tempfile::tempdir().unwrap();
     let (o, w) = (t.path().join("o.git"), t.path().join("w"));
-    git(
-        t.path(),
-        &["init", "-q", "--bare", "-b", "main", o.to_str().unwrap()],
-    );
+    git(t.path(), &["init", "-q", "--bare", "-b", "main", o.to_str().unwrap()]);
     git(t.path(), &["init", "-q", "-b", "main", w.to_str().unwrap()]);
     commit_files(&w, &[("README", b"seed")]);
     commit_files(&w, ents);
@@ -144,12 +121,7 @@ fn paths(root: &Path) -> Paths {
 /// Writes `root/config.toml` and loads it as the user layer.
 fn merged(root: &Path, user_toml: &str) -> Merged {
     std::fs::write(root.join("config.toml"), user_toml).unwrap();
-    load(&LoadContext {
-        paths: paths(root),
-        repo: None,
-        team: None,
-    })
-    .unwrap()
+    load(&LoadContext { paths: paths(root), repo: None, team: None }).unwrap()
 }
 
 /// `root/pool` with the directories `a` and `b`, a file `c` and a hidden directory `.x`.
@@ -168,11 +140,7 @@ fn pool_toml(p: &Path) -> String {
 }
 
 fn id(c: &Path) -> String {
-    workspace_id(
-        &checkout(c, Instant::now() + Duration::from_secs(60))
-            .unwrap()
-            .common_dir,
-    )
+    workspace_id(&checkout(c, Instant::now() + Duration::from_secs(60)).unwrap().common_dir)
 }
 
 fn head(c: &Path) -> String {
@@ -195,11 +163,7 @@ fn approve(f: &Fx) -> String {
 }
 
 fn appr(f: &Fx, d: &str) -> String {
-    format!(
-        "workspace files: refs/remotes/origin/main {} digest {}: approved",
-        &head(&f.c)[..12],
-        &d[..12]
-    )
+    format!("workspace files: refs/remotes/origin/main {} digest {}: approved", &head(&f.c)[..12], &d[..12])
 }
 
 fn lines(f: &Fx, m: &Merged) -> Vec<String> {
@@ -235,11 +199,7 @@ fn not_approved_line_and_no_shared_lines() {
     assert_eq!(
         lines(&f, &m),
         vec![
-            format!(
-                "workspace files: refs/remotes/origin/main {} digest {}: not approved",
-                &head(&f.c)[..12],
-                &d[..12]
-            ),
+            format!("workspace files: refs/remotes/origin/main {} digest {}: not approved", &head(&f.c)[..12], &d[..12]),
             // `up` would plan `solo`: no shared line.
             format!("pool: {}: 2 directories", p.display()),
         ]
@@ -280,19 +240,10 @@ fn pool_lines_outside_a_repository() {
     let approvals = root.join("approvals.toml");
     let p = pool(&root);
     let run = |toml: &str| definition_lines(&cwd, &merged(&root, toml), &approvals, &root.join("cache/workspaces"), &SystemGit);
-    assert_eq!(
-        run(&pool_toml(&p)),
-        vec![format!("pool: {}: 2 directories", p.display())]
-    );
+    assert_eq!(run(&pool_toml(&p)), vec![format!("pool: {}: 2 directories", p.display())]);
     let gone = root.join("gone");
-    assert_eq!(
-        run(&pool_toml(&gone)),
-        vec![format!("pool: {}: not a directory", gone.display())]
-    );
-    assert_eq!(
-        run("[workspace]\npool = \"rel/x\"\n"),
-        vec!["pool: rel/x: must be absolute after ~ expansion".to_string()]
-    );
+    assert_eq!(run(&pool_toml(&gone)), vec![format!("pool: {}: not a directory", gone.display())]);
+    assert_eq!(run("[workspace]\npool = \"rel/x\"\n"), vec!["pool: rel/x: must be absolute after ~ expansion".to_string()]);
     assert_eq!(run(""), Vec::<String>::new());
 }
 
@@ -308,25 +259,13 @@ fn shared_lines_of_the_default_set() {
         vec![
             appr(&f, &d),
             format!("pool: {}: 2 directories", p.display()),
-            format!(
-                "pool: {} is shared by orchestrator, worker-2, worker-4",
-                p.join("a").display()
-            ),
-            format!(
-                "pool: {} is shared by worker-1, worker-3",
-                p.join("b").display()
-            ),
+            format!("pool: {} is shared by orchestrator, worker-2, worker-4", p.join("a").display()),
+            format!("pool: {} is shared by worker-1, worker-3", p.join("b").display()),
         ]
     );
     // A user `default_loadout` wins over the repository loadout.
     let m = merged(f.root(), &(pool_toml(&p) + "default_loadout = \"solo\"\n"));
-    assert_eq!(
-        lines(&f, &m),
-        vec![
-            appr(&f, &d),
-            format!("pool: {}: 2 directories", p.display())
-        ]
-    );
+    assert_eq!(lines(&f, &m), vec![appr(&f, &d), format!("pool: {}: 2 directories", p.display())]);
 }
 
 #[test]
@@ -337,16 +276,11 @@ fn member_maximum_line() {
     // Not approved: the operator learns it before approving.
     assert!(lines(&f, &merged(f.root(), four)).contains(&MAX.to_string()));
     let d = approve(&f);
-    assert_eq!(
-        lines(&f, &merged(f.root(), four)),
-        vec![appr(&f, &d), MAX.to_string()]
-    );
+    assert_eq!(lines(&f, &merged(f.root(), four)), vec![appr(&f, &d), MAX.to_string()]);
     assert!(!lines(&f, &merged(f.root(), "[limits]\nmax_members = 5\n")).contains(&MAX.to_string()));
     // A user `[loadout.repository]` is used in place of the repository one.
     let user = format!("{four}[[loadout.repository.window]]\n[[loadout.repository.window.pane]]\nkind = \"claude-code\"\n");
-    assert!(!lines(&f, &merged(f.root(), &user))
-        .iter()
-        .any(|l| l.starts_with("workspace files: 5 agents")));
+    assert!(!lines(&f, &merged(f.root(), &user)).iter().any(|l| l.starts_with("workspace files: 5 agents")));
 }
 
 /// The binary probes `claude` on PATH; PATH is git's exec-path, which holds git and no agent.
@@ -374,12 +308,7 @@ fn doctor_exits_0_with_invalid_files_and_a_broken_pool() {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&o.stdout);
-    assert_eq!(
-        o.status.code(),
-        Some(0),
-        "stdout: {stdout}\nstderr: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
+    assert_eq!(o.status.code(), Some(0), "stdout: {stdout}\nstderr: {}", String::from_utf8_lossy(&o.stderr));
     assert!(stdout.lines().any(|l| l == INVALID_LINE), "{stdout}");
     let pool_line = format!("pool: {}: not a directory", gone.display());
     assert!(stdout.lines().any(|l| l == pool_line), "{stdout}");
@@ -402,15 +331,8 @@ fn approved_line_from_a_bare_repository_folder() {
     let (o, wt) = (f.root().join("o.git"), f.root().join("wt"));
     git(&o, &["worktree", "add", "-q", wt.to_str().unwrap(), "main"]);
     let d = approve_at(&wt, &f.approvals());
-    let want = format!(
-        "workspace files: refs/heads/main {} digest {}: approved",
-        &git(&wt, &["rev-parse", "refs/heads/main"])[..12],
-        &d[..12]
-    );
-    assert_eq!(
-        definition_lines(&o, &merged(f.root(), ""), &f.approvals(), &f.cache(), &SystemGit),
-        vec![want]
-    );
+    let want = format!("workspace files: refs/heads/main {} digest {}: approved", &git(&wt, &["rev-parse", "refs/heads/main"])[..12], &d[..12]);
+    assert_eq!(definition_lines(&o, &merged(f.root(), ""), &f.approvals(), &f.cache(), &SystemGit), vec![want]);
 }
 
 /// F2: `<clone>/.git` gives the clone.
@@ -418,16 +340,7 @@ fn approved_line_from_a_bare_repository_folder() {
 fn approved_line_from_the_git_directory() {
     let f = fx(&[(WS, MIN.as_bytes())]);
     let d = approve(&f);
-    assert_eq!(
-        definition_lines(
-            &f.c.join(".git"),
-            &merged(f.root(), ""),
-            &f.approvals(),
-            &f.cache(),
-            &SystemGit
-        ),
-        vec![appr(&f, &d)]
-    );
+    assert_eq!(definition_lines(&f.c.join(".git"), &merged(f.root(), ""), &f.approvals(), &f.cache(), &SystemGit), vec![appr(&f, &d)]);
 }
 
 /// F3: a user `default_loadout` other than `repository`: `up` does not use the repository loadout, so no maximum line.
@@ -435,23 +348,11 @@ fn approved_line_from_the_git_directory() {
 fn no_member_maximum_line_when_the_user_chooses_another_loadout() {
     let f = fx(&[(WS, MIN.as_bytes())]);
     let d = approve(&f);
-    let m = merged(
-        f.root(),
-        "[limits]\nmax_members = 4\n[workspace]\ndefault_loadout = \"solo\"\n",
-    );
+    let m = merged(f.root(), "[limits]\nmax_members = 4\n[workspace]\ndefault_loadout = \"solo\"\n");
     assert_eq!(lines(&f, &m), vec![appr(&f, &d)]);
     // A user `default_loadout = "repository"` keeps it.
-    let m = merged(
-        f.root(),
-        "[limits]\nmax_members = 4\n[workspace]\ndefault_loadout = \"repository\"\n",
-    );
-    assert_eq!(
-        lines(&f, &m),
-        vec![
-            appr(&f, &d),
-            "workspace files: 5 agents; [limits] max_members is 4".to_string()
-        ]
-    );
+    let m = merged(f.root(), "[limits]\nmax_members = 4\n[workspace]\ndefault_loadout = \"repository\"\n");
+    assert_eq!(lines(&f, &m), vec![appr(&f, &d), "workspace files: 5 agents; [limits] max_members is 4".to_string()]);
 }
 
 /// F4: a team-layer `default_loadout` is not the user's: the shared lines follow `repository`.
@@ -462,25 +363,14 @@ fn team_default_loadout_does_not_choose() {
     let d = approve(&f);
     std::fs::write(f.root().join("config.toml"), pool_toml(&p)).unwrap();
     let team: toml::Table = toml::from_str("[workspace]\ndefault_loadout = \"solo\"\n").unwrap();
-    let m = load(&LoadContext {
-        paths: paths(f.root()),
-        repo: None,
-        team: Some(team),
-    })
-    .unwrap();
+    let m = load(&LoadContext { paths: paths(f.root()), repo: None, team: Some(team) }).unwrap();
     assert_eq!(
         lines(&f, &m),
         vec![
             appr(&f, &d),
             format!("pool: {}: 2 directories", p.display()),
-            format!(
-                "pool: {} is shared by orchestrator, worker-2, worker-4",
-                p.join("a").display()
-            ),
-            format!(
-                "pool: {} is shared by worker-1, worker-3",
-                p.join("b").display()
-            ),
+            format!("pool: {} is shared by orchestrator, worker-2, worker-4", p.join("a").display()),
+            format!("pool: {} is shared by worker-1, worker-3", p.join("b").display()),
         ]
     );
 }
@@ -505,17 +395,8 @@ fn shared_lines_of_a_user_loadout() {
     );
     // Order: `n` (named) gets `a`, then pane 2 gets `b` and pane 3 gets `a`.
     assert_eq!(
-        definition_lines(
-            &cwd,
-            &merged(&root, &user),
-            &root.join("approvals.toml"),
-            &root.join("cache/workspaces"),
-            &SystemGit
-        ),
-        vec![
-            format!("pool: {}: 2 directories", p.display()),
-            format!("pool: {} is shared by pane 3, n", p.join("a").display()),
-        ]
+        definition_lines(&cwd, &merged(&root, &user), &root.join("approvals.toml"), &root.join("cache/workspaces"), &SystemGit),
+        vec![format!("pool: {}: 2 directories", p.display()), format!("pool: {} is shared by pane 3, n", p.join("a").display()),]
     );
 }
 
@@ -529,51 +410,20 @@ fn pool_lines_use_the_names_up_keeps() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&cwd).unwrap();
     let p = pool(&root);
-    let pane = |kind: &str, name: &str, pool: bool| {
-        format!(
-            "[[loadout.mine.window.pane]]\nkind = \"{kind}\"\nname = \"{name}\"\npool = {pool}\n"
-        )
-    };
+    let pane = |kind: &str, name: &str, pool: bool| format!("[[loadout.mine.window.pane]]\nkind = \"{kind}\"\nname = \"{name}\"\npool = {pool}\n");
     let run = |panes: &str| {
-        let user = format!(
-            "{}default_loadout = \"mine\"\n[[loadout.mine.window]]\n{panes}",
-            pool_toml(&p)
-        );
-        definition_lines(
-            &cwd,
-            &merged(&root, &user),
-            &root.join("approvals.toml"),
-            &root.join("cache/workspaces"),
-            &SystemGit,
-        )
+        let user = format!("{}default_loadout = \"mine\"\n[[loadout.mine.window]]\n{panes}", pool_toml(&p));
+        definition_lines(&cwd, &merged(&root, &user), &root.join("approvals.toml"), &root.join("cache/workspaces"), &SystemGit)
     };
     let count = format!("pool: {}: 2 directories", p.display());
     let a = p.join("a");
     // Names x, x, y: up keeps x, (none), y; x gets `a`, y gets `b`, pane 2 gets `a`.
     let dup = [("x", true), ("x", true), ("y", true)];
-    let panes: String = dup
-        .iter()
-        .map(|(n, pl)| pane("claude-code", n, *pl))
-        .collect();
-    assert_eq!(
-        run(&panes),
-        vec![
-            count.clone(),
-            format!("pool: {} is shared by x, pane 2", a.display())
-        ]
-    );
+    let panes: String = dup.iter().map(|(n, pl)| pane("claude-code", n, *pl)).collect();
+    assert_eq!(run(&panes), vec![count.clone(), format!("pool: {} is shared by x, pane 2", a.display())]);
     // An invalid member name `X` is dropped: y gets `a`, z gets `b`, pane 1 gets `a`.
-    let panes: String = [("X", true), ("y", true), ("z", true)]
-        .iter()
-        .map(|(n, pl)| pane("claude-code", n, *pl))
-        .collect();
-    assert_eq!(
-        run(&panes),
-        vec![
-            count.clone(),
-            format!("pool: {} is shared by pane 1, y", a.display())
-        ]
-    );
+    let panes: String = [("X", true), ("y", true), ("z", true)].iter().map(|(n, pl)| pane("claude-code", n, *pl)).collect();
+    assert_eq!(run(&panes), vec![count.clone(), format!("pool: {} is shared by pane 1, y", a.display())]);
     // An earlier opencode pane named `x` (not a pool member) takes the name: pane 2 is unnamed.
     let panes = format!(
         "{}{}{}{}",
@@ -582,13 +432,7 @@ fn pool_lines_use_the_names_up_keeps() {
         pane("claude-code", "y", true),
         pane("claude-code", "z", true)
     );
-    assert_eq!(
-        run(&panes),
-        vec![
-            count,
-            format!("pool: {} is shared by pane 2, y", a.display())
-        ]
-    );
+    assert_eq!(run(&panes), vec![count, format!("pool: {} is shared by pane 2, y", a.display())]);
 }
 
 /// F1 of the WD-12 review, R§10 and R§9.5: a pool pane whose server URL holds user info gets no member record
@@ -605,30 +449,15 @@ fn pool_lines_skip_a_pane_with_user_info() {
         [[loadout.mine.window.pane]]\nkind = \"claude-code\"\nname = \"z\"\npool = true\n";
     let run = |p: &Path| {
         let user = format!("{}default_loadout = \"mine\"\n{panes}", pool_toml(p));
-        definition_lines(
-            &cwd,
-            &merged(&root, &user),
-            &root.join("approvals.toml"),
-            &root.join("cache/workspaces"),
-            &SystemGit,
-        )
+        definition_lines(&cwd, &merged(&root, &user), &root.join("approvals.toml"), &root.join("cache/workspaces"), &SystemGit)
     };
     // Pool `a`, `b`: `x` gets `a`, `z` gets `b`; no directory is shared.
     let p = pool(&root);
-    assert_eq!(
-        run(&p),
-        vec![format!("pool: {}: 2 directories", p.display())]
-    );
+    assert_eq!(run(&p), vec![format!("pool: {}: 2 directories", p.display())]);
     // Pool `a` only: `x` and `z` share it; `y` is not a member.
     let one = root.join("one");
     std::fs::create_dir_all(one.join("a")).unwrap();
-    assert_eq!(
-        run(&one),
-        vec![
-            format!("pool: {}: 1 directories", one.display()),
-            format!("pool: {} is shared by x, z", one.join("a").display()),
-        ]
-    );
+    assert_eq!(run(&one), vec![format!("pool: {}: 1 directories", one.display()), format!("pool: {} is shared by x, z", one.join("a").display()),]);
 }
 
 /// F5, R§18 item 23: a `git` whose `ls-tree` fails: `zygo doctor` prints the unread line and exits 0.
@@ -643,15 +472,8 @@ fn doctor_exits_0_when_ls_tree_fails() {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(root.join("config.toml"), "").unwrap();
     let real = PathBuf::from(git(f.root(), &["--exec-path"])).join("git");
-    assert!(
-        real.is_file(),
-        "no git in the exec-path: {}",
-        real.display()
-    );
-    let script = format!(
-        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = ls-tree ] && exit 1; done\nexec '{}' \"$@\"\n",
-        real.display()
-    );
+    assert!(real.is_file(), "no git in the exec-path: {}", real.display());
+    let script = format!("#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = ls-tree ] && exit 1; done\nexec '{}' \"$@\"\n", real.display());
     let fake = bin.join("git");
     std::fs::write(&fake, script).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -670,16 +492,6 @@ fn doctor_exits_0_when_ls_tree_fails() {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&o.stdout);
-    assert_eq!(
-        o.status.code(),
-        Some(0),
-        "stdout: {stdout}\nstderr: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    assert!(
-        stdout
-            .lines()
-            .any(|l| l == "workspace files: unread (git ls-tree: failed)"),
-        "{stdout}"
-    );
+    assert_eq!(o.status.code(), Some(0), "stdout: {stdout}\nstderr: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(stdout.lines().any(|l| l == "workspace files: unread (git ls-tree: failed)"), "{stdout}");
 }

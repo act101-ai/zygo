@@ -31,9 +31,13 @@ const BODY: &str = "\n## Finding\n\nF.\n\n## Choice\n\nC.\n\n## Alternatives rej
 const AGENT: &str = "\n\nZygo-Session: s";
 
 /// The record id `DDR-0…0<c>`; `c` is never I, L, O or U.
-fn id(c: char) -> String { format!("DDR-{}{c}", "0".repeat(25)) }
+fn id(c: char) -> String {
+    format!("DDR-{}{c}", "0".repeat(25))
+}
 
-fn path(c: char) -> String { format!("docs/decisions/{}.md", id(c)) }
+fn path(c: char) -> String {
+    format!("docs/decisions/{}.md", id(c))
+}
 
 /// Record `id(c)`: an open `accepted-limit`, class `none`, title `T`, unit UNIT, round 3, role `code`, model
 /// `unknown`, commit C40, date 2026-11-24, reverse_cost `low`, `depends_on = []`, body BODY. Each `(key, value)` of
@@ -82,7 +86,9 @@ struct Script {
     log_fail: Option<GitFail>,
 }
 
-fn s(v: &str) -> String { v.to_string() }
+fn s(v: &str) -> String {
+    v.to_string()
+}
 
 /// ROOT, BASE, C1, HEAD resolve to themselves; merge_base(BASE, HEAD) = merge_base("HEAD", HEAD) = BASE;
 /// range [HEAD, C1]; log [HEAD (parent C1, "head{AGENT}"), C1 (parent BASE, "code{AGENT}")]; path P at BASE, C1, HEAD.
@@ -116,7 +122,9 @@ struct Fake {
 }
 
 impl Fake {
-    fn note(&self, line: String) { self.calls.lock().unwrap().push(line) }
+    fn note(&self, line: String) {
+        self.calls.lock().unwrap().push(line)
+    }
 }
 
 impl VerdictGit for Fake {
@@ -169,8 +177,14 @@ fn harness_warned(level: Level, warning: Option<&'static str>, script: Script, r
     let store = Store::open(&db).unwrap();
     for r in 1..=3 {
         store
-            .insert_work_unit(&WorkUnitRow { unit: UNIT.into(), round: r, session: "S1".into(), agent_id: "a1".into(),
-                began_at: 100, ..Default::default() })
+            .insert_work_unit(&WorkUnitRow {
+                unit: UNIT.into(),
+                round: r,
+                session: "S1".into(),
+                agent_id: "a1".into(),
+                began_at: 100,
+                ..Default::default()
+            })
             .unwrap();
     }
     let sd = SessionDir::new(t.path().join("s"));
@@ -201,13 +215,17 @@ fn harness_warned(level: Level, warning: Option<&'static str>, script: Script, r
     (tool, H { _t: t, db, calls, roots, levels_read, level_roots })
 }
 
-fn at(level: Level, script: Script) -> (WorkVerdict, H) { harness(level, script, Some(ROOT_DIR), true) }
+fn at(level: Level, script: Script) -> (WorkVerdict, H) {
+    harness(level, script, Some(ROOT_DIR), true)
+}
 
 fn verdict_of(h: &H, round: u32) -> Option<String> {
     Store::open(&h.db).unwrap().work_units(&Filter::default()).unwrap().into_iter().find(|u| u.unit == UNIT && u.round == round)?.verdict
 }
 
-fn no_git(h: &H) -> bool { h.roots.lock().unwrap().is_empty() && h.calls.lock().unwrap().is_empty() }
+fn no_git(h: &H) -> bool {
+    h.roots.lock().unwrap().is_empty() && h.calls.lock().unwrap().is_empty()
+}
 
 /// `{"unit": UNIT, "round": round, "verdict": "keep", "findings": ""}` plus each key of `keys`.
 fn keep(round: u32, keys: Value) -> Value {
@@ -218,10 +236,18 @@ fn keep(round: u32, keys: Value) -> Value {
     v
 }
 
-fn fx(l: &str, c: &str) -> Value { json!({"finding": l, "class": "none", "disposition": "fixed", "commit": c}) }
-fn rj(l: &str, class: &str) -> Value { json!({"finding": l, "class": class, "disposition": "rejected", "reason": "not a defect"}) }
-fn rc(l: &str, class: &str, c: char) -> Value { json!({"finding": l, "class": class, "disposition": "recorded", "record": id(c)}) }
-fn recorded_reply(round: u32) -> Value { json!(format!("recorded keep for {UNIT} round {round}")) }
+fn fx(l: &str, c: &str) -> Value {
+    json!({"finding": l, "class": "none", "disposition": "fixed", "commit": c})
+}
+fn rj(l: &str, class: &str) -> Value {
+    json!({"finding": l, "class": class, "disposition": "rejected", "reason": "not a defect"})
+}
+fn rc(l: &str, class: &str, c: char) -> Value {
+    json!({"finding": l, "class": class, "disposition": "recorded", "record": id(c)})
+}
+fn recorded_reply(round: u32) -> Value {
+    json!(format!("recorded keep for {UNIT} round {round}"))
+}
 
 /// A keep whose compact JSON is exactly ARGS_MAX bytes.
 fn exactly_args_max() -> Value {
@@ -250,9 +276,14 @@ fn paths(root: &Path, config: &str) -> Paths {
     let config_file = root.join("config.toml");
     std::fs::write(&config_file, config).unwrap();
     Paths {
-        config_file, cache_dir: root.join("cache"), data_dir: root.join("data"),
-        sessions_dir: root.join("cache/sessions"), marketplaces_dir: root.join("cache/marketplaces"),
-        plugin_store: root.join("data/plugins"), approvals_file: root.join("data/approvals.toml"), usage_db: root.join("data/usage.db"),
+        config_file,
+        cache_dir: root.join("cache"),
+        data_dir: root.join("data"),
+        sessions_dir: root.join("cache/sessions"),
+        marketplaces_dir: root.join("cache/marketplaces"),
+        plugin_store: root.join("data/plugins"),
+        approvals_file: root.join("data/approvals.toml"),
+        usage_db: root.join("data/usage.db"),
     }
 }
 
@@ -307,15 +338,27 @@ fn argument_refusals_at_every_level() {
         keep(1, json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "fixed", "commit": "xyz1234"}]})),
         keep(1, json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "fixed", "commit": 5}]})),
         keep(3, json!({"head": HEAD, "dispositions": [{"finding": "R3-1", "class": "none", "disposition": "recorded", "record": "DDR-bad"}]})),
-        keep(3, json!({"head": HEAD, "dispositions": [{"finding": "R3-1", "class": "none", "disposition": "recorded", "record": format!("DDR-{}", "I".repeat(26))}]})),
+        keep(
+            3,
+            json!({"head": HEAD, "dispositions": [{"finding": "R3-1", "class": "none", "disposition": "recorded", "record": format!("DDR-{}", "I".repeat(26))}]}),
+        ),
         keep(1, json!({"head": HEAD, "dispositions": [{"class": "none", "disposition": "rejected", "reason": "r"}]})),
         keep(1, json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "disposition": "rejected", "reason": "r"}]})),
         keep(1, json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "reason": "r"}]})),
         keep(1, json!({"head": HEAD, "dispositions": many})),
-        keep(1, json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "rejected", "reason": "r", "commit": C1}]})),
+        keep(
+            1,
+            json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "rejected", "reason": "r", "commit": C1}]}),
+        ),
         keep(1, json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "fixed", "commit": C1, "reason": "r"}]})),
-        keep(1, json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "rejected", "reason": "r", "record": id('R')}]})),
-        keep(1, json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "fixed", "commit": C1, "record": id('R')}]})),
+        keep(
+            1,
+            json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "rejected", "reason": "r", "record": id('R')}]}),
+        ),
+        keep(
+            1,
+            json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "fixed", "commit": C1, "record": id('R')}]}),
+        ),
         keep(1, json!({"head": HEAD, "dispositions": [ok.clone()], "findings": big})),
         json!({"unit": UNIT, "round": 1, "verdict": "discard", "head": 7}),
     ];
@@ -337,7 +380,10 @@ fn limits_at_the_bound_are_accepted() {
     let max: Vec<Value> = (0..256).map(|i| rj(&format!("R1-{i}"), "none")).collect();
     let ok: Vec<Value> = vec![
         keep(1, json!({"head": "abcdef1", "base": "0".repeat(64), "dispositions": max})),
-        keep(1, json!({"head": HEAD, "dispositions": [{"finding": "é".repeat(200), "class": "none", "disposition": "rejected", "reason": "é".repeat(2000)}]})),
+        keep(
+            1,
+            json!({"head": HEAD, "dispositions": [{"finding": "é".repeat(200), "class": "none", "disposition": "rejected", "reason": "é".repeat(2000)}]}),
+        ),
         keep(1, json!({"head": HEAD, "dispositions": [{"finding": "R1-1", "class": "none", "disposition": "rejected", "reason": "r", "note": 1}]})),
         exactly_args_max(),
     ];
@@ -395,53 +441,122 @@ struct Case {
 }
 
 fn none(_: &mut Script) {}
-fn add_r(s: &mut Script) { change(s, 'R', 'A', Some(record('R', &[]))) }
-fn ratified_p() -> String { record('P', &[("status", "ratified"), ("reviewed", "2026-11-25"), ("review_note", "")]) }
+fn add_r(s: &mut Script) {
+    change(s, 'R', 'A', Some(record('R', &[])))
+}
+fn ratified_p() -> String {
+    record('P', &[("status", "ratified"), ("reviewed", "2026-11-25"), ("review_note", "")])
+}
 
 fn cases() -> Vec<Case> {
     vec![
         Case { name: "no head", round: 3, edit: none, keys: json!({"dispositions": []}), problem: "no head commit".into() },
         Case { name: "no dispositions", round: 3, edit: none, keys: json!({"head": HEAD}), problem: "no dispositions".into() },
-        Case { name: "duplicate label", round: 1, edit: none,
+        Case {
+            name: "duplicate label",
+            round: 1,
+            edit: none,
             keys: json!({"head": HEAD, "dispositions": [rj("R1-1", "none"), rj("R1-1", "none")]}),
-            problem: "finding R1-1 has two dispositions".into() },
-        Case { name: "one record for two findings", round: 3, edit: add_r,
+            problem: "finding R1-1 has two dispositions".into(),
+        },
+        Case {
+            name: "one record for two findings",
+            round: 3,
+            edit: add_r,
             keys: json!({"head": HEAD, "dispositions": [rc("R3-1", "none", 'R'), rc("R3-2", "none", 'R')]}),
-            problem: format!("{} serves two findings", id('R')) },
-        Case { name: "fixed commit is an ancestor of base", round: 1, edit: none,
+            problem: format!("{} serves two findings", id('R')),
+        },
+        Case {
+            name: "fixed commit is an ancestor of base",
+            round: 1,
+            edit: none,
             keys: json!({"head": HEAD, "base": BASE, "dispositions": [fx("R1-1", ROOT)]}),
-            problem: format!("R1-1: commit {ROOT} is not in the node range") },
-        Case { name: "recorded in round 2", round: 2, edit: add_r, keys: json!({"head": HEAD, "dispositions": [rc("R2-1", "none", 'R')]}),
-            problem: "R2-1: recorded with class none needs round 3 or later".into() },
-        Case { name: "record absent at head", round: 3, edit: none, keys: json!({"head": HEAD, "dispositions": [rc("R3-1", "none", 'Z')]}),
-            problem: format!("R3-1: {} is not at head", id('Z')) },
-        Case { name: "record present at base", round: 3, edit: none, keys: json!({"head": HEAD, "dispositions": [rc("R3-1", "none", 'P')]}),
-            problem: format!("R3-1: {} was not added in the node range", id('P')) },
-        Case { name: "record of another unit", round: 3, edit: |s| change(s, 'R', 'A', Some(record('R', &[("unit", "phase3:DR-99")]))),
+            problem: format!("R1-1: commit {ROOT} is not in the node range"),
+        },
+        Case {
+            name: "recorded in round 2",
+            round: 2,
+            edit: add_r,
+            keys: json!({"head": HEAD, "dispositions": [rc("R2-1", "none", 'R')]}),
+            problem: "R2-1: recorded with class none needs round 3 or later".into(),
+        },
+        Case {
+            name: "record absent at head",
+            round: 3,
+            edit: none,
+            keys: json!({"head": HEAD, "dispositions": [rc("R3-1", "none", 'Z')]}),
+            problem: format!("R3-1: {} is not at head", id('Z')),
+        },
+        Case {
+            name: "record present at base",
+            round: 3,
+            edit: none,
+            keys: json!({"head": HEAD, "dispositions": [rc("R3-1", "none", 'P')]}),
+            problem: format!("R3-1: {} was not added in the node range", id('P')),
+        },
+        Case {
+            name: "record of another unit",
+            round: 3,
+            edit: |s| change(s, 'R', 'A', Some(record('R', &[("unit", "phase3:DR-99")]))),
             keys: json!({"head": HEAD, "dispositions": [rc("R3-1", "none", 'R')]}),
-            problem: format!("R3-1: {} has unit phase3:DR-99, not {UNIT}", id('R')) },
-        Case { name: "record of another class", round: 3, edit: |s| change(s, 'R', 'A', Some(record('R', &[("kind", "decision")]))),
+            problem: format!("R3-1: {} has unit phase3:DR-99, not {UNIT}", id('R')),
+        },
+        Case {
+            name: "record of another class",
+            round: 3,
+            edit: |s| change(s, 'R', 'A', Some(record('R', &[("kind", "decision")]))),
             keys: json!({"head": HEAD, "dispositions": [rc("R3-1", "security", 'R')]}),
-            problem: format!("R3-1: {} has class none, not security", id('R')) },
-        Case { name: "rejected of class security", round: 1, edit: none, keys: json!({"head": HEAD, "dispositions": [rj("R1-1", "security")]}),
-            problem: "R1-1: class security needs a record for the operator".into() },
-        Case { name: "recorded open security record", round: 3,
+            problem: format!("R3-1: {} has class none, not security", id('R')),
+        },
+        Case {
+            name: "rejected of class security",
+            round: 1,
+            edit: none,
+            keys: json!({"head": HEAD, "dispositions": [rj("R1-1", "security")]}),
+            problem: "R1-1: class security needs a record for the operator".into(),
+        },
+        Case {
+            name: "recorded open security record",
+            round: 3,
             edit: |s| change(s, 'S', 'A', Some(record('S', &[("kind", "decision"), ("class", "security")]))),
             keys: json!({"head": HEAD, "dispositions": [rc("R3-1", "security", 'S')]}),
-            problem: format!("R3-1: class security stops for the operator: ratify or overturn {}", id('S')) },
-        Case { name: "new open contract record no finding names", round: 1,
+            problem: format!("R3-1: class security stops for the operator: ratify or overturn {}", id('S')),
+        },
+        Case {
+            name: "new open contract record no finding names",
+            round: 1,
             edit: |s| change(s, 'N', 'A', Some(record('N', &[("kind", "decision"), ("class", "contract")]))),
             keys: json!({"head": HEAD, "dispositions": []}),
-            problem: format!("{0}: class contract stops for the operator: ratify or overturn {0}", id('N')) },
-        Case { name: "agent sets ratified", round: 1, edit: |s| change(s, 'P', 'M', Some(ratified_p())),
-            keys: json!({"head": HEAD, "dispositions": []}), problem: format!("{}: agent writes status ratified", id('P')) },
-        Case { name: "agent changes class", round: 1, edit: |s| change(s, 'P', 'M', Some(record('P', &[("class", "security")]))),
-            keys: json!({"head": HEAD, "dispositions": []}), problem: format!("{}: frozen key class changed", id('P')) },
-        Case { name: "agent sets fixed outside the range", round: 1,
+            problem: format!("{0}: class contract stops for the operator: ratify or overturn {0}", id('N')),
+        },
+        Case {
+            name: "agent sets ratified",
+            round: 1,
+            edit: |s| change(s, 'P', 'M', Some(ratified_p())),
+            keys: json!({"head": HEAD, "dispositions": []}),
+            problem: format!("{}: agent writes status ratified", id('P')),
+        },
+        Case {
+            name: "agent changes class",
+            round: 1,
+            edit: |s| change(s, 'P', 'M', Some(record('P', &[("class", "security")]))),
+            keys: json!({"head": HEAD, "dispositions": []}),
+            problem: format!("{}: frozen key class changed", id('P')),
+        },
+        Case {
+            name: "agent sets fixed outside the range",
+            round: 1,
             edit: |s| change(s, 'P', 'M', Some(record('P', &[("status", "fixed"), ("fixed_by", BASE)]))),
-            keys: json!({"head": HEAD, "dispositions": []}), problem: format!("{}: fixed_by {BASE} is not in the node range", id('P')) },
-        Case { name: "agent deletes a record", round: 1, edit: |s| change(s, 'P', 'D', None),
-            keys: json!({"head": HEAD, "dispositions": []}), problem: format!("{}: record deleted", id('P')) },
+            keys: json!({"head": HEAD, "dispositions": []}),
+            problem: format!("{}: fixed_by {BASE} is not in the node range", id('P')),
+        },
+        Case {
+            name: "agent deletes a record",
+            round: 1,
+            edit: |s| change(s, 'P', 'D', None),
+            keys: json!({"head": HEAD, "dispositions": []}),
+            problem: format!("{}: record deleted", id('P')),
+        },
     ]
 }
 
@@ -605,10 +720,7 @@ fn the_config_warning_ends_the_reply() {
     let (t, _h) = harness_warned(Level::Enforce, w, script(), Some(ROOT_DIR), true);
     assert_eq!(t.call(args()), Ok(json!(format!("recorded keep for {UNIT} round 1\n{TEAM_WARNING}"))));
     let (t, h) = harness_warned(Level::Enforce, w, script(), None, true);
-    assert_eq!(
-        t.call(args()),
-        Err(ToolError::Failed(format!("zygo: keep refused: cannot check: no repository root\n{TEAM_WARNING}")))
-    );
+    assert_eq!(t.call(args()), Err(ToolError::Failed(format!("zygo: keep refused: cannot check: no repository root\n{TEAM_WARNING}"))));
     assert_eq!(verdict_of(&h, 1), None);
     let (t, _h) = harness_warned(Level::Notify, w, script(), None, true);
     assert_eq!(

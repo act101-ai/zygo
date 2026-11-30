@@ -13,8 +13,8 @@ use zygo_workspace::down::{self, DownOpts, DownTarget};
 
 use super::verbs::VerbCtx;
 use super::{
-    cwd_error, cwd_or_exit, exe_error, exe_or_exit, op5, op5_exit, print_err, tmux_program, usable_session_id, user_config,
-    user_config_or_exit, UsageError,
+    cwd_error, cwd_or_exit, exe_error, exe_or_exit, op5, op5_exit, print_err, tmux_program, usable_session_id, user_config, user_config_or_exit,
+    UsageError,
 };
 
 #[derive(clap::Args)]
@@ -124,7 +124,11 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = down::run(&opts, &mut out, &mut err);
     let text = reply(&String::from_utf8_lossy(&out), &String::from_utf8_lossy(&err));
-    if code == 0 { Ok(text) } else { Err(EscapedLines::new(text.lines()).into()) }
+    if code == 0 {
+        Ok(text)
+    } else {
+        Err(EscapedLines::new(text.lines()).into())
+    }
 }
 
 /// The `DownOpts` of the slash form (D5); `env` gives `TMUX`, `TMUX_PANE`, `ZYGO_SESSION` and `ZYGO_WORKSPACE`
@@ -190,10 +194,8 @@ mod tests {
     fn view_dir(t: &Path, name: &str, session: &str, ws_id: Option<&str>) -> SessionDir {
         let sd = SessionDir::new(t.join(name));
         std::fs::create_dir_all(&sd.root).unwrap();
-        let workspace = ws_id.map(|id| ViewWorkspace {
-            member: Member { ws_id: id.into(), pane: "kaaaaaaaa".into(), ..Default::default() },
-            ..Default::default()
-        });
+        let workspace = ws_id
+            .map(|id| ViewWorkspace { member: Member { ws_id: id.into(), pane: "kaaaaaaaa".into(), ..Default::default() }, ..Default::default() });
         SessionView { session: session.into(), workspace, ..Default::default() }.save(&sd).unwrap();
         sd
     }

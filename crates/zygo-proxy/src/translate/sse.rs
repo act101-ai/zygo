@@ -435,8 +435,11 @@ impl StreamMapper {
         }
         self.started = true;
         let model = self.model.as_deref().unwrap_or(&self.target.upstream_model);
-        out.push(ev("message_start", json!({"type":"message_start","message":{"id":self.id,"type":"message","role":"assistant","model":model,
-            "content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}})));
+        out.push(ev(
+            "message_start",
+            json!({"type":"message_start","message":{"id":self.id,"type":"message","role":"assistant","model":model,
+            "content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}),
+        ));
     }
 
     /// Closes the open block and opens `block` under `key`. A Responses `tool_use` block is held: its id and name wait

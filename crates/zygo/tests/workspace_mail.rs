@@ -161,10 +161,8 @@ fn m13_4_a_member_in_a_turn_gets_one_stop_block_and_reads() {
     assert!(wait_done(&h, &t.elena, again, 1));
     assert_eq!(hook_reply(&h, &t.elena, "Stop", n, "workspace --event stop"), None, "no second block");
     assert_eq!(activity(&sdir(&h, &t.elena))["busy"], false);
-    let blocks = hook_records(&h, &t.elena, "Stop")
-        .iter()
-        .filter(|r| hook_out(r, "workspace --event stop").is_some_and(|v| v["decision"] == "block"))
-        .count();
+    let blocks =
+        hook_records(&h, &t.elena, "Stop").iter().filter(|r| hook_out(r, "workspace --event stop").is_some_and(|v| v["decision"] == "block")).count();
     assert_eq!(blocks, 1);
     assert_eq!(wakes(&h, &pe), 0);
     assert_eq!(unread(&h, &t.id, &t.elena), 1); // ML18-S4b waits for the next turn (M§7.2)
@@ -261,7 +259,9 @@ fn m13_8_no_mail_text_outside_the_maildirs() {
     assert!(wait_done(&h, &t.elena, "hook UserPromptSubmit", 1));
     assert_eq!(
         hook_reply(&h, &t.elena, "UserPromptSubmit", n, "workspace --event prompt"),
-        Some(json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "zygo: 2 new messages; read them with mail_read"}}))
+        Some(
+            json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "zygo: 2 new messages; read them with mail_read"}})
+        )
     );
     let n = hook_records(&h, &t.elena, "Stop").len();
     stub_control(&c, "hook Stop").unwrap();

@@ -52,11 +52,15 @@ const FORMS: &[(&str, &str)] = &[
 const CONTENT_16: [&str; 16] = [
     r#"--agents={"r":{"prompt":"SECRET1"}}"#,
     r#"--json-schema={"type":"object","description":"SECRET2"}"#,
-    "--agents", "agents-SECRET3.json",
-    "--json-schema", "schema-SECRET4.json",
-    "--plugin-url", "plugin-SECRET5",
+    "--agents",
+    "agents-SECRET3.json",
+    "--json-schema",
+    "schema-SECRET4.json",
+    "--plugin-url",
+    "plugin-SECRET5",
     "--plugin-url=plugin-SECRET6",
-    "--mcp-config", "mcp-SECRET7.json",
+    "--mcp-config",
+    "mcp-SECRET7.json",
     "--settings=settings-SECRET8.json",
     r#"--model={"k":"SECRET9"}"#,
     r#"--x=["SECRET10"]"#,
@@ -65,11 +69,22 @@ const CONTENT_16: [&str; 16] = [
 ];
 #[allow(dead_code)] // carried with the other test values; the CLI tests use CONTENT_16[..13]
 const CONTENT_16_SHOWN: [&str; 16] = [
-    "--agents=<inline JSON not shown>", "--json-schema=<inline JSON not shown>",
-    "--agents", H, "--json-schema", H, "--plugin-url", H,
-    "--plugin-url=<inline JSON not shown>", "--mcp-config", H,
-    "--settings=<inline JSON not shown>", "--model=<inline JSON not shown>", "--x=<inline JSON not shown>",
-    "--model=x", "--name=a=b",
+    "--agents=<inline JSON not shown>",
+    "--json-schema=<inline JSON not shown>",
+    "--agents",
+    H,
+    "--json-schema",
+    H,
+    "--plugin-url",
+    H,
+    "--plugin-url=<inline JSON not shown>",
+    "--mcp-config",
+    H,
+    "--settings=<inline JSON not shown>",
+    "--model=<inline JSON not shown>",
+    "--x=<inline JSON not shown>",
+    "--model=x",
+    "--name=a=b",
 ];
 
 /// Attempt 1 round 3 F1, corrected for D1 (a whole token is replaced).
@@ -154,8 +169,7 @@ args = ["--prompt", "--SECRET3=y", "-s", "-SECRET4"]
 "#;
 
 const W: &str = "warning: loadout.pair.window[0].pane[0].args: removed from the saved arguments (AU30): ";
-const NO_FOLDER: &str =
-    "zygo: the pane folder could not be found (zygo up needs a git repository); paths are checked against the current folder\n";
+const NO_FOLDER: &str = "zygo: the pane folder could not be found (zygo up needs a git repository); paths are checked against the current folder\n";
 
 /// The config `[loadout.pair]` with one window of `claude-code` panes, each with its `args` and, when given, its `cwd`.
 fn pair_of(panes: &[(&[&str], Option<&str>)]) -> String {
@@ -384,9 +398,27 @@ fn config_show_hides_args_with_user_info_and_content_flag_values() {
     let home = t.path();
     let cfg = one_pane(&[&USER_INFO_12[..7], &CONTENT_16[..13], &["--model=x"]].concat());
     let want = [
-        G, G, G, G, G, G, G, "--agents=<inline JSON not shown>", "--json-schema=<inline JSON not shown>", "--agents", H,
-        "--json-schema", H, "--plugin-url", H, "--plugin-url=<inline JSON not shown>", "--mcp-config", H,
-        "--settings=<inline JSON not shown>", "--model=<inline JSON not shown>", "--model=x",
+        G,
+        G,
+        G,
+        G,
+        G,
+        G,
+        G,
+        "--agents=<inline JSON not shown>",
+        "--json-schema=<inline JSON not shown>",
+        "--agents",
+        H,
+        "--json-schema",
+        H,
+        "--plugin-url",
+        H,
+        "--plugin-url=<inline JSON not shown>",
+        "--mcp-config",
+        H,
+        "--settings=<inline JSON not shown>",
+        "--model=<inline JSON not shown>",
+        "--model=x",
     ];
     assert_eq!(want.len(), 21);
     for args in SHOW_FORMS {
@@ -571,7 +603,7 @@ fn key_line<'a>(text: &'a str, key: &str) -> &'a str {
 
 #[cfg(unix)]
 #[test] // round 3 finding 1; kills: `loadout show` with a step that `config show` has not (the round 2 whole-text scrub
-// with the round 2 drive-letter rule), or without the line escape
+        // with the round 2 drive-letter rule), or without the line escape
 fn loadout_show_and_config_show_print_the_same_secret_forms() {
     let t = tempfile::tempdir().unwrap();
     let home = t.path();
@@ -586,7 +618,11 @@ fn loadout_show_and_config_show_print_the_same_secret_forms() {
         let want = key_line(&shown, key);
         assert!(line.as_bytes().windows(want.len()).any(|w| w == want.as_bytes()), "{want}\n{line}");
     }
-    assert!(key_line(&shown, "args").contains(r#""<user info removed>", "<user info removed>", "<inline JSON not shown>", "TOKEN=<value not shown>", "a\u{202e}b""#), "{shown}");
+    assert!(
+        key_line(&shown, "args")
+            .contains(r#""<user info removed>", "<user info removed>", "<inline JSON not shown>", "TOKEN=<value not shown>", "a\u{202e}b""#),
+        "{shown}"
+    );
 }
 
 #[test] // round 3 finding 5; kills: the `compact` check line through the old field scrub, which stops at a blank

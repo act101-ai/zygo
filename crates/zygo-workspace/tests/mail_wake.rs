@@ -11,22 +11,20 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tempfile::TempDir;
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 use zygo_config::{parse_duration, MailConfig};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
-use time::format_description::well_known::Rfc3339;
-use time::OffsetDateTime;
 use zygo_proxy::client::SessionStatus;
 use zygo_workspace::mail::wake::{
-    after_send, after_send_with, deferred_command, ready_at, resolve_program, settle, wake, Defer, Outcome, Probe,
-    Ready, RealProbe, TmuxDefer, MAX_TRIES, WAKE_TEXT,
+    after_send, after_send_with, deferred_command, ready_at, resolve_program, settle, wake, Defer, Outcome, Probe, Ready, RealProbe, TmuxDefer,
+    MAX_TRIES, WAKE_TEXT,
 };
-use zygo_workspace::mux::UnsafePath;
 use zygo_workspace::mail::{mail_dir, store as mail_store, Message};
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
-use zygo_workspace::mux::{
-    HookScope, Multiplexer, MuxError, NewSession, NewWindow, SessionAnswer, Split,
-};
+use zygo_workspace::mux::UnsafePath;
+use zygo_workspace::mux::{HookScope, Multiplexer, MuxError, NewSession, NewWindow, SessionAnswer, Split};
 use zygo_workspace::state::{MemberRecord, Pending, Phase, Store, Workspace};
 
 const ID: &str = "0123456789abcdef";
@@ -36,11 +34,20 @@ const OTHER: &str = "kother222";
 const T0: u64 = 1_700_000_000;
 const GAP: Duration = Duration::from_secs(30);
 
-fn at(s: u64) -> SystemTime { UNIX_EPOCH + Duration::from_secs(s) }
+fn at(s: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(s)
+}
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 fn hold(path: PathBuf) -> fs::File {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -69,8 +76,12 @@ fn until(f: impl Fn() -> bool) -> bool {
 /// Identity fields as tests/mail_names.rs; one member ELENA, name `elena`, session `s1`.
 fn ws() -> Workspace {
     let mut ws = Workspace::new(ID);
-    ws.name = "app".into(); ws.common_dir = "/srv/app/.git".into(); ws.main_root = "/srv/app".into();
-    ws.tmux_session = "zygo-app".into(); ws.loadout = "solo".into(); ws.phase = Phase::Up;
+    ws.name = "app".into();
+    ws.common_dir = "/srv/app/.git".into();
+    ws.main_root = "/srv/app".into();
+    ws.tmux_session = "zygo-app".into();
+    ws.loadout = "solo".into();
+    ws.phase = Phase::Up;
     let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
     m.name = Some("elena".into());
     m.zygo_session = Some("s1".into());
@@ -80,7 +91,14 @@ fn ws() -> Workspace {
 /// One test at a time: the tmux test forks, and a child that has not yet run `exec` keeps an inherited `flock` (the
 /// `wake.lock` of another test's wake, or a `pid` lock) held, so a parallel test could wait or see `NotLive`.
 static FORKS: Mutex<()> = Mutex::new(());
-struct Setup { _t: TempDir, p: Paths, s: Store, w: Workspace, guard: Option<fs::File>, _g: MutexGuard<'static, ()> }
+struct Setup {
+    _t: TempDir,
+    p: Paths,
+    s: Store,
+    w: Workspace,
+    guard: Option<fs::File>,
+    _g: MutexGuard<'static, ()>,
+}
 /// A temporary folder, a live `s1`, and one message to ELENA in `new/`.
 fn setup() -> Setup {
     let g = FORKS.lock().unwrap_or_else(|e| e.into_inner());
@@ -93,14 +111,25 @@ fn setup() -> Setup {
     Setup { _t: t, p, s, w: ws(), guard, _g: g }
 }
 
-struct At { idle: bool, now: SystemTime }
-impl Probe for At {
-    fn idle(&self, _session_dir: &Path) -> bool { self.idle }
-    fn now(&self) -> SystemTime { self.now }
+struct At {
+    idle: bool,
+    now: SystemTime,
 }
-fn idle_at(s: u64) -> At { At { idle: true, now: at(s) } }
+impl Probe for At {
+    fn idle(&self, _session_dir: &Path) -> bool {
+        self.idle
+    }
+    fn now(&self) -> SystemTime {
+        self.now
+    }
+}
+fn idle_at(s: u64) -> At {
+    At { idle: true, now: at(s) }
+}
 
-fn row(id: &str, key: &str) -> String { format!("0|w|1|l|80|24|1|0|{id}|0|1|{key}|/srv/app") }
+fn row(id: &str, key: &str) -> String {
+    format!("0|w|1|l|80|24|1|0|{id}|0|1|{key}|/srv/app")
+}
 
 struct Fake {
     ws_opt: Result<Option<String>, MuxError>,
@@ -129,34 +158,78 @@ impl Fake {
             on_send: None,
         }
     }
-    fn log(&self, s: String) { self.calls.lock().unwrap().push(s) }
-    fn calls(&self) -> Vec<String> { self.calls.lock().unwrap().clone() }
-    fn sends(&self) -> usize { self.calls().iter().filter(|c| c.starts_with("send_")).count() }
+    fn log(&self, s: String) {
+        self.calls.lock().unwrap().push(s)
+    }
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn sends(&self) -> usize {
+        self.calls().iter().filter(|c| c.starts_with("send_")).count()
+    }
 }
 impl Multiplexer for Fake {
-    fn socket(&self) -> Option<&Path> { panic!("not used by wake") }
-    fn version(&self) -> Result<(u32, u32), MuxError> { panic!("not used by wake") }
-    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> { panic!("not used by wake") }
-    fn session_exists(&self, _: &str) -> SessionAnswer { panic!("not used by wake") }
-    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> { panic!("not used by wake") }
-    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
+    fn socket(&self) -> Option<&Path> {
+        panic!("not used by wake")
+    }
+    fn version(&self) -> Result<(u32, u32), MuxError> {
+        panic!("not used by wake")
+    }
+    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> {
+        panic!("not used by wake")
+    }
+    fn session_exists(&self, _: &str) -> SessionAnswer {
+        panic!("not used by wake")
+    }
+    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> {
+        panic!("not used by wake")
+    }
+    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
     fn show_session_option(&self, session: &str, name: &str) -> Result<Option<String>, MuxError> {
         self.log(format!("show_session_option {session} {name}"));
         self.ws_opt.clone()
     }
-    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> { panic!("not used by wake") }
-    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> { panic!("not used by wake") }
-    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn select_pane(&self, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn zoom(&self, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
+    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> {
+        panic!("not used by wake")
+    }
+    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> {
+        panic!("not used by wake")
+    }
+    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn select_pane(&self, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn zoom(&self, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
     fn list_panes(&self, session: &str) -> Result<Vec<String>, MuxError> {
         self.log(format!("list_panes {session}"));
         self.panes.clone()
@@ -170,11 +243,21 @@ impl Multiplexer for Fake {
         }
         self.pane_opt.clone()
     }
-    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> { panic!("not used by wake") }
-    fn kill_session(&self, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
-    fn attach(&self, _: &str) -> Result<i32, MuxError> { panic!("not used by wake") }
-    fn switch_client(&self, _: &str) -> Result<(), MuxError> { panic!("not used by wake") }
+    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> {
+        panic!("not used by wake")
+    }
+    fn kill_session(&self, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
+    fn attach(&self, _: &str) -> Result<i32, MuxError> {
+        panic!("not used by wake")
+    }
+    fn switch_client(&self, _: &str) -> Result<(), MuxError> {
+        panic!("not used by wake")
+    }
     fn send_keys_literal(&self, pane: &str, text: &str) -> Result<(), MuxError> {
         if let Some(f) = &self.on_send {
             f();
@@ -193,10 +276,16 @@ impl Multiplexer for Fake {
 fn errors(s: &Store) -> Vec<String> {
     fs::read_to_string(s.dir().join("errors.log")).unwrap_or_default().lines().map(String::from).collect()
 }
-fn wake_path(s: &Store) -> PathBuf { s.dir().join("mail").join(ELENA).join("wake.json") }
+fn wake_path(s: &Store) -> PathBuf {
+    s.dir().join("mail").join(ELENA).join("wake.json")
+}
 /// `mail/ELENA/wake.json` as text.
-fn wake_json(s: &Store) -> Option<String> { fs::read_to_string(wake_path(s)).ok() }
-fn new_count(p: &Paths) -> usize { mail_store::unread(&mail_dir(p, ID), ELENA).unwrap() }
+fn wake_json(s: &Store) -> Option<String> {
+    fs::read_to_string(wake_path(s)).ok()
+}
+fn new_count(p: &Paths) -> usize {
+    mail_store::unread(&mail_dir(p, ID), ELENA).unwrap()
+}
 
 #[test]
 fn wake_text_is_fixed() {
@@ -396,19 +485,10 @@ fn wake_text_reaches_a_stub_program_on_a_private_server() {
     let got = dir.path().join("got");
     let script = format!("read -r l; printf '%s' \"$l\" > '{}'; sleep 600", got.display());
     let argv: Vec<OsString> = ["sh", "-c", script.as_str()].iter().map(OsString::from).collect();
-    let env: Vec<(OsString, OsString)> =
-        ["PATH", "HOME"].iter().filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v))).collect();
+    let env: Vec<(OsString, OsString)> = ["PATH", "HOME"].iter().filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v))).collect();
     let t = srv.tmux();
-    t.new_session(&NewSession {
-        name: "zygo-app",
-        start_dir: dir.path(),
-        width: 100,
-        height: 30,
-        env: &env,
-        argv: &argv,
-        owner: Some((ID, ELENA)),
-    })
-    .unwrap();
+    t.new_session(&NewSession { name: "zygo-app", start_dir: dir.path(), width: 100, height: 30, env: &env, argv: &argv, owner: Some((ID, ELENA)) })
+        .unwrap();
     x.w.tmux_socket = Some(srv.socket().into());
     assert_eq!(wake(&x.s, &x.w, &t, ELENA, GAP, &idle_at(T0), Duration::MAX), Outcome::Woken);
     assert!(until(|| fs::read_to_string(&got).is_ok_and(|s| s == WAKE_TEXT)));
@@ -486,7 +566,9 @@ impl Probe for SlowS1 {
         }
         true
     }
-    fn now(&self) -> SystemTime { at(T0) }
+    fn now(&self) -> SystemTime {
+        at(T0)
+    }
 }
 
 /// Review fix R3: one slow member does not delay the wake of another (M§13 #5, 2 s).
@@ -579,13 +661,7 @@ fn live_session_prefers_pending_and_refuses_bad_ids() {
     let _g2 = live(&x.p, "s2");
     let mut m = x.w.members[ELENA].clone();
     assert_eq!(x.s.live_session(&m), Some(x.p.sessions_dir.join("s1")));
-    m.pending = Some(Pending {
-        zygo_session: "s2".into(),
-        agent_session: None,
-        own_session: false,
-        started_at: 0,
-        extra: Default::default(),
-    });
+    m.pending = Some(Pending { zygo_session: "s2".into(), agent_session: None, own_session: false, started_at: 0, extra: Default::default() });
     assert_eq!(x.s.live_session(&m), Some(x.p.sessions_dir.join("s2")));
     let _g3 = live(&x.p, "../x");
     let mut bad = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
@@ -612,7 +688,9 @@ fn missing_maildir_gives_not_live() {
 const T: u64 = T0 + 100;
 
 /// `at(s)` as RFC 3339, as the proxy reports `last_request_end`.
-fn rfc(s: u64) -> String { OffsetDateTime::from(at(s)).format(&Rfc3339).unwrap() }
+fn rfc(s: u64) -> String {
+    OffsetDateTime::from(at(s)).format(&Rfc3339).unwrap()
+}
 
 /// A proxy status with no request in flight and the last request ended at `end`.
 fn ended_at(end: u64) -> SessionStatus {
@@ -670,9 +748,15 @@ impl StatusServer {
 struct RealAt(SystemTime);
 
 impl Probe for RealAt {
-    fn idle(&self, d: &Path) -> bool { self.ready(d, self.0) == Ready::Idle }
-    fn ready(&self, d: &Path, now: SystemTime) -> Ready { ready_at(d, now, Duration::from_secs(2)) }
-    fn now(&self) -> SystemTime { self.0 }
+    fn idle(&self, d: &Path) -> bool {
+        self.ready(d, self.0) == Ready::Idle
+    }
+    fn ready(&self, d: &Path, now: SystemTime) -> Ready {
+        ready_at(d, now, Duration::from_secs(2))
+    }
+    fn now(&self) -> SystemTime {
+        self.0
+    }
 }
 
 /// A recording [`Defer`]: each deferral as (session folder, delay, try); with `fail`, each one fails.
@@ -693,10 +777,14 @@ impl Defer for Defers {
 }
 
 impl Defers {
-    fn taken(&self) -> Vec<(PathBuf, Duration, u8)> { std::mem::take(&mut self.got.lock().unwrap()) }
+    fn taken(&self) -> Vec<(PathBuf, Duration, u8)> {
+        std::mem::take(&mut self.got.lock().unwrap())
+    }
 }
 
-fn secs(s: u64) -> Duration { Duration::from_secs(s) }
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
 
 #[test] // FX-35 acceptance: M-F1 (b), M§7.3 quiet window
 fn mail_sent_3s_after_a_turn_end_wakes_the_member() {

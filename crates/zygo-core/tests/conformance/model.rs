@@ -150,9 +150,7 @@ const READ_MAX: u64 = 1 << 20;
 fn read_capped_bytes(path: &Path, shown: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(READ_MAX + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("{shown}: {e}"))?;
+    std::fs::File::open(path).and_then(|f| f.take(READ_MAX + 1).read_to_end(&mut bytes)).map_err(|e| format!("{shown}: {e}"))?;
     if bytes.len() as u64 > READ_MAX {
         return Err(format!("{shown}: the file is over 1 MiB"));
     }
@@ -246,7 +244,13 @@ fn code_nesting(text: &str) -> usize {
             }
             b'"' => i = quoted_end(b, i + 1, b'"'),
             b'r' | b'b' | b'c' if i == 0 || !ident(b[i - 1]) => {
-                let raw_at = if b[i] == b'r' { Some(i + 1) } else if next == Some(b'r') { Some(i + 2) } else { None };
+                let raw_at = if b[i] == b'r' {
+                    Some(i + 1)
+                } else if next == Some(b'r') {
+                    Some(i + 2)
+                } else {
+                    None
+                };
                 if let Some(end) = raw_at.and_then(|at| raw_end(b, at)) {
                     i = end;
                 } else if b[i] != b'r' && next == Some(b'"') {
@@ -323,19 +327,31 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn need_id(what: &str, id: &str) -> Result<(), String> {
-    if valid_id(id) { Ok(()) } else { Err(format!("{what} `{id}` is not an id of the form A-n, A-n.m, WA-n or WA-n.m")) }
+    if valid_id(id) {
+        Ok(())
+    } else {
+        Err(format!("{what} `{id}` is not an id of the form A-n, A-n.m, WA-n or WA-n.m"))
+    }
 }
 
 /// A capability id: `A-n` or `WA-n`, no `.`.
 fn need_cap_id(what: &str, id: &str) -> Result<(), String> {
     need_id(what, id)?;
-    if id.contains('.') { Err(format!("{what} `{id}` is a criterion id, not a capability id")) } else { Ok(()) }
+    if id.contains('.') {
+        Err(format!("{what} `{id}` is a criterion id, not a capability id"))
+    } else {
+        Ok(())
+    }
 }
 
 /// A criterion id: `A-n.m` or `WA-n.m`.
 fn need_criterion_id(what: &str, id: &str) -> Result<(), String> {
     need_id(what, id)?;
-    if id.contains('.') { Ok(()) } else { Err(format!("{what} `{id}` is a capability id, not a criterion id")) }
+    if id.contains('.') {
+        Ok(())
+    } else {
+        Err(format!("{what} `{id}` is a capability id, not a criterion id"))
+    }
 }
 
 /// A one-line text of at most 300 characters.
@@ -432,12 +448,7 @@ enum Ev<'a> {
 
 /// A repository-relative path: not empty, not absolute, no `\`, `:` or `..` component.
 fn need_rel(e: &str, path: &str) -> Result<(), String> {
-    if path.is_empty()
-        || Path::new(path).is_absolute()
-        || path.starts_with('/')
-        || path.contains(['\\', ':'])
-        || path.split('/').any(|c| c == "..")
-    {
+    if path.is_empty() || Path::new(path).is_absolute() || path.starts_with('/') || path.contains(['\\', ':']) || path.split('/').any(|c| c == "..") {
         return Err(format!("evidence `{e}`: path `{path}` is not a plain repository-relative path"));
     }
     Ok(())
@@ -490,8 +501,7 @@ fn resolve_by(grades: &[GradeFile], mut one: impl FnMut(&str, &str) -> Result<Ev
     let mut grade = Vec::new();
     for (file, g) in grades.iter().enumerate() {
         for e in g.grade.iter().filter(|e| e.status == Status::Met) {
-            let evidence =
-                e.evidence.iter().map(|text| ResolvedEvidence { text: text.clone(), result: one(text, &g.name) }).collect();
+            let evidence = e.evidence.iter().map(|text| ResolvedEvidence { text: text.clone(), result: one(text, &g.name) }).collect();
             grade.push(ResolvedGrade { file, client: g.client.clone(), criterion: e.criterion.clone(), evidence });
         }
     }
@@ -1109,8 +1119,7 @@ pub fn check(root: &Path, reg: &Registry, grades: &[GradeFile], clients: &[Clien
     let mut faults = Vec::new();
     let mut fault = |item: u8, text: String| faults.push(Fault { item, text });
     let files_of = |id: &str| grades.iter().filter(|g| g.client == id).collect::<Vec<_>>();
-    let criteria: Vec<(&Capability, &Criterion)> =
-        reg.capability.iter().flat_map(|cap| cap.criterion.iter().map(move |c| (cap, c))).collect();
+    let criteria: Vec<(&Capability, &Criterion)> = reg.capability.iter().flat_map(|cap| cap.criterion.iter().map(move |c| (cap, c))).collect();
     let core_criterion = |id: &str| criteria.iter().any(|(cap, c)| c.id == id && cap.tier == Tier::Core);
 
     // 1. one grade file per client, and no grade file for another client
@@ -1201,9 +1210,7 @@ pub fn check(root: &Path, reg: &Registry, grades: &[GradeFile], clients: &[Clien
         if !clients.iter().any(|c| c.id == b.client) {
             fault(6, format!("{who}: client `{}` is not a client", b.client));
         }
-        let met = files_of(&b.client)
-            .iter()
-            .any(|g| g.grade.iter().any(|e| e.criterion == b.criterion && e.status == Status::Met));
+        let met = files_of(&b.client).iter().any(|g| g.grade.iter().any(|e| e.criterion == b.criterion && e.status == Status::Met));
         if met {
             fault(6, format!("{who}: criterion `{}` is met", b.criterion));
         }

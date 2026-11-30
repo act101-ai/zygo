@@ -35,11 +35,7 @@ fn ws_up(h: &Harness, toml: &str, extra: &[(&str, &OsStr)]) -> (String, String, 
 fn step(h: &Harness, k: &str, line: &str) {
     let n = done_count(h, k, line);
     stub_control(&ctl(h, k), line).unwrap();
-    assert!(
-        wait_done(h, k, line, n + 1),
-        "step `{line}` not done: {}",
-        std::fs::read_to_string(ctl(h, k).join("done")).unwrap_or_default()
-    );
+    assert!(wait_done(h, k, line, n + 1), "step `{line}` not done: {}", std::fs::read_to_string(ctl(h, k).join("done")).unwrap_or_default());
 }
 
 /// The `UserPromptSubmit` step of the stub of `k` with the prompt `line`: the step line, and the number of records
@@ -81,11 +77,7 @@ fn busy(h: &Harness, k: &str) -> bool {
 
 /// Waits ([`BOUND`]) until no launcher of the state `id` is live and the member `k` is `want`.
 fn settle(h: &Harness, id: &str, k: &str, want: MemberState) {
-    assert!(
-        until(BOUND, || settled(h, id) && member(h, id, k).state == want),
-        "not settled to {want:?}: {:?}",
-        state(h, id).members
-    );
+    assert!(until(BOUND, || settled(h, id) && member(h, id, k).state == want), "not settled to {want:?}: {:?}", state(h, id).members);
 }
 
 /// `up <name>`: exit 0.

@@ -10,17 +10,28 @@ use zygo_workspace::mail::wake::after_send_at;
 use zygo_workspace::state::Workspace;
 
 /// S-C9: the clock, injected so no test depends on wall-clock time.
-pub trait Clock: Send + Sync { fn now(&self) -> SystemTime; }
+pub trait Clock: Send + Sync {
+    fn now(&self) -> SystemTime;
+}
 
 /// S-C9: the production clock.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemClock;
 
-impl Clock for SystemClock { fn now(&self) -> SystemTime { SystemTime::now() } }
+impl Clock for SystemClock {
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+}
 
 /// S§8.2: the result of the public probe; `Unknown` carries the reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Verdict { Public, Private, Local, Unknown(String) }
+pub enum Verdict {
+    Public,
+    Private,
+    Local,
+    Unknown(String),
+}
 
 /// S§8.2, S-C9: the public probe of a remote's `https` URL.
 pub trait Probe: Send + Sync {
@@ -34,20 +45,28 @@ pub trait Probe: Send + Sync {
 }
 
 /// S§8.1, S-C9: the spawn of the sync child for a workspace.
-pub trait Spawner: Send + Sync { fn spawn_sync(&self, ws_id: &str) -> std::io::Result<()>; }
+pub trait Spawner: Send + Sync {
+    fn spawn_sync(&self, ws_id: &str) -> std::io::Result<()>;
+}
 
 /// S-C9: the named point at which a test seam stopped the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Crash(pub &'static str);
 
 /// S-C9: a hook between named steps; a test returns `Err` to stop the run at that point.
-pub trait Seam: Send + Sync { fn at(&self, point: &'static str) -> Result<(), Crash>; }
+pub trait Seam: Send + Sync {
+    fn at(&self, point: &'static str) -> Result<(), Crash>;
+}
 
 /// S-C9: the production seam, which never stops the run.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoSeam;
 
-impl Seam for NoSeam { fn at(&self, _point: &'static str) -> Result<(), Crash> { Ok(()) } }
+impl Seam for NoSeam {
+    fn at(&self, _point: &'static str) -> Result<(), Crash> {
+        Ok(())
+    }
+}
 
 /// S§10.1, M§7.3, S-C9: the wake of the members `keys` after an import or a notice, at the injected time `now`.
 pub trait Wake: Send + Sync {

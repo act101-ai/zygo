@@ -8,11 +8,7 @@ pub struct Compact;
 
 impl Tool for Compact {
     fn def(&self) -> ToolDef {
-        ToolDef {
-            name: "compact".into(),
-            description: DESCRIPTION.into(),
-            input_schema: json!({"type":"object","additionalProperties":false}),
-        }
+        ToolDef { name: "compact".into(), description: DESCRIPTION.into(), input_schema: json!({"type":"object","additionalProperties":false}) }
     }
     // No side effect: the proxy sees the tool call (§10.2.3 trigger 2).
     fn call(&self, args: Value) -> Result<Value, ToolError> {

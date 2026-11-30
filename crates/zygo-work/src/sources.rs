@@ -55,7 +55,11 @@ fn run_json(tool: &str, args: &[&str], co: &Checkout) -> Result<serde_json::Valu
         serde_json::Value::Array(mut a) if !a.is_empty() => a.swap_remove(0),
         v => v,
     };
-    if v.is_object() { Ok(v) } else { Err("unparseable output".into()) }
+    if v.is_object() {
+        Ok(v)
+    } else {
+        Err("unparseable output".into())
+    }
 }
 
 // ---- work-graph ----
@@ -73,12 +77,7 @@ fn cells(line: &str) -> Vec<String> {
 }
 
 fn graph_rows(co: &Checkout) -> Vec<Row> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(co.main_root.join("docs/work"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(co.main_root.join("docs/work")).into_iter().flatten().flatten().map(|e| e.path()).collect();
     dirs.sort();
     let mut rows = Vec::new();
     for d in dirs {
@@ -306,12 +305,8 @@ impl Source for Branch {
     fn normalize(&self, _co: &Checkout, arg: &str) -> Option<String> {
         static RE: OnceLock<Regex> = OnceLock::new();
         let re = RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9._/-]{1,128}$").unwrap());
-        let ok = re.is_match(arg)
-            && !arg.starts_with('-')
-            && !arg.contains("..")
-            && !arg.contains("//")
-            && !arg.ends_with('/')
-            && !arg.ends_with(".lock");
+        let ok =
+            re.is_match(arg) && !arg.starts_with('-') && !arg.contains("..") && !arg.contains("//") && !arg.ends_with('/') && !arg.ends_with(".lock");
         ok.then(|| arg.to_string())
     }
 }

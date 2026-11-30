@@ -19,8 +19,8 @@ use zygo_proxy::errors::ZygoError;
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::server::StartOpts;
 use zygo_proxy::session::{
-    Clock, ManualClock, PromptUsage, SessionGrant, SessionRequest, SessionSettings, TeamAuth, WindowArg,
-    REDACTION_NOTE, SUSPEND_AFTER, WINDOW_MAX, WINDOW_MIN,
+    Clock, ManualClock, PromptUsage, SessionGrant, SessionRequest, SessionSettings, TeamAuth, WindowArg, REDACTION_NOTE, SUSPEND_AFTER, WINDOW_MAX,
+    WINDOW_MIN,
 };
 use zygo_proxy::tee::{CacheSplit, Tee, Usage};
 use zygo_proxy::{Proxy, ProxyHandle, Url};
@@ -378,10 +378,7 @@ fn session_token_checks() {
     let bearer = format!("Bearer {}", a.token);
     assert_eq!(raw.call(&u, "GET", &p, &[("authorization", &bearer), ("x-zygo-session", &a.session)], None).0, 200);
     assert_eq!(st(raw.call(&u, "GET", &p, &[("x-api-key", &a.token)], None)), (401, json!("zygo_token_invalid")));
-    assert_eq!(
-        st(raw.call(&u, "GET", &p, &[("x-api-key", &a.token), ("x-zygo-session", &b.session)], None)),
-        (401, json!("zygo_token_invalid"))
-    );
+    assert_eq!(st(raw.call(&u, "GET", &p, &[("x-api-key", &a.token), ("x-zygo-session", &b.session)], None)), (401, json!("zygo_token_invalid")));
     assert_eq!(st(raw.call(&u, "GET", &sp(&b), &sess(&a), None)), (401, json!("zygo_token_invalid")));
     let r = raw.call(&u, "GET", &p, &[("x-api-key", &b.token), ("x-zygo-session", &a.session)], None);
     assert!(!String::from_utf8_lossy(&r.2).contains(&b.token));
@@ -551,14 +548,8 @@ fn credentials_per_route() {
     assert_eq!(raw.call(&u, "POST", &hb(&t), &[("authorization", &bearer_a)], None).0, 204);
     let team_on_session = [("authorization", bearer_a.as_str()), ("x-zygo-session", t.session.as_str())];
     assert_eq!(st(raw.call(&u, "GET", &sp(&t), &team_on_session, None)), (401, json!("zygo_token_invalid")));
-    assert_eq!(
-        st(raw.call(&u, "POST", &cp(&t), &team_on_session, j(json!({"window": 600000})))),
-        (401, json!("zygo_token_invalid"))
-    );
-    assert_eq!(
-        st(raw.call(&u, "PATCH", &sp_set(&t), &team_on_session, j(json!({"redaction_content": false})))),
-        (401, json!("zygo_token_invalid"))
-    );
+    assert_eq!(st(raw.call(&u, "POST", &cp(&t), &team_on_session, j(json!({"window": 600000})))), (401, json!("zygo_token_invalid")));
+    assert_eq!(st(raw.call(&u, "PATCH", &sp_set(&t), &team_on_session, j(json!({"redaction_content": false})))), (401, json!("zygo_token_invalid")));
     assert_eq!(st(raw.call(&u, "DELETE", &del(&t), &[("authorization", &bearer_b)], None)), (401, json!("zygo_session_unknown")));
     assert_eq!(raw.call(&u, "DELETE", &del(&t), &[("authorization", &bearer_a)], None).0, 204);
     assert_eq!(st(raw.call(&u, "GET", &sp(&t), &sess(&t), None)), (401, json!("zygo_session_unknown")));
@@ -656,10 +647,7 @@ fn settings_patch_merges() {
     assert_eq!(s.settings().redaction_content, Some(false));
     assert!(!s.features().redaction.content);
     assert_eq!(k.set_settings(&SessionSettings::default()).unwrap(), off); // {} changes nothing
-    assert_eq!(
-        st(raw.call(&u, "PATCH", &sp_set(&g), &sess(&g), j(json!({"redaction_content": "no"})))),
-        (400, json!("zygo_bad_request"))
-    );
+    assert_eq!(st(raw.call(&u, "PATCH", &sp_set(&g), &sess(&g), j(json!({"redaction_content": "no"})))), (400, json!("zygo_bad_request")));
     let r = raw.call(&u, "PATCH", &sp_set(&g), &sess(&g), j(json!({"frob": true})));
     assert_eq!(r.1["error"]["message"], "unknown field `frob`");
     assert_eq!(st(r), (400, json!("zygo_bad_request")));
@@ -706,9 +694,7 @@ fn client_errors() {
     let silent = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap(); // never accepted from
     let silent_root = TempDir::new().unwrap();
     let silent_url = format!("http://{}/", silent.local_addr().unwrap());
-    let k_silent = SessionClient::from_session_dir(&write_dir(&silent_root, &silent_url, &g.token))
-        .unwrap()
-        .timeout(Duration::from_millis(200));
+    let k_silent = SessionClient::from_session_dir(&write_dir(&silent_root, &silent_url, &g.token)).unwrap().timeout(Duration::from_millis(200));
     assert!(matches!(k_silent.status(), Err(ClientError::Unreachable(_))));
 }
 
@@ -791,7 +777,10 @@ fn shutdown_with_part_sent_request_returns() {
     for s in [&mut head, &mut body] {
         s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut b = Vec::new();
-        assert!(!matches!(s.read_to_end(&mut b), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut), "connection left open");
+        assert!(
+            !matches!(s.read_to_end(&mut b), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut),
+            "connection left open"
+        );
     }
 }
 
@@ -837,7 +826,9 @@ fn client_build_errors_are_session_errors() {
     let r = k.and_then(|k| k.status().map(|_| ()));
     assert!(matches!(r, Err(ClientError::Session(_))), "token with a newline: {r:?}");
     // Windows refuses a control character in a file name (os error 123): no such session directory can exist.
-    if cfg!(windows) { return; }
+    if cfg!(windows) {
+        return;
+    }
     let k = SessionClient::from_session_dir(&write_session_dir(&root, &format!("{}\u{1}", g.session), h.url().as_str(), &g.token));
     let r = k.and_then(|k| k.status().map(|_| ()));
     assert!(matches!(r, Err(ClientError::Session(_))), "session id with a control character: {r:?}");
@@ -952,11 +943,7 @@ fn http_create_uses_server_known_plugins() {
     let d = TempDir::new().unwrap();
     let ta = format!("team-{}", ulid());
     let team = TestTeam(vec![(ta.clone(), "alpha".into())]);
-    let opts = StartOpts {
-        team: Some(Arc::new(team)),
-        known_plugins: ["m:p".to_string()].into_iter().collect(),
-        ..Default::default()
-    };
+    let opts = StartOpts { team: Some(Arc::new(team)), known_plugins: ["m:p".to_string()].into_iter().collect(), ..Default::default() };
     let h = Proxy::start_local_with(Arc::new(cfg(&d)), opts).unwrap();
     let raw = Raw::new();
     let u = h.url();
@@ -979,18 +966,21 @@ fn http_create_uses_server_known_plugins() {
 }
 
 #[test]
-fn status_default_keeps_literals_short() { // Review focus 11, H§17 note 1; H§7.2 `#[serde(default)]`
+fn status_default_keeps_literals_short() {
+    // Review focus 11, H§17 note 1; H§7.2 `#[serde(default)]`
     let s = SessionStatus { model: Some("claude-opus-5-5".into()), ..Default::default() };
     assert_eq!(s.model.as_deref(), Some("claude-opus-5-5"));
     assert_eq!((s.session.as_str(), s.context_window, s.threshold, s.effective_window), ("", None, None, None));
     // A reply without the new keys parses; each new field is None.
     let old: SessionStatus = serde_json::from_value(json!({"session":"S1","profile":null,"work":null,"used_context":null,
-        "effective_window":null,"compact":null,"cache_read_share":null,"expires_at":""})).unwrap();
+        "effective_window":null,"compact":null,"cache_read_share":null,"expires_at":""}))
+    .unwrap();
     assert_eq!(old, SessionStatus { session: "S1".into(), ..Default::default() });
 }
 
 #[test]
-fn status_reply_omits_absent_new_fields() { // H§7.2 `model`: in passthrough, absent until a request is served
+fn status_reply_omits_absent_new_fields() {
+    // H§7.2 `model`: in passthrough, absent until a request is served
     let d = TempDir::new().unwrap();
     let (h, _c, _, _) = start(cfg(&d));
     let raw = Raw::new();
@@ -1020,7 +1010,8 @@ fn tu(input: u64, output: u64, cache_read: u64, cache_write: u64) -> TokenUsage 
 }
 
 #[test]
-fn status_spend_tokens_and_counts() { // AU15, AU16, H§7.2, H§7.3 step 3
+fn status_spend_tokens_and_counts() {
+    // AU15, AU16, H§7.2, H§7.3 step 3
     let d = TempDir::new().unwrap();
     let (h, _c, _, _) = start(cfg(&d));
     let raw = Raw::new();
@@ -1054,7 +1045,8 @@ fn status_spend_tokens_and_counts() { // AU15, AU16, H§7.2, H§7.3 step 3
     assert_eq!((s.spend_usd, s.spend_notional, s.passthrough, s.team_session), (Some(0.0), Some(true), Some(true), Some(false)));
     // A reply of an old server: every new field is None.
     let old: SessionStatus = serde_json::from_value(json!({"session":"S1","profile":null,"work":null,"used_context":null,
-        "effective_window":null,"compact":null,"cache_read_share":null,"expires_at":""})).unwrap();
+        "effective_window":null,"compact":null,"cache_read_share":null,"expires_at":""}))
+    .unwrap();
     assert_eq!((old.tokens_in, old.tokens_out, old.spend_usd, old.spend_notional), (None, None, None, None));
     assert_eq!((old.requests_total, old.requests_priced, old.passthrough, old.team_session), (None, None, None, None));
     let none = serde_json::to_value(SessionStatus::default()).unwrap();
@@ -1064,7 +1056,8 @@ fn status_spend_tokens_and_counts() { // AU15, AU16, H§7.2, H§7.3 step 3
 }
 
 #[test]
-fn status_team_session_sends_no_configured_price() { // AU13, AU14, H§9 row §7.2
+fn status_team_session_sends_no_configured_price() {
+    // AU13, AU14, H§9 row §7.2
     let d = TempDir::new().unwrap();
     let (h, _c, ta, _) = start(cfg(&d));
     let raw = Raw::new();
@@ -1091,7 +1084,8 @@ fn sse(kind: &str, usage: Value) -> String {
 }
 
 #[test]
-fn tee_reads_the_cache_write_split() { // AU33, H§9 row §14 usage recording
+fn tee_reads_the_cache_write_split() {
+    // AU33, H§9 row §14 usage recording
     let whole = |body: Value| {
         let mut t = Tee::new(false);
         t.push(body.to_string().into(), &mut |_| {});
@@ -1106,7 +1100,8 @@ fn tee_reads_the_cache_write_split() { // AU33, H§9 row §14 usage recording
     // No split: None, not zeros.
     let without = json!({"usage":{"input_tokens":5,"output_tokens":6,"cache_read_input_tokens":7,"cache_creation_input_tokens":300}});
     assert_eq!(whole(without), (u, None));
-    let empty = json!({"usage":{"input_tokens":5,"output_tokens":6,"cache_read_input_tokens":7,"cache_creation_input_tokens":300,"cache_creation":{}}});
+    let empty =
+        json!({"usage":{"input_tokens":5,"output_tokens":6,"cache_read_input_tokens":7,"cache_creation_input_tokens":300,"cache_creation":{}}});
     assert_eq!(whole(empty), (u, None));
     let half = json!({"usage":{"cache_creation_input_tokens":9,"cache_creation":{"ephemeral_1h_input_tokens":9}}});
     assert_eq!(whole(half).1, Some(CacheSplit { m5: 0, h1: 9 }));
@@ -1126,10 +1121,16 @@ fn tee_reads_the_cache_write_split() { // AU33, H§9 row §14 usage recording
         t.finish(&mut |_| {});
         (t.usage(), t.cache_split())
     };
-    let start = sse("message_start", json!({"input_tokens":5,"output_tokens":1,"cache_read_input_tokens":7,"cache_creation_input_tokens":300,
-        "cache_creation":{"ephemeral_5m_input_tokens":200,"ephemeral_1h_input_tokens":100}}));
-    let delta = sse("message_delta", json!({"output_tokens":6,"cache_creation_input_tokens":300,
-        "cache_creation":{"ephemeral_5m_input_tokens":150,"ephemeral_1h_input_tokens":120}}));
+    let start = sse(
+        "message_start",
+        json!({"input_tokens":5,"output_tokens":1,"cache_read_input_tokens":7,"cache_creation_input_tokens":300,
+        "cache_creation":{"ephemeral_5m_input_tokens":200,"ephemeral_1h_input_tokens":100}}),
+    );
+    let delta = sse(
+        "message_delta",
+        json!({"output_tokens":6,"cache_creation_input_tokens":300,
+        "cache_creation":{"ephemeral_5m_input_tokens":150,"ephemeral_1h_input_tokens":120}}),
+    );
     let plain = sse("message_delta", json!({"output_tokens":6}));
     for armed in [false, true] {
         assert_eq!(streamed(&[start.clone(), plain.clone()], armed), (u, Some(CacheSplit { m5: 200, h1: 100 })), "armed {armed}");
@@ -1142,7 +1143,8 @@ fn tee_reads_the_cache_write_split() { // AU33, H§9 row §14 usage recording
 // ---- HUD-8: H§14 #8 and #12, proxy parts ----
 
 #[test]
-fn h14_08_status_threshold_follows_the_override_without_a_request() { // H§14 #8 (proxy part): AU28, S3
+fn h14_08_status_threshold_follows_the_override_without_a_request() {
+    // H§14 #8 (proxy part): AU28, S3
     let d = TempDir::new().unwrap();
     let (h, _c, _, _) = start(cfg(&d));
     let g = h.create_session(req()).unwrap();
@@ -1166,7 +1168,8 @@ fn h14_08_status_threshold_follows_the_override_without_a_request() { // H§14 #
 }
 
 #[test]
-fn h14_12_tee_split_reaches_the_price_at_two_rates() { // H§14 #12 (proxy part): AU33
+fn h14_12_tee_split_reaches_the_price_at_two_rates() {
+    // H§14 #12 (proxy part): AU33
     let d = TempDir::new().unwrap();
     let prices = cfg(&d).config.catalog.get("claude-opus-5-5").unwrap().provider[0].price_usd_per_mtok.clone().unwrap();
     let usage_of = |body: Value| {
@@ -1280,7 +1283,12 @@ fn start_routed(d: &TempDir) -> (RoutedUpstream, ProxyHandle) {
     let text = [model("pa", Some(pa)), model("pb", Some(pb)), model("free", None), model("zero", Some(pa))].concat();
     std::fs::write(d.path().join("config.toml"), text).unwrap();
     let cfg = load(&ctx(d, None)).unwrap();
-    let opts = StartOpts { clock: ManualClock::new(), usage_db: Some(d.path().join("data/usage.db")), redact_limits: Some(generous()), ..Default::default() };
+    let opts = StartOpts {
+        clock: ManualClock::new(),
+        usage_db: Some(d.path().join("data/usage.db")),
+        redact_limits: Some(generous()),
+        ..Default::default()
+    };
     (up, Proxy::start_local_with(Arc::new(cfg), opts).unwrap())
 }
 
@@ -1315,7 +1323,8 @@ fn spend_counts(s: &SessionStatus) -> (Option<f64>, Option<u64>, Option<u64>) {
 }
 
 #[test]
-fn h14_13_spend_is_the_sum_of_two_priced_rows() { // H§14 #13 (proxy part): AU15, AU16, H§7.3 step 3
+fn h14_13_spend_is_the_sum_of_two_priced_rows() {
+    // H§14 #13 (proxy part): AU15, AU16, H§7.3 step 3
     let d = TempDir::new().unwrap();
     let (_up, h) = start_routed(&d);
     let raw = Raw::new();
@@ -1345,7 +1354,8 @@ fn h14_13_spend_is_the_sum_of_two_priced_rows() { // H§14 #13 (proxy part): AU1
 }
 
 #[test]
-fn h14_16_unpriced_and_zero_token_requests_in_the_counts() { // H§14 #16 (proxy part): AU15, H§7.2
+fn h14_16_unpriced_and_zero_token_requests_in_the_counts() {
+    // H§14 #16 (proxy part): AU15, H§7.2
     let d = TempDir::new().unwrap();
     let (_up, h) = start_routed(&d);
     let raw = Raw::new();
@@ -1368,13 +1378,15 @@ fn h14_16_unpriced_and_zero_token_requests_in_the_counts() { // H§14 #16 (proxy
     assert_eq!((s.requests_total, s.requests_priced), (Some(2), Some(1)));
     assert!((s.spend_usd.unwrap() - rows[0].estimated_usd).abs() < 1e-12, "{:?}", s.spend_usd);
     assert_eq!((s.tokens_in, s.tokens_out), (Some(1400 + 70), Some(10 + 5))); // the unpriced request's tokens count
-    // A request with zero tokens counts in neither number: a refusal (400, no upstream call), then a reply with no
-    // token on a priced provider. Each writes a usage row.
+                                                                              // A request with zero tokens counts in neither number: a refusal (400, no upstream call), then a reply with no
+                                                                              // token on a priced provider. Each writes a usage row.
     assert_eq!(post_model(&raw, &h, &two, json!(5)), 400);
     assert_eq!(post_model(&raw, &h, &two, json!("test-zero")), 200);
     let after = status_after(&h, &k_two, 4);
-    assert_eq!(usage_rows(&d, &two).iter().map(|r| (r.status, r.input_tokens + r.output_tokens)).collect::<Vec<_>>(),
-               [(200, 110), (200, 55), (400, 0), (200, 0)]);
+    assert_eq!(
+        usage_rows(&d, &two).iter().map(|r| (r.status, r.input_tokens + r.output_tokens)).collect::<Vec<_>>(),
+        [(200, 110), (200, 55), (400, 0), (200, 0)]
+    );
     assert_eq!((after.requests_total, after.requests_priced), (Some(2), Some(1)));
     assert_eq!((after.spend_usd, after.tokens_in, after.tokens_out), (s.spend_usd, s.tokens_in, s.tokens_out));
     // One request, on the provider with no price: 1 and 0, spend 0.0.
@@ -1396,7 +1408,8 @@ fn h14_16_unpriced_and_zero_token_requests_in_the_counts() { // H§14 #16 (proxy
 const REQUEST_KEYS: [&str; 2] = ["requests_in_flight", "last_request_end"];
 
 #[test]
-fn au91_status_fields_default_and_parse() { // AU91: fields added only; an older peer ignores or lacks them
+fn au91_status_fields_default_and_parse() {
+    // AU91: fields added only; an older peer ignores or lacks them
     let s = SessionStatus::default();
     assert_eq!((s.requests_in_flight, s.last_request_end.clone()), (None, None));
     let none = serde_json::to_value(&s).unwrap();
@@ -1543,7 +1556,8 @@ fn end_time(s: &SessionStatus) -> OffsetDateTime {
 }
 
 #[test]
-fn au91_count_is_1_while_streamed_and_0_after_end() { // AU91, W§19: normal end of a streamed body
+fn au91_count_is_1_while_streamed_and_0_after_end() {
+    // AU91, W§19: normal end of a streamed body
     let d = TempDir::new().unwrap();
     let (mut up, h, c, _) = start_held(&d);
     let raw = Raw::new();
@@ -1572,7 +1586,8 @@ fn au91_count_is_1_while_streamed_and_0_after_end() { // AU91, W§19: normal end
 }
 
 #[test]
-fn au91_client_drop_returns_count_to_0() { // Review focus 3; AU91, W§19
+fn au91_client_drop_returns_count_to_0() {
+    // Review focus 3; AU91, W§19
     let d = TempDir::new().unwrap();
     let (up, h, c, _) = start_held(&d);
     let g = h.create_session(req()).unwrap();
@@ -1588,7 +1603,8 @@ fn au91_client_drop_returns_count_to_0() { // Review focus 3; AU91, W§19
 }
 
 #[test]
-fn au91_upstream_error_returns_count_to_0() { // AU91, W§19: the upstream body fails
+fn au91_upstream_error_returns_count_to_0() {
+    // AU91, W§19: the upstream body fails
     let d = TempDir::new().unwrap();
     let (up, h, c, _) = start_held(&d);
     let g = h.create_session(req()).unwrap();
@@ -1604,7 +1620,8 @@ fn au91_upstream_error_returns_count_to_0() { // AU91, W§19: the upstream body 
 }
 
 #[test]
-fn au91_team_session_reports_the_fields() { // AU91, OP13: the serve-mode route is the same route
+fn au91_team_session_reports_the_fields() {
+    // AU91, OP13: the serve-mode route is the same route
     let d = TempDir::new().unwrap();
     let (mut up, h, c, token) = start_held(&d);
     let raw = Raw::new();

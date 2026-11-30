@@ -42,14 +42,11 @@ pub struct Summary {
 /// Reads a stored INTEGER as u64; a negative value is a conversion error, not a wrap.
 pub(crate) fn u64_at(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<u64> {
     let v: i64 = r.get(i)?;
-    u64::try_from(v).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Integer, Box::new(e))
-    })
+    u64::try_from(v).map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Integer, Box::new(e)))
 }
 
 #[doc(hidden)]
-pub const BYTES_TRIMMED_SQL: &str =
-    "SELECT COALESCE(SUM(MAX(stored_bytes - view_bytes, 0)), 0) FROM trims WHERE session = ?1";
+pub const BYTES_TRIMMED_SQL: &str = "SELECT COALESCE(SUM(MAX(stored_bytes - view_bytes, 0)), 0) FROM trims WHERE session = ?1";
 
 impl Store {
     /// The sessions marked by `mark_sync_pending`, sorted.
@@ -66,13 +63,7 @@ impl Store {
         let rows = q.query_map([id], |r| {
             let adjustments: String = r.get(23)?;
             let redactions: String = r.get(24)?;
-            let json = |e: serde_json::Error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    23,
-                    rusqlite::types::Type::Text,
-                    Box::new(e),
-                )
-            };
+            let json = |e: serde_json::Error| rusqlite::Error::FromSqlConversionFailure(23, rusqlite::types::Type::Text, Box::new(e));
             Ok(RequestRow {
                 ts: r.get(0)?,
                 session: r.get(1)?,
@@ -114,11 +105,7 @@ impl Store {
         let rows = q.query_map(rusqlite::params![f.session, f.since], |r| {
             let guard_events: String = r.get(11)?;
             let levels: String = r.get(12)?;
-            let json = |i: usize| {
-                move |e: serde_json::Error| {
-                    rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
-                }
-            };
+            let json = |i: usize| move |e: serde_json::Error| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e));
             Ok(WorkUnitRow {
                 unit: r.get(0)?,
                 round: r.get(1)?,
@@ -200,12 +187,8 @@ pub(crate) fn summary_in(tx: &rusqlite::Transaction<'_>, f: &Filter) -> Result<S
         p,
         |r| u64_at(r, 0),
     )?;
-    let mut q = tx.prepare(
-        "SELECT guard_events FROM work_units WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR began_at >= ?2)",
-    )?;
-    let blobs = q
-        .query_map(p, |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut q = tx.prepare("SELECT guard_events FROM work_units WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR began_at >= ?2)")?;
+    let blobs = q.query_map(p, |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for b in blobs {
         let m: BTreeMap<String, BTreeMap<String, u64>> = serde_json::from_str(&b)?;
         for (guard, levels) in m {
@@ -223,20 +206,32 @@ mod tests {
     use rusqlite::StatementStatus::{FullscanStep, Run};
 
     #[test]
-    fn bytes_trimmed_runs_the_indexed_statement() { // H§7.4: one indexed SUM per call
+    fn bytes_trimmed_runs_the_indexed_statement() {
+        // H§7.4: one indexed SUM per call
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
         let s = Store { conn, busy_restart: true };
         for (session, stored, view) in [("A", 1000, 100), ("B", 300, 0), ("C", 50, 0)] {
-            s.insert_trim(&TrimRow { ts: 1, session: session.into(), agent_id: None, tool: "Bash".into(),
-                                     kind: "head".into(), stored_bytes: stored, view_bytes: view,
-                                     result_id: None, command: None, shaper: None }).unwrap();
+            s.insert_trim(&TrimRow {
+                ts: 1,
+                session: session.into(),
+                agent_id: None,
+                tool: "Bash".into(),
+                kind: "head".into(),
+                stored_bytes: stored,
+                view_bytes: view,
+                result_id: None,
+                command: None,
+                shaper: None,
+            })
+            .unwrap();
         }
         assert_eq!(s.bytes_trimmed("A").unwrap(), 900);
         let st = s.conn.prepare_cached(BYTES_TRIMMED_SQL).unwrap();
         assert_eq!(st.get_status(Run), 1); // the method ran this exact text, once, through the cache
         assert_eq!(st.get_status(FullscanStep), 0); // by the index, not by a scan
-        let mut scan = s.conn.prepare("SELECT COALESCE(SUM(MAX(stored_bytes - view_bytes, 0)), 0) FROM trims WHERE (?1 IS NULL OR session = ?1)").unwrap();
+        let mut scan =
+            s.conn.prepare("SELECT COALESCE(SUM(MAX(stored_bytes - view_bytes, 0)), 0) FROM trims WHERE (?1 IS NULL OR session = ?1)").unwrap();
         scan.query_row(["A"], |r| r.get::<_, i64>(0)).unwrap();
         assert!(scan.get_status(FullscanStep) > 0); // control: the summary form scans
     }

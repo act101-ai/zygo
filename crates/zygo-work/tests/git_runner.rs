@@ -11,7 +11,9 @@ const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const EMPTY_BLOB: &[u8] = b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\n";
 
 /// A deadline one hour away: a test not about time never times out under machine load.
-fn far() -> Instant { Instant::now() + Duration::from_secs(3600) }
+fn far() -> Instant {
+    Instant::now() + Duration::from_secs(3600)
+}
 
 /// `git -C <dir> <args>` with no global or system config, a fixed identity and `LC_ALL=C`.
 fn git_in(dir: &Path, args: &[&str]) -> Command {
@@ -40,7 +42,9 @@ fn repo() -> (TempDir, PathBuf) {
     (t, w)
 }
 
-fn contains(hay: &[u8], needle: &[u8]) -> bool { hay.windows(needle.len()).any(|w| w == needle) }
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
 
 #[test]
 fn whole_zero_exit_gives_stdout_and_empty_stderr() {
@@ -221,7 +225,11 @@ fn stream_stop_kills_the_process_group() {
     unsafe {
         c.pre_exec(move || {
             let r = if w == 3 { libc::fcntl(3, libc::F_SETFD, 0) } else { libc::dup2(w, 3) };
-            if r == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+            if r == -1 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
         });
     }
     let mut seen = Vec::new();

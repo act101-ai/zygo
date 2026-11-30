@@ -176,14 +176,7 @@ fn decision_name(path: &str) -> Option<&str> {
 /// D§9.4 step 8: each record of a path R touches that is valid at `head` and absent at `base` gives its `supersedes`
 /// to the returned set, and, with a stop class, must be `ratified` or `fixed`. A record whose `recorded` entry reached
 /// the status check of step 7 is skipped: step 7 gave its stop problem, or it passed.
-fn new_records(
-    log: &[LogCommit],
-    named: &BTreeSet<String>,
-    head: &str,
-    base: &str,
-    git: &mut dyn VerdictGit,
-    p: &mut Problems,
-) -> BTreeSet<String> {
+fn new_records(log: &[LogCommit], named: &BTreeSet<String>, head: &str, base: &str, git: &mut dyn VerdictGit, p: &mut Problems) -> BTreeSet<String> {
     let touched: BTreeSet<String> = log
         .iter()
         .flat_map(|c| &c.paths)
@@ -246,8 +239,7 @@ fn agent_changes(log: &[LogCommit], ctx: &RangeCtx, git: &mut dyn VerdictGit, p:
                 p.push("too many record changes".into());
                 return;
             }
-            let change = version(git, &c.parents[0], name)
-                .and_then(|old| Ok(agent_change(stem, &old, &version(git, &c.id, name)?, ctx)));
+            let change = version(git, &c.parents[0], name).and_then(|old| Ok(agent_change(stem, &old, &version(git, &c.id, name)?, ctx)));
             match change {
                 Ok(problem) => p.0.extend(problem),
                 Err(e) => p.git(e),
@@ -323,8 +315,8 @@ fn recorded_why(
     if rec.class != class {
         return Ok(Some(format!("{r} has class {}, not {}", rec.class.name(), class.name())));
     }
-    let kind_ok = matches!(rec.kind, Kind::AcceptedLimit | Kind::Compromise | Kind::OpenFinding)
-        || (rec.kind == Kind::Decision && class != Class::None);
+    let kind_ok =
+        matches!(rec.kind, Kind::AcceptedLimit | Kind::Compromise | Kind::OpenFinding) || (rec.kind == Kind::Decision && class != Class::None);
     if !kind_ok {
         return Ok(Some(format!("{r} of kind {} cannot record this finding", rec.kind.name())));
     }

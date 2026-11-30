@@ -29,7 +29,11 @@ const WS_FILE: &str = "  # workspace-files .zygo/workspace.toml";
 
 /// The file that turns user and system git config off.
 fn no_config() -> &'static str {
-    if cfg!(windows) { "NUL" } else { "/dev/null" }
+    if cfg!(windows) {
+        "NUL"
+    } else {
+        "/dev/null"
+    }
 }
 
 /// `git -C <dir> <args>` with no user or system config, no template, no signing, a fixed identity,
@@ -125,7 +129,11 @@ fn home(f: &Fx, user_toml: &str) -> PathBuf {
 
 /// `Paths.approvals_file` of `Paths::from_env` under `common::scratch_home`.
 fn approvals(home: &Path) -> PathBuf {
-    if cfg!(windows) { home.join("zygo").join("approvals.toml") } else { home.join(".local/share/zygo/approvals.toml") }
+    if cfg!(windows) {
+        home.join("zygo").join("approvals.toml")
+    } else {
+        home.join(".local/share/zygo/approvals.toml")
+    }
 }
 
 fn id(c: &Path) -> String {
@@ -196,7 +204,8 @@ fn invalid_line() -> String {
 }
 
 #[test]
-fn config_show_names_the_file_of_each_repository_key() { // R§18 item 22
+fn config_show_names_the_file_of_each_repository_key() {
+    // R§18 item 22
     let f = fx(&[(WS, MIN), (PROF, RUST)]);
     let h = home(&f, "");
     appr(&f, &h);
@@ -234,7 +243,8 @@ fn config_show_layer_workspace_files_shows_only_repository_keys() {
 }
 
 #[test]
-fn config_show_not_approved_shows_no_repository_key_and_one_line() { // R-C2
+fn config_show_not_approved_shows_no_repository_key_and_one_line() {
+    // R-C2
     let f = fx(&[(WS, MIN), (PROF, RUST)]);
     let h = home(&f, "");
     let d = digest(&f);
@@ -262,7 +272,8 @@ fn config_show_invalid_shows_no_repository_key_and_one_line() {
 }
 
 #[test]
-fn config_show_and_check_escape_the_violation() { // R-C7; R§18 item 7 last sentence
+fn config_show_and_check_escape_the_violation() {
+    // R-C7; R§18 item 7 last sentence
     let f = fx(&[(WS, "version = 1\n[members.\"a\u{202e}b\"]\n")]);
     let h = home(&f, "");
     let se = err(&zygo(&h, &f.c, &["config", "show"]));
@@ -272,7 +283,8 @@ fn config_show_and_check_escape_the_violation() { // R-C7; R§18 item 7 last sen
 }
 
 #[test]
-fn config_check_warns_on_an_invalid_definition_and_keeps_its_exit_status() { // R§10 `config check`
+fn config_check_warns_on_an_invalid_definition_and_keeps_its_exit_status() {
+    // R§10 `config check`
     let f = fx(&[(WS, MIN)]);
     let h = home(&f, "");
     let o = zygo(&h, &f.c, &["config", "check"]);
@@ -389,7 +401,8 @@ fn config_check_default_loadout_repository_warns_when_no_files_are_read() {
 }
 
 #[test]
-fn profile_list_shows_an_approved_repository_profile() { // R§18 item 9
+fn profile_list_shows_an_approved_repository_profile() {
+    // R§18 item 9
     let f = fx(&[(WS, MIN), (PROF, RUST)]);
     let h = home(&f, "");
     appr(&f, &h);
@@ -403,7 +416,8 @@ fn profile_list_shows_an_approved_repository_profile() { // R§18 item 9
 }
 
 #[test]
-fn profile_list_marks_a_shadowed_repository_profile() { // R§18 item 9
+fn profile_list_marks_a_shadowed_repository_profile() {
+    // R§18 item 9
     let f = fx(&[(WS, MIN), (PROF, RUST)]);
     let h = home(&f, "[profile.rust]\nprompt = \"R\"\n");
     appr(&f, &h);
@@ -413,7 +427,8 @@ fn profile_list_marks_a_shadowed_repository_profile() { // R§18 item 9
 }
 
 #[test]
-fn profile_list_lists_nothing_from_unapproved_or_invalid_files() { // R-C2
+fn profile_list_lists_nothing_from_unapproved_or_invalid_files() {
+    // R-C2
     let f = fx(&[(WS, MIN), (PROF, RUST)]);
     let h = home(&f, "");
     let o = zygo(&h, &f.c, &["profile", "list"]);
@@ -448,7 +463,8 @@ fn profile_show_prints_an_approved_repository_profile() {
 }
 
 #[test]
-fn outside_a_repository_reads_nothing() { // plan call 7
+fn outside_a_repository_reads_nothing() {
+    // plan call 7
     let f = fx(&[(WS, MIN), (PROF, RUST)]);
     let h = home(&f, "");
     // Review F5: git looks for no repository above the temp folder, wherever `TMPDIR` is (child only).
@@ -484,7 +500,8 @@ fn unread_fx() -> Fx {
 const REFUSED: &str = "origin/HEAD points outside refs/remotes/origin/";
 
 #[test]
-fn an_unread_read_is_one_line_and_shows_nothing() { // R§10 rows; review F5
+fn an_unread_read_is_one_line_and_shows_nothing() {
+    // R§10 rows; review F5
     let f = unread_fx();
     let h = home(&f, "");
     for args in [&["config", "show"][..], &["config", "show", "--layer", "workspace-files"], &["profile", "list"]] {
@@ -506,7 +523,8 @@ fn an_unread_read_is_one_line_and_shows_nothing() { // R§10 rows; review F5
 }
 
 #[test]
-fn profile_list_marks_a_repository_profile_that_a_team_preset_shadows() { // R§18 item 9; review F5
+fn profile_list_marks_a_repository_profile_that_a_team_preset_shadows() {
+    // R§18 item 9; review F5
     let f = fx(&[(WS, MIN), (PROF, RUST)]);
     let h = home(&f, "");
     appr(&f, &h);
@@ -557,7 +575,8 @@ fn profile_show_prints_the_toml_and_the_layer() {
 }
 
 #[test]
-fn profile_list_and_show_escape_config_text() { // §11.3
+fn profile_list_and_show_escape_config_text() {
+    // §11.3
     assert_eq!(out(&profile(ESC_PROFILES, &["list"])), "  a.b (user)\n  x\\u{1b}[2K\\n* forged (user)\n");
     let so = out(&profile(ESC_PROFILES, &["show", "x\u{1b}[2K\n* forged"]));
     assert!(so.starts_with("profile x\\u{1b}[2K\\n* forged (user)\n"), "{so:?}");
@@ -599,7 +618,8 @@ mod unix {
     const READ_CALLS: [&str; 4] = ["symbolic-ref", "show-ref", "ls-tree", "cat-file"];
 
     #[test]
-    fn config_show_layer_runs_no_read() { // R§10 `config show --layer <layer>`; review F5
+    fn config_show_layer_runs_no_read() {
+        // R§10 `config show --layer <layer>`; review F5
         let f = fx(&[(WS, MIN), (PROF, RUST)]);
         let h = home(&f, "");
         appr(&f, &h);
@@ -618,7 +638,8 @@ mod unix {
     }
 
     #[test]
-    fn loadout_show_repository_with_a_user_loadout_runs_no_read() { // R§10 `loadout show repository`; review F5
+    fn loadout_show_repository_with_a_user_loadout_runs_no_read() {
+        // R§10 `loadout show repository`; review F5
         let f = fx(&[(WS, MIN)]);
         let log = f.t.path().join("git.log");
         let path = stub_git(&f, &format!("echo \"$*\" >> '{}'", log.display()));
@@ -642,7 +663,8 @@ mod unix {
     }
 
     #[test]
-    fn loadout_list_and_show_print_the_unread_line() { // R§10 `loadout` row: unread; review F5
+    fn loadout_list_and_show_print_the_unread_line() {
+        // R§10 `loadout` row: unread; review F5
         let f = unread_fx();
         let h = home(&f, "");
         let o = zygo(&h, &f.c, &["loadout", "list"]);
@@ -656,7 +678,8 @@ mod unix {
     }
 
     #[test]
-    fn a_failed_worktree_list_is_the_unread_line_with_its_reason() { // WD-16 review F1 binary form; FX-25 f6, close
+    fn a_failed_worktree_list_is_the_unread_line_with_its_reason() {
+        // WD-16 review F1 binary form; FX-25 f6, close
         let f = fx(&[(WS, MIN), (PROF, RUST)]);
         let h = home(&f, "");
         appr(&f, &h);
@@ -693,17 +716,13 @@ mod unix {
     }
 
     #[test]
-    fn loadout_list_labels_the_repository_loadout_in_each_state() { // R§10 row as rewritten 2026-11-26
+    fn loadout_list_labels_the_repository_loadout_in_each_state() {
+        // R§10 row as rewritten 2026-11-26
         let cases: [(Fx, &str, bool, &str); 7] = [
             (fx(&[(WS, MIN)]), "", true, "repository  workspace-files\nsolo  built-in\n"),
             (fx(&[(WS, MIN)]), "", false, "repository  workspace-files, not approved\nsolo  built-in\n"),
             (fx(&[(WS, INVALID)]), "", false, "repository  workspace-files, invalid\nsolo  built-in\n"),
-            (
-                fx(&[(WS, MIN)]),
-                USER_REPOSITORY,
-                true,
-                "repository  user\nrepository  workspace-files, shadowed\nsolo  built-in\n",
-            ),
+            (fx(&[(WS, MIN)]), USER_REPOSITORY, true, "repository  user\nrepository  workspace-files, shadowed\nsolo  built-in\n"),
             (fx(&[(PROF, RUST)]), "", false, "solo  built-in\n"),
             // Review F4: an invalid read with no `.zygo/workspace.toml` gives no row (the reviewer's probe); with one,
             // an invalid profile still gives the row.
@@ -718,7 +737,8 @@ mod unix {
     }
 
     #[test]
-    fn loadout_list_shows_an_invalid_row_for_a_listing_above_a_limit() { // R§10 `zygo loadout list` row (FX-39 R5); R§6.1 step 4
+    fn loadout_list_shows_an_invalid_row_for_a_listing_above_a_limit() {
+        // R§10 `zygo loadout list` row (FX-39 R5); R§6.1 step 4
         // `.zygo/` with workspace.toml and 256 more entries: 257 in all, above the 256-entry listing limit.
         let mut ents = vec![(WS.to_string(), MIN.to_string())];
         ents.extend((0..256).map(|i| (format!(".zygo/x{i:03}"), "x".to_string())));
@@ -730,7 +750,8 @@ mod unix {
     }
 
     #[test]
-    fn loadout_show_repository_prints_only_when_approved() { // R-C2
+    fn loadout_show_repository_prints_only_when_approved() {
+        // R-C2
         let f = fx(&[(WS, MIN)]);
         let h = home(&f, "");
         let o = zygo(&h, &f.c, &["loadout", "show", "repository"]);

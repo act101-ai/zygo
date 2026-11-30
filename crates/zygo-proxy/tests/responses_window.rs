@@ -362,7 +362,7 @@ fn soft_window_fires_at_end_of_turn_on_responses_form() {
         json!({"input_tokens":1000000,"input_tokens_details":{"cached_tokens":980000},"output_tokens":30,"total_tokens":1000030})
     );
     assert_eq!(codes(&rows_when(&h, 1)[0]), ["context_signal"]); // RS-7 round 1 review F3
-    // (b) A function call ends the stream: not the end of the turn.
+                                                                 // (b) A function call ends the stream: not the end of the turn.
     let call = json!({"type":"function_call","id":"fc_1","call_id":"call_1","name":"exec_command","arguments":"{}","status":"completed"});
     let up = responses_stream("response.completed", "completed", vec![call], usage.clone());
     h.reply_with(200, SSE, up.clone());
@@ -387,9 +387,15 @@ fn end_of_turn_uses_streamed_call_items() {
     let body = codex_request("turn-with-reasoning");
     let main = [("x-claude-code-request-class", "main")];
     let calls = [
-        ("response.output_item.added", json!({"type":"function_call","id":"fc_1","call_id":"call_1","name":"exec_command","arguments":"","status":"in_progress"})),
+        (
+            "response.output_item.added",
+            json!({"type":"function_call","id":"fc_1","call_id":"call_1","name":"exec_command","arguments":"","status":"in_progress"}),
+        ),
         ("response.output_item.added", json!({"type":"custom_tool_call","id":"ctc_1","call_id":"call_2","name":"apply_patch","input":""})),
-        ("response.output_item.done", json!({"type":"local_shell_call","id":"lsc_1","call_id":"call_3","action":{"type":"exec","command":["ls"]},"status":"completed"})),
+        (
+            "response.output_item.done",
+            json!({"type":"local_shell_call","id":"lsc_1","call_id":"call_3","action":{"type":"exec","command":["ls"]},"status":"completed"}),
+        ),
     ];
     for (ev, item) in calls {
         let ty = item["type"].as_str().unwrap().to_string();

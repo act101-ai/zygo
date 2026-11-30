@@ -7,13 +7,8 @@ use common::shaping::{self, Case};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use zygo_core::{
-    Agent,
-    hook::HookInput,
-    session_dir::SessionDir,
-    session_view::SessionView,
-};
 use zygo_config::ResultsConfig;
+use zygo_core::{hook::HookInput, session_dir::SessionDir, session_view::SessionView, Agent};
 use zygo_hooks::trim::{self, TrimOpts};
 use zygo_results::shape::{clean::clean, command::Runner, dedup::dedup, runner, MIN_SAVING_BYTES, SHAPE_MAX_BYTES};
 use zygo_results::view::size_view;
@@ -73,10 +68,7 @@ fn bash_fixtures() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(&d)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| {
-            p.extension().is_some_and(|x| x == "json")
-                && p.file_stem().unwrap().to_string_lossy().split('-').nth(1) == Some("Bash")
-        })
+        .filter(|p| p.extension().is_some_and(|x| x == "json") && p.file_stem().unwrap().to_string_lossy().split('-').nth(1) == Some("Bash"))
         .collect();
     v.sort();
     v
@@ -183,9 +175,7 @@ fn meets(stored: u64, view: u64, pct: u64) -> bool {
 /// Decision 4: some line equals `line`, or, in the log view, `"{n}: {line}"` for a decimal `n` (O§8.1, O§8.2).
 fn holds(lines: &[&str], line: &str, log: bool) -> bool {
     lines.iter().any(|l| {
-        *l == line
-            || (log
-                && l.split_once(": ").is_some_and(|(n, rest)| rest == line && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        *l == line || (log && l.split_once(": ").is_some_and(|(n, rest)| rest == line && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
     })
 }
 
@@ -783,7 +773,11 @@ fn runner_view(c: &Case) -> Option<String> {
     use zygo_results::shape::{command, run, ShapeInput};
     let raw = String::from_utf8(raw_text(c)).unwrap();
     let cmd = c.meta["command"].as_str().unwrap();
-    let si = ShapeInput { parsed: Some(command::parse(cmd)), kind: zygo_results::kind::sniff(&c.stdout), threshold: SessionView::default().trim_threshold_bytes };
+    let si = ShapeInput {
+        parsed: Some(command::parse(cmd)),
+        kind: zygo_results::kind::sniff(&c.stdout),
+        threshold: SessionView::default().trim_threshold_bytes,
+    };
     let sh = run(&raw, &si);
     let s = zygo_results::Stored {
         id: ZERO_ID.into(),
@@ -960,7 +954,11 @@ fn never_worse_5_mib_output() {
 #[test]
 fn never_worse_test_result_line_with_no_tests() {
     // O§8.3 built input: a `test result:` line with no tests
-    let (_t, c) = built("test-result-line-with-no-tests", json!("cargo test"), b"test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n".to_vec());
+    let (_t, c) = built(
+        "test-result-line-with-no-tests",
+        json!("cargo test"),
+        b"test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n".to_vec(),
+    );
     assert_eq!(never_worse(&c, &run_case(&c)), Vec::<String>::new());
 }
 

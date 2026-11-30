@@ -4,39 +4,22 @@ use zygo_results::shape::dedup::{dedup, expand};
 const W: &str = "warning: warnbuild@0.1.0: libfoo not found; using the bundled copy";
 
 /// Inputs that dedup changes, without a trailing newline.
-const BUILT: &[&str] = &[
-    "x\nx\nx",
-    "a\nx\nx\nx\nb",
-    "x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx",
-    "x\nx\nx\ny\ny\ny\ny",
-    "a\n\n\n\nx\nx\nx\nx\nx\ny\ny",
-];
+const BUILT: &[&str] = &["x\nx\nx", "a\nx\nx\nx\nb", "x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx", "x\nx\nx\ny\ny\ny\ny", "a\n\n\n\nx\nx\nx\nx\nx\ny\ny"];
 
 fn fixture(case: &str, file: &str) -> String {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/shaping/dedup")
-        .join(case);
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/shaping/dedup").join(case);
     String::from_utf8(std::fs::read(p.join(file)).unwrap()).unwrap()
 }
 
 #[test]
 fn three_equal_lines_become_one_counted() {
-    assert_eq!(
-        dedup("a\nx\nx\nx\nb\n").as_deref(),
-        Some("a\nx [repeated 3 times]\nb\n")
-    );
+    assert_eq!(dedup("a\nx\nx\nx\nb\n").as_deref(), Some("a\nx [repeated 3 times]\nb\n"));
 }
 
 #[test]
 fn count_is_the_run_length_in_decimal() {
-    assert_eq!(
-        dedup(&"x\n".repeat(12)).as_deref(),
-        Some("x [repeated 12 times]\n")
-    );
-    assert_eq!(
-        dedup("x\nx\nx\ny\ny\ny\ny\n").as_deref(),
-        Some("x [repeated 3 times]\ny [repeated 4 times]\n")
-    );
+    assert_eq!(dedup(&"x\n".repeat(12)).as_deref(), Some("x [repeated 12 times]\n"));
+    assert_eq!(dedup("x\nx\nx\ny\ny\ny\ny\n").as_deref(), Some("x [repeated 3 times]\ny [repeated 4 times]\n"));
 }
 
 #[test]
@@ -66,10 +49,7 @@ fn equal_lines_not_consecutive_stay() {
 
 #[test]
 fn last_run_without_trailing_newline() {
-    assert_eq!(
-        dedup("a\nx\nx\nx").as_deref(),
-        Some("a\nx [repeated 3 times]")
-    );
+    assert_eq!(dedup("a\nx\nx\nx").as_deref(), Some("a\nx [repeated 3 times]"));
 }
 
 #[test]
@@ -107,10 +87,7 @@ fn empty_text_gives_none() {
 fn counted_line_that_does_not_parse_gives_none() {
     assert_eq!(dedup("x [repeated 99999999999999999999999 times]\n"), None);
     assert_eq!(dedup("x [repeated 007 times]\n"), None);
-    assert_eq!(
-        dedup("x [repeated 99999999999999999999999 times]\nx\nx\nx\n"),
-        None
-    );
+    assert_eq!(dedup("x [repeated 99999999999999999999999 times]\nx\nx\nx\n"), None);
     assert_eq!(dedup("x [repeated 007 times]\nx\nx\nx\n"), None);
 }
 
@@ -118,10 +95,7 @@ fn counted_line_that_does_not_parse_gives_none() {
 fn partial_marker_is_counted_and_expands_back() {
     let x = "foo [repeated 12\n".repeat(3);
     let out = dedup(&x).unwrap();
-    assert!(
-        out.lines()
-            .any(|l| l == "foo [repeated 12 [repeated 3 times]")
-    );
+    assert!(out.lines().any(|l| l == "foo [repeated 12 [repeated 3 times]"));
     assert_eq!(expand(&out), x);
 }
 

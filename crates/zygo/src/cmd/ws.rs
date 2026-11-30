@@ -25,8 +25,8 @@ use zygo_workspace::mux::tmux::Tmux;
 use zygo_workspace::snapshot::{self, SkipReason, SnapshotOutcome, HOOK_WAIT, OP_WAIT};
 use zygo_workspace::state::{CompactOverride, MemberRecord, Store, Workspace};
 
-use super::member::{self, MemberCtx};
 use super::client::shim_for;
+use super::member::{self, MemberCtx};
 use super::{cwd_or_exit, op5_exit, print_err, tmux_program};
 
 #[derive(clap::Args)]
@@ -111,15 +111,7 @@ pub fn dispatch(args: WsArgs) -> i32 {
                     Err(code) => return code,
                 }
             };
-            admin::forget_pane(
-                &paths,
-                &tmux_program(),
-                name.as_deref(),
-                &cwd,
-                &key,
-                &mut std::io::stdout().lock(),
-                &mut std::io::stderr().lock(),
-            )
+            admin::forget_pane(&paths, &tmux_program(), name.as_deref(), &cwd, &key, &mut std::io::stdout().lock(), &mut std::io::stderr().lock())
         }
         WsCmd::Name { key, name, workspace } => {
             let cwd = if workspace.is_some() {
@@ -154,8 +146,15 @@ pub fn dispatch(args: WsArgs) -> i32 {
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 pub fn forget_cmd(
-    paths: &Paths, tmux: &Path, tmux_env: Option<&OsStr>, name: &str, yes: bool, input: &mut dyn BufRead,
-    ask: &mut dyn Write, out: &mut dyn Write, err: &mut dyn Write,
+    paths: &Paths,
+    tmux: &Path,
+    tmux_env: Option<&OsStr>,
+    name: &str,
+    yes: bool,
+    input: &mut dyn BufRead,
+    ask: &mut dyn Write,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> i32 {
     // S§7.6 steps 2 and 4 (FX-28): the count that the operator saw, checked again under `mail/lock`.
     let counted = Cell::new((0, 0));
@@ -193,7 +192,11 @@ fn outbox_counts(sp: &SyncPaths) -> Result<(usize, usize), String> {
 /// an answer that is not `y` or `yes`, or the end of input, is `Ok(false)`. Then [`remove_sync_worktree`]; a failed
 /// removal is an `Err`. An `Err` is the reason that `admin::forget` prints after `zygo: cannot forget <name>: `.
 pub(crate) fn forget_mail(
-    paths: &Paths, ws: &Workspace, yes: bool, input: &mut dyn BufRead, err: &mut dyn Write,
+    paths: &Paths,
+    ws: &Workspace,
+    yes: bool,
+    input: &mut dyn BufRead,
+    err: &mut dyn Write,
     counted: &Cell<(usize, usize)>,
 ) -> Result<bool, String> {
     let sp = SyncPaths::new(paths, &ws.id).map_err(|e| e.to_string())?;
@@ -224,9 +227,7 @@ pub(crate) fn forget_recount(paths: &Paths, ws: &Workspace, counted: (usize, usi
     let sp = SyncPaths::new(paths, &ws.id).map_err(|e| e.to_string())?;
     let (n, r) = outbox_counts(&sp)?;
     if n > counted.0 || r > counted.1 {
-        return Err(format!(
-            "the outbox changed after the count: {n} unsent messages and {r} refused messages now; try again"
-        ));
+        return Err(format!("the outbox changed after the count: {n} unsent messages and {r} refused messages now; try again"));
     }
     Ok(())
 }
@@ -247,8 +248,7 @@ fn remove_sync_worktree(sp: &SyncPaths, main_root: &Path) -> Result<(), String> 
 
 /// [`remove_sync_worktree`] with the git step `git` (a test seam): `true` when `git worktree remove` ran and exited 0.
 fn remove_sync_worktree_with(sp: &SyncPaths, git: &mut dyn FnMut() -> bool) -> Result<(), String> {
-    let not_removed =
-        |reason: &str| format!("the mail sync worktree {} was not removed: {}", shown(&sp.worktree), esc(reason));
+    let not_removed = |reason: &str| format!("the mail sync worktree {} was not removed: {}", shown(&sp.worktree), esc(reason));
     let id_dir = sp.worktree.parent().unwrap_or(&sp.worktree);
     let look = || worktree_at(id_dir, &sp.worktree).map_err(|e| not_removed(&e.to_string()));
     if matches!(look()?, At::Folder) && git() && std::fs::symlink_metadata(&sp.worktree).is_err() {
@@ -316,12 +316,8 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
     }
     // K§6.2.7, W§8.2 step 1a: a pane whose saved client fails the release gate runs no update check. This read refuses
     // nothing; the gate on the record that step 1 reads below refuses.
-    let skip_update = !shell
-        && below_bar_at_start(
-            &Store::open(paths, ws_id),
-            pane,
-            &Env(zygo_workspace::env::cleaned(std::env::vars_os().collect())),
-        );
+    let skip_update =
+        !shell && below_bar_at_start(&Store::open(paths, ws_id), pane, &Env(zygo_workspace::env::cleaned(std::env::vars_os().collect())));
     // The update check (auto-update design; W§8.2 step 1a), before the environment cleaning (AU64), so it sees
     // `ZYGO_WORKSPACE`. A relaunched `ws run` (`ZYGO_RELAUNCHED` set) does not check again, also when the cache was
     // not written. The binary path is read first: after an install, `/proc/self/exe` names a deleted file. When the
@@ -333,10 +329,7 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
     let zygo = member::zygo_binary(&exe);
     // D9 (feature `test-hooks` only): the hold point after the first read and before the update check.
     member::gate("update");
-    if !skip_update
-        && std::env::var_os(zygo_workspace::env::RELAUNCHED).is_none()
-        && super::start_check(&[]) == Some(0)
-    {
+    if !skip_update && std::env::var_os(zygo_workspace::env::RELAUNCHED).is_none() && super::start_check(&[]) == Some(0) {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         let e = match &exe {
             Ok(p) => relaunch(p, &args),
@@ -426,10 +419,7 @@ fn refused_text(rec: &MemberRecord, line: &str) -> String {
 /// W§8.2 steps 2-7: the saved launch of `rec` (AU45, AU32), the resume of its agent session (W§8.3, AU3, AU61, D8),
 /// the resume note inputs (W§9.4), then the member wrapper. `zygo` is the binary that the hooks and the plugin run.
 #[allow(clippy::too_many_arguments)]
-fn launch_member(
-    paths: &Paths, store: Store, ws_id: &str, pane: &str, rec: &MemberRecord, env: &[(OsString, OsString)], cwd: &Path,
-    zygo: &Path,
-) {
+fn launch_member(paths: &Paths, store: Store, ws_id: &str, pane: &str, rec: &MemberRecord, env: &[(OsString, OsString)], cwd: &Path, zygo: &Path) {
     let kind = rec.launch.kind;
     let resumed = if zygo_workspace::args::has_session_arg(kind, &rec.launch.args) { None } else { rec.agent_session.clone() };
     let built = member_launch_opts(rec, resumed.is_some(), Env(env.to_vec()), cwd.to_path_buf(), paths.clone());
@@ -479,9 +469,7 @@ fn launch_member(
 fn forgotten(store: &Store, ws_id: &str, pane: &str) -> Option<(String, bool)> {
     match store.read() {
         Ok(None) => Some((format!("zygo: no workspace with id {ws_id}\n"), true)),
-        Ok(Some(ws)) if !ws.members.contains_key(pane) => {
-            Some((format!("zygo: pane {pane} has no member record; started a shell\n"), false))
-        }
+        Ok(Some(ws)) if !ws.members.contains_key(pane) => Some((format!("zygo: pane {pane} has no member record; started a shell\n"), false)),
         Ok(Some(_)) | Err(_) => None,
     }
 }
@@ -518,9 +506,7 @@ fn program_folder_on_path(env: &mut Env, paths: &Paths, ws_id: &str, pane: &str,
 
 /// D11: the program folder is unix only.
 #[cfg(not(unix))]
-fn program_folder_on_path(
-    _env: &mut Env, _paths: &Paths, _ws_id: &str, _pane: &str, _program: &str, _saved: &Path,
-) -> std::io::Result<()> {
+fn program_folder_on_path(_env: &mut Env, _paths: &Paths, _ws_id: &str, _pane: &str, _program: &str, _saved: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("needs unix"))
 }
 
@@ -661,13 +647,13 @@ pub(crate) fn program_folder(paths: &Paths, ws_id: &str, pane: &str, program: &s
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::client::claude_code::launch_of;
     use super::super::client::opencode::launch_open_code_of;
-    use zygo_launch::client::{claude_code::saved_config_dir, saved_program};
+    use super::*;
     use std::ffi::{OsStr, OsString};
     use std::path::{Path, PathBuf};
     use zygo_core::Agent;
+    use zygo_launch::client::{claude_code::saved_config_dir, saved_program};
     use zygo_launch::env::Env;
     use zygo_workspace::state::{CompactOverride, MemberRecord, Subagent};
 
@@ -686,7 +672,8 @@ mod tests {
     }
 
     #[test]
-    fn effective_compact_has_three_states() { // AU32
+    fn effective_compact_has_three_states() {
+        // AU32
         let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         r.launch.compact = Some("600000".into());
         assert_eq!(effective_compact(&r).as_deref(), Some("600000"));
@@ -697,7 +684,8 @@ mod tests {
     }
 
     #[test]
-    fn the_compact_argument_of_the_m4_values() { // AU32, AU105: the values M4 stores (M4.md:1129-1131)
+    fn the_compact_argument_of_the_m4_values() {
+        // AU32, AU105: the values M4 stores (M4.md:1129-1131)
         use zygo_proxy::client::WindowArg;
         for (o, want) in [
             (Some(CompactOverride::Set("off".into())), Some(WindowArg::Off)),
@@ -715,7 +703,8 @@ mod tests {
     }
 
     #[test]
-    fn resume_note_only_with_note_pending_and_bound_to_the_resume_id() { // W§9.4, AU72, H1 seam a
+    fn resume_note_only_with_note_pending_and_bound_to_the_resume_id() {
+        // W§9.4, AU72, H1 seam a
         let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         assert_eq!(resume_note(&r, Some("abc")), None);
         r.note_pending = true;
@@ -729,7 +718,8 @@ mod tests {
     }
 
     #[test]
-    fn launch_of_maps_the_saved_fields() { // AU45, D8
+    fn launch_of_maps_the_saved_fields() {
+        // AU45, D8
         let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         r.launch.profile = Some("p".into());
         r.launch.passthrough = true;
@@ -754,7 +744,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn saved_config_dir_replaces_or_removes_the_variable() { // AU61, PW16 (Claude Code members only, D8)
+    fn saved_config_dir_replaces_or_removes_the_variable() {
+        // AU61, PW16 (Claude Code members only, D8)
         let mut e = Env(vec![("CLAUDE_CONFIG_DIR".into(), "/other".into()), ("PATH".into(), "/bin".into())]);
         saved_config_dir(&mut e, None);
         assert_eq!((e.get("CLAUDE_CONFIG_DIR"), e.get("PATH")), (None, Some(OsStr::new("/bin"))));
@@ -765,7 +756,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn saved_program_only_when_path_has_none() { // AU61, D8
+    fn saved_program_only_when_path_has_none() {
+        // AU61, D8
         use std::os::unix::fs::PermissionsExt;
         let t = tempfile::tempdir().unwrap();
         let exe = |d: &str| -> PathBuf {
@@ -789,7 +781,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn program_folder_holds_only_the_link() { // AU61, D8 (OpenCode)
+    fn program_folder_holds_only_the_link() {
+        // AU61, D8 (OpenCode)
         let t = tempfile::tempdir().unwrap();
         let saved = t.path().join("saved/opencode");
         std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
@@ -801,7 +794,8 @@ mod tests {
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, [OsString::from("opencode")]);
         assert_eq!(std::fs::read_link(dir.join("opencode")).unwrap(), saved);
-        assert_eq!(program_folder(&p, "0123456789abcdef", "kaaaaaaaa", "opencode".parse::<Agent>().unwrap().spec().program, &saved).unwrap(), dir); // again: the link is replaced
+        assert_eq!(program_folder(&p, "0123456789abcdef", "kaaaaaaaa", "opencode".parse::<Agent>().unwrap().spec().program, &saved).unwrap(), dir);
+        // again: the link is replaced
     }
 
     /// D4: the exec failure path. `relaunch` sets `ZYGO_RELAUNCHED`, so std points the process-wide `environ` at a
@@ -838,21 +832,26 @@ mod tests {
 
     #[test] // M§6: `zygo ws name <key> <name> [--workspace <w>]`
     fn ws_name_parses_key_name_and_workspace() {
-        use clap::Parser;
         use super::super::{Cli, Cmd};
+        use clap::Parser;
         let Cmd::Ws(WsArgs { sub: WsCmd::Name { key, name, workspace } }) =
             Cli::try_parse_from(["zygo", "ws", "name", "kaaaaaaaa", "elena", "--workspace", "app"]).unwrap().command
-        else { panic!() };
+        else {
+            panic!()
+        };
         assert_eq!((key.as_str(), name.as_str(), workspace.as_deref()), ("kaaaaaaaa", "elena", Some("app")));
         let Cmd::Ws(WsArgs { sub: WsCmd::Name { workspace, .. } }) =
             Cli::try_parse_from(["zygo", "ws", "name", "kaaaaaaaa", "elena"]).unwrap().command
-        else { panic!() };
+        else {
+            panic!()
+        };
         assert_eq!(workspace, None);
         assert!(Cli::try_parse_from(["zygo", "ws", "name", "kaaaaaaaa"]).is_err());
     }
 
     #[test]
-    fn launch_of_passes_the_saved_pin() { // R§7.4 bullet 3, R§10 `ws run`
+    fn launch_of_passes_the_saved_pin() {
+        // R§7.4 bullet 3, R§10 `ws run`
         use zygo_config::repo_def::Pin;
         let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         assert_eq!(launch_of(&r, false).definition, None);
@@ -869,10 +868,7 @@ mod tests {
 
     #[test] // S§7.6 step 2 (MS-21, review F5): the question text, with both counts
     fn forget_prompt_is_the_spec_text() {
-        assert_eq!(
-            forget_prompt(2, 3),
-            "zygo: 2 unsent messages and 3 refused messages will be deleted. Forget the workspace? [y/N]"
-        );
+        assert_eq!(forget_prompt(2, 3), "zygo: 2 unsent messages and 3 refused messages will be deleted. Forget the workspace? [y/N]");
     }
 
     #[cfg(unix)]
@@ -949,10 +945,16 @@ mod tests {
         std::fs::write(sp.outbox.join("01ARZ3NDEKTSV4RRFFQ69G5FAV.json"), b"{}").unwrap();
         assert_eq!(forget_recount(&p, &ws, (1, 0)), Ok(()));
         assert_eq!(forget_recount(&p, &ws, (2, 0)), Ok(()));
-        assert_eq!(forget_recount(&p, &ws, (0, 0)), Err("the outbox changed after the count: 1 unsent messages and 0 refused messages now; try again".to_string()));
+        assert_eq!(
+            forget_recount(&p, &ws, (0, 0)),
+            Err("the outbox changed after the count: 1 unsent messages and 0 refused messages now; try again".to_string())
+        );
         std::fs::create_dir_all(&sp.refused).unwrap();
         std::fs::write(sp.refused.join("01ARZ3NDEKTSV4RRFFQ69G5FAW.json"), b"{}").unwrap();
-        assert_eq!(forget_recount(&p, &ws, (1, 0)), Err("the outbox changed after the count: 1 unsent messages and 1 refused messages now; try again".to_string()));
+        assert_eq!(
+            forget_recount(&p, &ws, (1, 0)),
+            Err("the outbox changed after the count: 1 unsent messages and 1 refused messages now; try again".to_string())
+        );
         std::fs::remove_dir_all(&sp.outbox).unwrap();
         std::fs::write(&sp.outbox, b"").unwrap();
         assert_eq!(forget_recount(&p, &ws, (1, 1)), Err(format!("the outbox cannot be read: {} is not a folder", sp.outbox.display())));

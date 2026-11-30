@@ -83,7 +83,14 @@ pub fn filter(body: &mut Value, shape: Shape, c: &Compiled, cache: &mut SessionC
 
 /// Test hook: `filter` with `trie` in place of the classifier's built-in word list.
 #[doc(hidden)]
-pub fn filter_with_trie(body: &mut Value, shape: Shape, c: &Compiled, cache: &mut SessionCache, budget: Duration, trie: &'static Trie) -> ContentFindings {
+pub fn filter_with_trie(
+    body: &mut Value,
+    shape: Shape,
+    c: &Compiled,
+    cache: &mut SessionCache,
+    budget: Duration,
+    trie: &'static Trie,
+) -> ContentFindings {
     pass(body, shape, c, cache, budget, Some(trie))
 }
 

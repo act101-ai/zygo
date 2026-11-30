@@ -3,21 +3,35 @@ use zygo_mail_sync::env::Verdict;
 use zygo_mail_sync::public::*;
 use zygo_work::repo::Whole;
 
-fn fail(err: &str) -> Whole { Whole { ok: false, out: vec![], err: err.as_bytes().to_vec() } }
+fn fail(err: &str) -> Whole {
+    Whole { ok: false, out: vec![], err: err.as_bytes().to_vec() }
+}
 
 #[test]
 fn map_url_table() {
     use Mapped::*;
     let h = |s: &str| Https(s.to_string());
     for (url, want) in [
-        ("https://u:p@h/p", h("https://h/p")), ("https://h/p", h("https://h/p")),
-        ("HTTPS://h/p", h("https://h/p")), ("https://h:8443/p", h("https://h:8443/p")),
-        ("ssh://user@h:22/p", h("https://h/p")), ("ssh://h/p", h("https://h/p")),
-        ("user@h:p", h("https://h/p")), ("h:p", h("https://h/p")),
+        ("https://u:p@h/p", h("https://h/p")),
+        ("https://h/p", h("https://h/p")),
+        ("HTTPS://h/p", h("https://h/p")),
+        ("https://h:8443/p", h("https://h:8443/p")),
+        ("ssh://user@h:22/p", h("https://h/p")),
+        ("ssh://h/p", h("https://h/p")),
+        ("user@h:p", h("https://h/p")),
+        ("h:p", h("https://h/p")),
         ("git@h:/srv/p.git", h("https://h/srv/p.git")),
-        ("/srv/r.git", Local), ("./r", Local), ("../r", Local), ("r", Local), ("./a:b", Local),
-        ("C:/r", Local), ("file:///srv/r.git", Local),
-        ("http://h/p", Unknown), ("git://h/p", Unknown), ("ext::sh -c x", Unknown), ("https:///p", Unknown),
+        ("/srv/r.git", Local),
+        ("./r", Local),
+        ("../r", Local),
+        ("r", Local),
+        ("./a:b", Local),
+        ("C:/r", Local),
+        ("file:///srv/r.git", Local),
+        ("http://h/p", Unknown),
+        ("git://h/p", Unknown),
+        ("ext::sh -c x", Unknown),
+        ("https:///p", Unknown),
     ] {
         assert_eq!(map_url(url), want, "{url}");
     }
@@ -30,8 +44,10 @@ fn classify_exit_0_is_public() {
 
 #[test]
 fn classify_other_failure_is_unknown_with_a_scrubbed_reason() {
-    assert_eq!(classify(&fail("\nfatal: unable to access 'https://u:secret@h/p/': Could not resolve host: h\n")),
-        Verdict::Unknown("git ls-remote failed: fatal: unable to access 'https://h/p/': Could not resolve host: h".into()));
+    assert_eq!(
+        classify(&fail("\nfatal: unable to access 'https://u:secret@h/p/': Could not resolve host: h\n")),
+        Verdict::Unknown("git ls-remote failed: fatal: unable to access 'https://h/p/': Could not resolve host: h".into())
+    );
     assert_eq!(classify(&fail("")), Verdict::Unknown("git ls-remote failed".into()));
     assert!(matches!(classify(&fail("fatal: unable to access 'https://h/p/': SSL certificate problem")), Verdict::Unknown(_)));
     assert!(matches!(classify(&fail("The requested URL returned error: 403")), Verdict::Unknown(_)));
@@ -39,9 +55,20 @@ fn classify_other_failure_is_unknown_with_a_scrubbed_reason() {
 
 #[test]
 fn private_text_is_this_list() {
-    assert_eq!(PRIVATE_TEXT, &["could not read Username", "could not read Password", "Authentication failed",
-        "Repository not found", "' not found", "returned error: 401", "returned error: 404",
-        "HTTP Basic: Access denied", "could not be found or you don't have permission"]);
+    assert_eq!(
+        PRIVATE_TEXT,
+        &[
+            "could not read Username",
+            "could not read Password",
+            "Authentication failed",
+            "Repository not found",
+            "' not found",
+            "returned error: 401",
+            "returned error: 404",
+            "HTTP Basic: Access denied",
+            "could not be found or you don't have permission"
+        ]
+    );
 }
 
 /// `line` as git prints it, upper-cased and lower-cased, is `Private`.
@@ -99,8 +126,7 @@ fn private_gitlab_not_found_or_no_permission() {
 /// Review round 1, F5: a control byte in git's stderr reaches the reason escaped (`zygo_core::esc`).
 #[test]
 fn classify_reason_escapes_control_bytes() {
-    assert_eq!(classify(&fail("fatal: \x1b[31mboom\x07")),
-        Verdict::Unknown("git ls-remote failed: fatal: \\u{1b}[31mboom\\u{07}".into()));
+    assert_eq!(classify(&fail("fatal: \x1b[31mboom\x07")), Verdict::Unknown("git ls-remote failed: fatal: \\u{1b}[31mboom\\u{07}".into()));
 }
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -111,8 +137,8 @@ fn probe_command_is_anonymous() {
     let home = tempfile::TempDir::new().unwrap();
     let c = probe_command("https://h/p", home.path());
     let args: Vec<&OsStr> = c.get_args().collect();
-    let tail: Vec<&OsStr> = ["-c", "credential.helper=", "-c", "core.askPass=", "ls-remote", "--heads", "https://h/p"]
-        .iter().map(OsStr::new).collect();
+    let tail: Vec<&OsStr> =
+        ["-c", "credential.helper=", "-c", "core.askPass=", "ls-remote", "--heads", "https://h/p"].iter().map(OsStr::new).collect();
     assert!(args.ends_with(&tail), "{args:?}");
     for kv in ["gc.auto=0", "maintenance.auto=false", "fetch.writeCommitGraph=false"] {
         assert!(args.contains(&OsStr::new(kv)), "{kv}");
@@ -137,20 +163,35 @@ mod unix {
     use super::*;
     use std::fs;
 
-    fn far() -> std::time::Instant { std::time::Instant::now() + std::time::Duration::from_secs(3600) }
+    fn far() -> std::time::Instant {
+        std::time::Instant::now() + std::time::Duration::from_secs(3600)
+    }
 
     /// Runs `git <args>` in `dir` and asserts it succeeds.
     fn git(dir: &std::path::Path, args: &[&str]) {
         let mut c = std::process::Command::new("git");
         c.current_dir(dir).args(args);
         // the variables `zygo_plugins::sync::git_command` removes, so a git run that hosts this test does not leak in
-        for k in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
-            "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"] {
+        for k in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_CONFIG",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+        ] {
             c.env_remove(k);
         }
         for (k, _) in std::env::vars_os() {
-            if k.to_str().is_some_and(|k| k.to_ascii_uppercase().starts_with("GIT_CONFIG")) { c.env_remove(k); }
+            if k.to_str().is_some_and(|k| k.to_ascii_uppercase().starts_with("GIT_CONFIG")) {
+                c.env_remove(k);
+            }
         }
         let s = c.status().unwrap();
         assert!(s.success(), "git {args:?}");
@@ -165,8 +206,7 @@ mod unix {
     /// connection is made; a 401 needs TLS, which this crate's tests do not have).
     #[test]
     fn ls_remote_reason_comes_from_git_stderr() {
-        assert_eq!(LsRemote.probe("http://127.0.0.1:1/r"),
-            Verdict::Unknown("git ls-remote failed: fatal: transport 'http' not allowed".into()));
+        assert_eq!(LsRemote.probe("http://127.0.0.1:1/r"), Verdict::Unknown("git ls-remote failed: fatal: transport 'http' not allowed".into()));
     }
 
     /// Review round 1, F9: a remote name that starts with `-` is a name, never an option.
@@ -198,8 +238,7 @@ mod unix {
         git(d, &["remote", "add", "origin", "https://h/p"]);
         git(d, &["remote", "set-url", "--add", "--push", "origin", "ssh://git@h/a"]);
         git(d, &["remote", "set-url", "--add", "--push", "origin", "https://m/b"]);
-        assert_eq!(remote_urls(d, "origin", far()),
-            Ok(vec!["https://h/p".to_string(), "ssh://git@h/a".to_string(), "https://m/b".to_string()]));
+        assert_eq!(remote_urls(d, "origin", far()), Ok(vec!["https://h/p".to_string(), "ssh://git@h/a".to_string(), "https://m/b".to_string()]));
     }
 
     /// FX-40, S§8.2 step 1: a push URL equal to the fetch URL is given once.
@@ -239,31 +278,50 @@ mod unix {
     use zygo_mail_sync::state::{load, save, State, SyncPaths};
 
     struct At(SystemTime);
-    impl Clock for At { fn now(&self) -> SystemTime { self.0 } }
+    impl Clock for At {
+        fn now(&self) -> SystemTime {
+            self.0
+        }
+    }
     /// Minutes after T0 (negative: before).
     fn at(min: i64) -> At {
         let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         At(if min >= 0 { t0 + Duration::from_secs(min as u64 * 60) } else { t0 - Duration::from_secs((-min) as u64 * 60) })
     }
     /// Answers `Private` unless `by` names the URL; records each URL it is asked.
-    struct Fake { by: Vec<(&'static str, Verdict)>, seen: Mutex<Vec<String>> }
+    struct Fake {
+        by: Vec<(&'static str, Verdict)>,
+        seen: Mutex<Vec<String>>,
+    }
     impl Probe for Fake {
         fn probe(&self, u: &str) -> Verdict {
             self.seen.lock().unwrap().push(u.to_string());
             self.by.iter().find(|(k, _)| *k == u).map_or(Verdict::Private, |(_, v)| v.clone())
         }
     }
-    fn fake(by: &[(&'static str, Verdict)]) -> Fake { Fake { by: by.to_vec(), seen: Mutex::new(vec![]) } }
-    fn seen(f: &Fake) -> Vec<String> { f.seen.lock().unwrap().clone() }
-    fn urls(u: &[&str]) -> Vec<String> { u.iter().map(|s| s.to_string()).collect() }
-    fn sha(s: &str) -> String { hex::encode(Sha256::digest(s.as_bytes())) }
+    fn fake(by: &[(&'static str, Verdict)]) -> Fake {
+        Fake { by: by.to_vec(), seen: Mutex::new(vec![]) }
+    }
+    fn seen(f: &Fake) -> Vec<String> {
+        f.seen.lock().unwrap().clone()
+    }
+    fn urls(u: &[&str]) -> Vec<String> {
+        u.iter().map(|s| s.to_string()).collect()
+    }
+    fn sha(s: &str) -> String {
+        hex::encode(Sha256::digest(s.as_bytes()))
+    }
     fn setup() -> (tempfile::TempDir, SyncPaths) {
         let t = tempfile::TempDir::new().unwrap();
         let p = t.path();
         let paths = Paths {
-            config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-            sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-            plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"),
+            config_file: p.join("config.toml"),
+            cache_dir: p.join("cache"),
+            data_dir: p.join("data"),
+            sessions_dir: p.join("cache/sessions"),
+            marketplaces_dir: p.join("cache/marketplaces"),
+            plugin_store: p.join("data/plugins"),
+            approvals_file: p.join("data/approvals.toml"),
             usage_db: p.join("data/usage.db"),
         };
         let sp = SyncPaths::new(&paths, "0123456789abcdef").unwrap();
@@ -287,8 +345,7 @@ mod unix {
         let (_t, sp) = setup();
         let f = fake(&[]);
         let past = std::time::Instant::now();
-        assert_eq!(check(&sp, &urls(&["https://h/p", "https://m/q"]), &f, &at(0), past),
-            Verdict::Unknown("the pass deadline passed".into()));
+        assert_eq!(check(&sp, &urls(&["https://h/p", "https://m/q"]), &f, &at(0), past), Verdict::Unknown("the pass deadline passed".into()));
         assert!(seen(&f).is_empty());
         assert_eq!(check(&sp, &urls(&["https://h/p", "https://m/q"]), &f, &at(1), far()), Verdict::Private);
         assert_eq!(seen(&f), urls(&["https://h/p", "https://m/q"]));
@@ -299,7 +356,9 @@ mod unix {
     fn check_gives_each_probe_the_deadline() {
         struct Until(Mutex<Vec<std::time::Instant>>);
         impl Probe for Until {
-            fn probe(&self, _: &str) -> Verdict { panic!("check calls probe_until") }
+            fn probe(&self, _: &str) -> Verdict {
+                panic!("check calls probe_until")
+            }
             fn probe_until(&self, _: &str, deadline: std::time::Instant) -> Verdict {
                 self.0.lock().unwrap().push(deadline);
                 Verdict::Private
@@ -359,7 +418,11 @@ mod unix {
             assert!(!text.contains(bad), "{bad} in {text}");
         }
         let p = load(&sp).unwrap().public.unwrap();
-        assert_eq!(p.url_sha256, { let mut v = vec![sha("https://h/p"), sha("ssh://h:22/p")]; v.sort(); v });
+        assert_eq!(p.url_sha256, {
+            let mut v = vec![sha("https://h/p"), sha("ssh://h:22/p")];
+            v.sort();
+            v
+        });
         assert_eq!(p.verdict, "private");
         assert_eq!(p.at, 1_800_000_000);
     }
@@ -394,8 +457,7 @@ mod unix {
         let (_t, sp) = setup();
         let f = fake(&[("https://h/p", Verdict::Unknown("x".into()))]);
         assert_eq!(check(&sp, &urls(&["https://h/p"]), &f, &at(0), far()), Verdict::Unknown("x".into()));
-        assert_eq!(check(&sp, &urls(&["https://h/p"]), &f, &at(30), far()),
-            Verdict::Unknown("the last check, under 1 h ago, could not tell".into()));
+        assert_eq!(check(&sp, &urls(&["https://h/p"]), &f, &at(30), far()), Verdict::Unknown("the last check, under 1 h ago, could not tell".into()));
         assert_eq!(seen(&f).len(), 1);
     }
 
@@ -423,12 +485,13 @@ mod unix {
     }
 
     #[test]
-    fn cached_private_comes_back() { cached(Verdict::Private, "private", Verdict::Private); }
+    fn cached_private_comes_back() {
+        cached(Verdict::Private, "private", Verdict::Private);
+    }
 
     #[test]
     fn cached_unknown_comes_back() {
-        cached(Verdict::Unknown("x".into()), "unknown",
-            Verdict::Unknown("the last check, under 1 h ago, could not tell".into()));
+        cached(Verdict::Unknown("x".into()), "unknown", Verdict::Unknown("the last check, under 1 h ago, could not tell".into()));
     }
 
     /// A local URL needs no probe, so the cached `local` is shown with a cache entry for an `https` URL: the probe
@@ -440,8 +503,7 @@ mod unix {
         assert_eq!(check(&sp, &urls(&["/srv/r.git"]), &f, &at(0), far()), Verdict::Local);
         assert_eq!(load(&sp).unwrap().public.unwrap().verdict, "local");
         let mut s = load(&sp).unwrap();
-        s.public = Some(zygo_mail_sync::state::PublicCache { url_sha256: vec![sha("https://h/p")], verdict: "local".into(),
-            at: 1_800_000_000 });
+        s.public = Some(zygo_mail_sync::state::PublicCache { url_sha256: vec![sha("https://h/p")], verdict: "local".into(), at: 1_800_000_000 });
         save(&sp, &s).unwrap();
         assert_eq!(check(&sp, &urls(&["https://h/p"]), &f, &at(59), far()), Verdict::Local);
         assert!(seen(&f).is_empty());
@@ -465,8 +527,7 @@ mod unix {
         let (_t, sp) = setup();
         let f = fake(&[]); // answers Private
         let mut s = State {
-            public: Some(zygo_mail_sync::state::PublicCache { url_sha256: vec![sha("https://h/p")],
-                verdict: "public".into(), at: 1_800_000_000 }),
+            public: Some(zygo_mail_sync::state::PublicCache { url_sha256: vec![sha("https://h/p")], verdict: "public".into(), at: 1_800_000_000 }),
             ..Default::default()
         };
         save(&sp, &s).unwrap();

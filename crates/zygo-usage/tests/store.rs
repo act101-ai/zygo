@@ -1,9 +1,15 @@
-use std::{collections::BTreeMap, path::{Path, PathBuf}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use rusqlite::Connection;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 use zygo_usage::*;
 
 const DAY: i64 = 86_400;
-fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64 }
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
+}
 struct Tmp(PathBuf);
 impl Tmp {
     fn new() -> Tmp {
@@ -11,9 +17,15 @@ impl Tmp {
         std::fs::create_dir_all(&d).unwrap();
         Tmp(d)
     }
-    fn db(&self) -> PathBuf { self.0.join("usage.db") }
+    fn db(&self) -> PathBuf {
+        self.0.join("usage.db")
+    }
 }
-impl Drop for Tmp { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 fn cols(db: &Path, table: &str) -> Vec<String> {
     let c = Connection::open(db).unwrap();
     let mut s = c.prepare(&format!("PRAGMA table_info({table})")).unwrap();
@@ -23,11 +35,30 @@ fn count(db: &Path, table: &str) -> i64 {
     Connection::open(db).unwrap().query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
 }
 fn req(session: &str, ts: i64) -> RequestRow {
-    RequestRow { ts, session: session.into(), agent: "claude-code".into(), route: "/anthropic/v1/messages".into(),
-        model: "m1".into(), provider: "p1".into(), status: 200, ..Default::default() }
+    RequestRow {
+        ts,
+        session: session.into(),
+        agent: "claude-code".into(),
+        route: "/anthropic/v1/messages".into(),
+        model: "m1".into(),
+        provider: "p1".into(),
+        status: 200,
+        ..Default::default()
+    }
 }
 fn trim(session: &str, ts: i64, stored: u64, view: u64) -> TrimRow {
-    TrimRow { ts, session: session.into(), agent_id: None, tool: "Bash".into(), kind: "head".into(), stored_bytes: stored, view_bytes: view, result_id: None, command: None, shaper: None }
+    TrimRow {
+        ts,
+        session: session.into(),
+        agent_id: None,
+        tool: "Bash".into(),
+        kind: "head".into(),
+        stored_bytes: stored,
+        view_bytes: view,
+        result_id: None,
+        command: None,
+        shaper: None,
+    }
 }
 fn unit(session: &str, name: &str, began_at: i64) -> WorkUnitRow {
     WorkUnitRow { unit: name.into(), round: 1, session: session.into(), agent_id: "main".into(), began_at, ..Default::default() }
@@ -116,7 +147,11 @@ fn old_db(db: &Path) {
     let c = Connection::open(db).unwrap();
     c.execute_batch(SCHEMA_97D8767).unwrap();
     c.execute_batch("PRAGMA user_version = 1").unwrap();
-    c.execute("INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes) VALUES (5, 'S1', NULL, 'Bash', 'head', 1000, 100)", []).unwrap();
+    c.execute(
+        "INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes) VALUES (5, 'S1', NULL, 'Bash', 'head', 1000, 100)",
+        [],
+    )
+    .unwrap();
 }
 fn pragma(db: &Path, name: &str) -> i64 {
     Connection::open(db).unwrap().query_row(&format!("PRAGMA {name}"), [], |r| r.get(0)).unwrap()
@@ -124,16 +159,23 @@ fn pragma(db: &Path, name: &str) -> i64 {
 /// Makes `trims` a seven-column table again under an open `Store` (SQLite 3.35+ `DROP COLUMN`).
 fn drop_new_trim_columns(db: &Path) {
     let c = Connection::open(db).unwrap();
-    for col in ["result_id", "command", "shaper"] { c.execute_batch(&format!("ALTER TABLE trims DROP COLUMN {col}")).unwrap(); }
+    for col in ["result_id", "command", "shaper"] {
+        c.execute_batch(&format!("ALTER TABLE trims DROP COLUMN {col}")).unwrap();
+    }
 }
 fn readback(session: &str, ts: i64) -> ReadbackRow {
     ReadbackRow { ts, session: session.into(), read_in: session.into(), result_id: RID.into(), tool: "result_view".into(), bytes: 10 }
 }
 type TenCols = (i64, String, Option<String>, String, String, i64, i64, Option<String>, Option<String>, Option<String>);
 fn ten_cols(db: &Path, session: &str) -> TenCols {
-    Connection::open(db).unwrap().query_row(
-        "SELECT ts, session, agent_id, tool, kind, stored_bytes, view_bytes, result_id, command, shaper FROM trims WHERE session = ?1",
-        [session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))).unwrap()
+    Connection::open(db)
+        .unwrap()
+        .query_row(
+            "SELECT ts, session, agent_id, tool, kind, stored_bytes, view_bytes, result_id, command, shaper FROM trims WHERE session = ?1",
+            [session],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)),
+        )
+        .unwrap()
 }
 
 #[test]
@@ -141,8 +183,13 @@ fn schema_creates_three_tables_in_wal_mode() {
     let t = Tmp::new();
     let _s = Store::open(&t.db()).unwrap();
     let c = Connection::open(t.db()).unwrap();
-    let mut names: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").unwrap()
-        .query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    let mut names: Vec<String> = c
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
     names.sort();
     assert_eq!(names, ["readbacks", "requests", "sync_pending", "trims", "upstream_errors", "work_units"]); // N37 S4: sync_pending; FIX-10: upstream_errors; O§6.5: readbacks
     let mode: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
@@ -153,10 +200,59 @@ fn schema_creates_three_tables_in_wal_mode() {
 fn never_list_columns_are_exact() {
     let t = Tmp::new();
     let _s = Store::open(&t.db()).unwrap();
-    assert_eq!(cols(&t.db(), "requests"), ["ts","session","token_label","agent","agent_version","agent_id","agent_type","request_class","compaction","route","role_requested","role_served","model","provider","profile","passthrough","status","latency_ms","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","estimated_usd","adjustments","redactions","repo","work_item"]);
+    assert_eq!(
+        cols(&t.db(), "requests"),
+        [
+            "ts",
+            "session",
+            "token_label",
+            "agent",
+            "agent_version",
+            "agent_id",
+            "agent_type",
+            "request_class",
+            "compaction",
+            "route",
+            "role_requested",
+            "role_served",
+            "model",
+            "provider",
+            "profile",
+            "passthrough",
+            "status",
+            "latency_ms",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "estimated_usd",
+            "adjustments",
+            "redactions",
+            "repo",
+            "work_item"
+        ]
+    );
     assert_eq!(cols(&t.db(), "trims"), TRIM_TEN);
-    assert_eq!(cols(&t.db(), "work_units"), ["unit","round","session","agent_id","agent_type","began_at","ended_at","tool_calls","failed_calls","check_ran","check_passed","guard_events","levels","verdict"]);
-    assert_eq!(cols(&t.db(), "upstream_errors"), ["ts","session","request_class","model","status","error_type","error_message"]);
+    assert_eq!(
+        cols(&t.db(), "work_units"),
+        [
+            "unit",
+            "round",
+            "session",
+            "agent_id",
+            "agent_type",
+            "began_at",
+            "ended_at",
+            "tool_calls",
+            "failed_calls",
+            "check_ran",
+            "check_passed",
+            "guard_events",
+            "levels",
+            "verdict"
+        ]
+    );
+    assert_eq!(cols(&t.db(), "upstream_errors"), ["ts", "session", "request_class", "model", "status", "error_type", "error_message"]);
 }
 
 #[test]
@@ -171,15 +267,35 @@ fn open_creates_missing_parent_directories() {
 fn request_round_trip_all_columns() {
     let t = Tmp::new();
     let s = Store::open(&t.db()).unwrap();
-    let full = RequestRow { ts: 1_000, session: "s1".into(), token_label: Some("team".into()), agent: "opencode".into(),
-        agent_version: Some("1.2.3".into()), agent_id: Some("a1".into()), agent_type: Some("zygo-builder".into()),
-        request_class: Some("subagent".into()), compaction: true, route: "/v1/messages".into(),
-        role_requested: Some("lead".into()), role_served: Some("code".into()), model: "m1".into(), provider: "p1".into(),
-        profile: Some("fast".into()), passthrough: true, status: 429, latency_ms: 1234, input_tokens: 11, output_tokens: 22,
-        cache_read_tokens: 33, cache_write_tokens: 44, estimated_usd: 0.125,
+    let full = RequestRow {
+        ts: 1_000,
+        session: "s1".into(),
+        token_label: Some("team".into()),
+        agent: "opencode".into(),
+        agent_version: Some("1.2.3".into()),
+        agent_id: Some("a1".into()),
+        agent_type: Some("zygo-builder".into()),
+        request_class: Some("subagent".into()),
+        compaction: true,
+        route: "/v1/messages".into(),
+        role_requested: Some("lead".into()),
+        role_served: Some("code".into()),
+        model: "m1".into(),
+        provider: "p1".into(),
+        profile: Some("fast".into()),
+        passthrough: true,
+        status: 429,
+        latency_ms: 1234,
+        input_tokens: 11,
+        output_tokens: 22,
+        cache_read_tokens: 33,
+        cache_write_tokens: 44,
+        estimated_usd: 0.125,
         adjustments: vec!["effort_clamped:high>medium".into(), "thinking_dropped:2".into()],
         redactions: vec![RedactionCount { id: "aws_key".into(), count: 3 }],
-        repo: Some("r1".into()), work_item: Some("work-graph:zygo-v1/N7".into()) };
+        repo: Some("r1".into()),
+        work_item: Some("work-graph:zygo-v1/N7".into()),
+    };
     let sparse = req("s1", 2_000); // every Option None, empty lists, false flags
     let other = req("s2", 1_500);
     s.insert_request(&sparse).unwrap();
@@ -253,9 +369,12 @@ fn trim_round_trip() {
     let mut tr = trim("s1", 5, 1000, 100);
     tr.agent_id = Some("a1".into());
     s.insert_trim(&tr).unwrap();
-    let row: (i64, String, Option<String>, String, String, i64, i64) = Connection::open(t.db()).unwrap()
-        .query_row("SELECT ts, session, agent_id, tool, kind, stored_bytes, view_bytes FROM trims", [], |r|
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).unwrap();
+    let row: (i64, String, Option<String>, String, String, i64, i64) = Connection::open(t.db())
+        .unwrap()
+        .query_row("SELECT ts, session, agent_id, tool, kind, stored_bytes, view_bytes FROM trims", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+        })
+        .unwrap();
     assert_eq!(row, (5, "s1".into(), Some("a1".into()), "Bash".into(), "head".into(), 1000, 100));
 }
 
@@ -265,7 +384,11 @@ fn work_unit_round_trip_and_idempotent_insert() {
     let s = Store::open(&t.db()).unwrap();
     let mut u = unit("s1", "work-graph:zygo-v1/N7", 10);
     u.agent_type = Some("zygo-builder".into());
-    u.ended_at = Some(20); u.tool_calls = 7; u.failed_calls = 1; u.check_ran = true; u.check_passed = true;
+    u.ended_at = Some(20);
+    u.tool_calls = 7;
+    u.failed_calls = 1;
+    u.check_ran = true;
+    u.check_passed = true;
     u.guard_events = BTreeMap::from([("scope".into(), BTreeMap::from([("notify".into(), 2u32)]))]);
     u.levels = BTreeMap::from([("scope".into(), "notify".into())]);
     u.verdict = Some("keep".into());
@@ -274,8 +397,10 @@ fn work_unit_round_trip_and_idempotent_insert() {
     let c = Connection::open(t.db()).unwrap();
     assert_eq!(count(&t.db(), "work_units"), 1);
     let (ge, lv, verdict, ran, passed, ended): (String, String, Option<String>, bool, bool, Option<i64>) = c
-        .query_row("SELECT guard_events, levels, verdict, check_ran, check_passed, ended_at FROM work_units", [], |r|
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).unwrap();
+        .query_row("SELECT guard_events, levels, verdict, check_ran, check_passed, ended_at FROM work_units", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })
+        .unwrap();
     assert_eq!(serde_json::from_str::<serde_json::Value>(&ge).unwrap(), serde_json::json!({"scope": {"notify": 2}}));
     assert_eq!(serde_json::from_str::<serde_json::Value>(&lv).unwrap(), serde_json::json!({"scope": "notify"}));
     assert_eq!((verdict.as_deref(), ran, passed, ended), (Some("keep"), true, true, Some(20)));
@@ -330,8 +455,16 @@ fn prune_zero_keeps_everything() {
 
 #[allow(clippy::too_many_arguments)] // test row builder: one positional field per column
 fn r(session: &str, ts: i64, role: &str, model: &str, i: u64, o: u64, cr: u64, cw: u64, usd: f64) -> RequestRow {
-    RequestRow { role_served: Some(role.into()), model: model.into(), input_tokens: i, output_tokens: o,
-        cache_read_tokens: cr, cache_write_tokens: cw, estimated_usd: usd, ..req(session, ts) }
+    RequestRow {
+        role_served: Some(role.into()),
+        model: model.into(),
+        input_tokens: i,
+        output_tokens: o,
+        cache_read_tokens: cr,
+        cache_write_tokens: cw,
+        estimated_usd: usd,
+        ..req(session, ts)
+    }
 }
 
 #[test]
@@ -357,7 +490,8 @@ fn summary_totals_filters_and_groups() {
     s.insert_trim(&trim("A", n - 3, 10, 50)).unwrap(); // view larger than stored counts 0
     s.insert_trim(&trim("A", n - 20, 700, 0)).unwrap(); // older than the `since` used below
     let mut u1 = unit("A", "u1", n - 8);
-    u1.guard_events = BTreeMap::from([("scope".into(), BTreeMap::from([("notify".into(), 2u32)])), ("claims".into(), BTreeMap::from([("enforce".into(), 1u32)]))]);
+    u1.guard_events =
+        BTreeMap::from([("scope".into(), BTreeMap::from([("notify".into(), 2u32)])), ("claims".into(), BTreeMap::from([("enforce".into(), 1u32)]))]);
     let mut u2 = unit("A", "u2", n - 2);
     u2.guard_events = BTreeMap::from([("scope".into(), BTreeMap::from([("notify".into(), 1u32)]))]);
     s.insert_work_unit(&u1).unwrap();
@@ -368,8 +502,10 @@ fn summary_totals_filters_and_groups() {
     assert!((a.cache_read_share - 400.0 / 750.0).abs() < 1e-9);
     assert!((a.estimated_usd - 1.75).abs() < 1e-9);
     assert_eq!((a.bytes_trimmed, a.compaction_signals, a.compactions_observed), (1600, 3, 1)); // context_signal, context_safety and context_compact each count once
-    assert_eq!(a.by_role_model.iter().map(|g| (g.role.as_str(), g.model.as_str(), g.requests, g.input_tokens)).collect::<Vec<_>>(),
-               [("code", "m1", 4, 200), ("lead", "m2", 1, 50)]);
+    assert_eq!(
+        a.by_role_model.iter().map(|g| (g.role.as_str(), g.model.as_str(), g.requests, g.input_tokens)).collect::<Vec<_>>(),
+        [("code", "m1", 4, 200), ("lead", "m2", 1, 50)]
+    );
     assert_eq!(a.guard_events["scope"]["notify"], 3);
     assert_eq!(a.guard_events["claims"]["enforce"], 1);
 
@@ -405,15 +541,23 @@ fn two_stores_open_and_write_concurrently() {
     let t = Tmp::new();
     let db = t.db();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let hs: Vec<_> = ["hooks", "proxy"].into_iter().map(|who| {
-        let (db, b) = (db.clone(), barrier.clone());
-        std::thread::spawn(move || {
-            b.wait();
-            let s = Store::open(&db).unwrap(); // both race the first open and the WAL switch
-            for i in 0..200 { s.insert_request(&req(who, i)).unwrap(); s.insert_trim(&trim(who, i, 2, 1)).unwrap(); }
+    let hs: Vec<_> = ["hooks", "proxy"]
+        .into_iter()
+        .map(|who| {
+            let (db, b) = (db.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                b.wait();
+                let s = Store::open(&db).unwrap(); // both race the first open and the WAL switch
+                for i in 0..200 {
+                    s.insert_request(&req(who, i)).unwrap();
+                    s.insert_trim(&trim(who, i, 2, 1)).unwrap();
+                }
+            })
         })
-    }).collect();
-    for h in hs { h.join().unwrap(); }
+        .collect();
+    for h in hs {
+        h.join().unwrap();
+    }
     let s = Store::open(&db).unwrap();
     assert_eq!(s.requests_for_session("hooks").unwrap().len(), 200);
     assert_eq!(s.requests_for_session("proxy").unwrap().len(), 200);
@@ -434,11 +578,18 @@ fn set_verdict_updates_every_row_of_the_unit_round() {
     let reviewer = WorkUnitRow { agent_id: "reviewer".into(), ..unit("A", "gh-1", 20) };
     let round2 = WorkUnitRow { round: 2, ..unit("A", "gh-1", 30) };
     let other = unit("B", "gh-1", 40);
-    for u in [&builder, &reviewer, &round2, &other] { s.insert_work_unit(u).unwrap(); }
+    for u in [&builder, &reviewer, &round2, &other] {
+        s.insert_work_unit(u).unwrap();
+    }
     assert!(s.set_verdict("A", "gh-1", 1, "rework").unwrap());
     let c = Connection::open(t.db()).unwrap();
-    let rows: Vec<(i64, Option<String>)> = c.prepare("SELECT began_at, verdict FROM work_units ORDER BY began_at").unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+    let rows: Vec<(i64, Option<String>)> = c
+        .prepare("SELECT began_at, verdict FROM work_units ORDER BY began_at")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
     assert_eq!(rows, [(10, Some("rework".into())), (20, Some("rework".into())), (30, None), (40, None)]);
     assert!(!s.set_verdict("A", "gh-9", 1, "keep").unwrap()); // no such unit
     assert!(!s.set_verdict("A", "gh-1", 3, "keep").unwrap()); // no such round
@@ -449,7 +600,9 @@ fn set_verdict_rejects_unknown_values() {
     let t = Tmp::new();
     let s = Store::open(&t.db()).unwrap();
     s.insert_work_unit(&unit("A", "gh-1", 10)).unwrap();
-    for ok in ["keep", "discard", "rework"] { assert!(s.set_verdict("A", "gh-1", 1, ok).unwrap()); }
+    for ok in ["keep", "discard", "rework"] {
+        assert!(s.set_verdict("A", "gh-1", 1, ok).unwrap());
+    }
     for bad in ["", "KEEP", "approve", "keep; DROP TABLE work_units"] {
         assert!(s.set_verdict("A", "gh-1", 1, bad).is_err(), "{bad:?}");
     }
@@ -464,10 +617,14 @@ fn refold_does_not_erase_a_recorded_verdict() {
     let mut u = unit("A", "gh-1", 10);
     s.insert_work_unit(&u).unwrap();
     assert!(s.set_verdict("A", "gh-1", 1, "keep").unwrap());
-    u.verdict = None; u.tool_calls = 9; u.ended_at = Some(30); // re-fold of the same key
+    u.verdict = None;
+    u.tool_calls = 9;
+    u.ended_at = Some(30); // re-fold of the same key
     s.insert_work_unit(&u).unwrap();
-    let (v, calls, ended): (Option<String>, i64, Option<i64>) = Connection::open(t.db()).unwrap()
-        .query_row("SELECT verdict, tool_calls, ended_at FROM work_units", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    let (v, calls, ended): (Option<String>, i64, Option<i64>) = Connection::open(t.db())
+        .unwrap()
+        .query_row("SELECT verdict, tool_calls, ended_at FROM work_units", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
     assert_eq!((v.as_deref(), calls, ended), (Some("keep"), 9, Some(30))); // other columns updated
     u.verdict = Some("discard".into()); // an explicit verdict in a re-fold wins
     s.insert_work_unit(&u).unwrap();
@@ -543,7 +700,8 @@ fn replace_requests_swaps_a_session_in_one_transaction() {
 } // mutations: no delete (→ 3 rows); delete outside the transaction (→ 0 rows after the error)
 
 #[test]
-fn bytes_trimmed_equals_summary_for_the_session() { // H§7.4
+fn bytes_trimmed_equals_summary_for_the_session() {
+    // H§7.4
     let t = Tmp::new();
     let w = Store::open(&t.db()).unwrap();
     w.insert_trim(&trim("A", 1, 1000, 100)).unwrap();
@@ -553,8 +711,7 @@ fn bytes_trimmed_equals_summary_for_the_session() { // H§7.4
     w.insert_trim(&trim("B", 5, 300, 0)).unwrap();
     let s = Store::open_read_only(&t.db()).unwrap(); // the HUD opens the store read-only
     assert_eq!(s.bytes_trimmed("A").unwrap(), 1600);
-    assert_eq!(s.bytes_trimmed("A").unwrap(),
-               s.summary(&Filter { session: Some("A".into()), since: None }).unwrap().bytes_trimmed);
+    assert_eq!(s.bytes_trimmed("A").unwrap(), s.summary(&Filter { session: Some("A".into()), since: None }).unwrap().bytes_trimmed);
     assert_eq!(s.bytes_trimmed("B").unwrap(), 300);
     assert_eq!(s.bytes_trimmed("none").unwrap(), 0);
 }
@@ -583,7 +740,8 @@ fn h14_18_bytes_trimmed_equals_summary_and_follows_a_new_row() {
 }
 
 #[test]
-fn bytes_trimmed_query_uses_the_session_index() { // H§7.4: one indexed SUM
+fn bytes_trimmed_query_uses_the_session_index() {
+    // H§7.4: one indexed SUM
     let t = Tmp::new();
     drop(Store::open(&t.db()).unwrap()); // creates the schema and its indexes
     let c = Connection::open(t.db()).unwrap();
@@ -596,8 +754,15 @@ fn bytes_trimmed_query_uses_the_session_index() { // H§7.4: one indexed SUM
 // ---- FIX-10: upstream_errors ----
 
 fn uerr(session: &str, ts: i64) -> UpstreamErrorRow {
-    UpstreamErrorRow { ts, session: session.into(), request_class: Some("auxiliary".into()), model: "m1".into(), status: 429,
-        error_type: "rate_limit_error".into(), error_message: "limit".into() }
+    UpstreamErrorRow {
+        ts,
+        session: session.into(),
+        request_class: Some("auxiliary".into()),
+        model: "m1".into(),
+        status: 429,
+        error_type: "rate_limit_error".into(),
+        error_message: "limit".into(),
+    }
 }
 fn tables(db: &Path) -> Vec<String> {
     let c = Connection::open(db).unwrap();
@@ -681,10 +846,17 @@ fn readbacks_schema_table_and_indexes_exist_after_open() {
     let c = Connection::open(t.db()).unwrap();
     let notnull: Vec<i64> = c.prepare("PRAGMA table_info(readbacks)").unwrap().query_map([], |r| r.get(3)).unwrap().map(|r| r.unwrap()).collect();
     assert_eq!(notnull, [1, 1, 1, 1, 1, 1]);
-    let idx: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'readbacks' ORDER BY name").unwrap()
-        .query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    let idx: Vec<String> = c
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'readbacks' ORDER BY name")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
     assert_eq!(idx, ["readbacks_session", "readbacks_ts"]);
-    let on = |i: &str| -> Vec<String> { c.prepare(&format!("PRAGMA index_info({i})")).unwrap().query_map([], |r| r.get(2)).unwrap().map(|r| r.unwrap()).collect() };
+    let on = |i: &str| -> Vec<String> {
+        c.prepare(&format!("PRAGMA index_info({i})")).unwrap().query_map([], |r| r.get(2)).unwrap().map(|r| r.unwrap()).collect()
+    };
     assert_eq!(on("readbacks_session"), ["session"]);
     assert_eq!(on("readbacks_ts"), ["ts"]);
 }
@@ -704,10 +876,20 @@ fn readbacks_schema_user_version_stays_1() {
 fn readbacks_schema_insert_trim_writes_ten_columns() {
     let t = Tmp::new();
     let s = Store::open(&t.db()).unwrap();
-    let tr = TrimRow { agent_id: Some("a1".into()), result_id: Some(RID.into()), command: Some("git diff".into()), shaper: Some("diff".into()), ..trim("S1", 5, 1000, 100) };
+    let tr = TrimRow {
+        agent_id: Some("a1".into()),
+        result_id: Some(RID.into()),
+        command: Some("git diff".into()),
+        shaper: Some("diff".into()),
+        ..trim("S1", 5, 1000, 100)
+    };
     s.insert_trim(&tr).unwrap();
-    assert_eq!(ten_cols(&t.db(), "S1"), (5, "S1".into(), Some("a1".into()), "Bash".into(), "head".into(), 1000, 100, Some(RID.into()), Some("git diff".into()), Some("diff".into())));
-    let old: TrimRow = serde_json::from_str(r#"{"ts":5,"session":"S1","agent_id":null,"tool":"Bash","kind":"head","stored_bytes":1000,"view_bytes":100}"#).unwrap();
+    assert_eq!(
+        ten_cols(&t.db(), "S1"),
+        (5, "S1".into(), Some("a1".into()), "Bash".into(), "head".into(), 1000, 100, Some(RID.into()), Some("git diff".into()), Some("diff".into()))
+    );
+    let old: TrimRow =
+        serde_json::from_str(r#"{"ts":5,"session":"S1","agent_id":null,"tool":"Bash","kind":"head","stored_bytes":1000,"view_bytes":100}"#).unwrap();
     assert_eq!(old, trim("S1", 5, 1000, 100));
 }
 
@@ -715,9 +897,21 @@ fn readbacks_schema_insert_trim_writes_ten_columns() {
 fn readbacks_schema_insert_readback_round_trip() {
     let t = Tmp::new();
     let s = Store::open(&t.db()).unwrap();
-    s.insert_readback(&ReadbackRow { ts: 7, session: "S1".into(), read_in: "S2".into(), result_id: RID.into(), tool: "result_view".into(), bytes: 4096 }).unwrap();
-    let row: (i64, String, String, String, String, i64) = Connection::open(t.db()).unwrap()
-        .query_row("SELECT ts, session, read_in, result_id, tool, bytes FROM readbacks", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).unwrap();
+    s.insert_readback(&ReadbackRow {
+        ts: 7,
+        session: "S1".into(),
+        read_in: "S2".into(),
+        result_id: RID.into(),
+        tool: "result_view".into(),
+        bytes: 4096,
+    })
+    .unwrap();
+    let row: (i64, String, String, String, String, i64) = Connection::open(t.db())
+        .unwrap()
+        .query_row("SELECT ts, session, read_in, result_id, tool, bytes FROM readbacks", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })
+        .unwrap();
     assert_eq!(row, (7, "S1".into(), "S2".into(), RID.into(), "result_view".into(), 4096));
 }
 
@@ -766,11 +960,20 @@ fn readbacks_schema_insert_trim_on_seven_column_database_writes_seven_columns() 
     drop_new_trim_columns(&t.db());
     let s = Store::open(&t.db()).unwrap(); // this process checked this path already: no second check
     assert_eq!(cols(&t.db(), "trims"), TRIM_SEVEN);
-    s.insert_trim(&TrimRow { result_id: Some(RID.into()), command: Some("cargo test".into()), shaper: Some("libtest".into()), ..trim("S2", 6, 2000, 200) }).unwrap();
+    s.insert_trim(&TrimRow {
+        result_id: Some(RID.into()),
+        command: Some("cargo test".into()),
+        shaper: Some("libtest".into()),
+        ..trim("S2", 6, 2000, 200)
+    })
+    .unwrap();
     assert_eq!(count(&t.db(), "trims"), 2);
-    let row: (i64, String, Option<String>, String, String, i64, i64) = Connection::open(t.db()).unwrap()
-        .query_row("SELECT ts, session, agent_id, tool, kind, stored_bytes, view_bytes FROM trims WHERE session = 'S2'", [], |r|
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).unwrap();
+    let row: (i64, String, Option<String>, String, String, i64, i64) = Connection::open(t.db())
+        .unwrap()
+        .query_row("SELECT ts, session, agent_id, tool, kind, stored_bytes, view_bytes FROM trims WHERE session = 'S2'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+        })
+        .unwrap();
     assert_eq!(row, (6, "S2".into(), None, "Bash".into(), "head".into(), 2000, 200));
 }
 
@@ -880,7 +1083,7 @@ fn busy_wait_restarts_its_clock_at_count_zero() {
     let mut w = store::BusyWait::new(store::HOOK_DB_BOUND);
     assert_eq!(w.next(0, t0), Some(ms(1)));
     assert_eq!(w.next(5, t0 + ms(99)), Some(ms(1))); // step 20 ms, 1 ms left
-    // a new busy statement: SQLite sets the count to 0 at each run (sqlite3VdbeExec), so the clock restarts
+                                                     // a new busy statement: SQLite sets the count to 0 at each run (sqlite3VdbeExec), so the clock restarts
     assert_eq!(w.next(0, t0 + ms(500)), Some(ms(1)));
     assert_eq!(w.next(1, t0 + ms(502)), Some(ms(2)));
 }
@@ -1041,7 +1244,7 @@ fn open_bounded_opens_under_a_held_write_lock() {
     drop(Store::open(&t.db()).unwrap());
     let raw = Connection::open(t.db()).unwrap();
     raw.execute_batch("BEGIN IMMEDIATE").unwrap(); // another process holds the write lock
-    // The open takes no write lock, so with bound 0 it still succeeds.
+                                                   // The open takes no write lock, so with bound 0 it still succeeds.
     assert!(Store::open_bounded(&t.db(), Duration::ZERO).is_ok());
     raw.execute_batch("ROLLBACK").unwrap();
 }

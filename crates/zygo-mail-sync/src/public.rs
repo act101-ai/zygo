@@ -12,7 +12,11 @@ use zygo_work::repo::{run_whole, RunError, Whole};
 
 /// S§8.2 step 2: a remote URL mapped to the `https` URL the probe asks, a local path, or a scheme with no `https` form.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Mapped { Https(String), Local, Unknown }
+pub enum Mapped {
+    Https(String),
+    Local,
+    Unknown,
+}
 
 /// S§8.2 step 2: map a remote URL as git reports it to its `https` form; user info and an `ssh` port are dropped.
 pub fn map_url(url: &str) -> Mapped {
@@ -39,7 +43,9 @@ pub fn map_url(url: &str) -> Mapped {
             Mapped::Https(format!("https://{host}/{}", path.trim_start_matches('/')))
         };
     }
-    if let Some(i) = s.find("::") && !s[..i].contains('/') {
+    if let Some(i) = s.find("::")
+        && !s[..i].contains('/')
+    {
         return Mapped::Unknown; // a transport helper, `<transport>::<address>`
     }
     let Some((h, rest)) = s.split_once(':') else { return Mapped::Local };
@@ -98,8 +104,13 @@ pub fn probe_command(https_url: &str, empty_home: &Path) -> Command {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut c = sync_git(empty_home);
     c.args(["-c", "credential.helper=", "-c", "core.askPass=", "ls-remote", "--heads", https_url]);
-    c.env("GIT_CONFIG_GLOBAL", null).env("GIT_CONFIG_SYSTEM", null).env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", empty_home).env("GIT_TERMINAL_PROMPT", "0").env_remove("GIT_ASKPASS").env_remove("SSH_ASKPASS");
+    c.env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_CONFIG_SYSTEM", null)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", empty_home)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS");
     c
 }
 
@@ -169,13 +180,15 @@ const CACHE_SECS: u64 = 3600;
 /// that holds a `State` must load it again after `check`.
 pub fn check(sp: &SyncPaths, urls: &[String], probe: &dyn Probe, clock: &dyn Clock, deadline: Instant) -> Verdict {
     let now = clock.now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let mut keys: Vec<String> = urls.iter()
-        .map(|u| hex::encode(Sha256::digest(scrub_userinfo(u).as_bytes()))).collect();
+    let mut keys: Vec<String> = urls.iter().map(|u| hex::encode(Sha256::digest(scrub_userinfo(u).as_bytes()))).collect();
     keys.sort();
     keys.dedup();
     let state = load(sp);
     if let Ok(Some(c)) = state.as_ref().map(|s| s.public.as_ref())
-        && c.at <= now && now - c.at <= CACHE_SECS && c.url_sha256 == keys {
+        && c.at <= now
+        && now - c.at <= CACHE_SECS
+        && c.url_sha256 == keys
+    {
         match c.verdict.as_str() {
             "public" => return Verdict::Public,
             "private" => return Verdict::Private,

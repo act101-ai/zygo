@@ -10,10 +10,7 @@ fn def(ws: Option<&str>, profiles: &[(&str, &str)]) -> Definition {
         full_ref: Some("refs/remotes/origin/main".into()),
         commit: "a".repeat(40),
         workspace: ws.map(|t| t.as_bytes().to_vec()),
-        profiles: profiles
-            .iter()
-            .map(|(n, t)| (n.to_string(), t.as_bytes().to_vec()))
-            .collect::<BTreeMap<_, _>>(),
+        profiles: profiles.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())).collect::<BTreeMap<_, _>>(),
         ignored: vec![],
     })
     .unwrap()
@@ -30,13 +27,7 @@ fn names(w: &zygo_config::LoadoutWindow) -> Vec<&str> {
 }
 
 fn agent(name: &str, job: &str, pool: bool) -> LoadoutPane {
-    LoadoutPane {
-        kind: "claude-code".into(),
-        name: Some(name.into()),
-        job: Some(job.into()),
-        pool,
-        ..LoadoutPane::default()
-    }
+    LoadoutPane { kind: "claude-code".into(), name: Some(name.into()), job: Some(job.into()), pool, ..LoadoutPane::default() }
 }
 
 #[test]
@@ -65,8 +56,7 @@ fn default_set_from_version_alone() {
 
 #[test]
 fn orchestrator_first_then_byte_order() {
-    let w =
-        window("version = 1\n[members.b]\n[members.a]\n[members.boss]\njob = \"orchestrator\"\n");
+    let w = window("version = 1\n[members.b]\n[members.a]\n[members.boss]\njob = \"orchestrator\"\n");
     assert_eq!(names(&w), ["boss", "a", "b"]);
     assert_eq!(w.layout.as_deref(), Some("main-vertical"));
     assert_eq!(w.name, None);
@@ -81,9 +71,7 @@ fn no_orchestrator_gives_tiled() {
 
 #[test]
 fn set_layout_wins() {
-    let w = window(
-        "version = 1\nlayout = \"even-horizontal\"\n[members.boss]\njob = \"orchestrator\"\n",
-    );
+    let w = window("version = 1\nlayout = \"even-horizontal\"\n[members.boss]\njob = \"orchestrator\"\n");
     assert_eq!(w.layout.as_deref(), Some("even-horizontal"));
     let w = window("version = 1\nlayout = \"main-horizontal\"\n[members.a]\n");
     assert_eq!(w.layout.as_deref(), Some("main-horizontal"));
@@ -136,10 +124,7 @@ fn member_fields_and_unset_defaults() {
 
 #[test]
 fn no_workspace_file_gives_none() {
-    assert_eq!(
-        repo_def::repository_loadout(&def(None, &[("rust", "disabled = [\"design\"]\n")])),
-        None
-    );
+    assert_eq!(repo_def::repository_loadout(&def(None, &[("rust", "disabled = [\"design\"]\n")])), None);
     assert_eq!(repo_def::repository_loadout(&def(None, &[])), None);
 }
 
@@ -154,10 +139,8 @@ fn repository_loadout_passes_the_loadout_check() {
         let panes = l.window[0].pane.len();
         let mut cfg = zygo_config::Config::default();
         cfg.loadout.insert(REPOSITORY_LOADOUT.into(), l);
-        let errors: Vec<_> = zygo_config::check(&cfg)
-            .into_iter()
-            .filter(|v| v.severity == zygo_config::Severity::Error && v.path.starts_with("loadout."))
-            .collect();
+        let errors: Vec<_> =
+            zygo_config::check(&cfg).into_iter().filter(|v| v.severity == zygo_config::Severity::Error && v.path.starts_with("loadout.")).collect();
         assert!(errors.is_empty(), "{panes} panes: {errors:?}");
     }
     assert_eq!(repo_def::repository_loadout(&def(Some(&big), &[])).unwrap().window[0].pane.len(), 32);

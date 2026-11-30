@@ -34,7 +34,11 @@ pub fn slug(name: &str) -> String {
     }
     let s: String = s.trim_matches('-').chars().take(NAME_MAX).collect();
     let s = s.trim_end_matches('-');
-    if s.is_empty() { "ws".to_string() } else { s.to_string() }
+    if s.is_empty() {
+        "ws".to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 /// `slug` when it is free; else the first free `<part>-<n>` for `n` = 2, 3, …, where `part` is the start of `slug`
@@ -190,7 +194,9 @@ fn first_line(text: &str) -> String {
 /// (else `TimedOut`). Every other non-zero exit (also one with another `GIT_ABSENT` phrase) is [`ListError::Failed`]
 /// with the first non-empty line of its stderr, cut to 200 characters ([`first_line`]); a read error, a missing pipe and output that is not UTF-8 are [`ListError::Failed`] with
 /// no text.
-pub fn worktrees(checkout: &Checkout) -> Result<Vec<Worktree>, ListError> { worktrees_with(OsStr::new("git"), checkout) }
+pub fn worktrees(checkout: &Checkout) -> Result<Vec<Worktree>, ListError> {
+    worktrees_with(OsStr::new("git"), checkout)
+}
 
 /// [`worktrees`] with `git` as the program: the seam of a test's failing or missing `git` (FX-25), so no test changes
 /// the `PATH` of its own process. Production calls go through [`worktrees`].

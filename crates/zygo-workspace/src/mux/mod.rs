@@ -22,20 +22,18 @@ pub mod testing {
         let p = program.display();
         match Tmux::new(program.to_path_buf(), None).version() {
             Ok(v) if v >= MIN_VERSION => Ok(program.to_path_buf()),
-            Ok((major, minor)) => {
-                Err(format!("{p} is tmux {major}.{minor}; the minimum is {}.{}", MIN_VERSION.0, MIN_VERSION.1))
-            }
+            Ok((major, minor)) => Err(format!("{p} is tmux {major}.{minor}; the minimum is {}.{}", MIN_VERSION.0, MIN_VERSION.1)),
             Err(MuxError::Spawn { message }) => Err(format!("{p}: cannot run: {message}")),
-            Err(MuxError::Failed { message }) if message.starts_with("unknown tmux version: ") => {
-                Err(format!("{p}: {message}"))
-            }
+            Err(MuxError::Failed { message }) if message.starts_with("unknown tmux version: ") => Err(format!("{p}: {message}")),
             Err(e) => Err(format!("{p}: tmux -V failed: {e}")),
         }
     }
 
     /// The tmux tests run on unix only (W3 D15).
     #[cfg(not(unix))]
-    pub fn tmux_gate(_program: &Path) -> Result<PathBuf, String> { Err("tmux tests run on unix only".into()) }
+    pub fn tmux_gate(_program: &Path) -> Result<PathBuf, String> {
+        Err("tmux tests run on unix only".into())
+    }
 
     /// Writes the skip line. `write_all` on stderr, not `eprintln!`, because the test harness captures only the print
     /// macros.
@@ -75,7 +73,9 @@ pub mod testing {
     }
 
     #[cfg(not(unix))]
-    fn runnable(p: &Path) -> bool { p.is_file() }
+    fn runnable(p: &Path) -> bool {
+        p.is_file()
+    }
 
     /// A private tmux server for one test (W§19, W3 D11): its own mode-0700 folder in `/tmp`, the socket `<dir>/s`,
     /// and a wrapper `<dir>/tmux` that passes `-S <socket> -f /dev/null`. No call reaches the default server.
@@ -120,14 +120,9 @@ pub mod testing {
             let socket = dir.join("s");
             assert!(socket.as_os_str().len() <= 100, "PrivateServer::start: socket path {} is too long", socket.display());
             let wrapper = dir.join("tmux");
-            let body = format!(
-                "#!/bin/sh\nexec '{}' -S '{}' -f /dev/null \"$@\"\n",
-                program.display(),
-                socket.display()
-            );
+            let body = format!("#!/bin/sh\nexec '{}' -S '{}' -f /dev/null \"$@\"\n", program.display(), socket.display());
             std::fs::write(&wrapper, body).expect("PrivateServer::start: write the wrapper");
-            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
-                .expect("PrivateServer::start: chmod the wrapper");
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).expect("PrivateServer::start: chmod the wrapper");
             let server = PrivateServer { dir, socket, program, wrapper };
 
             // The wrapper was just written: another thread's fork can still hold it open for writing (ETXTBSY).
@@ -148,16 +143,24 @@ pub mod testing {
         }
 
         /// The socket path, `<dir>/s`.
-        pub fn socket(&self) -> &Path { &self.socket }
+        pub fn socket(&self) -> &Path {
+            &self.socket
+        }
 
         /// The real tmux program.
-        pub fn program(&self) -> &Path { &self.program }
+        pub fn program(&self) -> &Path {
+            &self.program
+        }
 
         /// The wrapper `<dir>/tmux`, which passes `-S <socket> -f /dev/null`.
-        pub fn wrapper(&self) -> &Path { &self.wrapper }
+        pub fn wrapper(&self) -> &Path {
+            &self.wrapper
+        }
 
         /// `Tmux::new(wrapper, Some(socket))`.
-        pub fn tmux(&self) -> Tmux { Tmux::new(self.wrapper.clone(), Some(self.socket.clone())) }
+        pub fn tmux(&self) -> Tmux {
+            Tmux::new(self.wrapper.clone(), Some(self.socket.clone()))
+        }
 
         /// Runs the real program with `-S <socket> -f /dev/null -u` and `LC_ALL=C`, bounded. Exit 0 gives stdout
         /// with trailing white space removed; other results are classified as the trait's calls are.
@@ -288,9 +291,7 @@ pub(crate) fn check_pane(pane: &str) -> Result<(), MuxError> {
 /// `Err(Failed)` unless `name` is a tmux option, hook or environment name that tmux cannot read as a flag: not empty,
 /// not starting with `-`, and only `[A-Za-z0-9_@-]` (W3 round 2 M2).
 pub(crate) fn check_name(name: &str) -> Result<(), MuxError> {
-    let ok = !name.is_empty()
-        && !name.starts_with('-')
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@' | b'-'));
+    let ok = !name.is_empty() && !name.starts_with('-') && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@' | b'-'));
     if !ok {
         return Err(MuxError::Failed { message: format!("invalid tmux option or environment name: {name:?}") });
     }
@@ -307,10 +308,14 @@ pub(crate) fn check_session(session: &str) -> Result<(), MuxError> {
 }
 
 /// The exact target of a session: `=<session>:`.
-pub fn session_target(session: &str) -> String { format!("={session}:") }
+pub fn session_target(session: &str) -> String {
+    format!("={session}:")
+}
 
 /// The exact target of a window: `=<session>:<window>`.
-pub fn window_target(session: &str, window: u32) -> String { format!("={session}:{window}") }
+pub fn window_target(session: &str, window: u32) -> String {
+    format!("={session}:{window}")
+}
 
 /// The terminal multiplexer operations of W§7.4, W§8 and W§9 (W§13). Every call except `attach` has the bound
 /// [`BOUND`]. A session argument is a session name; the implementation makes the exact target.
@@ -428,7 +433,9 @@ pub enum SessionAnswer {
     /// tmux said explicitly that the session or its server is gone ([`is_gone_message`]).
     Gone,
     /// Any other tmux error: a timeout, a permission error, a spawn error or another message.
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 /// The error of a tmux call (W3 D1).
@@ -447,19 +454,22 @@ pub enum MuxError {
 }
 
 impl MuxError {
-    pub fn is_gone(&self) -> bool { matches!(self, MuxError::Gone { .. }) }
+    pub fn is_gone(&self) -> bool {
+        matches!(self, MuxError::Gone { .. })
+    }
 
     /// A `Failed` error whose message holds `no space for` (a split that does not fit).
-    pub fn is_no_space(&self) -> bool { matches!(self, MuxError::Failed { message } if message.contains("no space for")) }
+    pub fn is_no_space(&self) -> bool {
+        matches!(self, MuxError::Failed { message } if message.contains("no space for"))
+    }
 }
 
 impl std::fmt::Display for MuxError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            MuxError::Gone { message }
-            | MuxError::NoTarget { message }
-            | MuxError::Failed { message }
-            | MuxError::Spawn { message } => f.write_str(message),
+            MuxError::Gone { message } | MuxError::NoTarget { message } | MuxError::Failed { message } | MuxError::Spawn { message } => {
+                f.write_str(message)
+            }
             MuxError::TimedOut => write!(f, "tmux timed out after {} s", BOUND.as_secs()),
         }
     }
@@ -477,8 +487,7 @@ pub fn is_gone_message(stderr: &str) -> bool {
         || l.starts_with("no server running on ")
         || l == "server exited unexpectedly"
         || l == "no current target"
-        || (l.starts_with("error connecting to ")
-            && (l.ends_with(" (No such file or directory)") || l.ends_with(" (Connection refused)")))
+        || (l.starts_with("error connecting to ") && (l.ends_with(" (No such file or directory)") || l.ends_with(" (Connection refused)")))
 }
 
 /// Whether the first line of tmux's stderr says that a window or pane does not exist (W3 D1).
@@ -734,7 +743,9 @@ pub const UNSAFE_PATH_MESSAGE: &str =
 pub struct UnsafePath;
 
 impl std::fmt::Display for UnsafePath {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(UNSAFE_PATH_MESSAGE) }
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(UNSAFE_PATH_MESSAGE)
+    }
 }
 
 impl std::error::Error for UnsafePath {}
@@ -749,17 +760,16 @@ pub fn check_path(path: &Path) -> Result<&str, UnsafePath> {
 }
 
 /// Doubles each `#`, so tmux reads the value as literal text and expands no format in it (AU55, W-C8).
-pub fn format_escape(s: &str) -> String { s.replace('#', "##") }
+pub fn format_escape(s: &str) -> String {
+    s.replace('#', "##")
+}
 
 /// The tmux hook command of AU54: `run-shell -b "'<zygo>' ws snapshot --ws-id <id> --event <event>"`, with each `#`
 /// of the path doubled. `Err(UnsafePath)` also when `ws_id` fails `identity::valid_ws_id` or `event` is not a tmux
 /// hook name (`[a-z-]+`), because either one would be unquoted inside the command (W3 round 2 M7; checked in every
 /// build).
 pub fn hook_command(zygo: &Path, ws_id: &str, event: &str) -> Result<String, UnsafePath> {
-    if !crate::identity::valid_ws_id(ws_id)
-        || event.is_empty()
-        || !event.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
-    {
+    if !crate::identity::valid_ws_id(ws_id) || event.is_empty() || !event.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
         return Err(UnsafePath);
     }
     let path = check_path(zygo)?;

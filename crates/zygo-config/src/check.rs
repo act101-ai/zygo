@@ -6,7 +6,10 @@ use zygo_core::ClientSpec;
 
 use crate::layers::{join, seg};
 use crate::profile::valid_name;
-use crate::schema::{kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_passthrough, takes_pool, valid_mail_host, valid_sync_branch, BUILTIN_LOADOUT, Config, KeyRef, JOBS, LOADOUT_KINDS, Reasoning, REPOSITORY_LOADOUT, STATUSLINE_STYLES};
+use crate::schema::{
+    kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_passthrough, takes_pool, valid_mail_host, valid_sync_branch,
+    Config, KeyRef, Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT, STATUSLINE_STYLES,
+};
 
 const MAIL_HOST_FORM: &str = "must match ^[a-z0-9][a-z0-9-]{0,31}$";
 const MAIL_SYNC_FORM: &str = "must match ^zygo/[a-z0-9][a-z0-9-]{0,31}$";
@@ -38,7 +41,13 @@ const BAD_RATE: &str = "must be a finite number >= 0";
 
 /// The keys of one price tier whose rate `config check` refuses: negative, NaN or infinite (AU32).
 fn bad_rates(input: f64, output: f64, cache_read: f64, cache_write: f64, cache_write_5m: Option<f64>) -> impl Iterator<Item = &'static str> {
-    let rates = [("input", Some(input)), ("output", Some(output)), ("cache_read", Some(cache_read)), ("cache_write", Some(cache_write)), ("cache_write_5m", cache_write_5m)];
+    let rates = [
+        ("input", Some(input)),
+        ("output", Some(output)),
+        ("cache_read", Some(cache_read)),
+        ("cache_write", Some(cache_write)),
+        ("cache_write_5m", cache_write_5m),
+    ];
     rates.into_iter().filter(|(_, r)| r.is_some_and(|r| !r.is_finite() || r < 0.0)).map(|(k, _)| k)
 }
 

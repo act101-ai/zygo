@@ -13,9 +13,16 @@ use zygo_workspace::state::{PaneKind, StateError, Store};
 const ID: &str = "0123456789abcdef";
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 fn agent(id: &str) -> Agent {

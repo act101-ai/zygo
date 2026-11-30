@@ -56,7 +56,13 @@ impl McpCtx {
     pub fn resolve(agent: Agent, paths: &Paths, repo: Option<PathBuf>, session_dir: Option<SessionDir>) -> anyhow::Result<McpCtx> {
         Self::resolve_with(agent, paths, repo, session_dir, &mut std::io::stderr())
     }
-    pub fn resolve_with(agent: Agent, paths: &Paths, repo: Option<PathBuf>, session_dir: Option<SessionDir>, warn: &mut dyn Write) -> anyhow::Result<McpCtx> {
+    pub fn resolve_with(
+        agent: Agent,
+        paths: &Paths,
+        repo: Option<PathBuf>,
+        session_dir: Option<SessionDir>,
+        warn: &mut dyn Write,
+    ) -> anyhow::Result<McpCtx> {
         let merged = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo, team: None })?;
         let mut features = merged.config.features.clone();
         if let Some(d) = &session_dir {

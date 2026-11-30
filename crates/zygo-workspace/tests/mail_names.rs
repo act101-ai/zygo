@@ -10,7 +10,7 @@ use zygo_config::MailConfig;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_workspace::mail::names::{members, resolve, sender, Target};
-use zygo_workspace::mail::{mail_dir, send, MailError, Message, Refused, Sent, SendReport, BODY_MAX, SUBJECT_MAX};
+use zygo_workspace::mail::{mail_dir, send, MailError, Message, Refused, SendReport, Sent, BODY_MAX, SUBJECT_MAX};
 use zygo_workspace::state::{MemberRecord, Phase, Store, Workspace};
 
 const ID: &str = "0123456789abcdef";
@@ -21,18 +21,33 @@ const BAD: &str = "kbad22222";
 /// 2023-11-14T22:13:20Z.
 const T0: u64 = 1_700_000_000;
 
-fn at(s: u64) -> SystemTime { UNIX_EPOCH + Duration::from_secs(s) }
-fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+fn at(s: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(s)
 }
-fn t(key: &str, name: Option<&str>) -> Target { Target { key: key.into(), name: name.map(String::from) } }
+fn paths(p: &Path) -> Paths {
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
+}
+fn t(key: &str, name: Option<&str>) -> Target {
+    Target { key: key.into(), name: name.map(String::from) }
+}
 /// Identity fields as tests/state.rs:20-24, so `Store::update` accepts it. `BAD` stores a name that fails AU84.
 fn ws() -> Workspace {
     let mut ws = Workspace::new(ID);
-    ws.name = "app".into(); ws.common_dir = "/srv/app/.git".into(); ws.main_root = "/srv/app".into();
-    ws.tmux_session = "zygo-app".into(); ws.loadout = "solo".into(); ws.phase = Phase::Up;
+    ws.name = "app".into();
+    ws.common_dir = "/srv/app/.git".into();
+    ws.main_root = "/srv/app".into();
+    ws.tmux_session = "zygo-app".into();
+    ws.loadout = "solo".into();
+    ws.phase = Phase::Up;
     for (k, n) in [(LEAD, Some("lead")), (ELENA, Some("elena")), (ANON, None), (BAD, Some("Bad_Name"))] {
         let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         m.name = n.map(String::from);
@@ -43,16 +58,22 @@ fn ws() -> Workspace {
 /// Writes `w` as the state of workspace `ID` and returns it: `send` reads the member records from the state under
 /// `mail/lock` (M§5 P1, FX-13), so the fixture is stored before each send.
 fn stored_as(p: &Paths, w: Workspace) -> Workspace {
-    Store::open(p, ID).update(Duration::from_secs(5), &mut |s| { *s = w.clone(); Ok(()) }).unwrap();
+    Store::open(p, ID)
+        .update(Duration::from_secs(5), &mut |s| {
+            *s = w.clone();
+            Ok(())
+        })
+        .unwrap();
     w
 }
 /// [`stored_as`] with [`ws`].
-fn stored(p: &Paths) -> Workspace { stored_as(p, ws()) }
+fn stored(p: &Paths) -> Workspace {
+    stored_as(p, ws())
+}
 /// The names in `mail/`: a send takes `mail/lock` before it resolves `to`, so `mail/` holds `lock` and no maildir
 /// when nothing was delivered.
 fn mail_entries(p: &Paths) -> Vec<String> {
-    let mut v: Vec<String> =
-        fs::read_dir(mail_dir(p, ID)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let mut v: Vec<String> = fs::read_dir(mail_dir(p, ID)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     v.sort();
     v
 }
@@ -67,11 +88,17 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for e in fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
-        if p.is_dir() { out.extend(files(&p)) } else { out.push(p) }
+        if p.is_dir() {
+            out.extend(files(&p))
+        } else {
+            out.push(p)
+        }
     }
     out
 }
-fn holds(p: &Path, marker: &str) -> bool { String::from_utf8_lossy(&fs::read(p).unwrap_or_default()).contains(marker) }
+fn holds(p: &Path, marker: &str) -> bool {
+    String::from_utf8_lossy(&fs::read(p).unwrap_or_default()).contains(marker)
+}
 
 #[test]
 fn members_lists_every_member_in_key_order() {

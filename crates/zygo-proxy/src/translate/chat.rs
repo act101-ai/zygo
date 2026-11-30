@@ -5,8 +5,7 @@ use zygo_config::Dialect;
 
 use super::sse::CALLS_DROPPED;
 use super::{
-    chat_stop, copy, input_of, json_schema, message, messages, parts, s, system, texts, tool_choice, tools, usage_of, Choice, Drops,
-    Part, Target,
+    chat_stop, copy, input_of, json_schema, message, messages, parts, s, system, texts, tool_choice, tools, usage_of, Choice, Drops, Part, Target,
 };
 use crate::errors::ZygoError;
 

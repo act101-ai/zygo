@@ -145,7 +145,8 @@ fn serve_cfg(url: &str) -> String {
 
 #[test]
 #[ignore = "timing: the 10/30 s team-server client timeouts in the zygo binary"]
-fn doctor_reports_server_reachability() { // §17
+fn doctor_reports_server_reachability() {
+    // §17
     let h = Home::new();
     let (s, alice) = server("");
     let url = s.h.url().to_string();
@@ -159,7 +160,8 @@ fn doctor_reports_server_reachability() { // §17
 } // mutation: the bare url kept
 
 #[test]
-fn doctor_prints_the_server_url_without_userinfo() { // N5 (round 2), U1 (round 3)
+fn doctor_prints_the_server_url_without_userinfo() {
+    // N5 (round 2), U1 (round 3)
     let h = Home::new();
     let userinfo = ["n37user", "n37pass"].join(":");
     let rule = "not allowed: the URL must not hold a user name or password (C8)";
@@ -175,7 +177,8 @@ fn doctor_prints_the_server_url_without_userinfo() { // N5 (round 2), U1 (round 
 } // mutation: the url printed as configured
 
 #[test]
-fn doctor_prints_no_part_of_a_server_url_that_does_not_parse() { // U2 (round 3)
+fn doctor_prints_no_part_of_a_server_url_that_does_not_parse() {
+    // U2 (round 3)
     let h = Home::new();
     let userinfo = ["n37user", "n37pass"].join(":");
     h.config(&format!("[server]\nurl = \"http://{userinfo}@127.0.0.1:99999/\"\n"));
@@ -186,7 +189,8 @@ fn doctor_prints_no_part_of_a_server_url_that_does_not_parse() { // U2 (round 3)
 
 #[test]
 #[ignore = "timing: the 10/30 s team-server client timeouts in the zygo binary"]
-fn usage_sync_replaces_pending_rows() { // §14, B2, R5
+fn usage_sync_replaces_pending_rows() {
+    // §14, B2, R5
     let h = Home::new();
     let (s, alice) = server("");
     h.config(&serve_cfg(s.h.url().as_str()));
@@ -218,10 +222,12 @@ fn usage_sync_replaces_pending_rows() { // §14, B2, R5
 
 #[test]
 #[ignore = "timing: the 10/30 s team-server client timeouts in the zygo binary"]
-fn setting_verbs_read_the_team_layer() { // §6.1 layer 7 owner note, N30 and N49 notes
-    let a = "[[marketplace]]\nname = \"team\"\nsource = \"github:example/agent-plugins\"\nref = \"v1.4.0\"\ncommit = \"COMMIT\"\nrequired = [\"lint\"]\n\
+fn setting_verbs_read_the_team_layer() {
+    // §6.1 layer 7 owner note, N30 and N49 notes
+    let a =
+        "[[marketplace]]\nname = \"team\"\nsource = \"github:example/agent-plugins\"\nref = \"v1.4.0\"\ncommit = \"COMMIT\"\nrequired = [\"lint\"]\n\
              [features]\nresults = true\ncompact_tool = true\n[features.redaction]\ncontent = true\n[guards]\nclaims = \"enforce\"\n"
-        .replace("COMMIT", &"4f2c".repeat(10));
+            .replace("COMMIT", &"4f2c".repeat(10));
     let h = Home::new();
     let (s, alice) = server(&a);
     h.config(&serve_cfg(s.h.url().as_str()));
@@ -254,7 +260,8 @@ fn setting_verbs_read_the_team_layer() { // §6.1 layer 7 owner note, N30 and N4
 
 #[test]
 #[ignore = "timing: the 10/30 s team-server client timeouts in the zygo binary"]
-fn marketplace_reads_the_team_layer() { // S2 (round 2), D11, N40.md:102
+fn marketplace_reads_the_team_layer() {
+    // S2 (round 2), D11, N40.md:102
     let a = "[[marketplace]]\nname = \"team\"\nsource = \"github:example/agent-plugins\"\nref = \"v1.4.0\"\ncommit = \"COMMIT\"\n"
         .replace("COMMIT", &"4f2c".repeat(10));
     let h = Home::new();
@@ -270,7 +277,8 @@ fn marketplace_reads_the_team_layer() { // S2 (round 2), D11, N40.md:102
 } // mutation: `marketplace::verb` passes `None` → `team` not listed, remove says "is not configured"
 
 #[test]
-fn verbs_in_a_session_read_the_team_file() { // team-file decision
+fn verbs_in_a_session_read_the_team_file() {
+    // team-file decision
     let h = Home::new();
     let dir = h.path().join("s/01TESTSESSION");
     std::fs::create_dir_all(&dir).unwrap();
@@ -288,7 +296,8 @@ fn verbs_in_a_session_read_the_team_file() { // team-file decision
 
 #[test]
 #[ignore = "timing: the 10/30 s team-server client timeouts in the zygo binary"]
-fn profile_reads_the_team_layer() { // N62, §14 note (N37 review), §6.1 layer 2
+fn profile_reads_the_team_layer() {
+    // N62, §14 note (N37 review), §6.1 layer 2
     let h = Home::new();
     let (s, alice) = server("[profile.teamp]\nprompt = \"T\"\n");
     h.config(&serve_cfg(s.h.url().as_str()));
@@ -297,7 +306,7 @@ fn profile_reads_the_team_layer() { // N62, §14 note (N37 review), §6.1 layer 
     let (code, stdout, stderr) = out(&zygo(h.path(), &["profile", "show", "teamp"], Some(&alice)));
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.starts_with("profile teamp (team)\n") && stdout.contains("prompt = \"T\""), "{stdout}");
-    let (wrong, _) = new_token();                                        // a token the server does not know: 401
+    let (wrong, _) = new_token(); // a token the server does not know: 401
     let (code, stdout, stderr) = out(&zygo(h.path(), &["profile", "list"], Some(&wrong)));
     assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
     assert!(stderr.starts_with("zygo profile: team config refused: "), "{stderr}");
@@ -310,26 +319,25 @@ fn profile_reads_the_team_layer() { // N62, §14 note (N37 review), §6.1 layer 
 
 #[test]
 #[ignore = "timing: the 10/30 s team-server client timeouts in the zygo binary"]
-fn config_reads_the_team_layer() { // N62, §6.1 (`zygo config show` prints each key's source layer), controller N62-3
+fn config_reads_the_team_layer() {
+    // N62, §6.1 (`zygo config show` prints each key's source layer), controller N62-3
     let h = Home::new();
     let (s, alice) = server("[guards]\nclaims = \"enforce\"\n");
     h.config(&serve_cfg(s.h.url().as_str()));
     let team_line = "guards.claims = \"enforce\"  # team";
     let local = |stdout: &str| stdout.lines().any(|l| l.starts_with("guards.claims = ") && l.ends_with("  # builtin"));
-    let not_read = |stderr: &str, why: &str| {
-        stderr.lines().count() == 1 && stderr.starts_with(&format!("zygo config: team layer not read: {why}"))
-    };
+    let not_read = |stderr: &str, why: &str| stderr.lines().count() == 1 && stderr.starts_with(&format!("zygo config: team layer not read: {why}"));
     let (code, stdout, stderr) = out(&zygo(h.path(), &["config", "show"], Some(&alice)));
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.lines().any(|l| l == team_line), "{stdout}");
     let (code, stdout, stderr) = out(&zygo(h.path(), &["config", "show", "--layer", "team"], Some(&alice)));
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.lines().any(|l| l == team_line), "{stdout}");
-    let (wrong, _) = new_token();                                        // refused: 401
+    let (wrong, _) = new_token(); // refused: 401
     let (code, stdout, stderr) = out(&zygo(h.path(), &["config", "show"], Some(&wrong)));
     assert_eq!(code, Some(0), "{stderr}");
     assert!(local(&stdout) && not_read(&stderr, "team config refused: "), "{stdout}{stderr}");
-    let (code, stdout, stderr) = out(&zygo(h.path(), &["config", "show"], None));   // no team token
+    let (code, stdout, stderr) = out(&zygo(h.path(), &["config", "show"], None)); // no team token
     assert_eq!(code, Some(0), "{stderr}");
     assert!(local(&stdout) && not_read(&stderr, "serve mode needs a team token"), "{stdout}{stderr}");
     s.h.shutdown();
@@ -348,9 +356,11 @@ fn config_reads_the_team_layer() { // N62, §6.1 (`zygo config show` prints each
 
 #[test]
 #[ignore = "timing: the 10/30 s team-server client timeouts in the zygo binary"]
-fn doctor_reports_the_team_layer() { // N62, §17 `zygo doctor`, §6.1 (the server's catalog is authoritative)
-    let team = "[[marketplace]]\nname = \"team\"\nsource = \"github:example/agent-plugins\"\nref = \"v1.4.0\"\ncommit = \"COMMIT\"\nrequired = [\"lint\"]\n"
-        .replace("COMMIT", &"4f2c".repeat(10));
+fn doctor_reports_the_team_layer() {
+    // N62, §17 `zygo doctor`, §6.1 (the server's catalog is authoritative)
+    let team =
+        "[[marketplace]]\nname = \"team\"\nsource = \"github:example/agent-plugins\"\nref = \"v1.4.0\"\ncommit = \"COMMIT\"\nrequired = [\"lint\"]\n"
+            .replace("COMMIT", &"4f2c".repeat(10));
     let own = "[[model]]\nid = \"m1\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\", \"high\"]\ncontext_window = 200000\nmax_output_tokens = 64000\n\
                [[model.provider]]\nname = \"n62own\"\nbase_url = \"https://p.example.invalid\"\nupstream_model = \"u\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_N62_KEY\"\n";
     let local_line = "provider n62own: env:ZYGO_N62_KEY unset";
@@ -361,7 +371,7 @@ fn doctor_reports_the_team_layer() { // N62, §17 `zygo doctor`, §6.1 (the serv
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.lines().any(|l| l == "plugin team:lint: not in store; run zygo plugins sync"), "{stdout}");
     assert!(!stdout.lines().any(|l| l.starts_with("provider ")), "the server holds the provider keys: {stdout}");
-    let (wrong, _) = new_token();                                        // refused: 401
+    let (wrong, _) = new_token(); // refused: 401
     let (code, stdout, stderr) = out(&zygo(h.path(), &["doctor"], Some(&wrong)));
     assert_eq!(code, Some(0), "doctor reports, it does not exit 1: {stderr}");
     assert!(stderr.lines().count() == 1 && stderr.starts_with("zygo doctor: team config refused: "), "{stderr}");
@@ -390,7 +400,11 @@ fn refusing(body: &'static str) -> String {
                     Ok(n) => buf.extend_from_slice(&chunk[..n]),
                 }
             }
-            let _ = write!(s, "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = write!(
+                s,
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
         }
     });
     url
@@ -398,7 +412,8 @@ fn refusing(body: &'static str) -> String {
 
 #[test]
 #[ignore = "timing: the 10/30 s team-server client timeouts in the zygo binary"]
-fn server_error_text_prints_as_one_line() { // N62 K1
+fn server_error_text_prints_as_one_line() {
+    // N62 K1
     let h = Home::new();
     h.config(&serve_cfg(&refusing(r#"{"error":{"message":"x\nzygo config: forged\u001b[2J"}}"#)));
     let (token, _) = new_token();
@@ -413,15 +428,22 @@ fn server_error_text_prints_as_one_line() { // N62 K1
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").env("GIT_CONFIG_GLOBAL", NULL).env("GIT_CONFIG_NOSYSTEM", "1")
+    let out = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", NULL)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"])
-        .arg("-C").arg(dir).args(args).output().unwrap();
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[test]
 #[ignore = "timing: the 10/30 s team-server client timeouts in the zygo binary"]
-fn status_reads_the_team_layer() { // N66, §14 note 2026-11-19 (every config-reading verb), §13.5 (`zygo status` prints the repo policy)
+fn status_reads_the_team_layer() {
+    // N66, §14 note 2026-11-19 (every config-reading verb), §13.5 (`zygo status` prints the repo policy)
     const FLOOR: &str = "[guards]\nmin_level = \"enforce\"\n";
     let levels = "@main (claims enforce, scope enforce, navigation enforce, output enforce, trailers enforce, repeat monitor, dispositions enforce)";
     let h = Home::new();
@@ -449,8 +471,7 @@ fn status_reads_the_team_layer() { // N66, §14 note 2026-11-19 (every config-re
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("team.toml"), FLOOR).unwrap();
     let in_session = || {
-        command(h.path(), &["status"], None).env("PATH", &path).env("ZYGO_SESSION_DIR", &dir).env("ZYGO_SESSION", "01TESTSESSION")
-            .output().unwrap()
+        command(h.path(), &["status"], None).env("PATH", &path).env("ZYGO_SESSION_DIR", &dir).env("ZYGO_SESSION", "01TESTSESSION").output().unwrap()
     };
     let line = policy(&in_session());
     assert!(line.ends_with(levels), "{line}");
@@ -458,7 +479,10 @@ fn status_reads_the_team_layer() { // N66, §14 note 2026-11-19 (every config-re
     std::fs::write(dir.join("team.toml"), "[guards]\nclaims = \"notify\"\n").unwrap();
     std::fs::write(dir.join("overrides.json"), r#"{"guards": {"claims": "monitor", "scope": "enforce"}}"#).unwrap();
     let line = policy(&in_session());
-    assert!(line.ends_with("(claims notify, scope enforce, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce)"), "{line}");
+    assert!(
+        line.ends_with("(claims notify, scope enforce, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce)"),
+        "{line}"
+    );
     std::fs::remove_file(dir.join("team.toml")).unwrap();
     std::fs::create_dir(dir.join("team.toml")).unwrap();
     let (code, _, stderr) = out(&in_session());
@@ -468,7 +492,8 @@ fn status_reads_the_team_layer() { // N66, §14 note 2026-11-19 (every config-re
   // local config (→ 0); in a session the team fetched from the server (→ token refusal, exit 1, no policy line)
 
 #[test]
-fn status_and_help_escape_the_profile_name() { // N66 J2: a `team.toml` the agent wrote cannot print terminal control codes
+fn status_and_help_escape_the_profile_name() {
+    // N66 J2: a `team.toml` the agent wrote cannot print terminal control codes
     let (esc, bel) = (char::from(0x1b), char::from(0x07));
     let h = Home::new();
     let dir = h.path().join("s/01TESTSESSION");

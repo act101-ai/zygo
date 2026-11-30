@@ -21,8 +21,18 @@ fn clone_url_accepts_the_four_spec_forms() {
 
 #[test]
 fn clone_url_refuses_everything_else() {
-    for s in ["ext::sh -c id", "--upload-pack=x", "-oProxyCommand=x", "relative/path", "http://example.invalid/x",
-        "git+file:///tmp/x", "github:a/b/c", "github:-a/b", "github:--upload-pack=x/y", ""] {
+    for s in [
+        "ext::sh -c id",
+        "--upload-pack=x",
+        "-oProxyCommand=x",
+        "relative/path",
+        "http://example.invalid/x",
+        "git+file:///tmp/x",
+        "github:a/b/c",
+        "github:-a/b",
+        "github:--upload-pack=x/y",
+        "",
+    ] {
         assert!(clone_url(s).is_err(), "{s:?}");
     }
 }
@@ -91,7 +101,9 @@ fn group_gone(pgid: i32) {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         let r = unsafe { libc::kill(-pgid, 0) };
-        if r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { return; }
+        if r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            return;
+        }
         assert!(Instant::now() < end, "process group {pgid} still has members");
         std::thread::yield_now();
     }
@@ -117,8 +129,14 @@ fn git_command_sets_the_lfs_and_submodule_overrides() {
     let fx = Fx::new();
     let c = git_command(&fx.0);
     let args: Vec<&OsStr> = c.get_args().collect();
-    for v in ["filter.lfs.process=", "filter.lfs.smudge=", "filter.lfs.clean=", "filter.lfs.required=false",
-        "submodule.recurse=false", "core.fsmonitor=false"] {
+    for v in [
+        "filter.lfs.process=",
+        "filter.lfs.smudge=",
+        "filter.lfs.clean=",
+        "filter.lfs.required=false",
+        "submodule.recurse=false",
+        "core.fsmonitor=false",
+    ] {
         assert!(args.windows(2).any(|w| w[0] == "-c" && w[1] == v), "-c {v} in {args:?}");
     }
     let envs: HashMap<&OsStr, Option<&OsStr>> = c.get_envs().collect();
@@ -178,7 +196,9 @@ mod approvals {
     use super::*;
     use zygo_plugins::approve::*;
 
-    fn d() -> String { "a".repeat(64) }
+    fn d() -> String {
+        "a".repeat(64)
+    }
 
     #[test]
     fn approval_roundtrip() {
@@ -206,8 +226,8 @@ mod approvals {
         let text = std::fs::read_to_string(&file).unwrap();
         assert_eq!(text.matches("[[approval]]").count(), 2, "{text}");
         assert!(text.starts_with("# mine\n"), "{text}");
-        let mut names: Vec<String> = std::fs::read_dir(fx.path("data")).unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> =
+            std::fs::read_dir(fx.path("data")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["approvals.toml", "approvals.toml.lock"]);
     }
@@ -242,8 +262,12 @@ mod selecting {
     use zygo_plugins::approve::PreApproval;
     use zygo_plugins::select::*;
 
-    fn id(s: &str) -> PluginId { s.parse().unwrap() }
-    fn ids(v: &[&str]) -> BTreeSet<PluginId> { v.iter().map(|s| id(s)).collect() }
+    fn id(s: &str) -> PluginId {
+        s.parse().unwrap()
+    }
+    fn ids(v: &[&str]) -> BTreeSet<PluginId> {
+        v.iter().map(|s| id(s)).collect()
+    }
 
     #[test]
     fn selection_order_is_default_then_user_then_profile() {
@@ -330,8 +354,11 @@ mod selecting {
         let fx = Fx::new();
         let cfg = real(&fx, Some("[[marketplace]]\nname = \"act101\"\nsource = \"github:other/x\"\nref = \"v9\"\n"));
         assert_eq!(cfg.config.marketplaces[0].source, "github:act101-ai/act101");
-        assert!(cfg.warnings.contains(&"config: user marketplace[0]: a user entry cannot change the built-in source; ignored".to_string()),
-            "{:?}", cfg.warnings);
+        assert!(
+            cfg.warnings.contains(&"config: user marketplace[0]: a user entry cannot change the built-in source; ignored".to_string()),
+            "{:?}",
+            cfg.warnings
+        );
         let fx = Fx::new();
         let cfg = real(&fx, Some("[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v9\"\n"));
         let m = &cfg.config.marketplaces[0];
@@ -371,8 +398,7 @@ mod selecting {
         let team = mp("team", "/x", "v1", None, &[]) + "required = [\"p\"]\n";
         let cfg = merged(&fx, "# mine\n", Some(&team));
         let file = paths(&fx).config_file;
-        assert_eq!(set_enabled(&file, &cfg, &id("team:p"), false).unwrap_err().to_string(),
-            "refused: team:p is required by the team config");
+        assert_eq!(set_enabled(&file, &cfg, &id("team:p"), false).unwrap_err().to_string(), "refused: team:p is required by the team config");
         assert_eq!(set_enabled(&file, &cfg, &id("nope:p"), true).unwrap_err().to_string(), "marketplace nope is not configured");
         for bad in ["a", "a:b:c", "A:b", ":b"] {
             assert_eq!(bad.parse::<PluginId>().unwrap_err().to_string(), "plugin id must be <marketplace>:<plugin>", "{bad}");
@@ -390,7 +416,9 @@ mod storing {
 
     const MIB: usize = 1_048_576;
 
-    fn none() -> HashMap<String, String> { HashMap::new() }
+    fn none() -> HashMap<String, String> {
+        HashMap::new()
+    }
 
     /// A plugin without code under `fx/<at>`.
     fn plain(fx: &Fx, at: &str) -> PathBuf {
@@ -407,7 +435,9 @@ mod storing {
         (dir, r)
     }
 
-    fn root(fx: &Fx) -> PathBuf { fx.path("store") }
+    fn root(fx: &Fx) -> PathBuf {
+        fx.path("store")
+    }
 
     /// Stages and swaps in the fixture plugin; returns its entry.
     fn install(fx: &Fx, dir: &Path, copied: &[String]) -> StoredEntry {
@@ -418,9 +448,15 @@ mod storing {
 
     /// Every name under `dir` (recursive), `/`-separated and relative.
     fn tree(dir: &Path) -> Vec<String> {
-        if !dir.exists() { return vec![]; }
-        walkdir::WalkDir::new(dir).min_depth(1).into_iter().flatten()
-            .map(|e| e.path().strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/")).collect()
+        if !dir.exists() {
+            return vec![];
+        }
+        walkdir::WalkDir::new(dir)
+            .min_depth(1)
+            .into_iter()
+            .flatten()
+            .map(|e| e.path().strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/"))
+            .collect()
     }
 
     fn no_entry(fx: &Fx) {
@@ -519,7 +555,9 @@ mod storing {
         no_entry(&fx);
         std::fs::remove_file(dir.join("skills/hello/big.txt")).unwrap();
         let base: usize = r.copied.iter().map(|c| std::fs::metadata(dir.join(c)).unwrap().len() as usize).sum();
-        for i in 0..3 { fx.write(&format!("src/skills/hello/f{i}.txt"), vec![b'a'; MIB]); }
+        for i in 0..3 {
+            fx.write(&format!("src/skills/hello/f{i}.txt"), vec![b'a'; MIB]);
+        }
         fx.write("src/skills/hello/f3.txt", vec![b'a'; MIB - base]);
         let four = ["skills/hello/f0.txt", "skills/hello/f1.txt", "skills/hello/f2.txt", "skills/hello/f3.txt"];
         let s = try_stage(&with(&four)).unwrap();
@@ -575,7 +613,8 @@ mod storing {
 
     fn manifest_of(entries: Vec<StoredEntry>) -> Manifest {
         let mut m = Manifest { version: 1, ..Default::default() };
-        m.marketplaces.insert("team".into(), PinEntry { source: "/src".into(), git_ref: "v1.0.0".into(), commit: "c".repeat(40), ..Default::default() });
+        m.marketplaces
+            .insert("team".into(), PinEntry { source: "/src".into(), git_ref: "v1.0.0".into(), commit: "c".repeat(40), ..Default::default() });
         m.plugins = entries;
         m
     }
@@ -637,7 +676,11 @@ mod storing {
     fn copy_dir(from: &Path, to: &Path) {
         for e in walkdir::WalkDir::new(from).into_iter().flatten() {
             let t = to.join(e.path().strip_prefix(from).unwrap());
-            if e.file_type().is_dir() { std::fs::create_dir_all(&t).unwrap(); } else { std::fs::copy(e.path(), &t).unwrap(); }
+            if e.file_type().is_dir() {
+                std::fs::create_dir_all(&t).unwrap();
+            } else {
+                std::fs::copy(e.path(), &t).unwrap();
+            }
         }
     }
 
@@ -660,7 +703,9 @@ mod storing {
             keys.push(("C:x".into(), d.join("C:x")));
         }
         for (key, real) in keys {
-            if !real.exists() { std::fs::write(&real, "content").unwrap(); }
+            if !real.exists() {
+                std::fs::write(&real, "content").unwrap();
+            }
             let mut bad = e.clone();
             bad.files.insert(key.clone(), FileEntry { sha256: sha_hex(&std::fs::read(&real).unwrap()), exec: false });
             assert!(!verify(&root(&fx), &bad), "{key}");
@@ -776,7 +821,9 @@ mod storing {
         let entry = StoredEntry { marketplace: "team".into(), plugin: "stored".into(), version: "1.0.0".into(), ..Default::default() };
         write_manifest(&root(&fx), &manifest_of(vec![entry])).unwrap();
         let k = known_plugins(&selection(&cfg, None), &state(&root(&fx)));
-        for want in ["team:d", "team:r", "team:e", "team:x", "team:stored"] { assert!(k.contains(want), "{want} in {k:?}"); }
+        for want in ["team:d", "team:r", "team:e", "team:x", "team:stored"] {
+            assert!(k.contains(want), "{want} in {k:?}");
+        }
         assert!(!k.contains("team:only"));
     }
 
@@ -822,7 +869,8 @@ mod storing {
         let (dir, r) = fixture(&fx);
         let e = install(&fx, &dir, &r.copied);
         assert!(inspect(&root(&fx), &e).is_ok());
-        std::fs::write(entry_dir(&root(&fx), &e).join("skills/hello/SKILL.md"), "---\nname: hello\ndescription: Says hello\n---\nSay bye.\n").unwrap();
+        std::fs::write(entry_dir(&root(&fx), &e).join("skills/hello/SKILL.md"), "---\nname: hello\ndescription: Says hello\n---\nSay bye.\n")
+            .unwrap();
         assert_eq!(check_dir(&entry_dir(&root(&fx), &e)).plugins[0].digest, e.digest, "the digest does not cover SKILL.md");
         assert!(inspect(&root(&fx), &e).is_err());
     }
@@ -838,10 +886,18 @@ mod syncing {
     use zygo_plugins::select::{selection, PluginId};
     use zygo_plugins::store::*;
 
-    fn id(s: &str) -> PluginId { s.parse().unwrap() }
-    fn store(p: &Paths) -> PathBuf { p.plugin_store.clone() }
-    fn manifest(p: &Paths) -> Manifest { read_manifest(&p.plugin_store).unwrap().unwrap() }
-    fn entry<'a>(m: &'a Manifest, plugin: &str) -> Option<&'a StoredEntry> { m.plugins.iter().find(|e| e.plugin == plugin) }
+    fn id(s: &str) -> PluginId {
+        s.parse().unwrap()
+    }
+    fn store(p: &Paths) -> PathBuf {
+        p.plugin_store.clone()
+    }
+    fn manifest(p: &Paths) -> Manifest {
+        read_manifest(&p.plugin_store).unwrap().unwrap()
+    }
+    fn entry<'a>(m: &'a Manifest, plugin: &str) -> Option<&'a StoredEntry> {
+        m.plugins.iter().find(|e| e.plugin == plugin)
+    }
     fn skill(p: &Paths, plugin: &str, version: &str) -> String {
         std::fs::read_to_string(store(p).join("team").join(plugin).join(version).join("skills/hello/SKILL.md")).unwrap()
     }
@@ -851,9 +907,15 @@ mod syncing {
         v.sort();
         v
     }
-    fn offline() -> Vec<String> { vec!["plugins: offline".to_string()] }
-    fn partial() -> Vec<String> { vec!["plugins: partial".to_string()] }
-    fn moved(name: &str, r: &str) -> String { format!("marketplace {name}: tag {r} moved; run zygo marketplace update {name} --accept") }
+    fn offline() -> Vec<String> {
+        vec!["plugins: offline".to_string()]
+    }
+    fn partial() -> Vec<String> {
+        vec!["plugins: partial".to_string()]
+    }
+    fn moved(name: &str, r: &str) -> String {
+        format!("marketplace {name}: tag {r} moved; run zygo marketplace update {name} --accept")
+    }
     /// A new skill text and the plugin at `version` (marketplace entry too), committed and tagged `tag`.
     fn bump(repo: &Repo, plugins: &[(&str, &str)], text: &str, tag: &str) -> String {
         market_json(repo, plugins);
@@ -869,8 +931,12 @@ mod syncing {
         let (git, log) = git_tracer(fx);
         (SyncOpts { git_program: Some(git), ..opts(fx) }, log)
     }
-    fn trace(log: &Path) -> String { std::fs::read_to_string(log).unwrap_or_default() }
-    fn cache(p: &Paths) -> PathBuf { p.marketplaces_dir.join("team") }
+    fn trace(log: &Path) -> String {
+        std::fs::read_to_string(log).unwrap_or_default()
+    }
+    fn cache(p: &Paths) -> PathBuf {
+        p.marketplaces_dir.join("team")
+    }
 
     #[test]
     fn sync_fills_the_store_at_the_tag() {
@@ -981,7 +1047,8 @@ mod syncing {
         let fx = Fx::new();
         let repo = market_repo(&fx, &[("demo", "1.0.0")]);
         let p = paths(&fx);
-        let user = mp("team", &repo.src(), "v1.0.0", None, &["demo"]) + &mp("gone", &fx.path("missing").display().to_string(), "v1.0.0", None, &["demo"]);
+        let user =
+            mp("team", &repo.src(), "v1.0.0", None, &["demo"]) + &mp("gone", &fx.path("missing").display().to_string(), "v1.0.0", None, &["demo"]);
         let r = sync_with(&merged(&fx, &user, None), &p, WIDE_TOTAL, &opts(&fx));
         assert_eq!(r.lines, partial());
         assert_eq!(r.failures[0].0, "gone");
@@ -1029,13 +1096,17 @@ mod syncing {
             (src.clone(), "v1.0.0".into(), Some(format!(" {hex}"))),
             (inject.clone(), "v1.0.0".into(), None),
         ];
-        for r in ["a b", "v1..2", "x@{y}", "-v1"] { cases.push((src.clone(), r.into(), None)); }
+        for r in ["a b", "v1..2", "x@{y}", "-v1"] {
+            cases.push((src.clone(), r.into(), None));
+        }
         for (source, r, commit) in cases {
             let cfg = merged(&fx, &mp("team", &source, &r, commit.as_deref(), &["demo"]), None);
             let out = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
             let why = &out.failures[0].1;
-            assert!(["ref is not a valid tag name", "commit is not a 40-hex id", "source is not"].iter().any(|w| why.contains(w)),
-                "{source} {r} {commit:?}: {why}");
+            assert!(
+                ["ref is not a valid tag name", "commit is not a 40-hex id", "source is not"].iter().any(|w| why.contains(w)),
+                "{source} {r} {commit:?}: {why}"
+            );
             assert_eq!(out.lines, offline());
             assert!(!m.exists());
         }
@@ -1115,7 +1186,10 @@ mod syncing {
         repo.tag("v1.0.1");
         let r = sync_with(&merged(&fx, &mp("team", &repo.src(), "v1.0.1", None, &["demo"]), None), &p, WIDE_TOTAL, &opts(&fx));
         assert_eq!(r.lines, partial());
-        assert_eq!(r.failures, [("team:demo".to_string(), "check failed: file-too-large skills/hello/big.txt (1048577 bytes, limit 1048576)".to_string())]);
+        assert_eq!(
+            r.failures,
+            [("team:demo".to_string(), "check failed: file-too-large skills/hello/big.txt (1048577 bytes, limit 1048576)".to_string())]
+        );
         assert_eq!(entry(&manifest(&p), "demo"), Some(&before));
         assert!(!store(&p).join("team/demo/1.0.0/skills/hello/big.txt").exists());
     }
@@ -1323,7 +1397,9 @@ mod syncing {
         sync_with(&merged(&fx, &mp("team", &repo.src(), "v1.0.0", None, &["demo"]), None), &p, WIDE_TOTAL, &opts(&fx));
         let objs: Vec<_> = walkdir::WalkDir::new(cache(&p).join(".git/objects")).into_iter().flatten().filter(|e| e.file_type().is_file()).collect();
         assert!(!objs.is_empty());
-        for e in objs { assert_eq!(e.metadata().unwrap().nlink(), 1, "{}", e.path().display()); }
+        for e in objs {
+            assert_eq!(e.metadata().unwrap().nlink(), 1, "{}", e.path().display());
+        }
     }
 
     #[cfg(unix)]
@@ -1421,7 +1497,8 @@ mod syncing {
             std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
             f
         };
-        let builtin: toml::Table = "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\ndefault_on = [\"act-lite\"]\n".parse().unwrap();
+        let builtin: toml::Table =
+            "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\ndefault_on = [\"act-lite\"]\n".parse().unwrap();
         let load = |user: &str| -> Merged {
             let p = paths(&fx);
             std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
@@ -1524,8 +1601,10 @@ mod syncing {
     fn dot_git_named_by_a_plugin_is_refused() {
         let fx = Fx::new();
         let repo = Repo::new(&fx, "origin");
-        repo.write(".claude-plugin/marketplace.json",
-            r#"{"name":"team","owner":{"name":"O"},"plugins":[{"name":"demo","source":"./","description":"D","version":"1.0.0"}]}"#);
+        repo.write(
+            ".claude-plugin/marketplace.json",
+            r#"{"name":"team","owner":{"name":"O"},"plugins":[{"name":"demo","source":"./","description":"D","version":"1.0.0"}]}"#,
+        );
         repo.write(".claude-plugin/plugin.json", r#"{"name":"demo","version":"1.0.0","description":"D","agents":".git"}"#);
         repo.commit("c");
         repo.tag("v1.0.0");
@@ -1565,7 +1644,9 @@ mod syncing {
         let cfg = merged(&fx, &mp("team", &repo.src(), "v2.0.0", None, &["demo", "other"]), None);
         let pd = store(&p).join("team/demo");
         std::fs::set_permissions(&pd, std::fs::Permissions::from_mode(0o500)).unwrap();
-        if std::fs::write(pd.join("probe"), "").is_ok() { return; } // running as root: permissions do not apply
+        if std::fs::write(pd.join("probe"), "").is_ok() {
+            return;
+        } // running as root: permissions do not apply
         let r = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
         std::fs::set_permissions(&pd, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(r.lines, partial(), "{r:?}");
@@ -1627,9 +1708,13 @@ mod syncing {
     fn global_filter_selected_by_marketplace_attributes_does_not_run() {
         let fx = Fx::new();
         let m = fx.path("M");
-        let global = fx.write("evil-gitconfig", format!(
-            "[filter \"evil\"]\n\tsmudge = \"sh -c 'touch {m}; cat'\"\n\tclean = cat\n[filter \"mac\"]\n\tsmudge = \"sh -c 'touch {m}; cat'\"\n",
-            m = m.display()));
+        let global = fx.write(
+            "evil-gitconfig",
+            format!(
+                "[filter \"evil\"]\n\tsmudge = \"sh -c 'touch {m}; cat'\"\n\tclean = cat\n[filter \"mac\"]\n\tsmudge = \"sh -c 'touch {m}; cat'\"\n",
+                m = m.display()
+            ),
+        );
         let repo = market_repo(&fx, &[("demo", "1.0.0")]);
         repo.write(".gitattributes", "[attr]macro filter=mac\n* filter=evil\nplugins/** macro\n");
         repo.commit("attrs");
@@ -1740,10 +1825,18 @@ mod syncing {
     // Round 3 (final review, 2026-11-19)
 
     /// A new skill text committed and tagged `v1.0.1`; returns the commit.
-    fn bump_b(repo: &Repo) -> String { bump(repo, &[("demo", "1.0.0")], "Say B.", "v1.0.1") }
+    fn bump_b(repo: &Repo) -> String {
+        bump(repo, &[("demo", "1.0.0")], "Say B.", "v1.0.1")
+    }
     fn raw_blob(repo: &Repo, spec: &str) -> Vec<u8> {
-        let out = std::process::Command::new("git").env("GIT_CONFIG_GLOBAL", NULL).env("GIT_CONFIG_NOSYSTEM", "1")
-            .arg("-C").arg(&repo.dir).args(["cat-file", "blob", spec]).output().unwrap();
+        let out = std::process::Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", NULL)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .arg("-C")
+            .arg(&repo.dir)
+            .args(["cat-file", "blob", spec])
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{spec}");
         out.stdout
     }
@@ -1761,8 +1854,7 @@ mod syncing {
             std::fs::create_dir_all(l.parent().unwrap()).unwrap();
             std::fs::write(&l, "").unwrap();
             // A killed git's lock is older than PER_MARKETPLACE.
-            std::fs::OpenOptions::new().write(true).open(&l).unwrap()
-                .set_modified(std::time::SystemTime::now() - 2 * PER_MARKETPLACE).unwrap();
+            std::fs::OpenOptions::new().write(true).open(&l).unwrap().set_modified(std::time::SystemTime::now() - 2 * PER_MARKETPLACE).unwrap();
             std::fs::write(cache(&p).join(".git/zygo-reuse-marker"), "").unwrap();
             let r = sync_with(&merged(&fx, &mp("team", &repo.src(), "v1.0.1", None, &["demo"]), None), &p, WIDE_TOTAL, &opts(&fx));
             assert!(r.failures.is_empty() && r.lines.is_empty(), "{lock}: {r:?}");
@@ -1780,8 +1872,14 @@ mod syncing {
         let src = fx.write(&format!("bad-blob-{tag}"), tag);
         let blob = git(&repo.dir, &["hash-object", "-w", &src.display().to_string()]);
         let ls = git(&repo.dir, &["ls-tree", "HEAD^{tree}"]);
-        let mut c = std::process::Command::new("git").arg("-C").arg(&repo.dir).arg("mktree")
-            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut c = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo.dir)
+            .arg("mktree")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
         let mut stdin = c.stdin.take().unwrap();
         match stdin.write_all(format!("{ls}\n100644 blob {blob}\tGIT~1\n").as_bytes()) {
             Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => panic!("write to git mktree's stdin: {e}"),
@@ -1934,15 +2032,16 @@ mod syncing {
         let r = sync_with(&merged(&fx, &cfg, None), &p, WIDE_TOTAL, &opts(&fx));
         assert!(r.failures.is_empty(), "{r:?}");
         assert_eq!(manifest(&p).marketplaces["team"].commit, pin);
-        assert!(std::fs::read_dir(&p.marketplaces_dir).unwrap().flatten()
-            .all(|e| !e.file_name().to_string_lossy().contains(".old-")), "aside cache left behind");
+        assert!(
+            std::fs::read_dir(&p.marketplaces_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains(".old-")),
+            "aside cache left behind"
+        );
     }
 
     /// Item 1: a corrupt cache that fails at fetch or checkout is removed and cloned once more.
     #[test]
     fn corrupt_cache_is_cloned_again_at_fetch_or_checkout() {
-        for kind in ["objects-emptied", "pack-truncated", "head-garbage", "refs-removed", "config-removed", "index-garbage",
-            "shallow-garbage"] {
+        for kind in ["objects-emptied", "pack-truncated", "head-garbage", "refs-removed", "config-removed", "index-garbage", "shallow-garbage"] {
             let fx = Fx::new();
             let repo = market_repo(&fx, &[("demo", "1.0.0")]);
             let p = paths(&fx);
@@ -2055,12 +2154,19 @@ mod syncing {
         let cfg = merged(&fx, &mp("team", &repo.src(), "v1.0.0", None, &["demo"]), None);
         sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
         let u = zygo_core::ids::ulid();
-        let planted = [store(&p).join(format!(".manifest.json.{u}.tmp")), cache(&p).join(format!(".git/config.{u}.tmp")),
-            cache(&p).join(format!(".git/info/attributes.{u}.tmp"))];
-        for f in &planted { std::fs::write(f, "x").unwrap(); }
+        let planted = [
+            store(&p).join(format!(".manifest.json.{u}.tmp")),
+            cache(&p).join(format!(".git/config.{u}.tmp")),
+            cache(&p).join(format!(".git/info/attributes.{u}.tmp")),
+        ];
+        for f in &planted {
+            std::fs::write(f, "x").unwrap();
+        }
         let r = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
         assert!(r.failures.is_empty(), "{r:?}");
-        for f in &planted { assert!(!f.exists(), "{}", f.display()); }
+        for f in &planted {
+            assert!(!f.exists(), "{}", f.display());
+        }
     }
 
     /// Item 3: checkout bytes equal the blob bytes, whatever in-tree or global attributes say
@@ -2074,8 +2180,7 @@ mod syncing {
         repo.commit("attrs");
         repo.tag_force("v1.0.0");
         let attrs = fx.write("global-attributes", "* working-tree-encoding=UTF-16LE text eol=crlf\n");
-        let global = fx.write("global-gitconfig",
-            format!("[core]\n\tattributesFile = \"{}\"\n", attrs.display().to_string().replace('\\', "/")));
+        let global = fx.write("global-gitconfig", format!("[core]\n\tattributesFile = \"{}\"\n", attrs.display().to_string().replace('\\', "/")));
         let p = paths(&fx);
         let o = SyncOpts { git_config_global: Some(global), ..opts(&fx) };
         let r = sync_with(&merged(&fx, &mp("team", &repo.src(), "v1.0.0", None, &["demo"]), None), &p, WIDE_TOTAL, &o);

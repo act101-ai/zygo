@@ -563,7 +563,16 @@ impl RestoreFilter {
             Some("text") if self.output.is_some() => None,
             _ => return None,
         };
-        Some(Hold { index: d.get("index")?.clone(), tool, events: Vec::new(), bytes: Vec::new(), others: Vec::new(), first: None, text: String::new(), size: 0 })
+        Some(Hold {
+            index: d.get("index")?.clone(),
+            tool,
+            events: Vec::new(),
+            bytes: Vec::new(),
+            others: Vec::new(),
+            first: None,
+            text: String::new(),
+            size: 0,
+        })
     }
 
     /// The deltas that replace the block's deltas: a tool's arguments in `input_json_delta` pieces, else the text in

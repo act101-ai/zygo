@@ -21,8 +21,7 @@ pub fn run(cwd: &Path, args: &[&str], deadline: Instant) -> Result<Whole, RunErr
 }
 
 /// S§8.7: `git <args>` in `cwd` through `sync_git`, stream mode: `each` gets each NUL-ended entry of stdout.
-pub fn stream(cwd: &Path, args: &[&str], deadline: Instant, each: &mut dyn FnMut(&[u8]) -> Flow)
-    -> Result<Streamed, RunError> {
+pub fn stream(cwd: &Path, args: &[&str], deadline: Instant, each: &mut dyn FnMut(&[u8]) -> Flow) -> Result<Streamed, RunError> {
     let mut c = sync_git(cwd);
     c.args(args);
     run_stream(c, deadline, each)
@@ -31,6 +30,5 @@ pub fn stream(cwd: &Path, args: &[&str], deadline: Instant, each: &mut dyn FnMut
 /// S§8.7: true when some non-empty needle occurs in `hay` under ASCII case folding (git runs with `LC_ALL=C`).
 /// `hay` need not be UTF-8; an empty needle matches nothing.
 pub fn has_text(hay: &[u8], needles: &[&str]) -> bool {
-    needles.iter().map(|n| n.as_bytes()).filter(|n| !n.is_empty())
-        .any(|n| hay.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)))
+    needles.iter().map(|n| n.as_bytes()).filter(|n| !n.is_empty()).any(|n| hay.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)))
 }

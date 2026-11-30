@@ -1,5 +1,5 @@
-use std::path::PathBuf;
 use rusqlite::Connection;
+use std::path::PathBuf;
 use zygo_core::Agent;
 use zygo_usage::*;
 
@@ -19,29 +19,60 @@ impl Tmp {
         std::fs::create_dir_all(&d).unwrap();
         Tmp(d)
     }
-    fn db(&self) -> PathBuf { self.0.join("usage.db") }
+    fn db(&self) -> PathBuf {
+        self.0.join("usage.db")
+    }
 }
-impl Drop for Tmp { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 fn row(s: &str, ts: i64, agent_id: Option<&str>, class: Option<&str>, model: &str, cr: u64, cw: u64) -> RequestRow {
-    RequestRow { ts, session: s.into(), agent: "claude-code".into(), route: "/anthropic/v1/messages".into(),
-        agent_id: agent_id.map(Into::into), request_class: class.map(Into::into), compaction: class == Some("compaction"),
-        model: model.into(), provider: "p1".into(), status: 200, input_tokens: 100, cache_read_tokens: cr,
-        cache_write_tokens: cw, ..Default::default() }
+    RequestRow {
+        ts,
+        session: s.into(),
+        agent: "claude-code".into(),
+        route: "/anthropic/v1/messages".into(),
+        agent_id: agent_id.map(Into::into),
+        request_class: class.map(Into::into),
+        compaction: class == Some("compaction"),
+        model: model.into(),
+        provider: "p1".into(),
+        status: 200,
+        input_tokens: 100,
+        cache_read_tokens: cr,
+        cache_write_tokens: cw,
+        ..Default::default()
+    }
 }
 #[allow(clippy::too_many_arguments)]
 fn req(st: &Store, s: &str, ts: i64, agent_id: Option<&str>, class: Option<&str>, model: &str, cr: u64, cw: u64) {
     st.insert_request(&row(s, ts, agent_id, class, model, cr, cw)).unwrap();
 }
 fn trim(s: &str, ts: i64, agent_id: Option<&str>, kept: u64, rid: Option<&str>) -> TrimRow {
-    TrimRow { ts, session: s.into(), agent_id: agent_id.map(Into::into), tool: "Bash".into(), kind: "shaped".into(),
-        stored_bytes: kept + 100, view_bytes: 100, result_id: rid.map(Into::into), command: Some("cargo test".into()),
-        shaper: Some("libtest".into()) }
+    TrimRow {
+        ts,
+        session: s.into(),
+        agent_id: agent_id.map(Into::into),
+        tool: "Bash".into(),
+        kind: "shaped".into(),
+        stored_bytes: kept + 100,
+        view_bytes: 100,
+        result_id: rid.map(Into::into),
+        command: Some("cargo test".into()),
+        shaper: Some("libtest".into()),
+    }
 }
 fn rb(s: &str, read_in: &str, ts: i64, bytes: u64, rid: &str) -> ReadbackRow {
     ReadbackRow { ts, session: s.into(), read_in: read_in.into(), result_id: rid.into(), tool: "result_view".into(), bytes }
 }
-fn sess(s: &str) -> Filter { Filter { session: Some(s.into()), since: None } }
-fn near(a: f64, b: f64) -> bool { (a - b).abs() < 1e-9 }
+fn sess(s: &str) -> Filter {
+    Filter { session: Some(s.into()), since: None }
+}
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
 /// Two growing main-loop rows (write, then read: 5.4 per Mtok with m1) and two subagent `a1` rows with `sub_model`.
 fn two_contexts(st: &Store, s: &str, ts: [i64; 2], main_model: &str, sub_model: &str) {
     for (t, cr) in [(ts[0], 1_000), (ts[1], 2_000)] {
@@ -52,18 +83,28 @@ fn two_contexts(st: &Store, s: &str, ts: [i64; 2], main_model: &str, sub_model: 
 /// O§6.3 worked example in session "S": the rows of tests/carry.rs `example()`, the trim (40,000 bytes) at 100,
 /// the read-back (4,000 bytes) at 155.
 fn worked_example(st: &Store) {
-    for (ts, cr, cw) in [(90, 10_000, 2_000), (110, 10_000, 12_000), (120, 22_000, 1_000), (130, 23_000, 1_000),
-        (140, 24_000, 1_000), (150, 25_000, 1_000), (160, 0, 27_000), (170, 27_000, 500), (180, 27_500, 100)] {
+    for (ts, cr, cw) in [
+        (90, 10_000, 2_000),
+        (110, 10_000, 12_000),
+        (120, 22_000, 1_000),
+        (130, 23_000, 1_000),
+        (140, 24_000, 1_000),
+        (150, 25_000, 1_000),
+        (160, 0, 27_000),
+        (170, 27_000, 500),
+        (180, 27_500, 100),
+    ] {
         req(st, "S", ts, None, if ts == 170 { Some("compaction") } else { None }, "m1", cr, cw);
     }
     st.insert_trim(&trim("S", 100, None, 40_000, Some(RID))).unwrap();
     st.insert_readback(&rb("S", "S", 155, 4_000, RID)).unwrap();
 }
 fn key(tool: &str, command: &str, shaper: &str, views: u64, readbacks: u64, kept: i64, usd: f64) -> SavingsKey {
-    SavingsKey { tool: tool.into(), command: command.into(), shaper: shaper.into(), views, readbacks, kept_out_bytes: kept,
-        spend_usd: usd }
+    SavingsKey { tool: tool.into(), command: command.into(), shaper: shaper.into(), views, readbacks, kept_out_bytes: kept, spend_usd: usd }
 }
-fn open(t: &Tmp) -> Store { Store::open(&t.db()).unwrap() }
+fn open(t: &Tmp) -> Store {
+    Store::open(&t.db()).unwrap()
+}
 
 #[test]
 fn savings_worked_example_is_0_1146_and_9000_tokens() {
@@ -72,12 +113,13 @@ fn savings_worked_example_is_0_1146_and_9000_tokens() {
     worked_example(&st);
     let v = st.savings(&Filter::default(), &rates).unwrap();
     assert!(near(v.spend_usd, 0.1146), "{}", v.spend_usd);
-    assert_eq!((v.kept_out_bytes, v.kept_out_tokens, v.bytes_read_back, v.views, v.readbacks, v.unpriced),
-        (36_000, 9_000, 4_000, 1, 1, 0));
+    assert_eq!((v.kept_out_bytes, v.kept_out_tokens, v.bytes_read_back, v.views, v.readbacks, v.unpriced), (36_000, 9_000, 4_000, 1, 1, 0));
     assert_eq!(v.by_key.len(), 1);
     let k = &v.by_key[0];
-    assert_eq!((k.tool.as_str(), k.command.as_str(), k.shaper.as_str(), k.views, k.readbacks, k.kept_out_bytes),
-        ("Bash", "cargo test", "libtest", 1, 1, 36_000));
+    assert_eq!(
+        (k.tool.as_str(), k.command.as_str(), k.shaper.as_str(), k.views, k.readbacks, k.kept_out_bytes),
+        ("Bash", "cargo test", "libtest", 1, 1, 36_000)
+    );
     assert!(near(k.spend_usd, 0.1146), "{}", k.spend_usd);
 }
 
@@ -176,9 +218,16 @@ fn savings_97d8767_database_reads_dash_keys() {
     let db = t.db();
     let c = Connection::open(&db).unwrap();
     c.execute_batch(SCHEMA).unwrap();
-    c.execute_batch("DROP TABLE readbacks; ALTER TABLE trims DROP COLUMN result_id; ALTER TABLE trims DROP COLUMN command; \
-        ALTER TABLE trims DROP COLUMN shaper; PRAGMA user_version = 1").unwrap();
-    c.execute("INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes) VALUES (5, 'S1', NULL, 'Bash', 'head', 1000, 100)", []).unwrap();
+    c.execute_batch(
+        "DROP TABLE readbacks; ALTER TABLE trims DROP COLUMN result_id; ALTER TABLE trims DROP COLUMN command; \
+        ALTER TABLE trims DROP COLUMN shaper; PRAGMA user_version = 1",
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes) VALUES (5, 'S1', NULL, 'Bash', 'head', 1000, 100)",
+        [],
+    )
+    .unwrap();
     drop(c);
     let v = Store::open_read_only(&db).unwrap().savings(&Filter::default(), &rates).unwrap();
     assert_eq!(v.bytes_read_back, 0);
@@ -237,15 +286,20 @@ fn savings_readback_in_trim_session_carried_by_trim_context() {
 fn savings_by_key_sorted_largest_first() {
     let t = Tmp::new();
     let st = open(&t);
-    st.insert_trim(&TrimRow { command: Some("git diff".into()), shaper: Some("diff".into()), ..trim("K", 1, None, 100, None) })
-        .unwrap();
+    st.insert_trim(&TrimRow { command: Some("git diff".into()), shaper: Some("diff".into()), ..trim("K", 1, None, 100, None) }).unwrap();
     st.insert_trim(&trim("K", 1, None, 300, None)).unwrap();
-    st.insert_trim(&TrimRow { tool: "Read".into(), command: None, shaper: Some("size".into()), ..trim("K", 1, None, 200, None) })
-        .unwrap();
+    st.insert_trim(&TrimRow { tool: "Read".into(), command: None, shaper: Some("size".into()), ..trim("K", 1, None, 200, None) }).unwrap();
     st.insert_readback(&rb("K", "K", 1, 50, RID)).unwrap();
     let v = st.savings(&Filter::default(), &rates).unwrap();
-    assert_eq!(v.by_key, vec![key("Bash", "cargo test", "libtest", 1, 0, 300, 0.0), key("Read", "-", "size", 1, 0, 200, 0.0),
-        key("Bash", "git diff", "diff", 1, 0, 100, 0.0), key("-", "-", "-", 0, 1, -50, 0.0)]);
+    assert_eq!(
+        v.by_key,
+        vec![
+            key("Bash", "cargo test", "libtest", 1, 0, 300, 0.0),
+            key("Read", "-", "size", 1, 0, 200, 0.0),
+            key("Bash", "git diff", "diff", 1, 0, 100, 0.0),
+            key("-", "-", "-", 0, 1, -50, 0.0)
+        ]
+    );
 }
 
 #[test]
@@ -264,9 +318,13 @@ fn savings_since_filter_leaves_out_earlier_events() {
 fn savings_negative_readback_bytes_saturate_and_agree() {
     let t = Tmp::new();
     let st = open(&t);
-    Connection::open(t.db()).unwrap().execute(
-        "INSERT INTO readbacks (ts, session, read_in, result_id, tool, bytes) VALUES (5, 'M', 'M', ?1, 'result_view', ?2)",
-        rusqlite::params![RID, i64::MIN]).unwrap();
+    Connection::open(t.db())
+        .unwrap()
+        .execute(
+            "INSERT INTO readbacks (ts, session, read_in, result_id, tool, bytes) VALUES (5, 'M', 'M', ?1, 'result_view', ?2)",
+            rusqlite::params![RID, i64::MIN],
+        )
+        .unwrap();
     let v = st.savings(&Filter::default(), &rates).unwrap();
     assert_eq!((v.kept_out_bytes, v.bytes_read_back), (i64::MAX, i64::MAX as u64));
     assert_eq!(v.kept_out_bytes.unsigned_abs(), v.bytes_read_back);

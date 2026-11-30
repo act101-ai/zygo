@@ -22,32 +22,62 @@ const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 /// D1: the config every sync git call gets on its command line (after the user's global config).
 const OVERRIDES: &[&str] = &[
-    "core.fsmonitor=false", "core.autocrlf=false", "protocol.ext.allow=never", "filter.lfs.process=",
-    "filter.lfs.smudge=", "filter.lfs.clean=", "filter.lfs.required=false", "submodule.recurse=false",
+    "core.fsmonitor=false",
+    "core.autocrlf=false",
+    "protocol.ext.allow=never",
+    "filter.lfs.process=",
+    "filter.lfs.smudge=",
+    "filter.lfs.clean=",
+    "filter.lfs.required=false",
+    "submodule.recurse=false",
 ];
 
 /// D1: `git` in `cwd` with nothing from a repository's own config able to run: no fsmonitor, no hooks, no
 /// LFS filter, no submodules, no `ext::` transport, no inherited repository or config variables. Global and
 /// system config are read (credentials, CA, proxy are the user's).
-pub fn git_command(cwd: &Path) -> Command { git_command_by(OsStr::new("git"), cwd) }
+pub fn git_command(cwd: &Path) -> Command {
+    git_command_by(OsStr::new("git"), cwd)
+}
 
 pub(crate) fn git_command_by(program: &OsStr, cwd: &Path) -> Command {
     let mut c = Command::new(program);
     c.current_dir(cwd).arg("--no-optional-locks");
     c.args(["-c", OVERRIDES[0], "-c"]).arg(format!("core.hooksPath={NULL}"));
-    for kv in &OVERRIDES[1..] { c.args(["-c", kv]); }
-    for k in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
-        "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"] {
+    for kv in &OVERRIDES[1..] {
+        c.args(["-c", kv]);
+    }
+    for k in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+    ] {
         c.env_remove(k);
     }
     for (k, _) in std::env::vars_os() {
-        if k.to_str().is_some_and(|k| k.to_ascii_uppercase().starts_with("GIT_CONFIG")) { c.env_remove(k); }
+        if k.to_str().is_some_and(|k| k.to_ascii_uppercase().starts_with("GIT_CONFIG")) {
+            c.env_remove(k);
+        }
     }
-    c.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GIT_LFS_SKIP_SMUDGE", "1")
-        .env("GIT_ALLOW_PROTOCOL", "file:https:ssh").env("LC_ALL", "C");
-    if let Some(p) = cwd.parent() { c.env("GIT_CEILING_DIRECTORIES", p); }
-    if std::env::var_os("GIT_SSH_COMMAND").is_none() { c.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"); }
+    c.env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .env("GIT_ALLOW_PROTOCOL", "file:https:ssh")
+        .env("LC_ALL", "C");
+    if let Some(p) = cwd.parent() {
+        c.env("GIT_CEILING_DIRECTORIES", p);
+    }
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        c.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
     c
 }
 
@@ -60,7 +90,9 @@ pub fn run_git(cwd: &Path, args: &[&str], deadline: Instant) -> anyhow::Result<V
 }
 
 pub(crate) fn run_bounded(mut c: Command, deadline: Instant) -> anyhow::Result<Vec<u8>> {
-    if Instant::now() >= deadline { bail!("git timed out"); }
+    if Instant::now() >= deadline {
+        bail!("git timed out");
+    }
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
@@ -69,7 +101,9 @@ pub(crate) fn run_bounded(mut c: Command, deadline: Instant) -> anyhow::Result<V
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut b = vec![];
-            if let Some(mut r) = r { let _ = r.read_to_end(&mut b); }
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut b);
+            }
             let _ = tx.send(b);
         });
         rx
@@ -99,8 +133,7 @@ pub(crate) fn run_bounded(mut c: Command, deadline: Instant) -> anyhow::Result<V
 
 /// D3: the git URL of a §15.1 source form; anything else is refused.
 pub fn clone_url(source: &str) -> anyhow::Result<String> {
-    let part = |p: &str| !p.is_empty() && !p.starts_with('-')
-        && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    let part = |p: &str| !p.is_empty() && !p.starts_with('-') && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
     let url = if source.chars().any(char::is_control) {
         None
     } else if let Some(rest) = source.strip_prefix("github:") {
@@ -145,16 +178,26 @@ pub struct SyncReport {
 
 /// Test seam: per-marketplace deadline, git program, and the global git config file.
 #[derive(Debug, Clone)]
-pub struct SyncOpts { pub per_marketplace: Duration, pub git_program: Option<PathBuf>, pub git_config_global: Option<PathBuf> }
+pub struct SyncOpts {
+    pub per_marketplace: Duration,
+    pub git_program: Option<PathBuf>,
+    pub git_config_global: Option<PathBuf>,
+}
 
 impl Default for SyncOpts {
-    fn default() -> Self { SyncOpts { per_marketplace: PER_MARKETPLACE, git_program: None, git_config_global: None } }
+    fn default() -> Self {
+        SyncOpts { per_marketplace: PER_MARKETPLACE, git_program: None, git_config_global: None }
+    }
 }
 
 /// `sync_all_in` with the paths of the environment.
-pub fn sync_all(cfg: &Merged, budget: Duration) -> SyncReport { sync_all_in(cfg, &Paths::from_env(), budget) }
+pub fn sync_all(cfg: &Merged, budget: Duration) -> SyncReport {
+    sync_all_in(cfg, &Paths::from_env(), budget)
+}
 
-pub fn sync_all_in(cfg: &Merged, paths: &Paths, budget: Duration) -> SyncReport { sync_with(cfg, paths, budget, &SyncOpts::default()) }
+pub fn sync_all_in(cfg: &Merged, paths: &Paths, budget: Duration) -> SyncReport {
+    sync_with(cfg, paths, budget, &SyncOpts::default())
+}
 
 /// Every configured marketplace (a built-in entry without `ref` is skipped), each selected plugin.
 pub fn sync_with(cfg: &Merged, paths: &Paths, budget: Duration, opts: &SyncOpts) -> SyncReport {
@@ -173,21 +216,28 @@ pub fn sync_one_with(cfg: &Merged, paths: &Paths, budget: Duration, opts: &SyncO
 
 /// Holds `<marketplaces_dir>/<name>.lock`; released on drop: unlocked, then closed (§4 C11).
 #[derive(Debug)]
-pub struct MarketplaceLock { _file: FileLock }
+pub struct MarketplaceLock {
+    _file: FileLock,
+}
 
 /// D7: the marketplace lock, tried until `deadline`; `None` when not obtained. N40 takes it for add/update.
 pub fn lock_marketplace(paths: &Paths, name: &str, deadline: Instant) -> anyhow::Result<Option<MarketplaceLock>> {
-    if !valid_name(name) { bail!("unsafe marketplace name"); }
+    if !valid_name(name) {
+        bail!("unsafe marketplace name");
+    }
     let dir = &paths.marketplaces_dir;
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
     let p = dir.join(format!("{name}.lock"));
-    let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&p)
-        .with_context(|| p.display().to_string())?;
+    let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&p).with_context(|| p.display().to_string())?;
     Ok(store::try_lock_until(f, true, deadline).map(|l| MarketplaceLock { _file: l }))
 }
 
 /// The git program and global config every sync git call uses.
-pub(crate) struct Git { program: OsString, global: Option<PathBuf>, version: std::cell::OnceCell<Result<(), String>> }
+pub(crate) struct Git {
+    program: OsString,
+    global: Option<PathBuf>,
+    version: std::cell::OnceCell<Result<(), String>>,
+}
 
 impl Git {
     pub(crate) fn new(opts: &SyncOpts) -> Git {
@@ -200,7 +250,9 @@ impl Git {
 
     pub(crate) fn command(&self, cwd: &Path) -> Command {
         let mut c = git_command_by(&self.program, cwd);
-        if let Some(g) = &self.global { c.env("GIT_CONFIG_GLOBAL", g).env("GIT_CONFIG_NOSYSTEM", "1"); }
+        if let Some(g) = &self.global {
+            c.env("GIT_CONFIG_GLOBAL", g).env("GIT_CONFIG_NOSYSTEM", "1");
+        }
         c
     }
 
@@ -214,27 +266,46 @@ impl Git {
     /// not take a path argument"), so `commit` must be a hex object id (40 or 64 hex): it never reads as an option.
     pub(crate) fn checkout_detached(&self, cwd: &Path, commit: &str, deadline: Instant) -> Result<String, String> {
         let hex = matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if !hex { return Err("git failed: commit is not a hex object id".into()); }
+        if !hex {
+            return Err("git failed: commit is not a hex object id".into());
+        }
         self.run(cwd, &["checkout", "--quiet", "--detach", "--force", commit], deadline)
     }
 
     /// D2: once per sync, before the first git call of the first attempted marketplace.
     pub(crate) fn check_version(&self, cwd: &Path, deadline: Instant) -> Result<(), String> {
-        self.version.get_or_init(|| {
-            let out = self.run(cwd, &["--version"], deadline)?;
-            if git_at_least(&out, 2, 30) { Ok(()) } else { Err("git 2.30 or newer is required".into()) }
-        }).clone()
+        self.version
+            .get_or_init(|| {
+                let out = self.run(cwd, &["--version"], deadline)?;
+                if git_at_least(&out, 2, 30) {
+                    Ok(())
+                } else {
+                    Err("git 2.30 or newer is required".into())
+                }
+            })
+            .clone()
     }
 }
 
 /// How one marketplace ended.
 #[derive(PartialEq)]
-enum Status { Ok, Partial, Failed }
+enum Status {
+    Ok,
+    Partial,
+    Failed,
+}
 
-struct Ctx<'a> { paths: &'a Paths, git: Git, set: BTreeSet<PluginId>, one: Option<&'a PluginId> }
+struct Ctx<'a> {
+    paths: &'a Paths,
+    git: Git,
+    set: BTreeSet<PluginId>,
+    one: Option<&'a PluginId>,
+}
 
 /// The marketplace's `commit` and `ref` checks that need no git (D4).
-pub(crate) fn hex40(s: &str) -> bool { s.len() == 40 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) }
+pub(crate) fn hex40(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 fn engine(cfg: &Merged, paths: &Paths, budget: Duration, opts: &SyncOpts, one: Option<&PluginId>) -> SyncReport {
     let start = Instant::now();
@@ -243,14 +314,20 @@ fn engine(cfg: &Merged, paths: &Paths, budget: Duration, opts: &SyncOpts, one: O
     for p in cfg.config.profile.values() {
         set.extend(p.plugins.iter().filter(|(_, on)| **on).filter_map(|(k, _)| k.parse::<PluginId>().ok()));
     }
-    if let Some(id) = one { set = [id.clone()].into(); }
+    if let Some(id) = one {
+        set = [id.clone()].into();
+    }
     let ctx = Ctx { paths, git: Git::new(opts), set, one };
     let mut report = SyncReport::default();
     let mut statuses = vec![];
     for m in &cfg.config.marketplaces {
-        if one.is_some_and(|id| id.marketplace != m.name) { continue; }
+        if one.is_some_and(|id| id.marketplace != m.name) {
+            continue;
+        }
         let layer = cfg.source_of(&format!("marketplace.{}", key_seg(&m.name)));
-        if layer == Layer::Builtin && m.git_ref.is_empty() { continue; }
+        if layer == Layer::Builtin && m.git_ref.is_empty() {
+            continue;
+        }
         let deadline = (Instant::now() + opts.per_marketplace).min(end);
         let status = match sync_marketplace(&ctx, m, layer.name(), deadline, &mut report) {
             Ok(s) => s,
@@ -261,7 +338,9 @@ fn engine(cfg: &Merged, paths: &Paths, budget: Duration, opts: &SyncOpts, one: O
         };
         statuses.push(status);
     }
-    if one.is_none() { prune_unconfigured(cfg, paths, end); }
+    if one.is_none() {
+        prune_unconfigured(cfg, paths, end);
+    }
     if !statuses.is_empty() && statuses.iter().all(|s| *s == Status::Failed) {
         report.lines.push("plugins: offline".into());
     } else if statuses.iter().any(|s| *s != Status::Ok) {
@@ -281,24 +360,35 @@ fn prune_unconfigured(cfg: &Merged, paths: &Paths, deadline: Instant) {
     let root = &paths.plugin_store;
     let configured: BTreeSet<&str> = cfg.config.marketplaces.iter().map(|m| m.name.as_str()).collect();
     let team = cfg.team_loaded;
-    let prunable = |k: &str, r: &PinEntry| !configured.contains(k)
-        && match r.layer.as_str() { "user" | "builtin" => true, "team" => team, _ => false };
+    let prunable = |k: &str, r: &PinEntry| {
+        !configured.contains(k)
+            && match r.layer.as_str() {
+                "user" | "builtin" => true,
+                "team" => team,
+                _ => false,
+            }
+    };
     let Some(m) = store::read_manifest(root).ok().flatten() else { return };
     let mut held = vec![];
     for k in m.marketplaces.iter().filter(|(k, r)| prunable(k, r)).map(|(k, _)| k) {
-        if let Ok(Some(l)) = lock_marketplace(paths, k, deadline) { held.push((k.clone(), l)); }
+        if let Ok(Some(l)) = lock_marketplace(paths, k, deadline) {
+            held.push((k.clone(), l));
+        }
     }
     let Some(added) = user_marketplaces(&paths.config_file) else { return };
     held.retain(|(k, _)| !added.contains(k));
-    if held.is_empty() { return; }
+    if held.is_empty() {
+        return;
+    }
     let Ok(Some(lock)) = store::lock_until(root, true, deadline) else { return };
     let Ok(Some(old)) = store::read_manifest(root) else { return };
-    let gone: BTreeSet<&str> = held.iter().map(|(k, _)| k.as_str())
-        .filter(|k| old.marketplaces.get(*k).is_some_and(|r| prunable(k, r))).collect();
+    let gone: BTreeSet<&str> = held.iter().map(|(k, _)| k.as_str()).filter(|k| old.marketplaces.get(*k).is_some_and(|r| prunable(k, r))).collect();
     let mut new = old.clone();
     new.marketplaces.retain(|k, _| !gone.contains(k.as_str()));
     new.plugins.retain(|e| !gone.contains(e.marketplace.as_str()));
-    if store::write_manifest(root, &new).is_err() { return; }
+    if store::write_manifest(root, &new).is_err() {
+        return;
+    }
     store::finish(root, vec![], &old, &new);
     drop(lock);
     for k in gone {
@@ -334,15 +424,15 @@ fn user_marketplaces(file: &Path) -> Option<BTreeSet<String>> {
 
 /// `<name>.<ulid>.tmp`: a temp file `replace_file` or `store::write_manifest` left.
 fn tmp_leftover(n: &str) -> bool {
-    n.strip_suffix(".tmp").and_then(|s| s.rsplit_once('.'))
+    n.strip_suffix(".tmp")
+        .and_then(|s| s.rsplit_once('.'))
         .is_some_and(|(_, id)| id.len() == 26 && id.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()))
 }
 
 /// Round 3 item 6: `.manifest.json.<ulid>.tmp` files beside the manifest.
 fn manifest_tmps(root: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(root) else { return vec![] };
-    rd.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(".manifest.json.") && tmp_leftover(n)))
-        .map(|e| e.path()).collect()
+    rd.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(".manifest.json.") && tmp_leftover(n))).map(|e| e.path()).collect()
 }
 
 /// Item 7 (round 2): `<root>/<m>/<p>/<version>.tmp-<ulid>` and `.old-<ulid>` dirs a crashed sync left, other
@@ -358,7 +448,9 @@ fn leftovers(root: &Path, m: &str, man: &Manifest, keep: &[&Path]) -> Vec<PathBu
         for v in versions.flatten() {
             let n = v.file_name().to_string_lossy().into_owned();
             let stored = man.plugins.iter().any(|e| e.marketplace == m && e.plugin == pname && e.version == n);
-            if crashed(&n) && !stored && !keep.contains(&v.path().as_path()) { out.push(v.path()); }
+            if crashed(&n) && !stored && !keep.contains(&v.path().as_path()) {
+                out.push(v.path());
+            }
         }
     }
     out
@@ -380,13 +472,23 @@ pub(crate) fn check_failed(v: &Violation) -> String {
 }
 
 fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, report: &mut SyncReport) -> Result<Status, String> {
-    if Instant::now() >= deadline { return Err("git timed out".into()); }
+    if Instant::now() >= deadline {
+        return Err("git timed out".into());
+    }
     // D4: config values, before any git call.
-    if !valid_name(&m.name) { return Err("unsafe marketplace name".into()); }
+    if !valid_name(&m.name) {
+        return Err("unsafe marketplace name".into());
+    }
     let url = clone_url(&m.source).map_err(|e| e.to_string())?;
-    if m.commit.as_deref().is_some_and(|c| !hex40(c)) { return Err("commit is not a 40-hex id".into()); }
-    if m.git_ref.is_empty() { return Err("ref is not a tag or a commit".into()); }
-    if m.git_ref.starts_with('-') { return Err("ref is not a valid tag name".into()); }
+    if m.commit.as_deref().is_some_and(|c| !hex40(c)) {
+        return Err("commit is not a 40-hex id".into());
+    }
+    if m.git_ref.is_empty() {
+        return Err("ref is not a tag or a commit".into());
+    }
+    if m.git_ref.starts_with('-') {
+        return Err("ref is not a valid tag name".into());
+    }
     let mdir = &ctx.paths.marketplaces_dir;
     let _lock = lock_marketplace(ctx.paths, &m.name, deadline).map_err(|e| e.to_string())?.ok_or("locked")?;
     remove_old_caches(mdir, &m.name);
@@ -416,10 +518,26 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         cloned
     };
     if !fresh {
-        let fetched = ctx.git.run(&cache, &["fetch", "--quiet", "--force", "--prune", "--prune-tags", "--no-recurse-submodules",
-            "--", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*"], deadline);
+        let fetched = ctx.git.run(
+            &cache,
+            &[
+                "fetch",
+                "--quiet",
+                "--force",
+                "--prune",
+                "--prune-tags",
+                "--no-recurse-submodules",
+                "--",
+                "origin",
+                "+refs/heads/*:refs/remotes/origin/*",
+                "+refs/tags/*:refs/tags/*",
+            ],
+            deadline,
+        );
         if let Err(e) = fetched {
-            if e == "git timed out" { return Err(e); }
+            if e == "git timed out" {
+                return Err(e);
+            }
             reclone()?;
             fresh = true;
         }
@@ -437,8 +555,14 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     let ensure_pin = || -> Result<(), String> {
         if !present(deadline) {
             let fetched = ctx.git.run(&cache, &["fetch", "--quiet", "--no-recurse-submodules", "--", "origin", &pin], deadline);
-            if let Err(e) = fetched && e == "git timed out" { return Err(e); }
-            if !present(deadline) { return Err("pinned commit not found".into()); }
+            if let Err(e) = fetched
+                && e == "git timed out"
+            {
+                return Err(e);
+            }
+            if !present(deadline) {
+                return Err("pinned commit not found".into());
+            }
         }
         Ok(())
     };
@@ -450,10 +574,13 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     // D9 item 25: unchanged content is skipped.
     let mine = |e: &&StoredEntry| e.marketplace == m.name;
     let selected: Vec<&PluginId> = ctx.set.iter().filter(|i| i.marketplace == m.name).collect();
-    if ctx.one.is_none() && same_record.is_some_and(|r| r.commit == pin && r.layer == layer)
+    if ctx.one.is_none()
+        && same_record.is_some_and(|r| r.commit == pin && r.layer == layer)
         && selected.iter().all(|i| old.plugins.iter().any(|e| mine(&e) && e.plugin == i.plugin && e.commit == pin && store::verify(root, e)))
         && old.plugins.iter().filter(mine).all(|e| selected.iter().any(|i| i.plugin == e.plugin))
-        && leftovers(root, &m.name, &old, &[]).is_empty() && manifest_tmps(root).is_empty() {
+        && leftovers(root, &m.name, &old, &[]).is_empty()
+        && manifest_tmps(root).is_empty()
+    {
         report.synced.extend(selected.into_iter().cloned());
         return Ok(Status::Ok);
     }
@@ -464,13 +591,22 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     };
     // N46 item 1: a pin git cannot check out is marked in the cache, so a later launch does not reclone for it.
     if let Err(e) = checkout() {
-        if e == "git timed out" { return Err(e); }
-        if fresh { mark_pin(&cache, &pin); return Err(e); }
-        if pin_marked(&cache, &pin) { return Err(e); }
+        if e == "git timed out" {
+            return Err(e);
+        }
+        if fresh {
+            mark_pin(&cache, &pin);
+            return Err(e);
+        }
+        if pin_marked(&cache, &pin) {
+            return Err(e);
+        }
         reclone()?;
         ensure_pin()?;
         if let Err(e) = checkout() {
-            if e != "git timed out" { mark_pin(&cache, &pin); }
+            if e != "git timed out" {
+                mark_pin(&cache, &pin);
+            }
             return Err(e);
         }
     }
@@ -479,9 +615,13 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     let modes = git_modes_by(ctx.git.command(&cache), deadline);
     let r = check_dir_modes(&cache, deadline, modes.clone());
     let mut status = Status::Ok;
-    if r.marketplace.is_none() && r.violations.is_empty() { return Err("no .claude-plugin/marketplace.json".into()); }
+    if r.marketplace.is_none() && r.violations.is_empty() {
+        return Err("no .claude-plugin/marketplace.json".into());
+    }
     if let Some(v) = r.violations.first() {
-        if r.marketplace.is_none() { return Err(check_failed(v)); }
+        if r.marketplace.is_none() {
+            return Err(check_failed(v));
+        }
         report.failures.push((m.name.clone(), check_failed(v)));
         status = Status::Partial;
     }
@@ -502,12 +642,18 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
             Some(check_failed(v))
         } else {
             tried += 1;
-            let prefix = p.dir.strip_prefix(&cache).map(|x| x.components().map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>().join("/")).unwrap_or_default();
-            let pm: HashMap<String, String> = modes.iter().filter_map(|(k, v)| {
-                let rel = if prefix.is_empty() { Some(k.as_str()) } else { k.strip_prefix(&prefix).and_then(|x| x.strip_prefix('/')) };
-                rel.map(|r| (r.to_string(), v.clone()))
-            }).collect();
+            let prefix = p
+                .dir
+                .strip_prefix(&cache)
+                .map(|x| x.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"))
+                .unwrap_or_default();
+            let pm: HashMap<String, String> = modes
+                .iter()
+                .filter_map(|(k, v)| {
+                    let rel = if prefix.is_empty() { Some(k.as_str()) } else { k.strip_prefix(&prefix).and_then(|x| x.strip_prefix('/')) };
+                    rel.map(|r| (r.to_string(), v.clone()))
+                })
+                .collect();
             match store::stage(root, &m.name, &p.dir, &p.copied, &pm, deadline) {
                 Ok(mut s) => {
                     s.entry.commit = pin.clone();
@@ -538,8 +684,12 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     };
     let old = store::read_manifest(root).ok().flatten().unwrap_or_default();
     let mine_tmp: Vec<&Path> = staged.iter().map(|s| s.tmp.as_path()).collect();
-    for d in leftovers(root, &m.name, &old, &mine_tmp) { let _ = std::fs::remove_dir_all(d); }
-    for f in manifest_tmps(root) { let _ = std::fs::remove_file(f); }
+    for d in leftovers(root, &m.name, &old, &mine_tmp) {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    for f in manifest_tmps(root) {
+        let _ = std::fs::remove_file(f);
+    }
     let mut new = Manifest { version: 1, marketplaces: old.marketplaces.clone(), plugins: vec![] };
     let record = PinEntry { source: m.source.clone(), git_ref: m.git_ref.clone(), commit: pin.clone(), layer: layer.into() };
     let staged_names: BTreeSet<&str> = staged.iter().map(|s| s.entry.plugin.as_str()).collect();
@@ -547,14 +697,19 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         Some(_) => {
             // Other entries stay with their record; a new record (none, or another source/ref) drops them.
             let keep_others = same_record.is_some();
-            new.plugins = old.plugins.iter().filter(|e| !mine(e) || (keep_others && !staged_names.contains(e.plugin.as_str())))
-                .cloned().collect();
-            if !keep_others { new.marketplaces.insert(m.name.clone(), record); }
+            new.plugins = old.plugins.iter().filter(|e| !mine(e) || (keep_others && !staged_names.contains(e.plugin.as_str()))).cloned().collect();
+            if !keep_others {
+                new.marketplaces.insert(m.name.clone(), record);
+            }
         }
         None => {
             let source_kept = old.marketplaces.get(&m.name).is_some_and(|r| r.source == m.source);
-            new.plugins = old.plugins.iter().filter(|e| !mine(e)
-                || (source_kept && failed.contains(&e.plugin) && !staged_names.contains(e.plugin.as_str()))).cloned().collect();
+            new.plugins = old
+                .plugins
+                .iter()
+                .filter(|e| !mine(e) || (source_kept && failed.contains(&e.plugin) && !staged_names.contains(e.plugin.as_str())))
+                .cloned()
+                .collect();
             new.marketplaces.insert(m.name.clone(), record);
         }
     }
@@ -584,7 +739,13 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
 }
 
 /// A git error other than a timeout becomes `why`.
-fn timed(e: String, why: &str) -> String { if e == "git timed out" { e } else { why.into() } }
+fn timed(e: String, why: &str) -> String {
+    if e == "git timed out" {
+        e
+    } else {
+        why.into()
+    }
+}
 
 /// D4: `refs/tags/<ref>`, else a 7–40 hex commit id; `(commit, is_tag)`. Round 2: a 40-hex `ref` is a commit
 /// id only (a tag of that name never moves the pin). N46 item 4: a 7–39 hex `ref` is accepted only as a prefix
@@ -615,7 +776,8 @@ pub(crate) fn resolve(git: &Git, cache: &Path, git_ref: &str, deadline: Instant)
 fn ensure_cache(ctx: &Ctx, cache: &Path, url: &str, recorded: Option<&str>, source: &str, deadline: Instant) -> Result<bool, String> {
     let meta = std::fs::symlink_metadata(cache).ok();
     let dotgit = std::fs::symlink_metadata(cache.join(".git")).ok();
-    let usable = meta.as_ref().is_some_and(|m| m.is_dir()) && dotgit.as_ref().is_some_and(|m| m.is_dir())
+    let usable = meta.as_ref().is_some_and(|m| m.is_dir())
+        && dotgit.as_ref().is_some_and(|m| m.is_dir())
         && recorded.is_none_or(|r| r == source)
         && parse_config(cache).get("url").is_none_or(|u| u == url);
     if usable {
@@ -629,7 +791,9 @@ fn ensure_cache(ctx: &Ctx, cache: &Path, url: &str, recorded: Option<&str>, sour
     }
     match meta {
         Some(m) if m.is_dir() => {
-            if dotgit.is_some_and(|d| !d.is_dir()) { let _ = std::fs::remove_file(cache.join(".git")); }
+            if dotgit.is_some_and(|d| !d.is_dir()) {
+                let _ = std::fs::remove_file(cache.join(".git"));
+            }
             std::fs::remove_dir_all(cache).map_err(|e| format!("cache: {e}"))?;
         }
         Some(_) => std::fs::remove_file(cache).map_err(|e| format!("cache: {e}"))?,
@@ -659,9 +823,13 @@ fn clear_stale(dotgit: &Path) {
         Err(_) => false,
     };
     for e in walkdir::WalkDir::new(dotgit).into_iter().flatten() {
-        if e.file_type().is_dir() { continue; }
+        if e.file_type().is_dir() {
+            continue;
+        }
         let Some(n) = e.file_name().to_str() else { continue };
-        if tmp_leftover(n) || (n.ends_with(".lock") && old_lock(&e)) { let _ = std::fs::remove_file(e.path()); }
+        if tmp_leftover(n) || (n.ends_with(".lock") && old_lock(&e)) {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
 }
 
@@ -674,13 +842,17 @@ fn pin_marked(cache: &Path, pin: &str) -> bool {
 }
 
 /// An I/O error is ignored: the next launch just retries.
-fn mark_pin(cache: &Path, pin: &str) { let _ = replace_file(&cache.join(".git"), BAD_PIN, pin); }
+fn mark_pin(cache: &Path, pin: &str) {
+    let _ = replace_file(&cache.join(".git"), BAD_PIN, pin);
+}
 
 /// The values D5 keeps from `<cache>/.git/config` (parsed here, not by git), plus the origin `url`.
 fn parse_config(cache: &Path) -> HashMap<&'static str, String> {
     let p = cache.join(".git/config");
     let mut out = HashMap::new();
-    if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) { return out; }
+    if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
+        return out;
+    }
     let Ok(text) = std::fs::read_to_string(&p) else { return out };
     let mut section = String::new();
     for line in text.lines() {
@@ -711,7 +883,11 @@ fn config_value(raw: &str) -> String {
     let mut it = raw.trim_start().chars();
     while let Some(c) = it.next() {
         match c {
-            '"' => { quoted = !quoted; keep = out.len(); continue; }
+            '"' => {
+                quoted = !quoted;
+                keep = out.len();
+                continue;
+            }
             '\\' => match it.next() {
                 Some('n') => out.push('\n'),
                 Some('t') => out.push('\t'),
@@ -720,7 +896,12 @@ fn config_value(raw: &str) -> String {
                 None => {}
             },
             '#' | ';' if !quoted => break,
-            c => { out.push(c); if !quoted && c.is_whitespace() { continue; } }
+            c => {
+                out.push(c);
+                if !quoted && c.is_whitespace() {
+                    continue;
+                }
+            }
         }
         keep = out.len();
     }
@@ -731,14 +912,22 @@ fn config_value(raw: &str) -> String {
 /// D5: `<cache>/.git/config` rewritten to fixed text; nothing an earlier process wrote survives.
 pub(crate) fn rewrite_config(cache: &Path, url: &str) -> anyhow::Result<()> {
     let kept = parse_config(cache);
-    let mut t = format!("[core]\n\trepositoryformatversion = {}\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = false\n",
-        kept.get("repositoryformatversion").map_or("0", String::as_str));
+    let mut t = format!(
+        "[core]\n\trepositoryformatversion = {}\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = false\n",
+        kept.get("repositoryformatversion").map_or("0", String::as_str)
+    );
     for k in ["ignorecase", "precomposeunicode"] {
-        if let Some(v) = kept.get(k) { t.push_str(&format!("\t{k} = {v}\n")); }
+        if let Some(v) = kept.get(k) {
+            t.push_str(&format!("\t{k} = {v}\n"));
+        }
     }
-    if let Some(v) = kept.get("objectformat") { t.push_str(&format!("[extensions]\n\tobjectFormat = {v}\n")); }
-    t.push_str(&format!("[remote \"origin\"]\n\turl = \"{}\"\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n",
-        url.replace('\\', "\\\\").replace('"', "\\\"")));
+    if let Some(v) = kept.get("objectformat") {
+        t.push_str(&format!("[extensions]\n\tobjectFormat = {v}\n"));
+    }
+    t.push_str(&format!(
+        "[remote \"origin\"]\n\turl = \"{}\"\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n",
+        url.replace('\\', "\\\\").replace('"', "\\\"")
+    ));
     let dir = cache.join(".git");
     replace_file(&dir, "config", &t)?;
     // Round 2 item 6: `info/attributes` outranks every `.gitattributes` and `core.attributesFile`, so no path
@@ -746,7 +935,9 @@ pub(crate) fn rewrite_config(cache: &Path, url: &str) -> anyhow::Result<()> {
     // Round 3 item 3: `-text` (so no `eol` or `crlf` conversion), `-ident`, `-working-tree-encoding`: the
     // checkout bytes are the blob bytes.
     let info = dir.join("info");
-    if std::fs::symlink_metadata(&info).is_ok_and(|m| !m.is_dir()) { std::fs::remove_file(&info)?; }
+    if std::fs::symlink_metadata(&info).is_ok_and(|m| !m.is_dir()) {
+        std::fs::remove_file(&info)?;
+    }
     std::fs::create_dir_all(&info)?;
     replace_file(&info, "attributes", "* -filter -diff -merge -text -ident -working-tree-encoding\n")
 }
@@ -755,7 +946,9 @@ pub(crate) fn rewrite_config(cache: &Path, url: &str) -> anyhow::Result<()> {
 fn replace_file(dir: &Path, name: &str, text: &str) -> anyhow::Result<()> {
     let tmp = dir.join(format!("{name}.{}.tmp", zygo_core::ids::ulid()));
     std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, dir.join(name)).inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })?;
+    std::fs::rename(&tmp, dir.join(name)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
     Ok(())
 }
 

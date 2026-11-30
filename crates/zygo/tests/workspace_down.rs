@@ -38,11 +38,7 @@ fn ws_up(h: &Harness, toml: &str, extra: &[(&str, &OsStr)]) -> (String, String, 
 fn step(h: &Harness, k: &str, line: &str) {
     let n = done_count(h, k, line);
     stub_control(&ctl(h, k), line).unwrap();
-    assert!(
-        wait_done(h, k, line, n + 1),
-        "step `{line}` not done: {}",
-        std::fs::read_to_string(ctl(h, k).join("done")).unwrap_or_default()
-    );
+    assert!(wait_done(h, k, line, n + 1), "step `{line}` not done: {}", std::fs::read_to_string(ctl(h, k).join("done")).unwrap_or_default());
 }
 
 /// The record of the member `k` of the state `id`.
@@ -63,11 +59,7 @@ fn wait_phase(h: &Harness, id: &str, p: Phase) -> bool {
 
 /// Waits ([`BOUND`]) until no launcher of the state `id` is live and the member `k` is `want`.
 fn settle(h: &Harness, id: &str, k: &str, want: MemberState) {
-    assert!(
-        until(BOUND, || settled(h, id) && member(h, id, k).state == want),
-        "not settled to {want:?}: {:?}",
-        state(h, id).members
-    );
+    assert!(until(BOUND, || settled(h, id) && member(h, id, k).state == want), "not settled to {want:?}: {:?}", state(h, id).members);
 }
 
 /// The occurrences of `needle` in `s`.
@@ -302,7 +294,8 @@ fn w18_48_now_saves_running_subagents_for_one_note() {
     let o = up(&h, &name, &[]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert!(wait_starts(&h, &k, 2));
-    let note = "zygo stopped this session while subagents general-purpose sa1 were running; their results were lost; dispatch them again if still needed.";
+    let note =
+        "zygo stopped this session while subagents general-purpose sa1 were running; their results were lost; dispatch them again if still needed.";
     let outs = session_start_outs(&h, &k);
     assert!(outs[1].contains(note), "{outs:?}");
     down(&h, &name);
@@ -340,10 +333,8 @@ fn w18_49_only_the_open_unit_is_named_and_both_rows_end() {
     // `--now`: the stub sends no `PostToolUse`, so the member stays busy (P9).
     down(&h, &name);
     assert_eq!(member(&h, &id, &k).closed_units, ["e2:open"]);
-    let rows = zygo_usage::Store::open(&h.paths.usage_db)
-        .expect("usage db")
-        .work_units(&zygo_usage::Filter { session: Some(s1), since: None })
-        .unwrap();
+    let rows =
+        zygo_usage::Store::open(&h.paths.usage_db).expect("usage db").work_units(&zygo_usage::Filter { session: Some(s1), since: None }).unwrap();
     let mut units: Vec<&str> = rows.iter().map(|r| r.unit.as_str()).collect();
     units.sort();
     assert_eq!(units, ["e2:done", "e2:open"], "{rows:?}");

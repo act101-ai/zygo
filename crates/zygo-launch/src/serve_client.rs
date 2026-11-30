@@ -59,9 +59,7 @@ pub enum Refused {
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Refused::Url => f.write_str(
-                "--server/[server] url must be https://, or http:// to a loopback host, with no user name or password (C8)",
-            ),
+            Refused::Url => f.write_str("--server/[server] url must be https://, or http:// to a loopback host, with no user name or password (C8)"),
             Refused::NoToken => f.write_str("serve mode needs a team token: [server] token is not set or names an empty value"),
             Refused::Store(k) => write!(f, "team token: the secret store failed ({k})"),
             Refused::Client(e) => write!(f, "serve client: {e}"),

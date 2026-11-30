@@ -1,6 +1,9 @@
 use std::path::Path;
 use zygo_core::Agent;
-use zygo_workspace::args::{bypass_flags, events_off, filter, filter_from, flags, has_session_arg, has_user_info, is_flag, occurrences, subcommand, removable, removed_labels, session_flags, Filtered};
+use zygo_workspace::args::{
+    bypass_flags, events_off, filter, filter_from, flags, has_session_arg, has_user_info, is_flag, occurrences, removable, removed_labels,
+    session_flags, subcommand, Filtered,
+};
 
 const UUID: &str = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 const INLINE: &str = r#"{"mcpServers":{}}"#;
@@ -22,15 +25,36 @@ fn abs(rel: &str) -> String {
 #[test] // AU30 removal rules; the W§8.3 session list; W§18 #6 values
 fn claude_removes_session_print_and_prompt_arguments() {
     let gone: &[&[&str]] = &[
-        &["-c"], &["--continue"], &["-r"], &["--resume"], &["-r", "abc"], &["--resume", "abc"], &["--resume=abc"], &["-rabc"],
-        &["--session-id", UUID], &["--session-id=1b4e28ba-2fa1-41d2-883f-0016d3cca427"], &["--fork-session"],
-        &["--from-pr"], &["--from-pr", "123"], &["--from-pr=https://example.com/pr/1"],
-        &["--cloud"], &["--cloud", "fix the bug"], &["--teleport"], &["--teleport", "abc"],
-        &["-p"], &["--print"], &["-pc"],
-        &["--system-prompt", "be terse"], &["--system-prompt=be terse"], &["--append-system-prompt", "be terse"],
-        &["fix it"], &["-"], &["--", "fix it", "--model", "x"],
+        &["-c"],
+        &["--continue"],
+        &["-r"],
+        &["--resume"],
+        &["-r", "abc"],
+        &["--resume", "abc"],
+        &["--resume=abc"],
+        &["-rabc"],
+        &["--session-id", UUID],
+        &["--session-id=1b4e28ba-2fa1-41d2-883f-0016d3cca427"],
+        &["--fork-session"],
+        &["--from-pr"],
+        &["--from-pr", "123"],
+        &["--from-pr=https://example.com/pr/1"],
+        &["--cloud"],
+        &["--cloud", "fix the bug"],
+        &["--teleport"],
+        &["--teleport", "abc"],
+        &["-p"],
+        &["--print"],
+        &["-pc"],
+        &["--system-prompt", "be terse"],
+        &["--system-prompt=be terse"],
+        &["--append-system-prompt", "be terse"],
+        &["fix it"],
+        &["-"],
+        &["--", "fix it", "--model", "x"],
         // a required value that looks like a flag is the value
-        &["--session-id", "--model", "x"], &["--system-prompt", "-be terse"],
+        &["--session-id", "--model", "x"],
+        &["--system-prompt", "-be terse"],
     ];
     for a in gone {
         assert_eq!(cc(a), Filtered::default(), "{a:?}");
@@ -42,16 +66,31 @@ fn claude_removes_session_print_and_prompt_arguments() {
     assert_eq!(cc(&["--cloud", "--verbose"]).kept, s(&["--verbose"]));
     assert_eq!(removable("claude-code".parse::<Agent>().unwrap(), &s(&["-r", "--model", "lead", "fix it"])), s(&["-r", "fix it"]));
     assert_eq!(cc(&["--model", "lead", "--", "fix it", "--verbose"]).kept, s(&["--model", "lead"]));
-    assert_eq!(removable("claude-code".parse::<Agent>().unwrap(), &s(&["--model", "lead", "--", "fix it", "--verbose"])), s(&["--", "fix it", "--verbose"]));
+    assert_eq!(
+        removable("claude-code".parse::<Agent>().unwrap(), &s(&["--model", "lead", "--", "fix it", "--verbose"])),
+        s(&["--", "fix it", "--verbose"])
+    );
 }
 
 #[test] // AU30 "the rest is stored as typed"
 fn claude_keeps_the_rest_as_typed() {
     let kept: &[&[&str]] = &[
-        &["--model", "lead"], &["--model=lead"], &["--model", "-weird"], &["-n", "my name"], &["--add-dir", "a", "b", "--verbose"],
-        &["-d", "hooks"], &["--debug=hooks"], &["--debug"], &["--permission-mode", "plan"],
-        &["--dangerously-skip-permissions"], &["--allow-dangerously-skip-permissions"], &["--settings", "s.json"],
-        &["--future-flag"], &["--future=1"], &["-xyz"], &["--model"],
+        &["--model", "lead"],
+        &["--model=lead"],
+        &["--model", "-weird"],
+        &["-n", "my name"],
+        &["--add-dir", "a", "b", "--verbose"],
+        &["-d", "hooks"],
+        &["--debug=hooks"],
+        &["--debug"],
+        &["--permission-mode", "plan"],
+        &["--dangerously-skip-permissions"],
+        &["--allow-dangerously-skip-permissions"],
+        &["--settings", "s.json"],
+        &["--future-flag"],
+        &["--future=1"],
+        &["-xyz"],
+        &["--model"],
     ];
     for a in kept {
         assert_eq!(cc(a), Filtered { kept: s(a), dropped_flags: vec![] }, "{a:?}");
@@ -73,24 +112,43 @@ fn opencode_rules() {
         // `-sses_1` is removed whole, but not because `-s` takes `ses_1`: by the yargs-parser rule (OpenCode 1.19.6
         // @125729461) each `s` is set with no value, so the cluster holds the session flag three times (FIX-32 B1; see
         // opencode_clusters_follow_the_yargs_rule)
-        &["-c"], &["--continue"], &["-s", "ses_1"], &["--session", "ses_1"], &["--session=ses_1"], &["-sses_1"], &["-cs", "ses_1"],
-        &["--fork"], &["--prompt", "do it"], &["--prompt=do it"], &["--prompt", "--fork"],
-        &["proj"], &["run", "fix it"], &["attach", "https://u:p@h"], &["--", "proj"],
+        &["-c"],
+        &["--continue"],
+        &["-s", "ses_1"],
+        &["--session", "ses_1"],
+        &["--session=ses_1"],
+        &["-sses_1"],
+        &["-cs", "ses_1"],
+        &["--fork"],
+        &["--prompt", "do it"],
+        &["--prompt=do it"],
+        &["--prompt", "--fork"],
+        &["proj"],
+        &["run", "fix it"],
+        &["attach", "https://u:p@h"],
+        &["--", "proj"],
     ];
     for a in gone {
         assert_eq!(oc(a), Filtered::default(), "{a:?}");
         assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(a)), s(a), "{a:?}");
     }
     let kept: &[&[&str]] = &[
-        &["-m", "zygo/lead"], &["--model=zygo/lead"], &["--agent", "build"], &["--cors", "a", "b"], &["--port", "0"], &["--auto"],
-        &["--print-logs"], &["--log-level", "DEBUG"],
+        &["-m", "zygo/lead"],
+        &["--model=zygo/lead"],
+        &["--agent", "build"],
+        &["--cors", "a", "b"],
+        &["--port", "0"],
+        &["--auto"],
+        &["--print-logs"],
+        &["--log-level", "DEBUG"],
     ];
     for a in kept {
         assert_eq!(oc(a), Filtered { kept: s(a), dropped_flags: vec![] }, "{a:?}");
     }
     // the Claude Code table does not apply: -r is an unknown flag here, and OpenCode gives it the next token (FIX-31)
     assert_eq!(oc(&["-r", "abc"]).kept, s(&["-r", "abc"]));
-    assert_eq!(oc(&["--mcp-config", INLINE]), Filtered { kept: s(&["--mcp-config", INLINE]), dropped_flags: vec![] }); // not an OpenCode flag: its value is kept as typed, as --mcp-config=<json> is
+    assert_eq!(oc(&["--mcp-config", INLINE]), Filtered { kept: s(&["--mcp-config", INLINE]), dropped_flags: vec![] });
+    // not an OpenCode flag: its value is kept as typed, as --mcp-config=<json> is
 }
 
 /// The long name and the values of each table flag that the walk of `agent` meets in `a`.
@@ -113,7 +171,10 @@ fn opencode_clusters_follow_the_yargs_rule() {
     assert!(has_session_arg("opencode".parse::<Agent>().unwrap(), &s(&["-ms", "ses_1"])));
     // `-sses_1`: s, s, e, s and `_` are each followed by a word character, so each is set with no value; the last
     // letter `1` takes the next token by its arity (there is none)
-    assert_eq!(occ("opencode".parse::<Agent>().unwrap(), &["-sses_1"]), [("--session", none.clone()), ("--session", none.clone()), ("--session", none.clone())]);
+    assert_eq!(
+        occ("opencode".parse::<Agent>().unwrap(), &["-sses_1"]),
+        [("--session", none.clone()), ("--session", none.clone()), ("--session", none.clone())]
+    );
     assert_eq!(oc(&["-sses_1"]), Filtered::default());
     assert!(has_session_arg("opencode".parse::<Agent>().unwrap(), &s(&["-sses_1"])));
     // `=`: the letter takes the rest after it
@@ -199,14 +260,26 @@ fn filter_from_resolves_against_the_base() {
     let ab = |rel: &str| std::path::absolute(b.join(rel)).unwrap().to_str().unwrap().to_string();
     let r = filter_from("claude-code".parse::<Agent>().unwrap(), &s(&["--agents", "./x.json", "--append-system-prompt-file", "p.md"]), b);
     assert_eq!(r, Filtered { kept: s(&["--agents", &ab("./x.json"), "--append-system-prompt-file", &ab("p.md")]), dropped_flags: vec![] });
-    assert_eq!(filter_from("claude-code".parse::<Agent>().unwrap(), &s(&["--agents", "./none.json"]), b), Filtered { kept: vec![], dropped_flags: s(&["--agents"]) });
+    assert_eq!(
+        filter_from("claude-code".parse::<Agent>().unwrap(), &s(&["--agents", "./none.json"]), b),
+        Filtered { kept: vec![], dropped_flags: s(&["--agents"]) }
+    );
     let here = std::env::current_dir().unwrap();
     let cases: &[&[&str]] = &[
-        &["--mcp-config", "Cargo.toml", INLINE, "--model", "lead"], &["--mcp-config", INLINE, "--mcp-config=also-inline"],
-        &["--agents", "Cargo.toml"], &["--agents=Cargo.toml"], &["--agents", "src"], &["--agents"],
+        &["--mcp-config", "Cargo.toml", INLINE, "--model", "lead"],
+        &["--mcp-config", INLINE, "--mcp-config=also-inline"],
+        &["--agents", "Cargo.toml"],
+        &["--agents=Cargo.toml"],
+        &["--agents", "src"],
+        &["--agents"],
         &["--json-schema", r#"{"type":"object"}"#, "--plugin-url", "https://example.com/p.zip", "--verbose"],
-        &["--system-prompt-file", "Cargo.toml"], &["--append-system-prompt-file=Cargo.toml"], &["--system-prompt-file", "no-such.md"],
-        &["--resume", "abc", "fix it"], &["-r", "--model", "lead"], &["--model", "lead", "--", "fix it", "--verbose"], &["-pn", "my name"],
+        &["--system-prompt-file", "Cargo.toml"],
+        &["--append-system-prompt-file=Cargo.toml"],
+        &["--system-prompt-file", "no-such.md"],
+        &["--resume", "abc", "fix it"],
+        &["-r", "--model", "lead"],
+        &["--model", "lead", "--", "fix it", "--verbose"],
+        &["-pn", "my name"],
     ];
     for a in cases {
         assert_eq!(filter_from("claude-code".parse::<Agent>().unwrap(), &s(a), &here), cc(a), "{a:?}");
@@ -313,37 +386,101 @@ fn probe(agent: Agent, name: &str, arity: Arity, removed: bool) {
 }
 
 const CC_REMOVED: &[&str] = &[
-    "-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--cloud", "--teleport", "-p", "--print",
-    "--system-prompt", "--append-system-prompt",
+    "-c",
+    "--continue",
+    "-r",
+    "--resume",
+    "--session-id",
+    "--fork-session",
+    "--from-pr",
+    "--cloud",
+    "--teleport",
+    "-p",
+    "--print",
+    "--system-prompt",
+    "--append-system-prompt",
 ];
 const CC_CONTENT: &[&str] = &["--agents", "--mcp-config", "--json-schema", "--plugin-url"];
 const OC_REMOVED: &[&str] = &["-c", "--continue", "-s", "--session", "--fork", "--prompt"];
 /// The hidden Claude Code 2.1.331 options that are removed with their value (FIX-31 D4 `Remove` rows), and `--remote`
 /// (a session row, as `--cloud`).
 const CC_HIDDEN_REMOVED: &[&str] = &[
-    "--append-subagent-system-prompt", "--append-subagent-system-prompt-file", "--plan-mode-instructions", "--inherit-permission-mode",
-    "--watch-artifact", "--watch-artifact-no-autoreact", "--prefill", "--deep-link-repo", "--deep-link-last-fetch", "--prefill-b64",
-    "--deep-link-cwd-b64", "--resume-session-at", "--resume-drops-turn", "--rewind-files", "--workload", "--client-data-url",
-    "--managed-settings", "--project-config-root", "--plugin-dir-no-mcp", "--messaging-socket-path",
-    "--dangerously-load-development-channels", "--agent-id", "--agent-name", "--team-name", "--agent-color", "--parent-session-id",
-    "--lead-verify-key", "--agent-type", "--sdk-url", "--runner-declares", "--session-began-as-copy", "--initialize-fields",
-    "--forward-home-settings", "--attach-serve", "--correlation-id", "--metadata", "--ref", "--on-branch", "--remote",
+    "--append-subagent-system-prompt",
+    "--append-subagent-system-prompt-file",
+    "--plan-mode-instructions",
+    "--inherit-permission-mode",
+    "--watch-artifact",
+    "--watch-artifact-no-autoreact",
+    "--prefill",
+    "--deep-link-repo",
+    "--deep-link-last-fetch",
+    "--prefill-b64",
+    "--deep-link-cwd-b64",
+    "--resume-session-at",
+    "--resume-drops-turn",
+    "--rewind-files",
+    "--workload",
+    "--client-data-url",
+    "--managed-settings",
+    "--project-config-root",
+    "--plugin-dir-no-mcp",
+    "--messaging-socket-path",
+    "--dangerously-load-development-channels",
+    "--agent-id",
+    "--agent-name",
+    "--team-name",
+    "--agent-color",
+    "--parent-session-id",
+    "--lead-verify-key",
+    "--agent-type",
+    "--sdk-url",
+    "--runner-declares",
+    "--session-began-as-copy",
+    "--initialize-fields",
+    "--forward-home-settings",
+    "--attach-serve",
+    "--correlation-id",
+    "--metadata",
+    "--ref",
+    "--on-branch",
+    "--remote",
 ];
 /// The Claude Code path flags: kept, with the value made absolute.
 const CC_PATH: &[&str] = &["--system-prompt-file", "--append-system-prompt-file"];
 /// The Claude Code 2.1.331 booleans that are removed (FIX-31 D7 table; `--bg` and `--background` are one row).
 const CC_BOOL_REMOVED: &[&str] = &[
-    "--init-only", "--desktop", "--bg", "--background", "--init", "--maintenance", "--session-mirror", "--await-claim",
-    "--await-initialize", "--enable-auth-status", "--deep-link-origin", "--reply-on-resume", "--allow-other-models",
-    "--managed-settings-in-initialize", "--host-auth-is-org-sign-in", "--ignore-persisted-trust", "--tmux",
-    "--agents-view-if-allowed", "--plan-mode-required", "--hold-repository-while-parked",
+    "--init-only",
+    "--desktop",
+    "--bg",
+    "--background",
+    "--init",
+    "--maintenance",
+    "--session-mirror",
+    "--await-claim",
+    "--await-initialize",
+    "--enable-auth-status",
+    "--deep-link-origin",
+    "--reply-on-resume",
+    "--allow-other-models",
+    "--managed-settings-in-initialize",
+    "--host-auth-is-org-sign-in",
+    "--ignore-persisted-trust",
+    "--tmux",
+    "--agents-view-if-allowed",
+    "--plan-mode-required",
+    "--hold-repository-while-parked",
 ];
 
 #[test] // AU30 "the builder classifies flags from the pinned --help"; review focus 4
 fn claude_filter_matches_pinned_help() {
     let opts = claude_options();
     let all: Vec<&str> = opts.iter().flat_map(|o| o.0.iter().map(String::as_str)).collect();
-    for n in CC_REMOVED.iter().chain(CC_CONTENT).chain(&["--settings", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode"]) {
+    for n in CC_REMOVED.iter().chain(CC_CONTENT).chain(&[
+        "--settings",
+        "--dangerously-skip-permissions",
+        "--allow-dangerously-skip-permissions",
+        "--permission-mode",
+    ]) {
         assert!(all.contains(n), "{n} is not in the pinned help");
     }
     // every option of the help, every name: the filter has the arity of the help
@@ -411,7 +548,9 @@ fn every_short_flag_in_the_pinned_help_is_classified() {
     assert_eq!(opencode, ['c', 'h', 'm', 's', 'v']);
     assert_eq!(table_letters("opencode".parse::<Agent>().unwrap()), ['c', 'f', 'm', 'p', 's', 'u']);
     // the help set is the table set plus the exempt letters; -f, -p and -u are options of run and attach (FIX-31 D3), not of the default help
-    for (help, agent, sub) in [(claude, "claude-code".parse::<Agent>().unwrap(), &[][..]), (opencode, "opencode".parse::<Agent>().unwrap(), &['f', 'p', 'u'][..])] {
+    for (help, agent, sub) in
+        [(claude, "claude-code".parse::<Agent>().unwrap(), &[][..]), (opencode, "opencode".parse::<Agent>().unwrap(), &['f', 'p', 'u'][..])]
+    {
         let mut want: Vec<char> = table_letters(agent).into_iter().filter(|c| !sub.contains(c)).collect();
         want.extend(['h', 'v']);
         want.sort_unstable();
@@ -437,10 +576,20 @@ fn bypass_forms() {
     assert_eq!(bypass_flags(&s(&["--permission-mode"]), false), s(&[]));
     assert_eq!(bypass_flags(&s(&[]), true), s(&["yolo = true"]));
     // argument order, each form one time, `yolo = true` last
-    let all = s(&["--permission-mode", "bypassPermissions", "--model", "lead", "--dangerously-skip-permissions",
-        "--allow-dangerously-skip-permissions", "--dangerously-skip-permissions", "--permission-mode=bypassPermissions"]);
-    assert_eq!(bypass_flags(&all, true), s(&["--permission-mode bypassPermissions", "--dangerously-skip-permissions",
-        "--allow-dangerously-skip-permissions", "yolo = true"]));
+    let all = s(&[
+        "--permission-mode",
+        "bypassPermissions",
+        "--model",
+        "lead",
+        "--dangerously-skip-permissions",
+        "--allow-dangerously-skip-permissions",
+        "--dangerously-skip-permissions",
+        "--permission-mode=bypassPermissions",
+    ]);
+    assert_eq!(
+        bypass_flags(&all, true),
+        s(&["--permission-mode bypassPermissions", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "yolo = true"])
+    );
     // a token after `--` is not a flag
     assert_eq!(bypass_flags(&s(&["--", "--dangerously-skip-permissions"]), false), s(&[]));
 }
@@ -448,30 +597,54 @@ fn bypass_forms() {
 #[test] // AU98, W-C7; W§18 #19 value `https://u:p@h`
 fn user_info() {
     for url in [
-        "https://u:p@h", "https://user:pass@zygo.example:8443/x", "https://user@zygo.example", "https://:pass@zygo.example",
-        "https://@zygo.example",          // empty user
-        "https://u:p@[::1]:8443/x",       // IPv6 host
-        "u:p@zygo.example:8443",          // no scheme
+        "https://u:p@h",
+        "https://user:pass@zygo.example:8443/x",
+        "https://user@zygo.example",
+        "https://:pass@zygo.example",
+        "https://@zygo.example",    // empty user
+        "https://u:p@[::1]:8443/x", // IPv6 host
+        "u:p@zygo.example:8443",    // no scheme
         "//u:p@zygo.example",
-        "https:\\\\u:p@zygo.example",     // a URL parser reads `\` as `/` here
+        "https:\\\\u:p@zygo.example", // a URL parser reads `\` as `/` here
         "https:u:p@zygo.example",
-        "ht\ttps://u:p@zygo.example",     // a URL parser removes tab, LF and CR
+        "ht\ttps://u:p@zygo.example", // a URL parser removes tab, LF and CR
         " https://u:p@zygo.example\n",
         "https://zygo.example\\@evil.example",
         // a URL parser skips each `/` and `\` after the scheme of a special URL
-        "https:/u:p@zygo.example", "https:///u:p@zygo.example", "https:/\\u:p@zygo.example", "https:\\/\\u:p@zygo.example",
+        "https:/u:p@zygo.example",
+        "https:///u:p@zygo.example",
+        "https:/\\u:p@zygo.example",
+        "https:\\/\\u:p@zygo.example",
         "https:/\r\n/\t/u:p@zygo.example",
-        "///u:p@zygo.example", "\\\\u:p@zygo.example", "/\\u:p@zygo.example",
+        "///u:p@zygo.example",
+        "\\\\u:p@zygo.example",
+        "/\\u:p@zygo.example",
     ] {
         assert!(has_user_info(url), "{url:?}");
     }
     for url in [
-        "", "https://zygo.example", "https://127.0.0.1:8443", "https://zygo.example:8443/a@b", "https://zygo.example/?next=a@b",
-        "https://zygo.example?next=a@b", "https://zygo.example#a@b", "https://zygo.example/?u=https://a@b",
-        "https://[::1]:8443/", "https://[2001:db8::1]/p@q",
-        "zygo.example:8443", "zygo.example/a@b", "zygo.example/?u=https://a@b", "//zygo.example/a@b",
+        "",
+        "https://zygo.example",
+        "https://127.0.0.1:8443",
+        "https://zygo.example:8443/a@b",
+        "https://zygo.example/?next=a@b",
+        "https://zygo.example?next=a@b",
+        "https://zygo.example#a@b",
+        "https://zygo.example/?u=https://a@b",
+        "https://[::1]:8443/",
+        "https://[2001:db8::1]/p@q",
+        "zygo.example:8443",
+        "zygo.example/a@b",
+        "zygo.example/?u=https://a@b",
+        "//zygo.example/a@b",
         "https://u%40p.example",
-        "https:/zygo.example/a@b", "https:///zygo.example/a@b", "https:\\\\zygo.example/a@b", "///zygo.example?a@b", "/", ":", "://",
+        "https:/zygo.example/a@b",
+        "https:///zygo.example/a@b",
+        "https:\\\\zygo.example/a@b",
+        "///zygo.example?a@b",
+        "/",
+        ":",
+        "://",
     ] {
         assert!(!has_user_info(url), "{url:?}");
     }
@@ -479,18 +652,26 @@ fn user_info() {
 
 #[test] // W§8.3, AU30: one source for the session flags; `--` and flag values are not flags
 fn session_flags_come_from_the_table() {
-    assert_eq!(session_flags("claude-code".parse::<Agent>().unwrap()), ["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--cloud", "--teleport", "--remote"]);
+    assert_eq!(
+        session_flags("claude-code".parse::<Agent>().unwrap()),
+        ["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--cloud", "--teleport", "--remote"]
+    );
     assert_eq!(session_flags("opencode".parse::<Agent>().unwrap()), ["-c", "--continue", "-s", "--session", "--fork"]);
     for a in [&["--teleport"][..], &["--resume=abc"][..], &["-pc"][..], &["--model", "opus", "-r", "x"][..], &["--session-id", "U1"][..]] {
         assert!(has_session_arg("claude-code".parse::<Agent>().unwrap(), &s(a)), "{a:?}");
     }
-    for a in [&[][..], &["--", "--resume"][..], &["--append-system-prompt", "--resume"][..], &["-p"][..], &["--continued"][..], &["--model", "opus"][..]] {
+    for a in
+        [&[][..], &["--", "--resume"][..], &["--append-system-prompt", "--resume"][..], &["-p"][..], &["--continued"][..], &["--model", "opus"][..]]
+    {
         assert!(!has_session_arg("claude-code".parse::<Agent>().unwrap(), &s(a)), "{a:?}");
     }
     assert!(has_session_arg("opencode".parse::<Agent>().unwrap(), &s(&["-sses_1"])));
     assert!(has_session_arg("opencode".parse::<Agent>().unwrap(), &s(&["--fork"])));
     assert!(!has_session_arg("opencode".parse::<Agent>().unwrap(), &s(&["--prompt", "-s"])));
-    assert_eq!(flags("claude-code".parse::<Agent>().unwrap(), &s(&["--model", "opus", "--settings=f", "--", "--settings", "g"])), ["--model", "--settings"]);
+    assert_eq!(
+        flags("claude-code".parse::<Agent>().unwrap(), &s(&["--model", "opus", "--settings=f", "--", "--settings", "g"])),
+        ["--model", "--settings"]
+    );
     assert_eq!(flags("claude-code".parse::<Agent>().unwrap(), &s(&["--append-system-prompt", "--settings"])), ["--append-system-prompt"]);
     assert_eq!(filter("claude-code".parse::<Agent>().unwrap(), &s(&["--teleport", "--model", "opus"])).kept, s(&["--model", "opus"]));
 }
@@ -513,12 +694,16 @@ fn occurrences_give_flag_values_before_double_dash() {
     );
     // `--bare` is in the table now; the filter keeps it as typed, as before
     assert_eq!(cc(&["--bare", "--bare=x", "--model", "m"]).kept, s(&["--bare", "--bare=x", "--model", "m"]));
-    let got: Vec<(&str, Vec<String>)> = occurrences("opencode".parse::<Agent>().unwrap(), &s(&["-m", "zygo/lead", "-sses_1", "--", "-s"])).into_iter().map(|o| (o.name, o.values)).collect();
+    let got: Vec<(&str, Vec<String>)> = occurrences("opencode".parse::<Agent>().unwrap(), &s(&["-m", "zygo/lead", "-sses_1", "--", "-s"]))
+        .into_iter()
+        .map(|o| (o.name, o.values))
+        .collect();
     // FIX-32 B1: by the yargs-parser rule (OpenCode 1.19.6 @125729461) `-sses_1` is three `-s` with no value; `-s=ses_1`
     // gives `-s` the value
     let none: Vec<String> = vec![];
     assert_eq!(got, vec![("--model", s(&["zygo/lead"])), ("--session", none.clone()), ("--session", none.clone()), ("--session", none)]);
-    let got: Vec<(&str, Vec<String>)> = occurrences("opencode".parse::<Agent>().unwrap(), &s(&["-s=ses_1", "--", "-s"])).into_iter().map(|o| (o.name, o.values)).collect();
+    let got: Vec<(&str, Vec<String>)> =
+        occurrences("opencode".parse::<Agent>().unwrap(), &s(&["-s=ses_1", "--", "-s"])).into_iter().map(|o| (o.name, o.values)).collect();
     assert_eq!(got, vec![("--session", s(&["ses_1"]))]);
 }
 
@@ -529,33 +714,48 @@ fn l(agent: Agent, a: &[&str]) -> Vec<String> {
 }
 
 /// Every `(agent, args)` of the `l(..)` calls of the tests below.
-fn label_cases() -> [(Agent, &'static [&'static str]); 12] { [
-    ("claude-code".parse::<Agent>().unwrap(), &["--system-prompt", "S1", "--append-system-prompt=S2", "-p", "S3", "pos", "--", "S4"]),
-    ("claude-code".parse::<Agent>().unwrap(), &["-pX", "-p", "-pX"]),
-    ("claude-code".parse::<Agent>().unwrap(), &["--system-prompt", "--api-token-is-SECRETVALUE=x", "--append-system-prompt", "-SECRET2", "-p", "pos"]),
-    ("opencode".parse::<Agent>().unwrap(), &["--prompt", "--SECRET3=y", "-s", "-SECRET4", "--prompt", "-"]),
-    ("claude-code".parse::<Agent>().unwrap(), &["--model", "-p", "-p"]),
-    ("claude-code".parse::<Agent>().unwrap(), &["--system-prompt", "--", "-p", "SECRET"]),
-    ("claude-code".parse::<Agent>().unwrap(), &["--model", "--", "pos"]),
-    ("claude-code".parse::<Agent>().unwrap(), &["--model", "-p", "--", "x"]),
-    ("opencode".parse::<Agent>().unwrap(), &["-m", "--prompt", "--prompt", "-m"]),
-    ("claude-code".parse::<Agent>().unwrap(), &["-cr"]),
-    ("claude-code".parse::<Agent>().unwrap(), &["-cr", "abc"]),
-    ("claude-code".parse::<Agent>().unwrap(), &["-p", "hi"]),
-] }
+fn label_cases() -> [(Agent, &'static [&'static str]); 12] {
+    [
+        ("claude-code".parse::<Agent>().unwrap(), &["--system-prompt", "S1", "--append-system-prompt=S2", "-p", "S3", "pos", "--", "S4"]),
+        ("claude-code".parse::<Agent>().unwrap(), &["-pX", "-p", "-pX"]),
+        (
+            "claude-code".parse::<Agent>().unwrap(),
+            &["--system-prompt", "--api-token-is-SECRETVALUE=x", "--append-system-prompt", "-SECRET2", "-p", "pos"],
+        ),
+        ("opencode".parse::<Agent>().unwrap(), &["--prompt", "--SECRET3=y", "-s", "-SECRET4", "--prompt", "-"]),
+        ("claude-code".parse::<Agent>().unwrap(), &["--model", "-p", "-p"]),
+        ("claude-code".parse::<Agent>().unwrap(), &["--system-prompt", "--", "-p", "SECRET"]),
+        ("claude-code".parse::<Agent>().unwrap(), &["--model", "--", "pos"]),
+        ("claude-code".parse::<Agent>().unwrap(), &["--model", "-p", "--", "x"]),
+        ("opencode".parse::<Agent>().unwrap(), &["-m", "--prompt", "--prompt", "-m"]),
+        ("claude-code".parse::<Agent>().unwrap(), &["-cr"]),
+        ("claude-code".parse::<Agent>().unwrap(), &["-cr", "abc"]),
+        ("claude-code".parse::<Agent>().unwrap(), &["-p", "hi"]),
+    ]
+}
 
 #[test] // attempt 1 round 1; F17: every positional is labelled
 fn removed_labels_name_flags_never_values() {
-    assert_eq!(l("claude-code".parse::<Agent>().unwrap(), &["--system-prompt", "S1", "--append-system-prompt=S2", "-p", "S3", "pos", "--", "S4"]),
-        s(&["--system-prompt", "--append-system-prompt", "-p", "<positional>", "<positional>", "--", "<after -->"]));
+    assert_eq!(
+        l("claude-code".parse::<Agent>().unwrap(), &["--system-prompt", "S1", "--append-system-prompt=S2", "-p", "S3", "pos", "--", "S4"]),
+        s(&["--system-prompt", "--append-system-prompt", "-p", "<positional>", "<positional>", "--", "<after -->"])
+    );
     assert_eq!(l("claude-code".parse::<Agent>().unwrap(), &["-pX", "-p", "-pX"]), s(&["-p", "-p", "-p"]));
 }
 
 #[test] // round 1 B1; kills: labelling by token text
 fn removed_labels_never_label_a_value_that_starts_with_a_dash() {
-    assert_eq!(l("claude-code".parse::<Agent>().unwrap(), &["--system-prompt", "--api-token-is-SECRETVALUE=x", "--append-system-prompt", "-SECRET2", "-p", "pos"]),
-        s(&["--system-prompt", "--append-system-prompt", "-p", "<positional>"]));
-    assert_eq!(l("opencode".parse::<Agent>().unwrap(), &["--prompt", "--SECRET3=y", "-s", "-SECRET4", "--prompt", "-"]), s(&["--prompt", "-s", "--prompt"]));
+    assert_eq!(
+        l(
+            "claude-code".parse::<Agent>().unwrap(),
+            &["--system-prompt", "--api-token-is-SECRETVALUE=x", "--append-system-prompt", "-SECRET2", "-p", "pos"]
+        ),
+        s(&["--system-prompt", "--append-system-prompt", "-p", "<positional>"])
+    );
+    assert_eq!(
+        l("opencode".parse::<Agent>().unwrap(), &["--prompt", "--SECRET3=y", "-s", "-SECRET4", "--prompt", "-"]),
+        s(&["--prompt", "-s", "--prompt"])
+    );
 }
 
 #[test] // round 3 F5; kills: finding a removed token by its text; `--` as a value
@@ -582,7 +782,10 @@ fn removed_labels_label_every_positional() {
 fn removed_labels_name_a_flag_that_loses_only_a_value() {
     let t = tempfile::TempDir::new().unwrap();
     std::fs::write(t.path().join("a.json"), "{}").unwrap();
-    assert_eq!(removed_labels("claude-code".parse::<Agent>().unwrap(), &s(&["--mcp-config", "a.json", "{\"k\":\"SECRET\"}"]), t.path()), s(&["--mcp-config"]));
+    assert_eq!(
+        removed_labels("claude-code".parse::<Agent>().unwrap(), &s(&["--mcp-config", "a.json", "{\"k\":\"SECRET\"}"]), t.path()),
+        s(&["--mcp-config"])
+    );
 }
 
 #[test] // kills: the process folder in place of `base`
@@ -672,14 +875,14 @@ fn events_off_takes_the_value_of_an_unlisted_opencode_flag() {
     let on: &[&[&str]] = &[
         &["--attach", "http://h", "run", "msg"],
         &["--zzunknown", "X", "attach", "http://h"],
-        &["--zzunknown", "--pure"], // a token that starts with `-` is not the value
+        &["--zzunknown", "--pure"],               // a token that starts with `-` is not the value
         &["--zzunknown=X", "attach", "http://h"], // `=` carries the value, so `attach` is the subcommand
     ];
     for a in on {
         assert!(events_off("opencode".parse::<Agent>().unwrap(), &s(a)), "events off: {a:?}");
     }
     let off: &[&[&str]] = &[
-        &["--zzunknown", "attach"], // `attach` is the value of --zzunknown, not the subcommand
+        &["--zzunknown", "attach"],                      // `attach` is the value of --zzunknown, not the subcommand
         &["--zzunknown", "run", "--attach", "http://h"], // `run` is the value; no subcommand
     ];
     for a in off {
@@ -764,16 +967,48 @@ fn an_unlisted_opencode_flag_keeps_its_value() {
     assert_eq!(oc(&["--zzunknown", "X", "--", "Y"]).kept, s(&["--zzunknown", "X"]), "--zzunknown X -- Y");
     assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["--zzunknown", "X", "--", "Y"])), s(&["--", "Y"]), "--zzunknown X -- Y: removed");
     assert_eq!(oc(&["--zzunknown", "--", "Y"]).kept, s(&["--zzunknown"]), "-- is not the value");
-    assert_eq!(removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["--zzunknown", "X", "proj"]), Path::new("")), s(&["<positional>"]), "labels");
-    assert_eq!(filter_from("opencode".parse::<Agent>().unwrap(), &s(&["--zzunknown", "X"]), &std::env::current_dir().unwrap()), oc(&["--zzunknown", "X"]), "filter_from");
+    assert_eq!(
+        removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["--zzunknown", "X", "proj"]), Path::new("")),
+        s(&["<positional>"]),
+        "labels"
+    );
+    assert_eq!(
+        filter_from("opencode".parse::<Agent>().unwrap(), &s(&["--zzunknown", "X"]), &std::env::current_dir().unwrap()),
+        oc(&["--zzunknown", "X"]),
+        "filter_from"
+    );
 }
 
 #[test] // FIX-31, AU30, W-C7: a boolean of an OpenCode command keeps no value; a run message is never saved
 fn an_opencode_boolean_takes_only_true_or_false() {
     for n in [
-        "-h", "--help", "-v", "--version", "--print-logs", "--pure", "--mdns", "--auto", "--mini", "--replay", "--share", "--thinking",
-        "-i", "--interactive", "--yolo", "--dangerously-skip-permissions", "--demo", "--major", "--keep-config", "--keep-data",
-        "--dry-run", "--force", "--verbose", "--refresh", "--sanitize", "-g", "--global",
+        "-h",
+        "--help",
+        "-v",
+        "--version",
+        "--print-logs",
+        "--pure",
+        "--mdns",
+        "--auto",
+        "--mini",
+        "--replay",
+        "--share",
+        "--thinking",
+        "-i",
+        "--interactive",
+        "--yolo",
+        "--dangerously-skip-permissions",
+        "--demo",
+        "--major",
+        "--keep-config",
+        "--keep-data",
+        "--dry-run",
+        "--force",
+        "--verbose",
+        "--refresh",
+        "--sanitize",
+        "-g",
+        "--global",
     ] {
         assert_eq!(oc(&[n, "msg"]).kept, s(&[n]), "{n} msg");
         assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&[n, "msg"])), s(&["msg"]), "{n} msg: msg removed");
@@ -786,7 +1021,11 @@ fn an_opencode_boolean_takes_only_true_or_false() {
     assert_eq!(oc(&["--no-x", "true"]).kept, s(&["--no-x"]), "--no-x true");
     assert_eq!(oc(&["--print-logs", "true", "msg"]).kept, s(&["--print-logs", "true"]), "--print-logs true msg");
     assert_eq!(oc(&["run", "--thinking", "fix it"]).kept, s(&["--thinking"]), "run --thinking msg");
-    assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["run", "--thinking", "fix it"])), s(&["run", "fix it"]), "run --thinking msg: removed");
+    assert_eq!(
+        removable("opencode".parse::<Agent>().unwrap(), &s(&["run", "--thinking", "fix it"])),
+        s(&["run", "fix it"]),
+        "run --thinking msg: removed"
+    );
     assert_eq!(oc(&["run", "-i", "fix it"]).kept, s(&["-i"]), "run -i msg");
     // clusters (B1)
     assert_eq!(oc(&["run", "-ci", "fix it"]), Filtered::default(), "run -ci msg");
@@ -803,13 +1042,32 @@ fn an_opencode_boolean_takes_only_true_or_false() {
 #[test] // FIX-31 D3, AU30, W-C7: no secret, URL user info or user text of an OpenCode subcommand is saved
 fn opencode_secret_options_are_removed_with_their_value() {
     let gone: &[&[&str]] = &[
-        &["-p", "pw"], &["--password", "pw"], &["--password=pw"], &["-ppw"], &["--password", "-pw"],
-        &["-u", "me"], &["--username", "me"],
-        &["--attach", "https://u:p@h"], &["--attach=https://u:p@h"], &["--token", "ghp_x"], &["--url", "https://u:p@h"],
-        &["--env", "A=1", "B=2"], &["--env", "A=1", "--env", "B=2"], &["--env=A=1"],
-        &["--header", "Authorization: Bearer x"], &["--header", "A: 1", "--header", "B: 2"], &["--header=A: 1"],
-        &["-f", "a.txt", "b.txt"], &["--title", "fix it"], &["--dir", "/x"], &["--description", "do it"], &["--path", "p"],
-        &["--query", "q"], &["--params", "{}"], &["--event", "e"], &["--cwd", "/x"],
+        &["-p", "pw"],
+        &["--password", "pw"],
+        &["--password=pw"],
+        &["-ppw"],
+        &["--password", "-pw"],
+        &["-u", "me"],
+        &["--username", "me"],
+        &["--attach", "https://u:p@h"],
+        &["--attach=https://u:p@h"],
+        &["--token", "ghp_x"],
+        &["--url", "https://u:p@h"],
+        &["--env", "A=1", "B=2"],
+        &["--env", "A=1", "--env", "B=2"],
+        &["--env=A=1"],
+        &["--header", "Authorization: Bearer x"],
+        &["--header", "A: 1", "--header", "B: 2"],
+        &["--header=A: 1"],
+        &["-f", "a.txt", "b.txt"],
+        &["--title", "fix it"],
+        &["--dir", "/x"],
+        &["--description", "do it"],
+        &["--path", "p"],
+        &["--query", "q"],
+        &["--params", "{}"],
+        &["--event", "e"],
+        &["--cwd", "/x"],
     ];
     for a in gone {
         assert_eq!(oc(a), Filtered::default(), "{a:?}");
@@ -819,17 +1077,40 @@ fn opencode_secret_options_are_removed_with_their_value() {
     assert_eq!(oc(&["run", "--attach", "https://u:p@h", "msg"]), Filtered::default(), "run --attach");
     // clusters (B1)
     assert_eq!(oc(&["run", "-ip", "SECRET"]), Filtered::default(), "run -ip SECRET");
-    assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["run", "-ip", "SECRET"])), s(&["run", "-ip", "SECRET"]), "run -ip SECRET: removed");
+    assert_eq!(
+        removable("opencode".parse::<Agent>().unwrap(), &s(&["run", "-ip", "SECRET"])),
+        s(&["run", "-ip", "SECRET"]),
+        "run -ip SECRET: removed"
+    );
     assert_eq!(oc(&["-pi", "SECRET"]), Filtered::default(), "-pi SECRET");
     assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["-pi", "SECRET"])), s(&["-pi", "SECRET"]), "-pi SECRET: removed");
     assert_eq!(removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["-p", "SECRET"]), Path::new("")), s(&["-p"]), "label -p");
-    assert_eq!(removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["--attach", "https://u:p@h"]), Path::new("")), s(&["--attach"]), "label --attach");
+    assert_eq!(
+        removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["--attach", "https://u:p@h"]), Path::new("")),
+        s(&["--attach"]),
+        "label --attach"
+    );
     assert_eq!(removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["-ip", "SECRET"]), Path::new("")), s(&["-p"]), "label -ip");
 }
 
 #[test] // FIX-31 D1: one value function; only the boolean set differs, by the parse context
 fn filter_and_opencode_subcommand_share_one_value_rule() {
-    for f in ["--zzunknown", "-x", "-xy", "-xh", "--zzunknown=V", "-x=V", "--no-zz", "--no-replay", "--print-logs", "--pure", "-h", "--help", "-v", "--version"] {
+    for f in [
+        "--zzunknown",
+        "-x",
+        "-xy",
+        "-xh",
+        "--zzunknown=V",
+        "-x=V",
+        "--no-zz",
+        "--no-replay",
+        "--print-logs",
+        "--pure",
+        "-h",
+        "--help",
+        "-v",
+        "--version",
+    ] {
         for x in ["X", "true", "false"] {
             assert_eq!(
                 removable("opencode".parse::<Agent>().unwrap(), &s(&[f, x])).is_empty(),
@@ -839,8 +1120,16 @@ fn filter_and_opencode_subcommand_share_one_value_rule() {
         }
     }
     for f in ["--mini", "--mdns", "--auto", "--thinking"] {
-        assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&[f, "X"])), s(&["X"]), "{f} X: a command boolean takes no value in the filter");
-        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "attach"])), Some((2, "attach")), "{f} X attach: not a global boolean");
+        assert_eq!(
+            removable("opencode".parse::<Agent>().unwrap(), &s(&[f, "X"])),
+            s(&["X"]),
+            "{f} X: a command boolean takes no value in the filter"
+        );
+        assert_eq!(
+            subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "attach"])),
+            Some((2, "attach")),
+            "{f} X attach: not a global boolean"
+        );
     }
 }
 
@@ -869,7 +1158,11 @@ fn a_hidden_claude_code_setting_keeps_its_value() {
     assert_eq!(cc(&a), Filtered { kept: s(&a), dropped_flags: vec![] }, "--max-turns 5 --model opus");
     assert_eq!(removable("claude-code".parse::<Agent>().unwrap(), &s(&a)), s(&[]), "--max-turns 5 --model opus: nothing removed");
     assert_eq!(cc(&["--max-turns", "5", "fix it"]).kept, s(&["--max-turns", "5"]), "--max-turns 5 msg");
-    assert_eq!(removable("claude-code".parse::<Agent>().unwrap(), &s(&["--max-turns", "5", "fix it"])), s(&["fix it"]), "--max-turns 5 msg: msg removed");
+    assert_eq!(
+        removable("claude-code".parse::<Agent>().unwrap(), &s(&["--max-turns", "5", "fix it"])),
+        s(&["fix it"]),
+        "--max-turns 5 msg: msg removed"
+    );
     assert_eq!(cc(&["--max-turns=5"]).kept, s(&["--max-turns=5"]), "--max-turns=5");
     assert_eq!(cc(&["--channels", "a", "b", "--model", "m"]).kept, s(&["--channels", "a", "b", "--model", "m"]), "--channels a b");
     assert_eq!(cc(&["--rc", "name", "fix it"]).kept, s(&["--rc", "name"]), "--rc name msg");
@@ -879,16 +1172,28 @@ fn a_hidden_claude_code_setting_keeps_its_value() {
 #[test] // FIX-31 D4, AU30, W-C7
 fn a_hidden_claude_code_secret_option_drops_its_value() {
     let gone: &[&[&str]] = &[
-        &["--prefill", "fix it"], &["--prefill-b64", "Zm9v"], &["--lead-verify-key", "1.k"], &["--sdk-url", "wss://u:p@h"],
-        &["--sdk-url=wss://u:p@h"], &["--managed-settings", "{\"x\":1}"], &["--rewind-files", "m1"], &["--workload", "cron"],
-        &["--forward-home-settings", "true"], &["--dangerously-load-development-channels", "a", "b"], &["--remote", "fix it"],
+        &["--prefill", "fix it"],
+        &["--prefill-b64", "Zm9v"],
+        &["--lead-verify-key", "1.k"],
+        &["--sdk-url", "wss://u:p@h"],
+        &["--sdk-url=wss://u:p@h"],
+        &["--managed-settings", "{\"x\":1}"],
+        &["--rewind-files", "m1"],
+        &["--workload", "cron"],
+        &["--forward-home-settings", "true"],
+        &["--dangerously-load-development-channels", "a", "b"],
+        &["--remote", "fix it"],
     ];
     for a in gone {
         assert_eq!(cc(a), Filtered::default(), "{a:?}");
         assert_eq!(removable("claude-code".parse::<Agent>().unwrap(), &s(a)), s(a), "{a:?}: removed");
     }
     assert_eq!(cc(&["--prefill", "fix it", "--model", "m"]).kept, s(&["--model", "m"]), "--prefill msg --model m");
-    assert_eq!(removed_labels("claude-code".parse::<Agent>().unwrap(), &s(&["--lead-verify-key", "K"]), Path::new("")), s(&["--lead-verify-key"]), "label");
+    assert_eq!(
+        removed_labels("claude-code".parse::<Agent>().unwrap(), &s(&["--lead-verify-key", "K"]), Path::new("")),
+        s(&["--lead-verify-key"]),
+        "label"
+    );
     assert!(has_session_arg("claude-code".parse::<Agent>().unwrap(), &s(&["--remote", "X"])), "--remote is a session argument, as --cloud");
 }
 
@@ -896,17 +1201,42 @@ fn a_hidden_claude_code_secret_option_drops_its_value() {
 fn every_option_of_the_claude_code_binary_is_classified() {
     let opts = binary_options();
     assert_eq!(opts.len(), 139, "the root options of the 2.1.331 binary");
-    let mut booleans: Vec<&str> =
-        opts.iter().filter(|o| o.1 == Arity::None).flat_map(|o| o.0.iter().map(String::as_str)).filter(|n| is_flag("claude-code".parse::<Agent>().unwrap(), n)).collect();
+    let mut booleans: Vec<&str> = opts
+        .iter()
+        .filter(|o| o.1 == Arity::None)
+        .flat_map(|o| o.0.iter().map(String::as_str))
+        .filter(|n| is_flag("claude-code".parse::<Agent>().unwrap(), n))
+        .collect();
     booleans.sort_unstable();
     assert_eq!(
         booleans,
         [
-            "--agents-view-if-allowed", "--allow-other-models", "--await-claim", "--await-initialize", "--background", "--bare", "--bg",
-            "--continue", "--deep-link-origin", "--desktop", "--enable-auth-status", "--fork-session", "--hold-repository-while-parked",
-            "--host-auth-is-org-sign-in", "--ignore-persisted-trust", "--init", "--init-only", "--maintenance",
-            "--managed-settings-in-initialize", "--plan-mode-required", "--print", "--reply-on-resume", "--session-mirror", "--tmux",
-            "-c", "-p",
+            "--agents-view-if-allowed",
+            "--allow-other-models",
+            "--await-claim",
+            "--await-initialize",
+            "--background",
+            "--bare",
+            "--bg",
+            "--continue",
+            "--deep-link-origin",
+            "--desktop",
+            "--enable-auth-status",
+            "--fork-session",
+            "--hold-repository-while-parked",
+            "--host-auth-is-org-sign-in",
+            "--ignore-persisted-trust",
+            "--init",
+            "--init-only",
+            "--maintenance",
+            "--managed-settings-in-initialize",
+            "--plan-mode-required",
+            "--print",
+            "--reply-on-resume",
+            "--session-mirror",
+            "--tmux",
+            "-c",
+            "-p",
         ],
         "the boolean table rows"
     );
@@ -914,7 +1244,12 @@ fn every_option_of_the_claude_code_binary_is_classified() {
         for n in names {
             assert!(is_flag("claude-code".parse::<Agent>().unwrap(), n), "{n} has no table row");
             if !CC_CONTENT.contains(&n.as_str()) && !CC_PATH.contains(&n.as_str()) {
-                probe("claude-code".parse::<Agent>().unwrap(), n, *arity, CC_REMOVED.contains(&n.as_str()) || CC_HIDDEN_REMOVED.contains(&n.as_str()));
+                probe(
+                    "claude-code".parse::<Agent>().unwrap(),
+                    n,
+                    *arity,
+                    CC_REMOVED.contains(&n.as_str()) || CC_HIDDEN_REMOVED.contains(&n.as_str()),
+                );
             }
         }
     }

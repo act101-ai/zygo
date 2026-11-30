@@ -134,10 +134,7 @@ fn record_start(r: &Record, session: &str, own: Option<u64>) -> Option<u64> {
     if pending.is_none() && r.zygo_session.as_deref() != Some(session) {
         return own;
     }
-    r.first_started_at
-        .filter(|&s| s != 0)
-        .or_else(|| pending.map(|p| p.started_at).filter(|&s| s != 0))
-        .or(own)
+    r.first_started_at.filter(|&s| s != 0).or_else(|| pending.map(|p| p.started_at).filter(|&s| s != 0)).or(own)
 }
 
 /// The checked read of `paths.workspaces_dir()/<ws_id>/workspace.json`, with its bytes; the caller has checked

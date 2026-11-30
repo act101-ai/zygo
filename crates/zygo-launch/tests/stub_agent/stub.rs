@@ -195,7 +195,12 @@ fn request(ms: u64, out: &Path) -> Result<(), String> {
     // A reset after the status line still ends the reply; the status decides.
     let _ = c.read_to_end(&mut reply);
     let reply = String::from_utf8_lossy(&reply);
-    let status: u16 = reply.lines().next().and_then(|l| l.split(' ').nth(1)).and_then(|s| s.parse().ok()).ok_or(format!("no HTTP status in the reply `{}`", reply.lines().next().unwrap_or_default()))?;
+    let status: u16 = reply
+        .lines()
+        .next()
+        .and_then(|l| l.split(' ').nth(1))
+        .and_then(|s| s.parse().ok())
+        .ok_or(format!("no HTTP status in the reply `{}`", reply.lines().next().unwrap_or_default()))?;
     append(&out.join("requests.jsonl"), &json!({"hold_ms": ms, "status": status}).to_string());
     Ok(())
 }
@@ -280,7 +285,8 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let put = |name: &str, v: &Value| std::fs::write(out.join(name), v.to_string()).unwrap();
     put("argv.json", &json!(argv));
-    let env: BTreeMap<String, String> = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
+    let env: BTreeMap<String, String> =
+        std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
     put("env.json", &json!(env));
     std::fs::write(out.join("cwd.txt"), std::env::current_dir().unwrap().to_string_lossy().as_bytes()).unwrap();
     if let Some((flag, id)) = session_arg(&argv) {

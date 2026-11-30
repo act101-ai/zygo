@@ -95,13 +95,19 @@ struct KeepArgs {
     dispositions: Option<Vec<Disposition>>,
 }
 
-fn bad(m: impl Into<String>) -> ToolError { ToolError::InvalidParams(m.into()) }
+fn bad(m: impl Into<String>) -> ToolError {
+    ToolError::InvalidParams(m.into())
+}
 
 /// `^[0-9a-f]{7,64}$`.
-fn hex_id(s: &str) -> bool { (7..=64).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) }
+fn hex_id(s: &str) -> bool {
+    (7..=64).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 /// A string of `min..=max` chars (JSON Schema counts code points).
-fn sized(s: &str, min: usize, max: usize) -> bool { (min..=max).contains(&s.chars().count()) }
+fn sized(s: &str, min: usize, max: usize) -> bool {
+    (min..=max).contains(&s.chars().count())
+}
 
 /// A present commit key: a string matching the hex pattern.
 fn rev(args: &Map<String, Value>, key: &str) -> Result<Option<String>, ToolError> {
@@ -288,29 +294,50 @@ mod tests {
 
     #[test]
     fn begin_replies_noted() {
-        assert_eq!(WorkBegin.call(json!({"unit": "work-graph:zygo-v1-N12", "round": 2, "check": "", "files": []})),
-                   Ok(json!("noted work-graph:zygo-v1-N12 round 2")));
+        assert_eq!(
+            WorkBegin.call(json!({"unit": "work-graph:zygo-v1-N12", "round": 2, "check": "", "files": []})),
+            Ok(json!("noted work-graph:zygo-v1-N12 round 2"))
+        );
         assert_eq!(WorkBegin.call(json!({"unit": "beads:bd-a1b2", "round": 1, "future_arg": 1})), Ok(json!("noted beads:bd-a1b2 round 1")));
-        for bad in [json!({"round": 1}), json!({"unit": "beads", "round": 1}), json!({"unit": "beads:bd-a1b2", "round": 0}),
-                    json!({"unit": "beads:bd-a1b2", "round": 1, "check": "x".repeat(1025)})] {
+        for bad in [
+            json!({"round": 1}),
+            json!({"unit": "beads", "round": 1}),
+            json!({"unit": "beads:bd-a1b2", "round": 0}),
+            json!({"unit": "beads:bd-a1b2", "round": 1, "check": "x".repeat(1025)}),
+        ] {
             assert!(matches!(WorkBegin.call(bad), Err(ToolError::InvalidParams(_))));
         }
-        assert_eq!(WorkBegin.call(json!({"unit": "beads:bd-a1b2", "round": 1, "files": ["p".repeat(4097)]})),
-                   Err(ToolError::InvalidParams("`files` has a path over 4,096 bytes".into())));
+        assert_eq!(
+            WorkBegin.call(json!({"unit": "beads:bd-a1b2", "round": 1, "files": ["p".repeat(4097)]})),
+            Err(ToolError::InvalidParams("`files` has a path over 4,096 bytes".into()))
+        );
         let files: Vec<String> = (0..64).map(|i| format!("src/f{i}.rs")).collect();
-        assert_eq!(WorkBegin.call(json!({"unit": "beads:bd-a1b2", "round": 1, "check": "c".repeat(1024), "files": files})),
-                   Ok(json!("noted beads:bd-a1b2 round 1")));
+        assert_eq!(
+            WorkBegin.call(json!({"unit": "beads:bd-a1b2", "round": 1, "check": "c".repeat(1024), "files": files})),
+            Ok(json!("noted beads:bd-a1b2 round 1"))
+        );
     }
 
     #[test]
     fn verdict_is_recorded_on_the_row() {
         let t = tempfile::tempdir().unwrap();
         let db = t.path().join("usage.db");
-        Store::open(&db).unwrap().insert_work_unit(&WorkUnitRow { unit: "beads:bd-a1b2".into(), round: 1, session: "S1".into(),
-            agent_id: "a1".into(), began_at: 100, ..Default::default() }).unwrap();
+        Store::open(&db)
+            .unwrap()
+            .insert_work_unit(&WorkUnitRow {
+                unit: "beads:bd-a1b2".into(),
+                round: 1,
+                session: "S1".into(),
+                agent_id: "a1".into(),
+                began_at: 100,
+                ..Default::default()
+            })
+            .unwrap();
         let tool = test_tool(db.clone(), &t);
-        assert_eq!(tool.call(json!({"unit": "beads:bd-a1b2", "round": 1, "verdict": "keep", "findings": "check passes"})),
-                   Ok(json!("recorded keep for beads:bd-a1b2 round 1")));
+        assert_eq!(
+            tool.call(json!({"unit": "beads:bd-a1b2", "round": 1, "verdict": "keep", "findings": "check passes"})),
+            Ok(json!("recorded keep for beads:bd-a1b2 round 1"))
+        );
         assert_eq!(Store::open(&db).unwrap().work_units(&Filter::default()).unwrap()[0].verdict.as_deref(), Some("keep"));
         assert!(matches!(tool.call(json!({"unit": "beads:bd-a1b2", "round": 1, "verdict": "maybe"})), Err(ToolError::InvalidParams(_))));
         assert!(matches!(tool.call(json!({"unit": "beads:bd-a1b2", "round": 9, "verdict": "keep"})), Err(ToolError::Failed(_))));

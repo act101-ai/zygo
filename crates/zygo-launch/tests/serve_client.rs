@@ -16,8 +16,8 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
-use zygo_launch::env::{child_env_with, Env};
 use zygo_launch::client::opencode::OpenCode;
+use zygo_launch::env::{child_env_with, Env};
 use zygo_launch::serve_client::*;
 use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Preflight};
 use zygo_proxy::client::{SessionClient, SessionStatus, WindowArg};
@@ -192,11 +192,7 @@ fn recorder(route: impl Fn(&Rec) -> Option<(u16, String)> + Send + Sync + 'stati
                 match route(&rec) {
                     Some((status, body)) => {
                         let ctype = if body.is_empty() { "" } else { "content-type: application/json\r\n" };
-                        let _ = write!(
-                            s,
-                            "HTTP/1.1 {status} X\r\n{ctype}content-length: {}\r\nconnection: close\r\n\r\n{body}",
-                            body.len()
-                        );
+                        let _ = write!(s, "HTTP/1.1 {status} X\r\n{ctype}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
                     }
                     None => std::thread::sleep(Duration::from_secs(20)),
                 }
@@ -220,9 +216,8 @@ fn read_request(s: &mut std::net::TcpStream) -> Option<Rec> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next()?.split(' ');
     let (method, path) = (first.next()?.to_string(), first.next()?.to_string());
-    let headers: std::collections::BTreeMap<String, String> = lines
-        .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string())))
-        .collect();
+    let headers: std::collections::BTreeMap<String, String> =
+        lines.filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))).collect();
     let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
     while buf.len() < head_end + 4 + len {
         let n = s.read(&mut chunk).ok().filter(|n| *n > 0)?;
@@ -277,7 +272,8 @@ fn local_store(d: &TempDir) -> Store {
 // ---- client library ----
 
 #[test]
-fn connect_refuses_plain_http_to_a_remote_host() { // C8, §20 #13
+fn connect_refuses_plain_http_to_a_remote_host() {
+    // C8, §20 #13
     let t = Secret::new(new_token().0);
     for u in ["http://10.0.0.5:8443", "http://example.com/", "ftp://127.0.0.1/"] {
         let e = ServeClient::connect(&Url::parse(u).unwrap(), &t).unwrap_err();
@@ -289,17 +285,18 @@ fn connect_refuses_plain_http_to_a_remote_host() { // C8, §20 #13
 } // mutation: no transport check
 
 #[test]
-fn bounds_are_the_spec_values() { // §7 note
+fn bounds_are_the_spec_values() {
+    // §7 note
     assert_eq!((CONNECT_TIMEOUT, CALL_TIMEOUT), (Duration::from_secs(10), Duration::from_secs(30)));
     assert_eq!(Bounds::default(), Bounds { connect: CONNECT_TIMEOUT, call: CALL_TIMEOUT });
 } // mutation: another constant value
 
 #[test]
 #[ignore = "timing: checks the call bound; asserts elapsed time"]
-fn a_silent_server_ends_the_call_at_the_call_bound() { // §7 note: 30 s per call
+fn a_silent_server_ends_the_call_at_the_call_bound() {
+    // §7 note: 30 s per call
     let url = silent_server(Duration::from_secs(20));
-    let c = connect_with(&url, &Secret::new(new_token().0), Bounds { connect: Duration::from_secs(10), call: Duration::from_millis(300) })
-        .unwrap();
+    let c = connect_with(&url, &Secret::new(new_token().0), Bounds { connect: Duration::from_secs(10), call: Duration::from_millis(300) }).unwrap();
     let t0 = Instant::now();
     assert!(matches!(c.team_config(), Err(ClientError::Unreachable(_))));
     assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
@@ -308,7 +305,8 @@ fn a_silent_server_ends_the_call_at_the_call_bound() { // §7 note: 30 s per cal
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "timing: checks the connect bound; asserts elapsed time"]
-fn a_full_accept_queue_ends_the_call_at_the_connect_bound() { // §7 note: connect 10 s
+fn a_full_accept_queue_ends_the_call_at_the_connect_bound() {
+    // §7 note: connect 10 s
     use std::os::fd::FromRawFd;
     // SAFETY: plain socket calls on a new descriptor; the listener takes ownership of it.
     let l = unsafe {
@@ -326,8 +324,7 @@ fn a_full_accept_queue_ends_the_call_at_the_connect_bound() { // §7 note: conne
     // Linux drops further SYNs while the queue is full, so the next connect hangs.
     let _fill: Vec<_> = (0..2).filter_map(|_| std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).ok()).collect();
     let url = Url::parse(&format!("http://{addr}/")).unwrap();
-    let c = connect_with(&url, &Secret::new(new_token().0), Bounds { connect: Duration::from_millis(300), call: Duration::from_secs(60) })
-        .unwrap();
+    let c = connect_with(&url, &Secret::new(new_token().0), Bounds { connect: Duration::from_millis(300), call: Duration::from_secs(60) }).unwrap();
     let t0 = Instant::now();
     assert!(matches!(c.team_config(), Err(ClientError::Unreachable(_))));
     assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
@@ -337,7 +334,8 @@ fn a_full_accept_queue_ends_the_call_at_the_connect_bound() { // §7 note: conne
 
 #[test]
 #[ignore = "timing: checks the call bound; asserts elapsed time"]
-fn doctor_health_check_ends_at_the_call_bound() { // §7 note
+fn doctor_health_check_ends_at_the_call_bound() {
+    // §7 note
     let url = silent_server(Duration::from_secs(20));
     let t0 = Instant::now();
     let line = reachability_with(url.as_str(), Bounds { connect: Duration::from_secs(10), call: Duration::from_millis(300) });
@@ -367,7 +365,8 @@ fn from_config_flag_wins_and_token_is_required() {
 } // mutations: config url preferred over the flag; token check skipped
 
 #[test]
-fn team_table_takes_marketplaces_from_the_plugins_reply() { // §15.3
+fn team_table_takes_marketplaces_from_the_plugins_reply() {
+    // §15.3
     let mut team: toml::Table = "[guards]\nclaims = \"enforce\"\n".parse().unwrap();
     team.insert("marketplace".into(), toml::Value::Array(vec![toml::Value::Table(toml::toml! { name = "stale" })]));
     let c = TeamConfigReply { team, model: vec![] };
@@ -390,7 +389,8 @@ fn team_table_takes_marketplaces_from_the_plugins_reply() { // §15.3
 } // mutations: the config reply's marketplace list kept; an empty marketplace array sent
 
 #[test]
-fn team_table_keeps_only_the_team_sections() { // N66 J1, §7.2: a server cannot set `[user]`, `[work]` or another section on the client
+fn team_table_keeps_only_the_team_sections() {
+    // N66 J1, §7.2: a server cannot set `[user]`, `[work]` or another section on the client
     let team: toml::Table = "[guards]\nclaims = \"enforce\"\n[user]\ndefault_profile = \"p\"\n[work]\nunit_pattern = \"x\"\n".parse().unwrap();
     let t = team_table(&TeamConfigReply { team, model: vec![] }, &PluginsReply { marketplace: vec![] }).unwrap();
     assert_eq!(t.keys().collect::<Vec<_>>(), ["guards", "model"]); // `model` is the reply's catalog (§6.1)
@@ -427,7 +427,8 @@ fn unreachable_is_reported_as_unreachable() {
 } // mutation: transport errors mapped to Reply
 
 #[test]
-fn unreachable_text_keeps_its_cause() { // S4 (round 2), C3
+fn unreachable_text_keeps_its_cause() {
+    // S4 (round 2), C3
     let t = new_token().0;
     let c = ServeClient::connect(&Url::parse("http://127.0.0.1:1/").unwrap(), &Secret::new(t.clone())).unwrap();
     let Err(ClientError::Unreachable(d)) = c.team_config() else { panic!("not unreachable") };
@@ -438,15 +439,14 @@ fn unreachable_text_keeps_its_cause() { // S4 (round 2), C3
 } // mutation: only the top-level text ("error sending request") kept
 
 #[test]
-fn heartbeat_resumes_a_suspended_session() { // §7.2, §20 #13
+fn heartbeat_resumes_a_suspended_session() {
+    // §7.2, §20 #13
     let s = server("");
     let c = client(&s, &s.alice);
     let d = tempfile::tempdir().unwrap();
     let g = c.create_session(&req()).unwrap();
     s.clock.advance(SUSPEND_AFTER + Duration::from_secs(1));
-    assert!(
-        matches!(status_of(d.path(), &s.h.url(), &g), Err(ClientError::Reply { status: 401, ref code, .. }) if code == "zygo_session_suspended")
-    );
+    assert!(matches!(status_of(d.path(), &s.h.url(), &g), Err(ClientError::Reply { status: 401, ref code, .. }) if code == "zygo_session_suspended"));
     c.heartbeat(&g.session).unwrap();
     assert_eq!(status_of(d.path(), &s.h.url(), &g).unwrap().session, g.session);
     s.h.shutdown();
@@ -469,7 +469,8 @@ fn heartbeat_loop_sends_until_dropped() {
 } // mutations: the loop never sends; drop does not stop the loop
 
 #[test]
-fn session_unknown_reports_the_relaunch_message_once() { // §7.2
+fn session_unknown_reports_the_relaunch_message_once() {
+    // §7.2
     let s = server("");
     let c = client(&s, &s.alice);
     let g = c.create_session(&req()).unwrap();
@@ -491,7 +492,8 @@ fn session_unknown_reports_the_relaunch_message_once() { // §7.2
 } // mutations: no report; a report on every beat
 
 #[test]
-fn end_rows_replaces_and_keeps_or_clears_the_mark() { // §14, B2, S5, R1, R6
+fn end_rows_replaces_and_keeps_or_clears_the_mark() {
+    // §14, B2, S5, R1, R6
     let d = tempfile::tempdir().unwrap();
     let local = local_store(&d);
     local.insert_requests(&[row("A1", "alice")]).unwrap(); // a partial earlier sync; nothing marked yet
@@ -508,7 +510,8 @@ fn end_rows_replaces_and_keeps_or_clears_the_mark() { // §14, B2, S5, R1, R6
 } // mutations: insert_requests instead of replace (→ 1 row); no mark on a non-clearing path; incomplete cleared; unknown kept
 
 #[test]
-fn sync_pending_retries_exactly_the_pending_sessions() { // §14, B2, S5, R1
+fn sync_pending_retries_exactly_the_pending_sessions() {
+    // §14, B2, S5, R1
     let s = server("");
     let remote = Store::open(&s.root.join("data/usage.db")).unwrap();
     for r in [row("A1", "alice"), row("A1", "alice"), row("B1", "bob"), row("E1", "alice"), row("L1", "alice")] {
@@ -547,7 +550,8 @@ fn locked_pid(dir: &Path) -> std::fs::File {
 }
 
 #[test]
-fn sync_pending_counts_a_session_live_only_while_its_pid_is_locked() { // U3 (round 3), S1, R1
+fn sync_pending_counts_a_session_live_only_while_its_pid_is_locked() {
+    // U3 (round 3), S1, R1
     let s = server("");
     let d = tempfile::tempdir().unwrap();
     let local = local_store(&d);
@@ -574,14 +578,12 @@ fn sync_pending_counts_a_session_live_only_while_its_pid_is_locked() { // U3 (ro
 
 #[test]
 #[ignore = "timing: B1 reply must beat a 2 s call bound"]
-fn sync_pending_goes_on_after_an_unreachable_session() { // §7 note, R5
+fn sync_pending_goes_on_after_an_unreachable_session() {
+    // §7 note, R5
     let b1 = serde_json::json!({ "requests": [row("B1", "alice")], "complete": true }).to_string();
-    let (url, _rec) = recorder(move |r| {
-        if r.path.ends_with("/A1/requests") { None } else { Some((200, b1.clone())) }
-    });
+    let (url, _rec) = recorder(move |r| if r.path.ends_with("/A1/requests") { None } else { Some((200, b1.clone())) });
     // A call bound well under the 20 s hold, with room for B1's reply under machine load.
-    let c = connect_with(&url, &Secret::new(new_token().0), Bounds { connect: Duration::from_secs(10), call: Duration::from_secs(2) })
-        .unwrap();
+    let c = connect_with(&url, &Secret::new(new_token().0), Bounds { connect: Duration::from_secs(10), call: Duration::from_secs(2) }).unwrap();
     let d = tempfile::tempdir().unwrap();
     let local = local_store(&d);
     local.mark_sync_pending("A1").unwrap();
@@ -595,7 +597,8 @@ fn sync_pending_goes_on_after_an_unreachable_session() { // §7 note, R5
 } // mutation: stop at the first unreachable session (B1 not synced)
 
 #[test]
-fn denylist_removes_the_server_token_variable() { // C3, §8.4 (R3)
+fn denylist_removes_the_server_token_variable() {
+    // C3, §8.4 (R3)
     let fx = fx();
     fx.config("[server]\ntoken = \"env:N37_TEAM_SECRET\"\n");
     let m = fx.merged();
@@ -604,7 +607,8 @@ fn denylist_removes_the_server_token_variable() { // C3, §8.4 (R3)
     assert_eq!(child.0.iter().map(|(k, _)| k.to_str().unwrap()).collect::<Vec<_>>(), ["GH_TOKEN"]);
     assert_eq!(removed, ["N37_TEAM_SECRET"]);
     let folded = [(OsString::from("n37_team_secret"), OsString::from("v"))];
-    assert_eq!(child_env_with(&Env(folded.to_vec()), &m, &[], true).1, ["n37_team_secret"]); // Windows rule
+    assert_eq!(child_env_with(&Env(folded.to_vec()), &m, &[], true).1, ["n37_team_secret"]);
+    // Windows rule
 } // mutation: the server token name not in the denylist
 
 #[test]
@@ -623,7 +627,8 @@ fn team_file_is_0600_and_round_trips() {
 } // mutations: default mode; another file name
 
 #[test]
-fn doctor_reachability_lines() { // §17
+fn doctor_reachability_lines() {
+    // §17
     let s = server("");
     let u = s.h.url().to_string();
     assert_eq!(reachability(&u), format!("{u} reachable"));
@@ -908,11 +913,7 @@ fn mock_upstream() -> u16 {
             return;
         }
         let reply = r#"{"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":1}}"#;
-        let _ = write!(
-            s,
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
-            reply.len()
-        );
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len());
     });
     port
 }
@@ -949,7 +950,8 @@ fn launch_routes(fx: &Fx, grant: String, rows: (u16, String)) -> impl Fn(&Rec) -
 // ---- launcher ----
 
 #[test]
-fn plain_http_to_a_remote_server_exits_2() { // C8, §20 #13 client part
+fn plain_http_to_a_remote_server_exits_2() {
+    // C8, §20 #13 client part
     let fx = fx();
     let (code, err) = run(opts(&fx, "dump", Some("http://10.0.0.5:8443".into()), &[]));
     assert_eq!(code, 2);
@@ -968,7 +970,8 @@ fn plain_http_to_a_remote_server_exits_2() { // C8, §20 #13 client part
 const URL_RULE: &str = "--server/[server] url must be https://, or http:// to a loopback host, with no user name or password (C8)";
 
 #[test]
-fn a_server_url_with_userinfo_exits_2_and_sends_nothing() { // U1 (round 3), C8
+fn a_server_url_with_userinfo_exits_2_and_sends_nothing() {
+    // U1 (round 3), C8
     let fx = fx();
     let (url, rec) = recorder(|_| Some((204, String::new())));
     let (user, pass) = ("n37user", ["n37", "pass"].concat());
@@ -984,7 +987,8 @@ fn a_server_url_with_userinfo_exits_2_and_sends_nothing() { // U1 (round 3), C8
 } // mutation: userinfo allowed by `transport_allowed` → the server records `GET /v1/zygo/config`
 
 #[test]
-fn unreachable_server_exits_12() { // §8.2, §7 note
+fn unreachable_server_exits_12() {
+    // §8.2, §7 note
     let fx = fx();
     fx.config(&format!("[server]\nurl = \"{}\"\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n", dead_port::closed_url()));
     let t = new_token().0;
@@ -997,7 +1001,8 @@ fn unreachable_server_exits_12() { // §8.2, §7 note
 } // mutation: unreachable → 1
 
 #[test]
-fn an_unreachable_server_has_spawned_false() { // AU60
+fn an_unreachable_server_has_spawned_false() {
+    // AU60
     let fx = fx();
     serve_config(&fx, &Url::parse(&dead_port::closed_url()).unwrap(), true);
     let t = new_token().0;
@@ -1007,7 +1012,8 @@ fn an_unreachable_server_has_spawned_false() { // AU60
 
 #[test]
 #[ignore = "timing: checks the call bound; asserts elapsed time"]
-fn a_server_that_never_answers_exits_12_at_the_call_bound() { // §7 note: "a timeout is server unreachable (exit 12 at launch)"
+fn a_server_that_never_answers_exits_12_at_the_call_bound() {
+    // §7 note: "a timeout is server unreachable (exit 12 at launch)"
     let fx = fx();
     let url = silent_server(Duration::from_secs(20));
     let t = new_token().0;
@@ -1039,7 +1045,8 @@ fn missing_or_wrong_team_token_exits_1() {
 } // mutation: no token check
 
 #[test]
-fn a_refusal_without_an_error_body_names_the_http_status() { // U4 (round 3)
+fn a_refusal_without_an_error_body_names_the_http_status() {
+    // U4 (round 3)
     let fx = fx();
     let (url, _rec) = recorder(|_| Some((502, "bad gateway".into())));
     fx.config("[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n");
@@ -1048,7 +1055,8 @@ fn a_refusal_without_an_error_body_names_the_http_status() { // U4 (round 3)
 } // mutation: the empty `{code}: {message}` kept (→ "team config refused: : ")
 
 #[test]
-fn a_refusal_message_cannot_forge_a_line_or_escape_the_terminal() { // N64 G4
+fn a_refusal_message_cannot_forge_a_line_or_escape_the_terminal() {
+    // N64 G4
     let fx = fx();
     let body = r#"{"error":{"type":"bad","message":"one\ntwo\u001b[31m"}}"#;
     let (url, _rec) = recorder(move |_| Some((400, body.into())));
@@ -1060,24 +1068,28 @@ fn a_refusal_message_cannot_forge_a_line_or_escape_the_terminal() { // N64 G4
 } // mutation: `esc` removed (→ two lines, one with ESC)
 
 #[test]
-fn an_unparsable_reply_reads_invalid_reply() { // V3 (round 4)
+fn an_unparsable_reply_reads_invalid_reply() {
+    // V3 (round 4)
     let (url, _rec) = recorder(|_| Some((200, "not json".into())));
     let c = ServeClient::connect(&url, &Secret::new(new_token().0)).unwrap();
     assert_eq!(c.team_config().unwrap_err().to_string(), "invalid reply");
 } // mutation: `{code}: {message}` with an empty code (→ ": invalid reply")
 
 #[test]
-fn a_session_refusal_without_an_error_body_names_the_http_status() { // V3 (round 4)
+fn a_session_refusal_without_an_error_body_names_the_http_status() {
+    // V3 (round 4)
     let fx = fx();
     let routes = launch_routes(&fx, String::new(), (200, "{\"requests\":[],\"complete\":true}".into()));
-    let (url, _rec) = recorder(move |r| if r.method == "POST" && r.path == "/v1/zygo/sessions" { Some((502, "bad gateway".into())) } else { routes(r) });
+    let (url, _rec) =
+        recorder(move |r| if r.method == "POST" && r.path == "/v1/zygo/sessions" { Some((502, "bad gateway".into())) } else { routes(r) });
     fx.config("[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n");
     let (code, err) = run(opts(&fx, "dump", Some(url.to_string()), &[("ZYGO_TEAM_TOKEN", &new_token().0)]));
     assert_eq!((code, err.as_str()), (1, "zygo: session refused: HTTP 502\n"));
 } // mutation: the empty message printed (→ "session refused: ")
 
 #[test]
-fn team_config_is_merged_as_layer_2() { // §6.1, §7.2
+fn team_config_is_merged_as_layer_2() {
+    // §6.1, §7.2
     let fx = fx();
     let s = server("[results]\ntrim_threshold_bytes = 20000\n");
     serve_config(&fx, &s.h.url(), true);
@@ -1092,7 +1104,8 @@ fn team_config_is_merged_as_layer_2() { // §6.1, §7.2
 } // mutations: the second load without the team table; the local proxy URL kept; no team file
 
 #[test]
-fn serve_launch_order_and_no_stored_value() { // §7.2, §14, §15.3, §20 #29d
+fn serve_launch_order_and_no_stored_value() {
+    // §7.2, §14, §15.3, §20 #29d
     let fx = fx();
     let (sid, grant) = grant_json(&fx);
     let (url, rec) = recorder(launch_routes(&fx, grant, (200, "{\"requests\":[],\"complete\":true}".into())));
@@ -1119,14 +1132,16 @@ fn serve_launch_order_and_no_stored_value() { // §7.2, §14, §15.3, §20 #29d
     keys.sort();
     assert_eq!(keys, ["agent", "agent_version", "passthrough", "profile", "repo", "work"]);
     assert!(r.iter().all(|x| !x.body.windows(STORE_VALUE.len()).any(|w| w == STORE_VALUE.as_bytes())));
-    assert!(Store::open(&fx.paths.usage_db).unwrap().sync_pending().unwrap().is_empty()); // complete → cleared
+    assert!(Store::open(&fx.paths.usage_db).unwrap().sync_pending().unwrap().is_empty());
+    // complete → cleared
 } // mutations: DELETE before the rows fetch; no GET /plugins; `#[serde(skip)]` dropped from `SessionRequest.stored_values`
   // (the body gains `stored_values`); a route without the team token. The launcher's serve arm passes no stored value
   // (`req(Vec::new())`), and the skip hides any it passed, so the STORE_VALUE scan guards both together.
 
 #[test]
 #[ignore = "timing: 30 s waits between the test and the stub child process"]
-fn session_is_pending_while_it_runs_and_rows_are_fetched_before_delete() { // §14, S5
+fn session_is_pending_while_it_runs_and_rows_are_fetched_before_delete() {
+    // §14, S5
     let fx = fx();
     let s = server(&up_model(mock_upstream()));
     serve_config(&fx, &s.h.url(), true);
@@ -1143,10 +1158,7 @@ fn session_is_pending_while_it_runs_and_rows_are_fetched_before_delete() { // §
     let local = Store::open(&fx.paths.usage_db).unwrap();
     let rows = local.requests_for_session(&sid).unwrap();
     assert_eq!(rows.len(), 1, "{err}"); // the server waited for the row (step 3b)
-    assert_eq!(
-        (rows[0].provider.as_str(), rows[0].estimated_usd, rows[0].token_label.as_deref(), rows[0].status),
-        ("", 0.0, Some("alice"), 200)
-    );
+    assert_eq!((rows[0].provider.as_str(), rows[0].estimated_usd, rows[0].token_label.as_deref(), rows[0].status), ("", 0.0, Some("alice"), 200));
     assert!(local.sync_pending().unwrap().is_empty());
     assert!(matches!(client(&s, &s.alice).delete_session(&sid), Err(e) if unknown(&e)));
     assert!(!err.contains(RESTARTED) && !err.contains("usage rows"), "{err}");
@@ -1154,7 +1166,8 @@ fn session_is_pending_while_it_runs_and_rows_are_fetched_before_delete() { // §
 } // mutations: no mark at creation; no fetch; no clear when complete; no DELETE; a relaunch line at a normal exit
 
 #[test]
-fn failed_or_incomplete_rows_keep_the_session_pending() { // §14, B2, S5
+fn failed_or_incomplete_rows_keep_the_session_pending() {
+    // §14, B2, S5
     for incomplete in [false, true] {
         let fx = fx();
         let (sid, grant) = grant_json(&fx);
@@ -1173,10 +1186,7 @@ fn failed_or_incomplete_rows_keep_the_session_pending() { // §14, B2, S5
             assert!(err.lines().any(|l| l == "zygo: usage rows incomplete; zygo usage --sync retries"), "{err}");
             assert_eq!(local.requests_for_session(&sid).unwrap().len(), 1);
         } else {
-            assert!(
-                err.lines().any(|l| l.starts_with("zygo: usage rows not fetched (") && l.ends_with("); zygo usage --sync retries")),
-                "{err}"
-            );
+            assert!(err.lines().any(|l| l.starts_with("zygo: usage rows not fetched (") && l.ends_with("); zygo usage --sync retries")), "{err}");
             assert!(rec.lock().unwrap().iter().any(|x| x.method == "DELETE"));
         }
     }
@@ -1184,7 +1194,8 @@ fn failed_or_incomplete_rows_keep_the_session_pending() { // §14, B2, S5
 
 #[test]
 #[ignore = "timing: asserts elapsed time against the call bound"]
-fn a_server_that_stalls_after_creation_costs_one_call_bound_at_exit() { // S3 (round 2), §7.2 suspend, §7 note
+fn a_server_that_stalls_after_creation_costs_one_call_bound_at_exit() {
+    // S3 (round 2), §7.2 suspend, §7 note
     let fx = fx();
     let (sid, grant) = grant_json(&fx);
     let launch = launch_routes(&fx, grant, (200, String::new()));
@@ -1210,7 +1221,8 @@ fn a_server_that_stalls_after_creation_costs_one_call_bound_at_exit() { // S3 (r
 
 #[test]
 #[ignore = "timing: 30 s waits between the test and the stub child process"]
-fn lost_session_prints_the_relaunch_message_once_and_clears_the_mark() { // §7.2, S5
+fn lost_session_prints_the_relaunch_message_once_and_clears_the_mark() {
+    // §7.2, S5
     let fx = fx();
     let s = server("");
     serve_config(&fx, &s.h.url(), true);
@@ -1230,7 +1242,8 @@ fn lost_session_prints_the_relaunch_message_once_and_clears_the_mark() { // §7.
 } // mutations: no heartbeat; unknown keeps the mark
 
 #[test]
-fn team_and_session_tokens_stay_where_the_spec_puts_them() { // C3, §8.4
+fn team_and_session_tokens_stay_where_the_spec_puts_them() {
+    // C3, §8.4
     let fx = fx();
     std::fs::copy(std::env::current_exe().unwrap(), fx.bin.join(format!("opencode{}", std::env::consts::EXE_SUFFIX))).unwrap();
     let s = server("");
@@ -1265,7 +1278,8 @@ fn team_and_session_tokens_stay_where_the_spec_puts_them() { // C3, §8.4
 } // mutations: the `[server] token` env name not denylisted (the token reaches the agent's env); team.toml missing or not 0600
 
 #[test]
-fn team_file_holds_no_probe_value() { // B3, R2 end to end
+fn team_file_holds_no_probe_value() {
+    // B3, R2 end to end
     let fx = fx();
     let s = server(
         "[role.code]\nmodel = \"claude-sonnet-5-5\"\nkey = \"env:SECRET_NAME\"\n[role.code.provider]\nbase_url = \"https://internal.example\"\n[profile.x.features]\nkey = \"env:SECRET_NAME\"\n",
@@ -1284,7 +1298,8 @@ fn team_file_holds_no_probe_value() { // B3, R2 end to end
 } // mutation: raw file values sent
 
 #[test]
-fn a_launch_refused_after_creation_still_deletes_the_session() { // R4, §8.2 step 6
+fn a_launch_refused_after_creation_still_deletes_the_session() {
+    // R4, §8.2 step 6
     let fx = fx();
     let (sid, grant) = grant_json(&fx);
     let (url, rec) = recorder(launch_routes(&fx, grant, (200, "{\"requests\":[],\"complete\":true}".into())));
@@ -1298,7 +1313,8 @@ fn a_launch_refused_after_creation_still_deletes_the_session() { // R4, §8.2 st
 } // mutations: the refusal path returns before the Finish guard; no DELETE on that path
 
 #[test]
-fn a_grant_that_is_unusable_or_names_another_session_is_refused_before_any_file() { // N70 B1, B-1, §8.2 step 2 note 2026-11-19
+fn a_grant_that_is_unusable_or_names_another_session_is_refused_before_any_file() {
+    // N70 B1, B-1, §8.2 step 2 note 2026-11-19
     const INVALID: &str = "zygo: session refused: invalid reply\n";
     const TAKEN: &str = "zygo: session refused: the session directory already exists\n";
     let mut failed = Vec::new();
@@ -1337,11 +1353,8 @@ fn a_grant_that_is_unusable_or_names_another_session_is_refused_before_any_file(
         fx.config("[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n");
         let (code, err) = run(opts(&fx, "dump", Some(url.to_string()), &[("ZYGO_TEAM_TOKEN", &new_token().0)]));
         // A missing sessions directory (the red run's `""` case removes it) lists as empty.
-        let mut names: Vec<String> = std::fs::read_dir(&fx.paths.sessions_dir)
-            .into_iter()
-            .flatten()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
+        let mut names: Vec<String> =
+            std::fs::read_dir(&fx.paths.sessions_dir).into_iter().flatten().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         let calls: Vec<String> = rec.lock().unwrap().iter().map(|r| format!("{} {}", r.method, r.path)).collect();
         let checks = [
@@ -1364,7 +1377,8 @@ fn a_grant_that_is_unusable_or_names_another_session_is_refused_before_any_file(
 
 #[cfg(unix)]
 #[test]
-fn the_first_launch_makes_the_cache_and_sessions_dirs_0700() { // N70 N-1; as core_basics.rs session_dir_modes
+fn the_first_launch_makes_the_cache_and_sessions_dirs_0700() {
+    // N70 N-1; as core_basics.rs session_dir_modes
     use std::os::unix::fs::PermissionsExt;
     let fx = fx();
     let (url, _rec) = recorder(launch_routes(&fx, grant_json(&fx).1, (200, ROWS_OK.into())));
@@ -1377,7 +1391,8 @@ fn the_first_launch_makes_the_cache_and_sessions_dirs_0700() { // N70 N-1; as co
 } // mutation: `create_dir_all` for the parents (0o755 under the usual umask 022)
 
 #[test]
-fn a_sessions_path_that_is_a_file_is_not_called_another_session() { // N70 N-3
+fn a_sessions_path_that_is_a_file_is_not_called_another_session() {
+    // N70 N-3
     let fx = fx();
     let (url, _rec) = recorder(launch_routes(&fx, grant_json(&fx).1, (200, ROWS_OK.into())));
     fx.config("[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n");
@@ -1390,18 +1405,19 @@ fn a_sessions_path_that_is_a_file_is_not_called_another_session() { // N70 N-3
 } // mutation: any `AlreadyExists` taken as `Taken` ("zygo: session refused: the session directory already exists")
 
 #[test]
-fn server_text_cannot_forge_a_line_at_session_creation() { // N70 S2: launcher.rs:272
+fn server_text_cannot_forge_a_line_at_session_creation() {
+    // N70 S2: launcher.rs:272
     let fx = fx();
     let routes = launch_routes(&fx, String::new(), (200, ROWS_OK.into()));
-    let (url, _rec) =
-        recorder(move |r| if r.method == "POST" && r.path == "/v1/zygo/sessions" { Some((400, forged_error())) } else { routes(r) });
+    let (url, _rec) = recorder(move |r| if r.method == "POST" && r.path == "/v1/zygo/sessions" { Some((400, forged_error())) } else { routes(r) });
     fx.config("[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n");
     let (code, err) = run(opts(&fx, "dump", Some(url.to_string()), &[("ZYGO_TEAM_TOKEN", &new_token().0)]));
     assert_eq!((code, err), (1, format!("zygo: session refused: {FORGED_ESC}\n")));
 } // mutation: `esc` removed at :272
 
 #[test]
-fn server_text_cannot_forge_a_line_after_session_creation() { // N70 S2: launcher.rs:294, :297, :350, :592
+fn server_text_cannot_forge_a_line_after_session_creation() {
+    // N70 S2: launcher.rs:294, :297, :350, :592
     let fx = fx();
     let mut g: serde_json::Value = serde_json::from_str(&grant_json(&fx).1).unwrap();
     g["profile_warning"] = FORGED.into();
@@ -1424,7 +1440,8 @@ fn server_text_cannot_forge_a_line_after_session_creation() { // N70 S2: launche
 } // mutations: `esc` removed at any one of the four sites (its line splits and holds ESC)
 
 #[test]
-fn a_team_config_error_cannot_escape_the_terminal() { // N70: launcher.rs:175-176
+fn a_team_config_error_cannot_escape_the_terminal() {
+    // N70: launcher.rs:175-176
     let fx = fx();
     let config = r#"{"role":{"x\n\u001b[31m":{"model":5}},"model":[]}"#;
     let (url, _rec) = recorder(move |r| {
@@ -1436,14 +1453,12 @@ fn a_team_config_error_cannot_escape_the_terminal() { // N70: launcher.rs:175-17
     });
     fx.config("[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n");
     let (code, err) = run(opts(&fx, "dump", Some(url.to_string()), &[("ZYGO_TEAM_TOKEN", &new_token().0)]));
-    assert_eq!(
-        (code, err.as_str()),
-        (11, "zygo: team config (team): role.\"x\\n\\u{1b}[31m\".model: expected a string, found an integer\n")
-    );
+    assert_eq!((code, err.as_str()), (11, "zygo: team config (team): role.\"x\\n\\u{1b}[31m\".model: expected a string, found an integer\n"));
 } // the text is escaped where `describe` makes it (zygo-config typed.rs); the launcher's own `esc` at :175 is a second guard this test does not reach
 
 #[test]
-fn a_redaction_note_cannot_forge_a_session_log_line() { // N70: launcher.rs:317-319
+fn a_redaction_note_cannot_forge_a_session_log_line() {
+    // N70: launcher.rs:317-319
     let fx = fx();
     let mut g: serde_json::Value = serde_json::from_str(&grant_json(&fx).1).unwrap();
     g["redaction_note"] = FORGED.into();
@@ -1459,7 +1474,8 @@ fn a_redaction_note_cannot_forge_a_session_log_line() { // N70: launcher.rs:317-
 
 #[test]
 #[ignore = "timing: 30 s and 5 s waits on the stub child and its child"]
-fn a_child_of_the_launcher_does_not_keep_the_session_live() { // U3 (round 3): files open close-on-exec
+fn a_child_of_the_launcher_does_not_keep_the_session_live() {
+    // U3 (round 3): files open close-on-exec
     let fx = fx();
     let s = server("");
     serve_config(&fx, &s.h.url(), true);
@@ -1482,7 +1498,8 @@ fn a_child_of_the_launcher_does_not_keep_the_session_live() { // U3 (round 3): f
 
 #[test]
 #[ignore = "timing: 30 s waits between the test and the stub child process"]
-fn sync_during_a_live_session_is_skipped_and_exit_brings_the_rows() { // R1
+fn sync_during_a_live_session_is_skipped_and_exit_brings_the_rows() {
+    // R1
     let fx = fx();
     let s = server(&up_model(mock_upstream()));
     serve_config(&fx, &s.h.url(), true);
@@ -1611,7 +1628,8 @@ fn term_while_held(root: &Path, held: &str) -> std::process::ExitStatus {
 #[cfg(unix)]
 #[test]
 #[ignore = "timing: 5 s call bound must expire before the 20 s hold ends"]
-fn sigterm_during_a_slow_compact_runs_the_cleanup() { // N70 S1, §8.2 step 2 note 2026-11-19 (acceptance)
+fn sigterm_during_a_slow_compact_runs_the_cleanup() {
+    // N70 S1, §8.2 step 2 note 2026-11-19 (acceptance)
     let t = tempfile::tempdir().unwrap();
     let root = t.path().canonicalize().unwrap();
     let st = term_while_held(&root, "compact");
@@ -1635,7 +1653,8 @@ fn sigterm_during_a_slow_compact_runs_the_cleanup() { // N70 S1, §8.2 step 2 no
 #[cfg(unix)]
 #[test]
 #[ignore = "timing: 5 s call bound must expire before the 20 s hold ends"]
-fn sigterm_during_the_exit_finishes_the_cleanup() { // N70 S1, §8.2 step 6
+fn sigterm_during_the_exit_finishes_the_cleanup() {
+    // N70 S1, §8.2 step 6
     let t = tempfile::tempdir().unwrap();
     let root = t.path().canonicalize().unwrap();
     let st = term_while_held(&root, "requests");
@@ -1655,7 +1674,8 @@ fn sigterm_during_the_exit_finishes_the_cleanup() { // N70 S1, §8.2 step 6
 #[cfg(unix)]
 #[test]
 #[ignore = "timing: a 1 s sleep orders the two signals"]
-fn a_second_sigint_before_the_agent_ends_the_launch_at_once() { // N70 M-2 (D5), round 2 M1
+fn a_second_sigint_before_the_agent_ends_the_launch_at_once() {
+    // N70 M-2 (D5), round 2 M1
     use std::os::unix::process::ExitStatusExt;
     let t = tempfile::tempdir().unwrap();
     let root = t.path().canonicalize().unwrap();
@@ -1673,7 +1693,8 @@ fn a_second_sigint_before_the_agent_ends_the_launch_at_once() { // N70 M-2 (D5),
 #[cfg(unix)]
 #[test]
 #[ignore = "timing: 5 s call bound must expire before the 20 s hold ends"]
-fn two_sighups_from_a_hangup_still_run_the_cleanup() { // N70 round 2 M1, §8.2 step 2 note 2026-11-19
+fn two_sighups_from_a_hangup_still_run_the_cleanup() {
+    // N70 round 2 M1, §8.2 step 2 note 2026-11-19
     let t = tempfile::tempdir().unwrap();
     let root = t.path().canonicalize().unwrap();
     let mut h = spawn_held(&root, "compact");

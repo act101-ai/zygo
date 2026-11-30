@@ -30,33 +30,43 @@ use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
 use zygo_workspace::mux::tmux::Tmux;
 use zygo_workspace::mux::{Multiplexer, UnsafePath};
 use zygo_workspace::repair;
-use zygo_workspace::state::{
-    BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Pending, Phase, Store, Subagent, Window, Workspace,
-};
+use zygo_workspace::state::{BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Pending, Phase, Store, Subagent, Window, Workspace};
 use zygo_workspace::up::{self, preflight, Exit, UpOpts};
 
 const S5: Duration = Duration::from_secs(5);
 const OTHER_ID: &str = "fedcba9876543210";
-const AU54: &str =
-    "zygo: the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
+const AU54: &str = "zygo: the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
 
 // ---- helpers (step 1) ----
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").current_dir(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1")
-        .output().unwrap();
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-fn canon(p: &Path) -> PathBuf { p.canonicalize().unwrap() }
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap()
+}
 
 /// `<parent>/<name>`: a repository on `main` with one commit; returns the canonical path.
 fn repo(parent: &Path, name: &str) -> PathBuf {
@@ -75,7 +85,9 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 /// A tmux stand-in that prints `line` for every call.
-fn version_tmux(dir: &Path, name: &str, line: &str) -> PathBuf { script(dir, name, &format!("printf '%s\\n' '{line}'")) }
+fn version_tmux(dir: &Path, name: &str, line: &str) -> PathBuf {
+    script(dir, name, &format!("printf '%s\\n' '{line}'"))
+}
 
 /// A tmux stand-in that logs each call to `<dir>/tmux.log`, answers `-V` with 3.4 and every other call with "no server".
 fn gone_tmux(dir: &Path) -> PathBuf {
@@ -130,7 +142,9 @@ fn opts(t: &Path, cwd: &Path, tmux: &Path, zygo: &Path) -> UpOpts {
     }
 }
 
-fn text(b: Vec<u8>) -> String { String::from_utf8(b).unwrap() }
+fn text(b: Vec<u8>) -> String {
+    String::from_utf8(b).unwrap()
+}
 
 fn run(o: &UpOpts) -> (i32, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -151,11 +165,17 @@ fn repair_run(store: &Store, mux: &dyn Multiplexer, zygo: &Path) -> (anyhow::Res
     (r, text(out), text(err))
 }
 
-fn state_of(o: &UpOpts, repo: &Path) -> Store { Store::open(&o.paths, &workspace_id(&canon(&repo.join(".git")))) }
+fn state_of(o: &UpOpts, repo: &Path) -> Store {
+    Store::open(&o.paths, &workspace_id(&canon(&repo.join(".git"))))
+}
 
-fn state_file(store: &Store) -> PathBuf { store.dir().join("workspace.json") }
+fn state_file(store: &Store) -> PathBuf {
+    store.dir().join("workspace.json")
+}
 
-fn raw(store: &Store) -> Vec<u8> { fs::read(state_file(store)).unwrap() }
+fn raw(store: &Store) -> Vec<u8> {
+    fs::read(state_file(store)).unwrap()
+}
 
 fn put_raw(store: &Store, v: &Value) {
     fs::create_dir_all(store.dir()).unwrap();
@@ -212,7 +232,9 @@ fn set(store: &Store, f: impl Fn(&mut Workspace)) {
         .unwrap();
 }
 
-fn read(store: &Store) -> Workspace { store.read().unwrap().unwrap() }
+fn read(store: &Store) -> Workspace {
+    store.read().unwrap().unwrap()
+}
 
 /// Delivers `n` messages to `mail/<key>/new` of workspace `id` (M§5 send).
 fn mail_to(p: &Paths, id: &str, key: &str, n: usize) {
@@ -228,7 +250,9 @@ fn same_ns(p: &str) -> Option<ProcIdentity> {
     Some(ProcIdentity { mnt_ns: "mnt:[1]".into(), pid_ns: "pid:[1]".into(), comm: Some(comm.into()) })
 }
 
-fn lp(kind: &str) -> LoadoutPane { LoadoutPane { kind: kind.into(), ..LoadoutPane::default() } }
+fn lp(kind: &str) -> LoadoutPane {
+    LoadoutPane { kind: kind.into(), ..LoadoutPane::default() }
+}
 
 fn lw(name: Option<&str>, layout: Option<&str>, pane: Vec<LoadoutPane>) -> LoadoutWindow {
     LoadoutWindow { name: name.map(String::from), layout: layout.map(String::from), pane }
@@ -252,16 +276,16 @@ fn fail_split(dir: &Path, n: usize) {
     up::testing::hook(
         dir,
         "split",
-        Some(Box::new(move || {
-            if calls.fetch_add(1, Ordering::SeqCst) + 1 == n { Err("no space for new pane".into()) } else { Ok(()) }
-        })),
+        Some(Box::new(move || if calls.fetch_add(1, Ordering::SeqCst) + 1 == n { Err("no space for new pane".into()) } else { Ok(()) })),
     );
 }
 
 // ---- live harness ----
 
 static LIVE: Mutex<()> = Mutex::new(());
-fn serial() -> std::sync::MutexGuard<'static, ()> { LIVE.lock().unwrap_or_else(|e| e.into_inner()) }
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 struct Live {
     t: TempDir,
@@ -274,7 +298,9 @@ struct Live {
 }
 
 impl Live {
-    fn store(&self) -> Store { Store::open(&self.o.paths, &self.id) }
+    fn store(&self) -> Store {
+        Store::open(&self.o.paths, &self.id)
+    }
 }
 
 /// Repository `app` with worktree `../wt-x` on the new branch `feature-x`, a private server and the stand-in zygo.
@@ -384,12 +410,16 @@ fn preflight_tmux_version() {
         Err(Exit { code: 2, message: "zygo: workspaces need tmux; install tmux 3.2 or later".into() })
     );
     let odd = version_tmux(t.path(), "tmuxm", "tmux master");
-    assert!(matches!(preflight(&o.paths, &odd, None, &r), Err(Exit { code: 2, message }) if message.starts_with("zygo: cannot read the tmux version: ")));
+    assert!(
+        matches!(preflight(&o.paths, &odd, None, &r), Err(Exit { code: 2, message }) if message.starts_with("zygo: cannot read the tmux version: "))
+    );
     assert!(!o.paths.workspaces_dir().exists());
 }
 
 /// zygo's workspaces cache folder of [`paths`]`(t)` (`Paths::workspace_cache_dir`), where the mail-sync worktree lives.
-fn cache(t: &Path) -> PathBuf { paths(t).workspace_cache_dir() }
+fn cache(t: &Path) -> PathBuf {
+    paths(t).workspace_cache_dir()
+}
 
 /// The first `git` file on the `PATH` of the test process (read only: no test changes that `PATH`).
 fn real_git() -> PathBuf {
@@ -400,7 +430,9 @@ fn real_git() -> PathBuf {
 /// `<dir>/<sub>/git` (by `script`): a call whose arguments hold `worktree list` prints `line` (no `'`) to stderr and
 /// exits 1; every other call is `exec '<real_git()>' "$@"`. Returns the program, for the `git` seam of
 /// `up::find_checkout_with` and `up::preflight_with`.
-fn failing_list_git(dir: &Path, sub: &str, line: &str) -> PathBuf { list_git(dir, sub, &format!("echo '{line}' >&2; exit 1")) }
+fn failing_list_git(dir: &Path, sub: &str, line: &str) -> PathBuf {
+    list_git(dir, sub, &format!("echo '{line}' >&2; exit 1"))
+}
 
 /// `<dir>/<sub>/git` (by `script`): a call whose arguments hold `worktree list` runs the shell code `list`; every other
 /// call is `exec '<real_git()>' "$@"`. Returns the program.
@@ -565,10 +597,7 @@ fn no_git_at_all_exits_1_git_not_found() {
     let empty = t.join("empty");
     fs::create_dir_all(&empty).unwrap();
     assert_eq!(find_checkout_in_child(&r, &[]), None);
-    assert_eq!(
-        find_checkout_in_child(&r, &[("PATH", empty.as_os_str())]),
-        Some(Exit { code: 1, message: "git not found".into() })
-    );
+    assert_eq!(find_checkout_in_child(&r, &[("PATH", empty.as_os_str())]), Some(Exit { code: 1, message: "git not found".into() }));
 }
 
 /// `<dir>/slow/git` (by `script`): a call whose arguments hold `worktree list` adds its arguments as one line to
@@ -695,10 +724,7 @@ fn preflight_finds_the_workspace() {
     v["version"] = json!(2);
     put_raw(&store, &v);
     let before = raw(&store);
-    assert_eq!(
-        preflight(&p, &ok, None, &app),
-        Err(Exit { code: 1, message: "zygo: workspace state is from a newer zygo; run zygo update".into() })
-    );
+    assert_eq!(preflight(&p, &ok, None, &app), Err(Exit { code: 1, message: "zygo: workspace state is from a newer zygo; run zygo update".into() }));
     assert_eq!(raw(&store), before);
     // D1: a state that fails AU84 is given to the caller
     let mut v = doc(&store, &app);
@@ -797,10 +823,7 @@ fn plan_values_are_checked_before_the_write() {
     fs::remove_file(state_file(&store)).unwrap();
     o.config = with_loadout("bad", vec![lw(Some("x\u{1b}y"), None, vec![lp("shell")])]);
     o.loadout = Some("bad".into());
-    assert_eq!(
-        run(&o),
-        (1, String::new(), "zygo: window 0: name \"x\\u{1b}y\" refused: window name holds a control character\n".to_string())
-    );
+    assert_eq!(run(&o), (1, String::new(), "zygo: window 0: name \"x\\u{1b}y\" refused: window name holds a control character\n".to_string()));
     assert!(!state_file(&store).exists());
     assert!(tmux_log(t).iter().all(|l| !l.contains("new-session")));
 }
@@ -855,9 +878,15 @@ fn first_up_builds_the_loadout() {
     let ws = read(&l.store());
     assert_eq!((ws.phase, ws.down_all, ws.loadout.as_str()), (Phase::Up, false, "pair"));
     assert_eq!(ws.windows.iter().map(|w| w.name.clone()).collect::<Vec<_>>(), [Some("agents".to_string()), Some("logs".to_string())]);
-    assert_eq!(ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(), [PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), PaneKind::Shell, PaneKind::Shell]);
+    assert_eq!(
+        ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(),
+        [PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), PaneKind::Shell, PaneKind::Shell]
+    );
     let m = &ws.members[&ws.panes[0].key];
-    assert_eq!((ws.members.len(), m.state, m.agent_session.clone(), m.launch.kind), (1, MemberState::Running, None, "claude-code".parse::<Agent>().unwrap()));
+    assert_eq!(
+        (ws.members.len(), m.state, m.agent_session.clone(), m.launch.kind),
+        (1, MemberState::Running, None, "claude-code".parse::<Agent>().unwrap())
+    );
     let w0 = format!("=zygo-app:{}", ws.windows[0].index);
     let lay = l.srv.run(&["display-message", "-p", "-t", &w0, "#{window_layout}"]).unwrap();
     l.srv.run(&["select-layout", "-t", &w0, "main-vertical"]).unwrap(); // main-vertical again changes nothing
@@ -945,8 +974,16 @@ fn hook_commands_are_literal() {
         let e = line.split("--event ").nth(1).unwrap().trim_end_matches('"');
         events.insert(e.to_string());
     }
-    let eight = ["after-kill-pane", "after-new-window", "after-split-window", "client-detached", "pane-exited", "window-layout-changed",
-        "window-renamed", "window-unlinked"];
+    let eight = [
+        "after-kill-pane",
+        "after-new-window",
+        "after-split-window",
+        "client-detached",
+        "pane-exited",
+        "window-layout-changed",
+        "window-renamed",
+        "window-unlinked",
+    ];
     assert_eq!(events.into_iter().collect::<Vec<_>>(), eight);
 }
 
@@ -1058,7 +1095,8 @@ fn session_of_another_workspace_is_not_touched() {
     l.srv.run(&["new-session", "-d", "-s", "zygo-app", "sleep", "600"]).unwrap();
     l.srv.run(&["set-option", "-t", "=zygo-app:", "@zygo-ws", OTHER_ID]).unwrap();
     let before = raw(&store);
-    let msg = (1, String::new(), "zygo: tmux session zygo-app does not belong to this workspace; rename it or run zygo ws forget -- app\n".to_string());
+    let msg =
+        (1, String::new(), "zygo: tmux session zygo-app does not belong to this workspace; rename it or run zygo ws forget -- app\n".to_string());
     assert_eq!(run(&l.o), msg);
     assert_eq!(attach_run(&l.o, None, None), msg);
     assert_eq!(l.srv.run(&["show-options", "-qv", "-t", "=zygo-app:", "@zygo-ws"]).unwrap(), OTHER_ID);
@@ -1088,7 +1126,8 @@ fn dash_name_hints_pass_the_name_after_double_dash() {
     let before = raw(&store);
     // AU63: a session of another workspace.
     l.srv.run(&["set-option", "-t", "=zygo--x:", "@zygo-ws", OTHER_ID]).unwrap();
-    let owner = (1, String::new(), "zygo: tmux session zygo--x does not belong to this workspace; rename it or run zygo ws forget -- -x\n".to_string());
+    let owner =
+        (1, String::new(), "zygo: tmux session zygo--x does not belong to this workspace; rename it or run zygo ws forget -- -x\n".to_string());
     assert_eq!(run(&l.o), owner);
     assert_eq!(attach_run(&l.o, None, None), owner);
     assert_eq!(raw(&store), before);
@@ -1405,7 +1444,10 @@ fn attach_paths() {
     l.o.zygo_session = Some("01X".into());
     let (code, out, err) = run(&l.o);
     assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
-    assert!(err.contains("zygo: started a new tmux server from inside a zygo agent; its panes have no provider keys from the environment\n"), "{err}");
+    assert!(
+        err.contains("zygo: started a new tmux server from inside a zygo agent; its panes have no provider keys from the environment\n"),
+        "{err}"
+    );
     assert_eq!(l.srv.run(&["show-environment", "-t", "=zygo-app:", "ANTHROPIC_BASE_URL"]).unwrap(), "-ANTHROPIC_BASE_URL");
     l.o.zygo_session = None;
     l.o.tmux_env = Some("/tmp/zygo-other/s,1,0".into());
@@ -1748,7 +1790,10 @@ fn socket_only_tmux(dir: &Path, real: &Path) -> PathBuf {
 }
 
 fn agent_was_built(l: &Live, ws: &Workspace) {
-    assert_eq!(ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(), [PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), PaneKind::Shell, PaneKind::Shell]);
+    assert_eq!(
+        ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(),
+        [PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), PaneKind::Shell, PaneKind::Shell]
+    );
     assert_eq!(ws.members[&ws.panes[0].key].state, MemberState::Running);
     let starts = start_commands(&l.srv);
     assert!(!starts[&ws.panes[0].key].ends_with("--shell"), "{starts:?}");
@@ -1854,13 +1899,8 @@ fn building_repair_then_attach_path_takes_a_snapshot() {
     assert_eq!(code, 0, "{err}");
     let ws = read(&store);
     assert_eq!(ws.phase, Phase::Up);
-    let tmux_windows: std::collections::BTreeSet<u32> = l
-        .srv
-        .run(&["list-windows", "-t", "=zygo-app:", "-F", "#{window_index}"])
-        .unwrap()
-        .lines()
-        .map(|s| s.parse().unwrap())
-        .collect();
+    let tmux_windows: std::collections::BTreeSet<u32> =
+        l.srv.run(&["list-windows", "-t", "=zygo-app:", "-F", "#{window_index}"]).unwrap().lines().map(|s| s.parse().unwrap()).collect();
     assert_eq!(ws.windows.iter().map(|w| w.index).collect::<std::collections::BTreeSet<_>>(), tmux_windows);
     let keys = by_key(&l.srv);
     for p in &ws.panes {
@@ -2007,8 +2047,9 @@ fn preflight_by_name_skips_an_invalid_state_over_1_mib() {
     assert!(raw(&store) == before, "up changed the state file");
 }
 
-#[test] // FIX-17 Round 2 F1, AU29, AU84: a state file over 1 MiB may be from a newer zygo: `up` and `up --reset` refuse
-        // it with exit 1 and leave it in place (no `.bad` rename)
+#[test]
+// FIX-17 Round 2 F1, AU29, AU84: a state file over 1 MiB may be from a newer zygo: `up` and `up --reset` refuse
+// it with exit 1 and leave it in place (no `.bad` rename)
 #[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
 fn up_reset_refuses_a_state_file_over_1_mib() {
     let _g = serial();
@@ -2020,10 +2061,7 @@ fn up_reset_refuses_a_state_file_over_1_mib() {
     bytes.resize(2 * 1024 * 1024, b' ');
     fs::create_dir_all(store.dir()).unwrap();
     fs::write(state_file(&store), &bytes).unwrap();
-    let line = format!(
-        "zygo: {}: state file too large; it may be from a newer zygo, so zygo does not change it\n",
-        state_file(&store).display()
-    );
+    let line = format!("zygo: {}: state file too large; it may be from a newer zygo, so zygo does not change it\n", state_file(&store).display());
     let g = gone_tmux(t);
     let mut o = opts(t, &r, &g, &t.join("zygo"));
     o.reset = true;
@@ -2054,7 +2092,9 @@ fn failing_new_session(dir: &Path, real: &Path, mode: &str) -> PathBuf {
 }
 
 /// `$TMUX` of a client of the private server.
-fn inside(l: &Live) -> Option<OsString> { Some(OsString::from(format!("{},1,0", l.srv.socket().display()))) }
+fn inside(l: &Live) -> Option<OsString> {
+    Some(OsString::from(format!("{},1,0", l.srv.socket().display())))
+}
 
 const AU67_OLDER: &str = "zygo: app: the state has no build plan (an older zygo wrote it); its layout and members stay";
 
@@ -2196,8 +2236,7 @@ fn repair_deletes_only_fresh_members_without_an_id() {
     let o = opts(t, &r, &g, &t.join("zygo"));
     let store = state_of(&o, &r);
     let mut with_pending = member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None);
-    with_pending.pending =
-        Some(Pending { zygo_session: "01DEAD".into(), agent_session: Some("p-1".into()), started_at: 1, ..Pending::default() });
+    with_pending.pending = Some(Pending { zygo_session: "01DEAD".into(), agent_session: Some("p-1".into()), started_at: 1, ..Pending::default() });
     let older = member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, None);
     let panes = vec![
         pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &r),
@@ -2250,8 +2289,7 @@ fn restore_forgets_only_bare_members_and_undo_puts_them_back() {
     let l = live("0");
     let store = l.store();
     let mut pend = member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None);
-    pend.pending =
-        Some(Pending { zygo_session: "01DEAD".into(), agent_session: Some("p-1".into()), started_at: 1, ..Pending::default() });
+    pend.pending = Some(Pending { zygo_session: "01DEAD".into(), agent_session: Some("p-1".into()), started_at: 1, ..Pending::default() });
     let mut start = member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None);
     start.pending = Some(Pending { zygo_session: "01DEAD2".into(), agent_session: None, started_at: 2, ..Pending::default() });
     let mut bare = member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None);
@@ -2355,7 +2393,10 @@ fn trailing_semicolon_in_a_layout_and_before_the_bad_rename() {
     let refused = |o: &UpOpts, value: &str, tail: &str| {
         let (code, out, err) = run(o);
         assert_eq!((code, out.as_str()), (1, ""), "{err}");
-        assert!(err.contains(&format!("{value:?}")) && err.ends_with(&format!("ends with `;`, which tmux reads as the end of a command; {tail}\n")), "{err}");
+        assert!(
+            err.contains(&format!("{value:?}")) && err.ends_with(&format!("ends with `;`, which tmux reads as the end of a command; {tail}\n")),
+            "{err}"
+        );
     };
     // a loadout layout
     refused(&o, "tiled;", "nothing was written");
@@ -2511,10 +2552,7 @@ fn wait_for_dead_panes(dir: &Path, wrapper: Option<&Path>, n: usize) {
 
 /// FIX-29: the line of a pane that exited while held; `how` is `exit <n>` or `no exit status`.
 fn exited(key: &str, how: &str, socket: &Path, pane: &str) -> String {
-    format!(
-        "zygo: pane {key} exited during up ({how}); its dead pane stays: tmux -S '{}' respawn-pane -t {pane} starts it again\n",
-        socket.display()
-    )
+    format!("zygo: pane {key} exited during up ({how}); its dead pane stays: tmux -S '{}' respawn-pane -t {pane} starts it again\n", socket.display())
 }
 
 /// FIX-29: `remain-on-exit` of window `w` of `zygo-app`.
@@ -2570,11 +2608,7 @@ fn restored_panes_that_exit_at_once_stay_dead_and_are_reported() {
     assert_eq!(ws.windows.iter().map(|w| w.name.clone()).collect::<Vec<_>>(), [Some("one".to_string()), Some("two".to_string())]);
     assert_eq!(
         ws.panes.iter().map(|p| (p.key.clone(), p.cwd.clone())).collect::<Vec<_>>(),
-        [
-            ("kaaaaaaaa".to_string(), l.repo.clone()),
-            ("kbbbbbbbb".to_string(), l.wt.clone()),
-            ("kcccccccc".to_string(), l.wt.clone())
-        ]
+        [("kaaaaaaaa".to_string(), l.repo.clone()), ("kbbbbbbbb".to_string(), l.wt.clone()), ("kcccccccc".to_string(), l.wt.clone())]
     );
 }
 
@@ -2942,7 +2976,9 @@ fn stopped_repair(point: &'static str) -> Vec<(String, u32)> {
 }
 
 /// FIX-29 round 2, finding 2: a state in phase `building` whose saved `tmux_socket` holds `'`.
-fn quoted_socket_state(t: &Path) -> (UpOpts, Store, PathBuf) { quoted_socket_state_in(t, Phase::Building) }
+fn quoted_socket_state(t: &Path) -> (UpOpts, Store, PathBuf) {
+    quoted_socket_state_in(t, Phase::Building)
+}
 
 #[test] // FIX-29 diff review round 3, findings 2-3, AU54: in phase `up`, `up` (attach) and `zygo attach` refuse the socket
 #[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
@@ -3089,10 +3125,12 @@ fn mail_up_detached_line_ends_with_the_unread_count() {
     assert!(err.contains(
         "zygo: claude-code agent session c-5 is detached (its pane was closed); resume it by hand or run zygo ws forget-pane keeeeeeee; unread 3\n"
     ), "{err}");
-    assert!(err.contains(
-        "zygo: opencode agent session o-6 is detached (its pane was closed); resume it by hand or run zygo ws forget-pane kffffffff\n"
-    ), "{err}");
-    assert_eq!(mail_store::unread(&mail_dir(&l.o.paths, &l.id), "keeeeeeee").unwrap(), 3); // up reads no mail
+    assert!(
+        err.contains("zygo: opencode agent session o-6 is detached (its pane was closed); resume it by hand or run zygo ws forget-pane kffffffff\n"),
+        "{err}"
+    );
+    assert_eq!(mail_store::unread(&mail_dir(&l.o.paths, &l.id), "keeeeeeee").unwrap(), 3);
+    // up reads no mail
 }
 
 #[test] // M§9: `down` does not wait for unread mail (it is durable)
@@ -3115,7 +3153,10 @@ fn mail_down_does_not_wait_for_unread_mail() {
     assert_eq!(code, 0, "{err}");
     let ws = read(&store);
     assert_eq!(ws.phase, Phase::Up);
-    assert!(ws.members.contains_key(key) && ws.panes.iter().any(|p| p.key == key && p.kind == PaneKind::Agent("claude-code".parse::<Agent>().unwrap())), "{ws:?}");
+    assert!(
+        ws.members.contains_key(key) && ws.panes.iter().any(|p| p.key == key && p.kind == PaneKind::Agent("claude-code".parse::<Agent>().unwrap())),
+        "{ws:?}"
+    );
     mail_to(&l.o.paths, &l.id, key, 2);
     let d = DownOpts {
         target: DownTarget::Name("app".into()),

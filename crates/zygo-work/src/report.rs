@@ -46,11 +46,7 @@ fn records_line(read: &Result<RecordSet, DirError>) -> Option<String> {
         return None;
     }
     let open = set.valid.iter().filter(|r| r.status == Status::Open).count();
-    let mut l = format!(
-        "decision records: {open} open, {} total, deepest chain {}",
-        set.valid.len(),
-        deepest_chain(&set.valid)
-    );
+    let mut l = format!("decision records: {open} open, {} total, deepest chain {}", set.valid.len(), deepest_chain(&set.valid));
     if !set.malformed.is_empty() {
         let _ = write!(l, ", {} malformed", set.malformed.len());
     }
@@ -124,8 +120,7 @@ pub fn render(joined: &[Joined], records: &[Record]) -> String {
                 t.usd += q.estimated_usd;
             }
         }
-        let events: Vec<String> =
-            guards.iter().flat_map(|(g, ls)| ls.iter().map(move |(l, n)| format!("{g} {l} {n}"))).collect();
+        let events: Vec<String> = guards.iter().flat_map(|(g, ls)| ls.iter().map(move |(l, n)| format!("{g} {l} {n}"))).collect();
         let _ = writeln!(out, "  guard events: {}", if events.is_empty() { "none".into() } else { events.join(", ") });
         let mine: Vec<&Record> = records.iter().filter(|r| under(&r.unit, unit)).collect();
         if !mine.is_empty() {

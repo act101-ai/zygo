@@ -157,11 +157,28 @@ fn nan_and_infinite_rates_are_not_priced() {
 #[test]
 fn token_counts_near_u64_max_do_not_wrap() {
     let p = flat(1.0, 1.0, 1.0, 1.0);
-    let u = TokenUsage { input: u64::MAX, cache_read: u64::MAX, cache_write: u64::MAX, cache_write_5m: Some(u64::MAX), cache_write_1h: Some(u64::MAX), ..Default::default() };
+    let u = TokenUsage {
+        input: u64::MAX,
+        cache_read: u64::MAX,
+        cache_write: u64::MAX,
+        cache_write_5m: Some(u64::MAX),
+        cache_write_1h: Some(u64::MAX),
+        ..Default::default()
+    };
     let c = p.cost(&u).expect("finite");
     assert!(c > 5.5e13 && c.is_finite(), "{c}");
     // The prompt sum saturates, so the long tier applies.
-    let p = Prices { long_context: Some(LongContextPrices { above: u64::MAX - 1, input: 2.0, output: 2.0, cache_read: 2.0, cache_write: 2.0, cache_write_5m: None }), ..p };
+    let p = Prices {
+        long_context: Some(LongContextPrices {
+            above: u64::MAX - 1,
+            input: 2.0,
+            output: 2.0,
+            cache_read: 2.0,
+            cache_write: 2.0,
+            cache_write_5m: None,
+        }),
+        ..p
+    };
     assert!(p.cost(&u).expect("finite") > 1.1e14);
 }
 
@@ -236,7 +253,11 @@ fn check_rejects_bad_cache_write_prices() {
 
 #[test]
 fn check_rejects_long_context_above_zero() {
-    rejected("input = 1.0\nlong_context = { above = 0, input = 1.0, output = 1.0, cache_read = 1.0, cache_write = 1.0 }", "long_context.above", "must be > 0");
+    rejected(
+        "input = 1.0\nlong_context = { above = 0, input = 1.0, output = 1.0, cache_read = 1.0, cache_write = 1.0 }",
+        "long_context.above",
+        "must be > 0",
+    );
     // `above` absent is 0.
     rejected("long_context = { input = 1.0 }", "long_context.above", "must be > 0");
 }
@@ -288,7 +309,14 @@ fn the_new_keys_parse_and_survive_the_layers() {
         cache_read: 0.01,
         cache_write: 0.2,
         cache_write_5m: Some(0.125),
-        long_context: Some(LongContextPrices { above: 100_000, input: 0.5, output: 2.5, cache_read: 0.05, cache_write: 1.0, cache_write_5m: Some(0.625) }),
+        long_context: Some(LongContextPrices {
+            above: 100_000,
+            input: 0.5,
+            output: 2.5,
+            cache_read: 0.05,
+            cache_write: 1.0,
+            cache_write_5m: Some(0.625),
+        }),
     };
     assert_eq!(got, want);
     assert_eq!(m.source_of("model.m.provider.p.price_usd_per_mtok.long_context.above"), Layer::User);
@@ -339,7 +367,8 @@ fn builtin_long_context_tier_is_the_haiku_row_only() {
 // ---- HUD-8: H§14 #12, price part ----
 
 #[test]
-fn h14_12_price_sanity_and_the_cache_write_split() { // H§14 #12 (price part): AU32, AU33
+fn h14_12_price_sanity_and_the_cache_write_split() {
+    // H§14 #12 (price part): AU32, AU33
     // `config check` rejects each bad price.
     rejected("input = -1", "input", BAD_RATE);
     rejected("output = nan", "output", BAD_RATE);

@@ -223,9 +223,7 @@ impl Fx {
     /// 92,160 trimmed bytes for the session `S1`.
     fn trim(&self) {
         let store = Store::open(&self.paths().usage_db).unwrap();
-        store
-            .insert_trim(&TrimRow { session: "S1".into(), stored_bytes: 100_000, view_bytes: 7_840, ..Default::default() })
-            .unwrap();
+        store.insert_trim(&TrimRow { session: "S1".into(), stored_bytes: 100_000, view_bytes: 7_840, ..Default::default() }).unwrap();
     }
 }
 
@@ -517,18 +515,9 @@ fn h14_14_notional_spend_has_a_dim_mark() {
 fn h14_16_spend_forms_of_unpriced_requests() {
     let server = Server::ok(&op13());
     let fx = Fx::served(&server);
-    let cases = [
-        (Some(3.41), 2, 1, "$3.41+"),
-        (Some(0.0), 1, 0, "$?"),
-        (Some(0.0), 0, 0, "$0.00"),
-    ];
+    let cases = [(Some(3.41), 2, 1, "$3.41+"), (Some(0.0), 1, 0, "$?"), (Some(0.0), 0, 0, "$0.00")];
     for (n, (spend, total, priced, want)) in cases.into_iter().enumerate() {
-        server.set_status(&SessionStatus {
-            spend_usd: spend,
-            requests_total: Some(total),
-            requests_priced: Some(priced),
-            ..op13()
-        });
+        server.set_status(&SessionStatus { spend_usd: spend, requests_total: Some(total), requests_priced: Some(priced), ..op13() });
         let d = fx.run(&[], T + 31 * n as u64);
         assert!(ansi(&d, C).contains(&format!("\x1b[32m{want}\x1b[0m")), "{want}: {:?}", ansi(&d, C));
     }
@@ -556,14 +545,8 @@ fn h14_17_old_status_reply_drops_only_the_new_segments() {
             ..Default::default()
         }
     );
-    assert_eq!(
-        (parsed.model, parsed.context_window, parsed.threshold, parsed.tokens_in, parsed.tokens_out),
-        (None, None, None, None, None)
-    );
-    assert_eq!(
-        (parsed.spend_usd, parsed.spend_notional, parsed.requests_total, parsed.requests_priced),
-        (None, None, None, None)
-    );
+    assert_eq!((parsed.model, parsed.context_window, parsed.threshold, parsed.tokens_in, parsed.tokens_out), (None, None, None, None, None));
+    assert_eq!((parsed.spend_usd, parsed.spend_notional, parsed.requests_total, parsed.requests_priced), (None, None, None, None));
     assert_eq!((parsed.passthrough, parsed.team_session), (None, None));
 
     let server = Server::start(Reply::Json(200, OLD_REPLY.into()));
@@ -715,9 +698,7 @@ fn stdin_cwd_then_workspace_current_dir() {
     let fx = Fx::new();
     let one = repo(fx.t.path(), "one", "one");
     let two = repo(fx.t.path(), "two", "two");
-    let run = |stdin: Value, now: u64| {
-        fx.run_with(Box::new(Cursor::new(stdin.to_string().into_bytes())), &[GIT], now, FAR).branch
-    };
+    let run = |stdin: Value, now: u64| fx.run_with(Box::new(Cursor::new(stdin.to_string().into_bytes())), &[GIT], now, FAR).branch;
     assert_eq!(run(json!({ "cwd": one, "workspace": { "current_dir": two } }), T).as_deref(), Some("one"));
     assert_eq!(run(json!({ "workspace": { "current_dir": two } }), T).as_deref(), Some("two"));
     assert_eq!(run(json!({ "cwd": 7, "workspace": { "current_dir": two } }), T).as_deref(), Some("two"));
@@ -941,8 +922,7 @@ fn h14_24_old_temp_files_are_removed_after_a_write() {
         assert!(p.exists(), "{}", p.display());
     }
     // The write itself leaves no temp file.
-    let mut names: Vec<String> =
-        std::fs::read_dir(&fx.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(&fx.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
     assert_eq!(names, ["other.tmp", "statusline.json", "statusline.json.456.tmp", "statusline.jsonx", "token", "url", "view.json"]);
 }

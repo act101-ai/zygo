@@ -1,16 +1,19 @@
-use zygo_core::hook::{HookInput, HookOutput, HookReply};
 use zygo_config::Level;
+use zygo_core::hook::{HookInput, HookOutput, HookReply};
 use zygo_core::session_dir::SessionDir;
 use zygo_work::log::{self, Kind, LogLine};
 use zygo_work::policy::Guard;
 
 const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
 
-const DENY_REASON: &str = "zygo: the lead does not edit files. Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
+const DENY_REASON: &str =
+    "zygo: the lead does not edit files. Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
 
 /// §8.3: the lead (no `agent_id` key) may not edit files; a subagent and every other tool pass.
 /// Each refusal first appends a `guard` line to `main.jsonl` (§13.4 note, §20 #36); a write error is a C6 error.
-pub fn run(input: &HookInput) -> anyhow::Result<HookOutput> { guard_in(input, SessionDir::from_env().as_ref()) }
+pub fn run(input: &HookInput) -> anyhow::Result<HookOutput> {
+    guard_in(input, SessionDir::from_env().as_ref())
+}
 
 /// `run` with the session directory given, so tests do not read the environment.
 pub fn guard_in(input: &HookInput, dir: Option<&SessionDir>) -> anyhow::Result<HookOutput> {

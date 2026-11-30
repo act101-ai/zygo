@@ -2,15 +2,14 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use zygo_results::Kind;
-use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
 use zygo_results::shape::command::parse;
+use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
 use zygo_results::shape::runner::{hidden_by, libtest, pytest, view};
 use zygo_results::shape::{self, ShapeInput, Shaped, Shaper, Step};
+use zygo_results::Kind;
 use Step::PassedTestsHidden as Passed;
 
-static COUNT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[zygo: (\d+) passed or skipped progress lines hidden\]$").unwrap());
+static COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[zygo: (\d+) passed or skipped progress lines hidden\]$").unwrap());
 
 const CASES: [&str; 3] = ["passing", "failing-verbose", "collection-error"];
 const SUMMARY_PASSING: &str = "============================= 128 passed in 0.04s ==============================";
@@ -35,8 +34,12 @@ fn case_in(dir: &str, name: &str) -> (String, Vec<String>) {
     assert!(keep.iter().all(|l| !l.is_empty()), "{dir}/{name}: an empty must_keep line is invalid");
     (raw, keep)
 }
-fn case(name: &str) -> (String, Vec<String>) { case_in("pytest", name) }
-fn bare(l: &str) -> &str { l.strip_suffix('\n').unwrap_or(l) }
+fn case(name: &str) -> (String, Vec<String>) {
+    case_in("pytest", name)
+}
+fn bare(l: &str) -> &str {
+    l.strip_suffix('\n').unwrap_or(l)
+}
 /// The raw lines the view removed (O§8.3 item 5): one cursor over the view lines that are not count lines;
 /// a raw line equal to the line at the cursor is kept, any other raw line is removed; every view line is used.
 fn removed<'a>(raw: &'a str, view: &str) -> Vec<&'a str> {
@@ -52,7 +55,9 @@ fn removed<'a>(raw: &'a str, view: &str) -> Vec<&'a str> {
     assert_eq!(i, kept.len(), "a view line is not a raw line in order: {:?}", kept.get(i));
     out
 }
-fn saving(raw: &str, view: &str) -> f64 { 1.0 - view.len() as f64 / raw.len() as f64 }
+fn saving(raw: &str, view: &str) -> f64 {
+    1.0 - view.len() as f64 / raw.len() as f64
+}
 
 /// Hidden forms and the lines next to them that only look like them.
 const P: &str = concat!(
@@ -196,7 +201,9 @@ fn failing_cases_keep_each_must_keep_line() {
         let (raw, keep) = case(name);
         assert!(!keep.is_empty(), "{name}");
         let v = pytest(&raw).unwrap().0;
-        for k in &keep { assert!(v.lines().any(|x| x == k), "{name}: {k}"); }
+        for k in &keep {
+            assert!(v.lines().any(|x| x == k), "{name}: {k}");
+        }
     }
 }
 
@@ -226,8 +233,12 @@ fn failing_verbose_saves_30_percent() {
 fn count_line_sits_at_the_first_hidden_line() {
     for (name, head, n, next) in [
         ("passing", "collected 128 items", 12, ""),
-        ("failing-verbose", "collecting ... collected 50 items", 48,
-         "tests/test_calc.py::test_total FAILED                                    [ 82%]"),
+        (
+            "failing-verbose",
+            "collecting ... collected 50 items",
+            48,
+            "tests/test_calc.py::test_total FAILED                                    [ 82%]",
+        ),
         ("collection-error", "collecting ... collected 48 items / 1 error", 48, ""),
     ] {
         let (raw, _) = case(name);
@@ -269,7 +280,9 @@ fn removed_lines_match_hidden_by() {
         let v = pytest(&raw).unwrap().0;
         let gone = removed(&raw, &v);
         assert!(!gone.is_empty());
-        for l in gone { assert!(hidden_by(Pytest, l), "{l:?}"); }
+        for l in gone {
+            assert!(hidden_by(Pytest, l), "{l:?}");
+        }
     }
 }
 
@@ -286,26 +299,49 @@ fn count_line_names_only_what_was_hidden() {
 fn hidden_by_takes_only_the_pytest_forms() {
     for l in [
         "tests/test_calc.py ........................................              [ 31%]",
-        "tests/test_a.py .", "tests/test_a.py sxX.", "tests/test_a.py ....\t[100%]", "tests/test_a.py .... [  5%]", "a.py ..",
+        "tests/test_a.py .",
+        "tests/test_a.py sxX.",
+        "tests/test_a.py ....\t[100%]",
+        "tests/test_a.py .... [  5%]",
+        "a.py ..",
         "tests/test_calc.py::test_add[0] PASSED                                   [  2%]",
-        "tests/t.py::test_a PASSED", "tests/t.py::C::test_a SKIPPED (no db)",
-        "tests/t.py::test_a XFAIL (bug 7)", "tests/t.py::test_a XPASS (bug 8)", "tests/t.py::test_a XPASS",
+        "tests/t.py::test_a PASSED",
+        "tests/t.py::C::test_a SKIPPED (no db)",
+        "tests/t.py::test_a XFAIL (bug 7)",
+        "tests/t.py::test_a XPASS (bug 8)",
+        "tests/t.py::test_a XPASS",
     ] {
         assert!(hidden_by(Pytest, l), "{l:?}");
         assert!(!hidden_by(Libtest, l) && !hidden_by(Gotest, l), "{l:?}");
     }
     for l in [
         "tests/test_a.py ....F.....                                               [ 50%]",
-        "tests/test_a.py E", "tests/test_a.py .F", "tests/test_a.py ", " tests/test_a.py ..",
-        "tests/test_a.pyc ..", "tests/test_a.py ..  [ 64%] extra", "tests/test_a.py .. [64%",
-        "tests/test_a.py .. [ \u{665}%]", "tests/test_a.py\u{a0}..", "tests/test_a.py ..\u{2003}[ 50%]", "tests/test_a.py ..\r",
-        "tests/t.py::test_a FAILED", "tests/t.py::test_a ERROR", "tests/t.py::test_a XPASS(strict) (bug 9)",
-        "tests/t.py::test_a PASSEDX", "tests/t.py::test a PASSED", "tests/t.py::test_a  PASSED",
-        "tests/t.py::test_a PASSED\r", "tests/t.py::test_a PASSED\u{2003}[ 50%]",
+        "tests/test_a.py E",
+        "tests/test_a.py .F",
+        "tests/test_a.py ",
+        " tests/test_a.py ..",
+        "tests/test_a.pyc ..",
+        "tests/test_a.py ..  [ 64%] extra",
+        "tests/test_a.py .. [64%",
+        "tests/test_a.py .. [ \u{665}%]",
+        "tests/test_a.py\u{a0}..",
+        "tests/test_a.py ..\u{2003}[ 50%]",
+        "tests/test_a.py ..\r",
+        "tests/t.py::test_a FAILED",
+        "tests/t.py::test_a ERROR",
+        "tests/t.py::test_a XPASS(strict) (bug 9)",
+        "tests/t.py::test_a PASSEDX",
+        "tests/t.py::test a PASSED",
+        "tests/t.py::test_a  PASSED",
+        "tests/t.py::test_a PASSED\r",
+        "tests/t.py::test_a PASSED\u{2003}[ 50%]",
         "tests/t.py::test_a PASSED [repeated 3 times]",
-        "FAILED tests/t.py::test_a - assert 0", "ERROR tests/test_broken.py",
+        "FAILED tests/t.py::test_a - assert 0",
+        "ERROR tests/test_broken.py",
         "========================= 2 failed, 48 passed in 0.02s =========================",
-        FAILURES.trim_end(), "collected 128 items", "",
+        FAILURES.trim_end(),
+        "collected 128 items",
+        "",
     ] {
         assert!(!hidden_by(Pytest, l), "{l:?}");
     }
@@ -324,9 +360,15 @@ fn view_dispatches_pytest_output_to_pytest() {
             assert_eq!(view(&raw, rs), None, "{name} {rs:?}");
         }
     }
-    for (dir, name) in [("libtest", "passing"), ("libtest", "failing-nocapture"), ("libtest", "signal-crash"),
-                        ("libtest", "compile-error"), ("gotest", "passing-verbose"), ("gotest", "failing-parallel"),
-                        ("gotest", "panic")] {
+    for (dir, name) in [
+        ("libtest", "passing"),
+        ("libtest", "failing-nocapture"),
+        ("libtest", "signal-crash"),
+        ("libtest", "compile-error"),
+        ("gotest", "passing-verbose"),
+        ("gotest", "failing-parallel"),
+        ("gotest", "panic"),
+    ] {
         let (raw, _) = case_in(dir, name);
         assert_eq!(pytest(&raw), None, "{dir}/{name}");
         assert_eq!(view(&raw, &[Pytest]), None, "{dir}/{name}");
@@ -388,9 +430,12 @@ fn summary_with_nothing_hidden_or_no_saving_gives_none() {
 
 #[test]
 fn pipeline_uses_the_pytest_view() {
-    for (name, cmd) in [("passing", "pytest"), ("failing-verbose", "pytest -v"),
-                        ("collection-error", "pytest -v --continue-on-collection-errors"),
-                        ("failing-verbose", "python3 -m pytest -v")] {
+    for (name, cmd) in [
+        ("passing", "pytest"),
+        ("failing-verbose", "pytest -v"),
+        ("collection-error", "pytest -v --continue-on-collection-errors"),
+        ("failing-verbose", "python3 -m pytest -v"),
+    ] {
         let (raw, _) = case(name);
         let out = shape::run(&raw, &ShapeInput { parsed: Some(parse(cmd)), kind: Kind::Text, threshold: 16384 });
         let want = Shaped { text: pytest(&raw).unwrap().0, steps: vec![Passed], shaper: Some(Shaper::Pytest), size_view: false };
@@ -410,16 +455,22 @@ fn last_line_without_newline_stays_verbatim() {
 #[test]
 fn live_output_flags_turn_the_pytest_view_off() {
     let (raw, _) = case("failing-verbose");
-    let printed = raw.replacen(
-        "tests/test_calc.py::test_total FAILED",
-        "inner/test_db.py ss\ntests/test_calc.py::test_total FAILED",
-        1,
-    );
+    let printed = raw.replacen("tests/test_calc.py::test_total FAILED", "inner/test_db.py ss\ntests/test_calc.py::test_total FAILED", 1);
     assert_ne!(printed, raw);
     for t in [&raw, &printed] {
-        for cmd in ["pytest -v -s", "pytest -sv", "pytest -vs", "pytest -v --capture=no", "pytest -v --capture no",
-                    "pytest -v --capture=tee-sys", "python3 -m pytest -v -s", "uv run pytest -s -v",
-                    "cd py && pytest -s", "pytest -v; pytest -s", "pytest -v $FLAGS"] {
+        for cmd in [
+            "pytest -v -s",
+            "pytest -sv",
+            "pytest -vs",
+            "pytest -v --capture=no",
+            "pytest -v --capture no",
+            "pytest -v --capture=tee-sys",
+            "python3 -m pytest -v -s",
+            "uv run pytest -s -v",
+            "cd py && pytest -s",
+            "pytest -v; pytest -s",
+            "pytest -v $FLAGS",
+        ] {
             let p = parse(cmd);
             assert!(!p.runners.contains(&Pytest), "{cmd}");
             let out = shape::run(t, &ShapeInput { parsed: Some(p), kind: Kind::Text, threshold: 16384 });

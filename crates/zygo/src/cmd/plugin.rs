@@ -2,5 +2,9 @@
 pub fn run(dir: &str) -> i32 {
     let r = zygo_plugins::check::check_dir(std::path::Path::new(dir));
     super::print_out(&r.render());
-    if r.ok() { 0 } else { 1 }
+    if r.ok() {
+        0
+    } else {
+        1
+    }
 }

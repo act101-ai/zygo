@@ -72,11 +72,19 @@ fn cell_text(cell: &Cell, url: &str) -> String {
     let join = |parts: Vec<String>| parts.join("; ");
     let head = match cell.grade {
         Grade::Full => "full".to_string(),
-        Grade::Partial => format!("partial (missing: {})", join(cell.missing.iter().map(|u| format!("{} {}", md_text(&u.criterion), md_text(&u.text))).collect())),
-        Grade::None => format!("none ({})", join(cell.missing.iter().map(|u| format!("{}: {}", md_text(&u.criterion), md_text(reason(u)))).collect())),
+        Grade::Partial => {
+            format!("partial (missing: {})", join(cell.missing.iter().map(|u| format!("{} {}", md_text(&u.criterion), md_text(&u.text))).collect()))
+        }
+        Grade::None => {
+            format!("none ({})", join(cell.missing.iter().map(|u| format!("{}: {}", md_text(&u.criterion), md_text(reason(u)))).collect()))
+        }
         Grade::Na => return format!("n/a ({})", join(cell.na.iter().map(|u| md_text(reason(u))).collect())),
     };
-    if url.is_empty() { head } else { format!("{head} [{}]({})", md_text(url), link_dest(url)) }
+    if url.is_empty() {
+        head
+    } else {
+        format!("{head} [{}]({})", md_text(url), link_dest(url))
+    }
 }
 
 /// `unix` for linux and macos; `None` (no limit) for all three or none; else the names in the given order.
@@ -117,7 +125,11 @@ fn rollup_block(reg: &Registry, c: &Client, g: &GradeFile) -> String {
     let r = derive::rollup(reg, g, c.supported);
     let header: Vec<String> = ["Tier", "full", "partial", "none", "n/a", "met / applicable"].map(String::from).to_vec();
     let rows = [("core", &r.core), ("standard", &r.standard), ("extra", &r.extra), ("total", &r.total)].map(|(w, n)| counts_row(w, n)).to_vec();
-    let bar = if r.bar.meets { "meets bar".to_string() } else { format!("below bar: {}", r.bar.failing.iter().map(|id| md_text(id)).collect::<Vec<_>>().join(", ")) };
+    let bar = if r.bar.meets {
+        "meets bar".to_string()
+    } else {
+        format!("below bar: {}", r.bar.failing.iter().map(|id| md_text(id)).collect::<Vec<_>>().join(", "))
+    };
     let exceptions = if r.bar.exceptions.is_empty() {
         "none".to_string()
     } else {
@@ -332,8 +344,17 @@ pub fn json(reg: &Registry, grades: &[GradeFile], clients: &[Client], _res: &Res
                 .iter()
                 .map(|(cap, tier)| {
                     let cell = derive::cell(reg, g, &cap.id);
-                    let met_reasons = derive::met_reasons(reg, g, &cap.id).into_iter().map(|m| JMetReason { criterion: m.criterion, reason: m.reason }).collect();
-                    let jc = JCell { tier, grade: grade_word(cell.grade), value: cell.value, url: url_of(g, &cap.id), missing: j_unmet(cell.missing), na: j_unmet(cell.na), met_reasons };
+                    let met_reasons =
+                        derive::met_reasons(reg, g, &cap.id).into_iter().map(|m| JMetReason { criterion: m.criterion, reason: m.reason }).collect();
+                    let jc = JCell {
+                        tier,
+                        grade: grade_word(cell.grade),
+                        value: cell.value,
+                        url: url_of(g, &cap.id),
+                        missing: j_unmet(cell.missing),
+                        na: j_unmet(cell.na),
+                        met_reasons,
+                    };
                     (cap.id.as_str(), jc)
                 })
                 .collect();
@@ -348,7 +369,11 @@ pub fn json(reg: &Registry, grades: &[GradeFile], clients: &[Client], _res: &Res
             }
         })
         .collect();
-    let doc = JDoc { generated_by: GENERATED_BY, weights: JWeights { core: derive::WEIGHTS[0], standard: derive::WEIGHTS[1], extra: derive::WEIGHTS[2] }, clients };
+    let doc = JDoc {
+        generated_by: GENERATED_BY,
+        weights: JWeights { core: derive::WEIGHTS[0], standard: derive::WEIGHTS[1], extra: derive::WEIGHTS[2] },
+        clients,
+    };
     serde_json::to_string_pretty(&doc).expect("the conformance JSON serializes") + "\n"
 }
 

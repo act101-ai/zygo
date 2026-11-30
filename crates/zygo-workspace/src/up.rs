@@ -24,17 +24,17 @@ use crate::identity::{
     ListError, Worktree,
 };
 use crate::loadout::{self, LoadoutError, PaneKind as PlanKind, PlanPane};
-use crate::mail::{self, MAIL_LOCK_WAIT, mail_dir, not_pruned_line, store as mail_store};
-use crate::pool;
+use crate::mail::{self, mail_dir, not_pruned_line, store as mail_store, MAIL_LOCK_WAIT};
 use crate::mux::tmux::Tmux;
 use crate::mux::{
-    check_path, check_window_name, hook_command, parse_pane_line, session_target, window_target, HookScope, Multiplexer,
-    MuxError, NewSession, NewWindow, SessionAnswer, Split, UnsafePath, MIN_VERSION,
+    check_path, check_window_name, hook_command, parse_pane_line, session_target, window_target, HookScope, Multiplexer, MuxError, NewSession,
+    NewWindow, SessionAnswer, Split, UnsafePath, MIN_VERSION,
 };
+use crate::pool;
 use crate::repair::{check_saved_socket, repair, repair_failure};
 use crate::snapshot;
 use crate::state::{
-    list_all, read_state_capped, BuildPlan, StateBytes, MemberRecord, MemberState, Pane, PaneKind, Phase, StateError, Store, Window, Workspace,
+    list_all, read_state_capped, BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Phase, StateBytes, StateError, Store, Window, Workspace,
 };
 
 /// The lock wait of every write of `up` (W§7.3).
@@ -63,8 +63,7 @@ pub const NOT_A_REPO: &str = "zygo up needs a git repository";
 const BARE: &str = "zygo up needs a worktree; this repository is bare";
 const NEWER: &str = "zygo: workspace state is from a newer zygo; run zygo update";
 const AU98: &str = "zygo: --server holds user info; this agent is not saved by the workspace";
-const NEW_SERVER: &str =
-    "zygo: started a new tmux server from inside a zygo agent; its panes have no provider keys from the environment";
+const NEW_SERVER: &str = "zygo: started a new tmux server from inside a zygo agent; its panes have no provider keys from the environment";
 const UP_ALL_NO_REPOSITORY: &str = "zygo: up --all reads no repository workspace files; using solo";
 const LOADOUT_IGNORED: &str = "zygo: --loadout applies only with --reset or to a new workspace; restoring the saved layout";
 
@@ -197,7 +196,9 @@ pub mod testing {
     }
 
     /// [`super::up_all`] with the given writers.
-    pub fn run_all_with(opts: &UpOpts, out: &mut dyn Write, err: &mut dyn Write) -> i32 { super::run_all(opts, out, err) }
+    pub fn run_all_with(opts: &UpOpts, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+        super::run_all(opts, out, err)
+    }
 
     /// [`super::fresh_member`]: the record that `up` writes for a fresh loadout member (ML-3).
     pub fn fresh_member(agent: zygo_core::Agent, pp: &crate::loadout::PlanPane) -> crate::state::MemberRecord {
@@ -213,7 +214,12 @@ pub mod testing {
 
     /// [`super::attach`] with the given writers.
     pub fn attach_with(
-        paths: &Paths, tmux: &Path, tmux_env: Option<&OsStr>, name: Option<&str>, cwd: &Path, out: &mut dyn Write,
+        paths: &Paths,
+        tmux: &Path,
+        tmux_env: Option<&OsStr>,
+        name: Option<&str>,
+        cwd: &Path,
+        out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> i32 {
         super::attach_to(paths, tmux, tmux_env, name, cwd, OsStr::new("git"), out, err)
@@ -222,8 +228,14 @@ pub mod testing {
     /// [`attach_with`] with `git` as the program of each `git worktree list` of the lookup (FX-25 close).
     #[allow(clippy::too_many_arguments)]
     pub fn attach_git_with(
-        paths: &Paths, tmux: &Path, tmux_env: Option<&OsStr>, name: Option<&str>, cwd: &Path, git: &OsStr,
-        out: &mut dyn Write, err: &mut dyn Write,
+        paths: &Paths,
+        tmux: &Path,
+        tmux_env: Option<&OsStr>,
+        name: Option<&str>,
+        cwd: &Path,
+        git: &OsStr,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
     ) -> i32 {
         super::attach_to(paths, tmux, tmux_env, name, cwd, git, out, err)
     }
@@ -242,13 +254,21 @@ pub(crate) fn fire(dir: &Path, point: &'static str) -> Result<(), MuxError> {
     }
 }
 
-fn say(w: &mut dyn Write, line: &str) { let _ = writeln!(w, "{line}"); }
+fn say(w: &mut dyn Write, line: &str) {
+    let _ = writeln!(w, "{line}");
+}
 
-fn now_secs() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
-fn fail(message: String) -> Exit { Exit { code: 1, message } }
+fn fail(message: String) -> Exit {
+    Exit { code: 1, message }
+}
 
-fn tmux_err(e: MuxError) -> Exit { fail(format!("zygo: tmux: {e}")) }
+fn tmux_err(e: MuxError) -> Exit {
+    fail(format!("zygo: tmux: {e}"))
+}
 
 /// The AU63 text, without the `zygo: ` prefix.
 pub(crate) fn not_owned(session: &str, name: &str) -> String {
@@ -274,10 +294,7 @@ pub(crate) fn not_built_line(key: &str, member: Option<&MemberRecord>) -> String
 /// (checked there) or a saved `tmux_socket`, which `repair::check_saved_socket` checked before any use (AU54).
 pub(crate) fn exited_line(key: &str, status: &str, socket: &Path, pane: &str) -> String {
     let how = if status.is_empty() { "no exit status".to_string() } else { format!("exit {status}") };
-    format!(
-        "zygo: pane {key} exited during up ({how}); its dead pane stays: tmux -S '{}' respawn-pane -t {pane} starts it again",
-        socket.display()
-    )
+    format!("zygo: pane {key} exited during up ({how}); its dead pane stays: tmux -S '{}' respawn-pane -t {pane} starts it again", socket.display())
 }
 
 /// Whether the launcher of the member `key` alone is live (D15, AU75 per member).
@@ -353,12 +370,8 @@ pub(crate) fn check_server(mux: &dyn Multiplexer) -> Result<(), UnsafePath> {
 #[cfg(unix)]
 pub fn socket_is_private(path: &Path, create_parent: bool) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    let refused = || {
-        format!(
-            "tmux socket {} is not private: the socket and its folder must be yours and the folder must have mode 0700",
-            path.display()
-        )
-    };
+    let refused =
+        || format!("tmux socket {} is not private: the socket and its folder must be yours and the folder must have mode 0700", path.display());
     // SAFETY: getuid has no precondition and cannot fail.
     let uid = unsafe { libc::getuid() };
     let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
@@ -389,7 +402,9 @@ pub fn socket_is_private(path: &Path, create_parent: bool) -> Result<(), String>
 
 /// Other systems: M1 exits 2 there before any workspace verb (OP5).
 #[cfg(not(unix))]
-pub fn socket_is_private(_path: &Path, _create_parent: bool) -> Result<(), String> { Ok(()) }
+pub fn socket_is_private(_path: &Path, _create_parent: bool) -> Result<(), String> {
+    Ok(())
+}
 
 /// The checkout of `cwd`, the worktree list and the main worktree (AU25, AU77, D4). Every git call ends by
 /// `Instant::now() + bound` (W8 D23).
@@ -432,7 +447,9 @@ pub struct Bounds {
 
 impl Bounds {
     /// One deadline, `Instant::now() + bound` at the start, for every git call of the lookup.
-    pub fn all(bound: Duration) -> Bounds { Bounds { all: bound, main: None, list: None } }
+    pub fn all(bound: Duration) -> Bounds {
+        Bounds { all: bound, main: None, list: None }
+    }
 }
 
 /// [`find_checkout_with`] with the deadlines of `bounds`. Production calls go through [`find_checkout`].
@@ -477,7 +494,9 @@ pub fn find_checkout_by(cwd: &Path, bounds: Bounds, git: &OsStr, cache: &Path) -
 }
 
 /// The code-1 `Exit` of a main worktree with no checkout (W§8.1 step 3); no prefix, not escaped.
-fn no_checkout_at(main: &Path) -> Exit { fail(format!("no checkout at the main worktree {}", main.display())) }
+fn no_checkout_at(main: &Path) -> Exit {
+    fail(format!("no checkout at the main worktree {}", main.display()))
+}
 
 /// The main worktree of `list` (AU77, [`main_worktree`]: the first valid worktree, D1). With no entry that is neither
 /// bare nor inside `cache`: code 2 `BARE`. With such entries, all marked `prunable`: code 1, no checkout at the first.
@@ -510,7 +529,13 @@ fn moved_line(old: &Path, new: &Path) -> String {
 }
 
 /// The code-1 `Exit` of [`find_checkout`] as `zygo up` prints it: `zygo: ` and the escaped message; code 2 as it is.
-fn prefixed(e: Exit) -> Exit { if e.code == 1 { fail(format!("zygo: {}", esc(&e.message))) } else { e } }
+fn prefixed(e: Exit) -> Exit {
+    if e.code == 1 {
+        fail(format!("zygo: {}", esc(&e.message)))
+    } else {
+        e
+    }
+}
 
 /// What [`main_by_name`] found for a workspace found by name.
 struct ByName {
@@ -654,8 +679,7 @@ fn preflight_by(paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, git:
     let cache = paths.workspace_cache_dir();
     let (co, list, first) = find_checkout_with(cwd, GIT_BOUND, git, &cache).map_err(prefixed)?;
     let id = workspace_id(&co.common_dir);
-    let taken: BTreeSet<String> =
-        all.iter().filter(|(i, _)| *i != id).filter_map(|(_, r)| r.as_ref().ok().map(|w| w.name.clone())).collect();
+    let taken: BTreeSet<String> = all.iter().filter(|(i, _)| *i != id).filter_map(|(_, r)| r.as_ref().ok().map(|w| w.name.clone())).collect();
     // A new workspace is named after its main worktree, the first valid one (AU2); a name, once given, does not change.
     let folder = first.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let fresh_name = || unique_name(&slug(&folder), &|n| taken.contains(n));
@@ -718,7 +742,9 @@ pub(crate) struct Builder<'a> {
 
 impl Builder<'_> {
     /// `<zygo> ws run --ws-id <id> --pane <key>`, then `--shell` for a shell pane (AU15, AU46).
-    pub fn argv(&self, key: &str, shell: bool) -> Vec<OsString> { pane_argv(self.zygo, self.id, key, shell) }
+    pub fn argv(&self, key: &str, shell: bool) -> Vec<OsString> {
+        pane_argv(self.zygo, self.id, key, shell)
+    }
 
     fn hook(&self, event: &str) -> Result<String, MuxError> {
         hook_command(self.zygo, self.id, event).map_err(|e: UnsafePath| MuxError::Failed { message: e.to_string() })
@@ -758,8 +784,7 @@ impl Builder<'_> {
     /// gone prints nothing; any other error prints one line and the next window is tried. A dead pane stays dead.
     pub fn release(&self, windows: &[u32], name: &str, err: &mut dyn Write) {
         for &w in windows {
-            let r = fire(self.dir, "release")
-                .and_then(|()| self.mux.set_window_option(&window_target(self.session, w), "remain-on-exit", "off"));
+            let r = fire(self.dir, "release").and_then(|()| self.mux.set_window_option(&window_target(self.session, w), "remain-on-exit", "off"));
             match r {
                 Ok(()) | Err(MuxError::NoTarget { .. } | MuxError::Gone { .. }) => {}
                 Err(e) => say(err, &format!("zygo: {}: could not release the build hold of window {w}: {e}", esc(name))),
@@ -777,12 +802,8 @@ impl Builder<'_> {
             Err(MuxError::NoTarget { .. } | MuxError::Gone { .. }) => return,
             Err(e) => return say(err, &format!("zygo: {}: could not release the build hold: {e}", esc(name))),
         };
-        let windows: BTreeSet<u32> = rows
-            .iter()
-            .filter_map(|r| parse_pane_line(r).ok())
-            .filter(|(_, p)| valid_pane_key(&p.key))
-            .map(|(w, _)| w.index)
-            .collect();
+        let windows: BTreeSet<u32> =
+            rows.iter().filter_map(|r| parse_pane_line(r).ok()).filter(|(_, p)| valid_pane_key(&p.key)).map(|(w, _)| w.index).collect();
         self.release(&windows.into_iter().collect::<Vec<_>>(), name, err);
     }
 
@@ -832,8 +853,7 @@ impl Builder<'_> {
         let first = w.panes.first().ok_or_else(|| MuxError::Failed { message: "window with no pane".into() })?;
         self.mux.set_session_option(self.session, "default-size", &format!("{}x{}", w.width, w.height))?;
         let argv = self.argv(&first.key, first.shell);
-        let spec =
-            NewWindow { session: self.session, name: w.name.as_deref(), start_dir: self.main_root, argv: &argv, hold: self.hold };
+        let spec = NewWindow { session: self.session, name: w.name.as_deref(), start_dir: self.main_root, argv: &argv, hold: self.hold };
         let index = self.mux.new_window(&spec)?;
         fire(self.dir, "add_window")?;
         let id = self.key_first(index, &first.key)?;
@@ -846,8 +866,8 @@ impl Builder<'_> {
     pub fn split(&self, window: u32, p: &BuildPane) -> Result<Option<String>, MuxError> {
         let argv = self.argv(&p.key, p.shell);
         let target = window_target(self.session, window);
-        let made = fire(self.dir, "split")
-            .and_then(|()| self.mux.split_window(&Split { target: &target, start_dir: Some(self.main_root), argv: &argv }));
+        let made =
+            fire(self.dir, "split").and_then(|()| self.mux.split_window(&Split { target: &target, start_dir: Some(self.main_root), argv: &argv }));
         let id = match made {
             Ok(id) => id,
             Err(e) if e.is_no_space() => return Ok(None),
@@ -955,7 +975,9 @@ struct Report {
     no_id: Vec<String>,
 }
 
-fn kind_name(m: &MemberRecord) -> &'static str { m.launch.kind.as_str() }
+fn kind_name(m: &MemberRecord) -> &'static str {
+    m.launch.kind.as_str()
+}
 
 /// R§10 `up` row: the workspace files are not approved.
 fn not_approved_line(full_ref: &str, digest: &str) -> String {
@@ -980,9 +1002,7 @@ fn unread_line(why: &str) -> String {
 fn check_max(plan: &loadout::Plan, max: u32) -> Result<(), Exit> {
     let n = plan.windows.iter().flat_map(|w| &w.panes).filter(|p| matches!(p.kind, PlanKind::Agent(_))).count();
     if n > max as usize {
-        return Err(fail(format!(
-            "zygo: this repository's workspace files start {n} agents; [limits] max_members is {max}; nothing started"
-        )));
+        return Err(fail(format!("zygo: this repository's workspace files start {n} agents; [limits] max_members is {max}; nothing started")));
     }
     Ok(())
 }
@@ -993,9 +1013,9 @@ fn check_jobs(cfg: &Config, name: &str) -> Result<(), Exit> {
     let Some(l) = cfg.loadout.get(name) else { return Ok(()) };
     let mut one = Config::default();
     one.loadout.insert(name.into(), l.clone());
-    let bad = zygo_config::check(&one).into_iter().find(|v| {
-        v.severity == Severity::Error && v.path.starts_with("loadout.") && (v.path.ends_with(".job") || v.path.ends_with(".pool"))
-    });
+    let bad = zygo_config::check(&one)
+        .into_iter()
+        .find(|v| v.severity == Severity::Error && v.path.starts_with("loadout.") && (v.path.ends_with(".job") || v.path.ends_with(".pool")));
     match bad {
         Some(v) => Err(fail(format!("zygo: {}; nothing started", esc(&v.to_string())))),
         None => Ok(()),
@@ -1031,7 +1051,14 @@ fn apply_pool(opts: &UpOpts, plan: &mut loadout::Plan) -> Result<Option<String>,
         .flat_map(|w| w.panes.iter_mut())
         .enumerate()
         .filter(|(_, pp)| {
-            pool_member(pp.pool, match pp.kind { PlanKind::Agent(a) => Some(a), PlanKind::Shell => None }, pp.server.as_deref())
+            pool_member(
+                pp.pool,
+                match pp.kind {
+                    PlanKind::Agent(a) => Some(a),
+                    PlanKind::Shell => None,
+                },
+                pp.server.as_deref(),
+            )
         })
         .collect();
     let Some(text) = opts.config.workspace.pool.as_deref().filter(|_| !members.is_empty()) else { return Ok(None) };
@@ -1078,10 +1105,7 @@ pub fn loadout_shadowed(config: &Config, def: &Definition) -> bool {
 /// `--loadout repository` or a user `default_loadout = "repository"` refuses where the default choice plans `solo`.
 /// `repo_read` is false for `zygo up --all`, which makes no read.
 fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Result<loadout::Plan, Exit> {
-    let resolve_err = |e: LoadoutError| Exit {
-        code: if matches!(e, LoadoutError::Unknown { .. }) { 2 } else { 1 },
-        message: format!("zygo: {e}"),
-    };
+    let resolve_err = |e: LoadoutError| Exit { code: if matches!(e, LoadoutError::Unknown { .. }) { 2 } else { 1 }, message: format!("zygo: {e}") };
     let user = |name: &str| {
         let plan = loadout::resolve(&opts.config, Some(name), &t.main_root, &t.worktrees).map_err(resolve_err)?;
         check_jobs(&opts.config, name)?;
@@ -1114,17 +1138,14 @@ fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Re
             }
             let mut cfg = opts.config.clone();
             apply_to_config(&mut cfg, &def);
-            let plan = loadout::resolve_repository(&cfg.loadout[REPOSITORY_LOADOUT], &pin, &t.main_root, &t.worktrees)
-                .map_err(resolve_err)?;
+            let plan = loadout::resolve_repository(&cfg.loadout[REPOSITORY_LOADOUT], &pin, &t.main_root, &t.worktrees).map_err(resolve_err)?;
             check_max(&plan, opts.config.limits.max_members)?;
             return Ok(plan);
         }
         Use::Approved { full_ref, .. } if explicit => {
             format!("zygo: this repository's workspace files at {} have no .zygo/workspace.toml; nothing started", esc(&full_ref))
         }
-        Use::NotApproved { full_ref, digest, def, .. } if explicit || def.workspace.is_some() => {
-            not_approved_line(&full_ref, &digest)
-        }
+        Use::NotApproved { full_ref, digest, def, .. } if explicit || def.workspace.is_some() => not_approved_line(&full_ref, &digest),
         Use::Invalid { full_ref, why, .. } => invalid_line(full_ref.as_deref().unwrap_or_default(), &why),
         Use::Unread { why } => unread_line(&why),
         Use::Absent { full_ref } if explicit => format!("zygo: this repository has no workspace files at {}", esc(&full_ref)),
@@ -1138,9 +1159,7 @@ fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Re
 }
 
 /// The loadout plan (W§8.1 step 7, first case).
-fn loadout_plan(
-    opts: &UpOpts, t: &Target, ws: Option<&Workspace>, repo_read: bool, report: &mut Report, err: &mut dyn Write,
-) -> Result<Plan, Exit> {
+fn loadout_plan(opts: &UpOpts, t: &Target, ws: Option<&Workspace>, repo_read: bool, report: &mut Report, err: &mut dyn Write) -> Result<Plan, Exit> {
     let mut plan = choose(opts, t, repo_read, err)?;
     for w in &plan.warnings {
         say(err, &format!("zygo: {w}"));
@@ -1232,12 +1251,7 @@ fn restore_plan(store: &Store, cur: &Workspace, report: &mut Report) -> Plan {
                     let id = esc(m.agent_session.as_deref().unwrap_or(""));
                     let flags = bypass_flags(&m.launch.args, m.launch.yolo);
                     if !flags.is_empty() {
-                        report.au70.push(format!(
-                            "zygo: pane {}: {} agent session {id} resumes with {}",
-                            p.key,
-                            kind_name(m),
-                            flags.join(", ")
-                        ));
+                        report.au70.push(format!("zygo: pane {}: {} agent session {id} resumes with {}", p.key, kind_name(m), flags.join(", ")));
                     }
                     for f in &m.dropped_flags {
                         report.au30.push(format!("zygo: pane {}: {} had an inline value; not restored", p.key, esc(f)));
@@ -1287,9 +1301,8 @@ fn check_plan(plan: &Plan) -> Result<(), Exit> {
 /// repair wrote, so the text names "this plan".
 fn check_separators(zygo: &Path, id: &str, main_root: &Path, plan: &Plan, repaired: bool) -> Result<(), Exit> {
     let what_stays = if repaired { "nothing of this plan was written" } else { "nothing was written" };
-    let refuse = |what: String, value: String| {
-        fail(format!("zygo: {what} {value:?} ends with `;`, which tmux reads as the end of a command; {what_stays}"))
-    };
+    let refuse =
+        |what: String, value: String| fail(format!("zygo: {what} {value:?} ends with `;`, which tmux reads as the end of a command; {what_stays}"));
     let root = main_root.to_string_lossy();
     if root.ends_with(';') {
         return Err(refuse("the main worktree".into(), root.into_owned()));
@@ -1324,7 +1337,12 @@ fn owner_check(mux: &dyn Multiplexer, session: &str, id: &str, name: &str) -> Re
 
 /// W§8.1 step 13: `--no-attach` or `ZYGO_SESSION` (`quiet`), AU100, `switch-client` or `attach-session`.
 fn attach_step(
-    mux: &dyn Multiplexer, name: &str, socket: &Path, tmux_env: Option<&OsStr>, quiet: bool, out: &mut dyn Write,
+    mux: &dyn Multiplexer,
+    name: &str,
+    socket: &Path,
+    tmux_env: Option<&OsStr>,
+    quiet: bool,
+    out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
     let session = format!("zygo-{name}");
@@ -1356,9 +1374,7 @@ fn attach_step(
 
 /// W§8.1 steps 4-12 for one target, and 13 when `attach` (crate-private, for W8). `repo_read` is false for `--all`:
 /// its loadout choice makes no default-branch read (R§10).
-pub(crate) fn up_target(
-    opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write, attach: bool, repo_read: bool,
-) -> i32 {
+pub(crate) fn up_target(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write, attach: bool, repo_read: bool) -> i32 {
     // D3: one line when the saved `main_root` is no longer a valid worktree and this `up` replaces it.
     if let Some(old) = &target.moved_from {
         say(err, &moved_line(old, &target.main_root));
@@ -1439,15 +1455,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                 return Err(fail(format!("zygo: {name} is running; run zygo down -- {name} first")));
             }
             // FIX-29 round 2 (AU68): end any build hold that a failed release left, best effort.
-            let b6 = Builder {
-                mux: &mux6,
-                session: &session,
-                zygo: &opts.zygo,
-                id: &id,
-                main_root: &target.main_root,
-                dir: store.dir(),
-                hold: false,
-            };
+            let b6 =
+                Builder { mux: &mux6, session: &session, zygo: &opts.zygo, id: &id, main_root: &target.main_root, dir: store.dir(), hold: false };
             b6.release_all(&name, err);
             let socket = match saved_socket {
                 Some(s) => s,
@@ -1556,9 +1565,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                     .windows
                     .iter()
                     .zip(&plan.indexes)
-                    .flat_map(|(w, &window)| {
-                        w.panes.iter().enumerate().map(move |(i, p)| (window, i, p))
-                    })
+                    .flat_map(|(w, &window)| w.panes.iter().enumerate().map(move |(i, p)| (window, i, p)))
                     .map(|(window, i, p)| {
                         let kind = plan.kinds.get(&p.key).copied().unwrap_or_default();
                         new_pane(p, window, i as u32, kind, plan.fresh.get(&p.key))
@@ -1656,15 +1663,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         vars.push(("ZYGO_SESSION".into(), z.clone()));
     }
     let env = cleaned(vars);
-    let b9 = Builder {
-        mux: &mux9,
-        session: &session,
-        zygo: &opts.zygo,
-        id: &id,
-        main_root: &target.main_root,
-        dir: store.dir(),
-        hold: true,
-    };
+    let b9 = Builder { mux: &mux9, session: &session, zygo: &opts.zygo, id: &id, main_root: &target.main_root, dir: store.dir(), hold: true };
     let argv = b9.argv(&first_pane.key, first_pane.shell);
     let spec = NewSession {
         name: &session,
@@ -1724,15 +1723,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     let mux = Tmux::new(opts.tmux.clone(), last.tmux_socket.clone());
     let _ = snapshot::after_write(&opts.paths, &mux, &id, snapshot::OP_WAIT);
     // Steps 10-11.
-    let b = Builder {
-        mux: &mux,
-        session: &session,
-        zygo: &opts.zygo,
-        id: &id,
-        main_root: &target.main_root,
-        dir: store.dir(),
-        hold: true,
-    };
+    let b = Builder { mux: &mux, session: &session, zygo: &opts.zygo, id: &id, main_root: &target.main_root, dir: store.dir(), hold: true };
     b.session_setup(inside_agent).map_err(tmux_err)?;
     b.window_setup(first_index).map_err(tmux_err)?;
     let mut real: Vec<u32> = Vec::with_capacity(plan.windows.len());
@@ -1808,8 +1799,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     loop {
         let reached = match mux.list_panes(&session) {
             Ok(lines) => {
-                let got: BTreeMap<String, PathBuf> =
-                    lines.iter().filter_map(|l| parse_pane_line(l).ok()).map(|(_, p)| (p.key, p.cwd)).collect();
+                let got: BTreeMap<String, PathBuf> = lines.iter().filter_map(|l| parse_pane_line(l).ok()).map(|(_, p)| (p.key, p.cwd)).collect();
                 expected.iter().all(|(k, c)| got.get(k) == Some(c))
             }
             Err(_) => true,
@@ -2035,15 +2025,7 @@ fn clear_down_all(opts: &UpOpts, ws: &Workspace, mux: &dyn Multiplexer, err: &mu
     if mux.session_exists(&ws.tmux_session) != SessionAnswer::Exists || !ours(mux)? {
         return Ok(());
     }
-    let b = Builder {
-        mux,
-        session: &ws.tmux_session,
-        zygo: &opts.zygo,
-        id: &ws.id,
-        main_root: &ws.main_root,
-        dir: store.dir(),
-        hold: false,
-    };
+    let b = Builder { mux, session: &ws.tmux_session, zygo: &opts.zygo, id: &ws.id, main_root: &ws.main_root, dir: store.dir(), hold: false };
     b.release_all(&ws.name, err);
     if !ws.down_all {
         return Ok(());
@@ -2068,8 +2050,14 @@ pub fn attach(paths: &Paths, tmux: &Path, tmux_env: Option<&OsStr>, name: Option
 
 #[allow(clippy::too_many_arguments)]
 fn attach_to(
-    paths: &Paths, tmux: &Path, tmux_env: Option<&OsStr>, name: Option<&str>, cwd: &Path, git: &OsStr,
-    out: &mut dyn Write, err: &mut dyn Write,
+    paths: &Paths,
+    tmux: &Path,
+    tmux_env: Option<&OsStr>,
+    name: Option<&str>,
+    cwd: &Path,
+    git: &OsStr,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> i32 {
     let t = match preflight_saved(paths, tmux, name, cwd, git) {
         Ok(t) => t,

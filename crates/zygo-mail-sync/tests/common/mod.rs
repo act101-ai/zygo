@@ -25,10 +25,23 @@ pub const BOB: &str = "kbobbb222";
 
 /// The git variables that would make a child git read another repository, another config or another author.
 const CLEARED: &[&str] = &[
-    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
-    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
-    "GIT_COMMITTER_EMAIL", "ACT_CONFIG_DIR",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "ACT_CONFIG_DIR",
 ];
 
 /// The injected clock of a CLI sync that waits for the lock that `zygo ws forget` holds (MS-21 review F1): the
@@ -42,7 +55,9 @@ impl ForgetClock {
 }
 impl zygo_mail_sync::env::Clock for ForgetClock {
     fn now(&self) -> SystemTime {
-        if self.2.fetch_add(1, Ordering::SeqCst) == 1 && let Some(f) = self.1.lock().unwrap().take() {
+        if self.2.fetch_add(1, Ordering::SeqCst) == 1
+            && let Some(f) = self.1.lock().unwrap().take()
+        {
             f();
         }
         UNIX_EPOCH + Duration::from_secs(self.0)
@@ -50,7 +65,9 @@ impl zygo_mail_sync::env::Clock for ForgetClock {
 }
 
 /// A deadline one hour away: a test not about time never times out under machine load.
-pub fn far() -> Instant { Instant::now() + Duration::from_secs(3600) }
+pub fn far() -> Instant {
+    Instant::now() + Duration::from_secs(3600)
+}
 
 /// The test `HOME` of this process: its `.gitconfig` turns on `commit.gpgSign` and `push.gpgSign` with a spy gpg
 /// program that records each call and fails, and sets `push.default = matching` (a push with no refspec connects). The first call sets `HOME`, `XDG_CONFIG_HOME` and `GIT_SSH_COMMAND` (a
@@ -65,10 +82,14 @@ pub fn home() -> &'static Path {
         let spy = h.join("gpg-spy");
         fs::write(&spy, format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", h.join("gpg-ran").display())).unwrap();
         fs::set_permissions(&spy, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::write(h.join(".gitconfig"), format!(
-            "[commit]\n\tgpgSign = true\n[push]\n\tgpgSign = true\n\tdefault = matching\n[gpg]\n\tprogram = {}\n[init]\n\tdefaultBranch = main\n",
-            spy.display(),
-        )).unwrap();
+        fs::write(
+            h.join(".gitconfig"),
+            format!(
+                "[commit]\n\tgpgSign = true\n[push]\n\tgpgSign = true\n\tdefault = matching\n[gpg]\n\tprogram = {}\n[init]\n\tdefaultBranch = main\n",
+                spy.display(),
+            ),
+        )
+        .unwrap();
         let ssh = h.join("ssh-spy");
         fs::write(&ssh, format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", h.join("ssh-ran").display())).unwrap();
         fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
@@ -84,7 +105,8 @@ pub fn home() -> &'static Path {
             }
         }
         t
-    }).path()
+    })
+    .path()
 }
 
 /// The count of gpg calls in this process so far.
@@ -113,7 +135,10 @@ pub fn plain(cwd: &Path) -> Command {
 pub fn git(cwd: &Path, args: &[&str]) -> String {
     let o = plain(cwd)
         .args(["-c", "commit.gpgSign=false", "-c", "push.gpgSign=false", "-c", "user.name=t", "-c", "user.email=t@t.invalid"])
-        .args(args).stdin(Stdio::null()).output().unwrap();
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert!(o.status.success(), "git {args:?} in {}: {}", cwd.display(), String::from_utf8_lossy(&o.stderr));
     let mut s = String::from_utf8(o.stdout).unwrap();
     if s.ends_with('\n') {
@@ -124,8 +149,7 @@ pub fn git(cwd: &Path, args: &[&str]) -> String {
 
 /// `git <args>` in `cwd` with `input` on stdin; asserts success and returns stdout without its last `\n`.
 pub fn git_in(cwd: &Path, args: &[&str], input: &[u8]) -> String {
-    let mut ch = plain(cwd).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .spawn().unwrap();
+    let mut ch = plain(cwd).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     ch.stdin.take().unwrap().write_all(input).unwrap();
     let o = ch.wait_with_output().unwrap();
     assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
@@ -137,7 +161,9 @@ pub fn git_in(cwd: &Path, args: &[&str], input: &[u8]) -> String {
 }
 
 /// The blob id of `bytes`, written into the repository at `cwd`.
-pub fn blob(cwd: &Path, bytes: &[u8]) -> String { git_in(cwd, &["hash-object", "-w", "--stdin"], bytes) }
+pub fn blob(cwd: &Path, bytes: &[u8]) -> String {
+    git_in(cwd, &["hash-object", "-w", "--stdin"], bytes)
+}
 
 /// A tree of the entries `(mode, name, hex id)` in the given order, written without git's checks.
 pub fn tree_literally(cwd: &Path, entries: &[(&str, &[u8], &str)]) -> String {
@@ -209,7 +235,8 @@ pub fn shared_world(cell: &'static OnceLock<World>, build: impl FnOnce() -> Worl
         t.push(w.remote.bare.parent().unwrap().to_path_buf());
         t.extend(w.machines.iter().map(|m| m.root.parent().unwrap().to_path_buf()));
         w
-    }).copy()
+    })
+    .copy()
 }
 
 impl World {
@@ -226,21 +253,28 @@ impl World {
             map.push((m.root.parent().unwrap().to_path_buf(), p));
             dirs.push(d);
         }
-        let bytes: Vec<(Vec<u8>, Vec<u8>)> = map.iter().map(|(o, n)| {
-            let (o, n) = (o.as_os_str().as_encoded_bytes().to_vec(), n.as_os_str().as_encoded_bytes().to_vec());
-            assert_eq!(o.len(), n.len(), "a template folder and its copy differ in path length");
-            (o, n)
-        }).collect();
+        let bytes: Vec<(Vec<u8>, Vec<u8>)> = map
+            .iter()
+            .map(|(o, n)| {
+                let (o, n) = (o.as_os_str().as_encoded_bytes().to_vec(), n.as_os_str().as_encoded_bytes().to_vec());
+                assert_eq!(o.len(), n.len(), "a template folder and its copy differ in path length");
+                (o, n)
+            })
+            .collect();
         for (o, n) in &map {
             copy_tree(o, n, &bytes, false);
         }
         let bare = rp.join("bare.git");
         let remote = Remote { dir: rdir, url: format!("file://{}", bare.display()), bare };
-        let machines: Vec<Machine> = dirs.into_iter().zip(&map[1..]).map(|(dir, (_, p))| {
-            let paths = paths(p);
-            let wt = SyncPaths::new(&paths, WS_ID).unwrap().worktree;
-            Machine { dir, root: p.join("user"), wt, paths }
-        }).collect();
+        let machines: Vec<Machine> = dirs
+            .into_iter()
+            .zip(&map[1..])
+            .map(|(dir, (_, p))| {
+                let paths = paths(p);
+                let wt = SyncPaths::new(&paths, WS_ID).unwrap().worktree;
+                Machine { dir, root: p.join("user"), wt, paths }
+            })
+            .collect();
         // The S§8.2 public-check cache names each remote URL by its SHA-256, which the path rewrite cannot change:
         // each key of the template's remote URL becomes the key of the copy's URL, so a pass on the copy hits the
         // cache as a pass on a world built fresh does.
@@ -365,8 +399,7 @@ impl Remote {
 
     /// The commit of `refs/heads/<branch>` on the remote, or `None`.
     pub fn tip(&self, branch: &str) -> Option<String> {
-        let o = plain(&self.bare).args(["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")])
-            .output().unwrap();
+        let o = plain(&self.bare).args(["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).output().unwrap();
         o.status.success().then(|| String::from_utf8(o.stdout).unwrap().trim_end().to_string())
     }
 }
@@ -404,26 +437,30 @@ impl Machine {
     /// the zygo session `s<name>`.
     pub fn workspace(&self, members: &[(&str, &str)]) {
         let root = self.root.clone();
-        Store::open(&self.paths, WS_ID).update(Duration::from_secs(10), &mut |ws| {
-            ws.name = "app".into();
-            ws.common_dir = root.join(".git");
-            ws.main_root = root.clone();
-            ws.tmux_session = "zygo-app".into();
-            ws.loadout = "solo".into();
-            ws.phase = Phase::Up;
-            ws.members.clear();
-            for (key, name) in members {
-                let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
-                m.name = Some(name.to_string());
-                m.zygo_session = Some(format!("s{name}"));
-                ws.members.insert(key.to_string(), m);
-            }
-            Ok(())
-        }).unwrap();
+        Store::open(&self.paths, WS_ID)
+            .update(Duration::from_secs(10), &mut |ws| {
+                ws.name = "app".into();
+                ws.common_dir = root.join(".git");
+                ws.main_root = root.clone();
+                ws.tmux_session = "zygo-app".into();
+                ws.loadout = "solo".into();
+                ws.phase = Phase::Up;
+                ws.members.clear();
+                for (key, name) in members {
+                    let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
+                    m.name = Some(name.to_string());
+                    m.zygo_session = Some(format!("s{name}"));
+                    ws.members.insert(key.to_string(), m);
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 
     /// The sync paths of [`WS_ID`].
-    pub fn sp(&self) -> SyncPaths { SyncPaths::new(&self.paths, WS_ID).unwrap() }
+    pub fn sp(&self) -> SyncPaths {
+        SyncPaths::new(&self.paths, WS_ID).unwrap()
+    }
 
     /// The text of the workspace's `errors.log`; empty when it is missing.
     pub fn errors(&self) -> String {

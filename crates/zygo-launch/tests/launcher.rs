@@ -128,8 +128,7 @@ fn set_rows_replace_parent_values_and_are_not_reported() {
     let parent = env_of(&[("ANTHROPIC_BASE_URL", "old"), ("zygo_session", "old")]);
     let set = [("ANTHROPIC_BASE_URL".to_string(), "new".to_string()), ("ZYGO_SESSION".to_string(), "s1".to_string())];
     let (child, removed) = child_env_with(&parent, &fx.merged(), &set, true);
-    let rows: Vec<(String, String)> =
-        child.0.iter().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
+    let rows: Vec<(String, String)> = child.0.iter().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
     assert_eq!(rows.iter().filter(|(k, _)| k == "ANTHROPIC_BASE_URL").collect::<Vec<_>>(), [&("ANTHROPIC_BASE_URL".into(), "new".into())]);
     assert_eq!(rows.iter().filter(|(k, _)| k == "ZYGO_SESSION").collect::<Vec<_>>(), [&("ZYGO_SESSION".into(), "s1".into())]);
     assert!(!rows.iter().any(|(k, _)| k == "zygo_session"));
@@ -140,14 +139,18 @@ fn set_rows_replace_parent_values_and_are_not_reported() {
 }
 
 #[test]
-fn denylist_removes_the_claude_code_markers_and_the_member_names() { // AU64, AU58
+fn denylist_removes_the_claude_code_markers_and_the_member_names() {
+    // AU64, AU58
     let fx = fx();
     let gone = ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_BRIDGE_SESSION_ID", "ZYGO_WORKSPACE", "ZYGO_PANE"];
     let kept = ["ZYGO_CONFIG", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "PATH"];
     let rows: Vec<(&str, &str)> = gone.iter().chain(&kept).map(|n| (*n, "v")).collect();
     let (child, removed) = child_env_with(&env_of(&rows), &fx.merged(), &[], false);
     assert_eq!(names(&child), ["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "PATH", "ZYGO_CONFIG"]);
-    assert_eq!(removed, ["CLAUDECODE", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "ZYGO_PANE", "ZYGO_WORKSPACE"]);
+    assert_eq!(
+        removed,
+        ["CLAUDECODE", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "ZYGO_PANE", "ZYGO_WORKSPACE"]
+    );
     // A member launch sets both names: the set rows win and nothing is reported.
     let set = [("ZYGO_WORKSPACE".to_string(), "ws-1".to_string()), ("ZYGO_PANE".to_string(), "p-1".to_string())];
     let (child, removed) = child_env_with(&env_of(&[("ZYGO_WORKSPACE", "old"), ("zygo_pane", "old")]), &fx.merged(), &set, true);
@@ -475,9 +478,7 @@ fn child_units(sd: &zygo_core::session_dir::SessionDir) {
 
 fn child_request(out: &Path, token: &str) {
     let url = zygo_proxy::Url::parse(&std::env::var("ZYGO_URL").unwrap()).unwrap();
-    let body = format!(
-        r#"{{"model":"test-up","max_tokens":1,"messages":[{{"role":"user","content":"key {STORE_VALUE}"}}]}}"#
-    );
+    let body = format!(r#"{{"model":"test-up","max_tokens":1,"messages":[{{"role":"user","content":"key {STORE_VALUE}"}}]}}"#);
     let mut s = std::net::TcpStream::connect((url.host_str().unwrap(), url.port().unwrap())).unwrap();
     let session = std::env::var("ZYGO_SESSION").unwrap();
     write!(
@@ -691,7 +692,8 @@ fn statusline_style_of_the_user_config_reaches_the_view() {
 
 #[test]
 #[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
-fn h14_35_user_verbose_style_is_written_to_view_json() { // H§14 #35 (launcher part): H§8 row Launch
+fn h14_35_user_verbose_style_is_written_to_view_json() {
+    // H§14 #35 (launcher part): H§8 row Launch
     let fx = fx();
     fx.config("[statusline]\nstyle = \"verbose\"\n");
     let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
@@ -747,7 +749,8 @@ fn status_line_of_a_launch(extra: &[(&str, &str)]) -> serde_json::Value {
 
 #[test]
 #[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
-fn refresh_interval_seam_overrides_the_status_line_interval() { // HUD-9: P-HUD-1 seam `ZYGO_TEST_REFRESH_INTERVAL`
+fn refresh_interval_seam_overrides_the_status_line_interval() {
+    // HUD-9: P-HUD-1 seam `ZYGO_TEST_REFRESH_INTERVAL`
     // No variable: the default of 30 s.
     let s = status_line_of_a_launch(&[]);
     assert_eq!(s["refreshInterval"], 30, "{s}");
@@ -922,10 +925,7 @@ fn mock_upstream() -> (u16, Arc<Mutex<Vec<u8>>>) {
             buf.extend_from_slice(&chunk[..n]);
             if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                 let head = String::from_utf8_lossy(&buf[..i]).to_ascii_lowercase();
-                let len = head
-                    .lines()
-                    .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
-                    .unwrap_or(0);
+                let len = head.lines().find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
                 break (i + 4, len);
             }
         };
@@ -938,11 +938,7 @@ fn mock_upstream() -> (u16, Arc<Mutex<Vec<u8>>>) {
         }
         *g.lock().unwrap() = buf[head_end..].to_vec();
         let reply = r#"{"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":1}}"#;
-        let _ = write!(
-            s,
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
-            reply.len()
-        );
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len());
     });
     (port, got)
 }
@@ -1031,11 +1027,8 @@ fn agent_version_is_parsed_from_the_stub() {
     // A denylisted name in the launcher's parent environment, value built at run time.
     let denied_value = ["probe", "value"].join("-");
     for (out, want) in [("echo '2.1.328 (Claude Code)'", "2.1.328"), ("echo 'no version here'", "")] {
-        let body = format!(
-            "[ \"$1\" = --version ] && {{ /usr/bin/env > '{}'; {out}; exit 0; }}; exec '{}' \"$@\"",
-            probe_env.display(),
-            exe.display()
-        );
+        let body =
+            format!("[ \"$1\" = --version ] && {{ /usr/bin/env > '{}'; {out}; exit 0; }}; exec '{}' \"$@\"", probe_env.display(), exe.display());
         let p = script(&fx, "stub-agent", &body);
         let mut st = stub();
         st.program = p.display().to_string();
@@ -1054,7 +1047,8 @@ fn agent_version_is_parsed_from_the_stub() {
 #[cfg(unix)]
 #[test]
 #[ignore = "timing: checks the 2 s probe bound; asserts elapsed time"]
-fn agent_version_probe_is_bounded() { // §7 note 2026-11-19: 2 s, as the act-lite probe
+fn agent_version_probe_is_bounded() {
+    // §7 note 2026-11-19: 2 s, as the act-lite probe
     let fx = fx();
     let exe = std::env::current_exe().unwrap();
     let p = script(&fx, "stub-agent", &format!("[ \"$1\" = --version ] && exec /bin/sleep 30; exec '{}' \"$@\"", exe.display()));
@@ -1123,11 +1117,7 @@ fn act_lite_probe_that_leaves_its_group_is_still_stopped() {
     let fx = fx();
     with_act_lite(&fx, "");
     // The probe moves itself into its parent's group, so the group kill misses it; it keeps running for 8 s.
-    script(
-        &fx,
-        "act-lite",
-        &format!(r#"exec {} -e '$|=1; setpgrp(0, getpgrp(getppid())); print "act-lite 9.9.9\n"; sleep 8'"#, perl.display()),
-    );
+    script(&fx, "act-lite", &format!(r#"exec {} -e '$|=1; setpgrp(0, getpgrp(getppid())); print "act-lite 9.9.9\n"; sleep 8'"#, perl.display()));
     let t = Instant::now();
     let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
     assert_eq!(code, 0, "{err}");
@@ -1262,7 +1252,8 @@ fn harness_launch() {
     // `control`: the agent is the stub agent in control mode (it has no signal handler); every other mode: this binary.
     let (stub_out, ctl) = (root.join("stub-out"), root.join("ctl"));
     let (adapter, o) = if mode == "control" {
-        let extra = [("ZYGO_TEST_GROUP", group.as_str()), ("ZYGO_STUB_OUT", stub_out.to_str().unwrap()), ("ZYGO_STUB_CONTROL", ctl.to_str().unwrap())];
+        let extra =
+            [("ZYGO_TEST_GROUP", group.as_str()), ("ZYGO_STUB_OUT", stub_out.to_str().unwrap()), ("ZYGO_STUB_CONTROL", ctl.to_str().unwrap())];
         (Stub { program: env!("CARGO_BIN_EXE_stub-agent").to_string(), ..stub() }, opts_at(&fx, &root, &mode, &extra))
     } else {
         (stub(), opts_at(&fx, &root, &mode, &[("ZYGO_TEST_GROUP", &group)]))
@@ -1463,7 +1454,8 @@ fn sigterm_and_sighup_are_forwarded() {
 
 #[test]
 #[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
-fn exits_before_the_spawn_have_spawned_false() { // AU60
+fn exits_before_the_spawn_have_spawned_false() {
+    // AU60
     use zygo_launch::launcher::LaunchOutcome;
     let fx = fx();
     let no_spawn = |code| LaunchOutcome { code, signal: None, spawned: false, received: false, ran: None };
@@ -1494,7 +1486,8 @@ fn ran_is_the_time_from_the_spawn_to_the_exit() {
 
 #[cfg(unix)]
 #[test]
-fn sigterm_to_the_launcher_sets_received() { // AU34, AU17
+fn sigterm_to_the_launcher_sets_received() {
+    // AU34, AU17
     let (_t, root) = sig_root();
     let r = |n: &str| read_text(&root.join(n));
     let mut h = harness(&root, "control", &[]);

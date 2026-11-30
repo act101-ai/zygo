@@ -212,12 +212,7 @@ impl Drop for Harness {
 pub fn ready_exe(path: &Path) {
     let t0 = Instant::now();
     loop {
-        let spawned = Command::new(path)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let spawned = Command::new(path).arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         match spawned {
             Ok(mut c) => {
                 wait_child(&mut c, &format!("{} --version", path.display()));
@@ -410,8 +405,7 @@ impl Harness {
             vars.retain(|(n, _)| n != OsStr::new(k));
             vars.push((OsString::from(k), v.to_os_string()));
         }
-        let assigns: Vec<String> =
-            vars.iter().map(|(k, v)| format!("{}={}", k.to_string_lossy(), quote(v))).collect();
+        let assigns: Vec<String> = vars.iter().map(|(k, v)| format!("{}={}", k.to_string_lossy(), quote(v))).collect();
         let words: Vec<String> = args.iter().map(|a| quote(OsStr::new(a))).collect();
         let body = format!(
             "while [ ! -e {} ]; do sleep 0.05; done\nexec env -i {} {} {}\n",

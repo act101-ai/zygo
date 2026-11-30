@@ -6,7 +6,11 @@ use anyhow::Result;
 use rusqlite::Transaction;
 use zygo_core::{tokens::BYTES_PER_TOKEN, Agent};
 
-use crate::{carry::{self, CtxRequest, Rates}, query::{summary_in, u64_at, Filter, Summary}, store::Store};
+use crate::{
+    carry::{self, CtxRequest, Rates},
+    query::{summary_in, u64_at, Filter, Summary},
+    store::Store,
+};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Savings {
@@ -50,16 +54,21 @@ struct Event {
 /// The first trim row of a `result_id`: `(session, agent_id, tool, command, shaper)`.
 type Trim = (String, Option<String>, String, Option<String>, Option<String>);
 
-fn dash(v: Option<String>) -> String { v.unwrap_or_else(|| "-".into()) }
+fn dash(v: Option<String>) -> String {
+    v.unwrap_or_else(|| "-".into())
+}
 
 fn has_table(tx: &Transaction<'_>, name: &str) -> Result<bool> {
-    Ok(tx.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [name],
-        |r| r.get::<_, i64>(0))? == 1)
+    Ok(tx.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [name], |r| r.get::<_, i64>(0))? == 1)
 }
 
 /// O§6.5 item 5: the select expression of a `trims` column, `NULL` on a database without it.
 fn trim_col(cols: &[String], name: &'static str) -> &'static str {
-    if cols.iter().any(|c| c == name) { name } else { "NULL" }
+    if cols.iter().any(|c| c == name) {
+        name
+    } else {
+        "NULL"
+    }
 }
 
 /// O§6.3 step 1: `Q_C` in `ts`, `rowid` order, and the whole-session flag of its session: true when it has a request
@@ -70,14 +79,26 @@ fn context(tx: &Transaction<'_>, ctx: &Ctx) -> Result<(Vec<CtxRequest>, bool)> {
          WHERE session = ?1 AND status BETWEEN 200 AND 299 AND CASE WHEN ?2 IS NULL THEN agent_id IS NULL AND \
          (request_class IS NULL OR request_class IN ('main', 'compaction')) ELSE agent_id = ?2 END ORDER BY ts, rowid",
     )?;
-    let q = s.query_map(rusqlite::params![ctx.0, ctx.1], |r| {
-        Ok(CtxRequest { rowid: r.get(0)?, ts: r.get(1)?, model: r.get(2)?, provider: r.get(3)?, input_tokens: u64_at(r, 4)?,
-            cache_read_tokens: u64_at(r, 5)?, cache_write_tokens: u64_at(r, 6)?, compaction: r.get(7)? })
-    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let q = s
+        .query_map(rusqlite::params![ctx.0, ctx.1], |r| {
+            Ok(CtxRequest {
+                rowid: r.get(0)?,
+                ts: r.get(1)?,
+                model: r.get(2)?,
+                provider: r.get(3)?,
+                input_tokens: u64_at(r, 4)?,
+                cache_read_tokens: u64_at(r, 5)?,
+                cache_write_tokens: u64_at(r, 6)?,
+                compaction: r.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut whole = false;
     for a in Agent::ALL.iter().filter(|a| a.spec().agent_id_header.is_none()) {
-        whole |= tx.query_row("SELECT EXISTS (SELECT 1 FROM requests WHERE session = ?1 AND agent = ?2)",
-            rusqlite::params![ctx.0, a.spec().id], |r| r.get::<_, bool>(0))?;
+        whole |=
+            tx.query_row("SELECT EXISTS (SELECT 1 FROM requests WHERE session = ?1 AND agent = ?2)", rusqlite::params![ctx.0, a.spec().id], |r| {
+                r.get::<_, bool>(0)
+            })?;
     }
     Ok((q, whole))
 }
@@ -86,11 +107,18 @@ fn trim_events(tx: &Transaction<'_>, f: &Filter, cols: &[String]) -> Result<Vec<
     let sql = format!(
         "SELECT ts, session, agent_id, tool, MAX(stored_bytes - view_bytes, 0), {}, {} FROM trims \
          WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2) ORDER BY ts, rowid",
-        trim_col(cols, "command"), trim_col(cols, "shaper"));
+        trim_col(cols, "command"),
+        trim_col(cols, "shaper")
+    );
     let mut s = tx.prepare(&sql)?;
     let rows = s.query_map(rusqlite::params![f.session, f.since], |r| {
-        Ok(Event { ts: r.get(0)?, bytes: r.get(4)?, readback: false, ctx: (r.get(1)?, r.get(2)?),
-            key: (r.get(3)?, dash(r.get(5)?), dash(r.get(6)?)) })
+        Ok(Event {
+            ts: r.get(0)?,
+            bytes: r.get(4)?,
+            readback: false,
+            ctx: (r.get(1)?, r.get(2)?),
+            key: (r.get(3)?, dash(r.get(5)?), dash(r.get(6)?)),
+        })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -101,26 +129,31 @@ fn readback_events(tx: &Transaction<'_>, f: &Filter, cols: &[String]) -> Result<
         "SELECT ts, read_in, result_id, bytes FROM readbacks WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2) \
          ORDER BY ts, rowid",
     )?;
-    let rows = s.query_map(rusqlite::params![f.session, f.since], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
-    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = s
+        .query_map(rusqlite::params![f.session, f.since], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     // One pass over `trims`: `result_id` has no index, so a query per read-back would scan the table each time.
     let mut trims: HashMap<String, (i64, Trim)> = HashMap::new();
     if cols.iter().any(|c| c == "result_id") {
         let sql = format!(
             "SELECT result_id, rowid, session, agent_id, tool, {}, {} FROM trims WHERE result_id IN \
              (SELECT result_id FROM readbacks WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2))",
-            trim_col(cols, "command"), trim_col(cols, "shaper"));
+            trim_col(cols, "command"),
+            trim_col(cols, "shaper")
+        );
         let mut s = tx.prepare(&sql)?;
         let found = s.query_map(rusqlite::params![f.session, f.since], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?,
-                (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
         })?;
         for row in found {
             let (rid, rowid, trim) = row?;
             match trims.get(&rid) {
                 Some((lowest, _)) if *lowest <= rowid => {}
-                _ => { trims.insert(rid, (rowid, trim)); }
+                _ => {
+                    trims.insert(rid, (rowid, trim));
+                }
             }
         }
     }
@@ -163,8 +196,7 @@ impl Store {
 
 /// O§6.6: the savings of `f`, read through `tx` (one snapshot); the filter selects events only.
 fn savings_in(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<Savings> {
-    let cols = tx.prepare("PRAGMA table_info(trims)")?
-        .query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let cols = tx.prepare("PRAGMA table_info(trims)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut events = trim_events(tx, f, &cols)?;
     if has_table(tx, "readbacks")? {
         events.extend(readback_events(tx, f, &cols)?);
@@ -182,9 +214,7 @@ fn savings_in(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) 
         let c = carry::carry(e.ts, q, *first_only, rates);
         unpriced.extend(c.unpriced);
         let spend = e.bytes as f64 / BYTES_PER_TOKEN as f64 * c.usd_per_token;
-        let k = keys.entry(e.key.clone()).or_insert_with(|| SavingsKey {
-            tool: e.key.0, command: e.key.1, shaper: e.key.2, ..Default::default()
-        });
+        let k = keys.entry(e.key.clone()).or_insert_with(|| SavingsKey { tool: e.key.0, command: e.key.1, shaper: e.key.2, ..Default::default() });
         if e.readback {
             v.readbacks += 1;
             k.readbacks += 1;

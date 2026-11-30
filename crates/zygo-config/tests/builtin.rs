@@ -42,8 +42,7 @@ fn loaded() -> Merged {
     load(&ctx()).unwrap()
 }
 
-const IDS: [&str; 6] =
-    ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-astra", "gpt-6.2-sol"];
+const IDS: [&str; 6] = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-astra", "gpt-6.2-sol"];
 
 #[test]
 fn builtin_config_passes_check() {

@@ -69,11 +69,7 @@ fn esc_len(text: &str, i: usize, osc_stop_cache: &mut Option<usize>) -> usize {
         // so a line end, an `ESC`, U+009B or real text is never taken.
         Some(0x20..=0x2F) => {
             // Counted to one past the bound: a longer run is not taken, whatever follows it.
-            let run = b[i + 1..]
-                .iter()
-                .take(NF_MAX_INTERMEDIATES + 1)
-                .take_while(|c| (0x20..=0x2F).contains(*c))
-                .count();
+            let run = b[i + 1..].iter().take(NF_MAX_INTERMEDIATES + 1).take_while(|c| (0x20..=0x2F).contains(*c)).count();
             match b.get(i + 1 + run) {
                 Some(0x30..=0x7E) if run <= NF_MAX_INTERMEDIATES => run + 2,
                 _ => 1,

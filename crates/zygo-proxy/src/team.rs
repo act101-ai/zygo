@@ -108,11 +108,8 @@ fn inline(label: &str, sha256_hex: &str) -> toml_edit::InlineTable {
 /// The `<marketplace>:<plugin>` names the server config knows (it does not sync): each marketplace's `default_on`
 /// and `required`, `[plugins] enable` and `disable`, and every key of every `profile.<n>.plugins` map.
 pub fn known_plugins(c: &Config) -> BTreeSet<String> {
-    let mut k: BTreeSet<String> = c
-        .marketplaces
-        .iter()
-        .flat_map(|m| m.default_on.iter().chain(&m.required).map(move |p| format!("{}:{p}", m.name)))
-        .collect();
+    let mut k: BTreeSet<String> =
+        c.marketplaces.iter().flat_map(|m| m.default_on.iter().chain(&m.required).map(move |p| format!("{}:{p}", m.name))).collect();
     k.extend(c.plugins.enable.iter().chain(&c.plugins.disable).cloned());
     k.extend(c.profile.values().flat_map(|p| p.plugins.keys().cloned()));
     k
@@ -155,8 +152,7 @@ pub struct TeamModel {
 }
 
 /// The config sections the team layer can set (§7.2); `marketplace` comes from `file_marketplaces`.
-pub const TEAM_SECTIONS: [&str; 9] =
-    ["main_role", "role", "profile", "redaction", "guards", "limits", "features", "results", "navigation"];
+pub const TEAM_SECTIONS: [&str; 9] = ["main_role", "role", "profile", "redaction", "guards", "limits", "features", "results", "navigation"];
 
 /// The role fields that go out (§7.2).
 const ROLE_FIELDS: [&str; 4] = ["model", "description", "prompt", "writes"];
@@ -197,11 +193,8 @@ fn pick(path: &[&str], raw: &toml::Value, typed: &toml::Value) -> Option<toml::V
     use toml::Value;
     match (path, raw, typed) {
         (["role", _], Value::Table(r), Value::Table(t)) => {
-            let out: toml::Table = ROLE_FIELDS
-                .iter()
-                .filter(|k| r.contains_key(**k))
-                .filter_map(|k| t.get(*k).map(|v| (k.to_string(), v.clone())))
-                .collect();
+            let out: toml::Table =
+                ROLE_FIELDS.iter().filter(|k| r.contains_key(**k)).filter_map(|k| t.get(*k).map(|v| (k.to_string(), v.clone()))).collect();
             (!out.is_empty()).then_some(Value::Table(out))
         }
         // An empty preset goes out as `{}`.

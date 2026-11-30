@@ -40,8 +40,11 @@ impl GitRunner for SystemGit {
     /// (R§6.1 step 4).
     fn git(&self, top: &Path, args: &[&str], deadline: Instant) -> Result<Output, String> {
         super::trap("SystemGit::git");
-        crate::repo_file::git_out_with(Self::command(), top, args, deadline, Some(LISTING_BYTES_MAX))
-            .map(|o| Output { status: o.status, stdout: o.out, stderr: o.err })
+        crate::repo_file::git_out_with(Self::command(), top, args, deadline, Some(LISTING_BYTES_MAX)).map(|o| Output {
+            status: o.status,
+            stdout: o.out,
+            stderr: o.err,
+        })
     }
 }
 
@@ -61,13 +64,26 @@ pub struct Files {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Read {
-    Absent { full_ref: Option<String> },
-    Unread { why: String },
+    Absent {
+        full_ref: Option<String>,
+    },
+    Unread {
+        why: String,
+    },
     /// `workspace`: the read lists a `.zygo/workspace.toml` entry (WD-16 review F4: `zygo loadout list` names an
     /// invalid repository loadout only then).
-    Invalid { full_ref: Option<String>, commit: String, why: String, workspace: bool },
-    Gone { commit: String },
-    Found { files: Files },
+    Invalid {
+        full_ref: Option<String>,
+        commit: String,
+        why: String,
+        workspace: bool,
+    },
+    Gone {
+        commit: String,
+    },
+    Found {
+        files: Files,
+    },
 }
 
 /// R§6.1 step 4: 64 KiB.
@@ -227,9 +243,7 @@ fn steps(top: &Path, git: &dyn GitRunner, full_ref: Option<String>, commit: Stri
 
 fn files(top: &Path, git: &dyn GitRunner, full_ref: &Option<String>, commit: &str, d: Instant) -> Result<Files, Stop> {
     // `workspace`: the read lists a `.zygo/workspace.toml` entry, whatever its type (WD-16 review F4).
-    let invalid = |why: String, workspace: bool| {
-        Stop::Read(Read::Invalid { full_ref: full_ref.clone(), commit: commit.to_string(), why, workspace })
-    };
+    let invalid = |why: String, workspace: bool| Stop::Read(Read::Invalid { full_ref: full_ref.clone(), commit: commit.to_string(), why, workspace });
     // `ws`: as `workspace` of `invalid`, for a listing past a limit of R§6.1 step 4.
     let list = |spec: &str, oid: Option<&str>, prefix: &[u8], ws: bool| match list(top, git, commit, spec, oid, prefix, d) {
         Ok(ents) => Ok(ents),

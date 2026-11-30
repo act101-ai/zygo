@@ -44,9 +44,7 @@ impl SessionDir {
 
     /// From `ZYGO_SESSION_DIR`.
     pub fn from_env() -> Option<Self> {
-        std::env::var_os("ZYGO_SESSION_DIR")
-            .filter(|v| !v.is_empty())
-            .map(|v| SessionDir::new(PathBuf::from(v)))
+        std::env::var_os("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()).map(|v| SessionDir::new(PathBuf::from(v)))
     }
 
     /// Creates the directory and any missing parents, mode 0700 on unix.
@@ -283,10 +281,7 @@ mod tests {
         let d = t.path();
         let (mut seen, mut w) = (None, None);
         let r = live_with(d, &mut || {
-            seen = Some(matches!(
-                fs4::FileExt::try_lock(&fs::File::open(d.join(PID_FILE)).unwrap()),
-                Err(fs4::TryLockError::WouldBlock)
-            ));
+            seen = Some(matches!(fs4::FileExt::try_lock(&fs::File::open(d.join(PID_FILE)).unwrap()), Err(fs4::TryLockError::WouldBlock)));
             w = Some(ExecWindow::open(&[]));
         });
         assert!(!r, "a session whose pid no holder locks reads dead");

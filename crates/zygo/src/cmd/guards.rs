@@ -19,8 +19,7 @@ pub fn run(ctx: &VerbCtx, args: &[String], team: Option<toml::Table>, repo: Opti
                 let key = if lifted.contains(n) { "guards.min_level".to_string() } else { format!("guards.{n}") };
                 m.source_of(&key).name()
             };
-            let mut lines: Vec<String> =
-                GUARDS.iter().map(|n| format!("{n} {} ({})", g.get(n).unwrap_or_default(), source(n))).collect();
+            let mut lines: Vec<String> = GUARDS.iter().map(|n| format!("{n} {} ({})", g.get(n).unwrap_or_default(), source(n))).collect();
             lines.push(format!("min_level {} ({})", g.min_level, m.source_of("guards.min_level").name()));
             Ok(lines.join("\n"))
         }
@@ -83,10 +82,7 @@ mod tests {
         assert_eq!(run(&c, &v(&["claims", "enforce"]), None, None).unwrap(), "guards claims enforce for this session");
         assert_eq!(ov(&dir).guards, BTreeMap::from([("claims".to_string(), "enforce".to_string())]));
         std::fs::write(d.path().join("config.toml"), "[guards]\nmin_level = \"notify\"\n").unwrap();
-        assert_eq!(
-            err_text(run(&c, &v(&["scope", "monitor"]), None, None)),
-            "refused: guard scope cannot go below min_level notify"
-        );
+        assert_eq!(err_text(run(&c, &v(&["scope", "monitor"]), None, None)), "refused: guard scope cannot go below min_level notify");
         for a in [&["claims"][..], &["claims", "enforce", "x"]] {
             assert_eq!(usage_text(run(&c, &v(a), None, None)), "zygo guards: usage: guards [<guard> <level>]", "{a:?}");
         }
@@ -100,10 +96,7 @@ mod tests {
         let team = || Some("[guards]\nclaims = \"enforce\"\n".parse::<toml::Table>().unwrap());
         let out = run(&c, &[], team(), None).unwrap();
         assert_eq!(out.lines().next(), Some("claims enforce (team)"), "{out}");
-        assert_eq!(
-            err_text(run(&c, &v(&["claims", "notify"]), team(), None)),
-            "refused: `guards.claims` is set by the team config"
-        );
+        assert_eq!(err_text(run(&c, &v(&["claims", "notify"]), team(), None)), "refused: `guards.claims` is set by the team config");
         assert_eq!(err_text(run(&c, &v(&["frob", "enforce"]), None, None)), "refused: unknown guard `frob`");
         assert_eq!(err_text(run(&c, &v(&["claims", "loud"]), None, None)), "refused: unknown level `loud`");
         assert!(!dir.join("overrides.json").exists());
@@ -120,10 +113,7 @@ mod tests {
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines[0], "claims enforce (team)", "{out}");
         assert_eq!(lines[7], "min_level enforce (team)", "{out}");
-        assert_eq!(
-            err_text(run(&c, &v(&["scope", "notify"]), team(), None)),
-            "refused: guard scope cannot go below min_level enforce"
-        );
+        assert_eq!(err_text(run(&c, &v(&["scope", "notify"]), team(), None)), "refused: guard scope cannot go below min_level enforce");
         assert!(!dir.join("overrides.json").exists());
     }
 }

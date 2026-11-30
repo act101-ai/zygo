@@ -35,15 +35,21 @@ const AU29: &str = "zygo: workspace state is from a newer zygo; run zygo update"
 /// The `Display` of `MuxError::TimedOut` (`mux/mod.rs:415`).
 const TIMED_OUT: &str = "tmux timed out after 2 s";
 /// The AU54 line (`mux/mod.rs:697-698`).
-const AU54: &str =
-    "zygo: the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
+const AU54: &str = "zygo: the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
 
 // ---- helpers (step 1) ----
 
 fn paths(p: &Path) -> Paths {
-    let paths = Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") };
+    let paths = Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    };
     assert_temp(&paths, p);
     paths
 }
@@ -56,14 +62,20 @@ fn assert_temp(p: &Paths, t: &Path) {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").current_dir(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1")
-        .output().unwrap();
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-fn canon(p: &Path) -> PathBuf { p.canonicalize().unwrap() }
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap()
+}
 
 /// `<parent>/<name>`: a repository on `main` with one commit; returns the canonical path.
 fn repo(parent: &Path, name: &str) -> PathBuf {
@@ -109,7 +121,9 @@ exit 1"#;
 
 /// The stand-in tmux of step 1: it logs each call and answers from the files `exists-<s>`, `error-<s>`, `ws-<s>` and
 /// `clients-<s>` of `dir`; every other call gets "no server running".
-fn answer_tmux(dir: &Path) -> PathBuf { script(dir, "atmux", &ANSWER_BODY.replace("@D", &dir.display().to_string())) }
+fn answer_tmux(dir: &Path) -> PathBuf {
+    script(dir, "atmux", &ANSWER_BODY.replace("@D", &dir.display().to_string()))
+}
 
 /// The `-t` value of each logged `has-session` call, in log order.
 fn has_sessions(dir: &Path) -> Vec<String> {
@@ -144,7 +158,9 @@ fn put_raw(dir: &Path, v: &Value) {
 }
 
 static LIVE: Mutex<()> = Mutex::new(());
-fn serial() -> std::sync::MutexGuard<'static, ()> { LIVE.lock().unwrap_or_else(|e| e.into_inner()) }
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn hold(path: PathBuf) -> fs::File {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -180,7 +196,9 @@ fn private_dir(p: &Path) -> PathBuf {
 }
 
 /// FIX-30: the socket `<t>/so'ck/s` in a 0700 folder: it passes AU62 and fails AU54.
-fn quoted_socket(t: &Path) -> PathBuf { private_dir(&t.join("so'ck")).join("s") }
+fn quoted_socket(t: &Path) -> PathBuf {
+    private_dir(&t.join("so'ck")).join("s")
+}
 
 /// FIX-30: the line of a `forget` that a saved socket refuses by AU54 (W§12 `ws forget`).
 fn forget_au54_line(p: &Paths, id: &str) -> String {
@@ -207,7 +225,9 @@ fn invalid_doc(id: &str, name: Value, socket: Option<&Path>) -> Value {
     v
 }
 
-fn text(b: Vec<u8>) -> String { String::from_utf8(b).unwrap() }
+fn text(b: Vec<u8>) -> String {
+    String::from_utf8(b).unwrap()
+}
 
 fn forget_run(p: &Paths, tmux: &Path, env: Option<&str>, name: &str) -> (i32, String, String) {
     forget_with(p, tmux, env, name, &mut |_: &Workspace| Ok(true))
@@ -215,7 +235,11 @@ fn forget_run(p: &Paths, tmux: &Path, env: Option<&str>, name: &str) -> (i32, St
 
 /// `admin::forget` with the `before_remove` step `before` (S§7.6, MS-21).
 fn forget_with(
-    p: &Paths, tmux: &Path, env: Option<&str>, name: &str, before: &mut dyn FnMut(&Workspace) -> Result<bool, String>,
+    p: &Paths,
+    tmux: &Path,
+    env: Option<&str>,
+    name: &str,
+    before: &mut dyn FnMut(&Workspace) -> Result<bool, String>,
 ) -> (i32, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = admin::forget(p, tmux, env.map(OsStr::new), name, before, &mut |_: &Workspace| Ok(()), &mut out, &mut err);
@@ -224,7 +248,10 @@ fn forget_with(
 
 /// `admin::forget` with the steps `before` (`before_remove`) and `before_rename` (S§7.6 step 4, FX-28); env `None`.
 fn forget_renaming(
-    p: &Paths, tmux: &Path, name: &str, before: &mut dyn FnMut(&Workspace) -> Result<bool, String>,
+    p: &Paths,
+    tmux: &Path,
+    name: &str,
+    before: &mut dyn FnMut(&Workspace) -> Result<bool, String>,
     before_rename: &mut dyn FnMut(&Workspace) -> Result<(), String>,
 ) -> (i32, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -251,7 +278,9 @@ fn pane_run(p: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, key: &str) -
     (code, text(out), text(err))
 }
 
-fn cache(p: &Paths, id: &str) -> PathBuf { p.workspace_cache_dir().join(id) }
+fn cache(p: &Paths, id: &str) -> PathBuf {
+    p.workspace_cache_dir().join(id)
+}
 
 /// Makes `<cache>/results/<key>/r1`; returns `<cache>/results/<key>`.
 fn result(p: &Paths, id: &str, key: &str) -> PathBuf {
@@ -273,19 +302,27 @@ fn repair_line(id: &str, reason: &str) -> String {
     format!("zygo: workspace {id} not forgotten: {reason}; its state cannot be read, so repair it with zygo up --reset in its checkout\n")
 }
 
-fn state_bytes(p: &Paths, id: &str) -> Vec<u8> { fs::read(p.workspaces_dir().join(id).join("workspace.json")).unwrap() }
+fn state_bytes(p: &Paths, id: &str) -> Vec<u8> {
+    fs::read(p.workspaces_dir().join(id).join("workspace.json")).unwrap()
+}
 
 fn raw_invalid_name(p: &Paths) -> PathBuf {
     let dir = p.workspaces_dir().join("e100000000000001");
-    put_raw(&dir, &json!({"version": 1, "id": "e100000000000001", "name": "a b", "common_dir": "/x/.git", "main_root": "/x",
-        "tmux_session": "zygo-a b", "loadout": "solo", "phase": "down", "phase_since": 1}));
+    put_raw(
+        &dir,
+        &json!({"version": 1, "id": "e100000000000001", "name": "a b", "common_dir": "/x/.git", "main_root": "/x",
+        "tmux_session": "zygo-a b", "loadout": "solo", "phase": "down", "phase_since": 1}),
+    );
     dir.join("workspace.json")
 }
 
 fn raw_newer(p: &Paths, name: &str) {
-    put_raw(&p.workspaces_dir().join("e200000000000002"), &json!({"version": 2, "id": "e200000000000002", "name": name,
+    put_raw(
+        &p.workspaces_dir().join("e200000000000002"),
+        &json!({"version": 2, "id": "e200000000000002", "name": name,
         "common_dir": "/x/.git", "main_root": "/x", "tmux_session": format!("zygo-{name}"), "loadout": "solo", "phase": "down",
-        "phase_since": 1}));
+        "phase_since": 1}),
+    );
 }
 
 // ---- the `ls` fake (D11) ----
@@ -317,48 +354,102 @@ impl ListFake {
         self.calls.lock().unwrap().push(format!("{method} {}", self.socket.display()));
         *self.clock.lock().unwrap() += self.cost;
     }
-    fn other<T>(&self) -> Result<T, MuxError> { Err(MuxError::Failed { message: "not scripted".into() }) }
+    fn other<T>(&self) -> Result<T, MuxError> {
+        Err(MuxError::Failed { message: "not scripted".into() })
+    }
 }
 
 impl Multiplexer for ListFake {
-    fn socket(&self) -> Option<&Path> { Some(&self.socket) }
-    fn version(&self) -> Result<(u32, u32), MuxError> { self.other() }
-    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> { self.other() }
+    fn socket(&self) -> Option<&Path> {
+        Some(&self.socket)
+    }
+    fn version(&self) -> Result<(u32, u32), MuxError> {
+        self.other()
+    }
+    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> {
+        self.other()
+    }
     fn session_exists(&self, _: &str) -> SessionAnswer {
         self.spend("session_exists");
         self.answer.clone()
     }
-    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> { self.other() }
-    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> { self.other() }
-    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { self.other() }
-    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { self.other() }
-    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { self.other() }
-    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> { self.other() }
-    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { self.other() }
+    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> {
+        self.other()
+    }
+    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
     fn show_session_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> {
         self.spend("show_session_option");
         self.owner.clone()
     }
-    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> { self.other() }
-    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> { self.other() }
-    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { self.other() }
-    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> { self.other() }
-    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { self.other() }
-    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> { self.other() }
-    fn select_pane(&self, _: &str) -> Result<(), MuxError> { self.other() }
-    fn zoom(&self, _: &str) -> Result<(), MuxError> { self.other() }
-    fn list_panes(&self, _: &str) -> Result<Vec<String>, MuxError> { self.other() }
-    fn show_pane_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> { self.other() }
-    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { self.other() }
+    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> {
+        self.other()
+    }
+    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> {
+        self.other()
+    }
+    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn select_pane(&self, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn zoom(&self, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn list_panes(&self, _: &str) -> Result<Vec<String>, MuxError> {
+        self.other()
+    }
+    fn show_pane_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> {
+        self.other()
+    }
+    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
     fn display(&self, _: &str, _: &str) -> Result<String, MuxError> {
         self.spend("display");
         self.clients.clone()
     }
-    fn kill_session(&self, _: &str) -> Result<(), MuxError> { self.other() }
-    fn attach(&self, _: &str) -> Result<i32, MuxError> { self.other() }
-    fn switch_client(&self, _: &str) -> Result<(), MuxError> { self.other() }
-    fn send_keys_literal(&self, _: &str, _: &str) -> Result<(), MuxError> { self.other() }
-    fn send_enter(&self, _: &str) -> Result<(), MuxError> { self.other() }
+    fn kill_session(&self, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn attach(&self, _: &str) -> Result<i32, MuxError> {
+        self.other()
+    }
+    fn switch_client(&self, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn send_keys_literal(&self, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
+    fn send_enter(&self, _: &str) -> Result<(), MuxError> {
+        self.other()
+    }
 }
 
 /// The rows of `admin::testing::list_by` with the fakes (one per socket) on one shared virtual clock, the calls in
@@ -367,11 +458,8 @@ fn fake_list(p: &Paths, fakes: Vec<ListFake>, no_tmux: bool) -> (Vec<ListRow>, V
     let base = Instant::now();
     let clock = Arc::new(Mutex::new(Duration::ZERO));
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let fakes: Vec<ListFake> =
-        fakes.into_iter().map(|f| ListFake { clock: clock.clone(), calls: calls.clone(), ..f }).collect();
-    let mux_of = |s: &Path| -> Box<dyn Multiplexer> {
-        Box::new(fakes.iter().find(|f| f.socket == s).expect("a fake for each socket").clone())
-    };
+    let fakes: Vec<ListFake> = fakes.into_iter().map(|f| ListFake { clock: clock.clone(), calls: calls.clone(), ..f }).collect();
+    let mux_of = |s: &Path| -> Box<dyn Multiplexer> { Box::new(fakes.iter().find(|f| f.socket == s).expect("a fake for each socket").clone()) };
     let now = || base + *clock.lock().unwrap();
     let rows = admin::testing::list_by(p, no_tmux, &mux_of, &now);
     let used = *clock.lock().unwrap();
@@ -379,7 +467,9 @@ fn fake_list(p: &Paths, fakes: Vec<ListFake>, no_tmux: bool) -> (Vec<ListRow>, V
     (rows, calls, used)
 }
 
-fn states(rows: &[ListRow]) -> Vec<(String, ListState)> { rows.iter().map(|r| (r.name.clone(), r.state)).collect() }
+fn states(rows: &[ListRow]) -> Vec<(String, ListState)> {
+    rows.iter().map(|r| (r.name.clone(), r.state)).collect()
+}
 
 // ---- step 9 ----
 
@@ -444,7 +534,10 @@ fn list_gives_each_state() {
     let id = |n: u8| format!("00000000000000{n:02x}");
     ws_state(&p, &id(1), "down", &r("down"), |ws| {
         let root = ws.main_root.clone();
-        ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root), pane("kcccccccc", 0, 1, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root)];
+        ws.panes = vec![
+            pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root),
+            pane("kcccccccc", 0, 1, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root),
+        ];
         ws.members = [
             ("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"))),
             ("kcccccccc", member("claude-code".parse::<Agent>().unwrap(), MemberState::Ended, Some("c-3"))),
@@ -588,11 +681,7 @@ fn list_deadline_and_timeouts() {
     let p = paths(t);
     let socks = up_states(&p, t, &[("b000000000000001", "b1", "B"), ("c000000000000001", "c1", "C"), ("d000000000000001", "d1", "D")]);
     let (b, c, d) = (socks[0].1.clone(), socks[1].1.clone(), socks[2].1.clone());
-    let fakes_b = vec![
-        ListFake::new(&b, hung(), s2),
-        ListFake::new(&c, hung(), s2),
-        ListFake::new(&d, SessionAnswer::Gone, Duration::ZERO),
-    ];
+    let fakes_b = vec![ListFake::new(&b, hung(), s2), ListFake::new(&c, hung(), s2), ListFake::new(&d, SessionAnswer::Gone, Duration::ZERO)];
     let (rows, calls, used) = fake_list(&p, fakes_b.clone(), false);
     assert_eq!(states(&rows), [("b1".to_string(), timed_out), ("c1".into(), timed_out), ("d1".into(), timed_out)]);
     assert_eq!(calls, [format!("session_exists {}", b.display()), format!("session_exists {}", c.display())]);
@@ -810,10 +899,7 @@ fn forget_refusals() {
     assert_eq!(run("a\nb"), refused("zygo: no workspace named a\\nb"));
 
     ws_state(&p, OTHER, "app", &t.join("r/app2"), |_| {});
-    assert_eq!(
-        run("app"),
-        refused("zygo: more than one workspace has the name app; forget it by id: 0123456789abcdef, fedcba9876543210")
-    );
+    assert_eq!(run("app"), refused("zygo: more than one workspace has the name app; forget it by id: 0123456789abcdef, fedcba9876543210"));
     fs::remove_dir_all(p.workspaces_dir().join(OTHER)).unwrap();
 
     raw_newer(&p, "newapp");
@@ -856,7 +942,7 @@ fn forget_running_hint_passes_a_dash_name_after_double_dash() {
     fs::write(t.join("exists-zygo--x"), "").unwrap();
     fs::write(t.join("ws-zygo--x"), ID).unwrap();
     assert_eq!(forget_run(&p, &tmux, None, "-x"), (1, String::new(), "zygo: -x is running; run zygo down -- -x first\n".to_string()));
-    assert_eq!(state_bytes(&p, ID), bytes);                          // nothing removed
+    assert_eq!(state_bytes(&p, ID), bytes); // nothing removed
 }
 
 // ---- step 17 ----
@@ -920,25 +1006,16 @@ fn forget_invalid_state() {
 
     put("e100000000000001", invalid_doc("e100000000000001", json!("app"), Some(&sock)));
     fs::write(t.join("exists-zygo-app"), "").unwrap();
-    assert_eq!(
-        forget_run(&p, &tmux, None, "e100000000000001"),
-        (1, String::new(), repair_line("e100000000000001", "its session runs"))
-    );
+    assert_eq!(forget_run(&p, &tmux, None, "e100000000000001"), (1, String::new(), repair_line("e100000000000001", "its session runs")));
     assert!(p.workspaces_dir().join("e100000000000001/workspace.json").exists());
 
     let _ = fs::remove_file(t.join("tmux.log"));
     put("e200000000000002", invalid_doc("e200000000000002", json!("a b"), Some(&sock)));
-    assert_eq!(
-        forget_run(&p, &tmux, None, "e200000000000002"),
-        (1, String::new(), repair_line("e200000000000002", "it has no valid name"))
-    );
+    assert_eq!(forget_run(&p, &tmux, None, "e200000000000002"), (1, String::new(), repair_line("e200000000000002", "it has no valid name")));
     assert!(!tmux_log(t).iter().any(|l| l.contains("has-session")));
 
     put("e300000000000003", invalid_doc("e300000000000003", json!("bee"), None));
-    assert_eq!(
-        forget_run(&p, &tmux, None, "e300000000000003"),
-        (1, String::new(), repair_line("e300000000000003", "it has no usable tmux socket"))
-    );
+    assert_eq!(forget_run(&p, &tmux, None, "e300000000000003"), (1, String::new(), repair_line("e300000000000003", "it has no usable tmux socket")));
 
     let mut v = invalid_doc("e400000000000004", json!("cee"), Some(&sock));
     let m = member_in("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"), "01S");
@@ -953,17 +1030,11 @@ fn forget_invalid_state() {
     let mut v = invalid_doc("e500000000000005", json!("dee"), Some(&sock));
     v["members"] = json!(7);
     put("e500000000000005", v);
-    assert_eq!(
-        forget_run(&p, &tmux, None, "e500000000000005"),
-        (1, String::new(), repair_line("e500000000000005", "its members cannot be read"))
-    );
+    assert_eq!(forget_run(&p, &tmux, None, "e500000000000005"), (1, String::new(), repair_line("e500000000000005", "its members cannot be read")));
 
     put("e600000000000006", invalid_doc("e600000000000006", json!("eff"), Some(&sock)));
     result(&p, "e600000000000006", "kaaaaaaaa");
-    assert_eq!(
-        forget_run(&p, &tmux, None, "e600000000000006"),
-        (0, "zygo: forgot e600000000000006\n".to_string(), String::new())
-    );
+    assert_eq!(forget_run(&p, &tmux, None, "e600000000000006"), (0, "zygo: forgot e600000000000006\n".to_string(), String::new()));
     assert!(!p.workspaces_dir().join("e600000000000006").exists());
     assert!(!cache(&p, "e600000000000006").exists());
     assert_eq!(has_sessions(t).last().map(String::as_str), Some("=zygo-eff:")); // the check ran
@@ -993,10 +1064,7 @@ fn forget_matches_an_id_first() {
     };
     ws_state(&p, ID, "app", &t.join("r/y2"), with_member);
     let x2 = ws_state(&p, OTHER, ID, &t.join("r/x2"), with_member);
-    assert_eq!(
-        pane_run(&p, &tmux, Some(ID), &plain, "kaaaaaaaa"),
-        (0, "zygo: forgot pane kaaaaaaaa of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some(ID), &plain, "kaaaaaaaa"), (0, "zygo: forgot pane kaaaaaaaa of app\n".to_string(), String::new()));
     assert!(x2.read().unwrap().unwrap().members.contains_key("kaaaaaaaa"));
     assert!(!Store::open(&p, ID).read().unwrap().unwrap().members.contains_key("kaaaaaaaa"));
 }
@@ -1054,10 +1122,7 @@ fn forget_removes_leftover_and_orphan_folders() {
         .filter(|q| q.file_name().unwrap().to_str().unwrap().starts_with(".forget-"))
         .collect();
     assert_eq!(left.len(), 1);
-    assert_eq!(
-        (code, out.as_str(), err),
-        (1, "", format!("zygo: app forgotten, but {} was not removed: injected\n", left[0].display()))
-    );
+    assert_eq!((code, out.as_str(), err), (1, "", format!("zygo: app forgotten, but {} was not removed: injected\n", left[0].display())));
     assert!(admin::list(&p, &tmux).is_empty()); // the leftover is no workspace
     up::testing::hook(&p.workspaces_dir().join(ID), "forget_before_tombstone_remove", None);
 
@@ -1094,10 +1159,7 @@ fn forget_refused_while_the_session_runs() {
         ws.phase = Phase::Up;
         ws.tmux_socket = Some(srv.socket().to_path_buf());
     });
-    assert_eq!(
-        forget_run(&p, srv.wrapper(), None, "app"),
-        (1, String::new(), "zygo: app is running; run zygo down -- app first\n".to_string())
-    );
+    assert_eq!(forget_run(&p, srv.wrapper(), None, "app"), (1, String::new(), "zygo: app is running; run zygo down -- app first\n".to_string()));
     srv.run(&["kill-session", "-t", "=zygo-app:"]).unwrap();
     assert_eq!(forget_run(&p, srv.wrapper(), None, "app"), (0, "zygo: forgot app\n".to_string(), String::new()));
 }
@@ -1151,10 +1213,7 @@ fn forget_pane_cases() {
     let PaneSetup { td, p, tmux, r, id, store, plain, seq0 } = pane_setup();
     let t = td.path();
     fs::write(store.dir().join("snapshot.pending"), "").unwrap();
-    assert_eq!(
-        pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members.keys().collect::<Vec<_>>(), ["kaaaaaaaa"]);
     assert_eq!((ws.panes[0].kind, ws.snapshot_seq), (PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), seq0)); // no pane entry for kbbbbbbbb: panes[] unchanged
@@ -1168,35 +1227,20 @@ fn forget_pane_cases() {
     assert!(store.read().unwrap().unwrap().members.contains_key("kaaaaaaaa"));
     drop(l);
     let held = store.op_lock().unwrap();
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kaaaaaaaa"),
-        (1, String::new(), "zygo: up or down is in progress for app\n".to_string())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kaaaaaaaa"), (1, String::new(), "zygo: up or down is in progress for app\n".to_string()));
     drop(held);
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kaaaaaaaa"),
-        (0, "zygo: forgot pane kaaaaaaaa of app\n".to_string(), String::new())
-    ); // by cwd
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kaaaaaaaa"), (0, "zygo: forgot pane kaaaaaaaa of app\n".to_string(), String::new())); // by cwd
     let ws = store.read().unwrap().unwrap();
     assert_eq!((ws.phase, ws.panes[0].kind, ws.snapshot_seq), (Phase::Down, PaneKind::Shell, seq0 + 1)); // D20, AU53, in phase down
     assert_eq!(pane_run(&p, &tmux, None, &r, "k$"), (1, String::new(), "zygo: invalid pane key k$\n".to_string()));
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kzzzzzzzz"),
-        (1, String::new(), "zygo: app has no member record for pane kzzzzzzzz\n".to_string())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kzzzzzzzz"), (1, String::new(), "zygo: app has no member record for pane kzzzzzzzz\n".to_string()));
     let orphan = result(&p, &id, "kyyyyyyyy");
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kyyyyyyyy"),
-        (0, "zygo: forgot pane kyyyyyyyy of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kyyyyyyyy"), (0, "zygo: forgot pane kyyyyyyyy of app\n".to_string(), String::new()));
     assert!(!orphan.exists());
     let nowhere = (1, String::new(), "zygo: no workspace for this folder; run in the workspace's checkout or pass --name\n".to_string());
     assert_eq!(pane_run(&p, &tmux, None, &plain, "kaaaaaaaa"), nowhere);
     assert_eq!(pane_run(&p, &tmux, None, &repo(t, "nostate"), "kaaaaaaaa"), nowhere);
-    assert_eq!(
-        pane_run(&p, &tmux, Some("nosuch"), &plain, "kaaaaaaaa"),
-        (1, String::new(), "zygo: no workspace named nosuch\n".to_string())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("nosuch"), &plain, "kaaaaaaaa"), (1, String::new(), "zygo: no workspace named nosuch\n".to_string()));
 
     ws_state(&p, OTHER, "app", &t.join("r/app2"), |_| {});
     assert_eq!(
@@ -1221,23 +1265,14 @@ fn forget_pane_failure_vanish_and_busy() {
     let _s = serial();
     let PaneSetup { td: _td, p, tmux, r, id, store, plain, .. } = pane_setup();
     up::testing::hook(store.dir(), "forget_pane_before_cache", Some(Box::new(|| Err("injected".into()))));
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kbbbbbbbb"),
-        (1, String::new(), "zygo: cannot forget pane kbbbbbbbb of app: injected\n".to_string())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kbbbbbbbb"), (1, String::new(), "zygo: cannot forget pane kbbbbbbbb of app: injected\n".to_string()));
     assert!(!store.read().unwrap().unwrap().members.contains_key("kbbbbbbbb"));
     assert!(cache(&p, &id).join("results/kbbbbbbbb/r1").exists());
     up::testing::hook(store.dir(), "forget_pane_before_cache", None);
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(!cache(&p, &id).join("results/kbbbbbbbb").exists());
     let lock = hold(store.dir().join("lock")); // Busy: held for the whole 5 s OP_WAIT
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kaaaaaaaa"),
-        (1, String::new(), "zygo: workspace app is busy; try again\n".to_string())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kaaaaaaaa"), (1, String::new(), "zygo: workspace app is busy; try again\n".to_string()));
     drop(lock);
     assert!(store.read().unwrap().unwrap().members.contains_key("kaaaaaaaa"));
 
@@ -1247,10 +1282,7 @@ fn forget_pane_failure_vanish_and_busy() {
         "forget_pane_before_op_lock",
         Some(Box::new(move || fs::remove_file(dir.join("workspace.json")).map_err(|e| e.to_string()))),
     );
-    assert_eq!(
-        pane_run(&p, &tmux, Some("app"), &plain, "kaaaaaaaa"),
-        (1, String::new(), "zygo: no workspace named app\n".to_string())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kaaaaaaaa"), (1, String::new(), "zygo: no workspace named app\n".to_string()));
     up::testing::hook(store.dir(), "forget_pane_before_op_lock", None);
 }
 
@@ -1288,7 +1320,9 @@ fn state_target(t: &Path, target: &Path, id: &str, name: &str) {
     fs::remove_dir_all(scratch.workspaces_dir().join(id)).unwrap();
 }
 
-fn link_line(id: &str) -> String { format!("zygo: the state folder of workspace {id} is a link; it is not changed\n") }
+fn link_line(id: &str) -> String {
+    format!("zygo: the state folder of workspace {id} is a link; it is not changed\n")
+}
 
 #[test] // Round 2 item 1: a state folder that is a link is never opened, locked, written or chmod-ed
 #[ignore = "timing: stand-in tmux under the 2 s tmux bound and the 4 s ls deadline"]
@@ -1371,9 +1405,8 @@ fn forget_pane_checks_each_part_of_the_cache_path() {
     let _s = serial();
     let PaneSetup { td, p, tmux, r, id, store, .. } = pane_setup();
     let t = td.path();
-    let refused = |path: &Path| {
-        (1, String::new(), format!("zygo: cannot forget pane kbbbbbbbb of app: {} is a link; it is not followed\n", path.display()))
-    };
+    let refused =
+        |path: &Path| (1, String::new(), format!("zygo: cannot forget pane kbbbbbbbb of app: {} is a link; it is not followed\n", path.display()));
     // A link at <id>.
     let outside = t.join("outside");
     fs::create_dir_all(outside.join("results/kbbbbbbbb")).unwrap();
@@ -1402,10 +1435,7 @@ fn forget_pane_checks_each_part_of_the_cache_path() {
     // A link at <key>: removed as a link.
     fs::remove_dir_all(results.join("kbbbbbbbb")).unwrap();
     std::os::unix::fs::symlink(outside.join("results/kbbbbbbbb"), results.join("kbbbbbbbb")).unwrap();
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(fs::symlink_metadata(results.join("kbbbbbbbb")).is_err());
     assert_eq!(snapshot_tree(&outside), before);
 }
@@ -1429,18 +1459,12 @@ fn forget_pane_removes_the_program_folder() {
     fs::write(&saved, "bin").unwrap();
     let b = program(&p, &id, "kbbbbbbbb", &saved);
     let a = program(&p, &id, "kaaaaaaaa", &saved);
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(fs::symlink_metadata(&b).is_err() && a.join("opencode").exists());
     assert_eq!(fs::read(&saved).unwrap(), b"bin"); // the link target stays
-    // A key with no member record and only a program folder: the folder goes.
+                                                   // A key with no member record and only a program folder: the folder goes.
     let orphan = program(&p, &id, "kyyyyyyyy", &saved);
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kyyyyyyyy"),
-        (0, "zygo: forgot pane kyyyyyyyy of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kyyyyyyyy"), (0, "zygo: forgot pane kyyyyyyyy of app\n".to_string(), String::new()));
     assert!(fs::symlink_metadata(&orphan).is_err());
     // A link at `program` refuses before anything is written.
     let outside = t.join("outside-program");
@@ -1517,18 +1541,12 @@ fn forget_pane_tries_every_cache_and_a_second_run_recovers() {
     let results = cache(&p, &id).join("results/kbbbbbbbb");
     assert!(results.join("r1").exists());
     up::testing::hook(store.dir(), "forget_pane_remove_results", Some(Box::new(|| Err("injected".into()))));
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kbbbbbbbb"),
-        (1, String::new(), "zygo: cannot forget pane kbbbbbbbb of app: injected\n".to_string())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kbbbbbbbb"), (1, String::new(), "zygo: cannot forget pane kbbbbbbbb of app: injected\n".to_string()));
     up::testing::hook(store.dir(), "forget_pane_remove_results", None);
     assert!(!store.read().unwrap().unwrap().members.contains_key("kbbbbbbbb")); // the record went first
     assert!(fs::symlink_metadata(&prog).is_err()); // the program folder went after the failed results
     assert!(results.join("r1").exists());
-    assert_eq!(
-        pane_run(&p, &tmux, None, &r, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, None, &r, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(fs::symlink_metadata(&results).is_err());
 }
 
@@ -1605,10 +1623,14 @@ fn forget_without_tmux_checks_the_socket() {
     let bytes = state_bytes(&p, ID);
     assert_eq!(
         forget_run(&p, &t.join("none"), None, "app"),
-        (1, String::new(), format!(
-            "zygo: tmux socket {} is not private: the socket and its folder must be yours and the folder must have mode 0700\n",
-            sock.display()
-        ))
+        (
+            1,
+            String::new(),
+            format!(
+                "zygo: tmux socket {} is not private: the socket and its folder must be yours and the folder must have mode 0700\n",
+                sock.display()
+            )
+        )
     );
     assert_eq!(state_bytes(&p, ID), bytes);
 }
@@ -1777,10 +1799,7 @@ fn au54_forget_pane_with_a_quoted_saved_socket_removes_the_record_and_the_snapsh
         })
         .unwrap();
     fs::write(store.dir().join("snapshot.pending"), "").unwrap();
-    assert_eq!(
-        pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(!store.read().unwrap().unwrap().members.contains_key("kbbbbbbbb"));
     assert!(!cache(&p, &id).join("results/kbbbbbbbb").exists());
     let log = fs::read_to_string(store.dir().join("errors.log")).unwrap_or_default();
@@ -2118,7 +2137,9 @@ fn common_names(dir: &Path) -> Vec<String> {
 }
 
 /// The permission bits of `path`, not following a link.
-fn bits(path: &Path) -> u32 { fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777 }
+fn bits(path: &Path) -> u32 {
+    fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+}
 
 #[test] // S§7.6 step 1 (MS-21 review F1): with no mail/sync/, forget makes mail/ and mail/sync/ (0700) and the lock
         // (0600) and holds the lock during before_remove, so a first sync waits for it
@@ -2160,11 +2181,17 @@ fn forget_runs_before_rename_under_mail_lock_and_its_err_deletes_nothing() {
         seen.push((ws.id.clone(), lock_free(&lock), p.workspaces_dir().join(ID).join("workspace.json").exists()));
         Err("changed".to_string())
     };
-    assert_eq!(forget_renaming(&p, &t.join("none"), "app", &mut before, &mut rename), (1, String::new(), "zygo: cannot forget app: changed\n".to_string()));
+    assert_eq!(
+        forget_renaming(&p, &t.join("none"), "app", &mut before, &mut rename),
+        (1, String::new(), "zygo: cannot forget app: changed\n".to_string())
+    );
     assert_eq!((order, seen), (vec!["before_remove"], vec![(ID.to_string(), false, true)]));
     assert_eq!(Store::open(&p, ID).read().unwrap().unwrap().name, "app");
     assert!(lock_free(&lock));
-    assert_eq!(forget_renaming(&p, &t.join("none"), "app", &mut |_: &Workspace| Ok(true), &mut |_: &Workspace| Ok(())), (0, "zygo: forgot app\n".to_string(), String::new()));
+    assert_eq!(
+        forget_renaming(&p, &t.join("none"), "app", &mut |_: &Workspace| Ok(true), &mut |_: &Workspace| Ok(())),
+        (0, "zygo: forgot app\n".to_string(), String::new())
+    );
     assert!(fs::symlink_metadata(p.workspaces_dir().join(ID)).is_err());
 }
 
@@ -2341,9 +2368,8 @@ impl<T> Drop for Paused<T> {
 /// The body of a d4 delivery thread: one delivery to `kbbbbbbbb` of `store`'s workspace.
 fn deliver_to_bob(store: Store) -> impl FnOnce() -> Result<(), MailError> + Send + 'static {
     move || {
-        Delivery::begin(&store, MAIL_LOCK_WAIT).and_then(|d| {
-            d.deliver("kbbbbbbbb", "x", &Message::new("cli", "x", "s", "b", SystemTime::now()).unwrap(), 500)
-        })
+        Delivery::begin(&store, MAIL_LOCK_WAIT)
+            .and_then(|d| d.deliver("kbbbbbbbb", "x", &Message::new("cli", "x", "s", "b", SystemTime::now()).unwrap(), 500))
     }
 }
 
@@ -2454,9 +2480,7 @@ fn removal_that_locked_a_moved_mail_lock_removes_nothing() {
     let dir = p.workspaces_dir().join(ID);
     orphan_maildir(&dir);
     // (a) The removal holds mail/lock exclusive, paused before it checks that file.
-    let d = Paused::start(&dir, "mail_removal_after_lock", move || {
-        zygo_workspace::mail::remove_maildir(&store, "kcccccccc", MAIL_LOCK_WAIT)
-    });
+    let d = Paused::start(&dir, "mail_removal_after_lock", move || zygo_workspace::mail::remove_maildir(&store, "kcccccccc", MAIL_LOCK_WAIT));
     d.held();
     // (b) The rename and a new workspace with a maildir of kcccccccc, which has no record there either.
     let old = renew_state(&p, t);
@@ -2526,10 +2550,7 @@ fn forget_refuses_when_mail_lock_stays_held() {
     let store = ws_with_bob(&p, t);
     let dir = p.workspaces_dir().join(ID);
     let held = Delivery::begin(&store, MAIL_LOCK_WAIT).unwrap();
-    assert_eq!(
-        forget_run(&p, &t.join("none"), None, "app"),
-        (1, String::new(), "zygo: cannot forget app: mail is busy; try again\n".to_string())
-    );
+    assert_eq!(forget_run(&p, &t.join("none"), None, "app"), (1, String::new(), "zygo: cannot forget app: mail is busy; try again\n".to_string()));
     assert_eq!(Store::open(&p, ID).read().unwrap().unwrap().name, "app");
     drop(held);
     assert_eq!(forget_run(&p, &t.join("none"), None, "app"), (0, "zygo: forgot app\n".to_string(), String::new()));
@@ -2551,7 +2572,10 @@ fn forget_releases_mail_lock_before_op_lock() {
         "forget_before_tombstone_remove",
         Some(Box::new(move || {
             // The state folder is renamed to its tombstone `.forget-<id>-<pid>` by now.
-            let tomb = fs::read_dir(&wd).map_err(|e| e.to_string())?.filter_map(Result::ok).map(|e| e.path())
+            let tomb = fs::read_dir(&wd)
+                .map_err(|e| e.to_string())?
+                .filter_map(Result::ok)
+                .map(|e| e.path())
                 .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(".forget-")))
                 .ok_or("no tombstone")?;
             let f = fs::OpenOptions::new().read(true).write(true).open(tomb.join("mail/lock")).map_err(|e| e.to_string())?;
@@ -2587,10 +2611,7 @@ fn forget_of_an_invalid_state_passes_its_raw_main_root() {
         };
         assert_eq!(forget_with(&p, &t.join("none"), None, id, &mut before), (0, format!("zygo: forgot {id}\n"), String::new()));
     }
-    assert_eq!(
-        seen,
-        vec![("e100000000000001".to_string(), PathBuf::from("/x")), ("e200000000000002".to_string(), PathBuf::new())]
-    );
+    assert_eq!(seen, vec![("e100000000000001".to_string(), PathBuf::from("/x")), ("e200000000000002".to_string(), PathBuf::new())]);
 }
 
 #[test] // M§5, W§5, AU84: a key that fails ^k[a-z2-7]{8}$ exits 1 before any path is built
@@ -2619,20 +2640,14 @@ fn mail_forget_pane_removes_only_that_maildir() {
     mail_to(&p, &id, "kaaaaaaaa", 1);
     mail_to(&p, &id, "kbbbbbbbb", 2);
     fs::create_dir_all(m.join("sync")).unwrap();
-    assert_eq!(
-        pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(fs::symlink_metadata(m.join("kbbbbbbbb")).is_err());
     assert!(!store.read().unwrap().unwrap().members.contains_key("kbbbbbbbb"));
     assert_eq!(mail_store::unread(&m, "kaaaaaaaa").unwrap(), 1);
     assert!(m.join("sync").is_dir());
     // A maildir with no member record and no cache is removed too (a second run after a failed removal).
     mail_to(&p, &id, "kyyyyyyyy", 1);
-    assert_eq!(
-        pane_run(&p, &tmux, Some("app"), &plain, "kyyyyyyyy"),
-        (0, "zygo: forgot pane kyyyyyyyy of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kyyyyyyyy"), (0, "zygo: forgot pane kyyyyyyyy of app\n".to_string(), String::new()));
     assert!(fs::symlink_metadata(m.join("kyyyyyyyy")).is_err());
     assert_eq!(mail_store::unread(&m, "kaaaaaaaa").unwrap(), 1);
 }
@@ -2647,10 +2662,7 @@ fn mail_forget_pane_removes_a_linked_maildir_as_a_link() {
     fs::create_dir_all(mail_dir(&p, &id)).unwrap();
     std::os::unix::fs::symlink(&outside, mail_dir(&p, &id).join("kbbbbbbbb")).unwrap();
     let before = snapshot_tree(&outside);
-    assert_eq!(
-        pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(fs::symlink_metadata(mail_dir(&p, &id).join("kbbbbbbbb")).is_err());
     assert_eq!(snapshot_tree(&outside), before);
 }
@@ -2680,10 +2692,7 @@ fn mail_forget_pane_removes_a_file_at_the_maildir_path() {
     let m = mail_dir(&p, &id);
     mail_to(&p, &id, "kaaaaaaaa", 1);
     fs::write(m.join("kbbbbbbbb"), "not a maildir").unwrap();
-    assert_eq!(
-        pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(fs::symlink_metadata(m.join("kbbbbbbbb")).is_err());
     assert_eq!(mail_store::unread(&m, "kaaaaaaaa").unwrap(), 1);
 }

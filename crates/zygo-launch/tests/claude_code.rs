@@ -203,7 +203,8 @@ fn escaped(s: &str) -> String {
 
 fn fixture(name: &str, ctx: &LaunchCtx, cc: &ClaudeCode) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_code").join(name);
-    let text = std::fs::read_to_string(p).unwrap()
+    let text = std::fs::read_to_string(p)
+        .unwrap()
         .replace("@MECH@", &escaped(&mechanics(&ctx.view)))
         .replace("@TOKEN@", &escaped(&ctx.token))
         .replace("<ZYGO>", &escaped(&shell_quote(&cc.zygo)))
@@ -1042,7 +1043,14 @@ fn merge_line_is_true_when_disable_all_hooks_is_set() {
             "",
         ),
         ("member true", true, &["--settings", "off.json"], vec![MERGE_HOOKS_OFF.to_string()], true, ""),
-        ("string true", false, &["--settings", r#"{"disableAllHooks": "true"}"#], vec![MERGE_WARN.to_string(), bad_hooks("a string")], false, r#""true""#),
+        (
+            "string true",
+            false,
+            &["--settings", r#"{"disableAllHooks": "true"}"#],
+            vec![MERGE_WARN.to_string(), bad_hooks("a string")],
+            false,
+            r#""true""#,
+        ),
         ("number", false, &["--settings", r#"{"disableAllHooks": 17}"#], vec![MERGE_WARN.to_string(), bad_hooks("a number")], false, "17"),
         ("null", false, &["--settings", r#"{"disableAllHooks": null}"#], vec![MERGE_WARN.to_string(), bad_hooks("null")], false, ""),
         (
@@ -1096,7 +1104,14 @@ fn non_boolean_disable_all_hooks_edges() {
     type Row<'a> = (&'a str, bool, Vec<&'a str>, Vec<String>, bool, &'a str);
     let rows: [Row; 8] = [
         ("file string", false, vec!["--settings", "yes.json"], vec![MERGE_WARN.to_string(), bad_hooks("a string")], false, "s3cret"),
-        ("array", false, vec!["--settings", r#"{"disableAllHooks": [true, "s3cret"]}"#], vec![MERGE_WARN.to_string(), bad_hooks("an array")], false, "s3cret"),
+        (
+            "array",
+            false,
+            vec!["--settings", r#"{"disableAllHooks": [true, "s3cret"]}"#],
+            vec![MERGE_WARN.to_string(), bad_hooks("an array")],
+            false,
+            "s3cret",
+        ),
         ("1 MB string", false, vec!["--settings", &big_inline], vec![MERGE_WARN.to_string(), bad_hooks("a string")], false, "xxxx"),
         (
             "number then true",
@@ -1312,7 +1327,11 @@ fn passthrough_refusals() {
         assert_eq!(refusal(a, true).as_deref(), Some(PT_MODEL), "{a:?}");
     }
     assert_eq!(refusal(&["--bare"], true).as_deref(), Some("--passthrough does not work with --bare: bare mode reads only API keys"));
-    for text in [r#"{"apiKeyHelper":"x"}"#.to_string(), format!(r#"{{"env":{{"ANTHROPIC_API_KEY":"{v}"}}}}"#), format!(r#"{{"env":{{"ANTHROPIC_AUTH_TOKEN":"{v}"}}}}"#)] {
+    for text in [
+        r#"{"apiKeyHelper":"x"}"#.to_string(),
+        format!(r#"{{"env":{{"ANTHROPIC_API_KEY":"{v}"}}}}"#),
+        format!(r#"{{"env":{{"ANTHROPIC_AUTH_TOKEN":"{v}"}}}}"#),
+    ] {
         put(&fx.managed, &text);
         assert_eq!(refusal(&[], true).as_deref(), Some("passthrough needs your claude.ai login; a managed setting replaces it"), "{text}");
     }
@@ -1437,7 +1456,18 @@ fn settings_lines_on_stderr_are_safe_and_in_order() {
     let hooks = format!("{{\"disableAllHooks\": \"a{}b{}c{}d{}e{}f\"}}", RAW[0], RAW[1], RAW[2], RAW[3], RAW[4]);
     let path = format!("m{}i{}s{}s{}x{}.json", RAW[0], RAW[1], RAW[2], RAW[3], RAW[4]);
     std::fs::write(fx.cwd.join(&path), "not json").unwrap();
-    let args = ["--settings", &path, "--settings", &hooks, "--settings", "missing.json", "--settings", r#"{"disableAllHooks": 2}"#, "--settings", r#"{"outputStyle": "x"}"#];
+    let args = [
+        "--settings",
+        &path,
+        "--settings",
+        &hooks,
+        "--settings",
+        "missing.json",
+        "--settings",
+        r#"{"disableAllHooks": 2}"#,
+        "--settings",
+        r#"{"outputStyle": "x"}"#,
+    ];
     let o = launch_opts(&fx, &args, false);
     let err = stderr_of(&o);
     assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
@@ -1448,7 +1478,9 @@ fn settings_lines_on_stderr_are_safe_and_in_order() {
     let merge = at(MERGE_WARN);
     let bad1 = at(&bad_hooks("a string"));
     let bad2 = at(&bad_hooks("a number"));
-    let path_line = at(r#"zygo: your --settings value "m\u{9b}i\u{85}s\u{7f}s\u{2028}x\u{61c}.json" could not be read as a JSON object and was not used: syntax error at line 1 column 2"#);
+    let path_line = at(
+        r#"zygo: your --settings value "m\u{9b}i\u{85}s\u{7f}s\u{2028}x\u{61c}.json" could not be read as a JSON object and was not used: syntax error at line 1 column 2"#,
+    );
     let missing = at(NO_FILE);
     assert_eq!([merge + 1, merge + 2, merge + 3, merge + 4], [bad1, bad2, path_line, missing], "{text:?}");
 }
@@ -1514,7 +1546,8 @@ fn repo_root_settings_stop_the_launch() {
 }
 
 #[cfg(unix)]
-#[test] // FIX-26 (D9), §8.4 Preflight, §12.3: kills: a found settings file or the managed file opened with a blocking open, so a FIFO with no writer at <cwd>/.claude/settings.json or at the managed path makes the launch, the preflight or the passthrough refusal wait for ever
+#[test]
+// FIX-26 (D9), §8.4 Preflight, §12.3: kills: a found settings file or the managed file opened with a blocking open, so a FIFO with no writer at <cwd>/.claude/settings.json or at the managed path makes the launch, the preflight or the passthrough refusal wait for ever
 #[ignore = "timing: 20 s test bound on a launch that runs the claude script"]
 fn preflight_skips_a_found_fifo_with_no_hang() {
     let fx = Arc::new(fx());
@@ -1560,7 +1593,10 @@ fn preflight_does_not_open_a_found_fifo_link_or_device() {
     let master = unsafe { OwnedFd::from_raw_fd(m) };
     // SAFETY: `m` is open for the calls.
     if unsafe { libc::grantpt(m) } != 0 || unsafe { libc::unlockpt(m) } != 0 {
-        eprintln!("note: preflight_does_not_open_a_found_fifo_link_or_device skipped: grantpt or unlockpt failed ({})", std::io::Error::last_os_error());
+        eprintln!(
+            "note: preflight_does_not_open_a_found_fifo_link_or_device skipped: grantpt or unlockpt failed ({})",
+            std::io::Error::last_os_error()
+        );
         return;
     }
     let mut name = [0 as libc::c_char; 128];
@@ -1577,7 +1613,11 @@ fn preflight_does_not_open_a_found_fifo_link_or_device() {
         let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: `c` is a NUL-terminated path that lives for the call.
         if unsafe { libc::inotify_add_watch(i, c.as_ptr(), libc::IN_OPEN) } < 0 {
-            eprintln!("note: preflight_does_not_open_a_found_fifo_link_or_device skipped: no inotify watch on {} ({})", p.display(), std::io::Error::last_os_error());
+            eprintln!(
+                "note: preflight_does_not_open_a_found_fifo_link_or_device skipped: no inotify watch on {} ({})",
+                p.display(),
+                std::io::Error::last_os_error()
+            );
             return;
         }
     }
@@ -1660,7 +1700,11 @@ fn missing_claude_exits_13_with_the_hint() {
 fn member_ctx(fx: &Fx, work_units: bool) -> LaunchCtx {
     let mut c = ctx(fx, "");
     c.view.work_units = work_units;
-    c.view.workspace = Some(ViewWorkspace { member: Member { ws_id: "0123456789abcdef".into(), pane: "p1".into(), ..Default::default() }, resume_note: None, ..Default::default() });
+    c.view.workspace = Some(ViewWorkspace {
+        member: Member { ws_id: "0123456789abcdef".into(), pane: "p1".into(), ..Default::default() },
+        resume_note: None,
+        ..Default::default()
+    });
     c
 }
 
@@ -1673,7 +1717,14 @@ fn help_names() -> BTreeSet<String> {
         .take_while(|l| *l != "Commands:")
         .filter(|l| l.starts_with("  -"))
         .flat_map(|l| {
-            l[2..].split("  ").next().unwrap().split_whitespace().filter(|w| w.starts_with('-')).map(|w| w.trim_end_matches(',').to_string()).collect::<Vec<_>>()
+            l[2..]
+                .split("  ")
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .filter(|w| w.starts_with('-'))
+                .map(|w| w.trim_end_matches(',').to_string())
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -1685,7 +1736,13 @@ fn binary_option_names() -> BTreeSet<String> {
     text.lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .flat_map(|l| {
-            l.split('\t').nth(2).unwrap().split_whitespace().filter(|w| w.starts_with('-')).map(|w| w.trim_end_matches(',').to_string()).collect::<Vec<_>>()
+            l.split('\t')
+                .nth(2)
+                .unwrap()
+                .split_whitespace()
+                .filter(|w| w.starts_with('-'))
+                .map(|w| w.trim_end_matches(',').to_string())
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -1705,7 +1762,10 @@ fn member_settings_hold_every_workspace_hook() {
     for e in ["Stop", "StopFailure", "SubagentStart", "SubagentStop", "PostToolUseFailure", "SessionEnd"] {
         assert!(schema.contains(&format!("\"{e}\"")), "{e} not in the pinned settings schema");
     }
-    let agent: Value = serde_json::from_slice(&std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/hooks/PreToolUse-Agent-main.json")).unwrap()).unwrap();
+    let agent: Value = serde_json::from_slice(
+        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/hooks/PreToolUse-Agent-main.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(agent["tool_name"], "Agent");
     for work_units in [true, false] {
         let fx = fx();

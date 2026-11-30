@@ -248,8 +248,7 @@ async fn settings(State(app): State<Arc<App>>, id: Result<Path<String>, PathReje
     if obj.values().any(|x| !x.is_boolean()) {
         return Err(ZygoError::bad_request("redaction_content must be true or false"));
     }
-    let new: SessionSettings =
-        serde_json::from_value(v).map_err(|_| ZygoError::bad_request("redaction_content must be true or false"))?;
+    let new: SessionSettings = serde_json::from_value(v).map_err(|_| ZygoError::bad_request("redaction_content must be true or false"))?;
     // §6.1 layer 7: the limits of the serving config.
     app.served()
         .cfg

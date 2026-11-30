@@ -140,8 +140,7 @@ struct StatusPart {
 impl StatusPart {
     fn of(s: &SessionStatus, now: u64) -> StatusPart {
         let window = s.context_window;
-        let denominator =
-            window.filter(|w| *w > 0).map(|w| s.effective_window.filter(|e| *e > 0 && *e < w).unwrap_or(w));
+        let denominator = window.filter(|w| *w > 0).map(|w| s.effective_window.filter(|e| *e > 0 && *e < w).unwrap_or(w));
         let threshold = if s.compact == Some(WindowArg::Off) {
             Some(WindowArg::Off)
         } else {
@@ -329,9 +328,9 @@ fn lock_is_dead(path: &Path, now: u64) -> bool {
             let after = b.retry_after.min(60);
             b.tried_at > now.saturating_add(after) || now.saturating_sub(b.tried_at) > after
         }
-        None => std::fs::metadata(path)
-            .and_then(|m| m.modified())
-            .is_ok_and(|m| m.elapsed().is_ok_and(|age| age > Duration::from_secs(LOCK_RETRY_AFTER))),
+        None => {
+            std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|age| age > Duration::from_secs(LOCK_RETRY_AFTER)))
+        }
     }
 }
 
@@ -542,22 +541,14 @@ struct Composed {
 /// AU10), `stale` (AU20), the outcome, the stdin `effort`, the profile of the view (AU12) and its member name, when
 /// valid (M§6, M§9a). The phase and the run time are not here: they come from a `workspace.json` read, not from the
 /// view. It reads `cache` only; `collect` calls it after the cache write, so the stdin never reaches the cache (AU4).
-fn compose(
-    cache: &Cache,
-    stdin: &Map<String, Value>,
-    view: Option<&SessionView>,
-    now: u64,
-    catalog: impl FnOnce() -> Option<Catalog>,
-) -> Composed {
+fn compose(cache: &Cache, stdin: &Map<String, Value>, view: Option<&SessionView>, now: u64, catalog: impl FnOnce() -> Option<Catalog>) -> Composed {
     Composed {
         status: hud_status(cache, stdin, view, catalog),
         stale: cache.status.as_ref().is_some_and(|s| now.saturating_sub(s.at) > STALE_SECS),
         outcome: cache.outcome,
         effort: Input::of(stdin).effort,
         profile: view.and_then(|v| v.profile.clone()),
-        member_name: view
-            .and_then(|v| v.workspace.as_ref()?.member.name.clone())
-            .filter(|n| zygo_core::ids::valid_member_name(n)),
+        member_name: view.and_then(|v| v.workspace.as_ref()?.member.name.clone()).filter(|n| zygo_core::ids::valid_member_name(n)),
     }
 }
 
@@ -608,26 +599,14 @@ impl Seams {
 /// The environment variables of H§7 that `dump` records (P-HUD-1). `TERM_PROGRAM` is read by no HUD rule since AU2
 /// of 2026-11-22 (the PH8 and PH10 fallback: on Windows the plain set unless `ZYGO_NERD_FONT=1`); the dump records it
 /// as evidence for a later Windows run of PH10.
-const HUD_ENV: &[&str] = &[
-    "ZYGO_SESSION_DIR",
-    "ZYGO_WORK",
-    "ZYGO_URL",
-    "NO_COLOR",
-    "ZYGO_NERD_FONT",
-    "TERM",
-    "COLORTERM",
-    "WT_SESSION",
-    "TERM_PROGRAM",
-    "COLUMNS",
-];
+const HUD_ENV: &[&str] =
+    &["ZYGO_SESSION_DIR", "ZYGO_WORK", "ZYGO_URL", "NO_COLOR", "ZYGO_NERD_FONT", "TERM", "COLORTERM", "WT_SESSION", "TERM_PROGRAM", "COLUMNS"];
 
 /// `{"stdin_keys": [...], "effort": <the stdin value>, "env": {<name>: <value or null>}}` to `path` (P-HUD-1: PH4,
 /// PH5).
 fn dump(path: &Path, stdin: &Map<String, Value>, env: &dyn Fn(&str) -> Option<OsString>) {
-    let vars: Map<String, Value> = HUD_ENV
-        .iter()
-        .map(|k| (k.to_string(), env(k).map_or(Value::Null, |v| Value::String(v.to_string_lossy().into_owned()))))
-        .collect();
+    let vars: Map<String, Value> =
+        HUD_ENV.iter().map(|k| (k.to_string(), env(k).map_or(Value::Null, |v| Value::String(v.to_string_lossy().into_owned())))).collect();
     let out = serde_json::json!({
         "stdin_keys": stdin.keys().collect::<Vec<_>>(),
         "effort": stdin.get("effort").cloned().unwrap_or(Value::Null),
@@ -642,13 +621,11 @@ fn dump(path: &Path, stdin: &Map<String, Value>, env: &dyn Fn(&str) -> Option<Os
 /// `zygo hook: statusline <part> failed`, and sends nothing (C6); the receiver then sees a closed channel at once.
 fn worker<T: Send + 'static>(part: &'static str, f: impl FnOnce() -> T + Send + 'static) -> mpsc::Receiver<T> {
     let (tx, rx) = mpsc::channel();
-    let _ = std::thread::Builder::new().name(format!("zygo-hud-{part}")).spawn(move || {
-        match panic::catch_unwind(AssertUnwindSafe(f)) {
-            Ok(v) => {
-                let _ = tx.send(v);
-            }
-            Err(_) => zygo_core::hook::error_line(&format!("statusline {part} failed")),
+    let _ = std::thread::Builder::new().name(format!("zygo-hud-{part}")).spawn(move || match panic::catch_unwind(AssertUnwindSafe(f)) {
+        Ok(v) => {
+            let _ = tx.send(v);
         }
+        Err(_) => zygo_core::hook::error_line(&format!("statusline {part} failed")),
     });
     rx
 }
@@ -673,9 +650,7 @@ fn fetch_status(root: &Path, cap: Duration) -> Fetched {
     let Ok(client) = SessionClient::from_session_dir(root) else { return Fetched::Offline };
     match client.timeout(cap).status() {
         Ok(s) => Fetched::Ok(Box::new(s), u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)),
-        Err(ClientError::Reply { status: 401, code, .. }) if code == "zygo_session_unknown" || code == "zygo_token_invalid" => {
-            Fetched::Ended
-        }
+        Err(ClientError::Reply { status: 401, code, .. }) if code == "zygo_session_unknown" || code == "zygo_token_invalid" => Fetched::Ended,
         Err(ClientError::Reply { code, .. }) if code == "zygo_session_suspended" => Fetched::Suspended,
         Err(_) => Fetched::Offline,
     }
@@ -685,9 +660,7 @@ fn fetch_status(root: &Path, cap: Duration) -> Fetched {
 /// none, an older one or no latency, all of `left`.
 pub fn fetch_cap(status_age_s: Option<u64>, latency_ms: Option<u64>, left: Duration) -> Duration {
     match (status_age_s, latency_ms) {
-        (Some(age), Some(ms)) if age <= STALE_SECS => {
-            Duration::from_millis(ms.saturating_mul(3) / 2).max(Duration::from_secs(1)).min(left)
-        }
+        (Some(age), Some(ms)) if age <= STALE_SECS => Duration::from_millis(ms.saturating_mul(3) / 2).max(Duration::from_secs(1)).min(left),
         _ => left,
     }
 }
@@ -1057,8 +1030,9 @@ mod tests {
         let r = passthrough_row(&cat, dialect(), "claude-mine-1").expect("the alias row");
         assert_eq!((r.id.as_str(), context_window(r)), ("mine", Some(500_000)));
         // Through the switch: the alias row id shows, with its window.
-        let s = hud_status(&cache(), &json!({ "model": { "id": "claude-mine-1" } }).as_object().expect("an object").clone(),
-            Some(&view()), || Some(catalog_loader(&p)()))
+        let s = hud_status(&cache(), &json!({ "model": { "id": "claude-mine-1" } }).as_object().expect("an object").clone(), Some(&view()), || {
+            Some(catalog_loader(&p)())
+        })
         .expect("a status");
         assert_eq!((s.model.as_deref(), s.context_window), (Some("mine"), Some(500_000)));
     }
@@ -1076,8 +1050,12 @@ mod tests {
         let cat = switch_loader(&p, until)().expect("the load is in by the deadline");
         let r = passthrough_row(&cat, dialect(), "claude-mine-1").expect("the alias row");
         assert_eq!((r.id.as_str(), context_window(r)), ("mine", Some(500_000)));
-        let s = hud_status(&cache(), &json!({ "model": { "id": "claude-mine-1" } }).as_object().expect("an object").clone(),
-            Some(&view()), switch_loader(&p, until))
+        let s = hud_status(
+            &cache(),
+            &json!({ "model": { "id": "claude-mine-1" } }).as_object().expect("an object").clone(),
+            Some(&view()),
+            switch_loader(&p, until),
+        )
         .expect("a status");
         assert_eq!((s.model.as_deref(), s.context_window), (Some("mine"), Some(500_000)));
     }

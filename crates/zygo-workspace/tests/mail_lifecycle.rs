@@ -20,15 +20,11 @@ use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_workspace::admin;
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
-use zygo_workspace::mail::{
-    mail_dir, prune, remove_maildir, send, store as mail_store, Delivery, MailError, Message, MAIL_LOCK_WAIT,
-};
+use zygo_workspace::mail::{mail_dir, prune, remove_maildir, send, store as mail_store, Delivery, MailError, Message, MAIL_LOCK_WAIT};
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
 use zygo_workspace::mux::tmux::Tmux;
 use zygo_workspace::repair;
-use zygo_workspace::state::{
-    BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Pending, Phase, Store, Window, Workspace,
-};
+use zygo_workspace::state::{BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Pending, Phase, Store, Window, Workspace};
 use zygo_workspace::up::{self, UpOpts};
 
 const S5: Duration = Duration::from_secs(5);
@@ -39,23 +35,39 @@ const T0: u64 = 1_700_000_000;
 
 // ---- helpers (copied from tests/up.rs and tests/admin.rs) ----
 
-fn at(s: u64) -> SystemTime { UNIX_EPOCH + Duration::from_secs(s) }
+fn at(s: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(s)
+}
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").current_dir(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TEMPLATE_DIR", "")
-        .output().unwrap();
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TEMPLATE_DIR", "")
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-fn canon(p: &Path) -> PathBuf { p.canonicalize().unwrap() }
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap()
+}
 
 /// `<parent>/<name>`: a repository on `main` with one commit; returns the canonical path.
 fn repo(parent: &Path, name: &str) -> PathBuf {
@@ -95,7 +107,9 @@ echo 'no server running on /tmp/zygo-none/s' >&2
 exit 1"#;
 
 /// The stand-in tmux of `tests/admin.rs`: it logs each call and answers "no server running" to the calls here.
-fn answer_tmux(dir: &Path) -> PathBuf { script(dir, "atmux", &ANSWER_BODY.replace("@D", &dir.display().to_string())) }
+fn answer_tmux(dir: &Path) -> PathBuf {
+    script(dir, "atmux", &ANSWER_BODY.replace("@D", &dir.display().to_string()))
+}
 
 fn member(kind: Agent, state: MemberState, session: Option<&str>) -> MemberRecord {
     let mut m = MemberRecord::new(kind);
@@ -115,9 +129,13 @@ fn pane(key: &str, window: u32, index: u32, kind: PaneKind, cwd: &Path) -> Pane 
 }
 
 static LIVE: Mutex<()> = Mutex::new(());
-fn serial() -> std::sync::MutexGuard<'static, ()> { LIVE.lock().unwrap_or_else(|e| e.into_inner()) }
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
-fn text(b: Vec<u8>) -> String { String::from_utf8(b).unwrap() }
+fn text(b: Vec<u8>) -> String {
+    String::from_utf8(b).unwrap()
+}
 
 fn pane_run(p: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, key: &str) -> (i32, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -133,11 +151,17 @@ fn put(p: &Paths, id: &str, key: &str, n: usize) {
     }
 }
 
-fn unread(p: &Paths, id: &str, key: &str) -> usize { mail_store::unread(&mail_dir(p, id), key).unwrap() }
+fn unread(p: &Paths, id: &str, key: &str) -> usize {
+    mail_store::unread(&mail_dir(p, id), key).unwrap()
+}
 
-fn gone(path: &Path) -> bool { fs::symlink_metadata(path).is_err() }
+fn gone(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err()
+}
 
-fn mode(path: &Path) -> u32 { fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777 }
+fn mode(path: &Path) -> u32 {
+    fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+}
 
 struct PaneSetup {
     _td: TempDir,
@@ -199,7 +223,9 @@ fn stored(p: &Paths, id: &str, members: &[(&str, Option<&str>)]) -> Store {
     store
 }
 
-fn read(store: &Store) -> Workspace { store.read().unwrap().unwrap() }
+fn read(store: &Store) -> Workspace {
+    store.read().unwrap().unwrap()
+}
 
 // ---- step 3: paths a1, a2; the API ----
 
@@ -209,10 +235,7 @@ fn lifecycle_stale_send_after_forget_pane_creates_no_maildir() {
     let PaneSetup { _td, p, tmux, id, store, plain } = pane_setup();
     put(&p, &id, "kbbbbbbbb", 1);
     let stale = read(&store);
-    assert_eq!(
-        pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     let r = send(&p, &stale, None, "kbbbbbbbb", "s", "b", &MailConfig::default(), at(T0));
     assert!(matches!(r, Err(MailError::UnknownTarget { .. })), "{r:?}");
     assert!(gone(&mail_dir(&p, &id).join("kbbbbbbbb")));
@@ -280,7 +303,7 @@ fn lifecycle_delivery_begin_names_a_bad_mail_folder_apart_from_a_bad_state() {
 }
 
 #[test] // F4: the report carries the read under the lock: a record added after the caller's read gets its label, and
-// the wake reads that record
+        // the wake reads that record
 fn lifecycle_send_report_carries_the_read_under_the_lock() {
     let _s = serial();
     let td = TempDir::new().unwrap();
@@ -377,11 +400,8 @@ fn lifecycle_removal_with_a_bad_state_removes_nothing() {
     let good = fs::read(&file).unwrap();
     let mut newer: serde_json::Value = serde_json::from_slice(&good).unwrap();
     newer["version"] = serde_json::json!(2);
-    let cases: [(&str, Vec<u8>, u32); 3] = [
-        ("invalid", b"{ not json".to_vec(), 0o600),
-        ("newer", serde_json::to_vec(&newer).unwrap(), 0o600),
-        ("unreadable", good.clone(), 0o000),
-    ];
+    let cases: [(&str, Vec<u8>, u32); 3] =
+        [("invalid", b"{ not json".to_vec(), 0o600), ("newer", serde_json::to_vec(&newer).unwrap(), 0o600), ("unreadable", good.clone(), 0o000)];
     for (what, bytes, mode) in cases {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
         fs::write(&file, &bytes).unwrap();
@@ -550,7 +570,7 @@ fn lifecycle_read_sets_an_existing_cur_to_0700() {
 }
 
 #[test] // F2: a read takes mail/lock shared: a removal that holds it exclusive makes the read Busy, and a removal
-// cannot run while a read lists and moves
+        // cannot run while a read lists and moves
 fn lifecycle_read_and_removal_exclude_each_other() {
     let _s = serial();
     let td = TempDir::new().unwrap();
@@ -769,7 +789,9 @@ fn set(store: &Store, f: impl Fn(&mut Workspace)) {
         .unwrap();
 }
 
-fn lp(kind: &str) -> LoadoutPane { LoadoutPane { kind: kind.into(), ..LoadoutPane::default() } }
+fn lp(kind: &str) -> LoadoutPane {
+    LoadoutPane { kind: kind.into(), ..LoadoutPane::default() }
+}
 
 fn lw(name: Option<&str>, layout: Option<&str>, pane: Vec<LoadoutPane>) -> LoadoutWindow {
     LoadoutWindow { name: name.map(String::from), layout: layout.map(String::from), pane }
@@ -796,7 +818,9 @@ struct Live {
 }
 
 impl Live {
-    fn store(&self) -> Store { Store::open(&self.o.paths, &self.id) }
+    fn store(&self) -> Store {
+        Store::open(&self.o.paths, &self.id)
+    }
 }
 
 /// Repository `app` with worktree `../wt-x` on the new branch `feature-x`, a private server and the stand-in zygo.
@@ -830,13 +854,14 @@ fn failing_new_session(dir: &Path, real: &Path, mode: &str) -> PathBuf {
 }
 
 /// `$TMUX` of a client of the private server.
-fn inside(l: &Live) -> Option<OsString> { Some(OsString::from(format!("{},1,0", l.srv.socket().display()))) }
+fn inside(l: &Live) -> Option<OsString> {
+    Some(OsString::from(format!("{},1,0", l.srv.socket().display())))
+}
 
 /// The names in `mail/` of workspace `id` that are pane keys.
 fn maildirs(p: &Paths, id: &str) -> Vec<String> {
     let Ok(rd) = fs::read_dir(mail_dir(p, id)) else { return Vec::new() };
-    let mut v: Vec<String> =
-        rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|k| valid_pane_key(k)).collect();
+    let mut v: Vec<String> = rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|k| valid_pane_key(k)).collect();
     v.sort();
     v
 }
@@ -887,7 +912,8 @@ fn lifecycle_up_reset_removes_the_dropped_maildirs() {
     assert!(maildirs(&l.o.paths, &l.id).iter().all(|k| ws.members.contains_key(k)), "{:?}", maildirs(&l.o.paths, &l.id));
 }
 
-#[test] // F3, R1-4: `up` on a running session removes a maildir with no record that a failed removal left, through the
+#[test]
+// F3, R1-4: `up` on a running session removes a maildir with no record that a failed removal left, through the
 // best-effort prune of `repair` in phase `up` (step 5 runs it for every existing state; step 6 adds no prune)
 #[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
 fn lifecycle_up_on_a_running_session_prunes_an_orphan_maildir() {
@@ -920,15 +946,17 @@ fn lifecycle_restore_forget_removes_the_maildir_and_undo_keeps_it() {
     let l = live("0");
     let store = l.store();
     let mut pend = member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None);
-    pend.pending =
-        Some(Pending { zygo_session: "01DEAD".into(), agent_session: Some("p-1".into()), started_at: 1, ..Pending::default() });
+    pend.pending = Some(Pending { zygo_session: "01DEAD".into(), agent_session: Some("p-1".into()), started_at: 1, ..Pending::default() });
     let mut bare = member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None);
     bare.launch.profile = Some("fast".into());
     saved(
         &store,
         &l.repo,
         vec![win(0, None, "tiled", 200, 50)],
-        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo), pane("kbbbbbbbb", 0, 1, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo)],
+        vec![
+            pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo),
+            pane("kbbbbbbbb", 0, 1, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo),
+        ],
         vec![("kaaaaaaaa", bare.clone()), ("kbbbbbbbb", pend.clone())],
     );
     let sock = l.srv.socket().to_path_buf();
@@ -1043,18 +1071,11 @@ fn lifecycle_removal_waits_for_a_delivery_in_flight() {
     let mail = mail_dir(&p, &id);
     assert_eq!(
         kept.lock().unwrap().take().unwrap(),
-        (
-            1,
-            String::new(),
-            format!("zygo: cannot forget pane kbbbbbbbb of app: {}/lock is held by another process\n", mail.display())
-        )
+        (1, String::new(), format!("zygo: cannot forget pane kbbbbbbbb of app: {}/lock is held by another process\n", mail.display()))
     );
     assert!(!read(&store).members.contains_key("kbbbbbbbb"));
     assert_eq!(unread(&p, &id, "kbbbbbbbb"), 2);
-    assert_eq!(
-        pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"),
-        (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new())
-    );
+    assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(gone(&mail.join("kbbbbbbbb")));
 }
 

@@ -14,9 +14,8 @@ use zygo_config::repo_file::kill_group;
 use crate::identity::{valid_pane_key, valid_ws_id};
 
 use super::{
-    check_keys_text, check_name, check_pane, check_session, check_window_name, format_escape, is_gone_message,
-    is_no_target_message, parse_version, session_target, window_target, HookScope, Multiplexer, MuxError, NewSession,
-    NewWindow, SessionAnswer, Split, BOUND, PANE_FORMAT,
+    check_keys_text, check_name, check_pane, check_session, check_window_name, format_escape, is_gone_message, is_no_target_message, parse_version,
+    session_target, window_target, HookScope, Multiplexer, MuxError, NewSession, NewWindow, SessionAnswer, Split, BOUND, PANE_FORMAT,
 };
 
 /// How often the runner checks for the exit.
@@ -176,7 +175,11 @@ pub(crate) fn finish(ran: Ran) -> Result<String, MuxError> {
         Some(s) => s.success(),
         None => ran.stderr.trim().is_empty(),
     };
-    if ok { Ok(ran.stdout) } else { Err(classify(&ran)) }
+    if ok {
+        Ok(ran.stdout)
+    } else {
+        Err(classify(&ran))
+    }
 }
 
 /// The output without its last `\n`; a `\r` before it stays (W3 round 2 M1).
@@ -202,14 +205,20 @@ pub struct Tmux {
 impl Tmux {
     /// `program` is the tmux program. `socket` is passed as `-S` to every call; `None` passes no `-S`, so tmux (or a
     /// wrapper's own `-S`) chooses the server.
-    pub fn new(program: PathBuf, socket: Option<PathBuf>) -> Tmux { Tmux { program, socket } }
+    pub fn new(program: PathBuf, socket: Option<PathBuf>) -> Tmux {
+        Tmux { program, socket }
+    }
 
-    pub fn socket(&self) -> Option<&Path> { self.socket.as_deref() }
+    pub fn socket(&self) -> Option<&Path> {
+        self.socket.as_deref()
+    }
 
     /// `run-shell -b <command>` with the call bound (M§7.3 deferred wake, FX-35): the server runs `command` through
     /// its shell as its own child and the call returns at once. tmux expands formats in `command`, so the caller
     /// passes it with each `#` doubled (AU55).
-    pub fn run_shell_background(&self, command: &str) -> Result<(), MuxError> { self.run(&["run-shell", "-b", command]) }
+    pub fn run_shell_background(&self, command: &str) -> Result<(), MuxError> {
+        self.run(&["run-shell", "-b", command])
+    }
 
     /// The program, then `-S <socket>` when set, then `-u` when `utf8`, with `LC_ALL=C` when `c_locale`.
     fn command(&self, c_locale: bool, utf8: bool) -> Command {
@@ -254,7 +263,9 @@ impl Tmux {
     }
 
     /// [`Tmux::call`] for a command whose output is not used.
-    fn run(&self, args: &[&str]) -> Result<(), MuxError> { self.call(args).map(|_| ()) }
+    fn run(&self, args: &[&str]) -> Result<(), MuxError> {
+        self.call(args).map(|_| ())
+    }
 
     /// [`Tmux::call`] for `show-options`: empty output gives `None`.
     fn show(&self, args: &[&str]) -> Result<Option<String>, MuxError> {
@@ -265,9 +276,7 @@ impl Tmux {
 
 /// The `-c` value of a start directory: `#` doubled (AU55, W3 D6). A directory that is not UTF-8 is refused.
 fn start_dir_arg(dir: &Path) -> Result<String, MuxError> {
-    let s = dir
-        .to_str()
-        .ok_or_else(|| MuxError::Failed { message: format!("start directory is not UTF-8: {}", dir.to_string_lossy()) })?;
+    let s = dir.to_str().ok_or_else(|| MuxError::Failed { message: format!("start directory is not UTF-8: {}", dir.to_string_lossy()) })?;
     Ok(format_escape(s))
 }
 
@@ -285,13 +294,13 @@ fn window_index(out: String) -> Result<u32, MuxError> {
 }
 
 impl Multiplexer for Tmux {
-    fn socket(&self) -> Option<&Path> { self.socket.as_deref() }
+    fn socket(&self) -> Option<&Path> {
+        self.socket.as_deref()
+    }
 
     fn version(&self) -> Result<(u32, u32), MuxError> {
         let out = self.call(&["-V"])?;
-        parse_version(&out).ok_or_else(|| MuxError::Failed {
-            message: format!("unknown tmux version: {}", out.lines().next().unwrap_or("")),
-        })
+        parse_version(&out).ok_or_else(|| MuxError::Failed { message: format!("unknown tmux version: {}", out.lines().next().unwrap_or("")) })
     }
 
     fn socket_path(&self, session: &str) -> Result<PathBuf, MuxError> {
@@ -398,9 +407,7 @@ impl Multiplexer for Tmux {
         check_name(event)?;
         match scope {
             HookScope::Session => self.run(&["set-hook", "-t", &session_target(session), "--", event, command]),
-            HookScope::Window(w) => {
-                self.run_in(Some(session), &["set-hook", "-w", "-t", &window_target(session, w), "--", event, command])
-            }
+            HookScope::Window(w) => self.run_in(Some(session), &["set-hook", "-w", "-t", &window_target(session, w), "--", event, command]),
         }
     }
 
@@ -412,8 +419,7 @@ impl Multiplexer for Tmux {
         }
         let dir = start_dir_arg(spec.start_dir)?;
         let end = format!("={}:{{end}}", spec.session);
-        let mut args: Vec<OsString> =
-            ["new-window", "-d", "-P", "-F", "#{window_index}"].iter().map(OsString::from).collect();
+        let mut args: Vec<OsString> = ["new-window", "-d", "-P", "-F", "#{window_index}"].iter().map(OsString::from).collect();
         if spec.hold {
             // FIX-29: `-a` after `{end}` makes the new window the highest index, so `{end}` names it in the chained
             // item (3.2a cmd-find.c:419-425, cmd-new-window.c:99-100).
@@ -424,9 +430,7 @@ impl Multiplexer for Tmux {
         args.extend(["-c".into(), dir.into(), "--".into()]);
         args.extend(spec.argv.iter().cloned());
         if spec.hold {
-            args.extend(
-                [";", "set-option", "-w", "-t", end.as_str(), "--", "remain-on-exit", "on"].iter().map(OsString::from),
-            );
+            args.extend([";", "set-option", "-w", "-t", end.as_str(), "--", "remain-on-exit", "on"].iter().map(OsString::from));
         }
         let index = window_index(self.call(&args)?)?;
         if let Some(n) = spec.name {
@@ -443,8 +447,7 @@ impl Multiplexer for Tmux {
 
     fn split_window(&self, spec: &Split<'_>) -> Result<String, MuxError> {
         check_argv(spec.argv)?;
-        let mut args: Vec<OsString> =
-            ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", spec.target].iter().map(OsString::from).collect();
+        let mut args: Vec<OsString> = ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", spec.target].iter().map(OsString::from).collect();
         if let Some(d) = spec.start_dir {
             args.push("-c".into());
             args.push(start_dir_arg(d)?.into());
@@ -468,9 +471,13 @@ impl Multiplexer for Tmux {
         self.run_in(Some(session), &["select-window", "-t", &window_target(session, window)])
     }
 
-    fn select_pane(&self, pane: &str) -> Result<(), MuxError> { self.run_in(target_session(pane), &["select-pane", "-t", pane]) }
+    fn select_pane(&self, pane: &str) -> Result<(), MuxError> {
+        self.run_in(target_session(pane), &["select-pane", "-t", pane])
+    }
 
-    fn zoom(&self, pane: &str) -> Result<(), MuxError> { self.run_in(target_session(pane), &["resize-pane", "-Z", "-t", pane]) }
+    fn zoom(&self, pane: &str) -> Result<(), MuxError> {
+        self.run_in(target_session(pane), &["resize-pane", "-Z", "-t", pane])
+    }
 
     fn list_panes(&self, session: &str) -> Result<Vec<String>, MuxError> {
         check_session(session)?;

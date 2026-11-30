@@ -5,8 +5,8 @@ use std::io::{BufRead, Write};
 use anyhow::anyhow;
 use zygo_config::display::display_source;
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
-use zygo_plugins::marketplace::{add_in, list_in, remove_in, render_plugin, update_in, AddOpts, Enable, Env};
 use zygo_plugins::check::esc;
+use zygo_plugins::marketplace::{add_in, list_in, remove_in, render_plugin, update_in, AddOpts, Enable, Env};
 use zygo_plugins::select::PluginId;
 use zygo_plugins::sync::SyncOpts;
 
@@ -26,12 +26,19 @@ pub fn run(ctx: &VerbCtx, args: &[String], team: Option<toml::Table>, input: &mu
 }
 
 /// `builtin`: `None` loads the real built-in layer; tests pass an empty table.
-pub fn run_with(ctx: &VerbCtx, args: &[String], team: Option<toml::Table>, builtin: Option<toml::Table>,
-    input: &mut dyn BufRead) -> anyhow::Result<String> {
+pub fn run_with(
+    ctx: &VerbCtx,
+    args: &[String],
+    team: Option<toml::Table>,
+    builtin: Option<toml::Table>,
+    input: &mut dyn BufRead,
+) -> anyhow::Result<String> {
     run_io(ctx, args, team, builtin, input, &mut std::io::stderr(), &SyncOpts::default())
 }
 
-fn usage() -> anyhow::Error { UsageError(USAGE.into()).into() }
+fn usage() -> anyhow::Error {
+    UsageError(USAGE.into()).into()
+}
 
 /// `--flag value` or `--flag=value` at `words[*i]`; `*i` moves past the value.
 fn flag_value<'a>(words: &[&'a str], i: &mut usize, flag: &str) -> anyhow::Result<Option<&'a str>> {
@@ -57,7 +64,9 @@ fn parse_add(words: &[&str]) -> anyhow::Result<(String, AddOpts, usize)> {
             opts.git_ref = Some(v.to_string());
         } else if let Some(v) = flag_value(words, &mut i, "--enable")? {
             let list: Vec<&str> = v.split(',').collect();
-            if list.iter().any(|p| p.is_empty()) || (list.contains(&"all") && list.len() > 1) { return Err(usage()); }
+            if list.iter().any(|p| p.is_empty()) || (list.contains(&"all") && list.len() > 1) {
+                return Err(usage());
+            }
             opts.enable = if v == "all" { Enable::All } else { Enable::Plugins(list.iter().map(|p| p.to_string()).collect()) };
         } else if words[i].starts_with('-') || source.replace(words[i]).is_some() {
             return Err(usage());
@@ -72,37 +81,67 @@ fn parse_add(words: &[&str]) -> anyhow::Result<(String, AddOpts, usize)> {
 /// The command a session tells the user to run. C3: each argument is checked on its own (a `--flag=value` word by its value). The source
 /// word (`source_at`, chosen by position) with userinfo prints as `<source>`, any other word with userinfo as `<hidden>`; a word with none prints as typed.
 fn shell_command(words: &[&str], source_at: Option<usize>) -> String {
-    fn flag_eq(w: &str) -> Option<(&str, &str)> { w.split_once('=').filter(|_| w.starts_with("--")) }
+    fn flag_eq(w: &str) -> Option<(&str, &str)> {
+        w.split_once('=').filter(|_| w.starts_with("--"))
+    }
     let carries = |w: &str| {
         let v = flag_eq(w).map_or(w, |(_, v)| v);
         display_source(v) != v
     };
     let (mut src, mut other) = (false, false);
-    let shown: Vec<String> = words.iter().enumerate().map(|(i, w)| {
-        if !carries(w) { return w.to_string(); }
-        if Some(i) == source_at { src = true; return "<source>".into(); }
-        other = true;
-        match flag_eq(w) { Some((f, _)) => format!("{f}=<hidden>"), None => "<hidden>".into() }
-    }).collect();
-    let notes: Vec<&str> = [(src, "<source> is the source you typed, credentials not shown"), (other, "<hidden> is another argument with credentials, not shown")]
-        .into_iter().filter_map(|(on, n)| on.then_some(n)).collect();
+    let shown: Vec<String> = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            if !carries(w) {
+                return w.to_string();
+            }
+            if Some(i) == source_at {
+                src = true;
+                return "<source>".into();
+            }
+            other = true;
+            match flag_eq(w) {
+                Some((f, _)) => format!("{f}=<hidden>"),
+                None => "<hidden>".into(),
+            }
+        })
+        .collect();
+    let notes: Vec<&str> =
+        [(src, "<source> is the source you typed, credentials not shown"), (other, "<hidden> is another argument with credentials, not shown")]
+            .into_iter()
+            .filter_map(|(on, n)| on.then_some(n))
+            .collect();
     let tail = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) };
     format!("run in your shell: zygo marketplace {}{tail}", shown.join(" "))
 }
 
 /// `run_with` with the stream the approval prompts are written to and the git seam.
-pub fn run_io(ctx: &VerbCtx, args: &[String], team: Option<toml::Table>, builtin: Option<toml::Table>, input: &mut dyn BufRead,
-    prompt: &mut dyn Write, git: &SyncOpts) -> anyhow::Result<String> {
+pub fn run_io(
+    ctx: &VerbCtx,
+    args: &[String],
+    team: Option<toml::Table>,
+    builtin: Option<toml::Table>,
+    input: &mut dyn BufRead,
+    prompt: &mut dyn Write,
+    git: &SyncOpts,
+) -> anyhow::Result<String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let load_cfg = || -> anyhow::Result<Merged> {
         let lc = LoadContext { paths: ctx.paths.clone(), repo: None, team: team.clone() };
-        match &builtin { None => load(&lc), Some(b) => load_with_builtin(&lc, b.clone()) }.map_err(|e| anyhow!("zygo marketplace: {e}"))
+        match &builtin {
+            None => load(&lc),
+            Some(b) => load_with_builtin(&lc, b.clone()),
+        }
+        .map_err(|e| anyhow!("zygo marketplace: {e}"))
     };
     let env = Env { paths: &ctx.paths, load: &load_cfg, git };
     let mut out: Vec<String> = vec![];
     // The approval step of D7, D9, D10: a shell outside a session asks; a session prints the command.
     let mut approve = |ids: Vec<PluginId>, out: &mut Vec<String>| -> anyhow::Result<()> {
-        if ids.is_empty() { return Ok(()); }
+        if ids.is_empty() {
+            return Ok(());
+        }
         let cfg = load_cfg()?;
         for id in ids {
             if ctx.session_dir.is_some() {
@@ -116,7 +155,9 @@ pub fn run_io(ctx: &VerbCtx, args: &[String], team: Option<toml::Table>, builtin
     match words.as_slice() {
         ["add", ..] => {
             let (src, opts, source_at) = parse_add(&words)?;
-            if ctx.slash { return Ok(shell_command(&words, Some(source_at))); }
+            if ctx.slash {
+                return Ok(shell_command(&words, Some(source_at)));
+            }
             let r = add_in(&env, &src, &opts)?;
             out.push(format!("marketplace {} {} {}", r.name, r.git_ref, r.commit));
             out.extend(r.plugins.iter().map(|p| render_plugin(p).trim_end().to_string()));
@@ -124,11 +165,19 @@ pub fn run_io(ctx: &VerbCtx, args: &[String], team: Option<toml::Table>, builtin
             out.push(format!("{} marketplace {} {} {}", if r.replaced { "replaced" } else { "added" }, r.name, r.git_ref, r.commit));
             out.extend(r.enabled.iter().map(|id| format!("enabled {id}")));
             if let Some(s) = &r.sync {
-                for l in &s.lines { if !out.contains(l) { out.push(l.clone()); } }
+                for l in &s.lines {
+                    if !out.contains(l) {
+                        out.push(l.clone());
+                    }
+                }
                 out.extend(s.failures.iter().map(|(scope, why)| format!("  {}: {}", esc(scope), esc(why))));
             }
-            let coded = r.enabled.iter().filter(|id| r.plugins.iter()
-                .any(|p| p.name == id.plugin && p.digest.is_some() && p.violations.is_empty())).cloned().collect();
+            let coded = r
+                .enabled
+                .iter()
+                .filter(|id| r.plugins.iter().any(|p| p.name == id.plugin && p.digest.is_some() && p.violations.is_empty()))
+                .cloned()
+                .collect();
             approve(coded, &mut out)?;
         }
         ["list"] => {
@@ -143,16 +192,31 @@ pub fn run_io(ctx: &VerbCtx, args: &[String], team: Option<toml::Table>, builtin
                     "--all" => all = true,
                     "--accept" => accept = true,
                     w if w.starts_with('-') => return Err(usage()),
-                    w => if name.replace(w).is_some() { return Err(usage()) },
+                    w => {
+                        if name.replace(w).is_some() {
+                            return Err(usage());
+                        }
+                    }
                 }
             }
-            if all && name.is_some() { return Err(usage()); }
-            if ctx.slash { return Ok(shell_command(&words, None)); }
+            if all && name.is_some() {
+                return Err(usage());
+            }
+            if ctx.slash {
+                return Ok(shell_command(&words, None));
+            }
             let r = update_in(&env, name, accept, true)?;
             let cfg = load_cfg()?;
             let dash = |s: &str| if s.is_empty() { "-".to_string() } else { s.to_string() };
             for m in &r.moves {
-                out.push(format!("marketplace {}: {} {} -> {} {}", esc(&m.name), dash(&esc(&m.from_ref)), dash(&esc(&m.from_commit)), esc(&m.to_ref), m.to_commit));
+                out.push(format!(
+                    "marketplace {}: {} {} -> {} {}",
+                    esc(&m.name),
+                    dash(&esc(&m.from_ref)),
+                    dash(&esc(&m.from_commit)),
+                    esc(&m.to_ref),
+                    m.to_commit
+                ));
             }
             for n in &r.current {
                 let git_ref = cfg.config.marketplaces.iter().find(|m| m.name == *n).map(|m| m.git_ref.as_str()).unwrap_or_default();
@@ -166,7 +230,9 @@ pub fn run_io(ctx: &VerbCtx, args: &[String], team: Option<toml::Table>, builtin
                     out.extend(c.block.trim_end().lines().map(str::to_string));
                 }
             }
-            if let Some(s) = &r.sync { out.extend(s.failures.iter().map(|(scope, why)| format!("  {}: {}", esc(scope), esc(why)))); }
+            if let Some(s) = &r.sync {
+                out.extend(s.failures.iter().map(|(scope, why)| format!("  {}: {}", esc(scope), esc(why))));
+            }
             let changed = r.changes.iter().filter(|c| c.new_digest.is_some() && c.new_digest != c.old_digest).map(|c| c.id.clone()).collect();
             approve(changed, &mut out)?;
             if !r.failures.is_empty() {
@@ -231,9 +297,15 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git").env("GIT_CONFIG_GLOBAL", NULL).env("GIT_CONFIG_NOSYSTEM", "1")
+        let out = Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", NULL)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
-            .arg("-C").arg(dir).args(args).output().unwrap();
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
@@ -246,14 +318,19 @@ mod tests {
 
     /// Commits `plugins` (name, `scripts/run.sh` text or `""` for no code) at `ver` and tags `v<ver>`.
     fn publish(dir: &Path, ver: &str, plugins: &[(&str, &str)]) {
-        let entries: Vec<String> = plugins.iter()
-            .map(|(n, _)| format!(r#"{{"name":"{n}","source":"./plugins/{n}","description":"Demo","version":"{ver}"}}"#)).collect();
+        let entries: Vec<String> =
+            plugins.iter().map(|(n, _)| format!(r#"{{"name":"{n}","source":"./plugins/{n}","description":"Demo","version":"{ver}"}}"#)).collect();
         write(dir, ".claude-plugin/marketplace.json", &format!(r#"{{"name":"team","owner":{{"name":"Owner"}},"plugins":[{}]}}"#, entries.join(",")));
         for (n, script) in plugins {
-            write(dir, &format!("plugins/{n}/.claude-plugin/plugin.json"),
-                &format!(r#"{{"name":"{n}","version":"{ver}","description":"Demo plugin","license":"MIT"}}"#));
+            write(
+                dir,
+                &format!("plugins/{n}/.claude-plugin/plugin.json"),
+                &format!(r#"{{"name":"{n}","version":"{ver}","description":"Demo plugin","license":"MIT"}}"#),
+            );
             write(dir, &format!("plugins/{n}/skills/hello/SKILL.md"), "---\nname: hello\ndescription: Says hello\n---\nSay hello.\n");
-            if !script.is_empty() { write(dir, &format!("plugins/{n}/scripts/run.sh"), script); }
+            if !script.is_empty() {
+                write(dir, &format!("plugins/{n}/scripts/run.sh"), script);
+            }
         }
         git(dir, &["add", "-A"]);
         git(dir, &["commit", "-q", "-m", ver]);
@@ -268,7 +345,9 @@ mod tests {
         dir.display().to_string()
     }
 
-    fn args(a: &[&str]) -> Vec<String> { a.iter().map(|s| s.to_string()).collect() }
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
 
     /// The result and what was written to the prompt stream; the built-in layer is `builtin` (default empty).
     fn prompted_with(c: &VerbCtx, a: &[&str], builtin: &str, input: &str) -> (anyhow::Result<String>, String) {
@@ -278,9 +357,13 @@ mod tests {
         (r, String::from_utf8(prompt).unwrap())
     }
 
-    fn prompted(c: &VerbCtx, a: &[&str], input: &str) -> (anyhow::Result<String>, String) { prompted_with(c, a, "", input) }
+    fn prompted(c: &VerbCtx, a: &[&str], input: &str) -> (anyhow::Result<String>, String) {
+        prompted_with(c, a, "", input)
+    }
 
-    fn run(c: &VerbCtx, a: &[&str], input: &str) -> anyhow::Result<String> { prompted(c, a, input).0 }
+    fn run(c: &VerbCtx, a: &[&str], input: &str) -> anyhow::Result<String> {
+        prompted(c, a, input).0
+    }
 
     fn stored_entry(paths: &Paths, plugin: &str) -> store::StoredEntry {
         store::read_manifest(&paths.plugin_store).unwrap().unwrap().plugins.into_iter().find(|e| e.plugin == plugin).unwrap()
@@ -293,7 +376,9 @@ mod tests {
         run(&with(&c.paths, false, false), &words, "y\n").unwrap()
     }
 
-    fn sha(dir: &Path) -> String { git(dir, &["rev-parse", "v1.0.0^{commit}"]) }
+    fn sha(dir: &Path) -> String {
+        git(dir, &["rev-parse", "v1.0.0^{commit}"])
+    }
 
     #[test]
     #[ignore = "timing: git clone/fetch inside the 20 s plugins TOTAL bound"]
@@ -349,7 +434,9 @@ mod tests {
         assert_eq!(shown.matches("approve team:a? [y/N] ").count(), 1, "{shown}");
         assert!(!shown.contains("team:b"), "{shown}");
         let new = stored_entry(&c.paths, "a").digest.unwrap();
-        for want in ["plugin team:a: 1.0.0 -> 1.1.0", "  code changed"] { assert!(out.contains(want), "{want} not in {out}"); }
+        for want in ["plugin team:a: 1.0.0 -> 1.1.0", "  code changed"] {
+            assert!(out.contains(want), "{want} not in {out}");
+        }
         assert!(out.ends_with(&format!("approved team:a {new}")), "{out}");
     }
 
@@ -426,8 +513,15 @@ mod tests {
         assert_eq!((src.as_str(), o.name.as_deref(), o.git_ref.as_deref(), o.sync), ("/s", Some("n"), Some("v1"), true));
         assert_eq!(o.enable, Enable::Plugins(vec!["a".into(), "b".into()]));
         assert_eq!(parse_add(&["add", "/s", "--enable=all"]).unwrap().1.enable, Enable::All);
-        for bad in [&["add", "/s", "--enable", "all,x"][..], &["add", "/s", "--enable", "x,all"], &["add", "/s", "--bogus"],
-            &["add", "/s", "--name"], &["add", "/s", "--enable", ""], &["add"], &["add", "/s", "/t"]] {
+        for bad in [
+            &["add", "/s", "--enable", "all,x"][..],
+            &["add", "/s", "--enable", "x,all"],
+            &["add", "/s", "--bogus"],
+            &["add", "/s", "--name"],
+            &["add", "/s", "--enable", ""],
+            &["add"],
+            &["add", "/s", "/t"],
+        ] {
             let e = parse_add(bad).unwrap_err();
             assert!(e.downcast_ref::<UsageError>().is_some(), "{bad:?}");
         }
@@ -445,7 +539,10 @@ mod tests {
         let sha = sha(&t.path().join("origin"));
         assert_eq!(out, format!("act101 /x/act - - built-in plugins: -\nteam {src} v1.0.0 {sha} user plugins: demo"));
         let e = prompted_with(&c, &["remove", "act101"], builtin, "").0.unwrap_err();
-        assert_eq!(e.to_string(), "marketplace act101 is built in and cannot be removed; disable its plugins instead: zygo plugins disable act101:<plugin>");
+        assert_eq!(
+            e.to_string(),
+            "marketplace act101 is built in and cannot be removed; disable its plugins instead: zygo plugins disable act101:<plugin>"
+        );
         assert_eq!(run(&c, &["remove", "team"], "").unwrap(), "removed marketplace team");
         assert_eq!(run(&c, &["list"], "").unwrap(), "no marketplaces");
     }
@@ -459,7 +556,11 @@ mod tests {
         run(&c, &["add", &src], "").unwrap();
         let gone = t.path().join("missing").display().to_string();
         let cfg = std::fs::read_to_string(&c.paths.config_file).unwrap();
-        std::fs::write(&c.paths.config_file, format!("{cfg}\n[[marketplace]]\nname = \"gone\"\nsource = {}\nref = \"v1.0.0\"\n", toml::Value::String(gone))).unwrap();
+        std::fs::write(
+            &c.paths.config_file,
+            format!("{cfg}\n[[marketplace]]\nname = \"gone\"\nsource = {}\nref = \"v1.0.0\"\n", toml::Value::String(gone)),
+        )
+        .unwrap();
         publish(&dir, "1.1.0", &[("demo", "")]);
         let e = run(&c, &["update"], "").unwrap_err().to_string();
         assert!(e.contains("marketplace gone: ") && e.contains("marketplace team: v1.0.0 "), "{e}");
@@ -467,7 +568,9 @@ mod tests {
 
     // ---- N55: output drops source userinfo ----
 
-    fn token() -> String { format!("tk{}", zygo_core::ids::ulid()) }
+    fn token() -> String {
+        format!("tk{}", zygo_core::ids::ulid())
+    }
 
     fn put_config(c: &VerbCtx, text: &str) {
         std::fs::create_dir_all(c.paths.config_file.parent().unwrap()).unwrap();
@@ -577,7 +680,6 @@ mod tests {
         assert!(!e.contains(&tk), "{e}");
     }
 
-
     // ---- N72: printed marketplace text is escaped ----
 
     const FORGED_MP: &str = "[[marketplace]]\nname = \"x\\u001b[2K\\n  forged: line\"\nsource = \"/nonexistent\"\nref = \"v1.0.0\"\n";
@@ -590,7 +692,8 @@ mod tests {
         let src = market(&dir, &[("demo", "")]);
         let mj = serde_json::json!({"name": "team", "owner": {"name": "Owner"}, "plugins": [
             {"name": "demo", "source": "./plugins/demo", "description": "Demo", "version": "1.0.0"},
-            {"name": "x\u{1b}[2K\nplugin team:forged: ok", "source": {"source": "github", "repo": "o/r"}}]}).to_string();
+            {"name": "x\u{1b}[2K\nplugin team:forged: ok", "source": {"source": "github", "repo": "o/r"}}]})
+        .to_string();
         write(&dir, ".claude-plugin/marketplace.json", &mj);
         git(&dir, &["commit", "-qam", "skip"]);
         git(&dir, &["tag", "-f", "v1.0.0"]);
@@ -632,6 +735,9 @@ mod tests {
         assert_eq!(e, "marketplace x\\u{1b}[2K\\nforged is not configured");
         let builtin = "[[marketplace]]\nname = \"x\\u001b[2K\"\nsource = \"/x/act\"\n";
         let e = prompted_with(&c, &["remove", "x\u{1b}[2K"], builtin, "").0.unwrap_err().to_string();
-        assert_eq!(e, "marketplace x\\u{1b}[2K is built in and cannot be removed; disable its plugins instead: zygo plugins disable x\\u{1b}[2K:<plugin>");
+        assert_eq!(
+            e,
+            "marketplace x\\u{1b}[2K is built in and cannot be removed; disable its plugins instead: zygo plugins disable x\\u{1b}[2K:<plugin>"
+        );
     }
 }

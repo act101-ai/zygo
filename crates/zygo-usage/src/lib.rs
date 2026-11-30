@@ -4,8 +4,8 @@ pub mod savings;
 pub mod schema;
 pub mod store;
 
+pub use carry::{Carry, CtxRequest, Rates};
+pub use query::{Filter, RoleModel, Summary};
+pub use savings::{Savings, SavingsKey};
 pub use schema::*;
 pub use store::Store;
-pub use query::{Filter, RoleModel, Summary};
-pub use carry::{Carry, CtxRequest, Rates};
-pub use savings::{Savings, SavingsKey};

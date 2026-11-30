@@ -19,11 +19,9 @@ fn empty() {
 
 #[test]
 fn newer_version() {
-    let i = HookInput::parse(
-        "claude-code".parse::<Agent>().unwrap(),
-        br#"{"hook_event_name":"PreToolUse","tool_name":"Edit","future_field":{"a":1}}"#,
-    )
-    .unwrap();
+    let i =
+        HookInput::parse("claude-code".parse::<Agent>().unwrap(), br#"{"hook_event_name":"PreToolUse","tool_name":"Edit","future_field":{"a":1}}"#)
+            .unwrap();
     assert_eq!(i.tool_name.as_deref(), Some("Edit"));
     assert!(!i.has_agent_id);
 }

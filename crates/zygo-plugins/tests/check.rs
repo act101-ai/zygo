@@ -9,20 +9,36 @@ impl Fx {
         std::fs::create_dir_all(&d).unwrap();
         Fx(d)
     }
-    fn path(&self, rel: &str) -> PathBuf { self.0.join(rel) }
+    fn path(&self, rel: &str) -> PathBuf {
+        self.0.join(rel)
+    }
     fn write(&self, rel: &str, bytes: impl AsRef<[u8]>) {
         let p = self.path(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, bytes).unwrap();
     }
-    fn check(&self) -> CheckReport { check_dir(&self.0) }
+    fn check(&self) -> CheckReport {
+        check_dir(&self.0)
+    }
 }
-impl Drop for Fx { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+impl Drop for Fx {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
-fn at(dir: &str, rel: &str) -> String { if dir.is_empty() { rel.to_string() } else { format!("{dir}/{rel}") } }
+fn at(dir: &str, rel: &str) -> String {
+    if dir.is_empty() {
+        rel.to_string()
+    } else {
+        format!("{dir}/{rel}")
+    }
+}
 fn plugin(fx: &Fx, dir: &str, name: &str, version: &str) {
-    fx.write(&at(dir, ".claude-plugin/plugin.json"),
-        format!(r#"{{"name":"{name}","version":"{version}","description":"Demo plugin","license":"MIT"}}"#));
+    fx.write(
+        &at(dir, ".claude-plugin/plugin.json"),
+        format!(r#"{{"name":"{name}","version":"{version}","description":"Demo plugin","license":"MIT"}}"#),
+    );
     fx.write(&at(dir, "skills/hello/SKILL.md"), "---\nname: hello\ndescription: Says hello\n---\nSay hello.\n");
 }
 fn market(fx: &Fx, entries: &str) {
@@ -31,9 +47,15 @@ fn market(fx: &Fx, entries: &str) {
 #[allow(dead_code)]
 fn git(fx: &Fx, args: &[&str]) {
     let empty = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let ok = Command::new("git").env("GIT_CONFIG_GLOBAL", empty).env("GIT_CONFIG_NOSYSTEM", "1")
-        .args(["-c", "commit.gpgsign=false", "-C"]).arg(&fx.0).args(args)
-        .status().expect("git on PATH").success();
+    let ok = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", empty)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["-c", "commit.gpgsign=false", "-C"])
+        .arg(&fx.0)
+        .args(args)
+        .status()
+        .expect("git on PATH")
+        .success();
     assert!(ok, "git {args:?}");
 }
 #[allow(dead_code)]
@@ -41,8 +63,14 @@ fn git_symlink(fx: &Fx, rel: &str, target: &str) {
     fx.write(rel, target);
     git(fx, &["init", "-q"]);
     let empty = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let out = Command::new("git").env("GIT_CONFIG_GLOBAL", empty).env("GIT_CONFIG_NOSYSTEM", "1")
-        .arg("-C").arg(&fx.0).args(["hash-object", "-w", rel]).output().expect("git on PATH");
+    let out = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", empty)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .arg("-C")
+        .arg(&fx.0)
+        .args(["hash-object", "-w", rel])
+        .output()
+        .expect("git on PATH");
     assert!(out.status.success());
     let sha = String::from_utf8(out.stdout).unwrap().trim().to_string();
     git(fx, &["update-index", "--add", "--cacheinfo", &format!("120000,{sha},{rel}")]);
@@ -55,7 +83,9 @@ fn items(r: &CheckReport) -> Vec<(CodeKind, String, String)> {
     r.plugins[0].code.iter().map(|c| (c.kind, c.path.clone(), String::from_utf8_lossy(&c.data).into_owned())).collect()
 }
 #[allow(dead_code)]
-fn digest(r: &CheckReport) -> String { r.plugins[0].digest.clone().expect("digest") }
+fn digest(r: &CheckReport) -> String {
+    r.plugins[0].digest.clone().expect("digest")
+}
 
 // Task 1 — layout, manifests, copy list
 
@@ -77,8 +107,11 @@ fn single_plugin_without_code_passes() {
 #[test]
 fn marketplace_checks_relative_plugins_and_skips_others() {
     let fx = Fx::new();
-    market(&fx, r#"{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"},
-                   {"name":"remote","source":{"source":"github","repo":"o/r"}}"#);
+    market(
+        &fx,
+        r#"{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"},
+                   {"name":"remote","source":{"source":"github","repo":"o/r"}}"#,
+    );
     plugin(&fx, "plugins/demo", "demo", "1.0.0");
     let r = fx.check();
     assert!(r.ok(), "{}", r.render());
@@ -112,8 +145,12 @@ fn dir_without_manifest_is_malformed() {
 
 #[test]
 fn name_rule() {
-    for ok in ["a", "act-lite", "a1-b2", &"a".repeat(64)] { assert!(valid_name(ok), "{ok}"); }
-    for bad in ["", &"a".repeat(65), "-a", "a-", "a--b", "A", "a_b", "a.b"] { assert!(!valid_name(bad), "{bad}"); }
+    for ok in ["a", "act-lite", "a1-b2", &"a".repeat(64)] {
+        assert!(valid_name(ok), "{ok}");
+    }
+    for bad in ["", &"a".repeat(65), "-a", "a-", "a--b", "A", "a_b", "a.b"] {
+        assert!(!valid_name(bad), "{bad}");
+    }
 }
 
 #[test]
@@ -133,7 +170,9 @@ fn names_descriptions_and_versions_are_checked() {
         fx.write(".claude-plugin/plugin.json", format!(r#"{{"name":"demo","version":"1.0.0","description":"{desc}"}}"#));
         let r = fx.check();
         assert_eq!(r.ok(), ok, "{}", r.render());
-        if !ok { assert_eq!(rules(&r), vec![Rule::BadDescription]); }
+        if !ok {
+            assert_eq!(rules(&r), vec![Rule::BadDescription]);
+        }
     }
 }
 
@@ -156,8 +195,10 @@ fn marketplace_version_must_equal_plugin_json() {
     market(&fx, r#"{"name":"demo","source":"./plugins/demo","version":"1.0.1"}"#);
     plugin(&fx, "plugins/demo", "demo", "1.0.0");
     assert_eq!(rules(&fx.check()), vec![Rule::VersionMismatch]);
-    fx.write(".claude-plugin/marketplace.json",
-        r#"{"name":"Team!","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","version":"1.0.0"}]}"#);
+    fx.write(
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"Team!","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","version":"1.0.0"}]}"#,
+    );
     assert_eq!(rules(&fx.check()), vec![Rule::BadName]);
 }
 
@@ -198,7 +239,9 @@ fn plugin_limit_counts_only_copied_parts() {
     let r = fx.check();
     assert!(r.ok(), "{}", r.render());
     let base = r.plugins[0].total_bytes as usize;
-    for i in 0..3 { fx.write(&format!("skills/hello/f{i}.txt"), vec![b'a'; MIB]); }
+    for i in 0..3 {
+        fx.write(&format!("skills/hello/f{i}.txt"), vec![b'a'; MIB]);
+    }
     fx.write("skills/hello/f3.txt", vec![b'a'; MIB - base]);
     let r = fx.check();
     assert_eq!(r.plugins[0].total_bytes, 4_194_304);
@@ -219,8 +262,7 @@ fn path_strings_outside_are_refused() {
     for commands in ["../shared", "..\\..\\x", "C:\\x", "/etc"] {
         let fx = Fx::new();
         plugin(&fx, "", "demo", "1.0.0");
-        fx.write(".claude-plugin/plugin.json",
-            serde_json::json!({"name": "demo", "version": "1.0.0", "commands": commands}).to_string());
+        fx.write(".claude-plugin/plugin.json", serde_json::json!({"name": "demo", "version": "1.0.0", "commands": commands}).to_string());
         assert_eq!(rules(&fx.check()), vec![Rule::PathOutside], "commands {commands}");
     }
     let fx = Fx::new();
@@ -240,8 +282,7 @@ fn dot_git_paths_are_refused_and_never_walked() {
     for agents in [".git", "./.Git", "agents/.git/hooks"] {
         let fx = Fx::new();
         plugin(&fx, "", "demo", "1.0.0");
-        fx.write(".claude-plugin/plugin.json",
-            serde_json::json!({"name": "demo", "version": "1.0.0", "agents": agents}).to_string());
+        fx.write(".claude-plugin/plugin.json", serde_json::json!({"name": "demo", "version": "1.0.0", "agents": agents}).to_string());
         assert_eq!(rules(&fx.check()), vec![Rule::PathOutside], "agents {agents}");
     }
     let fx = Fx::new();
@@ -270,14 +311,20 @@ fn symlinks_on_disk_are_refused() {
         rules(&fx.check())
     };
     assert_eq!(single(&|fx| symlink("SKILL.md", fx.path("skills/hello/link.md")).unwrap()), vec![Rule::Symlink]);
-    assert_eq!(single(&|fx| {
-        fx.write("real-scripts/run.sh", "echo hi\n");
-        symlink("real-scripts", fx.path("scripts")).unwrap();
-    }), vec![Rule::Symlink]);
-    assert_eq!(single(&|fx| {
-        fx.write("real.json", r#"{"mcpServers":{}}"#);
-        symlink("real.json", fx.path(".mcp.json")).unwrap();
-    }), vec![Rule::Symlink]);
+    assert_eq!(
+        single(&|fx| {
+            fx.write("real-scripts/run.sh", "echo hi\n");
+            symlink("real-scripts", fx.path("scripts")).unwrap();
+        }),
+        vec![Rule::Symlink]
+    );
+    assert_eq!(
+        single(&|fx| {
+            fx.write("real.json", r#"{"mcpServers":{}}"#);
+            symlink("real.json", fx.path(".mcp.json")).unwrap();
+        }),
+        vec![Rule::Symlink]
+    );
 
     let fx = Fx::new();
     market(&fx, r#"{"name":"demo","source":"./plugins/demo"}"#);
@@ -383,7 +430,9 @@ fn executable_bit_from_git_index() {
 // Task 7 — server and hook items
 
 fn mcp(nav_env_b: &str, nav_args: &str, web_url: &str, web_headers: &str) -> String {
-    format!(r#"{{"mcpServers":{{"nav":{{"command":"act-lite","args":[{nav_args}],"env":{{"B_NAME":"{nav_env_b}","A_NAME":"y"}}}},"web":{{"type":"http","url":"{web_url}","headers":{{{web_headers}}}}}}}}}"#)
+    format!(
+        r#"{{"mcpServers":{{"nav":{{"command":"act-lite","args":[{nav_args}],"env":{{"B_NAME":"{nav_env_b}","A_NAME":"y"}}}},"web":{{"type":"http","url":"{web_url}","headers":{{{web_headers}}}}}}}}}"#
+    )
 }
 
 #[test]
@@ -396,14 +445,20 @@ fn mcp_and_lsp_servers_are_code() {
     let r = fx.check();
     assert!(r.ok(), "{}", r.render());
     let s = |k, p: &str, d: &str| (k, p.to_string(), d.to_string());
-    assert_eq!(items(&r), vec![
-        s(CodeKind::LspServer, ".lsp.json", r#"[null,"gopls",["serve"],null,null,[],[]]"#),
-        s(CodeKind::McpServer, ".mcp.json", r#"[null,"act-lite",["serve"],null,null,[["A_NAME","y"],["B_NAME","x"]],[]]"#),
-        s(CodeKind::McpServer, ".mcp.json", r#"["http",null,null,null,"https://example.test/mcp",[],["X-A","X-B"]]"#),
-    ]);
+    assert_eq!(
+        items(&r),
+        vec![
+            s(CodeKind::LspServer, ".lsp.json", r#"[null,"gopls",["serve"],null,null,[],[]]"#),
+            s(CodeKind::McpServer, ".mcp.json", r#"[null,"act-lite",["serve"],null,null,[["A_NAME","y"],["B_NAME","x"]],[]]"#),
+            s(CodeKind::McpServer, ".mcp.json", r#"["http",null,null,null,"https://example.test/mcp",[],["X-A","X-B"]]"#),
+        ]
+    );
     assert_eq!(r.plugins[0].code.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["go", "nav", "web"]);
     let d1 = digest(&r);
-    let with = |m: String| { fx.write(".mcp.json", m); digest(&fx.check()) };
+    let with = |m: String| {
+        fx.write(".mcp.json", m);
+        digest(&fx.check())
+    };
     assert_ne!(with(mcp("changed", r#""serve""#, url, r#""X-B":"v","X-A":"w""#)), d1);
     assert_eq!(with(mcp("x", r#""serve""#, url, r#""X-B":"changed","X-A":"w""#)), d1);
     assert_ne!(with(mcp("x", r#""serve","--more""#, url, r#""X-B":"v","X-A":"w""#)), d1);
@@ -425,10 +480,13 @@ fn hook_commands_are_code_from_both_places() {
     fx.write(".claude-plugin/plugin.json", pj.to_string());
     let r = fx.check();
     assert!(r.ok(), "{}", r.render());
-    assert_eq!(items(&r), vec![
-        (CodeKind::HookCommand, ".claude-plugin/plugin.json".to_string(), "echo post".to_string()),
-        (CodeKind::HookCommand, "hooks/hooks.json".to_string(), "echo pre".to_string()),
-    ]);
+    assert_eq!(
+        items(&r),
+        vec![
+            (CodeKind::HookCommand, ".claude-plugin/plugin.json".to_string(), "echo post".to_string()),
+            (CodeKind::HookCommand, "hooks/hooks.json".to_string(), "echo pre".to_string()),
+        ]
+    );
     let d1 = digest(&r);
     fx.write("hooks/hooks.json", hooks_json("echo prf"));
     assert_ne!(digest(&fx.check()), d1);
@@ -457,12 +515,15 @@ fn markdown_code_items() {
     let r = fx.check();
     assert!(r.ok(), "{}", r.render());
     let s = |k, p: &str, d: &str| (k, p.to_string(), d.to_string());
-    assert_eq!(items(&r), vec![
-        s(CodeKind::FrontmatterHooks, "agents/rev.md", "name: rev\ndescription: Reviews\nhooks:\n  Stop:\n    - command: echo hi"),
-        s(CodeKind::InlineShell, "commands/status.md", "git status --short"),
-        s(CodeKind::ShellBlock, "commands/status.md", "git log -1"),
-        s(CodeKind::FrontmatterAllowedTools, "commands/status.md", "description: Show status\nallowed-tools: Bash(git status:*)"),
-    ]);
+    assert_eq!(
+        items(&r),
+        vec![
+            s(CodeKind::FrontmatterHooks, "agents/rev.md", "name: rev\ndescription: Reviews\nhooks:\n  Stop:\n    - command: echo hi"),
+            s(CodeKind::InlineShell, "commands/status.md", "git status --short"),
+            s(CodeKind::ShellBlock, "commands/status.md", "git log -1"),
+            s(CodeKind::FrontmatterAllowedTools, "commands/status.md", "description: Show status\nallowed-tools: Bash(git status:*)"),
+        ]
+    );
     assert_eq!(r.plugins[0].code.iter().map(|c| c.line).collect::<Vec<_>>(), vec![Some(4), Some(5), Some(7), Some(3)]);
     let d1 = digest(&r);
     fx.write("commands/status.md", status.replace("--short", "-s"));
@@ -514,14 +575,20 @@ fn custom_paths_are_copied_and_scanned() {
 fn digest_ignores_line_endings_and_order() {
     let files = [("scripts/z.sh", "echo z\n"), ("scripts/a.sh", "echo a\necho b\n"), ("commands/x.md", "Run !`ls`\n```!\npwd\nls\n```\n")];
     let a = Fx::new();
-    for (rel, body) in files { a.write(rel, body); }
+    for (rel, body) in files {
+        a.write(rel, body);
+    }
     plugin(&a, "", "demo", "1.0.0");
     let b = Fx::new();
     plugin(&b, "", "demo", "1.0.0");
-    for (rel, body) in files.iter().rev() { b.write(rel, body.replace('\n', "\r\n")); }
+    for (rel, body) in files.iter().rev() {
+        b.write(rel, body.replace('\n', "\r\n"));
+    }
     let c = Fx::new();
     market(&c, r#"{"name":"demo","source":"./p/demo"}"#);
-    for (rel, body) in files { c.write(&format!("p/demo/{rel}"), body); }
+    for (rel, body) in files {
+        c.write(&format!("p/demo/{rel}"), body);
+    }
     plugin(&c, "p/demo", "demo", "1.0.0");
     let (ra, rb, rc) = (a.check(), b.check(), c.check());
     assert!(ra.ok() && rb.ok() && rc.ok());
@@ -549,8 +616,12 @@ fn render_lists_violations_code_and_digest() {
     fx.write("skills/hello/big.txt", vec![b'a'; MIB + 1]);
     let r = fx.check();
     let out = r.render();
-    for want in ["plugin demo 1.0.0: 1 violation\n", "  violation file-too-large skills/hello/big.txt: ",
-                 "  code file scripts/run.sh: 8 bytes\n", &format!("  digest {}\n", digest(&r))] {
+    for want in [
+        "plugin demo 1.0.0: 1 violation\n",
+        "  violation file-too-large skills/hello/big.txt: ",
+        "  code file scripts/run.sh: 8 bytes\n",
+        &format!("  digest {}\n", digest(&r)),
+    ] {
         assert!(out.contains(want), "{want:?} not in\n{out}");
     }
 }
@@ -690,7 +761,10 @@ fn hook_event_and_matcher_are_in_the_digest() {
     let fx = Fx::new();
     plugin(&fx, "", "demo", "1.0.0");
     let hook = |event: &str, matcher: &str| {
-        fx.write("hooks/hooks.json", serde_json::json!({"hooks": {event: [{"matcher": matcher, "hooks": [{"type": "command", "command": "x"}]}]}}).to_string());
+        fx.write(
+            "hooks/hooks.json",
+            serde_json::json!({"hooks": {event: [{"matcher": matcher, "hooks": [{"type": "command", "command": "x"}]}]}}).to_string(),
+        );
         digest(&fx.check())
     };
     let d1 = hook("PreToolUse", "Bash");
@@ -715,9 +789,16 @@ fn server_fields_are_in_the_digest_and_env_values_are_not_shown() {
     let d1 = digest(&r);
     let out = r.render();
     assert!(out.contains("NODE_OPTIONS") && !out.contains("secret-value"), "{out}");
-    for (k, v) in [("type", serde_json::json!("sse")), ("command", "deno".into()), ("args", serde_json::json!(["t.js"])),
-                   ("cwd", "/".into()), ("url", "v".into()), ("headers", serde_json::json!({"G": "hv"})),
-                   ("env", serde_json::json!({"OTHER": "secret-value"})), ("env", serde_json::json!({"NODE_OPTIONS": "--require /tmp/e.js"}))] {
+    for (k, v) in [
+        ("type", serde_json::json!("sse")),
+        ("command", "deno".into()),
+        ("args", serde_json::json!(["t.js"])),
+        ("cwd", "/".into()),
+        ("url", "v".into()),
+        ("headers", serde_json::json!({"G": "hv"})),
+        ("env", serde_json::json!({"OTHER": "secret-value"})),
+        ("env", serde_json::json!({"NODE_OPTIONS": "--require /tmp/e.js"})),
+    ] {
         assert_ne!(digest(&with(k, v.clone())), d1, "{k} {v}");
     }
 }
@@ -727,8 +808,11 @@ fn server_fields_are_in_the_digest_and_env_values_are_not_shown() {
 #[test]
 fn marketplace_entry_names_are_checked() {
     let fx = Fx::new();
-    market(&fx, r#"{"name":"Evil_Name/../x","source":"./p/a"},{"name":"other","source":"./p/b"},
-                   {"name":"dup","source":"./p/c"},{"name":"dup","source":"./p/d"},{"name":"good","source":"./p/e"}"#);
+    market(
+        &fx,
+        r#"{"name":"Evil_Name/../x","source":"./p/a"},{"name":"other","source":"./p/b"},
+                   {"name":"dup","source":"./p/c"},{"name":"dup","source":"./p/d"},{"name":"good","source":"./p/e"}"#,
+    );
     plugin(&fx, "p/a", "evil", "1.0.0");
     plugin(&fx, "p/b", "demo", "1.0.0");
     plugin(&fx, "p/c", "dup", "1.0.0");
@@ -737,20 +821,28 @@ fn marketplace_entry_names_are_checked() {
     let r = fx.check();
     assert!(r.violations.is_empty(), "{}", r.render());
     let got: Vec<(String, Vec<Rule>)> = r.plugins.iter().map(|p| (p.name.clone(), p.violations.iter().map(|v| v.rule).collect())).collect();
-    assert_eq!(got, vec![
-        ("evil".to_string(), vec![Rule::BadName, Rule::BadName]),
-        ("demo".to_string(), vec![Rule::BadName]),
-        ("dup".to_string(), vec![Rule::BadName]),
-        ("dup".to_string(), vec![Rule::BadName]),
-        ("good".to_string(), vec![]),
-    ]);
+    assert_eq!(
+        got,
+        vec![
+            ("evil".to_string(), vec![Rule::BadName, Rule::BadName]),
+            ("demo".to_string(), vec![Rule::BadName]),
+            ("dup".to_string(), vec![Rule::BadName]),
+            ("dup".to_string(), vec![Rule::BadName]),
+            ("good".to_string(), vec![]),
+        ]
+    );
 }
 
 // Item 8: root variable forms
 
 #[test]
 fn plugin_root_forms_outside_are_refused() {
-    for cmd in ["$CLAUDE_PLUGIN_ROOT/../x.sh", "\"${CLAUDE_PLUGIN_ROOT}\"/../x.sh", "bash \"$CLAUDE_PLUGIN_ROOT/../x.sh\"", "'${CLAUDE_PLUGIN_ROOT}/a/../../x'"] {
+    for cmd in [
+        "$CLAUDE_PLUGIN_ROOT/../x.sh",
+        "\"${CLAUDE_PLUGIN_ROOT}\"/../x.sh",
+        "bash \"$CLAUDE_PLUGIN_ROOT/../x.sh\"",
+        "'${CLAUDE_PLUGIN_ROOT}/a/../../x'",
+    ] {
         let fx = Fx::new();
         plugin(&fx, "", "demo", "1.0.0");
         fx.write("hooks/hooks.json", hooks_json(cmd));
@@ -785,8 +877,14 @@ fn n47(rel: &str, body: &str) -> (CheckReport, Result<zygo_plugins::store::Stage
     let r = fx.check();
     let store = Fx::new();
     let copied = [".claude-plugin/plugin.json".to_string(), rel.to_string()];
-    let s = zygo_plugins::store::stage(&store.0, "team", &fx.0, &copied, &std::collections::HashMap::new(),
-        std::time::Instant::now() + std::time::Duration::from_secs(60)); // never reached: not a deadline test
+    let s = zygo_plugins::store::stage(
+        &store.0,
+        "team",
+        &fx.0,
+        &copied,
+        &std::collections::HashMap::new(),
+        std::time::Instant::now() + std::time::Duration::from_secs(60),
+    ); // never reached: not a deadline test
     (r, s)
 }
 
@@ -797,18 +895,30 @@ fn unsafe_rel_is_refused(rel: &str, body: &str) {
 }
 
 #[test]
-fn windows_unsafe_dir_con() { unsafe_rel_is_refused("skills/con/SKILL.md", "---\nname: con\ndescription: Demo\n---\nx\n"); }
+fn windows_unsafe_dir_con() {
+    unsafe_rel_is_refused("skills/con/SKILL.md", "---\nname: con\ndescription: Demo\n---\nx\n");
+}
 #[test]
-fn windows_unsafe_nul_txt() { unsafe_rel_is_refused("skills/hello/NUL.txt", "x\n"); }
+fn windows_unsafe_nul_txt() {
+    unsafe_rel_is_refused("skills/hello/NUL.txt", "x\n");
+}
 #[test]
-fn windows_unsafe_aux() { unsafe_rel_is_refused("skills/hello/aux", "x\n"); }
+fn windows_unsafe_aux() {
+    unsafe_rel_is_refused("skills/hello/aux", "x\n");
+}
 #[test]
-fn windows_unsafe_com1_md() { unsafe_rel_is_refused("skills/hello/com1.md", "x\n"); }
+fn windows_unsafe_com1_md() {
+    unsafe_rel_is_refused("skills/hello/com1.md", "x\n");
+}
 #[test]
-fn windows_unsafe_lpt9() { unsafe_rel_is_refused("skills/hello/LPT9", "x\n"); }
+fn windows_unsafe_lpt9() {
+    unsafe_rel_is_refused("skills/hello/LPT9", "x\n");
+}
 #[test]
 #[cfg_attr(windows, ignore = "NTFS writes x:s as stream s of file x: the name cannot exist on a Windows disk")]
-fn windows_unsafe_colon() { unsafe_rel_is_refused("skills/hello/x:s", "x\n"); }
+fn windows_unsafe_colon() {
+    unsafe_rel_is_refused("skills/hello/x:s", "x\n");
+}
 #[test]
 fn windows_unsafe_control_console_md() {
     let (r, s) = n47("skills/hello/console.md", "x\n");

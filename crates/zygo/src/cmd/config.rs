@@ -1,15 +1,15 @@
 //! `zygo config show [--layer <name>] | check` (§6.1, §6.3, §17; workspace definition design R§10).
 
 use clap::{Parser, Subcommand};
-use zygo_config::keys::{self, resolve_with, SecretStore};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use zygo_config::check::{check_with, release_violations, RepositoryLoadout, PREVIEW_CLIENT};
+use zygo_config::keys::{self, resolve_with, SecretStore};
 use zygo_config::layers::seg;
 use zygo_config::repo_def::SystemGit;
-use zygo_config::check::{check_with, release_violations, RepositoryLoadout, PREVIEW_CLIENT};
 use zygo_config::{load, Config, KeyRef, Layer, LoadContext, Merged, Severity, Violation};
 use zygo_core::exit::ExitCode;
 use zygo_core::paths::Paths;
@@ -171,9 +171,7 @@ fn repository_of(state: &State) -> RepositoryLoadout {
         // `config check` calls `view`, not `here_in`, so it never gets `Slash`. The arm stays because the match names
         // every state (no wildcard): a new state must get a decision here. `Slash` is a state with no read.
         State::Slash => RepositoryLoadout::NotRead,
-        State::Absent | State::Invalid { .. } | State::NotApproved { .. } | State::Approved { workspace: false } => {
-            RepositoryLoadout::NotAdded
-        }
+        State::Absent | State::Invalid { .. } | State::NotApproved { .. } | State::Approved { workspace: false } => RepositoryLoadout::NotAdded,
     }
 }
 
@@ -188,7 +186,10 @@ pub fn run() -> i32 {
 /// `zygo config` with its inputs given: `env` reads the environment (the variables that `show` resolves, and the
 /// release gate's `ZYGO_PREVIEW_CLIENT`, K§6.2.7).
 fn run_in(
-    tokens: &[String], ctx: &LoadContext, s: &dyn SecretStore, env: &dyn Fn(&str) -> Option<OsString>,
+    tokens: &[String],
+    ctx: &LoadContext,
+    s: &dyn SecretStore,
+    env: &dyn Fn(&str) -> Option<OsString>,
     team: &dyn Fn() -> anyhow::Result<Option<toml::Table>>,
 ) -> i32 {
     let args = match parse(tokens) {
@@ -212,10 +213,12 @@ fn run_in(
         },
         Sub::Check => Which::All,
     };
-    let loaded = |c: &LoadContext| load(c).map_err(|e| {
-        super::print_err(&format!("zygo config: {e}\n"));
-        ExitCode::ConfigInvalid as i32
-    });
+    let loaded = |c: &LoadContext| {
+        load(c).map_err(|e| {
+            super::print_err(&format!("zygo config: {e}\n"));
+            ExitCode::ConfigInvalid as i32
+        })
+    };
     let local = match loaded(ctx) {
         Ok(m) => m,
         Err(code) => return code,
@@ -281,11 +284,9 @@ fn run_in(
             // R§10 `config check`: an invalid definition is one warning, so the exit status stays that of the config;
             // an unread one is its line on stderr; the other states print nothing here.
             match &v.state {
-                State::Invalid { why, .. } => violations.push(Violation {
-                    severity: Severity::Warning,
-                    path: "workspace files".into(),
-                    message: why.clone(),
-                }),
+                State::Invalid { why, .. } => {
+                    violations.push(Violation { severity: Severity::Warning, path: "workspace files".into(), message: why.clone() })
+                }
                 State::Unread => {
                     if let Some(line) = &v.line {
                         super::print_err(&format!("{line}\n"));
@@ -300,7 +301,11 @@ fn run_in(
                 let tag = if v.severity == Severity::Error { "error" } else { "warning" };
                 super::print_out(&format!("{tag}: {}\n", zygo_core::esc(&v.to_string())));
             }
-            if violations.iter().any(|v| v.severity == Severity::Error) { ExitCode::ConfigInvalid as i32 } else { 0 }
+            if violations.iter().any(|v| v.severity == Severity::Error) {
+                ExitCode::ConfigInvalid as i32
+            } else {
+                0
+            }
         }
     }
 }
@@ -375,9 +380,11 @@ key = "keychain:acme"
         let (_d, _, m) = merged_fixture();
         let s = MemStore::new();
         let mut err = Vec::new();
-        assert!(render_show(&m, Which::All, &s, &no_env, &mut err, &PaneBase { main_root: _d.path().to_path_buf(), worktrees: vec![] }).contains("\"keychain:acme\" <unset>"));
+        assert!(render_show(&m, Which::All, &s, &no_env, &mut err, &PaneBase { main_root: _d.path().to_path_buf(), worktrees: vec![] })
+            .contains("\"keychain:acme\" <unset>"));
         s.set("acme", &Secret::new(format!("c-{}", ulid::Ulid::generate()))).unwrap();
-        assert!(render_show(&m, Which::All, &s, &no_env, &mut err, &PaneBase { main_root: _d.path().to_path_buf(), worktrees: vec![] }).contains("\"keychain:acme\" <set>"));
+        assert!(render_show(&m, Which::All, &s, &no_env, &mut err, &PaneBase { main_root: _d.path().to_path_buf(), worktrees: vec![] })
+            .contains("\"keychain:acme\" <set>"));
         assert!(err.is_empty());
     }
 
@@ -390,7 +397,8 @@ key = "keychain:acme"
         let m = load(&LoadContext { paths, repo: None, team: None }).unwrap();
         let mut err = Vec::new();
         for layer in [Which::All, Which::Layer(Layer::User)] {
-            let out = render_show(&m, layer, &MemStore::new(), &no_env, &mut err, &PaneBase { main_root: _d.path().to_path_buf(), worktrees: vec![] });
+            let out =
+                render_show(&m, layer, &MemStore::new(), &no_env, &mut err, &PaneBase { main_root: _d.path().to_path_buf(), worktrees: vec![] });
             assert!(out.contains("marketplace.a.source = \"git+https://h.example/o/r.git\"  # user\n"), "{out}");
             assert!(out.contains("marketplace.b.source = \"https://h.example/o/r\"  # user\n"), "{out}");
             assert!(!out.contains(&t), "{out}");
@@ -433,17 +441,34 @@ key = "keychain:acme"
         };
         let ctx = LoadContext { paths, repo: None, team: None };
         let toks = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(run_in(&toks(&["show", "--layer", "bogus"]), &ctx, &MemStore::new(), &|_| None, &|| unreachable!("the team is read after the layer check and the local load")), ExitCode::Usage as i32);
-        assert_eq!(run_in(&toks(&["show"]), &ctx, &MemStore::new(), &|_| None, &|| unreachable!("the team is read after the layer check and the local load")), ExitCode::ConfigInvalid as i32);
+        assert_eq!(
+            run_in(&toks(&["show", "--layer", "bogus"]), &ctx, &MemStore::new(), &|_| None, &|| unreachable!(
+                "the team is read after the layer check and the local load"
+            )),
+            ExitCode::Usage as i32
+        );
+        assert_eq!(
+            run_in(&toks(&["show"]), &ctx, &MemStore::new(), &|_| None, &|| unreachable!(
+                "the team is read after the layer check and the local load"
+            )),
+            ExitCode::ConfigInvalid as i32
+        );
     }
-
 
     struct Failing;
     impl SecretStore for Failing {
-        fn backend(&self) -> zygo_config::keys::Backend { zygo_config::keys::Backend::File }
-        fn get(&self, _: &str) -> anyhow::Result<Option<Secret>> { anyhow::bail!("boom\u{1b}[2K\nzygo config: forged") }
-        fn set(&self, _: &str, _: &Secret) -> anyhow::Result<zygo_config::keys::Backend> { anyhow::bail!("unused") }
-        fn delete(&self, _: &str) -> anyhow::Result<bool> { anyhow::bail!("unused") }
+        fn backend(&self) -> zygo_config::keys::Backend {
+            zygo_config::keys::Backend::File
+        }
+        fn get(&self, _: &str) -> anyhow::Result<Option<Secret>> {
+            anyhow::bail!("boom\u{1b}[2K\nzygo config: forged")
+        }
+        fn set(&self, _: &str, _: &Secret) -> anyhow::Result<zygo_config::keys::Backend> {
+            anyhow::bail!("unused")
+        }
+        fn delete(&self, _: &str) -> anyhow::Result<bool> {
+            anyhow::bail!("unused")
+        }
     }
 
     #[test]

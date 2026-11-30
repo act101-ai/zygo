@@ -12,8 +12,7 @@ use crate::schema::{kinds_where, or_list, takes_pool};
 static MEMBER_KIND: LazyLock<String> = LazyLock::new(|| format!("must be {}", or_list(&kinds_where(|_| true))));
 
 /// The refusal of `pool` on a member whose client takes no pool directory (R§9.5).
-static POOL_KIND: LazyLock<String> =
-    LazyLock::new(|| format!("only a {} member can take a pool directory", or_list(&kinds_where(takes_pool))));
+static POOL_KIND: LazyLock<String> = LazyLock::new(|| format!("only a {} member can take a pool directory", or_list(&kinds_where(takes_pool))));
 
 /// The parsed, valid workspace definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,8 +48,7 @@ pub struct RepoProfile {
 
 const NOT_ALLOWED: &str = "not allowed in a repository file";
 const LAYOUTS: [&str; 5] = ["even-horizontal", "even-vertical", "main-horizontal", "main-vertical", "tiled"];
-const LAYOUT_REASON: &str =
-    "must be one of even-horizontal, even-vertical, main-horizontal, main-vertical, tiled";
+const LAYOUT_REASON: &str = "must be one of even-horizontal, even-vertical, main-horizontal, main-vertical, tiled";
 const ROLE_REASON: &str = "a role name must be 1-32 of [a-z0-9-]";
 const MEMBERS_MAX: usize = 32;
 const ENTRIES_MAX: usize = 16;
@@ -88,8 +86,7 @@ pub fn parse(files: &Files) -> Result<Definition, String> {
 /// The file's bytes as a TOML table; a syntax error keeps only its message and position (R-C7).
 fn text_of(path: &str, bytes: &[u8]) -> Result<Table, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| format!("{path}: not UTF-8"))?;
-    text.parse::<Table>()
-        .map_err(|e| format!("{path}: {}", crate::repo_file::syntax_error(text, e.message(), e.span())))
+    text.parse::<Table>().map_err(|e| format!("{path}: {}", crate::repo_file::syntax_error(text, e.message(), e.span())))
 }
 
 fn workspace(t: &Table) -> Result<WorkspaceFile, Violation> {

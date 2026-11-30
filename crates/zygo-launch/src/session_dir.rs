@@ -116,7 +116,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_lock_error_other_than_held_is_logged_and_the_launch_goes_on() { // V3 (round 4)
+    fn a_lock_error_other_than_held_is_logged_and_the_launch_goes_on() {
+        // V3 (round 4)
         let d = tempfile::tempdir().unwrap();
         let sd = SessionDir::new(d.path().to_path_buf());
         let no_locks = std::io::Error::other("no locks on this file system"); // as ENOLCK
@@ -233,9 +234,16 @@ mod tests {
     fn a_dropped_launcher_pid_lock_leaves_the_session_dead_while_a_spawning_child_holds_a_copy() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
-        let paths = Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-            sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-            plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") };
+        let paths = Paths {
+            config_file: p.join("config.toml"),
+            cache_dir: p.join("cache"),
+            data_dir: p.join("data"),
+            sessions_dir: p.join("cache/sessions"),
+            marketplaces_dir: p.join("cache/marketplaces"),
+            plugin_store: p.join("data/plugins"),
+            approvals_file: p.join("data/approvals.toml"),
+            usage_db: p.join("data/usage.db"),
+        };
         let (sd, pid) = open(&paths, "S1", "tok", &Url::parse("http://127.0.0.1:1/").unwrap()).unwrap();
         assert!(zygo_core::session_dir::live(&sd.root), "open must hold the pid lock");
         let w = ExecWindow::open(&[]);

@@ -12,8 +12,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{advance, blob, commit_tree, git, git_in, live, plain, shared_world, tip_file, tree_literally, ForgetClock, Machine,
-    Remote, World, ALICE, BOB, WS_ID};
+use common::{
+    advance, blob, commit_tree, git, git_in, live, plain, shared_world, tip_file, tree_literally, ForgetClock, Machine, Remote, World, ALICE, BOB,
+    WS_ID,
+};
 use serde_json::{json, Value};
 use ulid::Ulid;
 use zygo_config::{Config, LoadContext, MailConfig, SyncOff};
@@ -36,10 +38,14 @@ static SPAWNS: RwLock<()> = RwLock::new(());
 
 /// The guard of a test that takes the sync lock in child mode, retakes it after a mark, takes it itself, or steps the
 /// injected clock while it waits for it.
-fn exclusive() -> RwLockWriteGuard<'static, ()> { SPAWNS.write().unwrap_or_else(|e| e.into_inner()) }
+fn exclusive() -> RwLockWriteGuard<'static, ()> {
+    SPAWNS.write().unwrap_or_else(|e| e.into_inner())
+}
 
 /// The guard of every other test: it may spawn while others of its kind run.
-fn shared() -> RwLockReadGuard<'static, ()> { SPAWNS.read().unwrap_or_else(|e| e.into_inner()) }
+fn shared() -> RwLockReadGuard<'static, ()> {
+    SPAWNS.read().unwrap_or_else(|e| e.into_inner())
+}
 
 /// 2023-11-14T22:13:20Z.
 const T0: u64 = 1_700_000_000;
@@ -48,45 +54,72 @@ const BRANCH: &str = "zygo/mail";
 /// The injected clock: `now()` gives `UNIX_EPOCH + secs`, then adds `step` seconds (0: a fixed clock).
 struct Clock(Arc<AtomicU64>, u64);
 impl Clock {
-    fn at(secs: u64) -> Clock { Clock(Arc::new(AtomicU64::new(secs)), 0) }
-    fn stepping(secs: u64, step: u64) -> Clock { Clock(Arc::new(AtomicU64::new(secs)), step) }
+    fn at(secs: u64) -> Clock {
+        Clock(Arc::new(AtomicU64::new(secs)), 0)
+    }
+    fn stepping(secs: u64, step: u64) -> Clock {
+        Clock(Arc::new(AtomicU64::new(secs)), step)
+    }
 }
 impl env::Clock for Clock {
-    fn now(&self) -> SystemTime { UNIX_EPOCH + Duration::from_secs(self.0.fetch_add(self.1, Ordering::SeqCst)) }
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(self.0.fetch_add(self.1, Ordering::SeqCst))
+    }
 }
 
 /// The injected public probe.
 struct Says(Verdict);
 impl env::Probe for Says {
-    fn probe(&self, _: &str) -> Verdict { self.0.clone() }
+    fn probe(&self, _: &str) -> Verdict {
+        self.0.clone()
+    }
 }
 
 type HookFn = Box<dyn FnMut(&'static str) -> Result<(), Crash> + Send>;
 /// The test seam: a closure called at each named point.
 struct Hook(Mutex<HookFn>);
 impl Hook {
-    fn none() -> Hook { Hook::new(|_| Ok(())) }
-    fn new(f: impl FnMut(&'static str) -> Result<(), Crash> + Send + 'static) -> Hook { Hook(Mutex::new(Box::new(f))) }
+    fn none() -> Hook {
+        Hook::new(|_| Ok(()))
+    }
+    fn new(f: impl FnMut(&'static str) -> Result<(), Crash> + Send + 'static) -> Hook {
+        Hook(Mutex::new(Box::new(f)))
+    }
     /// `Err(Crash(point))` at the first call at `point`.
     fn crash_at(point: &'static str) -> Hook {
         let mut done = false;
-        Hook::new(move |p| if p == point && !done { done = true; Err(Crash(p)) } else { Ok(()) })
+        Hook::new(move |p| {
+            if p == point && !done {
+                done = true;
+                Err(Crash(p))
+            } else {
+                Ok(())
+            }
+        })
     }
 }
 impl Seam for Hook {
-    fn at(&self, p: &'static str) -> Result<(), Crash> { (self.0.lock().unwrap())(p) }
+    fn at(&self, p: &'static str) -> Result<(), Crash> {
+        (self.0.lock().unwrap())(p)
+    }
 }
 
 struct NoSpawn;
 impl Spawner for NoSpawn {
-    fn spawn_sync(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The idle rule of a wake: fixed, with the clock of the sync.
 struct Idle(bool, SystemTime);
 impl IdleProbe for Idle {
-    fn idle(&self, _: &Path) -> bool { self.0 }
-    fn now(&self) -> SystemTime { self.1 }
+    fn idle(&self, _: &Path) -> bool {
+        self.0
+    }
+    fn now(&self) -> SystemTime {
+        self.1
+    }
 }
 
 type Typed = Arc<Mutex<Vec<(String, String)>>>;
@@ -97,40 +130,94 @@ struct StubMux {
     typed: Typed,
 }
 impl Multiplexer for StubMux {
-    fn socket(&self) -> Option<&Path> { None }
-    fn version(&self) -> Result<(u32, u32), MuxError> { unreachable!() }
-    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> { unreachable!() }
-    fn session_exists(&self, _: &str) -> SessionAnswer { unreachable!() }
-    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> { unreachable!() }
-    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> { unreachable!() }
-    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn show_session_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> { Ok(Some(WS_ID.into())) }
-    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> { unreachable!() }
-    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> { unreachable!() }
-    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> { unreachable!() }
-    fn select_pane(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn zoom(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
+    fn socket(&self) -> Option<&Path> {
+        None
+    }
+    fn version(&self) -> Result<(u32, u32), MuxError> {
+        unreachable!()
+    }
+    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> {
+        unreachable!()
+    }
+    fn session_exists(&self, _: &str) -> SessionAnswer {
+        unreachable!()
+    }
+    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> {
+        unreachable!()
+    }
+    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn show_session_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> {
+        Ok(Some(WS_ID.into()))
+    }
+    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> {
+        unreachable!()
+    }
+    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> {
+        unreachable!()
+    }
+    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn select_pane(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn zoom(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
     fn list_panes(&self, _: &str) -> Result<Vec<String>, MuxError> {
         Ok(vec![format!("0|w|1|l|80|24|1|0|%3|0|1|{}|/srv/app", self.key)])
     }
-    fn show_pane_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> { Ok(Some(self.key.clone())) }
-    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> { unreachable!() }
-    fn kill_session(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn attach(&self, _: &str) -> Result<i32, MuxError> { unreachable!() }
-    fn switch_client(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
+    fn show_pane_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> {
+        Ok(Some(self.key.clone()))
+    }
+    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> {
+        unreachable!()
+    }
+    fn kill_session(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn attach(&self, _: &str) -> Result<i32, MuxError> {
+        unreachable!()
+    }
+    fn switch_client(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
     fn send_keys_literal(&self, pane: &str, text: &str) -> Result<(), MuxError> {
         self.typed.lock().unwrap().push((pane.to_string(), text.to_string()));
         Ok(())
     }
-    fn send_enter(&self, _: &str) -> Result<(), MuxError> { Ok(()) }
+    fn send_enter(&self, _: &str) -> Result<(), MuxError> {
+        Ok(())
+    }
 }
 
 /// The wake seam: the M§7.3 wake of each key through a [`StubMux`] and a fixed idle rule.
@@ -139,7 +226,9 @@ struct StubWake {
     typed: Typed,
 }
 impl StubWake {
-    fn busy() -> StubWake { StubWake { idle: false, typed: Typed::default() } }
+    fn busy() -> StubWake {
+        StubWake { idle: false, typed: Typed::default() }
+    }
 }
 impl Wake for StubWake {
     fn wake(&self, paths: &Paths, ws: &Workspace, keys: &[String], cfg: &MailConfig, now: SystemTime) {
@@ -163,11 +252,19 @@ fn env(m: &Machine, seam: Hook, clock: Clock, probe: Verdict, wake: StubWake, po
 }
 
 /// The default policy with an hour of budget: the secret pass never times out under machine load.
-fn far_policy() -> DeadlinePolicy { DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() } }
+fn far_policy() -> DeadlinePolicy {
+    DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() }
+}
 
-fn plain_env(m: &Machine) -> Env { env(m, Hook::none(), Clock::at(T0), Verdict::Local, StubWake::busy(), far_policy()) }
-fn hook_env(m: &Machine, h: Hook) -> Env { env(m, h, Clock::at(T0), Verdict::Local, StubWake::busy(), far_policy()) }
-fn sync(m: &Machine) -> zygo_mail_sync::sync::Report { run(&plain_env(m), WS_ID, Mode::Cli).unwrap() }
+fn plain_env(m: &Machine) -> Env {
+    env(m, Hook::none(), Clock::at(T0), Verdict::Local, StubWake::busy(), far_policy())
+}
+fn hook_env(m: &Machine, h: Hook) -> Env {
+    env(m, h, Clock::at(T0), Verdict::Local, StubWake::busy(), far_policy())
+}
+fn sync(m: &Machine) -> zygo_mail_sync::sync::Report {
+    run(&plain_env(m), WS_ID, Mode::Cli).unwrap()
+}
 
 /// The `imported` array of the ack file `path` at the tip; empty when absent.
 fn imported(r: &Remote, path: &str) -> BTreeSet<String> {
@@ -187,7 +284,9 @@ fn new_messages(m: &Machine, key: &str) -> Vec<Value> {
     d.map(|e| serde_json::from_slice(&fs::read(e.unwrap().path()).unwrap()).unwrap()).collect()
 }
 
-fn new_count(m: &Machine, key: &str) -> usize { new_messages(m, key).len() }
+fn new_count(m: &Machine, key: &str) -> usize {
+    new_messages(m, key).len()
+}
 
 /// One message from member `from` to `to.0@to.1` through the send path of MS-9, at `secs`.
 fn send_at(m: &Machine, from: &str, to: (&str, &str), body: &str, secs: u64) -> Ulid {
@@ -203,9 +302,19 @@ fn config(m: &Machine) -> Config {
 fn send_with(m: &Machine, cfg: &Config, from: &str, to: (&str, &str), body: &str, secs: u64) -> Ulid {
     let s = zygo_config::sync_for(&cfg, "app");
     let to = Address { name: to.0.into(), host: to.1.into() };
-    zygo_mail_sync::outbox::send_remote_with(&m.sp(), s.as_ref(), Some(from), &to, "status", body, &cfg.redaction,
-        &m.root, UNIX_EPOCH + Duration::from_secs(secs), &far_policy())
-        .unwrap()
+    zygo_mail_sync::outbox::send_remote_with(
+        &m.sp(),
+        s.as_ref(),
+        Some(from),
+        &to,
+        "status",
+        body,
+        &cfg.redaction,
+        &m.root,
+        UNIX_EPOCH + Duration::from_secs(secs),
+        &far_policy(),
+    )
+    .unwrap()
 }
 
 /// [`send_at`] at `T0` plus a counter of this process, so the ULIDs of two sends differ in time.
@@ -272,16 +381,20 @@ fn edit_tip(r: &Remote, adds: &[(&str, &[u8])], removes: &[&str]) {
         let ids: Vec<&str> = ids.lines().collect();
         assert_eq!(ids.len(), adds.len());
         let info: String = adds.iter().zip(&ids).map(|((path, _), b)| format!("100644 {b}\t{path}\n")).collect();
-        let mut ch = plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--add", "--index-info"])
-            .stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut ch = plain(&r.bare)
+            .env("GIT_INDEX_FILE", &idx)
+            .args(["update-index", "--add", "--index-info"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
         ch.stdin.take().unwrap().write_all(info.as_bytes()).unwrap();
         assert!(ch.wait().unwrap().success());
     }
     if !removes.is_empty() {
         // Mode 0 removes the entry; `--force-remove` needs a work tree, which a bare repository has not.
         let info: String = removes.iter().map(|p| format!("0 {}\t{p}\n", "0".repeat(40))).collect();
-        let mut ch = plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--index-info"])
-            .stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut ch =
+            plain(&r.bare).env("GIT_INDEX_FILE", &idx).args(["update-index", "--index-info"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
         ch.stdin.take().unwrap().write_all(info.as_bytes()).unwrap();
         assert!(ch.wait().unwrap().success());
     }
@@ -293,10 +406,7 @@ fn edit_tip(r: &Remote, adds: &[(&str, &[u8])], removes: &[&str]) {
 #[test]
 fn spec_values() {
     let _g = shared();
-    assert_eq!(
-        (PASS_DEADLINE, MAX_ATTEMPTS, OUTBOX_CAP, LOCK_WAIT),
-        (Duration::from_secs(120), 5, 1000, Duration::from_secs(30))
-    );
+    assert_eq!((PASS_DEADLINE, MAX_ATTEMPTS, OUTBOX_CAP, LOCK_WAIT), (Duration::from_secs(120), 5, 1000, Duration::from_secs(30)));
     let stop = SyncError::Stopped { line: "x".into(), check: "push" };
     for (e, child, cli) in [(SyncError::Off(SyncOff::NotOn), 0, 1), (SyncError::Busy, 0, 1), (stop, 1, 1)] {
         assert_eq!((e.exit_code(Mode::Child), e.exit_code(Mode::Cli)), (child, cli));
@@ -359,8 +469,8 @@ fn pass_deadline_seam_bounds_the_pass() {
     assert_eq!(e, SyncError::Stopped { line: "zygo: mail sync stopped (deadline); the outbox is kept".into(), check: "deadline" });
     assert_eq!(git(&r.bare, &["rev-parse", &format!("refs/heads/{BRANCH}")]), tip_mid);
     assert!(a.sp().outbox.join(format!("{id_mid}.json")).is_file());
-    let rep = run_with_deadline(&jump(T0, T0 + MID.as_secs() - 1), WS_ID, Mode::Cli, &Opts::default(), MID)
-        .expect("the seam stopped before its deadline");
+    let rep =
+        run_with_deadline(&jump(T0, T0 + MID.as_secs() - 1), WS_ID, Mode::Cli, &Opts::default(), MID).expect("the seam stopped before its deadline");
     assert_eq!(rep.pushed, 1);
     assert!(tip_file(&r, BRANCH, &format!("bob@b/{id_mid}.json")).is_some());
     assert!(!a.sp().outbox.join(format!("{id_mid}.json")).exists());
@@ -375,8 +485,8 @@ fn pass_deadline_seam_bounds_the_pass() {
     // FX-26 re-plan 2 review round 2 F2: the lower bound. With the injected clock at `T0 + PASS_DEADLINE - 1 s` at
     // the `pass_end` check, `run_with` does not stop (`deadline`): the pass pushes the kept message. So `run_with`'s
     // pass deadline is `PASS_DEADLINE`, not less and (above) not more.
-    let rep = run_with(&jump(T0, T0 + PASS_DEADLINE.as_secs() - 1), WS_ID, Mode::Cli, &Opts::default())
-        .expect("run_with stopped before PASS_DEADLINE");
+    let rep =
+        run_with(&jump(T0, T0 + PASS_DEADLINE.as_secs() - 1), WS_ID, Mode::Cli, &Opts::default()).expect("run_with stopped before PASS_DEADLINE");
     assert_eq!(rep.pushed, 1);
     assert!(tip_file(&r, BRANCH, &format!("bob@b/{id3}.json")).is_some());
     assert!(!a.sp().outbox.join(format!("{id3}.json")).exists());
@@ -415,9 +525,8 @@ struct Snap {
 }
 
 fn snap(root: &Path) -> Snap {
-    let packs = fs::read_dir(root.join(".git/objects/pack"))
-        .map(|d| d.map(|e| e.unwrap().file_name().into_string().unwrap()).collect())
-        .unwrap_or_default();
+    let packs =
+        fs::read_dir(root.join(".git/objects/pack")).map(|d| d.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()).unwrap_or_default();
     Snap {
         head: git(root, &["rev-parse", "HEAD"]),
         branches: git(root, &["for-each-ref", "refs/heads"]),
@@ -431,8 +540,7 @@ fn snap(root: &Path) -> Snap {
 
 /// The count of `.pack` files of the repository at `root`.
 fn pack_count(root: &Path) -> usize {
-    fs::read_dir(root.join(".git/objects/pack")).unwrap()
-        .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".pack")).count()
+    fs::read_dir(root.join(".git/objects/pack")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".pack")).count()
 }
 
 /// SP6 setup (MS-25 review F1): a user commit packed into a second pack beside the clone's one, then `gc.auto = 1`,
@@ -443,8 +551,7 @@ fn gc_due(root: &Path) {
     git(root, &["add", "work.txt"]);
     git(root, &["-c", "gc.auto=0", "commit", "-q", "-m", "work"]);
     git(root, &["-c", "gc.auto=0", "repack", "-q", "-d"]);
-    for (k, v) in [("gc.auto", "1"), ("gc.autoPackLimit", "1"), ("gc.autoDetach", "false"),
-        ("maintenance.autoDetach", "false")] {
+    for (k, v) in [("gc.auto", "1"), ("gc.autoPackLimit", "1"), ("gc.autoDetach", "false"), ("maintenance.autoDetach", "false")] {
         git(root, &["config", k, v]);
     }
     assert_eq!(pack_count(root), 2);
@@ -510,8 +617,7 @@ fn copied_world_hits_the_public_check_cache_as_a_fresh_world() {
         let before = load(&a.sp()).unwrap().public.unwrap_or_else(|| panic!("{label}: no public cache"));
         assert_eq!((before.url_sha256.clone(), before.verdict.as_str(), before.at), (vec![url_key(&r.url)], "local", T0), "{label}");
         // Under 1 h later: a hit returns the cached verdict and writes nothing; a miss would save `at` = T0 + 60.
-        run(&env(a, Hook::none(), Clock::at(T0 + 60), Verdict::Local, StubWake::busy(), far_policy()), WS_ID, Mode::Cli)
-            .unwrap();
+        run(&env(a, Hook::none(), Clock::at(T0 + 60), Verdict::Local, StubWake::busy(), far_policy()), WS_ID, Mode::Cli).unwrap();
         let after = load(&a.sp()).unwrap().public.unwrap();
         assert_eq!((after.url_sha256, after.at), (before.url_sha256, T0), "{label}: the pass missed the public cache");
     }
@@ -731,7 +837,12 @@ fn secret_found_at_commit_is_refused_with_a_notice() {
     let n = notes.iter().find(|m| m["from"] == "zygo").unwrap();
     assert_eq!(n["to"], "alice");
     assert_eq!(n["subject"], format!("not sent: {id}"));
-    assert_eq!(n["body"], format!("zygo did not send message {id} to bob@b: it holds a secret (ship_word). The message is kept on this machine in mail/outbox/refused/."));
+    assert_eq!(
+        n["body"],
+        format!(
+            "zygo did not send message {id} to bob@b: it holds a secret (ship_word). The message is kept on this machine in mail/outbox/refused/."
+        )
+    );
 }
 
 #[test] // S§19 #5
@@ -792,8 +903,7 @@ fn outbox_cap_is_1000_per_pass() {
 }
 
 /// A hook that counts the calls at each point in `counts`, then runs `f`.
-fn counting(counts: Arc<Mutex<BTreeMap<&'static str, usize>>>, mut f: impl FnMut(&'static str, usize) + Send + 'static)
-    -> Hook {
+fn counting(counts: Arc<Mutex<BTreeMap<&'static str, usize>>>, mut f: impl FnMut(&'static str, usize) + Send + 'static) -> Hook {
     Hook::new(move |p| {
         let n = {
             let mut c = counts.lock().unwrap();
@@ -854,8 +964,7 @@ fn public_remote_stops_before_any_fetch() {
     let (r, a) = one();
     git(&a.root, &["remote", "set-url", "--push", "origin", "https://example.invalid/r.git"]);
     let refs0 = git(&r.bare, &["for-each-ref"]);
-    let e = run(&env(&a, Hook::none(), Clock::at(T0), Verdict::Public, StubWake::busy(), far_policy()), WS_ID, Mode::Cli)
-        .unwrap_err();
+    let e = run(&env(&a, Hook::none(), Clock::at(T0), Verdict::Public, StubWake::busy(), far_policy()), WS_ID, Mode::Cli).unwrap_err();
     assert_eq!(e, SyncError::Stopped { line: "zygo: the remote can be read without a login; mail sync refused".into(), check: "public" });
     assert_eq!(e.exit_code(Mode::Cli), 1);
     assert_eq!(git(&r.bare, &["for-each-ref"]), refs0);
@@ -971,8 +1080,7 @@ fn split_flag_stops_the_prune() {
 
 /// A valid message file for `bob@b` from `alice@a`, named by `id`.
 fn bob_message(id: Ulid) -> Vec<u8> {
-    format!(r#"{{"version":1,"id":"{id}","from":"alice@a","to":"bob@b","sent_at":"2026-11-25T10:00:00Z","subject":"s","body":"b"}}"#)
-        .into_bytes()
+    format!(r#"{{"version":1,"id":"{id}","from":"alice@a","to":"bob@b","sent_at":"2026-11-25T10:00:00Z","subject":"s","body":"b"}}"#).into_bytes()
 }
 
 /// `n` messages for `bob@b` put on the tip, with ULID time `secs` and random parts `from..from + n`.
@@ -1102,7 +1210,9 @@ const FORGOTTEN: &str = "zygo: the workspace was forgotten; nothing synced";
 fn after_gate(f: impl FnOnce() + Send + 'static) -> Hook {
     let f = Mutex::new(Some(f));
     counting(Arc::default(), move |p, _| {
-        if p == "after_gate" && let Some(f) = f.lock().unwrap().take() {
+        if p == "after_gate"
+            && let Some(f) = f.lock().unwrap().take()
+        {
             f();
         }
     })
@@ -1141,11 +1251,13 @@ fn sync_whose_record_was_made_again_after_the_gate_stops_as_forgotten() {
                 fs::remove_dir_all(&gone).unwrap();
                 a2.workspace(&[(ALICE, "alice")]);
                 if rename {
-                    Store::open(&a2.paths, WS_ID).update(Duration::from_secs(10), &mut |ws| {
-                        ws.name = "other".into();
-                        ws.tmux_session = "zygo-other".into();
-                        Ok(())
-                    }).unwrap();
+                    Store::open(&a2.paths, WS_ID)
+                        .update(Duration::from_secs(10), &mut |ws| {
+                            ws.name = "other".into();
+                            ws.tmux_session = "zygo-other".into();
+                            Ok(())
+                        })
+                        .unwrap();
                 }
             });
             let r = run(&hook_env(&a, h), WS_ID, mode);
@@ -1166,11 +1278,13 @@ fn sync_whose_record_phase_changed_after_the_gate_runs() {
     let a = Arc::new(a);
     let a2 = a.clone();
     let h = after_gate(move || {
-        Store::open(&a2.paths, WS_ID).update(Duration::from_secs(10), &mut |ws| {
-            ws.phase = Phase::Down;
-            ws.snapshot_seq += 1;
-            Ok(())
-        }).unwrap();
+        Store::open(&a2.paths, WS_ID)
+            .update(Duration::from_secs(10), &mut |ws| {
+                ws.phase = Phase::Down;
+                ws.snapshot_seq += 1;
+                Ok(())
+            })
+            .unwrap();
     });
     assert_eq!(run(&hook_env(&a, h), WS_ID, Mode::Cli).unwrap().passes, 1);
 }
@@ -1444,7 +1558,7 @@ fn lock_failure_is_logged_for_a_child() {
 }
 
 #[test] // FX-24 review R3 F2 (c), S§8.3 step 3, S§7.6 step 1: a FIFO at mail/sync/lock is never taken as the lock: the
-// sync refuses with the lock stop and runs no pass
+        // sync refuses with the lock stop and runs no pass
 fn fifo_at_the_sync_lock_is_the_lock_stop_and_no_pass_runs() {
     let _g = exclusive();
     let (r, a, _b) = pair();
@@ -1536,10 +1650,12 @@ fn deadline_mid_outbox_stops_and_keeps_the_outbox() {
 /// `n` members `(pane key, name)`: keys `k` + 8 base-32 letters of `i`, names `m<i>`.
 fn many_members(n: usize) -> Vec<(String, String)> {
     const B32: &[u8] = b"abcdefghijklmnopqrstuvwxyz234567";
-    (0..n).map(|i| {
-        let key: String = (0..8).map(|d| B32[(i >> (5 * (7 - d))) & 31] as char).collect();
-        (format!("k{key}"), format!("m{i}"))
-    }).collect()
+    (0..n)
+        .map(|i| {
+            let key: String = (0..8).map(|d| B32[(i >> (5 * (7 - d))) & 31] as char).collect();
+            (format!("k{key}"), format!("m{i}"))
+        })
+        .collect()
 }
 
 #[test] // R7 (review F8), O3, MS-6 review note
@@ -1592,8 +1708,8 @@ fn stop_without_the_lock_writes_no_state() {
 fn every_test_holds_the_spawn_guard() {
     let _g = shared();
     // Tests that never reach the lock: a child run that ends at the gate, or exit codes only.
-    const NO_LOCK: [&str; 4] = ["spec_values", "no_host_is_no_sync", "missing_workspace_record_is_a_gate_failure",
-        "config_that_does_not_load_is_a_gate_failure"];
+    const NO_LOCK: [&str; 4] =
+        ["spec_values", "no_host_is_no_sync", "missing_workspace_record_is_a_gate_failure", "config_that_does_not_load_is_a_gate_failure"];
     let src = include_str!("sync_pass.rs");
     let tests: Vec<&str> = src.split("\n#[test]").skip(1).collect();
     assert!(tests.len() > 30);
@@ -1639,8 +1755,7 @@ fn notice_that_cannot_take_mail_lock_keeps_the_message_for_the_next_pass() {
     a.config(Some("a"), "[[redaction.pattern]]\nid = \"ship_word\"\npattern = \"zz-forbidden-zz\"\naction = \"redact\"\ndescription = \"d\"\n");
     let held = {
         use std::os::unix::fs::OpenOptionsExt;
-        let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600)
-            .open(a.sp().mail.join("lock")).unwrap();
+        let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(a.sp().mail.join("lock")).unwrap();
         fs4::FileExt::try_lock(&f).unwrap();
         f
     };
@@ -1698,7 +1813,7 @@ fn import_delivers_and_wakes_by_the_read_under_the_lock() {
 }
 
 #[test] // FX-24 review F2, R2 F5, S§8.6, S§10.1: the notice goes to the sender's key of the pass's first read, and wakes
-// it from the read under the lock (here: a new session of the same member, live only in that read)
+        // it from the read under the lock (here: a new session of the same member, live only in that read)
 fn notice_wakes_the_sender_from_the_read_under_the_lock() {
     let _g = exclusive();
     let (_r, a, _b) = pair();
@@ -1748,7 +1863,10 @@ fn notice_to_a_full_sender_inbox_moves_the_message_to_refused() {
     let _g = exclusive();
     let (r, a, _b) = pair();
     let id = send(&a, "alice", ("bob", "b"), "say zz-forbidden-zz now");
-    a.config(Some("a\"\nmax_unread = 2\n#"), "[[redaction.pattern]]\nid = \"ship_word\"\npattern = \"zz-forbidden-zz\"\naction = \"redact\"\ndescription = \"d\"\n");
+    a.config(
+        Some("a\"\nmax_unread = 2\n#"),
+        "[[redaction.pattern]]\nid = \"ship_word\"\npattern = \"zz-forbidden-zz\"\naction = \"redact\"\ndescription = \"d\"\n",
+    );
     let new = a.sp().mail.join(ALICE).join("new");
     fs::create_dir_all(&new).unwrap();
     for n in 0..2u64 {
@@ -1772,7 +1890,7 @@ fn notice_to_a_full_sender_inbox_moves_the_message_to_refused() {
 }
 
 #[test] // FX-24 review R3 F1, S§8.6: a sender whose name the pass's first read does not have (here: alice renamed herself
-// to alicia after the gate and kept her key) is notified at the key of the read under the lock
+        // to alicia after the gate and kept her key) is notified at the key of the read under the lock
 fn notice_to_a_sender_renamed_after_the_gate_with_the_same_key_is_sent() {
     let _g = exclusive();
     let (r, a, _b) = pair();
@@ -1797,7 +1915,7 @@ fn notice_to_a_sender_renamed_after_the_gate_with_the_same_key_is_sent() {
 }
 
 #[test] // FX-24 review R3 F3, S§8.6: a write into the sender's maildir that fails (a link at mail/<sender>/new) is a lasting
-// refusal of the notice: the message moves to refused/ once, with `notice: maildir`, and later passes write nothing
+        // refusal of the notice: the message moves to refused/ once, with `notice: maildir`, and later passes write nothing
 fn notice_whose_maildir_write_fails_moves_the_message_to_refused() {
     let _g = exclusive();
     let (r, a, _b) = pair();

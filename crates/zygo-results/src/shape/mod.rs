@@ -45,8 +45,7 @@ pub fn run(raw: &str, input: &ShapeInput) -> Shaped {
         let size_view = over(raw);
         return Shaped { text: raw.to_string(), steps: vec![], shaper: size_view.then_some(Shaper::Size), size_view };
     }
-    let reuse = input.parsed.as_ref().is_some_and(|p| p.reuse)
-        || matches!(input.kind, Kind::Diff | Kind::Json | Kind::Jsonl);
+    let reuse = input.parsed.as_ref().is_some_and(|p| p.reuse) || matches!(input.kind, Kind::Diff | Kind::Json | Kind::Jsonl);
     let mut text = raw.to_string();
     let mut steps = Vec::new();
     let mut shaper = None;
@@ -70,7 +69,9 @@ pub fn run(raw: &str, input: &ShapeInput) -> Shaped {
         shaper = Some(k);
     }
     // Step 4, kind view (O§7.7), only when over the threshold.
-    if over(&text) && let Some((t, s, k)) = kind_view::kind_view(&text, input.kind, VIEW_CAP_BYTES - SHAPED_MARKER_ROOM) {
+    if over(&text)
+        && let Some((t, s, k)) = kind_view::kind_view(&text, input.kind, VIEW_CAP_BYTES - SHAPED_MARKER_ROOM)
+    {
         text = t;
         steps.push(s);
         shaper = Some(k);

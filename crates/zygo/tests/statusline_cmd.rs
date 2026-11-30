@@ -274,14 +274,8 @@ fn no_argument_prints_the_style_and_its_source() {
 fn help_lists_statusline() {
     let f = fx("", Some("compact"));
     let help = ok(f.cli("help", OUT));
-    assert!(
-        help.lines().any(|l| l == "statusline [compact|verbose] — Status line style (now: compact)"),
-        "{help}"
-    );
-    assert_eq!(
-        ok(f.cli("help statusline", OUT)),
-        "statusline [compact|verbose]\nStatus line style\nscope: session, --save\nnow: compact\n"
-    );
+    assert!(help.lines().any(|l| l == "statusline [compact|verbose] — Status line style (now: compact)"), "{help}");
+    assert_eq!(ok(f.cli("help statusline", OUT)), "statusline [compact|verbose]\nStatus line style\nscope: session, --save\nnow: compact\n");
     assert_eq!(ok(f.cli("statusline verbose", IN)), "statusline verbose for this session\n");
     for at in [IN, OUT] {
         let want = if at.session { "now: verbose" } else { "now: compact" };
@@ -320,10 +314,7 @@ fn opencode_session_behaves_as_a_claude_code_session() {
     assert!(f.overrides().unwrap().contains(r#""statusline":"verbose""#));
     assert_eq!(ok(f.cli("statusline", IN_OPENCODE)), "statusline verbose (session)\n");
     assert_eq!(f.config(), "");
-    assert_eq!(
-        ok(f.cli("statusline compact --save", IN_OPENCODE)),
-        "statusline compact for this session; saved to user config\n"
-    );
+    assert_eq!(ok(f.cli("statusline compact --save", IN_OPENCODE)), "statusline compact for this session; saved to user config\n");
     assert_eq!(f.saved_style().as_deref(), Some("compact"));
     assert_eq!(f.cli("statusline verbose", OUT_OPENCODE), (2, String::new(), NO_SESSION.to_string()));
     assert_eq!(ok(f.cli("statusline verbose --save", OUT_OPENCODE)), "statusline verbose saved to user config\n");

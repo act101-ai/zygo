@@ -35,20 +35,12 @@ fn root() -> PathBuf {
 
 fn files() -> Vec<PathBuf> {
     let root = root();
-    let git = Command::new("git")
-        .args(["ls-files", "-z", "-co", "--exclude-standard"])
-        .current_dir(&root)
-        .output();
+    let git = Command::new("git").args(["ls-files", "-z", "-co", "--exclude-standard"]).current_dir(&root).output();
     if let Ok(o) = git
-        && o.status.success() {
-            return o
-                .stdout
-                .split(|b| *b == 0)
-                .filter(|n| !n.is_empty())
-                .map(|n| root.join(rel_path(n)))
-                .filter(|p| p.is_file())
-                .collect();
-        }
+        && o.status.success()
+    {
+        return o.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()).map(|n| root.join(rel_path(n))).filter(|p| p.is_file()).collect();
+    }
     walkdir::WalkDir::new(&root)
         .into_iter()
         .filter_entry(|e| {

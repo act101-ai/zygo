@@ -14,18 +14,42 @@ fn session(home: &Path) -> SessionDir {
     std::fs::write(home.join("config.toml"), "").unwrap();
     let sd = SessionDir::new(home.join("s"));
     sd.create().unwrap();
-    SessionView { session: "S1".into(), agent: "claude-code".parse::<Agent>().unwrap(), main_role: "lead".into(), effective_role: None, role_prompt: None,
-        user_prompt: None, profile: None, profile_prompt: None, work_item: None, legend: vec![], disabled_roles: vec![],
-        work_units: true, results: true, compact_tool: true, navigation: false,
-        trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }.save(&sd).unwrap();
+    SessionView {
+        session: "S1".into(),
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        main_role: "lead".into(),
+        effective_role: None,
+        role_prompt: None,
+        user_prompt: None,
+        profile: None,
+        profile_prompt: None,
+        work_item: None,
+        legend: vec![],
+        disabled_roles: vec![],
+        work_units: true,
+        results: true,
+        compact_tool: true,
+        navigation: false,
+        trim_threshold_bytes: 16384,
+        head_lines: 60,
+        tail_lines: 20,
+        ..Default::default()
+    }
+    .save(&sd)
+    .unwrap();
     sd
 }
 /// `zygo hook guard` with the environment set on the child only.
 fn hook(home: &Path, sd: &SessionDir, stdin: &[u8]) -> (Option<i32>, String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     cmd.args(["hook", "guard"]);
-    cmd.env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home).env("ZYGO_CONFIG", home.join("config.toml"))
-        .env("ZYGO_SESSION_DIR", &sd.root).env_remove("ZYGO_AGENT").current_dir(home);
+    cmd.env("HOME", home)
+        .env("LOCALAPPDATA", home)
+        .env("APPDATA", home)
+        .env("ZYGO_CONFIG", home.join("config.toml"))
+        .env("ZYGO_SESSION_DIR", &sd.root)
+        .env_remove("ZYGO_AGENT")
+        .current_dir(home);
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     common::write_stdin(child.stdin.take().unwrap(), stdin);
     let out = child.wait_with_output().unwrap();
@@ -42,8 +66,11 @@ fn binary_guard_denies_redaction_and_exits_0_on_bad_input() {
     w["tool_input"]["content"] = json!("[REDACTED:openai_key]");
     let (code, out, err) = hook(home, &sd, w.to_string().as_bytes());
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-        "permissionDecision": "deny", "permissionDecisionReason": "`[REDACTED:<id>]` marks a secret zygo removed; never write it into a file."}}));
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+        "permissionDecision": "deny", "permissionDecisionReason": "`[REDACTED:<id>]` marks a secret zygo removed; never write it into a file."}})
+    );
     w["tool_input"]["content"] = json!("alpha\n");
     assert_eq!(hook(home, &sd, w.to_string().as_bytes()), (Some(0), String::new(), String::new()));
     let mut newer = w.clone();
@@ -65,10 +92,14 @@ fn outside_temp_roots() -> PathBuf {
     let roots = zygo_work::guards::temp_roots(&std::env::temp_dir());
     let candidates = [PathBuf::from(env!("CARGO_TARGET_TMPDIR")), Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp")];
     for c in &candidates {
-        if std::fs::create_dir_all(c).is_err() { continue; }
+        if std::fs::create_dir_all(c).is_err() {
+            continue;
+        }
         let Ok(canon) = c.canonicalize() else { continue };
         // Windows canonical paths carry `\\?\`; the child keeps getting the plain path there, as before N52.
-        if !roots.iter().any(|r| canon.starts_with(r)) { return if cfg!(windows) { c.clone() } else { canon }; }
+        if !roots.iter().any(|r| canon.starts_with(r)) {
+            return if cfg!(windows) { c.clone() } else { canon };
+        }
     }
     panic!("no directory outside the temp roots {roots:?}: {candidates:?}")
 }
@@ -83,10 +114,11 @@ fn binary_guard_scope_enforce_denies_and_exempts_tmpdir() {
     let home = d.path();
     let sd = session(home);
     std::fs::write(home.join("config.toml"), "[guards]\nscope = \"enforce\"\n").unwrap();
-    for dir in ["src", "scratch"] { std::fs::create_dir_all(home.join(dir)).unwrap(); }
+    for dir in ["src", "scratch"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
     // A real (unborn) repository: a `.git` entry git refuses is a failed read with a line (N53 round 2).
-    let init = Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(home).env("GIT_CEILING_DIRECTORIES", &base)
-        .output().unwrap();
+    let init = Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(home).env("GIT_CEILING_DIRECTORIES", &base).output().unwrap();
     assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
     let sub = |tool: &str, tin: Value| {
         let mut v = fixture("PreToolUse-Bash-sub.json");
@@ -99,9 +131,18 @@ fn binary_guard_scope_enforce_denies_and_exempts_tmpdir() {
     };
     let run = |args: &[&str], v: &Value| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-        cmd.args(args).env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home).env("ZYGO_CONFIG", home.join("config.toml"))
-            .env("ZYGO_SESSION_DIR", &sd.root).env("TMPDIR", home.join("scratch")).env("TMP", home.join("scratch"))
-            .env("TEMP", home.join("scratch")).env("GIT_CEILING_DIRECTORIES", &base).env_remove("ZYGO_AGENT").current_dir(home);
+        cmd.args(args)
+            .env("HOME", home)
+            .env("LOCALAPPDATA", home)
+            .env("APPDATA", home)
+            .env("ZYGO_CONFIG", home.join("config.toml"))
+            .env("ZYGO_SESSION_DIR", &sd.root)
+            .env("TMPDIR", home.join("scratch"))
+            .env("TMP", home.join("scratch"))
+            .env("TEMP", home.join("scratch"))
+            .env("GIT_CEILING_DIRECTORIES", &base)
+            .env_remove("ZYGO_AGENT")
+            .current_dir(home);
         let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         common::write_stdin(child.stdin.take().unwrap(), v.to_string().as_bytes());
         let out = child.wait_with_output().unwrap();
@@ -112,9 +153,12 @@ fn binary_guard_scope_enforce_denies_and_exempts_tmpdir() {
     let edit = |p: &Path| sub("Edit", json!({"file_path": p, "old_string": "a", "new_string": "b"}));
     let (code, out, err) = run(&["hook", "guard"], &edit(&home.join("src/main.rs")));
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": "zygo: `src/main.rs` is not in this unit's files; if the change is needed, report it. Ask the lead to widen the brief."}}));
+        "permissionDecisionReason": "zygo: `src/main.rs` is not in this unit's files; if the change is needed, report it. Ask the lead to widen the brief."}})
+    );
     assert_eq!(run(&["hook", "guard"], &edit(&home.join("src/lib.rs"))), (Some(0), String::new(), String::new()));
     assert_eq!(run(&["hook", "guard"], &edit(&home.join("scratch/x.rs"))), (Some(0), String::new(), String::new()));
 }
@@ -159,9 +203,13 @@ fn d2(p: Probe) -> [(Option<i32>, String, String); 2] {
     let d = tempfile::tempdir_in(outside_temp_roots()).unwrap();
     let base = d.path().canonicalize().unwrap();
     let home = base.join("r");
-    for dir in ["src", "scratch", "bin"] { std::fs::create_dir_all(home.join(dir)).unwrap(); }
+    for dir in ["src", "scratch", "bin"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
     let sd = session(&home);
-    if !p.view { std::fs::remove_file(sd.view_json()).unwrap(); }
+    if !p.view {
+        std::fs::remove_file(sd.view_json()).unwrap();
+    }
     let git = real_git();
     let g = |args: &[&str]| {
         let out = Command::new(&git).args(args).current_dir(&home).env("GIT_CEILING_DIRECTORIES", &base).output().unwrap();
@@ -199,11 +247,22 @@ fn d2(p: Probe) -> [(Option<i32>, String, String); 2] {
     };
     let run = |args: &[&str], v: &Value| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-        cmd.args(args).env("HOME", &home).env("LOCALAPPDATA", &home).env("APPDATA", &home).env("ZYGO_CONFIG", home.join("config.toml"))
-            .env("ZYGO_SESSION_DIR", &sd.root).env("TMPDIR", home.join("scratch")).env("TMP", home.join("scratch"))
-            .env("TEMP", home.join("scratch")).env("PATH", &path).env("GIT_CEILING_DIRECTORIES", &base)
-            .env_remove("ZYGO_AGENT").current_dir(&home);
-        for (k, v) in p.env { cmd.env(k, v); }
+        cmd.args(args)
+            .env("HOME", &home)
+            .env("LOCALAPPDATA", &home)
+            .env("APPDATA", &home)
+            .env("ZYGO_CONFIG", home.join("config.toml"))
+            .env("ZYGO_SESSION_DIR", &sd.root)
+            .env("TMPDIR", home.join("scratch"))
+            .env("TMP", home.join("scratch"))
+            .env("TEMP", home.join("scratch"))
+            .env("PATH", &path)
+            .env("GIT_CEILING_DIRECTORIES", &base)
+            .env_remove("ZYGO_AGENT")
+            .current_dir(&home);
+        for (k, v) in p.env {
+            cmd.env(k, v);
+        }
         let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         common::write_stdin(child.stdin.take().unwrap(), v.to_string().as_bytes());
         let out = child.wait_with_output().unwrap();
@@ -236,9 +295,12 @@ fn binary_guard_repo_file_enforce_denies_with_real_git() {
     let [b, (code, out, err)] = d2(P);
     assert_eq!(b, (Some(0), String::new(), String::new()));
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": "zygo: `src/main.rs` is not in this unit's files; if the change is needed, report it. Ask the lead to widen the brief."}}));
+        "permissionDecisionReason": "zygo: `src/main.rs` is not in this unit's files; if the change is needed, report it. Ask the lead to widen the brief."}})
+    );
 }
 
 #[cfg(unix)]
@@ -275,8 +337,7 @@ fn binary_guard_dubious_ownership_is_a_failed_read() {
     let line = unread("git rev-parse: failed");
     // zygo's git keeps the host's system config (it removes only `GIT_CONFIG*` variables), so a host whose system
     // config sets `safe.directory` (CI runners) never refuses; the stub below proves the refusal path there.
-    let system_safe = Command::new(real_git()).args(["config", "--system", "--get-all", "safe.directory"]).output()
-        .is_ok_and(|o| o.status.success());
+    let system_safe = Command::new(real_git()).args(["config", "--system", "--get-all", "safe.directory"]).output().is_ok_and(|o| o.status.success());
     if !system_safe {
         for r in d2(Probe { env: &[("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")], ..P }) {
             assert_eq!(r, (Some(0), String::new(), line.clone()));
@@ -374,8 +435,10 @@ fn binary_guard_large_stderr_does_not_change_a_successful_read() {
 fn binary_guard_repo_file_ignores_caller_git_dir() {
     let other = tempfile::tempdir_in(outside_temp_roots()).unwrap();
     let b = other.path().canonicalize().unwrap();
-    for args in [&["init", "-q", "-b", "main"][..], &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
-        "commit", "-q", "--allow-empty", "-m", "b"]] {
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "b"],
+    ] {
         let out = Command::new(real_git()).args(args).current_dir(&b).env("GIT_CEILING_DIRECTORIES", other.path()).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
@@ -402,8 +465,10 @@ fn binary_guard_git_gets_c_locale() {
 #[test] // §13.5 "an invalid file is ignored with one stderr line"; C3: no file value in it
 #[ignore = "timing: real git inside the 2 s repo lookup bound of the guard/work hook"]
 fn binary_guard_invalid_repo_file_says_so_once() {
-    assert_lines_once(Probe { policy: Some("version = 2\n[guards]\nscope = \"enforce\"\n"), ..P },
-        "zygo hook: .zygo.toml: invalid (version is not 1); ignored\n");
+    assert_lines_once(
+        Probe { policy: Some("version = 2\n[guards]\nscope = \"enforce\"\n"), ..P },
+        "zygo hook: .zygo.toml: invalid (version is not 1); ignored\n",
+    );
     let secret = format!("sk-{}", "n53secret");
     let policy = format!("version = 1\n[guards]\nscope = \"{secret}\"\n");
     for view in [true, false] {
@@ -419,8 +484,10 @@ fn binary_guard_invalid_repo_file_says_so_once() {
 #[test]
 #[ignore = "timing: real git inside the 2 s repo lookup bound of the guard/work hook"]
 fn binary_guard_warning_with_newline_is_one_line() {
-    assert_lines_once(Probe { policy: Some("version = 1\n[\"a\\nb\"]\nx = 1\n"), ..P },
-        "zygo hook: .zygo.toml: [a\\nb] ignored; the repository file may set only [guards], [navigation], [limits], [work]\n");
+    assert_lines_once(
+        Probe { policy: Some("version = 1\n[\"a\\nb\"]\nx = 1\n"), ..P },
+        "zygo hook: .zygo.toml: [a\\nb] ignored; the repository file may set only [guards], [navigation], [limits], [work]\n",
+    );
 }
 
 #[cfg(unix)]
@@ -444,9 +511,15 @@ fn binary_guard_no_git_says_unread_only_in_a_repository() {
     w["cwd"] = json!(home.to_str().unwrap());
     let run = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-        cmd.args(["hook", "guard"]).env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home)
-            .env("ZYGO_CONFIG", home.join("config.toml")).env("ZYGO_SESSION_DIR", &sd.root).env("PATH", "")
-            .env_remove("ZYGO_AGENT").current_dir(home);
+        cmd.args(["hook", "guard"])
+            .env("HOME", home)
+            .env("LOCALAPPDATA", home)
+            .env("APPDATA", home)
+            .env("ZYGO_CONFIG", home.join("config.toml"))
+            .env("ZYGO_SESSION_DIR", &sd.root)
+            .env("PATH", "")
+            .env_remove("ZYGO_AGENT")
+            .current_dir(home);
         let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         common::write_stdin(child.stdin.take().unwrap(), w.to_string().as_bytes());
         let out = child.wait_with_output().unwrap();
@@ -466,13 +539,16 @@ fn binary_guard_reads_the_session_team_file() {
     v["cwd"] = json!(home.to_str().unwrap());
     v["tool_input"]["command"] = json!("cargo test | head -5");
     let input = v.to_string();
-    assert_eq!(hook(home, &sd, input.as_bytes()), (Some(0), String::new(), String::new()));   // output at its default, monitor
+    assert_eq!(hook(home, &sd, input.as_bytes()), (Some(0), String::new(), String::new())); // output at its default, monitor
     std::fs::write(sd.root.join("team.toml"), "[guards]\nmin_level = \"enforce\"\n").unwrap();
     let (code, out, err) = hook(home, &sd, input.as_bytes());
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": "zygo: do not shorten output with `| head`/`| tail`; zygo stores large results and gives you `result_search`."}}));
+        "permissionDecisionReason": "zygo: do not shorten output with `| head`/`| tail`; zygo stores large results and gives you `result_search`."}})
+    );
     std::fs::remove_file(sd.root.join("team.toml")).unwrap();
     std::fs::create_dir(sd.root.join("team.toml")).unwrap();
     let (code, out, err) = hook(home, &sd, input.as_bytes());
@@ -486,16 +562,21 @@ fn binary_guard_says_nothing_of_a_user_model_in_a_session() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path();
     let sd = session(home);
-    std::fs::write(home.join("config.toml"), "[[model]]\nid = \"m\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\"]\n\
+    std::fs::write(
+        home.join("config.toml"),
+        "[[model]]\nid = \"m\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\"]\n\
         context_window = 200000\nmax_output_tokens = 64000\n[[model.provider]]\nname = \"p\"\nbase_url = \"https://p.example.invalid\"\n\
-        upstream_model = \"u\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_N66_TEST_KEY\"\n").unwrap();
+        upstream_model = \"u\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_N66_TEST_KEY\"\n",
+    )
+    .unwrap();
     std::fs::write(sd.root.join("team.toml"), "[guards]\nmin_level = \"enforce\"\n").unwrap();
     let mut v = fixture("PreToolUse-Bash-main.json");
     v["cwd"] = json!(home.to_str().unwrap());
     v["tool_input"]["command"] = json!("cargo test | head -5");
     let (code, out, err) = hook(home, &sd, v.to_string().as_bytes());
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["hookSpecificOutput"]["permissionDecision"], "deny"); // the team layer loaded
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["hookSpecificOutput"]["permissionDecision"], "deny");
+    // the team layer loaded
 } // mutation: the `[[model]]` warning not filtered (→ one `zygo hook: config: [[model]] …` line)
 
 #[test] // FIX-21, §13.4: the attribution guard through the binary, on a pull request body; a product name passes
@@ -508,9 +589,12 @@ fn binary_guard_denies_claude_attribution_in_a_pr_body() {
     v["tool_input"] = json!({"command": "gh pr create --title t --body \"Co-Authored-By: Claude <noreply@anthropic.com>\""});
     let (code, out, err) = hook(home, &sd, v.to_string().as_bytes());
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": "zygo: Claude attribution is never allowed in commits, tags, notes, pull requests, issues, comments, reviews or releases. `noreply@anthropic.com` is in a command argument; reword that text without it and run the command again."}}));
+        "permissionDecisionReason": "zygo: Claude attribution is never allowed in commits, tags, notes, pull requests, issues, comments, reviews or releases. `noreply@anthropic.com` is in a command argument; reword that text without it and run the command again."}})
+    );
     v["tool_input"] = json!({"command": "gh pr create --title t --body \"Adds the Claude Code host\""});
     assert_eq!(hook(home, &sd, v.to_string().as_bytes()), (Some(0), String::new(), String::new()));
 }

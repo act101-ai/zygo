@@ -1,9 +1,9 @@
 //! The proxy step (§7.3): body limits and in-flight memory, the stages, model rewrite, forward, fallback, pinning,
 //! response headers and the usage row (§7.7, §10.4, §14).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::pin::Pin;
-use std::cell::Cell;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -35,8 +35,8 @@ use crate::session::{InFlight, SessionState};
 use crate::tee::{CacheSplit, ErrorCapture, SseLine, Tee, Ticket, Usage, UsageSink, COPY_MAX, ERROR_BODY_MAX, HOLD_MAX};
 use crate::translate::schema::{NullMap, RestoreFilter};
 use crate::translate::{
-    facts, is_response, responses_client, message_events, reasoning, schema, scrub, take_calls_dropped, translate_error, translate_request, translate_response,
-    SseEvent, StreamMapper, Target,
+    facts, is_response, message_events, reasoning, responses_client, schema, scrub, take_calls_dropped, translate_error, translate_request,
+    translate_response, SseEvent, StreamMapper, Target,
 };
 use crate::window;
 use crate::Url;
@@ -105,8 +105,8 @@ pub fn outbound_headers(client: &HeaderMap, p: &Provider, upstream: Dialect, key
 
 /// The base URL's path without a trailing "/" + `route_path`; query = the base URL's, then the client's.
 pub fn upstream_url(base_url: &str, route_path: &str, query: Option<&str>) -> Result<Url, ZygoError> {
-    let mut u = Url::parse(base_url)
-        .map_err(|_| ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_provider_unavailable", "invalid provider URL"))?;
+    let mut u =
+        Url::parse(base_url).map_err(|_| ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_provider_unavailable", "invalid provider URL"))?;
     let path = format!("{}{route_path}", u.path().trim_end_matches('/'));
     u.set_path(&path);
     let q = match (u.query().filter(|q| !q.is_empty()), query.filter(|q| !q.is_empty())) {
@@ -122,8 +122,7 @@ const HOP: &[&str] = &["connection", "proxy-connection", "keep-alive", "te", "tr
 
 /// Upstream headers that can carry a provider URL or proxy credentials (§7.3 note: no provider URL reaches the
 /// client, §7.2), or set a client cookie.
-const PROVIDER_ONLY: &[&str] =
-    &["location", "content-location", "link", "refresh", "proxy-authenticate", "proxy-authentication-info", "set-cookie"];
+const PROVIDER_ONLY: &[&str] = &["location", "content-location", "link", "refresh", "proxy-authenticate", "proxy-authentication-info", "set-cookie"];
 
 /// Upstream headers that name the provider account; serve mode drops them (§7.3 note (c), §7.2).
 const ACCOUNT: &[&str] = &["openai-organization", "openai-project", "anthropic-organization-id"];
@@ -320,7 +319,19 @@ pub(crate) async fn handle(app: Arc<App>, s: Arc<SessionState>, route: ModelRout
         ..Default::default()
     };
     let ticket = Some(app.usage.begin(&s.id));
-    let mut slot = Some(Pending { row, session: s.clone(), sink: app.usage.clone(), prices: None, notional_prices: None, usage: Usage::default(), split: None, ticket, windows: None, in_flight: None, upstream_error: None });
+    let mut slot = Some(Pending {
+        row,
+        session: s.clone(),
+        sink: app.usage.clone(),
+        prices: None,
+        notional_prices: None,
+        usage: Usage::default(),
+        split: None,
+        ticket,
+        windows: None,
+        in_flight: None,
+        upstream_error: None,
+    });
     match run(&app, &s, route, req, &mut slot, start).await {
         Ok(r) => r,
         Err(e) => {
@@ -416,7 +427,11 @@ async fn run(
     pending(slot).in_flight = Some(InFlight::begin(s, &app.clock));
     let resolved = ctx.resolved.clone().expect("stage 2 resolved the request");
     if route == ModelRoute::Messages {
-        pending(slot).windows = ctx.cfg.config.catalog.get(&resolved.model)
+        pending(slot).windows = ctx
+            .cfg
+            .config
+            .catalog
+            .get(&resolved.model)
             .map(|row| window::RequestWindows::of(row, window::agent_window_for(resolved.one_m, &ctx.headers, row)));
     }
 
@@ -480,12 +495,7 @@ async fn run(
         if ctx.dialect == Dialect::Openai && c.dialect == Dialect::Anthropic && !out.contains_key("anthropic-version") {
             out.insert("anthropic-version", HeaderValue::from_static(ANTHROPIC_VERSION));
         }
-        let sent = http
-            .post(url)
-            .headers(out)
-            .body(body)
-            .send()
-            .await;
+        let sent = http.post(url).headers(out).body(body).send().await;
         match sent {
             Ok(r) if r.status().is_server_error() || r.status() == StatusCode::TOO_MANY_REQUESTS => last = Some((r, c, extra, nulls)),
             Ok(r) => {
@@ -563,9 +573,7 @@ async fn run(
     let mut mapper = None;
     // Injected nulls are removed on the way back (§7.6): a Messages 2xx, or a translated Responses 2xx, with a
     // non-empty map.
-    let armed = status.is_success()
-        && !nulls.is_empty()
-        && (route == ModelRoute::Messages || (route == ModelRoute::Responses && translated));
+    let armed = status.is_success() && !nulls.is_empty() && (route == ModelRoute::Messages || (route == ModelRoute::Responses && translated));
     // The Messages body of a translated 2xx read whole: a Responses client's Response object is built from it.
     let mut msg = None;
     let mut restore = None;
@@ -710,7 +718,20 @@ async fn run(
         compact_call: false,
         call_item: false,
     };
-    let flow = Flow { upstream, mapper, restore, tee, encode, window: ctx.line_mode, rctx, pipeline: app.pipeline.clone(), pending: p, done: false, failed: false, body_len };
+    let flow = Flow {
+        upstream,
+        mapper,
+        restore,
+        tee,
+        encode,
+        window: ctx.line_mode,
+        rctx,
+        pipeline: app.pipeline.clone(),
+        pending: p,
+        done: false,
+        failed: false,
+        body_len,
+    };
     let mut out = Response::new(Body::from_stream(futures_util::stream::unfold(flow, next_chunk)));
     *out.status_mut() = status;
     *out.headers_mut() = headers;
@@ -725,7 +746,9 @@ async fn run(
 fn responses_error(status: StatusCode, body: &[u8], estimate: u64, key: Option<&str>) -> (StatusCode, Value) {
     let (s, m) = translate_error(status, body, estimate, key);
     let message = m["error"]["message"].as_str().unwrap_or_default();
-    if s == StatusCode::BAD_REQUEST && let Some(message) = pc14_form(message) {
+    if s == StatusCode::BAD_REQUEST
+        && let Some(message) = pc14_form(message)
+    {
         let e = json!({"message": message, "type": "invalid_request_error", "param": "input", "code": CONTEXT_CODE});
         return (s, json!({ "error": e }));
     }
@@ -738,10 +761,7 @@ const PC14_MESSAGE_MAX: usize = 512;
 /// The upstream message, its first `PC14_MESSAGE_MAX` characters, each control (Cc), format (Cf), line separator (Zl)
 /// or paragraph separator (Zp) character replaced with `?` (K§6.4.4).
 fn pc14_message(m: &str) -> String {
-    m.chars()
-        .take(PC14_MESSAGE_MAX)
-        .map(|c| if c.is_control() || responses_client::is_format_or_separator(c) { '?' } else { c })
-        .collect()
+    m.chars().take(PC14_MESSAGE_MAX).map(|c| if c.is_control() || responses_client::is_format_or_separator(c) { '?' } else { c }).collect()
 }
 
 /// The error code with which Codex runs its own recovery for an over-long prompt (PC14, K§6.4.4).
@@ -756,8 +776,7 @@ fn pc14_form(message: &str) -> Option<String> {
 /// Anthropic's refusal when input plus `max_tokens` is over the window, in full (the form Claude Code parses).
 fn anthropic_limit_form(m: &str) -> bool {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(r"input length and `max_tokens` exceed context limit: \d+ \+ \d+ > \d+").expect("valid pattern"))
-        .is_match(m)
+    RE.get_or_init(|| regex::Regex::new(r"input length and `max_tokens` exceed context limit: \d+ \+ \d+ > \d+").expect("valid pattern")).is_match(m)
 }
 
 /// A read error on the served response (Round 2, F6), or a translated 2xx that is not a response (Round 3, D4): the
@@ -942,9 +961,10 @@ fn passthrough_names(ctx: &mut RequestCtx, requested: Option<&str>) {
 
 /// `openrouter.ai` or a subdomain (§7.5).
 fn openrouter(base_url: &str) -> bool {
-    Url::parse(base_url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).is_some_and(|h| {
-        h == "openrouter.ai" || h.ends_with(".openrouter.ai")
-    })
+    Url::parse(base_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|h| h == "openrouter.ai" || h.ends_with(".openrouter.ai"))
 }
 
 /// The model's facts, the configured schema rules and `[proxy] strict_schemas` (§7.6).
@@ -1023,12 +1043,7 @@ const ENCRYPTED_REASONING: &str = "reasoning.encrypted_content";
 
 /// A Responses body toward an openai candidate (K§6.4.3 Responses → Responses): store := false, include gains
 /// reasoning.encrypted_content, then model_body. body is left as it was.
-fn responses_same(
-    body: &mut Value,
-    raw: &Bytes,
-    changed: bool,
-    c: &Candidate,
-) -> Result<(Bytes, Vec<Adjustment>, NullMap), ZygoError> {
+fn responses_same(body: &mut Value, raw: &Bytes, changed: bool, c: &Candidate) -> Result<(Bytes, Vec<Adjustment>, NullMap), ZygoError> {
     let store_ok = body.get("store") == Some(&Value::Bool(false));
     // `run` refused any other JSON type before the first candidate.
     let include = match body.get("include").and_then(Value::as_array) {
@@ -1134,9 +1149,7 @@ fn model_body(body: &mut Value, raw: &Bytes, changed: bool, c: &Candidate) -> Re
 
 /// A body serialized again, or `503 zygo_redaction_unavailable`: never the received bytes in its place (C4).
 fn serialized(r: serde_json::Result<Vec<u8>>) -> Result<Bytes, ZygoError> {
-    r.map(Bytes::from).map_err(|_| {
-        ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_redaction_unavailable", "the body did not serialize again")
-    })
+    r.map(Bytes::from).map_err(|_| ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_redaction_unavailable", "the body did not serialize again"))
 }
 
 /// The next body chunk; with `idle` (serve mode) a wait longer than `idle` is a read error (§7 note 2026-11-19).
@@ -1644,7 +1657,11 @@ impl Drop for Flow {
                 Some(b) if self.finished() => b[..b.len().min(ERROR_BODY_MAX)].to_vec(),
                 _ => Vec::new(),
             };
-            let credential = self.rctx.headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok())
+            let credential = self
+                .rctx
+                .headers
+                .get(AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
                 .map(|v| v.split_once(' ').map_or(v, |(_, t)| t).trim())
                 .filter(|t| !t.is_empty())
                 .map(Secret::new);

@@ -28,7 +28,11 @@ pub fn context_window(row: &ModelRow) -> Option<u64> {
 
 /// A Claude id (`claude-…`): its context window (0 without one); else `UNRECOGNIZED_WINDOW` (§10.2.2).
 pub fn agent_window(row: &ModelRow) -> u64 {
-    if row.id.starts_with("claude-") { context_window(row).unwrap_or(0) } else { UNRECOGNIZED_WINDOW }
+    if row.id.starts_with("claude-") {
+        context_window(row).unwrap_or(0)
+    } else {
+        UNRECOGNIZED_WINDOW
+    }
 }
 
 /// Claude Code's assumed window for a name with the `[1m]` suffix (§10.2.2 note, N15-1M).
@@ -52,7 +56,11 @@ pub fn one_m(suffix: bool, headers: &HeaderMap) -> bool {
 
 /// The agent's assumed window for one request (§10.2.2, AU29): 1M for a `[1m]` request, else `agent_window(row)`.
 pub(crate) fn agent_window_for(suffix: bool, headers: &HeaderMap, row: &ModelRow) -> u64 {
-    if one_m(suffix, headers) { ONE_M_WINDOW } else { agent_window(row) }
+    if one_m(suffix, headers) {
+        ONE_M_WINDOW
+    } else {
+        agent_window(row)
+    }
 }
 
 /// What the status needs of a served row (AU29): its id, its soft window, its context window and the agent window.
@@ -437,7 +445,8 @@ mod tests {
     }
 
     #[test]
-    fn view_keeps_the_agent_window_of_the_row() { // HUD-5 round 2 (F4): `view()` is a row `agent_window` reads right
+    fn view_keeps_the_agent_window_of_the_row() {
+        // HUD-5 round 2 (F4): `view()` is a row `agent_window` reads right
         for r in [row("claude-t-1", Some(150_000), 200_000), row("gpt-t-1", None, 400_000), row("claude-nf", None, 0)] {
             let w = RequestWindows::of(&r, agent_window(&r));
             assert_eq!(agent_window(&w.view()), w.agent_window, "{}", r.id);

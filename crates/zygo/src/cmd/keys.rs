@@ -94,12 +94,7 @@ fn run_in(
             match s.set_reporting(&provider, &keys::Secret::new(value)) {
                 Ok((b, fallback)) => {
                     if let Some(f) = fallback {
-                        let _ = writeln!(
-                            err,
-                            "zygo keys: OS secret store refused ({}); stored in file {}",
-                            f.reason,
-                            f.file.display()
-                        );
+                        let _ = writeln!(err, "zygo keys: OS secret store refused ({}); stored in file {}", f.reason, f.file.display());
                     }
                     let _ = writeln!(out, "stored {provider} in {b}");
                     0
@@ -137,8 +132,7 @@ fn run_in(
                     };
                     let cfg = &merged.config;
                     let mut all: BTreeMap<String, KeyRef> = BTreeMap::new();
-                    let found = cfg.catalog.0.iter().flat_map(|m| &m.provider).filter_map(|p| p.key.as_ref())
-                        .chain(cfg.server.token.as_ref());
+                    let found = cfg.catalog.0.iter().flat_map(|m| &m.provider).filter_map(|p| p.key.as_ref()).chain(cfg.server.token.as_ref());
                     for k in found {
                         all.insert(k.to_string(), k.clone());
                     }
@@ -164,11 +158,11 @@ fn run_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     use std::io::Cursor;
     use std::sync::Arc;
     use zygo_config::keys::{Auto, Backend, FileStore, MemStore, Secret};
-    
+
     const CFG: &str = r#"
     [[model]]
     id = "m1"
@@ -201,7 +195,7 @@ mod tests {
     [server]
     token = "keychain:zygo-team"
     "#;
-    
+
     fn fixture() -> (tempfile::TempDir, LoadContext) {
         let d = tempfile::tempdir().unwrap();
         let root = d.path();
@@ -219,7 +213,7 @@ mod tests {
         };
         (d, LoadContext { paths, repo: None, team: None })
     }
-    
+
     fn go(args: &[&str], s: &dyn SecretStore, env_val: Option<&str>, input: &str, ctx: &LoadContext) -> (i32, String, String) {
         let toks: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let env = |n: &str| if n == "ZYGO_N5_LIST" { env_val.map(OsString::from) } else { None };
@@ -229,26 +223,42 @@ mod tests {
         let code = run_in(&toks, ctx, s, &env, &mut read, &mut out, &mut err);
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     }
-    
+
     /// A store whose delete fails.
     struct BadDelete;
     impl SecretStore for BadDelete {
-        fn backend(&self) -> Backend { Backend::File }
-        fn get(&self, _: &str) -> anyhow::Result<Option<Secret>> { Ok(None) }
-        fn set(&self, _: &str, _: &Secret) -> anyhow::Result<Backend> { Ok(Backend::File) }
-        fn delete(&self, _: &str) -> anyhow::Result<bool> { anyhow::bail!("os delete failed") }
+        fn backend(&self) -> Backend {
+            Backend::File
+        }
+        fn get(&self, _: &str) -> anyhow::Result<Option<Secret>> {
+            Ok(None)
+        }
+        fn set(&self, _: &str, _: &Secret) -> anyhow::Result<Backend> {
+            Ok(Backend::File)
+        }
+        fn delete(&self, _: &str) -> anyhow::Result<bool> {
+            anyhow::bail!("os delete failed")
+        }
     }
-    
+
     /// An OS store over shared memory whose set can fail.
     struct Os(Arc<MemStore>, bool);
     impl SecretStore for Os {
-        fn backend(&self) -> Backend { Backend::OsKeychain }
-        fn get(&self, n: &str) -> anyhow::Result<Option<Secret>> { self.0.get(n) }
+        fn backend(&self) -> Backend {
+            Backend::OsKeychain
+        }
+        fn get(&self, n: &str) -> anyhow::Result<Option<Secret>> {
+            self.0.get(n)
+        }
         fn set(&self, n: &str, v: &Secret) -> anyhow::Result<Backend> {
-            if self.1 { anyhow::bail!("os set failed") }
+            if self.1 {
+                anyhow::bail!("os set failed")
+            }
             self.0.set(n, v)
         }
-        fn delete(&self, n: &str) -> anyhow::Result<bool> { self.0.delete(n) }
+        fn delete(&self, n: &str) -> anyhow::Result<bool> {
+            self.0.delete(n)
+        }
     }
 
     /// The keys file under the fixture's data dir, holding invalid TOML that contains `secret`.
@@ -334,7 +344,7 @@ mod tests {
         assert!(!out.contains(&v) && !err.contains(&v));
         assert_eq!(s.get("acme").unwrap().unwrap().expose(), v);
     }
-    
+
     #[test]
     fn set_rejects_empty_secret_and_empty_name_without_storing() {
         let (_d, ctx) = fixture();
@@ -343,7 +353,7 @@ mod tests {
         assert_eq!(go(&["set", ""], &s, None, "x\n", &ctx).0, 2);
         assert!(s.get("acme").unwrap().is_none());
     }
-    
+
     #[test]
     fn rm_removes_and_is_idempotent() {
         let (_d, ctx) = fixture();
@@ -352,7 +362,7 @@ mod tests {
         assert_eq!(go(&["rm", "acme"], &s, None, "", &ctx), (0, "removed acme\n".into(), String::new()));
         assert_eq!(go(&["rm", "acme"], &s, None, "", &ctx), (0, "no key acme\n".into(), String::new()));
     }
-    
+
     #[test]
     fn rm_exits_1_naming_a_store_error() {
         let (_d, ctx) = fixture();
@@ -360,7 +370,7 @@ mod tests {
         assert_eq!((code, out.as_str()), (1, ""));
         assert!(err.contains("os delete failed"), "{err}");
     }
-    
+
     #[test]
     fn list_shows_refs_with_set_state_only_including_env_refs() {
         let (_d, ctx) = fixture();
@@ -369,7 +379,10 @@ mod tests {
         s.set("acme", &Secret::new(v.clone())).unwrap();
         let (code, out, _) = go(&["list"], &s, None, "", &ctx);
         assert_eq!(code, 0);
-        assert_eq!(out, "env:ANTHROPIC_API_KEY <unset>\nenv:OPENAI_API_KEY <unset>\nenv:ZYGO_N5_LIST <unset>\nkeychain:acme <set>\nkeychain:zygo-team <unset>\n");
+        assert_eq!(
+            out,
+            "env:ANTHROPIC_API_KEY <unset>\nenv:OPENAI_API_KEY <unset>\nenv:ZYGO_N5_LIST <unset>\nkeychain:acme <set>\nkeychain:zygo-team <unset>\n"
+        );
         assert!(!out.contains(&v));
         let (_, out, _) = go(&["list"], &s, Some("present"), "", &ctx);
         assert!(out.lines().any(|l| l == "env:ZYGO_N5_LIST <set>"), "{out}");

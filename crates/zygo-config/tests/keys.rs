@@ -5,8 +5,12 @@ use std::sync::Arc;
 use zygo_config::keys::*;
 use zygo_config::KeyRef;
 
-fn val(tag: &str) -> Secret { Secret::new(format!("{tag}-{}", ulid::Ulid::generate())) }
-fn no_env(_: &str) -> Option<OsString> { None }
+fn val(tag: &str) -> Secret {
+    Secret::new(format!("{tag}-{}", ulid::Ulid::generate()))
+}
+fn no_env(_: &str) -> Option<OsString> {
+    None
+}
 
 /// A unique directory removed on drop.
 struct Dir(PathBuf);
@@ -16,30 +20,49 @@ impl Dir {
         std::fs::create_dir_all(&p).unwrap();
         Dir(p)
     }
-    fn file(&self) -> PathBuf { self.0.join("keys.toml") }
+    fn file(&self) -> PathBuf {
+        self.0.join("keys.toml")
+    }
 }
-impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// An OS store backed by memory whose failures are switched on after construction.
 #[derive(Default)]
-struct Flags { get: AtomicBool, set: AtomicBool, del: AtomicBool, mem: MemStore }
+struct Flags {
+    get: AtomicBool,
+    set: AtomicBool,
+    del: AtomicBool,
+    mem: MemStore,
+}
 struct Fake(Arc<Flags>);
 fn fake() -> (Box<dyn SecretStore>, Arc<Flags>) {
     let f = Arc::new(Flags::default());
     (Box::new(Fake(f.clone())), f)
 }
 impl SecretStore for Fake {
-    fn backend(&self) -> Backend { Backend::OsKeychain }
+    fn backend(&self) -> Backend {
+        Backend::OsKeychain
+    }
     fn get(&self, n: &str) -> anyhow::Result<Option<Secret>> {
-        if self.0.get.load(SeqCst) { anyhow::bail!("os get failed") }
+        if self.0.get.load(SeqCst) {
+            anyhow::bail!("os get failed")
+        }
         self.0.mem.get(n)
     }
     fn set(&self, n: &str, v: &Secret) -> anyhow::Result<Backend> {
-        if self.0.set.load(SeqCst) { anyhow::bail!("os set failed") }
+        if self.0.set.load(SeqCst) {
+            anyhow::bail!("os set failed")
+        }
         self.0.mem.set(n, v)
     }
     fn delete(&self, n: &str) -> anyhow::Result<bool> {
-        if self.0.del.load(SeqCst) { anyhow::bail!("os delete failed") }
+        if self.0.del.load(SeqCst) {
+            anyhow::bail!("os delete failed")
+        }
         self.0.mem.delete(n)
     }
 }

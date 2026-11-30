@@ -45,9 +45,6 @@ fn plugin_approve_keeps_workspace_entries_byte_for_byte() {
     approve_in(&f, "m", "p", &p1).unwrap();
     let after = fs::read_to_string(&f).unwrap();
     assert!(after.starts_with(&before));
-    assert_eq!(
-        &after[before.len()..],
-        format!("\n[[approval]]\nmarketplace = \"m\"\nplugin = \"p\"\ndigest = \"{p1}\"\n")
-    );
+    assert_eq!(&after[before.len()..], format!("\n[[approval]]\nmarketplace = \"m\"\nplugin = \"p\"\ndigest = \"{p1}\"\n"));
     assert!(is_workspace_approved_in(&f, ID, &w) && is_workspace_approved_in(&f, ID2, &w));
 }

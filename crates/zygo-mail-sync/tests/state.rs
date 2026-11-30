@@ -55,10 +55,7 @@ fn assert_mode(p: &Path, m: u32) {
 
 /// The sorted file names in `dir`.
 fn names(dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
+    let mut v: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     v.sort();
     v
 }
@@ -81,25 +78,12 @@ fn sync_paths_follow_w71() {
     assert_eq!(sp.mail, zygo_workspace::mail::mail_dir(&p, ID));
     assert_eq!(
         (sp.outbox.clone(), sp.outbox_tmp.clone(), sp.refused.clone()),
-        (
-            m.join("outbox"),
-            m.join("outbox").join("tmp"),
-            m.join("outbox").join("refused")
-        )
+        (m.join("outbox"), m.join("outbox").join("tmp"), m.join("outbox").join("refused"))
     );
     let s = m.join("sync");
     assert_eq!(sp.sync, s);
     assert_eq!(
-        [
-            &sp.incoming,
-            &sp.imported,
-            &sp.identity,
-            &sp.state,
-            &sp.members,
-            &sp.lock,
-            &sp.again,
-            &sp.last_start
-        ],
+        [&sp.incoming, &sp.imported, &sp.identity, &sp.state, &sp.members, &sp.lock, &sp.again, &sp.last_start],
         [
             &s.join("incoming"),
             &s.join("imported"),
@@ -111,38 +95,19 @@ fn sync_paths_follow_w71() {
             &s.join("last_start")
         ]
     );
-    assert_eq!(
-        sp.worktree,
-        p.workspace_cache_dir().join(ID).join("mail-sync")
-    );
-    assert_eq!(
-        sp.worktree,
-        t.path()
-            .join("cache")
-            .join("workspaces")
-            .join(ID)
-            .join("mail-sync")
-    );
+    assert_eq!(sp.worktree, p.workspace_cache_dir().join(ID).join("mail-sync"));
+    assert_eq!(sp.worktree, t.path().join("cache").join("workspaces").join(ID).join("mail-sync"));
     // pure: nothing is created
     assert!(!t.path().join("data").exists() && !t.path().join("cache").exists());
     // the two folders never collide with a member maildir mail/<pane key>/
-    assert!(
-        !zygo_workspace::identity::valid_pane_key("outbox")
-            && !zygo_workspace::identity::valid_pane_key("sync")
-    );
+    assert!(!zygo_workspace::identity::valid_pane_key("outbox") && !zygo_workspace::identity::valid_pane_key("sync"));
 }
 
 #[test]
 fn sync_paths_refuse_a_bad_workspace_id() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
-    for bad in [
-        "../../escape",
-        "",
-        "0123456789ABCDEF",
-        "0123456789abcde",
-        "0123456789abcdef0",
-    ] {
+    for bad in ["../../escape", "", "0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0"] {
         let e = SyncPaths::new(&p, bad).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
     }
@@ -205,14 +170,8 @@ fn a_write_refuses_a_linked_mail_folder() {
     fs::create_dir(&real).unwrap();
     fs::create_dir_all(sp.mail.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&real, &sp.mail).unwrap();
-    assert_eq!(
-        save(&sp, &State::default()).unwrap_err().kind(),
-        std::io::ErrorKind::InvalidInput
-    );
-    assert_eq!(
-        imported_append(&sp, u(1)).unwrap_err().kind(),
-        std::io::ErrorKind::InvalidInput
-    );
+    assert_eq!(save(&sp, &State::default()).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(imported_append(&sp, u(1)).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
     assert_eq!(names(&real), Vec::<String>::new());
 }
 
@@ -222,10 +181,7 @@ fn make_identity_writes_32_hex_once() {
     assert_eq!(identity(&sp).unwrap(), None);
     let a = make_identity(&sp).unwrap();
     assert_eq!(a.len(), 32);
-    assert!(
-        a.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')),
-        "{a}"
-    );
+    assert!(a.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')), "{a}");
     assert_eq!(fs::read_to_string(&sp.identity).unwrap(), a);
     assert_mode(&sp.identity, 0o600);
     assert_mode(&sp.sync, 0o700);
@@ -237,10 +193,7 @@ fn make_identity_writes_32_hex_once() {
         fs::write(&sp.identity, format!("{fixed}{end}")).unwrap();
         assert_eq!(identity(&sp).unwrap().as_deref(), Some(fixed), "{end:?}");
         assert_eq!(make_identity(&sp).unwrap(), fixed);
-        assert_eq!(
-            fs::read_to_string(&sp.identity).unwrap(),
-            format!("{fixed}{end}")
-        );
+        assert_eq!(fs::read_to_string(&sp.identity).unwrap(), format!("{fixed}{end}"));
     }
 }
 
@@ -258,16 +211,8 @@ fn identity_refuses_a_bad_file() {
         "00112233445566778899aabbccddeeff\r",
     ] {
         fs::write(&sp.identity, bad).unwrap();
-        assert_eq!(
-            identity(&sp).unwrap_err().kind(),
-            std::io::ErrorKind::InvalidData,
-            "{bad:?}"
-        );
-        assert_eq!(
-            make_identity(&sp).unwrap_err().kind(),
-            std::io::ErrorKind::InvalidData,
-            "{bad:?}"
-        );
+        assert_eq!(identity(&sp).unwrap_err().kind(), std::io::ErrorKind::InvalidData, "{bad:?}");
+        assert_eq!(make_identity(&sp).unwrap_err().kind(), std::io::ErrorKind::InvalidData, "{bad:?}");
         assert_eq!(fs::read_to_string(&sp.identity).unwrap(), bad);
     }
 }
@@ -278,11 +223,7 @@ fn reads_refuse_a_link_and_a_fifo() {
     let (t, sp) = setup();
     fs::create_dir_all(&sp.sync).unwrap();
     let other = t.path().join("other");
-    fs::write(
-        &other,
-        format!("00112233445566778899aabbccddeeff\n{}\n", u(1)),
-    )
-    .unwrap();
+    fs::write(&other, format!("00112233445566778899aabbccddeeff\n{}\n", u(1))).unwrap();
     for p in [&sp.identity, &sp.imported, &sp.state, &sp.last_start] {
         std::os::unix::fs::symlink(&other, p).unwrap();
     }
@@ -293,11 +234,7 @@ fn reads_refuse_a_link_and_a_fifo() {
     assert!(load(&sp).is_err());
     fs::write(&other, "7").unwrap();
     assert_eq!(read_last_start(&sp), None);
-    assert_eq!(
-        fs::read_to_string(&other).unwrap(),
-        "7",
-        "the link target is not changed"
-    );
+    assert_eq!(fs::read_to_string(&other).unwrap(), "7", "the link target is not changed");
     // a FIFO is refused without a wait for a writer
     for p in [&sp.identity, &sp.imported, &sp.state, &sp.last_start] {
         fs::remove_file(p).unwrap();
@@ -318,10 +255,7 @@ fn imported_append_adds_27_bytes_and_load_reads_back() {
         imported_append(&sp, u(n)).unwrap();
         assert_eq!(fs::metadata(&sp.imported).unwrap().len(), 27 * n);
     }
-    assert_eq!(
-        fs::read_to_string(&sp.imported).unwrap(),
-        format!("{}\n{}\n{}\n", u(1), u(2), u(3))
-    );
+    assert_eq!(fs::read_to_string(&sp.imported).unwrap(), format!("{}\n{}\n{}\n", u(1), u(2), u(3)));
     assert_eq!(imported_load(&sp).unwrap(), set(&[u(1), u(2), u(3)]));
     assert_mode(&sp.imported, 0o600);
     assert_mode(&sp.sync, 0o700);
@@ -362,33 +296,18 @@ fn imported_load_ignores_a_torn_last_line() {
     let frag = &s3[..10];
     fs::write(&sp.imported, format!("{whole}{frag}")).unwrap();
     imported_append(&sp, u(4)).unwrap();
-    assert_eq!(
-        fs::read_to_string(&sp.imported).unwrap(),
-        format!("{whole}{frag}\n{}\n", u(4))
-    );
+    assert_eq!(fs::read_to_string(&sp.imported).unwrap(), format!("{whole}{frag}\n{}\n", u(4)));
     assert_eq!(imported_load(&sp).unwrap(), set(&[u(1), u(2), u(4)]));
 }
 
 fn good_state() -> State {
-    let h = hex::encode(Sha256::digest(
-        "https://example.com/team/repo.git".as_bytes(),
-    ));
+    let h = hex::encode(Sha256::digest("https://example.com/team/repo.git".as_bytes()));
     State {
         last_ok: Some(1_700_000_000),
         last_error: Some("push".into()),
-        public: Some(PublicCache {
-            url_sha256: vec![h],
-            verdict: "private".into(),
-            at: 1_700_000_000,
-        }),
-        pushed: BTreeMap::from([(
-            "ack/a.json".into(),
-            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391".into(),
-        )]),
-        pending: BTreeMap::from([(
-            "registry/a.json".into(),
-            "d00491fd7e5bb6fa28c517a0bb32b8b506539d4d".into(),
-        )]),
+        public: Some(PublicCache { url_sha256: vec![h], verdict: "private".into(), at: 1_700_000_000 }),
+        pushed: BTreeMap::from([("ack/a.json".into(), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391".into())]),
+        pending: BTreeMap::from([("registry/a.json".into(), "d00491fd7e5bb6fa28c517a0bb32b8b506539d4d".into())]),
         ci_note_shown: true,
         // FX-30: a delivery that the import began and no pass end counted yet (ULID → pane key).
         pending_wake: BTreeMap::from([("01HF0000000000000000000000".into(), "kbobbb222".into())]),
@@ -437,21 +356,13 @@ fn bad_states() -> Vec<(&'static str, State)> {
         s.public.as_mut().unwrap().verdict = v.into();
         bad.push(("verdict", s));
     }
-    for h in [
-        "https://example.com/team/repo.git",
-        &"A".repeat(64),
-        &"a".repeat(63),
-        &"a".repeat(65),
-    ] {
+    for h in ["https://example.com/team/repo.git", &"A".repeat(64), &"a".repeat(63), &"a".repeat(65)] {
         let mut s = good_state();
         s.public.as_mut().unwrap().url_sha256.push(h.into());
         bad.push(("url_sha256", s));
     }
     for (k, v) in [
-        (
-            "https://u:tok@h/x",
-            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
-        ),
+        ("https://u:tok@h/x", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"),
         ("ack/A.json", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"),
         ("ack/../x.json", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"),
         ("other/a.json", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"),
@@ -502,11 +413,7 @@ fn save_refuses_a_value_outside_the_spec() {
     for (what, s) in &bad {
         let e = save(&sp, s).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{what}: {s:?}");
-        assert_eq!(
-            fs::read(&sp.state).unwrap(),
-            before,
-            "{what}: the file is unchanged"
-        );
+        assert_eq!(fs::read(&sp.state).unwrap(), before, "{what}: the file is unchanged");
     }
     assert_eq!(names(&sp.sync), ["state.json"]);
 }
@@ -518,24 +425,9 @@ fn load_gives_default_for_a_missing_file() {
     // missing fields take their defaults; unknown fields are ignored
     fs::create_dir_all(&sp.sync).unwrap();
     fs::write(&sp.state, "{\"last_ok\": 5, \"later\": true}").unwrap();
-    assert_eq!(
-        load(&sp).unwrap(),
-        State {
-            last_ok: Some(5),
-            ..State::default()
-        }
-    );
+    assert_eq!(load(&sp).unwrap(), State { last_ok: Some(5), ..State::default() });
     fs::write(&sp.state, "{\"public\": {\"verdict\": \"local\"}}").unwrap();
-    assert_eq!(
-        load(&sp).unwrap(),
-        State {
-            public: Some(PublicCache {
-                verdict: "local".into(),
-                ..PublicCache::default()
-            }),
-            ..State::default()
-        }
-    );
+    assert_eq!(load(&sp).unwrap(), State { public: Some(PublicCache { verdict: "local".into(), ..PublicCache::default() }), ..State::default() });
 }
 
 #[test]
@@ -544,11 +436,7 @@ fn load_refuses_a_bad_file_and_leaves_it() {
     fs::create_dir_all(&sp.sync).unwrap();
     for bad in ["", "{", "[]", "{\"pushed\": 3}"] {
         fs::write(&sp.state, bad).unwrap();
-        assert_eq!(
-            load(&sp).unwrap_err().kind(),
-            std::io::ErrorKind::InvalidData,
-            "{bad:?}"
-        );
+        assert_eq!(load(&sp).unwrap_err().kind(), std::io::ErrorKind::InvalidData, "{bad:?}");
         assert_eq!(fs::read_to_string(&sp.state).unwrap(), bad);
     }
 }
@@ -574,11 +462,7 @@ fn load_refuses_a_value_outside_the_spec() {
         fs::write(&sp.state, &bytes).unwrap();
         let e = load(&sp).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{what}: {s:?}");
-        assert_eq!(
-            fs::read(&sp.state).unwrap(),
-            bytes,
-            "{what}: the file is unchanged"
-        );
+        assert_eq!(fs::read(&sp.state).unwrap(), bytes, "{what}: the file is unchanged");
     }
     fs::write(&sp.state, serde_json::to_vec_pretty(&good_state()).unwrap()).unwrap();
     let s = load(&sp).unwrap();

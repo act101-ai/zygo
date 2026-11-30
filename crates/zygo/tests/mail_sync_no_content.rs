@@ -38,8 +38,8 @@ use zygo_workspace::mail::{mail_dir, store};
 use zygo_workspace::mux::{HookScope, Multiplexer, MuxError, NewSession, NewWindow, SessionAnswer, Split};
 use zygo_workspace::state::{MemberRecord, Phase, Workspace};
 
-use common::write_stdin;
 use common::workspace::{Harness, WS_ID};
+use common::write_stdin;
 
 const ALICE: &str = "kaaaaaaaa"; // A's member key
 const BOB: &str = "kbbbbbbbb"; // B's member key
@@ -88,7 +88,8 @@ const TEAM_LINE: &str = "config: [mail] in team config ignored; only user config
 /// The line of `crates/zygo/tests/mail_sync_cli.rs:29`, byte for byte.
 const COLLISION: &str = "zygo: the mail host name is taken on the side branch by another identity. If that is another machine, set another [mail] host. If it is this workspace from before (a moved repository, a ws forget, a restored backup), run zygo mail sync --take-host.";
 /// The S§7.5 twin line (`crates/zygo-mail-sync/src/identity.rs:22`), byte for byte.
-const TWIN: &str = "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
+const TWIN: &str =
+    "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
 /// The S§8.2 `public` line (`crates/zygo-mail-sync/src/sync.rs:85`, `outbox.rs:43`), byte for byte.
 const PUBLIC: &str = "zygo: the remote can be read without a login; mail sync refused";
 
@@ -98,10 +99,23 @@ static SERIAL: Mutex<()> = Mutex::new(());
 /// The git variables that would make a child git read another repository, another config or another author
 /// (`crates/zygo-mail-sync/tests/common/mod.rs:27-32`).
 const CLEARED: &[&str] = &[
-    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
-    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
-    "GIT_COMMITTER_EMAIL", "ACT_CONFIG_DIR",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "ACT_CONFIG_DIR",
 ];
 
 /// The hermetic environment of one test ([`hermetic`]). Its drop gives the process its variables back, then removes
@@ -158,15 +172,18 @@ fn git_cmd() -> Command {
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = git_cmd()
         .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "commit.gpgSign=false"])
-        .args(args).current_dir(dir).stdin(Stdio::null()).output().unwrap();
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert!(o.status.success(), "git {args:?}: {}", err_of(&o));
     out_of(&o).trim_end().to_string()
 }
 
 /// [`git`] with `input` on stdin.
 fn git_in(dir: &Path, args: &[&str], input: &[u8]) -> String {
-    let mut ch = git_cmd().args(args).current_dir(dir)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut ch = git_cmd().args(args).current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     write_stdin(ch.stdin.take().unwrap(), input);
     let o = ch.wait_with_output().unwrap();
     assert!(o.status.success(), "git {args:?}: {}", err_of(&o));
@@ -174,7 +191,11 @@ fn git_in(dir: &Path, args: &[&str], input: &[u8]) -> String {
 }
 
 /// A bare repository `bare.git` with one commit on `main` (pushed from a seed clone), and its `file://` URL.
-struct Remote { _t: TempDir, bare: PathBuf, url: String }
+struct Remote {
+    _t: TempDir,
+    bare: PathBuf,
+    url: String,
+}
 fn remote() -> Remote {
     let t = tempfile::tempdir().unwrap();
     let p = t.path().canonicalize().unwrap();
@@ -208,7 +229,8 @@ fn machine(r: &Remote, host: &str, key: &str, name: &str) -> Harness {
     h.seed(WS_ID, &mut |w| {
         w.phase = Phase::Down;
         w.tmux_socket = Some(sock.clone());
-        w.members.insert(key.to_string(), MemberRecord { name: Some(name.to_string()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
+        w.members
+            .insert(key.to_string(), MemberRecord { name: Some(name.to_string()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
     });
     h
 }
@@ -238,10 +260,16 @@ fn zygo_at(h: &Harness, cwd: &Path, args: &[&str], extra: &[(&str, &OsStr)]) -> 
     common::assert_no_marketplace_sync(h.root());
     o
 }
-fn out_of(o: &Output) -> String { String::from_utf8_lossy(&o.stdout).into_owned() }
-fn err_of(o: &Output) -> String { String::from_utf8_lossy(&o.stderr).into_owned() }
+fn out_of(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+fn err_of(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
 
-fn sp(h: &Harness) -> SyncPaths { SyncPaths::new(&h.paths, WS_ID).unwrap() }
+fn sp(h: &Harness) -> SyncPaths {
+    SyncPaths::new(&h.paths, WS_ID).unwrap()
+}
 /// The `errors.log` of `h`; empty when the file does not exist (`scan` asserts that it exists where the walk expects
 /// one). FX-26 re-plan review round 2 F4: a file that cannot be read, or that is not UTF-8, fails with its path.
 fn errors(h: &Harness) -> String {
@@ -268,24 +296,44 @@ fn t0() -> SystemTime {
 }
 
 struct Fixed(SystemTime);
-impl Clock for Fixed { fn now(&self) -> SystemTime { self.0 } }
+impl Clock for Fixed {
+    fn now(&self) -> SystemTime {
+        self.0
+    }
+}
 /// No public check runs: the sync of a `file://` remote maps it to a local path (S§8.2).
 struct NoProbe;
-impl Probe for NoProbe { fn probe(&self, _: &str) -> Verdict { panic!("no public check runs in these tests") } }
+impl Probe for NoProbe {
+    fn probe(&self, _: &str) -> Verdict {
+        panic!("no public check runs in these tests")
+    }
+}
 /// Author's call 1: the spawn seam starts nothing.
 struct NoSpawn;
-impl Spawner for NoSpawn { fn spawn_sync(&self, _: &str) -> std::io::Result<()> { Ok(()) } }
+impl Spawner for NoSpawn {
+    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 /// #6: the injected public probe gives this verdict; no network host is asked.
 struct Says(Verdict);
-impl Probe for Says { fn probe(&self, _: &str) -> Verdict { self.0.clone() } }
+impl Probe for Says {
+    fn probe(&self, _: &str) -> Verdict {
+        self.0.clone()
+    }
+}
 /// #22: the sync child does not start.
 struct FailSpawn;
 impl Spawner for FailSpawn {
-    fn spawn_sync(&self, _: &str) -> std::io::Result<()> { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) }
+    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
 }
 /// The wake seam does nothing.
 struct NoWake;
-impl Wake for NoWake { fn wake(&self, _: &Paths, _: &Workspace, _: &[String], _: &MailConfig, _: SystemTime) {} }
+impl Wake for NoWake {
+    fn wake(&self, _: &Paths, _: &Workspace, _: &[String], _: &MailConfig, _: SystemTime) {}
+}
 
 /// #22: the spawn seam counts each start and starts nothing.
 struct Count(Arc<AtomicUsize>);
@@ -324,7 +372,10 @@ impl Wake for FailWake {
 }
 /// #23: the M§7.3 wake of each key through the multiplexer stub, which records each typed text, with a fixed idle rule
 /// (as `crates/zygo-mail-sync/tests/sync_pass.rs:136-150`).
-struct StubWake { idle: bool, typed: Typed }
+struct StubWake {
+    idle: bool,
+    typed: Typed,
+}
 impl Wake for StubWake {
     fn wake(&self, paths: &Paths, ws: &Workspace, keys: &[String], cfg: &MailConfig, now: SystemTime) {
         for k in keys {
@@ -334,56 +385,124 @@ impl Wake for StubWake {
     }
 }
 /// The idle rule of a wake: fixed, at the clock of the sync.
-struct Idle { idle: bool, now: SystemTime }
+struct Idle {
+    idle: bool,
+    now: SystemTime,
+}
 impl IdleProbe for Idle {
-    fn idle(&self, _: &Path) -> bool { self.idle }
-    fn now(&self) -> SystemTime { self.now }
+    fn idle(&self, _: &Path) -> bool {
+        self.idle
+    }
+    fn now(&self) -> SystemTime {
+        self.now
+    }
 }
 /// The error of every [`StubMux`] send with no record.
-fn mux_error() -> MuxError { MuxError::Failed { message: "no server running".into() } }
+fn mux_error() -> MuxError {
+    MuxError::Failed { message: "no server running".into() }
+}
 /// Each `(pane, text)` that a [`StubMux`] typed.
 type Typed = Arc<Mutex<Vec<(String, String)>>>;
 /// A session `@zygo-ws` = [`WS_ID`] with one pane `%3` that holds the key (the line of
 /// `crates/zygo-mail-sync/tests/sync_pass.rs:120`). With `typed`, a send is recorded and passes; with none, a send
 /// fails with [`mux_error`].
-struct StubMux { key: String, typed: Option<Typed> }
+struct StubMux {
+    key: String,
+    typed: Option<Typed>,
+}
 impl Multiplexer for StubMux {
-    fn socket(&self) -> Option<&Path> { None }
-    fn version(&self) -> Result<(u32, u32), MuxError> { unreachable!() }
-    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> { unreachable!() }
-    fn session_exists(&self, _: &str) -> SessionAnswer { unreachable!() }
-    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> { unreachable!() }
-    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> { unreachable!() }
-    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn show_session_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> { Ok(Some(WS_ID.into())) }
-    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> { unreachable!() }
-    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> { unreachable!() }
-    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> { unreachable!() }
-    fn select_pane(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn zoom(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
+    fn socket(&self) -> Option<&Path> {
+        None
+    }
+    fn version(&self) -> Result<(u32, u32), MuxError> {
+        unreachable!()
+    }
+    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> {
+        unreachable!()
+    }
+    fn session_exists(&self, _: &str) -> SessionAnswer {
+        unreachable!()
+    }
+    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> {
+        unreachable!()
+    }
+    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn show_session_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> {
+        Ok(Some(WS_ID.into()))
+    }
+    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> {
+        unreachable!()
+    }
+    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> {
+        unreachable!()
+    }
+    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn select_pane(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn zoom(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
     fn list_panes(&self, _: &str) -> Result<Vec<String>, MuxError> {
         Ok(vec![format!("0|w|1|l|80|24|1|0|%3|0|1|{}|/srv/app", self.key)])
     }
-    fn show_pane_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> { Ok(Some(self.key.clone())) }
-    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> { unreachable!() }
-    fn kill_session(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
-    fn attach(&self, _: &str) -> Result<i32, MuxError> { unreachable!() }
-    fn switch_client(&self, _: &str) -> Result<(), MuxError> { unreachable!() }
+    fn show_pane_option(&self, _: &str, _: &str) -> Result<Option<String>, MuxError> {
+        Ok(Some(self.key.clone()))
+    }
+    fn set_pane_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> {
+        unreachable!()
+    }
+    fn kill_session(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
+    fn attach(&self, _: &str) -> Result<i32, MuxError> {
+        unreachable!()
+    }
+    fn switch_client(&self, _: &str) -> Result<(), MuxError> {
+        unreachable!()
+    }
     fn send_keys_literal(&self, pane: &str, text: &str) -> Result<(), MuxError> {
         let Some(t) = &self.typed else { return Err(mux_error()) };
         t.lock().unwrap().push((pane.to_string(), text.to_string()));
         Ok(())
     }
     fn send_enter(&self, _: &str) -> Result<(), MuxError> {
-        if self.typed.is_some() { Ok(()) } else { Err(mux_error()) }
+        if self.typed.is_some() {
+            Ok(())
+        } else {
+            Err(mux_error())
+        }
     }
 }
 
@@ -401,28 +520,34 @@ fn live(paths: &Paths, id: &str) -> std::fs::File {
 type HookFn = Box<dyn FnMut(&'static str) -> Result<(), Crash> + Send>;
 struct Hook(Mutex<HookFn>);
 impl Hook {
-    fn new(f: impl FnMut(&'static str) -> Result<(), Crash> + Send + 'static) -> Hook { Hook(Mutex::new(Box::new(f))) }
+    fn new(f: impl FnMut(&'static str) -> Result<(), Crash> + Send + 'static) -> Hook {
+        Hook(Mutex::new(Box::new(f)))
+    }
 }
 impl Seam for Hook {
-    fn at(&self, point: &'static str) -> Result<(), Crash> { (self.0.lock().unwrap())(point) }
+    fn at(&self, point: &'static str) -> Result<(), Crash> {
+        (self.0.lock().unwrap())(point)
+    }
 }
 
 fn env_paths(paths: Paths, seam: Box<dyn Seam>, policy: DeadlinePolicy) -> Env {
     env_full(paths, seam, policy, Box::new(NoProbe), Box::new(NoSpawn), Box::new(NoWake))
 }
 /// The env of `paths` at [`t0`] with every seam given.
-fn env_full(paths: Paths, seam: Box<dyn Seam>, policy: DeadlinePolicy, probe: Box<dyn Probe>, spawner: Box<dyn Spawner>,
-    wake: Box<dyn Wake>) -> Env {
+fn env_full(paths: Paths, seam: Box<dyn Seam>, policy: DeadlinePolicy, probe: Box<dyn Probe>, spawner: Box<dyn Spawner>, wake: Box<dyn Wake>) -> Env {
     Env { secret_policy: policy, ..env_now(paths, seam, probe, spawner, wake, t0()) }
 }
 /// Author's call 3: the env of `paths` at the fixed time `now` with every seam given and an hour of secret-pass budget.
-fn env_now(paths: Paths, seam: Box<dyn Seam>, probe: Box<dyn Probe>, spawner: Box<dyn Spawner>, wake: Box<dyn Wake>,
-    now: SystemTime) -> Env {
+fn env_now(paths: Paths, seam: Box<dyn Seam>, probe: Box<dyn Probe>, spawner: Box<dyn Spawner>, wake: Box<dyn Wake>, now: SystemTime) -> Env {
     Env { paths, clock: Box::new(Fixed(now)), probe, seam, spawner, wake, secret_policy: far() }
 }
-fn env_in(h: &Harness, seam: Box<dyn Seam>, policy: DeadlinePolicy) -> Env { env_paths(h.paths.clone(), seam, policy) }
+fn env_in(h: &Harness, seam: Box<dyn Seam>, policy: DeadlinePolicy) -> Env {
+    env_paths(h.paths.clone(), seam, policy)
+}
 /// An hour of secret-pass budget: no clock decides the test.
-fn far() -> DeadlinePolicy { DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() } }
+fn far() -> DeadlinePolicy {
+    DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() }
+}
 
 /// FX-26 review round 2 F-3: an hour of pass deadline (S§8.3 step 4) in place of the production 120 s
 /// (`sync::PASS_DEADLINE`), so a result that counts the work of one pass does not depend on how fast git runs.
@@ -436,7 +561,9 @@ fn sync_in(h: &Harness) -> Report {
 }
 
 /// The user config of `h`, as the binary loads it.
-fn cfg(h: &Harness) -> Config { cfg_of(&h.paths) }
+fn cfg(h: &Harness) -> Config {
+    cfg_of(&h.paths)
+}
 /// The user config of `paths`.
 fn cfg_of(paths: &Paths) -> Config {
     zygo_config::load(&LoadContext { paths: paths.clone(), repo: None, team: None }).unwrap().config
@@ -470,17 +597,23 @@ fn sent_id(code: i32, out: &str, err: &str, to: &str) -> String {
 fn send_with(h: &Harness, key: &str, to: &str, n: u32, body: &str) -> (i32, String, String) {
     send_env(&env_in(h, Box::new(NoSeam), far()), h, key, to, n, body)
 }
-fn send(h: &Harness, key: &str, to: &str, n: u32) -> (i32, String, String) { send_with(h, key, to, n, &format!("{BODY}-{n}")) }
+fn send(h: &Harness, key: &str, to: &str, n: u32) -> (i32, String, String) {
+    send_with(h, key, to, n, &format!("{BODY}-{n}"))
+}
 
 /// A send that must pass: exit 0, no stderr, stdout `sent <id> to <to>`; returns `<id>`.
 fn send_body(h: &Harness, key: &str, to: &str, n: u32, body: &str) -> String {
     let (code, out, err) = send_with(h, key, to, n, body);
     sent_id(code, &out, &err, to)
 }
-fn send_ok(h: &Harness, key: &str, to: &str, n: u32) -> String { send_body(h, key, to, n, &format!("{BODY}-{n}")) }
+fn send_ok(h: &Harness, key: &str, to: &str, n: u32) -> String {
+    send_body(h, key, to, n, &format!("{BODY}-{n}"))
+}
 
 /// The MCP mail tools of member `key` of `h` (author's call 1: the spawn seam starts nothing).
-fn tools(h: &Harness, key: &str) -> Vec<Box<dyn Tool>> { tools_spawn(h, key, Box::new(NoSpawn)) }
+fn tools(h: &Harness, key: &str) -> Vec<Box<dyn Tool>> {
+    tools_spawn(h, key, Box::new(NoSpawn))
+}
 /// [`tools`] with the spawn seam `spawner`.
 fn tools_spawn(h: &Harness, key: &str, spawner: Box<dyn Spawner>) -> Vec<Box<dyn Tool>> {
     let sd = SessionDir::new(h.root().join(format!("sess-{key}")));
@@ -489,17 +622,29 @@ fn tools_spawn(h: &Harness, key: &str, spawner: Box<dyn Spawner>) -> Vec<Box<dyn
         mail: true,
         workspace: Some(ViewWorkspace { member: Member { ws_id: WS_ID.into(), pane: key.into(), ..Default::default() }, ..Default::default() }),
         ..Default::default()
-    }.save(&sd).unwrap();
-    let ctx = McpCtx { agent: "claude-code".parse::<Agent>().unwrap(), features: Features { mail: true, ..Default::default() }, session_dir: Some(sd) };
-    tools_with_sync(&ctx, h.paths.clone(), cfg(h).mail, Arc::new(t0),
-        Arc::new(|_: &Paths, _: &Workspace, _: &[String], _: &MailConfig| {}), spawner, far())
+    }
+    .save(&sd)
+    .unwrap();
+    let ctx =
+        McpCtx { agent: "claude-code".parse::<Agent>().unwrap(), features: Features { mail: true, ..Default::default() }, session_dir: Some(sd) };
+    tools_with_sync(
+        &ctx,
+        h.paths.clone(),
+        cfg(h).mail,
+        Arc::new(t0),
+        Arc::new(|_: &Paths, _: &Workspace, _: &[String], _: &MailConfig| {}),
+        spawner,
+        far(),
+    )
 }
 fn call(t: &[Box<dyn Tool>], name: &str, args: Value) -> Result<Value, ToolError> {
     t.iter().find(|t| t.def().name == name).unwrap_or_else(|| panic!("no tool {name}")).call(args)
 }
 
 /// The tip of `refs/heads/zygo/mail` of the bare repository.
-fn tip(r: &Remote) -> String { git(&r.bare, &["rev-parse", "refs/heads/zygo/mail"]) }
+fn tip(r: &Remote) -> String {
+    git(&r.bare, &["rev-parse", "refs/heads/zygo/mail"])
+}
 /// The paths at the tip; empty when the branch does not exist.
 fn tip_paths(r: &Remote) -> Vec<String> {
     let o = git_cmd().args(["ls-tree", "-r", "--name-only", "refs/heads/zygo/mail"]).current_dir(&r.bare).output().unwrap();
@@ -548,7 +693,9 @@ fn grow(bare: &Path, n: u64) -> Vec<String> {
 }
 
 /// The commit count of `refs/heads/zygo/mail` of the bare repository.
-fn count(r: &Remote) -> u64 { git(&r.bare, &["rev-list", "--count", "refs/heads/zygo/mail"]).parse().unwrap() }
+fn count(r: &Remote) -> u64 {
+    git(&r.bare, &["rev-list", "--count", "refs/heads/zygo/mail"]).parse().unwrap()
+}
 
 /// A test commit on the tip with the new top-level folder `folder` (not at the tip) of the `git mktree` lines `lines`;
 /// returns its id.
@@ -565,14 +712,15 @@ fn add_folder(bare: &Path, folder: &str, lines: &[String]) -> String {
 /// messages of [`hostile`]).
 fn message(id: &str, from: &str, to: &str, subject: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({"version": 1, "id": id, "from": from, "to": to, "sent_at": "2026-11-25T10:00:00Z",
-        "subject": subject, "body": format!("{BODY}-{id}")})).unwrap()
+        "subject": subject, "body": format!("{BODY}-{id}")}))
+    .unwrap()
 }
 
 /// The sorted `<ULID>` names of the files in `mail/<key>/new/` of `h`; empty when the folder is missing.
 fn new_ids(h: &Harness, key: &str) -> Vec<String> {
     let Ok(d) = std::fs::read_dir(mail_dir(&h.paths, WS_ID).join(key).join("new")) else { return Vec::new() };
-    let mut ids: Vec<String> = d.map(|e| e.unwrap().file_name().into_string().unwrap())
-        .map(|n| n.strip_suffix(".json").map(String::from).unwrap_or(n)).collect();
+    let mut ids: Vec<String> =
+        d.map(|e| e.unwrap().file_name().into_string().unwrap()).map(|n| n.strip_suffix(".json").map(String::from).unwrap_or(n)).collect();
     ids.sort();
     ids
 }
@@ -582,8 +730,7 @@ fn new_ids(h: &Harness, key: &str) -> Vec<String> {
 fn hook(h: &Harness, sd: &SessionDir, event: &str, payload: &Value, env: &Env) -> Option<String> {
     let bytes = serde_json::to_vec(payload).unwrap();
     let root = sd.root.clone().into_os_string();
-    run_with_sync(event, &bytes, &h.paths, &|k| (k == "ZYGO_SESSION_DIR").then(|| root.clone()), &h.root().join("missing"), None, env)
-        .unwrap()
+    run_with_sync(event, &bytes, &h.paths, &|k| (k == "ZYGO_SESSION_DIR").then(|| root.clone()), &h.root().join("missing"), None, env).unwrap()
 }
 
 /// The entries of `git worktree list --porcelain` in `repo` (as `crates/zygo/tests/mail_sync_forget.rs`).
@@ -625,7 +772,8 @@ fn hostile(bare: &Path, host: &str) -> ([String; 6], String) {
     let ids: [String; 6] = std::array::from_fn(|i| format!("01KQ7X0000000000000000000{}", i + 1));
     let msg = |id: &str, to: &str| {
         serde_json::to_vec(&json!({"version": 1, "id": id, "from": format!("{A_NAME}@{HOST_A}"), "to": to,
-            "sent_at": "2026-11-25T10:00:00Z", "subject": format!("{SUBJ}-h"), "body": format!("{BODY}-h")})).unwrap()
+            "sent_at": "2026-11-25T10:00:00Z", "subject": format!("{SUBJ}-h"), "body": format!("{BODY}-h")}))
+        .unwrap()
     };
     let blob = |b: &[u8]| git_in(bare, &["hash-object", "-w", "--stdin"], b);
     let entries = [
@@ -648,7 +796,8 @@ fn add_entries(bare: &Path, folder: &str, lines: &[String]) -> String {
         all.push_str(&format!("\n{l}"));
     }
     let sub = git_in(bare, &["mktree", "--missing"], format!("{}\n", all.trim_start()).as_bytes());
-    let top: Vec<String> = git(bare, &["ls-tree", "refs/heads/zygo/mail"]).lines()
+    let top: Vec<String> = git(bare, &["ls-tree", "refs/heads/zygo/mail"])
+        .lines()
         .map(|l| if l.ends_with(&format!("\t{folder}")) { format!("040000 tree {sub}\t{folder}") } else { l.to_string() })
         .collect();
     let tree = git_in(bare, &["mktree", "--missing"], format!("{}\n", top.join("\n")).as_bytes());
@@ -716,23 +865,26 @@ fn own_hosts_at_tip(r: &Remote, h: &Harness, host: &str) -> Vec<String> {
 
 /// The unread count of member `key` of `h`.
 /// FX-26 R3-1: the maildir folder `mail/<key>/<sub>/` of `h` (`new` or `cur`), for [`Scanned::folders`].
-fn maildir(h: &Harness, key: &str, sub: &str) -> PathBuf { mail_dir(&h.paths, WS_ID).join(key).join(sub) }
-fn new_count(h: &Harness, key: &str) -> usize { store::unread(&mail_dir(&h.paths, WS_ID), key).unwrap() }
+fn maildir(h: &Harness, key: &str, sub: &str) -> PathBuf {
+    mail_dir(&h.paths, WS_ID).join(key).join(sub)
+}
+fn new_count(h: &Harness, key: &str) -> usize {
+    store::unread(&mail_dir(&h.paths, WS_ID), key).unwrap()
+}
 
 /// One finding `"<what> holds <marker>"` per marker of `markers` that occurs in `bytes` (not per occurrence), in
 /// `markers` order; empty when clean.
 fn text_findings(what: &str, bytes: &[u8], markers: &[&str]) -> Vec<String> {
     let text = searchable(bytes);
-    markers.iter()
-        .filter(|m| has_marker(&text, m))
-        .map(|m| format!("{what} holds {m}"))
-        .collect()
+    markers.iter().filter(|m| has_marker(&text, m)).map(|m| format!("{what} holds {m}")).collect()
 }
 
 /// `bytes` as text for [`has_marker`]: the bytes themselves when they are UTF-8, else each invalid sequence replaced
 /// by U+FFFD. An ASCII byte is never part of an invalid sequence, so an ASCII marker is in the text exactly when it
 /// is in the bytes.
-fn searchable(bytes: &[u8]) -> std::borrow::Cow<'_, str> { String::from_utf8_lossy(bytes) }
+fn searchable(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(bytes)
+}
 
 /// Whether the ASCII marker `m` is in `text` (made by [`searchable`]): a search for the literal `m` (`regex::escape`,
 /// so no byte of `m` is a pattern). The search runs in the `regex` crates, which the dev profile builds optimized
@@ -742,8 +894,12 @@ fn searchable(bytes: &[u8]) -> std::borrow::Cow<'_, str> { String::from_utf8_los
 fn has_marker(text: &str, m: &str) -> bool {
     assert!(m.is_ascii(), "{m:?}: a marker is ASCII");
     static SEARCHES: Mutex<BTreeMap<String, regex::Regex>> = Mutex::new(BTreeMap::new());
-    let search = SEARCHES.lock().unwrap_or_else(|e| e.into_inner())
-        .entry(m.to_string()).or_insert_with(|| regex::Regex::new(&regex::escape(m)).unwrap()).clone();
+    let search = SEARCHES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(m.to_string())
+        .or_insert_with(|| regex::Regex::new(&regex::escape(m)).unwrap())
+        .clone();
     search.is_match(text)
 }
 
@@ -829,8 +985,14 @@ fn cat_objects(repo: &Path, kind: &str, ids: &[&str]) -> Vec<Vec<u8>> {
     if ids.is_empty() {
         return Vec::new();
     }
-    let mut ch = git_cmd().args(["cat-file", "--batch"]).current_dir(repo)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut ch = git_cmd()
+        .args(["cat-file", "--batch"])
+        .current_dir(repo)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     let input: String = ids.iter().map(|id| format!("{id}\n")).collect();
     let stdin = ch.stdin.take().unwrap();
     // The input is written on its own thread: git writes the objects while it reads, and a full stdout pipe would
@@ -868,7 +1030,11 @@ const CONTENT: [&str; 2] = [SUBJ, BODY];
 /// The git folder of `repo`: `repo/.git` for a checkout, `repo` for a bare repository.
 fn git_dir(repo: &Path) -> PathBuf {
     let g = repo.join(".git");
-    if g.is_dir() { g } else { repo.to_path_buf() }
+    if g.is_dir() {
+        g
+    } else {
+        repo.to_path_buf()
+    }
 }
 
 /// FX-26 re-plan review round 1 F6: each entry under `root` (`root` among them, links not followed). No walk error is
@@ -880,7 +1046,9 @@ fn walk(root: &Path, what: &str) -> Vec<walkdir::DirEntry> {
         Err(e) => panic!("{}: the {what} cannot read it ({e})", root.display()),
         Ok(_) => {}
     }
-    walkdir::WalkDir::new(root).follow_links(false).into_iter()
+    walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
         .map(|e| e.unwrap_or_else(|err| panic!("{}: the {what} cannot read it ({err})", err.path().unwrap_or(root).display())))
         .collect()
 }
@@ -930,10 +1098,8 @@ fn git_meta_findings(repo: &Path) -> (GitMeta, Vec<String>) {
             found.extend(text_findings(&index.display().to_string(), &read_file(&index, "scan"), &CONTENT));
         }
         // F6: no walk error of the admin folder is dropped.
-        let rest: Vec<PathBuf> = walk(&w, "scan").into_iter()
-            .filter(|e| e.file_type().is_file() && e.path() != index)
-            .map(|e| e.into_path())
-            .collect();
+        let rest: Vec<PathBuf> =
+            walk(&w, "scan").into_iter().filter(|e| e.file_type().is_file() && e.path() != index).map(|e| e.into_path()).collect();
         found.extend(files_findings(&rest, &MARKERS).1);
     }
     (read, found)
@@ -941,16 +1107,18 @@ fn git_meta_findings(repo: &Path) -> (GitMeta, Vec<String>) {
 
 /// What [`git_meta_findings`] read: the files under `logs/`, the linked-worktree admin folders, and their index files.
 #[derive(Debug, PartialEq)]
-struct GitMeta { logs: usize, admins: usize, indexes: usize }
+struct GitMeta {
+    logs: usize,
+    admins: usize,
+    indexes: usize,
+}
 
 /// Every ref name that `git for-each-ref` lists from the worktree (or bare repository) `dir`, its per-worktree refs
 /// among them, and the ref that its `HEAD` names (MS-22 review F3), scanned for every marker. A detached `HEAD` names
 /// none. Returns the count of refs that `for-each-ref` listed and the findings.
 fn ref_findings(dir: &Path) -> (usize, Vec<String>) {
     let refs = git(dir, &["for-each-ref", "--format=%(refname)"]);
-    let mut found: Vec<String> = refs.lines()
-        .flat_map(|r| text_findings(&format!("ref {r}"), r.as_bytes(), &MARKERS))
-        .collect();
+    let mut found: Vec<String> = refs.lines().flat_map(|r| text_findings(&format!("ref {r}"), r.as_bytes(), &MARKERS)).collect();
     let o = git_cmd().args(["symbolic-ref", "-q", "HEAD"]).current_dir(dir).output().unwrap();
     let head = out_of(&o);
     found.extend(text_findings(&format!("HEAD {}", head.trim_end()), head.as_bytes(), &MARKERS));
@@ -972,8 +1140,13 @@ fn usage_findings(db: &Path) -> (usize, Vec<String>) {
     let mut rows = 0;
     {
         let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap_or_else(|e| cannot(e));
-        let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").unwrap_or_else(|e| cannot(e))
-            .query_map([], |r| r.get(0)).unwrap_or_else(|e| cannot(e)).map(|r| r.unwrap_or_else(|e| cannot(e))).collect();
+        let tables: Vec<String> = c
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .unwrap_or_else(|e| cannot(e))
+            .query_map([], |r| r.get(0))
+            .unwrap_or_else(|e| cannot(e))
+            .map(|r| r.unwrap_or_else(|e| cannot(e)))
+            .collect();
         for t in tables {
             let mut st = c.prepare(&format!("SELECT * FROM \"{}\"", t.replace('"', "\"\""))).unwrap_or_else(|e| cannot(e));
             let n = st.column_count();
@@ -1097,8 +1270,7 @@ fn scan(remotes: &[&Remote], made: &BTreeSet<String>, ms: &[Scanned]) -> Vec<Str
     for r in remotes {
         found.extend(sweep_remote(r));
     }
-    let repos = remotes.iter().map(|r| (r.bare.clone(), true, false, false))
-        .chain(ms.iter().map(|m| (m.h.repo(), false, m.synced, m.zygo_commits)));
+    let repos = remotes.iter().map(|r| (r.bare.clone(), true, false, false)).chain(ms.iter().map(|m| (m.h.repo(), false, m.synced, m.zygo_commits)));
     for (repo, bare, synced, zygo_commits) in repos {
         // MS-22 review F4: each scan read something in each repository.
         let (checked, f) = commit_findings(&repo, made);
@@ -1133,14 +1305,15 @@ fn markers_in(bytes: &[u8]) -> Vec<&'static str> {
 
 /// The markers that occur in the file `path`. FX-26 re-plan review round 1 F6: a file that cannot be read fails the
 /// sweep, and the failure names the file.
-fn file_markers(path: &Path) -> Vec<&'static str> { markers_in(&read_file(path, "sweep")) }
+fn file_markers(path: &Path) -> Vec<&'static str> {
+    markers_in(&read_file(path, "sweep"))
+}
 
 /// F7: the markers in the name of the entry `e` and, for a link, in its target.
 fn name_markers(e: &walkdir::DirEntry) -> Vec<&'static str> {
     let mut bytes = e.file_name().as_encoded_bytes().to_vec();
     if e.path_is_symlink() {
-        let target = std::fs::read_link(e.path())
-            .unwrap_or_else(|err| panic!("{}: the sweep cannot read it ({err})", e.path().display()));
+        let target = std::fs::read_link(e.path()).unwrap_or_else(|err| panic!("{}: the sweep cannot read it ({err})", e.path().display()));
         bytes.push(b'\n');
         bytes.extend(target.as_os_str().as_encoded_bytes());
     }
@@ -1211,7 +1384,8 @@ fn sweep_machine(m: &Scanned) -> Vec<String> {
     let maildir = mail_dir(&h.paths, WS_ID);
     let ws_json = h.store(WS_ID).dir().join("workspace.json");
     // The admin folder of the sync worktree: the `gitdir:` line of its `.git` file.
-    let sync_index = std::fs::read_to_string(s.worktree.join(".git")).ok()
+    let sync_index = std::fs::read_to_string(s.worktree.join(".git"))
+        .ok()
         .and_then(|g| g.strip_prefix("gitdir: ").map(|d| PathBuf::from(d.trim_end()).join("index")));
     // FX-26 review round 2 F-4: the files that the walk knows exist in this home (`imported` is not among them: a
     // synced machine that never received mail has none).
@@ -1240,10 +1414,15 @@ fn sweep_machine(m: &Scanned) -> Vec<String> {
             let c: Vec<&OsStr> = rel.iter().collect();
             c.len() == 3 && c[0].to_string_lossy().starts_with("sess-") && c[1] == "results"
         });
-        let allowed = in_maildir || in_results
+        let allowed = in_maildir
+            || in_results
             || sync_index.as_ref() == Some(&p)
-            || p.starts_with(&s.outbox) || p.starts_with(&s.refused) || p.starts_with(&s.incoming)
-            || p == s.members || p == h.paths.config_file || p == h.root().join("team/team.toml")
+            || p.starts_with(&s.outbox)
+            || p.starts_with(&s.refused)
+            || p.starts_with(&s.incoming)
+            || p == s.members
+            || p == h.paths.config_file
+            || p == h.root().join("team/team.toml")
             || (p == ws_json && hits.iter().all(|x| m.own_names.contains(x)))
             || (p == s.state && hits.iter().all(|x| m.own_hosts.iter().any(|o| o == x)));
         if !allowed {
@@ -1261,11 +1440,13 @@ fn sweep_remote(r: &Remote) -> Vec<String> {
     let input = root.join("seed/.zygo.toml");
     let known = [r.bare.join("HEAD"), r.bare.join("config"), root.join("seed/README"), root.join("seed/.git/HEAD")];
     let marked = marked_files(root, &known, &[]);
-    marked.names.into_iter()
+    marked
+        .names
+        .into_iter()
         .map(|(p, hits)| format!("{} has a name or link target that holds {hits:?}", p.display()))
-        .chain(marked.files.into_iter()
-            .filter(|(p, _)| *p != input)
-            .map(|(p, hits)| format!("{} holds {hits:?} and is not a test input", p.display())))
+        .chain(
+            marked.files.into_iter().filter(|(p, _)| *p != input).map(|(p, hits)| format!("{} holds {hits:?} and is not a test input", p.display())),
+        )
         .collect()
 }
 
@@ -1339,7 +1520,7 @@ fn scanners_find_a_planted_marker() {
     assert!(f.iter().any(|l| l.ends_with(&format!("holds {SUBJ}"))) && f.iter().any(|l| l.contains("message")), "{f:?}");
     let (n, f) = commit_findings(&repo, &BTreeSet::from([c.clone()]));
     assert_eq!((n, f.len()), (0, 1)); // a test commit is not checked; the marker stays a finding
-    // MS-22 review F4: the count of refs read.
+                                      // MS-22 review F4: the count of refs read.
     assert_eq!(ref_findings(&repo), (1, vec![format!("ref refs/heads/zygo/{B_NAME} holds {B_NAME}")]));
     let db = d.path().join("usage.db");
     assert_eq!(usage_findings(&db), (0, vec![]));
@@ -1380,7 +1561,8 @@ fn scanners_find_a_planted_marker() {
     std::fs::create_dir_all(d.path().join("incoming")).unwrap();
     std::fs::write(d.path().join("incoming").join(format!("{HOST_B2}.json")), "x").unwrap();
     std::fs::write(d.path().join("imported"), format!("{SUBJ}\n")).unwrap();
-    let (n, f) = files_findings(&[d.path().join("identity"), d.path().join("incoming"), d.path().join("imported"), d.path().join("absent")], &MARKERS);
+    let (n, f) =
+        files_findings(&[d.path().join("identity"), d.path().join("incoming"), d.path().join("imported"), d.path().join("absent")], &MARKERS);
     assert_eq!(n, 3);
     for m in [B_NAME, HOST_B2, SUBJ] {
         assert!(f.iter().any(|l| l.ends_with(&format!("holds {m}"))), "{m}: {f:?}");
@@ -1424,9 +1606,16 @@ fn scanners_find_a_planted_marker() {
     assert_eq!(file_markers(&h.paths.config_file), vec![HOST_A]);
     put(&h.root().join("team/team.toml"), HOST_R3);
     assert!(s.worktree.starts_with(h.root()), "{}", s.worktree.display());
-    let m = Scanned { label: "X", h: &h, own_names: vec![A_NAME], own_hosts: vec![HOST_A.into()], synced: false,
-        errors_log: false, zygo_commits: false,
-        folders: vec![mail_dir(&h.paths, WS_ID).join(ALICE).join("new"), s.incoming.clone(), h.root().join("sess-x"), results.clone()] };
+    let m = Scanned {
+        label: "X",
+        h: &h,
+        own_names: vec![A_NAME],
+        own_hosts: vec![HOST_A.into()],
+        synced: false,
+        errors_log: false,
+        zygo_commits: false,
+        folders: vec![mail_dir(&h.paths, WS_ID).join(ALICE).join("new"), s.incoming.clone(), h.root().join("sess-x"), results.clone()],
+    };
     assert_eq!(sweep_machine(&m), Vec::<String>::new());
     // Outside the set, each is reported: the review F5 plants, then the FX-26 review round 2 F-6 plants at each
     // boundary (a foreign member name in the swept `workspace.json`, a file of `.git/` that is not the sync index, a
@@ -1493,9 +1682,18 @@ fn scanners_find_a_planted_marker() {
     put(&subject_name, "x");
     let deep_registry = s.worktree.join(format!("registry/x/{HOST_A}.json"));
     put(&deep_registry, "x");
-    let tree_names = [(outside, vec![B_NAME, HOST_B]), (tree_dir, vec![B_NAME, HOST_B]), (registry, vec![HOST_B2]),
-        (ack, vec![HOST_B2]), (bad_host, vec![HOST_R1]), (deep_dir, vec![HOST_A2]), (deep_file, vec![HOST_A3]),
-        (loose, vec![HOST_A2]), (subject_name, vec![SUBJ]), (deep_registry, vec![HOST_A])];
+    let tree_names = [
+        (outside, vec![B_NAME, HOST_B]),
+        (tree_dir, vec![B_NAME, HOST_B]),
+        (registry, vec![HOST_B2]),
+        (ack, vec![HOST_B2]),
+        (bad_host, vec![HOST_R1]),
+        (deep_dir, vec![HOST_A2]),
+        (deep_file, vec![HOST_A3]),
+        (loose, vec![HOST_A2]),
+        (subject_name, vec![SUBJ]),
+        (deep_registry, vec![HOST_A]),
+    ];
     let f = sweep_machine(&m);
     assert_eq!(f.len(), planted.len() + named.len() + tree_names.len(), "{f:?}");
     for (p, hits) in &tree_names {
@@ -1509,8 +1707,10 @@ fn scanners_find_a_planted_marker() {
     }
     // FX-26 re-plan 2 review round 3 F6: own and foreign values together in `workspace.json` and in `state.json` are
     // reported (every hit must be own), so a rule that lets one own value pass the file fails here.
-    let mixed = [(ws_json.clone(), format!("{A_NAME} {B_NAME}"), vec![A_NAME, B_NAME]),
-        (s.state.clone(), format!("registry/{HOST_A}.json {HOST_B}"), vec![HOST_A, HOST_B])];
+    let mixed = [
+        (ws_json.clone(), format!("{A_NAME} {B_NAME}"), vec![A_NAME, B_NAME]),
+        (s.state.clone(), format!("registry/{HOST_A}.json {HOST_B}"), vec![HOST_A, HOST_B]),
+    ];
     for (p, text, _) in &mixed {
         put(p, text);
     }
@@ -1550,8 +1750,9 @@ fn scanners_find_a_planted_marker() {
     // F6: `files_findings` drops no walk error either: a folder that it cannot read fails it, with its path.
     let closed = d.path().join("closed");
     put(&closed.join("f"), "x");
-    if let Some(msg) = failure_at_mode(&closed, 0o000, 0o700, "files_findings read past a folder it cannot read",
-        || files_findings(std::slice::from_ref(&closed), &MARKERS)) {
+    if let Some(msg) = failure_at_mode(&closed, 0o000, 0o700, "files_findings read past a folder it cannot read", || {
+        files_findings(std::slice::from_ref(&closed), &MARKERS)
+    }) {
         assert!(msg.contains(&format!("{}: the scan cannot read it", closed.display())), "{msg}");
     }
     // F6: nor does `git_meta_findings`: a folder in a linked-worktree admin folder that it cannot read fails it.
@@ -1570,8 +1771,11 @@ fn scanners_find_a_planted_marker() {
         assert!(msg.contains(&format!("{}: the scan cannot read it", log.display())), "{msg}");
     }
     std::fs::write(&log, [b'x', 0xff, b'\n']).unwrap();
-    let msg = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| errors(&h))).expect_err("errors() read an errors.log that is not UTF-8")
-        .downcast::<String>().map(|s| *s).unwrap_or_default();
+    let msg = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| errors(&h)))
+        .expect_err("errors() read an errors.log that is not UTF-8")
+        .downcast::<String>()
+        .map(|s| *s)
+        .unwrap_or_default();
     assert!(msg.contains(&format!("{}: the scan cannot read it", log.display())), "{msg}");
     std::fs::remove_file(&log).unwrap();
     // `workspace.json`, `state.json` and the usage store that cannot be read.
@@ -1608,7 +1812,7 @@ fn scanners_find_a_planted_marker() {
     let planted = [
         (root.join("seed/notes"), HOST_R1),
         (root.join("seed9/.zygo.toml"), HOST_R1), // a `.zygo.toml` of another clone
-        (r.bare.join("description"), HOST_R3), // a file of `bare.git/`
+        (r.bare.join("description"), HOST_R3),    // a file of `bare.git/`
         (r.bare.join("hooks/x"), HOST_R3),
     ];
     for (p, hit) in &planted {
@@ -1625,8 +1829,10 @@ fn scanners_find_a_planted_marker() {
     assert_eq!(got, want);
     // FX-26 re-plan 2 review round 1 F7: in CI (the variable `CI` set; read only) at least one permission case ran.
     if std::env::var_os("CI").is_some() {
-        assert!(PERMISSION_CASES_RUN.load(Ordering::SeqCst) > 0,
-            "CI is set and every permission case was skipped (the tests run as root), so the unreadable-path cases have no coverage");
+        assert!(
+            PERMISSION_CASES_RUN.load(Ordering::SeqCst) > 0,
+            "CI is set and every permission case was skipped (the tests run as root), so the unreadable-path cases have no coverage"
+        );
     }
 }
 
@@ -1653,7 +1859,12 @@ fn no_mail_content_after_the_scenarios() {
         assert_eq!(o.status.code(), Some(0), "{}", err_of(&o));
     }
     let id1 = send_ok(&a, ALICE, &format!("{B_NAME}@{HOST_B}"), 1);
-    let v = call(&tools(&a, ALICE), "mail_send", json!({"to": format!("{B_NAME}@{HOST_B}"), "subject": format!("{SUBJ}-2"), "body": format!("{BODY}-2")})).unwrap();
+    let v = call(
+        &tools(&a, ALICE),
+        "mail_send",
+        json!({"to": format!("{B_NAME}@{HOST_B}"), "subject": format!("{SUBJ}-2"), "body": format!("{BODY}-2")}),
+    )
+    .unwrap();
     let id2 = v["sent"][0]["id"].as_str().unwrap().to_string();
     assert_eq!(sync_in(&a).pushed, 2);
     let o = sync_bin(&b, &[]);
@@ -1724,8 +1935,14 @@ fn no_mail_content_after_the_scenarios() {
     let aws = ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat();
     let (code, o, e) = send_with(&a, ALICE, &format!("{B_NAME}@{HOST_B}"), 6, &format!("{BODY}-6 {aws}"));
     assert_eq!((code, o, e), (1, String::new(), "zygo: message not sent: it holds a secret (aws_access_key_id)\n".into()));
-    assert_eq!(call(&tools(&a, ALICE), "mail_send", json!({"to": format!("{B_NAME}@{HOST_B}"), "subject": format!("{SUBJ}-7"), "body": format!("{BODY}-7 {aws}")})),
-        Err(ToolError::Failed("zygo: message not sent: it holds a secret (aws_access_key_id)".into())));
+    assert_eq!(
+        call(
+            &tools(&a, ALICE),
+            "mail_send",
+            json!({"to": format!("{B_NAME}@{HOST_B}"), "subject": format!("{SUBJ}-7"), "body": format!("{BODY}-7 {aws}")})
+        ),
+        Err(ToolError::Failed("zygo: message not sent: it holds a secret (aws_access_key_id)".into()))
+    );
     assert_eq!(outbox::count(&sp(&a)).unwrap(), 0);
     let i4 = send_body(&a, ALICE, &format!("{B_NAME}@{HOST_B}"), 8, &format!("{BODY}-8 {SHIP}")); // passes at send
     config(&a, HOST_A, "", &format!("[[redaction.pattern]]\nid = \"ship_word\"\npattern = \"{SHIP}\"\naction = \"redact\"\ndescription = \"d\"\n"));
@@ -1777,8 +1994,8 @@ fn no_mail_content_after_the_scenarios() {
     let ack: Value = serde_json::from_slice(&tip_blob(&r, &format!("ack/{HOST_B}.json")).unwrap()).unwrap();
     let acked = |id: &str| ack["imported"].as_array().unwrap().iter().any(|u| u == id);
     assert_eq!(acked(&f1) as u8 + acked(&f2) as u8, 1, "{ack}"); // the one not delivered is not acknowledged
-    // F2: "a prune keeps it". B's `--prune` pass (the inbox still full) makes a new root: the delivered message, whose
-    // ULID B acknowledged, goes, and the one not acknowledged stays at the tip.
+                                                                 // F2: "a prune keeps it". B's `--prune` pass (the inbox still full) makes a new root: the delivered message, whose
+                                                                 // ULID B acknowledged, goes, and the one not acknowledged stays at the tip.
     let (done, waiting) = if acked(&f1) { (&f1, &f2) } else { (&f2, &f1) };
     let o = sync_bin(&b, &["--prune"]);
     assert_eq!(o.status.code(), Some(0), "{}", err_of(&o));
@@ -1841,9 +2058,16 @@ fn no_mail_content_after_the_scenarios() {
     let (s12, gd) = (sp(&b), b.repo().join(".git"));
     let admin = PathBuf::from(std::fs::read_to_string(s12.worktree.join(".git")).unwrap().strip_prefix("gitdir: ").unwrap().trim_end());
     let ws_log = b.store(WS_ID).dir().join("errors.log");
-    let by_design = [ws_log.clone(), gd.join("refs/remotes/origin/zygo/mail"), gd.join("logs/refs/remotes/origin/zygo/mail"),
-        admin.join("HEAD"), admin.join("index"), admin.join("logs/HEAD")];
-    let outside: Vec<PathBuf> = changed(&home12, &tree_state(b.root())).into_iter()
+    let by_design = [
+        ws_log.clone(),
+        gd.join("refs/remotes/origin/zygo/mail"),
+        gd.join("logs/refs/remotes/origin/zygo/mail"),
+        admin.join("HEAD"),
+        admin.join("index"),
+        admin.join("logs/HEAD"),
+    ];
+    let outside: Vec<PathBuf> = changed(&home12, &tree_state(b.root()))
+        .into_iter()
         .filter(|p| !(p.starts_with(mail_dir(&b.paths, WS_ID).join(BOB)) || p.starts_with(&s12.sync) || by_design.contains(p)))
         .collect();
     assert_eq!(outside, Vec::<PathBuf>::new(), "#12: the pass wrote outside bob's maildir, mail/sync/ and its git files");
@@ -1868,10 +2092,15 @@ fn no_mail_content_after_the_scenarios() {
     // `alice-q7x` (key `B_ALICE`), so a folder `alice-q7x@<HOST_A>/` is a candidate folder of B once B owns `HOST_A`.
     // Bob sends to `alice-q7x@<HOST_A>`; A delivers it and acknowledges it; then B takes `HOST_A` and must not deliver
     // it (S§7.6 `--take-host` keeps the ack's entries).
-    b.store(WS_ID).update(Duration::from_secs(5), &mut |w| {
-        w.members.insert(B_ALICE.to_string(), MemberRecord { name: Some(A_NAME.to_string()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
-        Ok(())
-    }).unwrap();
+    b.store(WS_ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.members.insert(
+                B_ALICE.to_string(),
+                MemberRecord { name: Some(A_NAME.to_string()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) },
+            );
+            Ok(())
+        })
+        .unwrap();
     let i9 = send_ok(&b, BOB, &format!("{A_NAME}@{HOST_A}"), 30);
     assert_eq!(sync_in(&b).pushed, 1);
     assert_eq!(sync_in(&a).delivered, 1);
@@ -1889,10 +2118,12 @@ fn no_mail_content_after_the_scenarios() {
     assert!(tip_paths(&r).contains(&format!("{A_NAME}@{HOST_A}/{i9}.json"))); // the candidate is still there
     assert_eq!(new_ids(&b, B_ALICE), Vec::<String>::new());
     assert!(!std::fs::read_to_string(sp(&b).imported).unwrap().lines().any(|l| l == i9));
-    b.store(WS_ID).update(Duration::from_secs(5), &mut |w| {
-        w.members.remove(B_ALICE);
-        Ok(())
-    }).unwrap();
+    b.store(WS_ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.members.remove(B_ALICE);
+            Ok(())
+        })
+        .unwrap();
     let o = sync_bin(&a, &[]);
     assert_eq!((o.status.code(), err_of(&o)), (Some(1), format!("{COLLISION}\n")));
     config(&a, HOST_A2, "", "");
@@ -1916,9 +2147,17 @@ fn no_mail_content_after_the_scenarios() {
     assert_eq!((o.status.code(), out_of(&o), err_of(&o)), (Some(0), format!("zygo: host {HOST_A} not dropped\n"), format!("{ask} ")));
     assert_eq!(tip_paths(&r), before);
     let o = zygo(&a, &["mail", "sync", "--drop-host", HOST_A, "--yes"], None);
-    assert_eq!((o.status.code(), out_of(&o), err_of(&o)), (Some(0), format!("zygo: host {HOST_A} dropped; 3 messages deleted\n"), format!("{ask} y (--yes)\n")));
+    assert_eq!(
+        (o.status.code(), out_of(&o), err_of(&o)),
+        (Some(0), format!("zygo: host {HOST_A} dropped; 3 messages deleted\n"), format!("{ask} y (--yes)\n"))
+    );
     let after = tip_paths(&r);
-    assert!(after.iter().all(|p| !p.starts_with(&format!("{B_NAME}@{HOST_A}/")) && *p != format!("registry/{HOST_A}.json") && *p != format!("ack/{HOST_A}.json")), "{after:?}");
+    assert!(
+        after
+            .iter()
+            .all(|p| !p.starts_with(&format!("{B_NAME}@{HOST_A}/")) && *p != format!("registry/{HOST_A}.json") && *p != format!("ack/{HOST_A}.json")),
+        "{after:?}"
+    );
 
     // The findings of the state files at a stop (`last_error`, the public cache), which a later pass clears.
     let mut mid = Vec::new();
@@ -1978,7 +2217,12 @@ fn no_mail_content_after_the_scenarios() {
     let fail = env_full(a.paths.clone(), Box::new(NoSeam), far(), Box::new(NoProbe), Box::new(FailSpawn), Box::new(NoWake));
     let (code, _, err) = send_env(&fail, &a, ALICE, &format!("{B_NAME}@{HOST_A}"), 22, &format!("{BODY}-22"));
     assert_eq!((code, err.as_str()), (0, ""));
-    call(&tools_spawn(&a, ALICE, Box::new(FailSpawn)), "mail_send", json!({"to": format!("{B_NAME}@{HOST_A}"), "subject": format!("{SUBJ}-23"), "body": format!("{BODY}-23")})).unwrap();
+    call(
+        &tools_spawn(&a, ALICE, Box::new(FailSpawn)),
+        "mail_send",
+        json!({"to": format!("{B_NAME}@{HOST_A}"), "subject": format!("{SUBJ}-23"), "body": format!("{BODY}-23")}),
+    )
+    .unwrap();
     let ws = a.store(WS_ID).read().unwrap().unwrap();
     zygo::cmd::mail::watch_sync_step(&fail, &ws)();
     let not_started = std::io::Error::from(std::io::ErrorKind::NotFound);
@@ -1990,10 +2234,12 @@ fn no_mail_content_after_the_scenarios() {
 
     // #23 (a wake that fails, after B's import): a `wake_gap` that does not parse, a `wake.json` that cannot be
     // written (after a sent text, FX-35 F4), and a pane that takes no text each log one line.
-    b.store(WS_ID).update(Duration::from_secs(5), &mut |w| {
-        w.members.get_mut(BOB).unwrap().zygo_session = Some("sbob".into());
-        Ok(())
-    }).unwrap();
+    b.store(WS_ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.members.get_mut(BOB).unwrap().zygo_session = Some("sbob".into());
+            Ok(())
+        })
+        .unwrap();
     let held = live(&b.paths, "sbob");
     let wake_json = mail_dir(&b.paths, WS_ID).join(BOB).join("wake.json");
     std::fs::create_dir(&wake_json).unwrap();
@@ -2037,11 +2283,22 @@ fn no_mail_content_after_the_scenarios() {
     // Usage row (author's call 5), on B.
     let sd = SessionDir::new(b.root().join("sess-u"));
     sd.create().unwrap();
-    SessionView { session: "u".into(), agent: "claude-code".parse::<Agent>().unwrap(), results: true, trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, ..Default::default() }.save(&sd).unwrap();
+    SessionView {
+        session: "u".into(),
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        results: true,
+        trim_threshold_bytes: 16384,
+        head_lines: 60,
+        tail_lines: 20,
+        ..Default::default()
+    }
+    .save(&sd)
+    .unwrap();
     drop(zygo_usage::Store::open(&b.paths.usage_db).unwrap()); // the database as the launcher leaves it (hook_trim.rs:30)
-    // Each line numbered, so the shaper counts no repeated lines and the size trim stores the output (implementer's
-    // note, step 6).
-    let stdout: String = (0..400).map(|i| format!("{i:03} {SUBJ}-u {BODY}-u {A_NAME}@{HOST_A} {B_NAME}@{HOST_B} {}\n", MARKERS[6..].join(" "))).collect();
+                                                               // Each line numbered, so the shaper counts no repeated lines and the size trim stores the output (implementer's
+                                                               // note, step 6).
+    let stdout: String =
+        (0..400).map(|i| format!("{i:03} {SUBJ}-u {BODY}-u {A_NAME}@{HOST_A} {B_NAME}@{HOST_B} {}\n", MARKERS[6..].join(" "))).collect();
     let event = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": format!("zygo mail read --name {B_NAME}")},
         "tool_response": {"stdout": stdout, "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false}});
     let mut trim = b.zygo(&["hook", "trim"], &[("ZYGO_SESSION_DIR", sd.root.as_os_str())]);
@@ -2062,19 +2319,53 @@ fn no_mail_content_after_the_scenarios() {
     assert_eq!(own_b[0], HOST_A);
     assert!(!own_b.iter().any(|h| h == HOST_B), "{own_b:?}");
     // C's stores went with its forget (scanned above, in `mid`); its repository stays and is scanned.
-    let mut found = scan(&[&r], &made, &[
-        // FX-26 R3-1: A got B's mail and keeps the #3 refused message (`refused/`); B read some of its mail (`cur/`),
-        // and the usage row wrote `sess-u/results/`.
-        Scanned { label: "A", h: &a, own_names: vec![A_NAME], own_hosts: own_a, synced: true, errors_log: true, zygo_commits: true,
-            folders: vec![maildir(&a, ALICE, "new"), sp(&a).refused, a.root().join(format!("sess-{ALICE}"))] },
-        Scanned { label: "B", h: &b, own_names: vec![B_NAME], own_hosts: own_b, synced: true, errors_log: true, zygo_commits: true,
-            folders: vec![maildir(&b, BOB, "new"), maildir(&b, BOB, "cur"), b.root().join(format!("sess-{BOB}")), b.root().join("sess-u"),
-                b.root().join("sess-u/results")] },
-        // C: the forget removed its state folder with its `errors.log`, which `mid` scanned before (`assert!(!ec.is_empty())`).
-        // Its repository keeps the zygo commits that it fetched and pushed.
-        // FX-26 R3-1: C has no folder of these kinds after its forget.
-        Scanned { label: "C", h: &c, own_names: vec![A_NAME], own_hosts: own_c, synced: false, errors_log: false, zygo_commits: true, folders: vec![] },
-    ]);
+    let mut found = scan(
+        &[&r],
+        &made,
+        &[
+            // FX-26 R3-1: A got B's mail and keeps the #3 refused message (`refused/`); B read some of its mail (`cur/`),
+            // and the usage row wrote `sess-u/results/`.
+            Scanned {
+                label: "A",
+                h: &a,
+                own_names: vec![A_NAME],
+                own_hosts: own_a,
+                synced: true,
+                errors_log: true,
+                zygo_commits: true,
+                folders: vec![maildir(&a, ALICE, "new"), sp(&a).refused, a.root().join(format!("sess-{ALICE}"))],
+            },
+            Scanned {
+                label: "B",
+                h: &b,
+                own_names: vec![B_NAME],
+                own_hosts: own_b,
+                synced: true,
+                errors_log: true,
+                zygo_commits: true,
+                folders: vec![
+                    maildir(&b, BOB, "new"),
+                    maildir(&b, BOB, "cur"),
+                    b.root().join(format!("sess-{BOB}")),
+                    b.root().join("sess-u"),
+                    b.root().join("sess-u/results"),
+                ],
+            },
+            // C: the forget removed its state folder with its `errors.log`, which `mid` scanned before (`assert!(!ec.is_empty())`).
+            // Its repository keeps the zygo commits that it fetched and pushed.
+            // FX-26 R3-1: C has no folder of these kinds after its forget.
+            Scanned {
+                label: "C",
+                h: &c,
+                own_names: vec![A_NAME],
+                own_hosts: own_c,
+                synced: false,
+                errors_log: false,
+                zygo_commits: true,
+                folders: vec![],
+            },
+        ],
+    );
     found.extend(mid);
     let (rows, _) = usage_findings(&b.paths.usage_db);
     assert!(rows >= 1, "the trim hook wrote no usage row");
@@ -2188,15 +2479,53 @@ fn no_mail_content_after_the_branch_scenarios() {
     // refuses no file (the #8 race is a rejected push that the pass fetches again, not a stop). E (collision) and D
     // (marker) stop and each write one.
     let (own_a, own_b) = (own_hosts_at_tip(&r2, &a, HOST_A), own_hosts_at_tip(&r2, &b, HOST_B));
-    let found = scan(&[&r2, &r3], &made, &[
-        // FX-26 R3-1: the #8 race delivered one message to each of A and B; E and D got none and made no session.
-        Scanned { label: "A", h: &a, own_names: vec![A_NAME], own_hosts: own_a, synced: true, errors_log: false, zygo_commits: true,
-            folders: vec![maildir(&a, ALICE, "new")] },
-        Scanned { label: "B", h: &b, own_names: vec![B_NAME], own_hosts: own_b, synced: true, errors_log: false, zygo_commits: true,
-            folders: vec![maildir(&b, BOB, "new")] },
-        Scanned { label: "E", h: &e, own_names: vec![A_NAME], own_hosts: vec![HOST_A.into()], synced: false, errors_log: true, zygo_commits: true, folders: vec![] },
-        Scanned { label: "D", h: &d, own_names: vec![B_NAME], own_hosts: vec![HOST_B2.into()], synced: false, errors_log: true, zygo_commits: false, folders: vec![] },
-    ]);
+    let found = scan(
+        &[&r2, &r3],
+        &made,
+        &[
+            // FX-26 R3-1: the #8 race delivered one message to each of A and B; E and D got none and made no session.
+            Scanned {
+                label: "A",
+                h: &a,
+                own_names: vec![A_NAME],
+                own_hosts: own_a,
+                synced: true,
+                errors_log: false,
+                zygo_commits: true,
+                folders: vec![maildir(&a, ALICE, "new")],
+            },
+            Scanned {
+                label: "B",
+                h: &b,
+                own_names: vec![B_NAME],
+                own_hosts: own_b,
+                synced: true,
+                errors_log: false,
+                zygo_commits: true,
+                folders: vec![maildir(&b, BOB, "new")],
+            },
+            Scanned {
+                label: "E",
+                h: &e,
+                own_names: vec![A_NAME],
+                own_hosts: vec![HOST_A.into()],
+                synced: false,
+                errors_log: true,
+                zygo_commits: true,
+                folders: vec![],
+            },
+            Scanned {
+                label: "D",
+                h: &d,
+                own_names: vec![B_NAME],
+                own_hosts: vec![HOST_B2.into()],
+                synced: false,
+                errors_log: true,
+                zygo_commits: false,
+                folders: vec![],
+            },
+        ],
+    );
     assert_eq!(found, Vec::<String>::new());
 }
 
@@ -2227,10 +2556,7 @@ fn local_acks(h: &Harness, host: &str) -> (Vec<String>, Vec<String>) {
     let oid = line.split_whitespace().nth(1).unwrap_or_else(|| panic!("no {path} in the sync index: {line:?}"));
     let st: Value = serde_json::from_slice(&std::fs::read(sp(h).state).unwrap()).unwrap();
     assert!(st["pushed"][&path].is_string(), "no pushed {path}: {st}");
-    let recorded: Vec<String> = ["pushed", "pending"].iter()
-        .filter_map(|m| st[m][&path].as_str())
-        .flat_map(|o| ack_blob(h, o))
-        .collect();
+    let recorded: Vec<String> = ["pushed", "pending"].iter().filter_map(|m| st[m][&path].as_str()).flat_map(|o| ack_blob(h, o)).collect();
     (ack_blob(h, oid), recorded)
 }
 
@@ -2295,7 +2621,8 @@ fn no_mail_content_after_the_import_and_prune_scenarios() {
     // 3.2 #14 (no second delivery): a crash after A's push and before its outbox delete, then a prune, then A's next
     // pass; then a crash after each delivery step.
     let u = send_ok(&a, ALICE, &to_b, 30);
-    let e = run_with_deadline(&env_in(&a, Box::new(crash_once("before_outbox_delete")), far()), WS_ID, Mode::Cli, &Opts::default(), FAR_PASS).unwrap_err();
+    let e = run_with_deadline(&env_in(&a, Box::new(crash_once("before_outbox_delete")), far()), WS_ID, Mode::Cli, &Opts::default(), FAR_PASS)
+        .unwrap_err();
     assert_eq!(e, SyncError::Stopped { line: "zygo: stopped at seam before_outbox_delete".into(), check: "seam" });
     assert!(sp(&a).outbox.join(format!("{u}.json")).is_file());
     assert_eq!(sync_in(&b).delivered, 1);
@@ -2310,11 +2637,13 @@ fn no_mail_content_after_the_import_and_prune_scenarios() {
     assert_eq!(sync_in(&b).delivered, 0);
     assert_eq!((new_ids(&b, BOB), imported_times(&b, &u)), (vec![u.clone()], 1));
     assert!(acked(&r, HOST_B).contains(&u)); // acked again
-    // FX-30: bob is idle with a live launcher for the crash points, so each recovery pass can wake it (S§10.1).
-    b.store(WS_ID).update(Duration::from_secs(5), &mut |w| {
-        w.members.get_mut(BOB).unwrap().zygo_session = Some("sbob".into());
-        Ok(())
-    }).unwrap();
+                                             // FX-30: bob is idle with a live launcher for the crash points, so each recovery pass can wake it (S§10.1).
+    b.store(WS_ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.members.get_mut(BOB).unwrap().zygo_session = Some("sbob".into());
+            Ok(())
+        })
+        .unwrap();
     let held = live(&b.paths, "sbob");
     for ((n, k), point) in (31..).zip(1u64..).zip(["after_incoming", "after_log", "after_new", "after_ack"]) {
         let v = send_ok(&a, ALICE, &to_b, n);
@@ -2334,7 +2663,11 @@ fn no_mail_content_after_the_import_and_prune_scenarios() {
         // before the crashed run and do not list the ULID, and neither does the remote tip.
         let staged = sp(&b).incoming.join(format!("{BOB}.{v}.json"));
         let in_new = new_ids(&b, BOB).iter().filter(|i| **i == v).count();
-        let want = match point { "after_incoming" => (true, 0, 0), "after_log" => (true, 0, 1), _ => (false, 1, 1) };
+        let want = match point {
+            "after_incoming" => (true, 0, 0),
+            "after_log" => (true, 0, 1),
+            _ => (false, 1, 1),
+        };
         assert_eq!((staged.is_file(), in_new, imported_times(&b, &v)), want, "{point}");
         assert!(!acked(&r, HOST_B).contains(&v), "{point}");
         let acks = local_acks(&b, HOST_B);
@@ -2347,8 +2680,7 @@ fn no_mail_content_after_the_import_and_prune_scenarios() {
         // gap does not decide the wake.
         let typed = Typed::default();
         let wake = StubWake { idle: true, typed: Arc::clone(&typed) };
-        let recovery = env_now(b.paths.clone(), Box::new(NoSeam), Box::new(NoProbe), Box::new(NoSpawn), Box::new(wake),
-            t0() + secs(1000 * k));
+        let recovery = env_now(b.paths.clone(), Box::new(NoSeam), Box::new(NoProbe), Box::new(NoSpawn), Box::new(wake), t0() + secs(1000 * k));
         assert_eq!(run_with_deadline(&recovery, WS_ID, Mode::Cli, &Opts::default(), FAR_PASS).unwrap().delivered, 1, "{point}");
         assert_eq!(*typed.lock().unwrap(), vec![("%3".to_string(), WAKE_TEXT.to_string())], "{point}");
         assert_eq!(new_ids(&b, BOB).iter().filter(|i| **i == v).count(), 1, "{point}");
@@ -2361,10 +2693,12 @@ fn no_mail_content_after_the_import_and_prune_scenarios() {
         assert_eq!(sync_in(&b).delivered, 0, "{point}");
     }
     drop(held);
-    b.store(WS_ID).update(Duration::from_secs(5), &mut |w| {
-        w.members.get_mut(BOB).unwrap().zygo_session = None;
-        Ok(())
-    }).unwrap();
+    b.store(WS_ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.members.get_mut(BOB).unwrap().zygo_session = None;
+            Ok(())
+        })
+        .unwrap();
 
     // 3.3 #17 (prune after push): 999 commits; the pass whose push makes 1000 prunes, and the new root holds the
     // pushed message; then a push of another machine between the push and the prune push loses the lease.
@@ -2441,12 +2775,32 @@ fn no_mail_content_after_the_import_and_prune_scenarios() {
     // ends without a stop or a refusal.
     let (own_a, own_b) = (own_hosts_at_tip(&r, &a, HOST_A), own_hosts_at_tip(&r, &b, HOST_B));
     // FX-26 R3-1: A got u0; B read the 1200 #13 messages (`cur/`) through its MCP session and holds the later ones.
-    let found = scan(&[&r], &made, &[
-        Scanned { label: "A", h: &a, own_names: vec![A_NAME], own_hosts: own_a, synced: true, errors_log: false, zygo_commits: true,
-            folders: vec![maildir(&a, ALICE, "new")] },
-        Scanned { label: "B", h: &b, own_names: vec![B_NAME], own_hosts: own_b, synced: true, errors_log: false, zygo_commits: true,
-            folders: vec![maildir(&b, BOB, "new"), maildir(&b, BOB, "cur"), b.root().join(format!("sess-{BOB}"))] },
-    ]);
+    let found = scan(
+        &[&r],
+        &made,
+        &[
+            Scanned {
+                label: "A",
+                h: &a,
+                own_names: vec![A_NAME],
+                own_hosts: own_a,
+                synced: true,
+                errors_log: false,
+                zygo_commits: true,
+                folders: vec![maildir(&a, ALICE, "new")],
+            },
+            Scanned {
+                label: "B",
+                h: &b,
+                own_names: vec![B_NAME],
+                own_hosts: own_b,
+                synced: true,
+                errors_log: false,
+                zygo_commits: true,
+                folders: vec![maildir(&b, BOB, "new"), maildir(&b, BOB, "cur"), b.root().join(format!("sess-{BOB}"))],
+            },
+        ],
+    );
     assert_eq!(found, Vec::<String>::new());
 }
 
@@ -2455,20 +2809,31 @@ fn env_count(h: &Harness, c: &Arc<AtomicUsize>, now: SystemTime) -> Env {
     env_now(h.paths.clone(), Box::new(NoSeam), Box::new(NoProbe), Box::new(Count(Arc::clone(c))), Box::new(NoWake), now)
 }
 /// The whole seconds of `t` since the Unix epoch.
-fn unix(t: SystemTime) -> u64 { t.duration_since(UNIX_EPOCH).unwrap().as_secs() }
+fn unix(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
 /// `n` seconds.
-fn secs(n: u64) -> Duration { Duration::from_secs(n) }
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
 
 /// #16: a run of A in `Mode::Child` whose seam, at the first `point`, sends one message to `to` and then runs `then`
 /// with A's paths. Returns the outer report's pass count, what `then` gave, and the id of the message.
-fn starter<T: Send + 'static>(a: &Harness, point: &'static str, to: &str, n: u32,
-    then: impl FnOnce(&Paths) -> T + Send + 'static) -> (u32, T, String) {
+fn starter<T: Send + 'static>(
+    a: &Harness,
+    point: &'static str,
+    to: &str,
+    n: u32,
+    then: impl FnOnce(&Paths) -> T + Send + 'static,
+) -> (u32, T, String) {
     let (paths, to) = (a.paths.clone(), to.to_string());
     let got = Arc::new(Mutex::new(None));
     let got2 = Arc::clone(&got);
     let mut then = Some(then);
     let h = Hook::new(move |p| {
-        if p == point && let Some(f) = then.take() {
+        if p == point
+            && let Some(f) = then.take()
+        {
             let id = send_paths(&paths, ALICE, &to, n);
             *got2.lock().unwrap() = Some((f(&paths), id));
         }
@@ -2492,14 +2857,18 @@ fn no_mail_content_after_the_hook_wake_and_text_scenarios() {
     let mut made = BTreeSet::from([git(&r.bare, &["rev-parse", "refs/heads/main"])]);
     let a = machine(&r, HOST_A, ALICE, A_NAME);
     let b = machine(&r, HOST_B, BOB, B_NAME);
-    a.store(WS_ID).update(Duration::from_secs(5), &mut |w| {
-        w.members.insert(ANON.into(), MemberRecord { name: None, ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
-        Ok(())
-    }).unwrap();
-    b.store(WS_ID).update(Duration::from_secs(5), &mut |w| {
-        w.members.get_mut(BOB).unwrap().zygo_session = Some("sbob".into());
-        Ok(())
-    }).unwrap();
+    a.store(WS_ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.members.insert(ANON.into(), MemberRecord { name: None, ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) });
+            Ok(())
+        })
+        .unwrap();
+    b.store(WS_ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.members.get_mut(BOB).unwrap().zygo_session = Some("sbob".into());
+            Ok(())
+        })
+        .unwrap();
     let held = live(&b.paths, "sbob");
     for h in [&b, &a, &b] {
         let o = sync_bin(h, &[]);
@@ -2521,8 +2890,8 @@ fn no_mail_content_after_the_hook_wake_and_text_scenarios() {
     assert_eq!(outbox::count(&sp(&a)).unwrap(), 0);
 
     // 4.2 #28 (terminal escape): `zygo mail watch` prints a remote subject that holds `\x1b[2J` as escaped text.
-    let (code, out, err) = send_subject(&env_in(&a, Box::new(NoSeam), far()), &a.paths, ALICE, &to_b,
-        &format!("{SUBJ}-52\x1b[2J"), &format!("{BODY}-52"));
+    let (code, out, err) =
+        send_subject(&env_in(&a, Box::new(NoSeam), far()), &a.paths, ALICE, &to_b, &format!("{SUBJ}-52\x1b[2J"), &format!("{BODY}-52"));
     let e52 = sent_id(code, &out, &err, &to_b);
     assert_eq!(sync_in(&a).pushed, 1);
     assert_eq!(sync_in(&b).delivered, 1);
@@ -2530,8 +2899,7 @@ fn no_mail_content_after_the_hook_wake_and_text_scenarios() {
     let env = env_count(&b, &watched, t0());
     let ws_b = b.store(WS_ID).read().unwrap().unwrap();
     let (i, mut out) = (Instant::now(), Vec::new());
-    let code = watch_with(&mail_dir(&b.paths, WS_ID), BOB, Duration::ZERO, Duration::ZERO, &|| i, &mut out,
-        &mut watch_sync_step(&env, &ws_b));
+    let code = watch_with(&mail_dir(&b.paths, WS_ID), BOB, Duration::ZERO, Duration::ZERO, &|| i, &mut out, &mut watch_sync_step(&env, &ws_b));
     assert_eq!(code, 0);
     assert_eq!(String::from_utf8(out.clone()).unwrap(), format!("{e52} {to_a} {SUBJ}-52\\u{{1b}}[2J\n"));
     assert!(!out.contains(&0x1b));
@@ -2639,8 +3007,17 @@ fn no_mail_content_after_the_hook_wake_and_text_scenarios() {
     let mut out = Vec::new();
     // FX-26 review F4: the SessionStart payload and the assertion of `crates/zygo-hooks/tests/mail_sync_text.rs`
     // `item_8_names_bob_at_b_after_the_member_list` (`json!({})`, `text == "TEXT\n\n" + item(Some(clause))`).
-    let got = session_start_with_sync(&json!({}), &sess_a, &view, &a.paths, &a.root().join("missing"), &mut out, "TEXT",
-        &env_count(&a, &c2, tt + secs(200))).unwrap();
+    let got = session_start_with_sync(
+        &json!({}),
+        &sess_a,
+        &view,
+        &a.paths,
+        &a.root().join("missing"),
+        &mut out,
+        "TEXT",
+        &env_count(&a, &c2, tt + secs(200)),
+    )
+    .unwrap();
     assert_eq!(got, None);
     let v: Value = serde_json::from_slice(&out).unwrap();
     let text = v["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
@@ -2701,8 +3078,13 @@ fn no_mail_content_after_the_hook_wake_and_text_scenarios() {
     let tail: Vec<&OsStr> = ["-c", "credential.helper=", "-c", "core.askPass=", "ls-remote", "--heads", url].map(OsStr::new).to_vec();
     assert!(args.ends_with(&tail), "{args:?}");
     let envs: std::collections::BTreeMap<&OsStr, Option<&OsStr>> = cmd.get_envs().collect();
-    for (k, v) in [("GIT_ASKPASS", None), ("SSH_ASKPASS", None), ("GIT_TERMINAL_PROMPT", Some(OsStr::new("0"))),
-        ("GIT_CONFIG_NOSYSTEM", Some(OsStr::new("1"))), ("HOME", Some(home.path().as_os_str()))] {
+    for (k, v) in [
+        ("GIT_ASKPASS", None),
+        ("SSH_ASKPASS", None),
+        ("GIT_TERMINAL_PROMPT", Some(OsStr::new("0"))),
+        ("GIT_CONFIG_NOSYSTEM", Some(OsStr::new("1"))),
+        ("HOME", Some(home.path().as_os_str())),
+    ] {
         assert_eq!(envs.get(OsStr::new(k)), Some(&v), "{k}: {envs:?}");
     }
     git(&a.repo(), &["remote", "set-url", "--push", "origin", &format!("https://example.invalid/{B_NAME}/u.git")]);
@@ -2719,8 +3101,10 @@ fn no_mail_content_after_the_hook_wake_and_text_scenarios() {
     assert_eq!(probes.load(Ordering::SeqCst), 1);
     assert_eq!(git(&r.bare, &["for-each-ref"]), refs0);
     let cached = env_now(a.paths.clone(), Box::new(NoSeam), Box::new(NoProbe), Box::new(NoSpawn), Box::new(NoWake), t6 + secs(59 * 60));
-    assert_eq!(run_with_deadline(&cached, WS_ID, Mode::Cli, &Opts::default(), FAR_PASS).unwrap().notes,
-        vec!["zygo: cannot check if the remote is public: the last check, under 1 h ago, could not tell".to_string()]);
+    assert_eq!(
+        run_with_deadline(&cached, WS_ID, Mode::Cli, &Opts::default(), FAR_PASS).unwrap().notes,
+        vec!["zygo: cannot check if the remote is public: the last check, under 1 h ago, could not tell".to_string()]
+    );
     let rep = run_with_deadline(&unknown(t6 + secs(61 * 60)), WS_ID, Mode::Cli, &Opts::default(), FAR_PASS).unwrap();
     assert_eq!((probes.load(Ordering::SeqCst), &rep.notes), (2, &note));
     git(&a.repo(), &["config", "--unset", "remote.origin.pushurl"]);
@@ -2737,12 +3121,17 @@ fn no_mail_content_after_the_hook_wake_and_text_scenarios() {
     // FX-26 review round 2 F-7, R3-12: each proxy variable is recorded too; S§8.2 step 3 keeps the proxy variables.
     // FX-26 re-plan review round 1 F5: the lower-case forms too (git and curl read `http_proxy`, `https_proxy`,
     // `all_proxy` and `no_proxy`), each with its own value.
-    const PROXIES: [(&str, &str); 8] = [("HTTPS_PROXY", "http://proxy.invalid:3128"), ("HTTP_PROXY", "http://proxy-http.invalid:3128"),
-        ("ALL_PROXY", "socks5://proxy-all.invalid:1080"), ("NO_PROXY", "a.invalid,b.invalid,.c.invalid"),
-        ("https_proxy", "http://lc-proxy.invalid:3128"), ("http_proxy", "http://lc-proxy-http.invalid:3128"),
-        ("all_proxy", "socks5://lc-proxy-all.invalid:1080"), ("no_proxy", "d.invalid,e.invalid,.f.invalid")];
-    let mut probe_env = vec!["GIT_ASKPASS", "SSH_ASKPASS", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_SYSTEM"];
+    const PROXIES: [(&str, &str); 8] = [
+        ("HTTPS_PROXY", "http://proxy.invalid:3128"),
+        ("HTTP_PROXY", "http://proxy-http.invalid:3128"),
+        ("ALL_PROXY", "socks5://proxy-all.invalid:1080"),
+        ("NO_PROXY", "a.invalid,b.invalid,.c.invalid"),
+        ("https_proxy", "http://lc-proxy.invalid:3128"),
+        ("http_proxy", "http://lc-proxy-http.invalid:3128"),
+        ("all_proxy", "socks5://lc-proxy-all.invalid:1080"),
+        ("no_proxy", "d.invalid,e.invalid,.f.invalid"),
+    ];
+    let mut probe_env = vec!["GIT_ASKPASS", "SSH_ASKPASS", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"];
     probe_env.extend(PROXIES.map(|(k, _)| k));
     // FX-26 review round 2 F-8: the stub refuses a `push` or a `fetch` whose remote URL (the argument after `--`, or
     // the URL that `git remote get-url [--push]` gives for a remote name) or argument list names `example.invalid`.
@@ -2795,7 +3184,8 @@ exec '@REAL@' "$@"
     // holds it open for writing when the binary runs it (ETXTBSY).
     let stub = |answer: &str| {
         let env_lines: String = probe_env.iter().map(|k| format!("    printf '{k}=%s\\n' \"${{{k}-(unset)}}\"\n")).collect();
-        let body = STUB.replace("@REAL@", &real_git.display().to_string())
+        let body = STUB
+            .replace("@REAL@", &real_git.display().to_string())
             .replace("@REFUSED@", &refused.display().to_string())
             .replace("@CALLS@", &calls.display().to_string())
             .replace("@SUBS@", &subs.display().to_string())
@@ -2811,8 +3201,12 @@ exec '@REAL@' "$@"
     let askpass = a.root().join("no-askpass");
     let probe_run = || {
         assert_eq!(outbox::count(&sp(&a)).unwrap(), 0, "the binary syncs only an empty outbox");
-        let mut extra = vec![("GIT_ASKPASS", askpass.as_os_str()), ("SSH_ASKPASS", askpass.as_os_str()),
-            ("GIT_TERMINAL_PROMPT", OsStr::new("1")), ("TMPDIR", tmp.as_os_str())];
+        let mut extra = vec![
+            ("GIT_ASKPASS", askpass.as_os_str()),
+            ("SSH_ASKPASS", askpass.as_os_str()),
+            ("GIT_TERMINAL_PROMPT", OsStr::new("1")),
+            ("TMPDIR", tmp.as_os_str()),
+        ];
         extra.extend(PROXIES.map(|(k, v)| (k, OsStr::new(v))));
         zygo_at(&a, a.root(), &["mail", "sync"], &extra)
     };
@@ -2849,8 +3243,14 @@ exec '@REAL@' "$@"
     git(&a.repo(), &["remote", "set-url", "--push", "origin", "https://example.invalid/s.git"]);
     stub("echo 'remote: no idea' >&2; exit 128");
     let o = probe_run();
-    assert_eq!((o.status.code(), out_of(&o), err_of(&o)), (Some(0), "zygo: mail sync: 0 sent, 0 delivered\n".to_string(),
-        "zygo: cannot check if the remote is public: git ls-remote failed: remote: no idea\n".to_string()));
+    assert_eq!(
+        (o.status.code(), out_of(&o), err_of(&o)),
+        (
+            Some(0),
+            "zygo: mail sync: 0 sent, 0 delivered\n".to_string(),
+            "zygo: cannot check if the remote is public: git ls-remote failed: remote: no idea\n".to_string()
+        )
+    );
     let all_subs2 = std::fs::read_to_string(&subs).unwrap();
     let unknown_subs = all_subs2.strip_prefix(&all_subs).unwrap_or_else(|| panic!("{all_subs2}"));
     assert_eq!(unknown_subs, "ls-remote\nfetch\n");
@@ -2866,14 +3266,23 @@ exec '@REAL@' "$@"
     }
     let records: Vec<&str> = log.split("argv\n").filter(|r| !r.is_empty()).collect();
     assert_eq!(records.len(), 3, "{log}");
-    for ((rec, url), rc) in records.iter()
-        .zip(["https://example.invalid/p.git", "https://example.invalid/q.git", "https://example.invalid/s.git"]).zip([0, 128, 128]) {
+    for ((rec, url), rc) in
+        records.iter().zip(["https://example.invalid/p.git", "https://example.invalid/q.git", "https://example.invalid/s.git"]).zip([0, 128, 128])
+    {
         let lines: Vec<&str> = rec.lines().collect();
         let k = lines.iter().position(|l| l.starts_with("GIT_ASKPASS=")).unwrap_or_else(|| panic!("{rec}"));
         let want: Vec<String> = probe_command(url, Path::new("/unused")).get_args().map(|x| x.to_string_lossy().into_owned()).collect();
         assert_eq!(lines[..k], want, "{rec}");
-        let mut env_want: Vec<String> = ["GIT_ASKPASS=(unset)", "SSH_ASKPASS=(unset)", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
-            "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null"].map(String::from).to_vec();
+        let mut env_want: Vec<String> = [
+            "GIT_ASKPASS=(unset)",
+            "SSH_ASKPASS=(unset)",
+            "GIT_TERMINAL_PROMPT=0",
+            "GIT_CONFIG_NOSYSTEM=1",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "GIT_CONFIG_SYSTEM=/dev/null",
+        ]
+        .map(String::from)
+        .to_vec();
         env_want.extend(PROXIES.iter().map(|(k, v)| format!("{k}={v}")));
         let n = env_want.len();
         assert_eq!(lines[k..k + n], env_want, "{rec}");
@@ -2886,13 +3295,18 @@ exec '@REAL@' "$@"
     // F-8: the guard itself. A push to `origin` (its push URL is the `https` form) and a fetch of an `example.invalid`
     // URL each exit 128, run no real git, and are logged; the bare repository's refs do not change.
     let guarded = |args: &[&str]| {
-        Command::new(a.bin.join("git")).args(args).current_dir(a.repo())
-            .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").stdin(Stdio::null()).output().unwrap()
+        Command::new(a.bin.join("git"))
+            .args(args)
+            .current_dir(a.repo())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
     };
     assert_eq!(guarded(&["push", "--porcelain", "--", "origin", "HEAD:refs/heads/x"]).status.code(), Some(128));
     assert_eq!(guarded(&["fetch", "--no-tags", "--", "https://example.invalid/r.git", "+refs/heads/x:refs/x"]).status.code(), Some(128));
-    assert_eq!(std::fs::read_to_string(&refused).unwrap(),
-        "push https://example.invalid/s.git\nfetch https://example.invalid/r.git\n");
+    assert_eq!(std::fs::read_to_string(&refused).unwrap(), "push https://example.invalid/s.git\nfetch https://example.invalid/r.git\n");
     assert_eq!(git(&r.bare, &["for-each-ref"]), refs0);
     // The real git again, for the scans.
     std::fs::remove_file(a.bin.join("git")).unwrap();
@@ -2905,13 +3319,33 @@ exec '@REAL@' "$@"
     assert!(session_logs(&b).contains(&b_log));
     assert_eq!(files_findings(&[b_log], &MARKERS), (1, vec![]));
     let (own_a, own_b) = (own_hosts_at_tip(&r, &a, HOST_A), own_hosts_at_tip(&r, &b, HOST_B));
-    let found = scan(&[&r], &made, &[
-        // FX-26 R3-1: A got no mail in this walk and made the MCP sessions of alice-q7x and of the member with no
-        // name (#21); B read mail (`cur/`) and holds the #16 and #23 messages.
-        Scanned { label: "A", h: &a, own_names: vec![A_NAME], own_hosts: own_a, synced: true, errors_log: true, zygo_commits: true,
-            folders: vec![a.root().join(format!("sess-{ALICE}")), a.root().join(format!("sess-{ANON}"))] },
-        Scanned { label: "B", h: &b, own_names: vec![B_NAME], own_hosts: own_b, synced: true, errors_log: true, zygo_commits: true,
-            folders: vec![maildir(&b, BOB, "new"), maildir(&b, BOB, "cur"), b.root().join(format!("sess-{BOB}"))] },
-    ]);
+    let found = scan(
+        &[&r],
+        &made,
+        &[
+            // FX-26 R3-1: A got no mail in this walk and made the MCP sessions of alice-q7x and of the member with no
+            // name (#21); B read mail (`cur/`) and holds the #16 and #23 messages.
+            Scanned {
+                label: "A",
+                h: &a,
+                own_names: vec![A_NAME],
+                own_hosts: own_a,
+                synced: true,
+                errors_log: true,
+                zygo_commits: true,
+                folders: vec![a.root().join(format!("sess-{ALICE}")), a.root().join(format!("sess-{ANON}"))],
+            },
+            Scanned {
+                label: "B",
+                h: &b,
+                own_names: vec![B_NAME],
+                own_hosts: own_b,
+                synced: true,
+                errors_log: true,
+                zygo_commits: true,
+                folders: vec![maildir(&b, BOB, "new"), maildir(&b, BOB, "cur"), b.root().join(format!("sess-{BOB}"))],
+            },
+        ],
+    );
     assert_eq!(found, Vec::<String>::new());
 }

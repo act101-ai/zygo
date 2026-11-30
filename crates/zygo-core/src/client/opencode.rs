@@ -2,9 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{
-    flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, LiveWindow, PluginForm, ResumeKind, SessionText, TurnEnd,
-};
+use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, LiveWindow, PluginForm, ResumeKind, SessionText, TurnEnd};
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
     id: "opencode",
@@ -76,20 +74,20 @@ const ARG_FLAGS: &[ArgFlag] = &[
     // removed: the options of the subcommands whose value can hold a secret, a URL, user text or a path (W-C7, FIX-31 D3)
     flag(&["-p", "--password"], Arity::Required, ArgClass::Remove), // secret: basic-auth password
     flag(&["-u", "--username"], Arity::Required, ArgClass::Remove), // credential: basic-auth user name
-    flag(&["--attach"], Arity::Required, ArgClass::Remove), // URL of a server; can hold user info
-    flag(&["--token"], Arity::Required, ArgClass::Remove), // secret: GitHub token
-    flag(&["--url"], Arity::Required, ArgClass::Remove), // URL; can hold user info
-    flag(&["--env"], Arity::Variadic, ArgClass::Remove), // secret: KEY=VALUE environment of an MCP server
-    flag(&["--header"], Arity::Variadic, ArgClass::Remove), // secret: KEY=VALUE HTTP header, often a token
-    flag(&["-f", "--file"], Arity::Variadic, ArgClass::Remove), // path to user content attached to the message
-    flag(&["--title"], Arity::Required, ArgClass::Remove), // user text: session title, else the truncated prompt
-    flag(&["--dir"], Arity::Required, ArgClass::Remove), // path; on attach, a remote path of one launch (in doubt)
-    flag(&["--description"], Arity::Required, ArgClass::Remove), // user text: what the agent should do
-    flag(&["--path"], Arity::Required, ArgClass::Remove), // path for the agent file (in doubt)
-    flag(&["--query"], Arity::Required, ArgClass::Remove), // user text: a file query
-    flag(&["--params"], Arity::Required, ArgClass::Remove), // content: tool params as JSON
-    flag(&["--event"], Arity::Required, ArgClass::Remove), // GitHub mock event of one run (in doubt)
-    flag(&["--cwd"], Arity::Required, ArgClass::Remove), // path: working directory (in doubt)
+    flag(&["--attach"], Arity::Required, ArgClass::Remove),         // URL of a server; can hold user info
+    flag(&["--token"], Arity::Required, ArgClass::Remove),          // secret: GitHub token
+    flag(&["--url"], Arity::Required, ArgClass::Remove),            // URL; can hold user info
+    flag(&["--env"], Arity::Variadic, ArgClass::Remove),            // secret: KEY=VALUE environment of an MCP server
+    flag(&["--header"], Arity::Variadic, ArgClass::Remove),         // secret: KEY=VALUE HTTP header, often a token
+    flag(&["-f", "--file"], Arity::Variadic, ArgClass::Remove),     // path to user content attached to the message
+    flag(&["--title"], Arity::Required, ArgClass::Remove),          // user text: session title, else the truncated prompt
+    flag(&["--dir"], Arity::Required, ArgClass::Remove),            // path; on attach, a remote path of one launch (in doubt)
+    flag(&["--description"], Arity::Required, ArgClass::Remove),    // user text: what the agent should do
+    flag(&["--path"], Arity::Required, ArgClass::Remove),           // path for the agent file (in doubt)
+    flag(&["--query"], Arity::Required, ArgClass::Remove),          // user text: a file query
+    flag(&["--params"], Arity::Required, ArgClass::Remove),         // content: tool params as JSON
+    flag(&["--event"], Arity::Required, ArgClass::Remove),          // GitHub mock event of one run (in doubt)
+    flag(&["--cwd"], Arity::Required, ArgClass::Remove),            // path: working directory (in doubt)
     // kept, required value
     flag(&["--log-level"], Arity::Required, ArgClass::Keep),
     flag(&["--port"], Arity::Required, ArgClass::Keep),
@@ -112,9 +110,33 @@ const GLOBAL_BOOLEANS: &[&str] = &["-h", "--help", "-v", "--version", "--print-l
 /// only a value that it ignores (AU30, FIX-31). `--no-<x>` is not listed ([`takes_value`] gives it no value),
 /// and `-f` is not (the `-f`/`--file` row decides it).
 const COMMAND_BOOLEANS: &[&str] = &[
-    "-h", "--help", "-v", "--version", "--print-logs", "--pure", "--mdns", "--auto", "--mini", "--replay", "--share", "--thinking", "-i",
-    "--interactive", "--yolo", "--dangerously-skip-permissions", "--demo", "--major", "--keep-config", "--keep-data", "--dry-run",
-    "--force", "--verbose", "--refresh", "--sanitize", "-g", "--global",
+    "-h",
+    "--help",
+    "-v",
+    "--version",
+    "--print-logs",
+    "--pure",
+    "--mdns",
+    "--auto",
+    "--mini",
+    "--replay",
+    "--share",
+    "--thinking",
+    "-i",
+    "--interactive",
+    "--yolo",
+    "--dangerously-skip-permissions",
+    "--demo",
+    "--major",
+    "--keep-config",
+    "--keep-data",
+    "--dry-run",
+    "--force",
+    "--verbose",
+    "--refresh",
+    "--sanitize",
+    "-g",
+    "--global",
 ];
 
 /// Whether `s` is a number by the yargs-parser pattern `^-?\d+(\.\d*)?(e-?\d+)?$` (ASCII digits only, as in a
@@ -257,7 +279,8 @@ fn map_args(args: &Map<String, Value>) -> Value {
 pub(super) fn normalize(v: Value) -> Value {
     let Some(tool) = v.pointer("/input/tool").and_then(Value::as_str) else { return v };
     let out = v.get("output");
-    let mut o: Map<String, Value> = v.as_object().into_iter().flatten().filter(|(k, _)| *k != "input" && *k != "output").map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut o: Map<String, Value> =
+        v.as_object().into_iter().flatten().filter(|(k, _)| *k != "input" && *k != "output").map(|(k, v)| (k.clone(), v.clone())).collect();
     o.insert("tool_name".into(), json!(tool_name(tool)));
     let text = out.and_then(|o| o.get("output")).and_then(Value::as_str);
     match (text, out.and_then(|o| o.get("args")).and_then(Value::as_object)) {

@@ -58,7 +58,8 @@ fn with_repo_file(user: &str, team: Option<&str>, repo: &str) -> Merged {
 }
 
 #[test]
-fn constants_and_defaults() { // R§9.3, R§9.4
+fn constants_and_defaults() {
+    // R§9.3, R§9.4
     assert_eq!(JOBS, ["orchestrator", "worker"]);
     assert_eq!(MAX_MEMBERS_DEFAULT, 8);
     assert_eq!(LimitsConfig::default(), LimitsConfig { subagent_max_turns: 0, max_members: 8 });
@@ -71,7 +72,8 @@ fn constants_and_defaults() { // R§9.3, R§9.4
 }
 
 #[test]
-fn keys_parse_from_user_config() { // R§13
+fn keys_parse_from_user_config() {
+    // R§13
     let user = format!(
         "[workspace]\npool = \"~/.claude-interns\"\n[limits]\nmax_members = 12\n{LO}kind = \"claude-code\"\nname = \"elena\"\njob = \"worker\"\npool = true\n"
     );
@@ -85,7 +87,8 @@ fn keys_parse_from_user_config() { // R§13
 }
 
 #[test]
-fn user_pane_without_job_has_no_job() { // R§9.3 (lead: ruling 9)
+fn user_pane_without_job_has_no_job() {
+    // R§9.3 (lead: ruling 9)
     let m = loaded(&format!("{LO}kind = \"claude-code\"\nname = \"elena\"\n"));
     let p = &m.config.loadout["pair"].window[0].pane[0];
     assert_eq!((p.job.as_deref(), p.pool), (None, false));
@@ -93,7 +96,8 @@ fn user_pane_without_job_has_no_job() { // R§9.3 (lead: ruling 9)
 }
 
 #[test]
-fn check_job_is_orchestrator_or_worker() { // R§9.1
+fn check_job_is_orchestrator_or_worker() {
+    // R§9.1
     let pane = |job: &str| format!("{LO}kind = \"claude-code\"\njob = \"{job}\"\n");
     none(&pane("orchestrator"));
     none(&pane("worker"));
@@ -103,7 +107,8 @@ fn check_job_is_orchestrator_or_worker() { // R§9.1
 }
 
 #[test]
-fn check_one_orchestrator_per_loadout() { // R§9.1
+fn check_one_orchestrator_per_loadout() {
+    // R§9.1
     let orch = "kind = \"claude-code\"\njob = \"orchestrator\"\n";
     let two = format!("{LO}{orch}{PANE}kind = \"claude-code\"\njob = \"worker\"\n{PANE}{orch}");
     assert_eq!(one(&two), "Error loadout.pair.window[0].pane[2].job: only one orchestrator per loadout");
@@ -113,7 +118,8 @@ fn check_one_orchestrator_per_loadout() { // R§9.1
 }
 
 #[test]
-fn check_job_only_on_an_agent_pane() { // R§9.1 rule 5 (operator, 2026-11-24)
+fn check_job_only_on_an_agent_pane() {
+    // R§9.1 rule 5 (operator, 2026-11-24)
     let pane = |kind: &str, job: &str| format!("{LO}kind = \"{kind}\"\njob = \"{job}\"\n");
     for job in ["worker", "orchestrator", "lead"] {
         assert_eq!(one(&pane("shell", job)), format!("Error loadout.pair.window[0].pane[0].job: {AGENT_ONLY}"), "{job:?}");
@@ -127,25 +133,29 @@ fn check_job_only_on_an_agent_pane() { // R§9.1 rule 5 (operator, 2026-11-24)
 }
 
 #[test]
-fn check_refused_job_takes_no_orchestrator_slot() { // R§9.1 rule 5 with rule 2
+fn check_refused_job_takes_no_orchestrator_slot() {
+    // R§9.1 rule 5 with rule 2
     let both = format!("{LO}kind = \"shell\"\njob = \"orchestrator\"\n{PANE}kind = \"claude-code\"\njob = \"orchestrator\"\n");
     assert_eq!(one(&both), format!("Error loadout.pair.window[0].pane[0].job: {AGENT_ONLY}"));
 }
 
 #[test]
-fn check_job_on_a_pane_without_an_agent_kind() { // R§9.1 rule 5: no kind is not an agent pane (no implicit claude-code)
+fn check_job_on_a_pane_without_an_agent_kind() {
+    // R§9.1 rule 5: no kind is not an agent pane (no implicit claude-code)
     for kind in ["", "kind = \"vim\"\n"] {
         let found: Vec<String> =
             check(&loaded(&format!("{LO}{kind}job = \"worker\"\n")).config).iter().map(|v| format!("{:?} {v}", v.severity)).collect();
-        assert_eq!(found, [
-            format!("Error loadout.pair.window[0].pane[0].kind: {BAD_KIND}"),
-            format!("Error loadout.pair.window[0].pane[0].job: {AGENT_ONLY}"),
-        ], "{kind:?}");
+        assert_eq!(
+            found,
+            [format!("Error loadout.pair.window[0].pane[0].kind: {BAD_KIND}"), format!("Error loadout.pair.window[0].pane[0].job: {AGENT_ONLY}"),],
+            "{kind:?}"
+        );
     }
 }
 
 #[test]
-fn check_pool_rules() { // R§9.1, R§9.5
+fn check_pool_rules() {
+    // R§9.1, R§9.5
     none(&format!("{LO}kind = \"claude-code\"\npool = true\n"));
     none(&format!("{LO}kind = \"claude-code\"\npool = false\nconfig_dir = \"~/.claude-work\"\n"));
     assert_eq!(
@@ -159,7 +169,8 @@ fn check_pool_rules() { // R§9.1, R§9.5
 }
 
 #[test]
-fn check_workspace_pool_absolute_after_tilde() { // R§9.5
+fn check_workspace_pool_absolute_after_tilde() {
+    // R§9.5
     let w = |p: &str| format!("[workspace]\npool = '{p}'\n");
     for ok in ["~", "~/.claude-interns"] {
         none(&w(ok));
@@ -171,7 +182,8 @@ fn check_workspace_pool_absolute_after_tilde() { // R§9.5
 }
 
 #[test]
-fn check_max_members_is_1_to_32() { // R§9.4
+fn check_max_members_is_1_to_32() {
+    // R§9.4
     for ok in [1, 8, 32] {
         none(&format!("[limits]\nmax_members = {ok}\n"));
     }
@@ -181,7 +193,8 @@ fn check_max_members_is_1_to_32() { // R§9.4
 }
 
 #[test]
-fn repo_file_cannot_set_max_members() { // R§9.4, R§18 item 12 (.zygo.toml part)
+fn repo_file_cannot_set_max_members() {
+    // R§9.4, R§18 item 12 (.zygo.toml part)
     let repo = "version = 1\n[limits]\nmax_members = 30\nsubagent_max_turns = 12\n";
     let m = with_repo_file("[limits]\nmax_members = 4\n", None, repo);
     assert_eq!(m.warnings, [IGNORED]);
@@ -194,7 +207,8 @@ fn repo_file_cannot_set_max_members() { // R§9.4, R§18 item 12 (.zygo.toml par
 }
 
 #[test]
-fn repo_file_bad_max_members_keeps_the_file() { // R§9.4: dropped before validation, as guards.min_level is
+fn repo_file_bad_max_members_keeps_the_file() {
+    // R§9.4: dropped before validation, as guards.min_level is
     let builtin = || toml::Table::try_from(builtin::defaults()).unwrap();
     for bad in ["\"x\"", "-1", "1.5", "99999999999"] {
         let text = format!("[guards]\nclaims = \"enforce\"\n[limits]\nmax_members = {bad}\n");
@@ -211,7 +225,8 @@ fn repo_file_bad_max_members_keeps_the_file() { // R§9.4: dropped before valida
 }
 
 #[test]
-fn team_layer_sets_max_members() { // R§9.4
+fn team_layer_sets_max_members() {
+    // R§9.4
     let m = load(&ctx("", Some("[limits]\nmax_members = 12\n"), None).c).unwrap();
     assert_eq!((m.config.limits.max_members, m.source_of("limits.max_members")), (12, Layer::Team));
     assert_eq!(m.warnings, Vec::<String>::new());

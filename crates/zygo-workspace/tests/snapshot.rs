@@ -4,13 +4,14 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 #[cfg(unix)]
 use std::sync::Barrier;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use tempfile::TempDir;
 use zygo_core::paths::Paths;
+use zygo_core::session_dir::write_atomic;
 use zygo_core::Agent;
 use zygo_workspace::identity::valid_pane_key;
 #[cfg(unix)]
@@ -18,28 +19,36 @@ use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
 #[cfg(unix)]
 use zygo_workspace::mux::tmux::Tmux;
 use zygo_workspace::mux::{HookScope, Multiplexer, MuxError, NewSession, NewWindow, SessionAnswer, Split};
-use zygo_core::session_dir::write_atomic;
 use zygo_workspace::snapshot;
-use zygo_workspace::snapshot::{
-    after_write, assign_key, queue_pending, run, take_pending, SkipReason, SnapshotOutcome, HOOK_WAIT, OP_WAIT,
-};
+use zygo_workspace::snapshot::{after_write, assign_key, queue_pending, run, take_pending, SkipReason, SnapshotOutcome, HOOK_WAIT, OP_WAIT};
 use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store, Window, Workspace};
 
 const ID: &str = "0123456789abcdef";
 const S5: Duration = Duration::from_secs(5);
 
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 /// Sets the identity fields of `up`, the phase, `tmux_socket` and `panes[]` (one shell pane per `(key, window, index)`).
 fn state(store: &Store, phase: Phase, socket: Option<&Path>, panes: &[(&str, u32, u32)]) {
     store
         .update(S5, &mut |ws| {
-            ws.name = "app".into(); ws.tmux_session = "zygo-app".into(); ws.common_dir = "/srv/app/.git".into();
-            ws.main_root = "/srv/app".into(); ws.loadout = "solo".into(); ws.phase = phase;
+            ws.name = "app".into();
+            ws.tmux_session = "zygo-app".into();
+            ws.common_dir = "/srv/app/.git".into();
+            ws.main_root = "/srv/app".into();
+            ws.loadout = "solo".into();
+            ws.phase = phase;
             ws.tmux_socket = socket.map(Path::to_path_buf);
             ws.panes = panes
                 .iter()
@@ -50,8 +59,12 @@ fn state(store: &Store, phase: Phase, socket: Option<&Path>, panes: &[(&str, u32
         .unwrap();
 }
 
-fn raw(store: &Store) -> Vec<u8> { fs::read(store.dir().join("workspace.json")).unwrap() }
-fn keys(ws: &Workspace) -> Vec<String> { ws.panes.iter().map(|p| p.key.clone()).collect() }
+fn raw(store: &Store) -> Vec<u8> {
+    fs::read(store.dir().join("workspace.json")).unwrap()
+}
+fn keys(ws: &Workspace) -> Vec<String> {
+    ws.panes.iter().map(|p| p.key.clone()).collect()
+}
 /// The lines of `errors.log`; empty when it is missing.
 fn log_lines(store: &Store) -> Vec<String> {
     fs::read_to_string(store.dir().join("errors.log")).map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default()
@@ -72,14 +85,12 @@ fn hold(path: PathBuf) -> fs::File {
     }
 }
 /// The content of `snapshot.pending`; `None` when it is missing.
-fn pending(store: &Store) -> Option<String> { fs::read_to_string(store.dir().join("snapshot.pending")).ok() }
+fn pending(store: &Store) -> Option<String> {
+    fs::read_to_string(store.dir().join("snapshot.pending")).ok()
+}
 /// The number of entries whose name starts with `snapshot.pending.taken-`.
 fn taken_files(store: &Store) -> usize {
-    fs::read_dir(store.dir())
-        .unwrap()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("snapshot.pending.taken-"))
-        .count()
+    fs::read_dir(store.dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("snapshot.pending.taken-")).count()
 }
 /// Replaces `workspace.json` with an empty folder.
 fn to_dir(store: &Store) {
@@ -131,9 +142,15 @@ impl Fake {
         }
     }
     /// The number of recorded calls that start with `prefix`.
-    fn calls(&self, prefix: &str) -> usize { self.calls.lock().unwrap().iter().filter(|c| c.starts_with(prefix)).count() }
-    fn opt(&self, pane: &str, value: &str) { self.pane_opts.lock().unwrap().insert(pane.into(), value.into()); }
-    fn fail(&self, method: &'static str, e: MuxError) { self.fail.lock().unwrap().insert(method, e); }
+    fn calls(&self, prefix: &str) -> usize {
+        self.calls.lock().unwrap().iter().filter(|c| c.starts_with(prefix)).count()
+    }
+    fn opt(&self, pane: &str, value: &str) {
+        self.pane_opts.lock().unwrap().insert(pane.into(), value.into());
+    }
+    fn fail(&self, method: &'static str, e: MuxError) {
+        self.fail.lock().unwrap().insert(method, e);
+    }
     /// Records `<method> <arg>` and gives the scripted failure of `method`.
     fn record(&self, method: &'static str, arg: &str) -> Result<(), MuxError> {
         self.calls.lock().unwrap().push(format!("{method} {arg}"));
@@ -149,32 +166,68 @@ impl Fake {
 }
 
 impl Multiplexer for Fake {
-    fn socket(&self) -> Option<&Path> { self.socket.as_deref() }
-    fn version(&self) -> Result<(u32, u32), MuxError> { self.other("version") }
-    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> { self.other("socket_path") }
+    fn socket(&self) -> Option<&Path> {
+        self.socket.as_deref()
+    }
+    fn version(&self) -> Result<(u32, u32), MuxError> {
+        self.other("version")
+    }
+    fn socket_path(&self, _: &str) -> Result<PathBuf, MuxError> {
+        self.other("socket_path")
+    }
     fn session_exists(&self, session: &str) -> SessionAnswer {
         self.calls.lock().unwrap().push(format!("session_exists {session}"));
         self.exists.clone()
     }
-    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> { self.other("new_session") }
-    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> { self.other("resize_window") }
-    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { self.other("unset_window_option") }
-    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { self.other("set_window_option") }
-    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { self.other("set_env") }
-    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> { self.other("hide_env") }
-    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> { self.other("set_session_option") }
+    fn new_session(&self, _: &NewSession<'_>) -> Result<u32, MuxError> {
+        self.other("new_session")
+    }
+    fn resize_window(&self, _: &str, _: u32, _: u32, _: u32) -> Result<(), MuxError> {
+        self.other("resize_window")
+    }
+    fn unset_window_option(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        self.other("unset_window_option")
+    }
+    fn set_window_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other("set_window_option")
+    }
+    fn set_env(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other("set_env")
+    }
+    fn hide_env(&self, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other("hide_env")
+    }
+    fn set_session_option(&self, _: &str, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other("set_session_option")
+    }
     fn show_session_option(&self, session: &str, _: &str) -> Result<Option<String>, MuxError> {
         self.record("show_session_option", session)?;
         Ok(self.ws_opt.lock().unwrap().clone().filter(|v| !v.is_empty()))
     }
-    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> { self.other("set_hook") }
-    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> { self.other("new_window") }
-    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { self.other("rename_window") }
-    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> { self.other("split_window") }
-    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> { self.other("select_layout") }
-    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> { self.other("select_window") }
-    fn select_pane(&self, _: &str) -> Result<(), MuxError> { self.other("select_pane") }
-    fn zoom(&self, _: &str) -> Result<(), MuxError> { self.other("zoom") }
+    fn set_hook(&self, _: &str, _: HookScope, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other("set_hook")
+    }
+    fn new_window(&self, _: &NewWindow<'_>) -> Result<u32, MuxError> {
+        self.other("new_window")
+    }
+    fn rename_window(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        self.other("rename_window")
+    }
+    fn split_window(&self, _: &Split<'_>) -> Result<String, MuxError> {
+        self.other("split_window")
+    }
+    fn select_layout(&self, _: &str, _: u32, _: &str) -> Result<(), MuxError> {
+        self.other("select_layout")
+    }
+    fn select_window(&self, _: &str, _: u32) -> Result<(), MuxError> {
+        self.other("select_window")
+    }
+    fn select_pane(&self, _: &str) -> Result<(), MuxError> {
+        self.other("select_pane")
+    }
+    fn zoom(&self, _: &str) -> Result<(), MuxError> {
+        self.other("zoom")
+    }
     fn list_panes(&self, session: &str) -> Result<Vec<String>, MuxError> {
         self.calls.lock().unwrap().push(format!("list_panes {session}"));
         let n = self.calls("list_panes");
@@ -209,12 +262,24 @@ impl Multiplexer for Fake {
             None => Err(MuxError::NoTarget { message: format!("no such pane: {pane}") }),
         }
     }
-    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> { self.other("display") }
-    fn kill_session(&self, _: &str) -> Result<(), MuxError> { self.other("kill_session") }
-    fn attach(&self, _: &str) -> Result<i32, MuxError> { self.other("attach") }
-    fn switch_client(&self, _: &str) -> Result<(), MuxError> { self.other("switch_client") }
-    fn send_keys_literal(&self, _: &str, _: &str) -> Result<(), MuxError> { self.other("send_keys_literal") }
-    fn send_enter(&self, _: &str) -> Result<(), MuxError> { self.other("send_enter") }
+    fn display(&self, _: &str, _: &str) -> Result<String, MuxError> {
+        self.other("display")
+    }
+    fn kill_session(&self, _: &str) -> Result<(), MuxError> {
+        self.other("kill_session")
+    }
+    fn attach(&self, _: &str) -> Result<i32, MuxError> {
+        self.other("attach")
+    }
+    fn switch_client(&self, _: &str) -> Result<(), MuxError> {
+        self.other("switch_client")
+    }
+    fn send_keys_literal(&self, _: &str, _: &str) -> Result<(), MuxError> {
+        self.other("send_keys_literal")
+    }
+    fn send_enter(&self, _: &str) -> Result<(), MuxError> {
+        self.other("send_enter")
+    }
 }
 
 // Live harness (D19): a private tmux server per test, serialized by `LIVE`.
@@ -222,10 +287,14 @@ impl Multiplexer for Fake {
 #[cfg(unix)]
 static LIVE: Mutex<()> = Mutex::new(());
 #[cfg(unix)]
-fn live_lock() -> std::sync::MutexGuard<'static, ()> { LIVE.lock().unwrap_or_else(|e| e.into_inner()) }
+fn live_lock() -> std::sync::MutexGuard<'static, ()> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[cfg(unix)]
-fn os(v: &[&str]) -> Vec<OsString> { v.iter().map(OsString::from).collect() }
+fn os(v: &[&str]) -> Vec<OsString> {
+    v.iter().map(OsString::from).collect()
+}
 
 #[cfg(unix)]
 struct Live {
@@ -246,12 +315,10 @@ fn live(extra: usize, start: Option<&Path>) -> Live {
     let tmux = srv.tmux();
     let p = paths(dir.path());
     let store = Store::open(&p, ID);
-    let env: Vec<(OsString, OsString)> =
-        ["PATH", "HOME"].iter().filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v))).collect();
+    let env: Vec<(OsString, OsString)> = ["PATH", "HOME"].iter().filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v))).collect();
     let argv = os(&["sleep", "600"]);
     let start_dir = start.unwrap_or(dir.path()).to_path_buf();
-    tmux.new_session(&NewSession { name: "zygo-app", start_dir: &start_dir, width: 200, height: 50, env: &env, argv: &argv, owner: None })
-        .unwrap();
+    tmux.new_session(&NewSession { name: "zygo-app", start_dir: &start_dir, width: 200, height: 50, env: &env, argv: &argv, owner: None }).unwrap();
     tmux.set_session_option("zygo-app", "@zygo-ws", ID).unwrap();
     let mut panes = vec![srv.run(&["display-message", "-p", "-t", "=zygo-app:", "#{pane_id}"]).unwrap()];
     for _ in 0..extra {
@@ -271,7 +338,12 @@ fn snapshot_seq_is_absent_at_zero_and_round_trips() {
     assert!(!String::from_utf8(raw(&store)).unwrap().contains("snapshot_seq"));
     assert_eq!(store.read().unwrap().unwrap().snapshot_seq, 0);
     assert_eq!(Workspace::new(ID).snapshot_seq, 0);
-    store.update(S5, &mut |ws| { ws.snapshot_seq = 7; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.snapshot_seq = 7;
+            Ok(())
+        })
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&raw(&store)).unwrap();
     assert_eq!(v["snapshot_seq"], 7);
 }
@@ -314,7 +386,9 @@ fn up(stored: &[&str]) -> (TempDir, Paths, Store) {
 }
 
 /// One read with `%0` holding `key`.
-fn one(key: &str) -> Vec<String> { vec![line(0, "main", 0, "%0", 0, 1, key, "/srv/app")] }
+fn one(key: &str) -> Vec<String> {
+    vec![line(0, "main", 0, "%0", 0, 1, key, "/srv/app")]
+}
 
 /// `%0` with `k0` and `%1` with no key.
 fn two(k0: &str) -> Vec<String> {
@@ -326,10 +400,7 @@ fn two(k0: &str) -> Vec<String> {
 fn refused(fake: &Fake, needle: Option<&str>) {
     let (_d, p, store) = up(&["kbbbbbbbb"]);
     let before = raw(&store);
-    assert_eq!(
-        run(&p, fake, ID, Some("after-split-window"), false, HOOK_WAIT).unwrap(),
-        SnapshotOutcome::Skipped(SkipReason::Logged)
-    );
+    assert_eq!(run(&p, fake, ID, Some("after-split-window"), false, HOOK_WAIT).unwrap(), SnapshotOutcome::Skipped(SkipReason::Logged));
     assert_eq!(raw(&store), before);
     let lines = log_lines(&store);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -415,7 +486,9 @@ fn states_that_are_refused_or_missing() {
     assert_eq!(fake.calls(""), 0);
 }
 
-fn gone() -> MuxError { MuxError::Gone { message: "no server running on /tmp/s".into() } }
+fn gone() -> MuxError {
+    MuxError::Gone { message: "no server running on /tmp/s".into() }
+}
 
 /// Runs a snapshot on a state with the stored panes `stored`: `Skipped(Gone)`, no write, no log line.
 fn quiet(stored: &[&str], fake: &Fake) {
@@ -513,7 +586,12 @@ fn write_shape() {
     );
     assert_eq!(
         ws.panes.iter().map(|p| p.kind).collect::<Vec<_>>(),
-        [PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), PaneKind::Agent("opencode".parse::<Agent>().unwrap()), PaneKind::Shell, PaneKind::Shell]
+        [
+            PaneKind::Agent("claude-code".parse::<Agent>().unwrap()),
+            PaneKind::Agent("opencode".parse::<Agent>().unwrap()),
+            PaneKind::Shell,
+            PaneKind::Shell
+        ]
     );
     assert_eq!(ws.panes[1].cwd, PathBuf::from("/a|b:c"));
     let k4 = ws.panes[3].key.clone();
@@ -576,7 +654,14 @@ fn shrink() {
     assert_eq!(fake.calls("list_panes"), 3);
 }
 
-fn bump(store: &Store) { store.update(S5, &mut |ws| { ws.snapshot_seq += 1; Ok(()) }).unwrap(); }
+fn bump(store: &Store) {
+    store
+        .update(S5, &mut |ws| {
+            ws.snapshot_seq += 1;
+            Ok(())
+        })
+        .unwrap();
+}
 
 #[test] // D8, D9, AU41, review B1: the snapshot_seq rule and the checks under the lock
 fn conflicts_under_the_lock() {
@@ -584,7 +669,11 @@ fn conflicts_under_the_lock() {
     let (_d, p, store) = up(&["kaaaaaaaa"]);
     let mut fake = Fake::new(Some(ID), vec![Ok(one("kaaaaaaaa"))]);
     let s2 = store.clone();
-    fake.on_list = Some(Box::new(move |n| if n == 1 { bump(&s2) }));
+    fake.on_list = Some(Box::new(move |n| {
+        if n == 1 {
+            bump(&s2)
+        }
+    }));
     assert_eq!(run(&p, &fake, ID, None, false, HOOK_WAIT).unwrap(), SnapshotOutcome::Written);
     assert_eq!(fake.calls("list_panes"), 2);
     assert_eq!(store.read().unwrap().unwrap().snapshot_seq, 2);
@@ -620,7 +709,11 @@ fn conflicts_under_the_lock() {
     let mut fake = Fake::new(Some(ID), vec![Ok(one("kaaaaaaaa"))]);
     let s2 = store.clone();
     fake.on_list = Some(Box::new(move |_| {
-        s2.update(S5, &mut |ws| { ws.phase = Phase::Down; Ok(()) }).unwrap();
+        s2.update(S5, &mut |ws| {
+            ws.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
     }));
     assert_eq!(run(&p, &fake, ID, None, false, HOOK_WAIT).unwrap(), SnapshotOutcome::Skipped(SkipReason::Phase));
     // tmux_session changed
@@ -628,15 +721,18 @@ fn conflicts_under_the_lock() {
     let mut fake = Fake::new(Some(ID), vec![Ok(one("kaaaaaaaa"))]);
     let s2 = store.clone();
     fake.on_list = Some(Box::new(move |_| {
-        s2.update(S5, &mut |ws| { ws.name = "other".into(); ws.tmux_session = "zygo-other".into(); Ok(()) }).unwrap();
+        s2.update(S5, &mut |ws| {
+            ws.name = "other".into();
+            ws.tmux_session = "zygo-other".into();
+            Ok(())
+        })
+        .unwrap();
     }));
     assert_eq!(run(&p, &fake, ID, None, false, HOOK_WAIT).unwrap(), SnapshotOutcome::Skipped(SkipReason::Changed));
     // AU41 key race: another writer set the key after the read; it is used, not replaced
     let (_d, p, store) = up(&["kaaaaaaaa"]);
-    let mut fake = Fake::new(
-        Some(ID),
-        vec![Ok(vec![line(0, "main", 0, "%0", 0, 1, "kaaaaaaaa", "/srv/app"), line(0, "main", 0, "%4", 1, 0, "", "/srv/app")])],
-    );
+    let mut fake =
+        Fake::new(Some(ID), vec![Ok(vec![line(0, "main", 0, "%0", 0, 1, "kaaaaaaaa", "/srv/app"), line(0, "main", 0, "%4", 1, 0, "", "/srv/app")])]);
     fake.opt("%4", "");
     let opts = fake.pane_opts.clone();
     fake.on_list = Some(Box::new(move |_| {
@@ -759,7 +855,11 @@ fn pending_file() {
         let (_d, p, store) = up(&["kaaaaaaaa"]);
         let mut fake = Fake::new(Some(ID), vec![Ok(one("kaaaaaaaa"))]);
         let s2 = store.clone();
-        fake.on_list = Some(Box::new(move |n| if n >= 2 { bump(&s2) }));
+        fake.on_list = Some(Box::new(move |n| {
+            if n >= 2 {
+                bump(&s2)
+            }
+        }));
         let held = hold(store.dir().join("lock"));
         let pf = store.dir().join("snapshot.pending");
         on_queue(&store, move || {
@@ -817,7 +917,12 @@ fn pending_file() {
         let fake = Fake::new(Some(ID), vec![Ok(one("kaaaaaaaa"))]);
         assert_eq!(after_write(&p, &fake, ID, HOOK_WAIT).unwrap(), SnapshotOutcome::Skipped(SkipReason::NoPending));
         assert_eq!(fake.calls(""), 0);
-        store.update(S5, &mut |ws| { ws.phase = Phase::Stopping; Ok(()) }).unwrap();
+        store
+            .update(S5, &mut |ws| {
+                ws.phase = Phase::Stopping;
+                Ok(())
+            })
+            .unwrap();
         fs::write(&pf, "force").unwrap();
         assert_eq!(after_write(&p, &fake, ID, HOOK_WAIT).unwrap(), SnapshotOutcome::Written);
         assert!(!pf.exists());
@@ -852,7 +957,8 @@ fn pending_file() {
 }
 
 #[test]
-fn assign_key_after_a_forget_makes_no_state() { // M3 D7, S10: ws forget between the read and the lock
+fn assign_key_after_a_forget_makes_no_state() {
+    // M3 D7, S10: ws forget between the read and the lock
     let (_d, _p, store) = up(&["kaaaaaaaa"]);
     let fake = Fake::new(Some(ID), vec![Ok(one("kaaaaaaaa"))]);
     fake.opt("%2", "");
@@ -867,10 +973,16 @@ fn assign_key_after_a_forget_makes_no_state() { // M3 D7, S10: ws forget between
 }
 
 #[test]
-fn assign_key_errors_name_the_pane() { // M3 A4: the W§8.4 text `cannot assign a key to pane <pane>: <error>`
+fn assign_key_errors_name_the_pane() {
+    // M3 A4: the W§8.4 text `cannot assign a key to pane <pane>: <error>`
     let (_d, _p, store) = up(&["kaaaaaaaa"]);
     let fake = Fake::new(Some(ID), vec![Ok(one("kaaaaaaaa"))]);
-    store.update(S5, &mut |ws| { ws.phase = Phase::Down; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(
         assign_key(&store, &fake, "%2").unwrap_err().to_string(),
         "cannot assign a key to pane %2: a member starts only in phase up or draining, not down"
@@ -893,11 +1005,21 @@ fn assign_key_with_fake() {
     let empty = TempDir::new().unwrap();
     assert!(assign_key(&Store::open(&paths(empty.path()), ID), &fake, "%2").is_err());
     for ph in [Phase::Building, Phase::Stopping, Phase::Down] {
-        store.update(S5, &mut |ws| { ws.phase = ph; Ok(()) }).unwrap();
+        store
+            .update(S5, &mut |ws| {
+                ws.phase = ph;
+                Ok(())
+            })
+            .unwrap();
         assert!(assign_key(&store, &fake, "%2").is_err(), "{ph:?}");
     }
     assert_eq!(fake.calls(""), 0);
-    store.update(S5, &mut |ws| { ws.phase = Phase::Up; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Up;
+            Ok(())
+        })
+        .unwrap();
     fake.opt("%2", "");
     let k = assign_key(&store, &fake, "%2").unwrap();
     assert!(valid_pane_key(&k));
@@ -907,7 +1029,12 @@ fn assign_key_with_fake() {
     assert!(assign_key(&store, &fake, "%3").is_err());
     assert_eq!(fake.pane_opts.lock().unwrap()["%3"], "k$(x)");
     assert!(assign_key(&store, &fake, "%9").is_err());
-    store.update(S5, &mut |ws| { ws.phase = Phase::Draining; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Draining;
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(assign_key(&store, &fake, "%2").unwrap(), k);
     // rollback: the write after the key fails (finding 6)
     let mut f2 = Fake::new(Some(ID), vec![Ok(one("kaaaaaaaa"))]);
@@ -924,7 +1051,8 @@ fn assign_key_with_fake() {
     fs::remove_dir(store.dir().join("workspace.json")).unwrap();
     // the pending check after the key
     state(&store, Phase::Up, Some(Path::new("/tmp/s")), &[("kaaaaaaaa", 0, 0)]);
-    let f3 = Fake::new(Some(ID), vec![Ok(vec![line(0, "main", 0, "%0", 0, 1, "kaaaaaaaa", "/srv/app"), line(0, "main", 0, "%2", 1, 0, "", "/srv/app")])]);
+    let f3 =
+        Fake::new(Some(ID), vec![Ok(vec![line(0, "main", 0, "%0", 0, 1, "kaaaaaaaa", "/srv/app"), line(0, "main", 0, "%2", 1, 0, "", "/srv/app")])]);
     f3.opt("%2", "");
     fs::write(store.dir().join("snapshot.pending"), "").unwrap();
     let k = assign_key(&store, &f3, "%2").unwrap();
@@ -1183,20 +1311,27 @@ fn unknown_fields_of_kept_panes_and_windows_survive() {
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.panes[0].extra.get("title"), Some(&serde_json::Value::from("build")));
     assert_eq!(ws.windows[0].extra.get("glow"), Some(&serde_json::Value::from(true)));
-    assert_eq!((ws.windows[0].width, ws.windows[0].layout.as_str()), (200, "b25d,200x50,0,0,0")); // the read wins
+    assert_eq!((ws.windows[0].width, ws.windows[0].layout.as_str()), (200, "b25d,200x50,0,0,0"));
+    // the read wins
 }
 
 #[test] // M§6, W§7.4 step 5: a snapshot keeps Pane.name of the stored pane with the same key after every %N changed
 fn member_name_snapshot_keeps_the_stored_pane_name_by_key() {
     let (_d, p, store) = up(&["kaaaaaaaa", "kbbbbbbbb"]);
-    store.update(S5, &mut |ws| { ws.panes[0].name = Some("lead".into()); Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.panes[0].name = Some("lead".into());
+            Ok(())
+        })
+        .unwrap();
     let read = vec![line(0, "main", 0, "%7", 0, 1, "kbbbbbbbb", "/srv/app"), line(0, "main", 0, "%9", 1, 0, "kaaaaaaaa", "/srv/app")];
     let fake = Fake::new(Some(ID), vec![Ok(read)]);
     assert_eq!(run(&p, &fake, ID, None, false, HOOK_WAIT).unwrap(), SnapshotOutcome::Written);
     let ws = store.read().unwrap().unwrap();
     let name = |k: &str| ws.panes.iter().find(|x| x.key == k).unwrap().name.clone();
     assert_eq!((name("kaaaaaaaa").as_deref(), name("kbbbbbbbb").as_deref()), (Some("lead"), None));
-    assert_eq!(ws.panes.iter().find(|x| x.key == "kaaaaaaaa").unwrap().index, 1); // the read wins for the layout
+    assert_eq!(ws.panes.iter().find(|x| x.key == "kaaaaaaaa").unwrap().index, 1);
+    // the read wins for the layout
 }
 
 #[test] // M§6, ML-3 review round 1: the member record is the source of the pane name; a shell pane gets none
@@ -1224,10 +1359,7 @@ fn member_name_snapshot_takes_the_name_from_the_member_record() {
     let name = |k: &str| ws.panes.iter().find(|x| x.key == k).unwrap().name.clone();
     // a record name change wins over the old pane name; a record with no prior pane entry gives its name;
     // an ended record (a shell pane, AU53) gives none
-    assert_eq!(
-        (name("kaaaaaaaa").as_deref(), name("kbbbbbbbb").as_deref(), name("kcccccccc").as_deref()),
-        (Some("lead"), Some("dev"), None)
-    );
+    assert_eq!((name("kaaaaaaaa").as_deref(), name("kbbbbbbbb").as_deref(), name("kcccccccc").as_deref()), (Some("lead"), Some("dev"), None));
 }
 
 #[test] // Round 2 M1: a taken file that a dead taker left (older than 60 s) is queued again with its flag
@@ -1268,9 +1400,7 @@ fn rollback_keeps_a_key_that_a_snapshot_wrote() {
         if pane == "%6" && !value.is_empty() {
             let path = s2.dir().join("workspace.json");
             let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            v["panes"].as_array_mut().unwrap().push(
-                serde_json::json!({"key": value, "window": 0, "index": 1, "cwd": "/srv/app", "kind": "shell"}),
-            );
+            v["panes"].as_array_mut().unwrap().push(serde_json::json!({"key": value, "window": 0, "index": 1, "cwd": "/srv/app", "kind": "shell"}));
             fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
             fs::set_permissions(s2.dir(), fs::Permissions::from_mode(0o500)).unwrap();
         }
@@ -1320,7 +1450,12 @@ fn shrink_rereads_check_the_owner() {
 }
 
 fn set_socket(store: &Store, s: &str) {
-    store.update(S5, &mut |ws| { ws.tmux_socket = Some(s.into()); Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.tmux_socket = Some(s.into());
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[test] // Round 2 M4: a later read that finds another tmux_socket stops with Changed and no tmux call
@@ -1331,7 +1466,12 @@ fn a_changed_socket_stops_later_attempts() {
     let s2 = store.clone();
     f.on_list = Some(Box::new(move |n| {
         if n == 1 {
-            s2.update(S5, &mut |ws| { ws.snapshot_seq += 1; ws.tmux_socket = Some("/tmp/t".into()); Ok(()) }).unwrap();
+            s2.update(S5, &mut |ws| {
+                ws.snapshot_seq += 1;
+                ws.tmux_socket = Some("/tmp/t".into());
+                Ok(())
+            })
+            .unwrap();
         }
     }));
     assert_eq!(run(&p, &f, ID, None, false, HOOK_WAIT).unwrap(), SnapshotOutcome::Skipped(SkipReason::Changed));
@@ -1400,8 +1540,7 @@ fn a_multiplexer_bound_to_another_socket_makes_no_call() {
 }
 
 /// The AU54 text without `zygo: ` (`mux/mod.rs:697-698`).
-const AU54_REASON: &str =
-    "the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
+const AU54_REASON: &str = "the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
 
 #[test] // FIX-30, AU54, W§7.4 step 1: a saved socket that fails AU54: one log line, no write, no tmux call
 fn au54_a_saved_socket_with_a_quote_logs_one_line_and_makes_no_tmux_call() {
@@ -1411,10 +1550,7 @@ fn au54_a_saved_socket_with_a_quote_logs_one_line_and_makes_no_tmux_call() {
     f.socket = Some(PathBuf::from("/tmp/so'ck/s"));
     let before = raw(&store);
     // as a tmux hook runs it
-    assert_eq!(
-        run(&p, &f, ID, Some("after-split-window"), false, HOOK_WAIT).unwrap(),
-        SnapshotOutcome::Skipped(SkipReason::Logged)
-    );
+    assert_eq!(run(&p, &f, ID, Some("after-split-window"), false, HOOK_WAIT).unwrap(), SnapshotOutcome::Skipped(SkipReason::Logged));
     assert_eq!(f.calls(""), 0);
     assert_eq!(raw(&store), before);
     let lines = log_lines(&store);
@@ -1433,7 +1569,12 @@ fn au54_a_saved_socket_with_a_quote_logs_one_line_and_makes_no_tmux_call() {
 }
 
 fn set_socket_none(store: &Store) {
-    store.update(S5, &mut |ws| { ws.tmux_socket = None; Ok(()) }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            ws.tmux_socket = None;
+            Ok(())
+        })
+        .unwrap();
 }
 
 /// Runs `f` once for `store`, between the rename that takes `snapshot.pending` and the read of the taken file
@@ -1482,12 +1623,8 @@ fn a_dead_takers_file_is_recovered() {
     // under its taken name, so A's read finds nothing (A logs one line and gives Some(false))
     let dir = store.dir().to_path_buf();
     on_take(&store, move || {
-        let taken = fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("snapshot.pending.taken-"))
-            .unwrap()
-            .path();
+        let taken =
+            fs::read_dir(&dir).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with("snapshot.pending.taken-")).unwrap().path();
         let left = dir.join("snapshot.pending.taken-00000000000000000000000000000000");
         fs::rename(&taken, &left).unwrap();
         age(&left);
@@ -1498,7 +1635,8 @@ fn a_dead_takers_file_is_recovered() {
     // the next take recovers it with force and takes it
     assert_eq!(take_pending(&p, ID), Some(true));
     assert_eq!(taken_files(&store), 0);
-    let recover = fs::read_dir(store.dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("snapshot.pending.recover-")).count();
+    let recover =
+        fs::read_dir(store.dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("snapshot.pending.recover-")).count();
     assert_eq!(recover, 0);
     assert_eq!(pending(&store), None);
 }
@@ -1508,7 +1646,8 @@ fn a_dead_takers_file_is_recovered() {
 fn rollback_runs_the_pending_check() {
     use std::os::unix::fs::PermissionsExt;
     let (_d, _p, store) = up(&["kaaaaaaaa"]);
-    let mut f = Fake::new(Some(ID), vec![Ok(vec![line(0, "main", 0, "%0", 0, 1, "kaaaaaaaa", "/srv/app"), line(0, "main", 0, "%6", 1, 0, "", "/srv/app")])]);
+    let mut f =
+        Fake::new(Some(ID), vec![Ok(vec![line(0, "main", 0, "%0", 0, 1, "kaaaaaaaa", "/srv/app"), line(0, "main", 0, "%6", 1, 0, "", "/srv/app")])]);
     f.opt("%6", "");
     let s2 = store.clone();
     let first = Mutex::new(true);
@@ -1660,8 +1799,5 @@ fn empty_pane_path_keeps_the_stored_cwd() {
     assert_eq!(run(&p, &fake, ID, None, false, HOOK_WAIT).unwrap(), SnapshotOutcome::Written);
     let ws = store.read().unwrap().unwrap();
     // Kept, replaced, and a new pane with no stored entry stays empty.
-    assert_eq!(
-        ws.panes.iter().map(|x| x.cwd.clone()).collect::<Vec<_>>(),
-        [PathBuf::from("/srv/app"), PathBuf::from("/b"), PathBuf::new()]
-    );
+    assert_eq!(ws.panes.iter().map(|x| x.cwd.clone()).collect::<Vec<_>>(), [PathBuf::from("/srv/app"), PathBuf::from("/b"), PathBuf::new()]);
 }

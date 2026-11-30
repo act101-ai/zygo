@@ -1,47 +1,79 @@
 //! L3: one test per stub behavior of the W§18 preamble. No process-environment change.
-#[path = "stub_agent/harness.rs"]
-mod harness;
 #[path = "../../zygo/tests/common/mod.rs"]
 mod common;
+#[path = "stub_agent/harness.rs"]
+mod harness;
 
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
-use serde_json::{json, Value};
 use tempfile::TempDir;
 
 const ID: &str = "11111111-1111-4111-8111-111111111111";
 const BOUND: Duration = Duration::from_secs(10);
 
-struct Stub { child: Child, out: PathBuf, ctl: PathBuf, t: TempDir }
-impl Drop for Stub { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); } }
+struct Stub {
+    child: Child,
+    out: PathBuf,
+    ctl: PathBuf,
+    t: TempDir,
+}
+impl Drop for Stub {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 
 /// Starts `stub-agent` directly in `t`: capture `t/out`, control `t/ctl`, cwd `t/work`, session dir `t/sd` with `token` = `tok-1`.
 fn spawn_in(t: TempDir, args: &[&str], control: bool, url: &str) -> Stub {
-    let d = |n: &str| { let p = t.path().join(n); std::fs::create_dir_all(&p).unwrap(); p };
+    let d = |n: &str| {
+        let p = t.path().join(n);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    };
     let (out, ctl, work, sd) = (d("out"), d("ctl"), d("work"), d("sd"));
     std::fs::write(sd.join("token"), "tok-1\n").unwrap();
     let mut c = Command::new(env!("CARGO_BIN_EXE_stub-agent"));
-    c.args(args).current_dir(&work).stdin(Stdio::null())
-        .env("ZYGO_STUB_OUT", &out).env("ZYGO_STUB_SHELL", harness::shell())
-        .env("ZYGO_SESSION", "s-1").env("ZYGO_SESSION_DIR", &sd).env("ZYGO_URL", url)
-        .env_remove("ZYGO_STUB_EXIT").env_remove("ZYGO_STUB_CONTROL").env_remove("OPENCODE_CONFIG_DIR").env_remove("ANTHROPIC_MODEL");
-    if control { c.env("ZYGO_STUB_CONTROL", &ctl); }
+    c.args(args)
+        .current_dir(&work)
+        .stdin(Stdio::null())
+        .env("ZYGO_STUB_OUT", &out)
+        .env("ZYGO_STUB_SHELL", harness::shell())
+        .env("ZYGO_SESSION", "s-1")
+        .env("ZYGO_SESSION_DIR", &sd)
+        .env("ZYGO_URL", url)
+        .env_remove("ZYGO_STUB_EXIT")
+        .env_remove("ZYGO_STUB_CONTROL")
+        .env_remove("OPENCODE_CONFIG_DIR")
+        .env_remove("ANTHROPIC_MODEL");
+    if control {
+        c.env("ZYGO_STUB_CONTROL", &ctl);
+    }
     #[cfg(unix)] // a test run with SIGINT ignored (a background job) must not give the stub an ignored signal
     unsafe {
         use std::os::unix::process::CommandExt;
-        c.pre_exec(|| { libc::signal(libc::SIGINT, libc::SIG_DFL); libc::signal(libc::SIGTERM, libc::SIG_DFL); Ok(()) });
+        c.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
     }
     Stub { child: c.spawn().unwrap(), out, ctl, t }
 }
-fn spawn(args: &[&str]) -> Stub { spawn_in(tempfile::tempdir().unwrap(), args, true, "") }
+fn spawn(args: &[&str]) -> Stub {
+    spawn_in(tempfile::tempdir().unwrap(), args, true, "")
+}
 
 /// Polls every 10 ms until `ctl/done` has `n` lines; panics after `BOUND`.
 fn wait_done(ctl: &Path, n: usize) -> Vec<String> {
     let end = Instant::now() + BOUND;
     loop {
         let l: Vec<String> = std::fs::read_to_string(ctl.join("done")).unwrap_or_default().lines().map(String::from).collect();
-        if l.len() >= n { return l; }
+        if l.len() >= n {
+            return l;
+        }
         assert!(Instant::now() < end, "done has {l:?}, want {n} lines");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -50,7 +82,9 @@ fn wait_done(ctl: &Path, n: usize) -> Vec<String> {
 fn wait_exit(child: &mut Child) -> ExitStatus {
     let end = Instant::now() + BOUND;
     loop {
-        if let Some(s) = child.try_wait().unwrap() { return s; }
+        if let Some(s) = child.try_wait().unwrap() {
+            return s;
+        }
         assert!(Instant::now() < end, "the stub did not exit");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -110,7 +144,8 @@ fn stub_stays_alive_until_a_signal() {
 #[test]
 #[ignore = "timing: 10 s test bound on the stub-agent process"]
 fn a_step_that_cannot_run_exits_2() {
-    for step in ["jump", "hook SessionStart", "hook Stop [1]", "exit x", "request 5"] { // `request`: ZYGO_URL is empty
+    for step in ["jump", "hook SessionStart", "hook Stop [1]", "exit x", "request 5"] {
+        // `request`: ZYGO_URL is empty
         let mut s = spawn(&[]);
         harness::stub_control(&s.ctl, step).unwrap();
         assert_eq!(wait_exit(&mut s.child).code(), Some(2), "{step}");
@@ -139,11 +174,14 @@ fn recorded(args: &[&str]) -> Option<(String, String)> {
     let v: Value = serde_json::from_slice(&std::fs::read(s.out.join("session-arg.json")).ok()?).unwrap();
     Some((v["flag"].as_str().unwrap().to_string(), v["id"].as_str().unwrap().to_string()))
 }
-fn pair(flag: &str, id: &str) -> Option<(String, String)> { Some((flag.to_string(), id.to_string())) }
+fn pair(flag: &str, id: &str) -> Option<(String, String)> {
+    Some((flag.to_string(), id.to_string()))
+}
 
 #[test]
 #[ignore = "timing: 10 s test bound on the stub-agent process"]
-fn session_argument_after_double_dash_is_a_prompt_word() { // FIX-13 round 2 R1, as the launcher's has_session_arg
+fn session_argument_after_double_dash_is_a_prompt_word() {
+    // FIX-13 round 2 R1, as the launcher's has_session_arg
     for args in [&["--", "--resume=x"][..], &["--", "--resume", "x"], &["--model", "x", "--", "--session-id=U1"]] {
         assert_eq!(recorded(args), None, "{args:?}");
     }
@@ -160,7 +198,8 @@ fn session_argument_after_double_dash_is_a_prompt_word() { // FIX-13 round 2 R1,
 
 #[test]
 #[ignore = "timing: 10 s test bound on the stub-agent process"]
-fn split_session_flag_followed_by_a_flag_has_no_id() { // FIX-13 round 2 R2
+fn split_session_flag_followed_by_a_flag_has_no_id() {
+    // FIX-13 round 2 R2
     assert_eq!(recorded(&["--resume", "--model", "x"]), None);
     assert_eq!(recorded(&["-s", "-m", "x"]), None);
     assert_eq!(recorded(&["--resume", "--model", "x", "--session-id", "U2"]), pair("--session-id", "U2"));
@@ -168,7 +207,8 @@ fn split_session_flag_followed_by_a_flag_has_no_id() { // FIX-13 round 2 R2
 
 #[test]
 #[ignore = "timing: 10 s test bound on the stub-agent process"]
-fn one_token_session_argument_filters() { // FIX-13 D1, D2; round 2 R3
+fn one_token_session_argument_filters() {
+    // FIX-13 D1, D2; round 2 R3
     assert_eq!(recorded(&["--session-id=", "--session-id=U2"]), pair("--session-id", "U2")); // an empty = value is no id
     assert_eq!(recorded(&["-s=x"]), None); // -s has no = form
     assert_eq!(recorded(&["--resume=a=b"]), pair("--resume", "a=b")); // the id is the text after the first =
@@ -185,11 +225,14 @@ fn settings(dir: &Path) -> String {
     for e in ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "SubagentStart", "SubagentStop"] {
         hooks.insert(e.into(), cat.clone());
     }
-    hooks.insert("PreToolUse".into(), json!([
-        {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "echo no"}]},
-        {"matcher": "Agent", "hooks": [{"type": "command", "command": "cat"}]},
-        {"matcher": "*", "hooks": [{"type": "command", "command": "echo star"}]},
-    ]));
+    hooks.insert(
+        "PreToolUse".into(),
+        json!([
+            {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "echo no"}]},
+            {"matcher": "Agent", "hooks": [{"type": "command", "command": "cat"}]},
+            {"matcher": "*", "hooks": [{"type": "command", "command": "echo star"}]},
+        ]),
+    );
     let p = dir.join("settings.json");
     std::fs::write(&p, json!({"hooks": hooks}).to_string()).unwrap();
     p.to_string_lossy().into_owned()
@@ -259,9 +302,17 @@ fn emit(event: &str, step2: &str) -> (Stub, Vec<Value>) {
     let h = jsonl(&s.out.join("hooks.jsonl"))[1..].to_vec();
     (s, h)
 }
-fn sub() -> Value { json!({"agent_id": "stub-sub-1", "agent_type": "claude"}) }
-fn stop() -> Value { json!({"stop_hook_active": false, "background_tasks": []}) }
-fn merged(a: Value, b: Value) -> Value { let mut a = a; a.as_object_mut().unwrap().extend(b.as_object().unwrap().clone()); a }
+fn sub() -> Value {
+    json!({"agent_id": "stub-sub-1", "agent_type": "claude"})
+}
+fn stop() -> Value {
+    json!({"stop_hook_active": false, "background_tasks": []})
+}
+fn merged(a: Value, b: Value) -> Value {
+    let mut a = a;
+    a.as_object_mut().unwrap().extend(b.as_object().unwrap().clone());
+    a
+}
 
 #[test]
 #[ignore = "timing: 10 s test bound on the stub-agent process"]
@@ -329,14 +380,17 @@ fn model_request_goes_to_the_proxy_and_stays_open() {
     let server = std::thread::spawn(move || {
         let (mut c, _) = l.accept().unwrap();
         let (mut buf, mut b) = (Vec::new(), [0u8; 4096]);
-        let text = loop { // headers, then `content-length` body bytes
+        let text = loop {
+            // headers, then `content-length` body bytes
             let n = c.read(&mut b).unwrap();
             assert!(n > 0, "the stub closed the request early");
             buf.extend_from_slice(&b[..n]);
             let t = String::from_utf8_lossy(&buf).into_owned();
             if let Some((head, body)) = t.split_once("\r\n\r\n") {
                 let len: usize = head.lines().find_map(|h| h.strip_prefix("content-length: ")).unwrap().parse().unwrap();
-                if body.len() >= len { break t; }
+                if body.len() >= len {
+                    break t;
+                }
             }
         };
         // The reply starts (the status is with the stub) and is held: the stream does not end until the test releases it.
@@ -352,7 +406,7 @@ fn model_request_goes_to_the_proxy_and_stays_open() {
     // Bounded wait for the held state. All that the stub wrote before it sent the request is on disk now.
     let req = req_rx.recv_timeout(BOUND).unwrap();
     let open = |s: &mut Stub| {
-        assert_eq!(wait_done(&s.ctl, 1), std::slice::from_ref(&start),"the request step is finished while its reply is held");
+        assert_eq!(wait_done(&s.ctl, 1), std::slice::from_ref(&start), "the request step is finished while its reply is held");
         assert!(jsonl(&s.out.join("requests.jsonl")).is_empty());
         assert!(s.child.try_wait().unwrap().is_none(), "the stub ended while its reply is held");
     };
@@ -363,8 +417,10 @@ fn model_request_goes_to_the_proxy_and_stays_open() {
     for h in ["content-type: application/json", "anthropic-version: 2023-06-01", "x-zygo-session: s-1", "x-api-key: tok-1", "connection: close"] {
         assert!(lines.contains(&h), "{h} not in {lines:?}");
     }
-    assert_eq!(serde_json::from_str::<Value>(body).unwrap(),
-        json!({"model": "lead", "max_tokens": 1, "stream": true, "messages": [{"role": "user", "content": "stub hold 20000"}]}));
+    assert_eq!(
+        serde_json::from_str::<Value>(body).unwrap(),
+        json!({"model": "lead", "max_tokens": 1, "stream": true, "messages": [{"role": "user", "content": "stub hold 20000"}]})
+    );
     open(&mut s); // still open at the last moment before the release
     go_tx.send(()).unwrap();
     assert_eq!(wait_done(&s.ctl, 2)[1], "request 20000");

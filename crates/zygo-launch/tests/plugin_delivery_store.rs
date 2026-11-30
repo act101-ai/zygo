@@ -9,13 +9,13 @@ use std::time::{Duration, Instant};
 use zygo_config::{load_with_builtin, LoadContext, Merged};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
-use zygo_plugins::select::{selection, Selection};
-use zygo_plugins::store::lock_until;
-use zygo_plugins::sync::{sync_with, SyncOpts};
 use zygo_core::Agent;
 use zygo_launch::client::adapter_for;
 use zygo_launch::PluginRequest;
+use zygo_plugins::select::{selection, Selection};
 use zygo_plugins::snapshot::{Delivered, Snapshot};
+use zygo_plugins::store::lock_until;
+use zygo_plugins::sync::{sync_with, SyncOpts};
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
@@ -57,7 +57,10 @@ fn fixture() -> Fx {
         &m.join(".claude-plugin/marketplace.json"),
         r#"{"name":"act101","owner":{"name":"Owner"},"plugins":[{"name":"act-lite","source":"./plugins/act-lite","description":"Demo","version":"1.2.3"},{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}]}"#,
     );
-    write(&m.join("plugins/act-lite/.claude-plugin/plugin.json"), r#"{"name":"act-lite","version":"1.2.3","description":"Demo plugin","license":"MIT"}"#);
+    write(
+        &m.join("plugins/act-lite/.claude-plugin/plugin.json"),
+        r#"{"name":"act-lite","version":"1.2.3","description":"Demo plugin","license":"MIT"}"#,
+    );
     write(&m.join("plugins/act-lite/.mcp.json"), r#"{"mcpServers":{"act-lite":{"command":"act-lite","args":["mcp","serve"]}}}"#);
     write(&m.join("plugins/act-lite/commands/nav.md"), "---\ndescription: Navigate\n---\nNavigate.\n");
     write(&m.join("plugins/act-lite/agents/navigator.md"), "---\nname: navigator\ndescription: Navigates\n---\nNavigate.\n");
@@ -80,7 +83,10 @@ fn fixture() -> Fx {
         usage_db: h.join("data/usage.db"),
     };
     let src = toml::Value::String(m.display().to_string());
-    write(&paths.config_file, &format!("[[marketplace]]\nname = \"act101\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [\"act-lite\", \"demo\"]\n"));
+    write(
+        &paths.config_file,
+        &format!("[[marketplace]]\nname = \"act101\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [\"act-lite\", \"demo\"]\n"),
+    );
     let cfg: Merged = load_with_builtin(&LoadContext { paths: paths.clone(), repo: None, team: None }, toml::Table::new()).unwrap();
     let empty_cfg = root.join("empty-gitconfig");
     write(&empty_cfg, "");
@@ -152,7 +158,6 @@ fn snapshot_ids(s: &Snapshot) -> Vec<String> {
 fn delivered_ids(d: &Delivered) -> Vec<String> {
     d.plugins.iter().map(|p| p.id.to_string()).collect()
 }
-
 
 /// The `act-lite` and `demo` rows of the parent's snapshot (the embedded plugin is named only: its command list is
 /// the verb table, which `zygo-plugins/tests/snapshot.rs` checks).

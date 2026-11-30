@@ -10,8 +10,8 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use zygo_config::profile::{requested, select, valid_name, validate, Profile};
 use zygo_config::keys::default_store;
+use zygo_config::profile::{requested, select, valid_name, validate, Profile};
 use zygo_config::repo_def::{check_default, check_pinned, is_workspace_approved_in, short, GitRunner, Pin, PinnedUse, SystemGit, Use};
 use zygo_config::{load, LoadContext, Merged};
 use zygo_core::paths::Paths;
@@ -259,13 +259,7 @@ impl Launcher {
     pub fn run(adapter: &dyn AgentAdapter, opts: LaunchOpts) -> LaunchOutcome {
         let marks = Marks::default();
         let code = Self::launch(adapter, opts, &marks);
-        LaunchOutcome {
-            code,
-            signal: marks.signal.get(),
-            spawned: marks.spawned.get(),
-            received: marks.received.get(),
-            ran: marks.ran.get(),
-        }
+        LaunchOutcome { code, signal: marks.signal.get(), spawned: marks.spawned.get(), received: marks.received.get(), ran: marks.ran.get() }
     }
 
     /// The launch; returns the process exit code and records the rest of the outcome in `marks`.
@@ -555,10 +549,8 @@ impl Launcher {
                 let _ = s.mark_sync_pending(session);
             }
             let beat_out = out.clone();
-            *heartbeat = client
-                .try_clone()
-                .ok()
-                .map(|hc| Heartbeat::start(hc, session.clone(), heartbeat_every(&opts), Box::new(move |m| beat_out.line(m))));
+            *heartbeat =
+                client.try_clone().ok().map(|hc| Heartbeat::start(hc, session.clone(), heartbeat_every(&opts), Box::new(move |m| beat_out.line(m))));
         }
         let guard = Finish { sd: sd.clone(), end: Some(end), paths: &opts.paths, _pid: pid };
         // AU34: the session directory exists and the agent is not started; an error does not stop the launch (C6),
@@ -592,21 +584,7 @@ impl Launcher {
         if let Some(n) = &grant.redaction_note {
             sd.append_log(&zygo_plugins::check::esc(n));
         }
-        let s = Session {
-            opts: &opts,
-            out: &out,
-            cfg,
-            profile,
-            program,
-            agent_version,
-            repo,
-            work,
-            search,
-            proxy_url: url,
-            grant,
-            sd,
-            top,
-        };
+        let s = Session { opts: &opts, out: &out, cfg, profile, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
         let code = s.run(adapter, marks);
         drop(guard);
         code
@@ -660,18 +638,14 @@ impl Session<'_> {
             Some(m) if config.roles.contains_key(&m) || config.custom_roles.contains_key(&m) => Some(m),
             Some(_) => None,
         };
-        let role_prompt = effective_role.as_ref().and_then(|r| {
-            config.roles.get(r).map(|x| x.prompt.clone()).or_else(|| config.custom_roles.get(r).map(|x| x.prompt.clone()))
-        });
+        let role_prompt = effective_role
+            .as_ref()
+            .and_then(|r| config.roles.get(r).map(|x| x.prompt.clone()).or_else(|| config.custom_roles.get(r).map(|x| x.prompt.clone())));
         let legend = config
             .roles
             .iter()
             .map(|(k, r)| LegendEntry { role: k.clone(), description: r.description.clone(), custom: false })
-            .chain(config.custom_roles.iter().map(|(k, r)| LegendEntry {
-                role: k.clone(),
-                description: r.description.clone(),
-                custom: true,
-            }))
+            .chain(config.custom_roles.iter().map(|(k, r)| LegendEntry { role: k.clone(), description: r.description.clone(), custom: true }))
             .collect();
         let c = &self.cfg.config;
         // A user `--settings` does not change the member (AU59): its settings are merged into zygo's file (§8.5 Flags).
@@ -783,12 +757,7 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
-        let child = Command::new(&self.program)
-            .args(&spec.args)
-            .env_clear()
-            .envs(env.0.iter().map(|(k, v)| (k, v)))
-            .current_dir(&opts.cwd)
-            .spawn();
+        let child = Command::new(&self.program).args(&spec.args).env_clear().envs(env.0.iter().map(|(k, v)| (k, v))).current_dir(&opts.cwd).spawn();
         let mut child = match child {
             Ok(c) => c,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -937,13 +906,7 @@ fn definition_git(#[allow(unused_variables)] opts: &LaunchOpts) -> Arc<dyn GitRu
 /// R§8 "When the launcher reads": one default-branch read and check (R§7.3) for profile `name`, which neither the user
 /// nor the team config has. `Ok`: `cfg` with the approved definition added (`Merged::with_definition`), and the pin of
 /// that read. `Err`: the one line printed in place of the profile.
-fn repository_profile(
-    opts: &LaunchOpts,
-    cfg: &Merged,
-    name: &str,
-    top: Option<&Path>,
-    common_dir: Option<&Path>,
-) -> Result<(Merged, Pin), String> {
+fn repository_profile(opts: &LaunchOpts, cfg: &Merged, name: &str, top: Option<&Path>, common_dir: Option<&Path>) -> Result<(Merged, Pin), String> {
     let n = zygo_core::esc(name);
     let not_found = format!("zygo: profile {n} not found; launching without it");
     let (Some(top), Some(cd)) = (top, common_dir) else {
@@ -1130,8 +1093,7 @@ fn version_within_bound(program: &Path, env: &Env, cwd: &Path) -> Option<String>
 
 /// The `act_lite` version of the compiled language list, without the leading `v` (§10.5).
 fn compiled_act_lite() -> String {
-    let v: serde_json::Value =
-        serde_json::from_str(include_str!("../../../fixtures/act-lite/languages.json")).expect("the act-lite fixture is JSON");
+    let v: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/act-lite/languages.json")).expect("the act-lite fixture is JSON");
     v["act_lite"].as_str().unwrap_or_default().trim_start_matches('v').to_string()
 }
 
@@ -1156,7 +1118,9 @@ mod tests {
         let spec = "opencode".parse::<Agent>().unwrap().spec();
         assert_eq!(
             version_refusal(spec, "2.0.0").as_deref(),
-            Some("zygo: OpenCode 2.0.0 is not supported; zygo supports OpenCode 1.18.16 up to but not including 2.0.0; OpenCode 2 support is planned")
+            Some(
+                "zygo: OpenCode 2.0.0 is not supported; zygo supports OpenCode 1.18.16 up to but not including 2.0.0; OpenCode 2 support is planned"
+            )
         );
         assert_eq!(version_refusal(spec, "2.4.3").as_deref(), Some(REFUSED_243));
         assert!(version_refusal(spec, "2.0.0-beta.1").is_some());
@@ -1172,7 +1136,8 @@ mod tests {
     }
 
     #[test]
-    fn unreachable_text_is_escaped() { // N70: launcher.rs:164, :267
+    fn unreachable_text_is_escaped() {
+        // N70: launcher.rs:164, :267
         assert_eq!(unreachable_line("name one\ntwo\u{1b}[31m"), "zygo: server unreachable: name one\\ntwo\\u{1b}[31m");
     }
 }

@@ -220,7 +220,8 @@ mod tests {
     }
 
     #[test]
-    fn server_text_cannot_forge_a_status_line() { // N70: status.rs:50, :71, :78
+    fn server_text_cannot_forge_a_status_line() {
+        // N70: status.rs:50, :71, :78
         let d = TempDir::new().unwrap();
         let st = serde_json::json!({
             "session": "S1\u{1b}[31m", "profile": null, "work": "one\ntwo\u{1b}[31m", "used_context": null,

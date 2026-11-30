@@ -84,8 +84,7 @@ impl Stage for ProviderStage {
         let mut missing = 0;
         let mut kept = Vec::with_capacity(enabled);
         for mut c in std::mem::take(&mut ctx.candidates) {
-            if !c.provider.enabled || (require_zdr && !c.provider.flags.zdr) || !allowed(&c.provider.base_url, &self.test_hosts)
-            {
+            if !c.provider.enabled || (require_zdr && !c.provider.flags.zdr) || !allowed(&c.provider.base_url, &self.test_hosts) {
                 continue;
             }
             if let Some(r) = &c.provider.key {

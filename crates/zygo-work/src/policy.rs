@@ -22,15 +22,8 @@ pub enum Guard {
 
 impl Guard {
     /// The guards set in `[guards]`, in `zygo_config::GUARDS` order.
-    pub const CONFIGURED: [Guard; 7] = [
-        Guard::Claims,
-        Guard::Scope,
-        Guard::Navigation,
-        Guard::Output,
-        Guard::Trailers,
-        Guard::Repeat,
-        Guard::Dispositions,
-    ];
+    pub const CONFIGURED: [Guard; 7] =
+        [Guard::Claims, Guard::Scope, Guard::Navigation, Guard::Output, Guard::Trailers, Guard::Repeat, Guard::Dispositions];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -90,11 +83,7 @@ impl Policy {
 
     /// The whole line, `repo policy: ` included.
     pub fn describe(&self) -> String {
-        let levels = Guard::CONFIGURED
-            .iter()
-            .map(|g| format!("{} {}", g.name(), self.level(*g)))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let levels = Guard::CONFIGURED.iter().map(|g| format!("{} {}", g.name(), self.level(*g))).collect::<Vec<_>>().join(", ");
         match &self.status {
             Status::Defaults => "repo policy: defaults".to_string(),
             Status::Repo { root, branch } => format!("repo policy: {}@{branch} ({levels})", root.display()),

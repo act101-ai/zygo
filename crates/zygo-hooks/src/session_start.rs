@@ -77,9 +77,7 @@ fn with_overrides(dir: &SessionDir, v: &SessionView) -> SessionView {
 /// The hook output of `text` for `agent`, by the client's session text delivery mode.
 fn output(agent: Agent, text: String) -> HookOutput {
     match agent.spec().session_text {
-        SessionText::StartHook => {
-            HookOutput::Json((agent.spec().hook_output)(&HookReply::Context { event: "SessionStart", text: &text }))
-        }
+        SessionText::StartHook => HookOutput::Json((agent.spec().hook_output)(&HookReply::Context { event: "SessionStart", text: &text })),
         SessionText::PerRequest => HookOutput::Text(text),
     }
 }
@@ -468,9 +466,7 @@ pub mod testing {
 /// Else `workspace::session_start` runs; a Claude Code member's output is printed to `out` there, so the result is
 /// `HookOutput::None`; an OpenCode member's item 8 is fixed per OpenCode session id there (`fixed_item`, FX-9). A `view.json` that is a FIFO is a load error of `SessionView::load` (`<path>: is a FIFO`), with
 /// no wait, for every launch (FIX-22).
-pub fn run_member(
-    input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Path, out: &mut dyn Write,
-) -> anyhow::Result<HookOutput> {
+pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Path, out: &mut dyn Write) -> anyhow::Result<HookOutput> {
     if input.has_agent_id {
         return subagent(input, dir);
     }

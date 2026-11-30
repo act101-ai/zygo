@@ -251,7 +251,11 @@ fn hold_shell(h: &Harness) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let p = h.root().join("hold.sh");
     if !p.exists() {
-        std::fs::write(&p, "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n[ \"$1\" = -c ] && exec /bin/sh -c \"$2\"\nPATH=/usr/bin:/bin\nexec sleep 600\n").unwrap();
+        std::fs::write(
+            &p,
+            "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n[ \"$1\" = -c ] && exec /bin/sh -c \"$2\"\nPATH=/usr/bin:/bin\nexec sleep 600\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         ready_exe(&p);
     }
@@ -296,7 +300,8 @@ fn pane_of(h: &Harness, session: &str, key: &str) -> String {
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn w18_54_outside_tmux_is_a_v1_launch_with_no_tmux_call() { // decision 8
+fn w18_54_outside_tmux_is_a_v1_launch_with_no_tmux_call() {
+    // decision 8
     let h = Harness::no_tmux();
     let t = h.bin.join("tmux");
     {
@@ -428,8 +433,7 @@ fn au9_au79_a_hand_start_in_a_new_split_gets_a_key_and_one_record_write() {
     let err = std::fs::read_to_string(h.root().join("hand.err")).unwrap_or_default();
     assert!(!err.contains("workspace") && !err.contains("zygo: "), "{err}");
     common::stub_control(&c, "exit 0").unwrap();
-    assert!(until(Duration::from_secs(20), || member(&h, &key)
-        .is_some_and(|m| m.state == MemberState::Ended && m.agent_session == Some(id.clone()))));
+    assert!(until(Duration::from_secs(20), || member(&h, &key).is_some_and(|m| m.state == MemberState::Ended && m.agent_session == Some(id.clone()))));
 }
 
 /// A workspace `zygo-app` (WS_ID) with KEY2 on its first pane, the state up, and a new `cat` split; returns the split.
@@ -462,7 +466,8 @@ fn au9_an_opencode_hand_start_gets_the_member_plugin() {
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn au30_an_own_session_argument_is_not_preassigned_or_saved() { // W§8.3, AU30
+fn au30_an_own_session_argument_is_not_preassigned_or_saved() {
+    // W§8.3, AU30
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[], &mut |_| {});
@@ -652,12 +657,14 @@ fn w18_32_a_resumable_key_refuses_with_its_resume_command_and_an_ended_key_joins
     let id = json_file(&out.join("session-arg.json"))["id"].as_str().unwrap().to_string();
     let zs = stub_env(&out)["ZYGO_SESSION"].as_str().unwrap().to_string();
     let m = member(&h, KEY).unwrap();
-    assert_eq!((m.zygo_session, m.agent_session, m.state, m.overrides), (Some(zs), Some(id), MemberState::Ended, None)); // replaced
+    assert_eq!((m.zygo_session, m.agent_session, m.state, m.overrides), (Some(zs), Some(id), MemberState::Ended, None));
+    // replaced
 }
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn au94_the_resume_commands_that_zygo_prints_are_accepted() { // decision 4
+fn au94_the_resume_commands_that_zygo_prints_are_accepted() {
+    // decision 4
     for case in ["a", "b", "c"] {
         let Some(h) = Harness::new() else { return };
         let first = workspace_session(&h, Some(KEY), Some(WS_ID));
@@ -716,10 +723,7 @@ fn au94_a_live_launcher_on_the_key_refuses() {
     let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
     let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1));
-    assert_eq!(
-        text(&o.stderr),
-        "zygo: pane kaaaaaaaa holds session abc, whose launcher is still running; zygo starts no second agent on it\n"
-    );
+    assert_eq!(text(&o.stderr), "zygo: pane kaaaaaaaa holds session abc, whose launcher is still running; zygo starts no second agent on it\n");
     assert_eq!(raw_member(&h, KEY), before);
     assert!(!out.join("argv.json").exists());
     drop(lock);
@@ -727,7 +731,8 @@ fn au94_a_live_launcher_on_the_key_refuses() {
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w_c9_an_agent_session_of_another_key_refuses() { // decision 5
+fn w_c9_an_agent_session_of_another_key_refuses() {
+    // decision 5
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[(KEY, record("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("abc"), Some(OLD_ZS)))], &mut |_| {});
@@ -736,10 +741,7 @@ fn w_c9_an_agent_session_of_another_key_refuses() { // decision 5
     let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--", "--resume", "abc"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1));
-    assert_eq!(
-        text(&o.stderr),
-        "zygo: agent session abc belongs to pane kaaaaaaaa; resume it in that pane, or run zygo ws forget-pane kaaaaaaaa\n"
-    );
+    assert_eq!(text(&o.stderr), "zygo: agent session abc belongs to pane kaaaaaaaa; resume it in that pane, or run zygo ws forget-pane kaaaaaaaa\n");
     assert!(!out.join("argv.json").exists());
     let ws = h.store(WS_ID).read().unwrap().unwrap();
     assert_eq!(ws.members.keys().cloned().collect::<Vec<_>>(), [KEY]);
@@ -748,7 +750,8 @@ fn w_c9_an_agent_session_of_another_key_refuses() { // decision 5
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn a_launch_that_ends_before_the_callback_leaves_the_record_byte_equal() { // decision 3; review round 2, findings 4, 9
+fn a_launch_that_ends_before_the_callback_leaves_the_record_byte_equal() {
+    // decision 3; review round 2, findings 4, 9
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
     let mut r = record("claude-code".parse::<Agent>().unwrap(), MemberState::Ended, Some("old"), Some(OLD_ZS));
@@ -798,7 +801,8 @@ fn guard_a_v1_launch_that_fails_prints_no_wrapper_line() {
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn a_spawn_failure_after_the_callback_puts_the_previous_record_back() { // review round 2, findings 4, 5
+fn a_spawn_failure_after_the_callback_puts_the_previous_record_back() {
+    // review round 2, findings 4, 5
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
     let mut r = record("claude-code".parse::<Agent>().unwrap(), MemberState::Ended, Some("old"), Some(OLD_ZS));
@@ -837,17 +841,8 @@ fn lifecycle_hand_start_undo_removes_the_maildir() {
     let key = pane_key(&h, &pane);
     let ws = h.store(WS_ID).read().unwrap().unwrap();
     assert!(ws.members.contains_key(&key), "the callback wrote the record of {key}");
-    let r = zygo_workspace::mail::send(
-        &h.paths,
-        &ws,
-        None,
-        &key,
-        "s",
-        "b",
-        &zygo_config::MailConfig::default(),
-        std::time::SystemTime::now(),
-    )
-    .unwrap();
+    let r =
+        zygo_workspace::mail::send(&h.paths, &ws, None, &key, "s", "b", &zygo_config::MailConfig::default(), std::time::SystemTime::now()).unwrap();
     assert_eq!(r.sent.len(), 1, "{r:?}");
     let maildir = zygo_workspace::mail::mail_dir(&h.paths, WS_ID).join(&key);
     assert!(maildir.is_dir());
@@ -970,7 +965,8 @@ fn the_not_saved_line_names_each_reason() {
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn the_callback_checks_again_and_the_launch_goes_on_as_v1() { // decision 3, AU34 `NotMember`
+fn the_callback_checks_again_and_the_launch_goes_on_as_v1() {
+    // decision 3, AU34 `NotMember`
     let Some(h) = Harness::new() else { return };
     let pane = split_in_workspace(&h, &mut |_| {});
     let g = h.root().join("gate");
@@ -1006,7 +1002,8 @@ fn the_callback_checks_again_and_the_launch_goes_on_as_v1() { // decision 3, AU3
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn a_not_member_launch_keeps_the_typed_session_argument_and_prints_no_wrapper_line() { // review round 2, findings 3, 4
+fn a_not_member_launch_keeps_the_typed_session_argument_and_prints_no_wrapper_line() {
+    // review round 2, findings 3, 4
     let Some(h) = Harness::new() else { return };
     let pane = split_in_workspace(&h, &mut |_| {});
     let g = h.root().join("gate");
@@ -1060,9 +1057,7 @@ fn a_not_member_launch_keeps_the_typed_session_argument_and_prints_no_wrapper_li
 /// A hand start of Claude Code with `args` in a new split of the workspace, held at the wrapper gate `launch` (the
 /// pane key is set, the callback has not run); `at_gate` changes the state there. Returns the output, the stub output
 /// folder and the pane key.
-fn refused_in_callback(
-    h: &Harness, args: &[&str], at_gate: &mut dyn FnMut(&Harness, &str),
-) -> (Output, PathBuf, String) {
+fn refused_in_callback(h: &Harness, args: &[&str], at_gate: &mut dyn FnMut(&Harness, &str)) -> (Output, PathBuf, String) {
     let pane = split_in_workspace(h, &mut |_| {});
     let g = h.root().join("gate");
     let hold = Hold::new(&g, "launch");
@@ -1155,7 +1150,8 @@ fn the_callback_after_ws_forget_writes_no_state() {
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w_c9_two_hand_starts_with_one_own_session_start_one_agent() { // finding 1
+fn w_c9_two_hand_starts_with_one_own_session_start_one_agent() {
+    // finding 1
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[], &mut |_| {});
@@ -1195,7 +1191,8 @@ fn w_c9_two_hand_starts_with_one_own_session_start_one_agent() { // finding 1
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn au94_a_resume_of_another_agent_kind_refuses() { // finding 2
+fn au94_a_resume_of_another_agent_kind_refuses() {
+    // finding 2
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
     up_state(&h, &[(KEY, record("opencode".parse::<Agent>().unwrap(), MemberState::Resumable, Some("ses_1"), Some(OLD_ZS)))], &mut |_| {});
@@ -1205,15 +1202,21 @@ fn au94_a_resume_of_another_agent_kind_refuses() { // finding 2
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
     assert_eq!(
         text(&o.stderr),
-        format!("zygo: pane {KEY} holds resumable session ses_1; to resume it: zygo opencode -- --session='ses_1'; or run zygo ws forget-pane {KEY}\n")
+        format!(
+            "zygo: pane {KEY} holds resumable session ses_1; to resume it: zygo opencode -- --session='ses_1'; or run zygo ws forget-pane {KEY}\n"
+        )
     );
-    assert_eq!(json_file(&h.store(WS_ID).dir().join("workspace.json"))["members"][KEY], serde_json::from_slice::<Value>(&before).unwrap()["members"][KEY]);
+    assert_eq!(
+        json_file(&h.store(WS_ID).dir().join("workspace.json"))["members"][KEY],
+        serde_json::from_slice::<Value>(&before).unwrap()["members"][KEY]
+    );
     assert!(!out.join("argv.json").exists());
 }
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn a_resume_command_names_the_saved_launch_and_a_hand_resume_keeps_it() { // finding 6
+fn a_resume_command_names_the_saved_launch_and_a_hand_resume_keeps_it() {
+    // finding 6
     let Some(h) = Harness::new() else { return };
     h.config("[profile.p1]\nprompt = \"P\"\n");
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
@@ -1226,10 +1229,7 @@ fn a_resume_command_names_the_saved_launch_and_a_hand_resume_keeps_it() { // fin
     let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
     let command = "env -u CLAUDE_CONFIG_DIR zygo claude --profile 'p1' --compact '600k' -- --resume='abc' '--model' 'm'";
-    assert_eq!(
-        text(&o.stderr),
-        format!("zygo: pane {KEY} holds resumable session abc; to resume it: {command}; or run zygo ws forget-pane {KEY}\n")
-    );
+    assert_eq!(text(&o.stderr), format!("zygo: pane {KEY} holds resumable session abc; to resume it: {command}; or run zygo ws forget-pane {KEY}\n"));
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_zygo"), h.bin.join("zygo")).unwrap();
     let env_tool = ["/usr/bin/env", "/bin/env"].into_iter().map(PathBuf::from).find(|p| p.is_file()).unwrap();
     std::os::unix::fs::symlink(env_tool, h.bin.join("env")).unwrap();
@@ -1286,7 +1286,8 @@ fn au98_a_hand_launch_with_user_info_is_v1_for_both_agents() {
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w18_56_a_settings_argument_keeps_a_hand_start_a_member_through_down_and_up() { // AU59; decision 2
+fn w18_56_a_settings_argument_keeps_a_hand_start_a_member_through_down_and_up() {
+    // AU59; decision 2
     for (case, line) in [("readable", MERGE), ("missing", NO_FILE)] {
         let Some(h) = Harness::new() else { return };
         git_repo(&h);
@@ -1320,17 +1321,13 @@ fn w18_56_a_settings_argument_keeps_a_hand_start_a_member_through_down_and_up() 
         let agent_id = json_file(&out.join("session-arg.json"))["id"].as_str().unwrap().to_string();
         let o = cli(&h, &["down", &ws.name, "--now", "--wait"], &[]);
         assert_eq!(o.status.code(), Some(0), "{case}: {}", text(&o.stderr));
-        assert!(until(Duration::from_secs(20), || h.store(&id).read().unwrap().unwrap().members[&key].state
-            == MemberState::Resumable));
+        assert!(until(Duration::from_secs(20), || h.store(&id).read().unwrap().unwrap().members[&key].state == MemberState::Resumable));
         let (out_b, env_b) = h.stub("claude-code".parse::<Agent>().unwrap(), "b");
         let o = cli(&h, &["up", &ws.name, "--no-attach"], &pairs(&env_b));
         assert_eq!(o.status.code(), Some(0), "{case}: {}", text(&o.stderr));
         // FIX-24 diff review round 2, finding 6: the stub writes argv.json before settings.json (stub.rs:282, :308), so
         // the test waits for a settings.json that is not empty; argv.json and env.json are complete by then.
-        assert!(
-            until(Duration::from_secs(20), || std::fs::metadata(out_b.join("settings.json")).is_ok_and(|m| m.len() > 0)),
-            "{case}"
-        );
+        assert!(until(Duration::from_secs(20), || std::fs::metadata(out_b.join("settings.json")).is_ok_and(|m| m.len() > 0)), "{case}");
         let b = argv(&out_b);
         assert!(b.contains(&format!("--resume={agent_id}")), "{b:?}");
         assert_eq!(settings_args(&b), 1, "{b:?}");
@@ -1344,7 +1341,8 @@ fn w18_56_a_settings_argument_keeps_a_hand_start_a_member_through_down_and_up() 
 /// hand-launch part of #19 (sentence 3, AU98) is `w18_19_config_check_and_a_hand_launch_report_user_info`.
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w18_19_loadout_values_reach_the_launch_and_the_resume() { // decision 2; #19 sentences 1-2
+fn w18_19_loadout_values_reach_the_launch_and_the_resume() {
+    // decision 2; #19 sentences 1-2
     let Some(h) = Harness::new() else { return };
     git_repo(&h);
     let dir = h.root().join("cc");
@@ -1384,8 +1382,7 @@ fn w18_19_loadout_values_reach_the_launch_and_the_resume() { // decision 2; #19 
     let agent_key = ws.members.iter().find(|(_, m)| m.launch.compact.is_some()).map(|(k, _)| k.clone()).unwrap();
     let agent_id = json_file(&out.join("session-arg.json"))["id"].as_str().unwrap().to_string();
     assert_eq!(cli(&h, &["down", &ws.name, "--now", "--wait"], &[]).status.code(), Some(0));
-    assert!(until(Duration::from_secs(20), || h.store(&id).read().unwrap().unwrap().members[&agent_key].state
-        == MemberState::Resumable));
+    assert!(until(Duration::from_secs(20), || h.store(&id).read().unwrap().unwrap().members[&agent_key].state == MemberState::Resumable));
     let (out_b, mut env_b) = h.stub("claude-code".parse::<Agent>().unwrap(), "b");
     let cb = ctl(&h, "b");
     env_b.push(("ZYGO_STUB_CONTROL", cb.clone().into_os_string()));
@@ -1412,7 +1409,8 @@ const L19U: &str = "[loadout.hold]\n[[loadout.hold.window]]\n[[loadout.hold.wind
 /// pane writes no member record (AU98).
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w18_19_config_check_and_a_hand_launch_report_user_info() { // #19 sentence 3; FIX-27 D9
+fn w18_19_config_check_and_a_hand_launch_report_user_info() {
+    // #19 sentence 3; FIX-27 D9
     let Some(h) = Harness::new() else { return };
     git_repo(&h);
     h.config(L19U);
@@ -1443,7 +1441,8 @@ fn w18_19_config_check_and_a_hand_launch_report_user_info() { // #19 sentence 3;
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w18_19_up_starts_a_user_info_pane_as_a_shell() { // AU98 in a loadout, through the CLI
+fn w18_19_up_starts_a_user_info_pane_as_a_shell() {
+    // AU98 in a loadout, through the CLI
     let Some(h) = Harness::new() else { return };
     git_repo(&h);
     h.config(L19U);
@@ -1534,9 +1533,7 @@ fn sh_in_pane(h: &Harness, pane: &str, line: &str, extra: &[(&str, &OsStr)]) -> 
 
 /// Runs `cmd` with a control-mode stub `name` and `extra`; while the agent runs, reads the session's compaction; then
 /// ends the agent with exit 0. Gives what the stub received, the compaction and the output.
-fn controlled(
-    h: &Harness, name: &str, extra: &[(&str, &OsStr)], cmd: &MakeCommand<'_>,
-) -> (Seen, Option<zygo_proxy::client::WindowArg>, Output) {
+fn controlled(h: &Harness, name: &str, extra: &[(&str, &OsStr)], cmd: &MakeCommand<'_>) -> (Seen, Option<zygo_proxy::client::WindowArg>, Output) {
     let (out, mut env) = h.stub("claude-code".parse::<Agent>().unwrap(), name);
     let c = ctl(h, name);
     env.push(("ZYGO_STUB_CONTROL", c.clone().into_os_string()));
@@ -1556,7 +1553,8 @@ fn controlled(
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn the_printed_resume_command_starts_the_agent_as_ws_run_does() { // diff review round 3, findings 1-4; AU61
+fn the_printed_resume_command_starts_the_agent_as_ws_run_does() {
+    // diff review round 3, findings 1-4; AU61
     // The serve mode refuses a passthrough session (`zygo-proxy` `routes.rs:129`, "passthrough is local mode only"), so
     // passthrough and a server are two records: passthrough in local mode with the `cleared` override, and a server
     // with a port with the `set` override.
@@ -1619,7 +1617,8 @@ fn the_printed_resume_command_starts_the_agent_as_ws_run_does() { // diff review
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w_c9_a_pending_id_of_a_launcher_that_is_not_live_does_not_hold_it() { // diff review round 3, finding 5
+fn w_c9_a_pending_id_of_a_launcher_that_is_not_live_does_not_hold_it() {
+    // diff review round 3, finding 5
     let Some(h) = Harness::new() else { return };
     let mut held = record("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None, None);
     held.pending = Some(Pending { zygo_session: DEAD_ZS.into(), agent_session: Some("X1".into()), started_at: 1, ..Default::default() });
@@ -1637,7 +1636,8 @@ fn w_c9_a_pending_id_of_a_launcher_that_is_not_live_does_not_hold_it() { // diff
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn a_typed_id_that_does_not_exist_is_not_saved() { // diff review round 3, finding 6
+fn a_typed_id_that_does_not_exist_is_not_saved() {
+    // diff review round 3, finding 6
     let Some(h) = Harness::new() else { return };
     let pane = split_in_workspace(&h, &mut |_| {});
     // The agent exits 1 before any hook (as Claude Code does for an id it does not know).
@@ -1671,7 +1671,8 @@ fn a_typed_id_that_does_not_exist_is_not_saved() { // diff review round 3, findi
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn a_hand_start_exit_line_names_the_saved_launch() { // diff review round 3, finding 7
+fn a_hand_start_exit_line_names_the_saved_launch() {
+    // diff review round 3, finding 7
     let Some(h) = Harness::new() else { return };
     h.config("[profile.p1]\nprompt = \"P\"\n[profile.p2]\nprompt = \"Q\"\n");
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
@@ -1688,7 +1689,8 @@ fn a_hand_start_exit_line_names_the_saved_launch() { // diff review round 3, fin
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn a_not_member_launch_keeps_every_typed_token_in_order() { // diff review round 3, finding 9
+fn a_not_member_launch_keeps_every_typed_token_in_order() {
+    // diff review round 3, finding 9
     let Some(h) = Harness::new() else { return };
     // Claude Code takes its session tokens at index 0 (`launcher.rs` `insert_session_args`), so every typed token is
     // after the pre-assign.
@@ -1708,7 +1710,8 @@ fn a_not_member_launch_keeps_every_typed_token_in_order() { // diff review round
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w_c9_the_callback_refuses_a_second_start_of_one_own_session() { // diff review round 3, finding 11
+fn w_c9_the_callback_refuses_a_second_start_of_one_own_session() {
+    // diff review round 3, finding 11
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[], &mut |_| {});
@@ -1742,8 +1745,7 @@ fn w_c9_the_callback_refuses_a_second_start_of_one_own_session() { // diff revie
 // ---- FIX-30: a tmux socket that fails AU54 ----
 
 /// The AU54 text without `zygo: ` (`crates/zygo-workspace/src/mux/mod.rs:697-698`).
-const AU54_REASON: &str =
-    "the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
+const AU54_REASON: &str = "the zygo path or tmux socket path holds a quote, a backslash, a $ or a control character; workspaces cannot use it";
 
 /// A harness with no tmux server whose `bin/tmux` makes `root/tmux-called` at each call (as
 /// `w18_54_outside_tmux_is_a_v1_launch_with_no_tmux_call`), and the folder `root/so'ck` with mode 0700, so the socket
@@ -1764,9 +1766,7 @@ fn quoted_socket_harness() -> (Harness, PathBuf) {
 
 /// The lines of `errors.log` of WS_ID; empty when it is missing.
 fn errors_log(h: &Harness) -> Vec<String> {
-    std::fs::read_to_string(h.store(WS_ID).dir().join("errors.log"))
-        .map(|s| s.lines().map(str::to_string).collect())
-        .unwrap_or_default()
+    std::fs::read_to_string(h.store(WS_ID).dir().join("errors.log")).map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default()
 }
 
 // ---- The member name of a hand start and of `ws run` (M§6, M§9a; ML-7) ----
@@ -1837,10 +1837,7 @@ fn a_bad_or_reserved_member_name_exits_1_and_starts_nothing() {
         let arg = format!("--name={n}");
         let o = Guarded::spawn(hand(&h, &pane, &["claude", &arg], &pairs(&env))).output("hand start");
         assert_eq!(o.status.code(), Some(1), "{n}: {}", text(&o.stderr));
-        assert_eq!(
-            text(&o.stderr),
-            format!("zygo: bad --name value `{n}`: use ^[a-z][a-z0-9-]{{0,31}}$, not all, cli, zygo or a pane key\n")
-        );
+        assert_eq!(text(&o.stderr), format!("zygo: bad --name value `{n}`: use ^[a-z][a-z0-9-]{{0,31}}$, not all, cli, zygo or a pane key\n"));
         assert!(!out.join("argv.json").exists(), "{n}");
         assert_eq!(pane_key(&h, &pane), "", "{n}");
         assert_eq!(state_bytes(&h), before, "{n}");
@@ -1976,8 +1973,7 @@ fn au54_ws_snapshot_logs_one_line_and_makes_no_tmux_call() {
     let (h, sock) = quoted_socket_harness();
     up_state(&h, &[], &mut |w| w.tmux_socket = Some(sock.clone()));
     let before = state_bytes(&h);
-    let o = Guarded::spawn(h.zygo(&["ws", "snapshot", "--ws-id", WS_ID, "--event", "after-split-window"], &[]))
-        .output("ws snapshot");
+    let o = Guarded::spawn(h.zygo(&["ws", "snapshot", "--ws-id", WS_ID, "--event", "after-split-window"], &[])).output("ws snapshot");
     assert_eq!((o.status.code(), text(&o.stderr).as_str()), (Some(0), ""));
     assert!(!h.root().join("tmux-called").exists());
     let lines = errors_log(&h);

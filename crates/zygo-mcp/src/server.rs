@@ -1,11 +1,11 @@
+use crate::tool::{Tool, ToolDef, ToolError};
+use anyhow::Result;
+use serde_json::{json, Value};
 use std::cell::Cell;
 use std::io::{self, BufRead, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Once;
-use anyhow::Result;
-use serde_json::{json, Value};
 use zygo_core::Agent;
-use crate::tool::{Tool, ToolDef, ToolError};
 
 const MAX_LINE: u64 = 4 * 1024 * 1024;
 const LATEST: &str = "2025-11-25";
@@ -22,7 +22,11 @@ fn quiet_tool_panics() {
     static HOOK: Once = Once::new();
     HOOK.call_once(|| {
         let prev = panic::take_hook();
-        panic::set_hook(Box::new(move |info| if !IN_TOOL.with(Cell::get) { prev(info) }));
+        panic::set_hook(Box::new(move |info| {
+            if !IN_TOOL.with(Cell::get) {
+                prev(info)
+            }
+        }));
     });
 }
 
@@ -31,20 +35,30 @@ fn note(agent: Agent, msg: &str) {
     let _ = writeln!(io::stderr().lock(), "zygo mcp ({agent}): {msg}");
 }
 
-enum Read_ { Eof, Line, TooLong }
+enum Read_ {
+    Eof,
+    Line,
+    TooLong,
+}
 
 /// Reads one line of at most MAX_LINE bytes; a longer line is discarded up to its newline.
 fn read_line<R: BufRead>(input: &mut R, buf: &mut Vec<u8>) -> io::Result<Read_> {
     buf.clear();
     let n = input.by_ref().take(MAX_LINE + 1).read_until(b'\n', buf)?;
-    if n == 0 { return Ok(Read_::Eof); }
-    if buf.last() == Some(&b'\n') || n as u64 <= MAX_LINE { return Ok(Read_::Line); }
+    if n == 0 {
+        return Ok(Read_::Eof);
+    }
+    if buf.last() == Some(&b'\n') || n as u64 <= MAX_LINE {
+        return Ok(Read_::Line);
+    }
     buf.clear();
     let mut scratch = Vec::new();
     loop {
         scratch.clear();
         let m = input.by_ref().take(MAX_LINE).read_until(b'\n', &mut scratch)?;
-        if m == 0 || scratch.last() == Some(&b'\n') { return Ok(Read_::TooLong); }
+        if m == 0 || scratch.last() == Some(&b'\n') {
+            return Ok(Read_::TooLong);
+        }
     }
 }
 
@@ -79,8 +93,10 @@ fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8]) 
         note(agent, "ignored a line that is not JSON");
         return Some(error(Value::Null, -32700, "Parse error"));
     };
-    let Some(obj) = msg.as_object() else { return Some(error(Value::Null, -32600, "Invalid Request")); };
-    let id = obj.get("id").cloned();                    // Some(Null) is a request
+    let Some(obj) = msg.as_object() else {
+        return Some(error(Value::Null, -32600, "Invalid Request"));
+    };
+    let id = obj.get("id").cloned(); // Some(Null) is a request
     if id.as_ref().is_some_and(|v| !(v.is_null() || v.is_string() || v.is_i64() || v.is_u64())) {
         return Some(error(Value::Null, -32600, "Invalid Request: id must be a string or an integer"));
     }
@@ -88,7 +104,7 @@ fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8]) 
     let (Some(method), Some("2.0")) = (method, obj.get("jsonrpc").and_then(Value::as_str)) else {
         return id.map(|id| error(id, -32600, "Invalid Request"));
     };
-    let id = id?;                                       // no id key: a notification, no reply
+    let id = id?; // no id key: a notification, no reply
     let params = obj.get("params").cloned().unwrap_or(Value::Null);
     Some(dispatch(agent, tools, defs, id, method, &params))
 }
@@ -105,7 +121,10 @@ fn dispatch(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], id: Value, 
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools": defs}),
-        "tools/call" => match call_tool(agent, tools, defs, params) { Ok(r) => r, Err(m) => return error(id, -32602, &m) },
+        "tools/call" => match call_tool(agent, tools, defs, params) {
+            Ok(r) => r,
+            Err(m) => return error(id, -32602, &m),
+        },
         _ => return error(id, -32601, "Method not found"),
     };
     json!({"jsonrpc": "2.0", "id": id, "result": result})
@@ -115,7 +134,9 @@ fn call_tool(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], params: &V
     let name = params.get("name").and_then(Value::as_str).ok_or("Invalid params: name is required")?;
     let i = defs.iter().position(|d| d.name == name).ok_or_else(|| format!("Unknown tool: {name}"))?;
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    if !args.is_object() { return Err("Invalid params: arguments must be an object".into()); }
+    if !args.is_object() {
+        return Err("Invalid params: arguments must be an object".into());
+    }
     IN_TOOL.with(|f| f.set(true));
     let called = panic::catch_unwind(AssertUnwindSafe(|| tools[i].call(args)));
     IN_TOOL.with(|f| f.set(false));

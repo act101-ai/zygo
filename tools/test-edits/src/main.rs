@@ -23,11 +23,7 @@ use syn::{Attribute, Item, Meta, Token};
 const TOPS: [&str; 2] = ["crates", "tools"];
 
 /// The files of the check itself (F5): a change to one is an offence unless listed.
-const CHECKER: [&str; 3] = [
-    "tools/test-edits",
-    "scripts/check-test-edits.sh",
-    "scripts/test-check-test-edits.sh",
-];
+const CHECKER: [&str; 3] = ["tools/test-edits", "scripts/check-test-edits.sh", "scripts/test-check-test-edits.sh"];
 
 /// Literal source text → count.
 type Multiset = BTreeMap<String, usize>;
@@ -151,12 +147,10 @@ fn meta_ignores(meta: &Meta) -> bool {
         return true;
     }
     match meta {
-        Meta::List(l) if l.path.is_ident("cfg_attr") => {
-            match l.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) {
-                Ok(args) => args.iter().skip(1).any(meta_ignores),
-                Err(_) => false,
-            }
-        }
+        Meta::List(l) if l.path.is_ident("cfg_attr") => match l.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) {
+            Ok(args) => args.iter().skip(1).any(meta_ignores),
+            Err(_) => false,
+        },
         _ => false,
     }
 }
@@ -167,9 +161,7 @@ fn is_ignore_attr(a: &Attribute) -> bool {
 }
 
 fn requires_test(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|a| {
-        a.path().is_ident("cfg") && a.parse_args::<Meta>().is_ok_and(|m| cfg_requires_test(&m))
-    })
+    attrs.iter().any(|a| a.path().is_ident("cfg") && a.parse_args::<Meta>().is_ok_and(|m| cfg_requires_test(&m)))
 }
 
 fn path_text(p: &syn::Path) -> String {
@@ -215,11 +207,7 @@ fn attr_text(a: &Attribute) -> String {
 fn gate_of(attrs: &[Attribute]) -> Gate {
     attrs
         .iter()
-        .filter(|a| {
-            a.path().is_ident("cfg")
-                || a.path().is_ident("cfg_attr")
-                || last_segment_is(a.path(), "should_panic")
-        })
+        .filter(|a| a.path().is_ident("cfg") || a.path().is_ident("cfg_attr") || last_segment_is(a.path(), "should_panic"))
         .map(|a| format!("#[{}]", attr_text(a)))
         .collect()
 }
@@ -272,10 +260,7 @@ fn item_name(item: &Item, seen: &mut BTreeMap<String, usize>) -> String {
         Item::Enum(i) => i.ident.to_string(),
         Item::ExternCrate(i) => i.ident.to_string(),
         Item::Fn(i) => i.sig.ident.to_string(),
-        Item::Macro(i) => i
-            .ident
-            .as_ref()
-            .map_or_else(|| "macro".to_string(), |x| x.to_string()),
+        Item::Macro(i) => i.ident.as_ref().map_or_else(|| "macro".to_string(), |x| x.to_string()),
         Item::Mod(i) => i.ident.to_string(),
         Item::Static(i) => i.ident.to_string(),
         Item::Struct(i) => i.ident.to_string(),
@@ -295,8 +280,7 @@ fn item_name(item: &Item, seen: &mut BTreeMap<String, usize>) -> String {
     };
     let n = seen.entry(base.clone()).or_insert(0);
     *n += 1;
-    let unnamed = matches!(item, Item::Use(_) | Item::ForeignMod(_) | Item::Verbatim(_))
-        || matches!(item, Item::Macro(m) if m.ident.is_none());
+    let unnamed = matches!(item, Item::Use(_) | Item::ForeignMod(_) | Item::Verbatim(_)) || matches!(item, Item::Macro(m) if m.ident.is_none());
     if unnamed || *n > 1 {
         format!("{base}#{n}")
     } else {
@@ -350,9 +334,7 @@ fn is_number(l: &proc_macro2::Literal) -> bool {
 /// The string value of a string literal token.
 fn str_value(tt: &TokenTree) -> Option<String> {
     match tt {
-        TokenTree::Literal(l) => syn::parse_str::<syn::LitStr>(&l.to_string())
-            .ok()
-            .map(|s| s.value()),
+        TokenTree::Literal(l) => syn::parse_str::<syn::LitStr>(&l.to_string()).ok().map(|s| s.value()),
         _ => None,
     }
 }
@@ -360,11 +342,7 @@ fn str_value(tt: &TokenTree) -> Option<String> {
 /// True when `tts[i]` is the identifier `name` followed by `!` and a group; gives the group.
 fn macro_call<'a>(tts: &'a [TokenTree], i: usize, name: &str) -> Option<&'a proc_macro2::Group> {
     match (tts.get(i), tts.get(i + 1), tts.get(i + 2)) {
-        (Some(TokenTree::Ident(id)), Some(TokenTree::Punct(p)), Some(TokenTree::Group(g)))
-            if id == name && p.as_char() == '!' =>
-        {
-            Some(g)
-        }
+        (Some(TokenTree::Ident(id)), Some(TokenTree::Punct(p)), Some(TokenTree::Group(g))) if id == name && p.as_char() == '!' => Some(g),
         _ => None,
     }
 }
@@ -377,10 +355,7 @@ fn include_arg(file: &str, args: TokenStream) -> Option<Inc> {
     if let Some(s) = tts.first().and_then(str_value) {
         return Some(Inc::File(resolve(file, &s)));
     }
-    let parts: Vec<TokenTree> = macro_call(&tts, 0, "concat")?
-        .stream()
-        .into_iter()
-        .collect();
+    let parts: Vec<TokenTree> = macro_call(&tts, 0, "concat")?.stream().into_iter().collect();
     let env = macro_call(&parts, 0, "env")?;
     let var: Vec<TokenTree> = env.stream().into_iter().collect();
     if var.len() != 1 || str_value(&var[0])? != "CARGO_MANIFEST_DIR" {
@@ -393,10 +368,7 @@ fn include_arg(file: &str, args: TokenStream) -> Option<Inc> {
             _ => rel.push_str(&str_value(tt)?),
         }
     }
-    Some(Inc::ManifestDir {
-        file: file.to_string(),
-        rel,
-    })
+    Some(Inc::ManifestDir { file: file.to_string(), rel })
 }
 
 /// The literals and included files of a token list.
@@ -433,9 +405,7 @@ impl Walk<'_> {
                         continue;
                     }
                 }
-                TokenTree::Ident(id)
-                    if id == "include_str" || id == "include_bytes" || id == "include" =>
-                {
+                TokenTree::Ident(id) if id == "include_str" || id == "include_bytes" || id == "include" => {
                     if let Some(g) = macro_call(tts, i, &id.to_string())
                         && let Some(inc) = include_arg(self.file, g.stream())
                     {
@@ -458,34 +428,20 @@ impl Walk<'_> {
 }
 
 fn walk_tokens(file: &str, tts: &[TokenTree]) -> (Multiset, BTreeSet<Inc>) {
-    let mut w = Walk {
-        file,
-        literals: Multiset::new(),
-        includes: BTreeSet::new(),
-    };
+    let mut w = Walk { file, literals: Multiset::new(), includes: BTreeSet::new() };
     w.walk(tts);
     (w.literals, w.includes)
 }
 
 /// Collects the test functions of `items` with ids prefixed by `prefix`; `gate` holds the
 /// attributes of the modules between them and the unit.
-fn collect_tests(
-    items: &[Item],
-    prefix: &str,
-    gate: &Gate,
-    out: &mut BTreeMap<String, Vec<TestFn>>,
-) {
+fn collect_tests(items: &[Item], prefix: &str, gate: &Gate, out: &mut BTreeMap<String, Vec<TestFn>>) {
     for item in items {
         match item {
             Item::Fn(f) => {
                 if f.attrs.iter().any(is_test_attr) {
-                    let t = TestFn {
-                        ignored: f.attrs.iter().any(is_ignore_attr),
-                        gate: union(gate, &gate_of(&f.attrs)),
-                    };
-                    out.entry(join(prefix, &f.sig.ident.to_string()))
-                        .or_default()
-                        .push(t);
+                    let t = TestFn { ignored: f.attrs.iter().any(is_ignore_attr), gate: union(gate, &gate_of(&f.attrs)) };
+                    out.entry(join(prefix, &f.sig.ident.to_string())).or_default().push(t);
                 }
             }
             Item::Mod(m) => {
@@ -500,14 +456,7 @@ fn collect_tests(
 }
 
 /// Every out-of-line module declaration in `items`, inline modules followed.
-fn collect_decls(
-    file: &str,
-    items: &[Item],
-    inline: &[String],
-    prefix: &str,
-    gate: &Gate,
-    out: &mut Vec<Decl>,
-) {
+fn collect_decls(file: &str, items: &[Item], inline: &[String], prefix: &str, gate: &Gate, out: &mut Vec<Decl>) {
     for item in items {
         if let Item::Mod(m) = item {
             let name = m.ident.to_string();
@@ -546,9 +495,7 @@ fn parts(file: &str) -> Vec<&str> {
 /// True for a test file: `<top>/<c>/tests/…`, the root `tests/…`, or a `[[test]]` path (D2).
 fn is_test_path(file: &str, ctx: &Ctx) -> bool {
     let p = parts(file);
-    (p.len() >= 4 && TOPS.contains(&p[0]) && p[2] == "tests")
-        || (p.len() >= 2 && p[0] == "tests")
-        || ctx.test_targets.contains(file)
+    (p.len() >= 4 && TOPS.contains(&p[0]) && p[2] == "tests") || (p.len() >= 2 && p[0] == "tests") || ctx.test_targets.contains(file)
 }
 
 /// True for a crate root by Cargo's layout or a manifest's `path` (D7).
@@ -564,9 +511,7 @@ fn is_root(file: &str, ctx: &Ctx) -> bool {
     }
     // A direct child of a crate's (or the root's) tests/, benches/, examples/ or src/bin/.
     let in_crate_dir = |k: usize| k == 0 || (k == 2 && TOPS.contains(&p[0]));
-    n >= 2
-        && ((matches!(p[n - 2], "tests" | "benches" | "examples") && in_crate_dir(n - 2))
-            || (n >= 3 && p[n - 2] == "bin" && p[n - 3] == "src"))
+    n >= 2 && ((matches!(p[n - 2], "tests" | "benches" | "examples") && in_crate_dir(n - 2)) || (n >= 3 && p[n - 2] == "bin" && p[n - 3] == "src"))
 }
 
 /// The crate folder `<top>/<c>` of a path.
@@ -610,10 +555,7 @@ fn module_dir(file: &str, inline: &[String], ctx: &Ctx) -> String {
 fn path_value(attrs: &[Attribute]) -> Option<String> {
     attrs.iter().find_map(|a| match &a.meta {
         Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
-            syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(s),
-                ..
-            }) => Some(s.value()),
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(s.value()),
             _ => None,
         },
         _ => None,
@@ -624,29 +566,16 @@ fn path_value(attrs: &[Attribute]) -> Option<String> {
 fn decl_targets(d: &Decl, ctx: &Ctx) -> Vec<String> {
     match &d.path {
         Some(p) if d.inline.is_empty() => vec![resolve(&d.file, p)],
-        Some(p) => vec![resolve(
-            &format!("{}/_", module_dir(&d.file, &d.inline, ctx)),
-            p,
-        )],
+        Some(p) => vec![resolve(&format!("{}/_", module_dir(&d.file, &d.inline, ctx)), p)],
         None => {
             let m = module_dir(&d.file, &d.inline, ctx);
-            vec![
-                format!("{m}/{}.rs", d.name),
-                format!("{m}/{}/mod.rs", d.name),
-            ]
+            vec![format!("{m}/{}.rs", d.name), format!("{m}/{}/mod.rs", d.name)]
         }
     }
 }
 
 /// The units of a `src` file's items; `inline` and `gate` describe the plain modules around them.
-fn src_units(
-    file: &str,
-    split: Split,
-    prefix: &str,
-    inline: &[String],
-    gate: &Gate,
-    out: &mut Vec<Unit>,
-) -> Result<(), String> {
+fn src_units(file: &str, split: Split, prefix: &str, inline: &[String], gate: &Gate, out: &mut Vec<Unit>) -> Result<(), String> {
     let mut seen = BTreeMap::new();
     for (item, toks) in split {
         let name = item_name(&item, &mut seen);
@@ -654,18 +583,10 @@ fn src_units(
         let attrs = item_attrs(&item);
         let bare_test = matches!(&item, Item::Fn(f) if f.attrs.iter().any(is_test_attr));
         if requires_test(attrs) || bare_test {
-            let mut unit = Unit {
-                file: file.to_string(),
-                path,
-                gate: union(gate, &gate_of(attrs)),
-                ..Unit::default()
-            };
+            let mut unit = Unit { file: file.to_string(), path, gate: union(gate, &gate_of(attrs)), ..Unit::default() };
             match &item {
                 Item::Fn(f) if bare_test => {
-                    let t = TestFn {
-                        ignored: f.attrs.iter().any(is_ignore_attr),
-                        gate: Gate::new(),
-                    };
+                    let t = TestFn { ignored: f.attrs.iter().any(is_ignore_attr), gate: Gate::new() };
                     unit.tests.entry(name.clone()).or_default().push(t);
                 }
                 Item::Mod(m) => match &m.content {
@@ -726,10 +647,7 @@ fn parse(file: &str, src: &str) -> Result<Parsed, String> {
 /// A whole file as one unit: its tests, literals, includes and out-of-line modules. Its gate is
 /// left for the chain.
 fn whole_file(file: &str, p: &Parsed) -> Unit {
-    let mut unit = Unit {
-        file: file.to_string(),
-        ..Unit::default()
-    };
+    let mut unit = Unit { file: file.to_string(), ..Unit::default() };
     collect_tests(&p.file.items, "", &Gate::new(), &mut unit.tests);
     collect_decls(file, &p.file.items, &[], "", &Gate::new(), &mut unit.decls);
     let toks: Vec<TokenTree> = p.ts.clone().into_iter().collect();
@@ -810,10 +728,7 @@ fn add_doc(out: &mut Docs, path: &str, attrs: &[Attribute]) {
     for a in attrs.iter().filter(|a| a.path().is_ident("doc")) {
         if let Meta::NameValue(nv) = &a.meta {
             match &nv.value {
-                syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
-                }) => text.push_str(&s.value()),
+                syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => text.push_str(&s.value()),
                 e => text.push_str(&expr_text(e)),
             }
             text.push('\n');
@@ -827,10 +742,7 @@ fn add_doc(out: &mut Docs, path: &str, attrs: &[Attribute]) {
 
 fn add_field_docs(out: &mut Docs, path: &str, fields: &syn::Fields) {
     for (n, f) in fields.iter().enumerate() {
-        let name = f
-            .ident
-            .as_ref()
-            .map_or_else(|| n.to_string(), |i| i.to_string());
+        let name = f.ident.as_ref().map_or_else(|| n.to_string(), |i| i.to_string());
         add_doc(out, &join(path, &name), &f.attrs);
     }
 }
@@ -927,21 +839,13 @@ fn delta(parent: &Multiset, head: &Multiset) -> String {
 }
 
 /// For each parent unit, the index of its match in `head`, or `None`.
-fn match_units(
-    parent: &[Unit],
-    head: &[Unit],
-    renamed: &BTreeMap<String, String>,
-) -> Vec<Option<usize>> {
+fn match_units(parent: &[Unit], head: &[Unit], renamed: &BTreeMap<String, String>) -> Vec<Option<usize>> {
     let mut used = vec![false; head.len()];
     let mut out: Vec<Option<usize>> = vec![None; parent.len()];
     // In place: the same path in the same file or its renamed file.
     for (i, p) in parent.iter().enumerate() {
         let target = renamed.get(&p.file).unwrap_or(&p.file);
-        if let Some(j) = head
-            .iter()
-            .enumerate()
-            .position(|(j, h)| !used[j] && &h.file == target && h.path == p.path)
-        {
+        if let Some(j) = head.iter().enumerate().position(|(j, h)| !used[j] && &h.file == target && h.path == p.path) {
             used[j] = true;
             out[i] = Some(j);
         }
@@ -956,34 +860,15 @@ fn match_units(
             continue;
         };
         let src_prefix = format!("{dir}/src/");
-        let candidates: Vec<usize> = (0..head.len())
-            .filter(|&j| {
-                !in_place[j]
-                    && !used[j]
-                    && !head[j].path.is_empty()
-                    && head[j].file.starts_with(&src_prefix)
-            })
-            .collect();
+        let candidates: Vec<usize> =
+            (0..head.len()).filter(|&j| !in_place[j] && !used[j] && !head[j].path.is_empty() && head[j].file.starts_with(&src_prefix)).collect();
         let chosen = if p.tests.is_empty() {
-            let same: Vec<usize> = candidates
-                .iter()
-                .copied()
-                .filter(|&j| head[j].path == p.path)
-                .collect();
+            let same: Vec<usize> = candidates.iter().copied().filter(|&j| head[j].path == p.path).collect();
             (same.len() == 1).then(|| same[0])
         } else {
-            let score = |j: usize| {
-                p.tests
-                    .keys()
-                    .filter(|t| head[j].tests.contains_key(*t))
-                    .count()
-            };
+            let score = |j: usize| p.tests.keys().filter(|t| head[j].tests.contains_key(*t)).count();
             let best = candidates.iter().map(|&j| score(j)).max().unwrap_or(0);
-            let top: Vec<usize> = candidates
-                .iter()
-                .copied()
-                .filter(|&j| score(j) == best)
-                .collect();
+            let top: Vec<usize> = candidates.iter().copied().filter(|&j| score(j) == best).collect();
             (best >= 1 && top.len() == 1).then(|| top[0])
         };
         if let Some(j) = chosen {
@@ -1069,10 +954,7 @@ fn read_entry(body: &str) -> Option<Entry> {
         if reason.trim().is_empty() {
             return None;
         }
-        return Some(Entry::Literals {
-            file: one_id(file)?,
-            rest: rest.to_string(),
-        });
+        return Some(Entry::Literals { file: one_id(file)?, rest: rest.to_string() });
     }
     let (head, reason) = body.split_once(SEP)?;
     if reason.trim().is_empty() {
@@ -1088,10 +970,7 @@ fn read_entry(body: &str) -> Option<Entry> {
         "manifest" => Some(Entry::Manifest { path: one_id(arg)? }),
         "renamed" => {
             let (old, new) = arg.split_once(" -> ")?;
-            Some(Entry::Renamed {
-                old: one_id(old)?,
-                new: one_id(new)?,
-            })
+            Some(Entry::Renamed { old: one_id(old)?, new: one_id(new)? })
         }
         _ => None,
     }
@@ -1154,30 +1033,13 @@ fn pair_tests<'a>(p: &'a [TestFn], h: &'a [TestFn]) -> (Vec<(&'a TestFn, &'a Tes
 
 /// The offences of `parent` against its matches in `head`, and the `extra` offences
 /// (`checker`, `fixture`, `doctest`, `manifest`), after the node's entries.
-fn offences(
-    parent: &[Unit],
-    head: &[Unit],
-    matched: &[Option<usize>],
-    extra: &[String],
-    entries: &[(Entry, String)],
-) -> Vec<String> {
+fn offences(parent: &[Unit], head: &[Unit], matched: &[Option<usize>], extra: &[String], entries: &[(Entry, String)]) -> Vec<String> {
     let empty = BTreeMap::new();
     let mut list: Vec<Offence> = Vec::new();
-    let push = |list: &mut Vec<Offence>, text: String, id: String, kind: Kind| {
-        list.push(Offence {
-            text,
-            id,
-            kind,
-            cleared: false,
-        })
-    };
+    let push = |list: &mut Vec<Offence>, text: String, id: String, kind: Kind| list.push(Offence { text, id, kind, cleared: false });
     let mut files: BTreeMap<&str, (Multiset, Multiset)> = BTreeMap::new();
     for (i, p) in parent.iter().enumerate() {
-        let base = if p.path.is_empty() {
-            p.file.clone()
-        } else {
-            format!("{}::{}", p.file, p.path)
-        };
+        let base = if p.path.is_empty() { p.file.clone() } else { format!("{}::{}", p.file, p.path) };
         if p.outline.is_some() {
             let text = format!("unreadable {base} — out-of-line test module");
             push(&mut list, text, base, Kind::Outline);
@@ -1196,12 +1058,7 @@ fn offences(
             let (pairs, left) = pair_tests(pts, hts);
             let id = format!("{base}::{t}");
             for _ in 0..left {
-                push(
-                    &mut list,
-                    format!("removed {id}"),
-                    id.clone(),
-                    Kind::Removed { unit: i },
-                );
+                push(&mut list, format!("removed {id}"), id.clone(), Kind::Removed { unit: i });
             }
             for (pt, ht) in pairs {
                 let newly = ht.ignored && !pt.ignored;
@@ -1224,16 +1081,8 @@ fn offences(
     for (file, (p, h)) in &files {
         let d = delta(p, h);
         if !d.is_empty() {
-            let kind = Kind::Literals {
-                file: file.to_string(),
-                delta: d.clone(),
-            };
-            push(
-                &mut list,
-                format!("literals {file}: {d}"),
-                file.to_string(),
-                kind,
-            );
+            let kind = Kind::Literals { file: file.to_string(), delta: d.clone() };
+            push(&mut list, format!("literals {file}: {d}"), file.to_string(), kind);
         }
     }
     for e in extra {
@@ -1249,18 +1098,10 @@ fn offences(
                     (Entry::Renamed { old, new }, Kind::Removed { unit }) => {
                         *old == o.id
                             && !parent[*unit].tests.contains_key(new)
-                            && matched
-                                .get(*unit)
-                                .copied()
-                                .flatten()
-                                .is_some_and(|j| head[j].tests.contains_key(new))
+                            && matched.get(*unit).copied().flatten().is_some_and(|j| head[j].tests.contains_key(new))
                     }
                     (Entry::Literals { file, rest }, Kind::Literals { file: f, delta }) => {
-                        file == f
-                            && rest
-                                .strip_prefix(delta.as_str())
-                                .and_then(|r| r.strip_prefix(" — "))
-                                .is_some_and(|r| !r.trim().is_empty())
+                        file == f && rest.strip_prefix(delta.as_str()).and_then(|r| r.strip_prefix(" — ")).is_some_and(|r| !r.trim().is_empty())
                     }
                     (Entry::Checker { path }, Kind::Plain) => o.id == format!("checker {path}"),
                     (Entry::Fixture { path }, Kind::Plain) => o.id == format!("fixture {path}"),
@@ -1274,19 +1115,11 @@ fn offences(
             None => not_found.push(format!("not found: {line}")),
         }
     }
-    list.into_iter()
-        .filter(|o| !o.cleared)
-        .map(|o| o.text)
-        .chain(not_found)
-        .collect()
+    list.into_iter().filter(|o| !o.cleared).map(|o| o.text).chain(not_found).collect()
 }
 
 /// The doctest offences: each item whose code blocks at `<parent>` differ at `HEAD` (F7).
-fn doctest_offences(
-    parent: &BTreeMap<String, Docs>,
-    head: &BTreeMap<String, Docs>,
-    renamed: &BTreeMap<String, String>,
-) -> Vec<String> {
+fn doctest_offences(parent: &BTreeMap<String, Docs>, head: &BTreeMap<String, Docs>, renamed: &BTreeMap<String, String>) -> Vec<String> {
     let empty = Docs::new();
     let mut out = Vec::new();
     for (file, docs) in parent {
@@ -1359,25 +1192,15 @@ fn manifest_settings(text: &str) -> Vec<String> {
     }
     let ts = targets(&t);
     for (kind, tt) in &ts {
-        let name = tt
-            .get("name")
-            .or_else(|| tt.get("path"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let name = tt.get("name").or_else(|| tt.get("path")).and_then(|v| v.as_str()).unwrap_or("");
         for (k, v) in tt.iter() {
-            let keep = *kind == "test"
-                || matches!(
-                    k.as_str(),
-                    "test" | "doctest" | "harness" | "required-features"
-                );
+            let keep = *kind == "test" || matches!(k.as_str(), "test" | "doctest" | "harness" | "required-features");
             if keep {
                 flat(&format!("{kind}{{{name}}}.{k}"), v, &mut out);
             }
         }
     }
-    if ts
-        .iter()
-        .any(|(_, tt)| tt.contains_key("required-features"))
+    if ts.iter().any(|(_, tt)| tt.contains_key("required-features"))
         && let Some(f) = t.get("features")
     {
         flat("features", f, &mut out);
@@ -1422,13 +1245,7 @@ fn glob_match(pat: &str, s: &str) -> bool {
     }
     let ps: Vec<&str> = pat.split('/').collect();
     let ss: Vec<&str> = s.split('/').collect();
-    ps.len() == ss.len()
-        && ps.iter().zip(&ss).all(|(p, s)| {
-            seg(
-                &p.chars().collect::<Vec<_>>(),
-                &s.chars().collect::<Vec<_>>(),
-            )
-        })
+    ps.len() == ss.len() && ps.iter().zip(&ss).all(|(p, s)| seg(&p.chars().collect::<Vec<_>>(), &s.chars().collect::<Vec<_>>()))
 }
 
 /// The members and the default members of the workspace that the manifest at `path` declares
@@ -1436,11 +1253,7 @@ fn glob_match(pat: &str, s: &str) -> bool {
 /// covers (with the manifest's own folder when it is also a package); the default members are
 /// those that `default-members` names, else all members. A manifest with no `[workspace]` gives
 /// two empty sets.
-fn workspace_sets(
-    path: &str,
-    text: &str,
-    crate_dirs: &BTreeSet<String>,
-) -> (BTreeSet<String>, BTreeSet<String>) {
+fn workspace_sets(path: &str, text: &str, crate_dirs: &BTreeSet<String>) -> (BTreeSet<String>, BTreeSet<String>) {
     let none = (BTreeSet::new(), BTreeSet::new());
     let Some(t) = manifest_table(text) else {
         return none;
@@ -1449,26 +1262,14 @@ fn workspace_sets(
         return none;
     };
     let list = |k: &str| -> Vec<String> {
-        ws.get(k)
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str())
-                    .map(|p| resolve(path, p))
-                    .collect()
-            })
-            .unwrap_or_default()
+        ws.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str()).map(|p| resolve(path, p)).collect()).unwrap_or_default()
     };
     let exclude = list("exclude");
     let members_pat = list("members");
     let mut members: BTreeSet<String> = crate_dirs
         .iter()
         .filter(|d| members_pat.iter().any(|p| glob_match(p, d)))
-        .filter(|d| {
-            !exclude
-                .iter()
-                .any(|e| *d == e || d.starts_with(&format!("{e}/")))
-        })
+        .filter(|d| !exclude.iter().any(|e| *d == e || d.starts_with(&format!("{e}/"))))
         .cloned()
         .collect();
     if t.contains_key("package") {
@@ -1476,11 +1277,7 @@ fn workspace_sets(
     }
     let default = if ws.contains_key("default-members") {
         let pats = list("default-members");
-        members
-            .iter()
-            .filter(|d| pats.iter().any(|p| glob_match(p, d)))
-            .cloned()
-            .collect()
+        members.iter().filter(|d| pats.iter().any(|p| glob_match(p, d))).cloned().collect()
     } else {
         members.clone()
     };
@@ -1494,18 +1291,9 @@ struct Git {
 
 impl Git {
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.top)
-            .args(args)
-            .output()
-            .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
+        let out = Command::new("git").arg("-C").arg(&self.top).args(args).output().map_err(|e| format!("git {}: {e}", args.join(" ")))?;
         if !out.status.success() {
-            return Err(format!(
-                "git {}: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
+            return Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
         }
         Ok(out.stdout)
     }
@@ -1515,12 +1303,7 @@ impl Git {
     }
 
     fn paths(&self, args: &[&str]) -> Result<Vec<String>, String> {
-        Ok(self
-            .run(args)?
-            .split(|b| *b == 0)
-            .filter(|p| !p.is_empty())
-            .map(|p| String::from_utf8_lossy(p).into_owned())
-            .collect())
+        Ok(self.run(args)?.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
     }
 
     fn show(&self, rev: &str, path: &str) -> Result<Vec<u8>, String> {
@@ -1548,26 +1331,19 @@ impl Git {
         let mut blobs = Vec::with_capacity(paths.len());
         for p in paths {
             let mut header = String::new();
-            out.read_line(&mut header)
-                .map_err(|e| format!("git cat-file {rev}:{p}: {e}"))?;
+            out.read_line(&mut header).map_err(|e| format!("git cat-file {rev}:{p}: {e}"))?;
             let fields: Vec<&str> = header.split_whitespace().collect();
             if fields.len() != 3 {
                 blobs.push(None);
                 continue;
             }
-            let size: usize = fields[2]
-                .parse()
-                .map_err(|_| format!("git cat-file {rev}:{p}: bad header {header:?}"))?;
+            let size: usize = fields[2].parse().map_err(|_| format!("git cat-file {rev}:{p}: bad header {header:?}"))?;
             let mut buf = vec![0; size + 1];
-            out.read_exact(&mut buf)
-                .map_err(|e| format!("git cat-file {rev}:{p}: {e}"))?;
+            out.read_exact(&mut buf).map_err(|e| format!("git cat-file {rev}:{p}: {e}"))?;
             buf.pop();
             blobs.push(Some(buf));
         }
-        writer
-            .join()
-            .map_err(|_| "git cat-file: writer failed".to_string())?
-            .map_err(|e| format!("git cat-file: {e}"))?;
+        writer.join().map_err(|_| "git cat-file: writer failed".to_string())?.map_err(|e| format!("git cat-file: {e}"))?;
         let status = child.wait().map_err(|e| format!("git cat-file: {e}"))?;
         if !status.success() {
             return Err("git cat-file --batch failed".to_string());
@@ -1617,9 +1393,7 @@ fn chain(
     if !visiting.insert(file.to_string()) {
         return Gate::new();
     }
-    let mut g = parsed
-        .get(file)
-        .map_or_else(Gate::new, |p| gate_of(&p.file.attrs));
+    let mut g = parsed.get(file).map_or_else(Gate::new, |p| gate_of(&p.file.attrs));
     for d in declarers.get(file).map_or(&[][..], Vec::as_slice) {
         g = union(&g, &d.gate);
         let up = chain(&d.file, parsed, declarers, memo, visiting);
@@ -1632,9 +1406,7 @@ fn chain(
 
 /// The first existing target of a declaration.
 fn target_of(d: &Decl, ctx: &Ctx, exists: &BTreeSet<String>) -> Option<String> {
-    decl_targets(d, ctx)
-        .into_iter()
-        .find(|t| exists.contains(t))
+    decl_targets(d, ctx).into_iter().find(|t| exists.contains(t))
 }
 
 /// Merges the out-of-line modules declared in a unit into it, recursively, as test code (D8).
@@ -1679,49 +1451,25 @@ fn merge_decls(
             *unit.literals.entry(k).or_insert(0) += n;
         }
         unit.includes.extend(body.includes);
-        merge_decls(
-            unit,
-            &body.decls,
-            &mp,
-            &g,
-            parsed,
-            ctx,
-            exists,
-            consumed,
-            visited,
-            depth + 1,
-        );
+        merge_decls(unit, &body.decls, &mp, &g, parsed, ctx, exists, consumed, visited, depth + 1);
     }
 }
 
 fn read_rev(git: &Git, rev: &str) -> Result<Rev, String> {
     let all = git.paths(&["ls-tree", "-r", "--name-only", "-z", rev])?;
     let mut ctx = Ctx::default();
-    let manifests: Vec<String> = all
-        .iter()
-        .filter(|p| *p == "Cargo.toml" || p.ends_with("/Cargo.toml"))
-        .cloned()
-        .collect();
+    let manifests: Vec<String> = all.iter().filter(|p| *p == "Cargo.toml" || p.ends_with("/Cargo.toml")).cloned().collect();
     for (m, raw) in manifests.iter().zip(git.show_many(rev, &manifests)?) {
         let text = String::from_utf8_lossy(&raw.unwrap_or_default()).into_owned();
         manifest_paths(m, &text, &mut ctx);
     }
-    let mut out = Rev {
-        crate_dirs: manifests
-            .iter()
-            .map(|m| manifest_dir(m).to_string())
-            .collect(),
-        ..Rev::default()
-    };
+    let mut out = Rev { crate_dirs: manifests.iter().map(|m| manifest_dir(m).to_string()).collect(), ..Rev::default() };
     let mut parsed: BTreeMap<String, Parsed> = BTreeMap::new();
     let exists: BTreeSet<String> = all.iter().filter(|p| p.ends_with(".rs")).cloned().collect();
     let files: Vec<String> = all.iter().filter(|f| in_scope(f, &ctx)).cloned().collect();
     for (file, raw) in files.iter().zip(git.show_many(rev, &files)?) {
         let raw = raw.ok_or_else(|| format!("git cat-file {rev}:{file}: missing"))?;
-        match String::from_utf8(raw)
-            .map_err(|_| format!("unreadable {file}: not UTF-8"))
-            .and_then(|src| parse(file, &src))
-        {
+        match String::from_utf8(raw).map_err(|_| format!("unreadable {file}: not UTF-8")).and_then(|src| parse(file, &src)) {
             Ok(p) => {
                 parsed.insert(file.clone(), p);
             }
@@ -1778,22 +1526,10 @@ fn read_rev(git: &Git, rev: &str) -> Result<Rev, String> {
                             u.literals = body.literals;
                             u.includes = body.includes;
                             u.outline = None;
-                            u.gate =
-                                chain(&t, &parsed, &declarers, &mut memo, &mut BTreeSet::new());
+                            u.gate = chain(&t, &parsed, &declarers, &mut memo, &mut BTreeSet::new());
                             let g = Gate::new();
                             let mut visited = BTreeSet::from([t.clone()]);
-                            merge_decls(
-                                &mut u,
-                                &body.decls,
-                                "",
-                                &g,
-                                &parsed,
-                                &ctx,
-                                &exists,
-                                &mut consumed,
-                                &mut visited,
-                                0,
-                            );
+                            merge_decls(&mut u, &body.decls, "", &g, &parsed, &ctx, &exists, &mut consumed, &mut visited, 0);
                         }
                     }
                     None => {}
@@ -1807,30 +1543,15 @@ fn read_rev(git: &Git, rev: &str) -> Result<Rev, String> {
                 u.gate = union(&c, &u.gate);
                 let g = Gate::new();
                 let mut visited = BTreeSet::from([file.clone()]);
-                merge_decls(
-                    &mut u,
-                    &decls,
-                    "",
-                    &g,
-                    &parsed,
-                    &ctx,
-                    &exists,
-                    &mut consumed,
-                    &mut visited,
-                    0,
-                );
+                merge_decls(&mut u, &decls, "", &g, &parsed, &ctx, &exists, &mut consumed, &mut visited, 0);
             }
             per_file.push(u);
         }
     }
     // A body file merged into a unit is not a unit of its own.
-    out.units = per_file
-        .into_iter()
-        .filter(|u| !consumed.contains(&u.file))
-        .collect();
+    out.units = per_file.into_iter().filter(|u| !consumed.contains(&u.file)).collect();
     for u in &out.units {
-        out.includes
-            .extend(u.includes.iter().map(|i| inc_path(i, &out.crate_dirs)));
+        out.includes.extend(u.includes.iter().map(|i| inc_path(i, &out.crate_dirs)));
     }
     Ok(out)
 }
@@ -1861,9 +1582,7 @@ fn manifest_in(dir: &str) -> String {
 
 /// The folder of the manifest at `path` (`""` for the top folder).
 fn manifest_dir(path: &str) -> &str {
-    path.strip_suffix("Cargo.toml")
-        .unwrap_or("")
-        .trim_end_matches('/')
+    path.strip_suffix("Cargo.toml").unwrap_or("").trim_end_matches('/')
 }
 
 /// Old path → new path for each rename from `parent` to `HEAD`.
@@ -1888,8 +1607,7 @@ fn renames(git: &Git, parent: &str) -> Result<BTreeMap<String, String>, String> 
 /// True for a fixture path by place (D2): a non-`.rs` file under any `tests/` folder, or under
 /// the root `fixtures/`.
 fn is_fixture_path(p: &str) -> bool {
-    !p.ends_with(".rs")
-        && (p.starts_with("fixtures/") || p.split('/').rev().skip(1).any(|s| s == "tests"))
+    !p.ends_with(".rs") && (p.starts_with("fixtures/") || p.split('/').rev().skip(1).any(|s| s == "tests"))
 }
 
 /// The offences found from the changed files: `fixture` (D2, D6, F8), `manifest` (D3) and
@@ -1898,28 +1616,15 @@ fn changed_files(git: &Git, parent: &str, p: &Rev, h: &Rev) -> Result<Vec<String
     let changed = git.paths(&["diff", "--no-renames", "--name-only", "-z", parent, "HEAD"])?;
     let mut out = Vec::new();
     for c in &changed {
-        let fixture = is_fixture_path(c)
-            || p.includes.contains(c)
-            || h.includes.contains(c)
-            || p.unparsed.contains(c)
-            || h.unparsed.contains(c);
+        let fixture = is_fixture_path(c) || p.includes.contains(c) || h.includes.contains(c) || p.unparsed.contains(c) || h.unparsed.contains(c);
         if fixture {
             out.push(format!("fixture {c}"));
         }
         if c == "Cargo.toml" || c.ends_with("/Cargo.toml") {
-            let text = |rev: &str| {
-                git.show(rev, c)
-                    .map(|b| String::from_utf8_lossy(&b).into_owned())
-                    .ok()
-            };
+            let text = |rev: &str| git.show(rev, c).map(|b| String::from_utf8_lossy(&b).into_owned()).ok();
             let (pt, ht) = (text(parent), text("HEAD"));
-            let settings =
-                |t: &Option<String>| t.as_deref().map(manifest_settings).unwrap_or_default();
-            let sets = |t: &Option<String>, r: &Rev| {
-                t.as_deref()
-                    .map(|t| workspace_sets(c, t, &r.crate_dirs))
-                    .unwrap_or_default()
-            };
+            let settings = |t: &Option<String>| t.as_deref().map(manifest_settings).unwrap_or_default();
+            let sets = |t: &Option<String>, r: &Rev| t.as_deref().map(|t| workspace_sets(c, t, &r.crate_dirs)).unwrap_or_default();
             let ((pm, pd), (hm, hd)) = (sets(&pt, p), sets(&ht, h));
             // A crate that leaves the members or the default members drops its tests from
             // `cargo test --workspace` or `cargo test` (round 3 F6).
@@ -1928,21 +1633,9 @@ fn changed_files(git: &Git, parent: &str, p: &Rev, h: &Rev) -> Result<Vec<String
             }
         }
     }
-    let mut cargs = vec![
-        "diff",
-        "--no-renames",
-        "--name-only",
-        "-z",
-        parent,
-        "HEAD",
-        "--",
-    ];
+    let mut cargs = vec!["diff", "--no-renames", "--name-only", "-z", parent, "HEAD", "--"];
     cargs.extend(CHECKER);
-    out.extend(
-        git.paths(&cargs)?
-            .into_iter()
-            .map(|p| format!("checker {p}")),
-    );
+    out.extend(git.paths(&cargs)?.into_iter().map(|p| format!("checker {p}")));
     Ok(out)
 }
 
@@ -1985,20 +1678,11 @@ fn prepare(parent: &str, node_file: &str) -> Result<(Git, String, String), Strin
     if !node.is_file() {
         return Err(format!("node file not found: {node_file}"));
     }
-    let abs = node
-        .canonicalize()
-        .map_err(|e| format!("node file {node_file}: {e}"))?;
-    let top_abs = Path::new(&git.top)
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", git.top))?;
-    let rel = abs
-        .strip_prefix(&top_abs)
-        .map_err(|_| format!("node file is not in the repository: {node_file}"))?
-        .to_string_lossy()
-        .replace('\\', "/");
-    let text = git
-        .run(&["show", &format!("HEAD:{rel}")])
-        .map_err(|_| format!("node file is not committed at HEAD: {rel}"))?;
+    let abs = node.canonicalize().map_err(|e| format!("node file {node_file}: {e}"))?;
+    let top_abs = Path::new(&git.top).canonicalize().map_err(|e| format!("{}: {e}", git.top))?;
+    let rel =
+        abs.strip_prefix(&top_abs).map_err(|_| format!("node file is not in the repository: {node_file}"))?.to_string_lossy().replace('\\', "/");
+    let text = git.run(&["show", &format!("HEAD:{rel}")]).map_err(|_| format!("node file is not committed at HEAD: {rel}"))?;
     let text = String::from_utf8(text).map_err(|_| format!("node file is not UTF-8: {rel}"))?;
     let mut sargs = vec!["status", "--porcelain", "--untracked-files=all", "--"];
     sargs.extend(TOPS);
@@ -2007,10 +1691,7 @@ fn prepare(parent: &str, node_file: &str) -> Result<(Git, String, String), Strin
     sargs.push(&rel);
     let dirty = git.run(&sargs).map_err(|e| e.to_string())?;
     if !dirty.is_empty() {
-        return Err(format!(
-            "uncommitted changes; commit them first:\n{}",
-            String::from_utf8_lossy(&dirty).trim_end()
-        ));
+        return Err(format!("uncommitted changes; commit them first:\n{}", String::from_utf8_lossy(&dirty).trim_end()));
     }
     Ok((git, parent_sha, text))
 }
@@ -2085,20 +1766,11 @@ mod tests {
     }
 
     fn tests_of(names: &[&str]) -> BTreeMap<String, Vec<TestFn>> {
-        names
-            .iter()
-            .map(|n| (n.to_string(), vec![TestFn::default()]))
-            .collect()
+        names.iter().map(|n| (n.to_string(), vec![TestFn::default()])).collect()
     }
 
     fn unit(file: &str, path: &str, tests: &[&str], literals: &[(&str, usize)]) -> Unit {
-        Unit {
-            file: file.to_string(),
-            path: path.to_string(),
-            tests: tests_of(tests),
-            literals: lits(literals),
-            ..Unit::default()
-        }
+        Unit { file: file.to_string(), path: path.to_string(), tests: tests_of(tests), literals: lits(literals), ..Unit::default() }
     }
 
     fn node(lines: &str) -> (Vec<(Entry, String)>, Vec<String>) {
@@ -2111,23 +1783,10 @@ mod tests {
 
     #[test]
     fn cfg_requires_test_cases() {
-        for s in [
-            "test",
-            "all(test, unix)",
-            "all(unix, all(test))",
-            "any(test, all(test, unix))",
-            "any(test, unix)",
-            "any(test, feature = \"x\")",
-        ] {
+        for s in ["test", "all(test, unix)", "all(unix, all(test))", "any(test, all(test, unix))", "any(test, unix)", "any(test, feature = \"x\")"] {
             assert!(cfg_requires_test(&meta(s)), "{s}");
         }
-        for s in [
-            "unix",
-            "not(test)",
-            "feature = \"test-hooks\"",
-            "all(unix, feature = \"test-hooks\")",
-            "any(unix, not(test))",
-        ] {
+        for s in ["unix", "not(test)", "feature = \"test-hooks\"", "all(unix, feature = \"test-hooks\")", "any(unix, not(test))"] {
             assert!(!cfg_requires_test(&meta(s)), "{s}");
         }
     }
@@ -2135,16 +1794,11 @@ mod tests {
     #[test]
     fn test_and_ignore_attrs() {
         assert!(is_test_attr(&attr("#[test]")));
-        assert!(is_test_attr(&attr(
-            "#[tokio::test(flavor = \"multi_thread\")]"
-        )));
+        assert!(is_test_attr(&attr("#[tokio::test(flavor = \"multi_thread\")]")));
         assert!(!is_test_attr(&attr("#[testing]")));
-        for s in [
-            "#[ignore]",
-            "#[ignore = \"r\"]",
-            "#[cfg_attr(windows, ignore)]",
-            "#[cfg_attr(unix, cfg_attr(target_os = \"linux\", ignore = \"r\"))]",
-        ] {
+        for s in
+            ["#[ignore]", "#[ignore = \"r\"]", "#[cfg_attr(windows, ignore)]", "#[cfg_attr(unix, cfg_attr(target_os = \"linux\", ignore = \"r\"))]"]
+        {
             assert!(is_ignore_attr(&attr(s)), "{s}");
         }
         assert!(!is_ignore_attr(&attr("#[should_panic]")));
@@ -2156,27 +1810,14 @@ mod tests {
                    let _ = format!(\"{}\", 'c'); let n = 0x1F; let b = b\"z\"; let t = true; }";
         let u = units("crates/a/tests/t.rs", src).expect("units");
         assert_eq!(u.len(), 1);
-        assert_eq!(
-            u[0].literals,
-            lits(&[
-                ("\"boom\"", 1),
-                ("\"a\"", 1),
-                ("\"{}\"", 1),
-                ("'c'", 1),
-                ("0x1F", 1),
-                ("b\"z\"", 1),
-            ])
-        );
+        assert_eq!(u[0].literals, lits(&[("\"boom\"", 1), ("\"a\"", 1), ("\"{}\"", 1), ("'c'", 1), ("0x1F", 1), ("b\"z\"", 1),]));
     }
 
     #[test]
     fn negative_number_is_one_literal() {
         let src = "#[test] fn f() { assert_eq!(d(-1), -2); let x = y - 3; let s = -\"q\"; }";
         let u = units("crates/a/tests/t.rs", src).expect("units");
-        assert_eq!(
-            u[0].literals,
-            lits(&[("-1", 1), ("-2", 1), ("-3", 1), ("\"q\"", 1)])
-        );
+        assert_eq!(u[0].literals, lits(&[("-1", 1), ("-2", 1), ("-3", 1), ("\"q\"", 1)]));
     }
 
     #[test]
@@ -2185,13 +1826,7 @@ mod tests {
                    assert_eq!(include_str!(\"testdata/g.txt\"), \"v1\"); \
                    let _ = include_bytes!(\"../data.bin\"); } }";
         let u = units("crates/a/src/lib.rs", src).expect("units");
-        assert_eq!(
-            u[0].includes,
-            BTreeSet::from([
-                Inc::File("crates/a/src/testdata/g.txt".to_string()),
-                Inc::File("crates/a/data.bin".to_string())
-            ])
-        );
+        assert_eq!(u[0].includes, BTreeSet::from([Inc::File("crates/a/src/testdata/g.txt".to_string()), Inc::File("crates/a/data.bin".to_string())]));
     }
 
     #[test]
@@ -2202,20 +1837,11 @@ mod tests {
                    let _ = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/gen.bin\")); \
                    let include = 1; let _ = include; } }";
         let u = units("crates/a/src/x/lib.rs", src).expect("units");
-        let m = Inc::ManifestDir {
-            file: "crates/a/src/x/lib.rs".to_string(),
-            rel: "/data/g.txt".to_string(),
-        };
-        assert_eq!(
-            u[0].includes,
-            BTreeSet::from([Inc::File("crates/a/src/x/cases.in".to_string()), m.clone()])
-        );
+        let m = Inc::ManifestDir { file: "crates/a/src/x/lib.rs".to_string(), rel: "/data/g.txt".to_string() };
+        assert_eq!(u[0].includes, BTreeSet::from([Inc::File("crates/a/src/x/cases.in".to_string()), m.clone()]));
         let dirs = BTreeSet::from(["".to_string(), "crates/a".to_string()]);
         assert_eq!(inc_path(&m, &dirs), "crates/a/data/g.txt");
-        assert_eq!(
-            inc_path(&m, &BTreeSet::from(["".to_string()])),
-            "data/g.txt"
-        );
+        assert_eq!(inc_path(&m, &BTreeSet::from(["".to_string()])), "data/g.txt");
         assert_eq!(inc_path(&m, &BTreeSet::new()), "data/g.txt");
     }
 
@@ -2230,10 +1856,7 @@ mod tests {
 
     #[test]
     fn delta_text() {
-        assert_eq!(
-            delta(&lits(&[("\"x\"", 1)]), &lits(&[("\"claude-code\"", 3)])),
-            "+\"claude-code\" x3, -\"x\" x1"
-        );
+        assert_eq!(delta(&lits(&[("\"x\"", 1)]), &lits(&[("\"claude-code\"", 3)])), "+\"claude-code\" x3, -\"x\" x1");
         assert_eq!(delta(&lits(&[("1", 2)]), &lits(&[("1", 2)])), "");
     }
 
@@ -2294,24 +1917,14 @@ mod tests {
         assert_eq!(u[0].gate, gate(&["#[cfg(unix)]"]));
         assert_eq!(first(&u[0], "a").gate, gate(&["#[cfg(windows)]"]));
         assert!(!first(&u[0], "a").ignored);
-        assert_eq!(
-            first(&u[0], "m::b").gate,
-            gate(&["#[cfg_attr(miri , ignore)]", "#[should_panic]"])
-        );
+        assert_eq!(first(&u[0], "m::b").gate, gate(&["#[cfg_attr(miri , ignore)]", "#[should_panic]"]));
     }
 
     #[test]
     fn gate_is_order_and_layout_free() {
-        let a = units(
-            "crates/a/tests/t.rs",
-            "#[test] #[cfg(unix)] #[should_panic] #[cfg_attr(windows,ignore = \"x\")] fn a() {}",
-        )
-        .expect("a");
-        let b = units(
-            "crates/a/tests/t.rs",
-            "#[should_panic]\n#[cfg_attr(\n    windows,\n    ignore = \"x\"\n)]\n#[test]\n#[cfg(unix)]\nfn a() {}",
-        )
-        .expect("b");
+        let a = units("crates/a/tests/t.rs", "#[test] #[cfg(unix)] #[should_panic] #[cfg_attr(windows,ignore = \"x\")] fn a() {}").expect("a");
+        let b = units("crates/a/tests/t.rs", "#[should_panic]\n#[cfg_attr(\n    windows,\n    ignore = \"x\"\n)]\n#[test]\n#[cfg(unix)]\nfn a() {}")
+            .expect("b");
         assert_eq!(first(&a[0], "a").gate, first(&b[0], "a").gate);
     }
 
@@ -2325,10 +1938,7 @@ mod tests {
         let parent = vec![u[0].clone()];
         let head = vec![head];
         let m = match_units(&parent, &head, &BTreeMap::new());
-        assert_eq!(
-            offences(&parent, &head, &m, &[], &[]),
-            vec!["removed crates/a/tests/t.rs::a".to_string()]
-        );
+        assert_eq!(offences(&parent, &head, &m, &[], &[]), vec!["removed crates/a/tests/t.rs::a".to_string()]);
     }
 
     #[test]
@@ -2343,10 +1953,7 @@ mod tests {
         assert!(u[0].outline.is_none());
         assert_eq!(u[1].path, "elsewhere");
         let d = u[1].outline.clone().expect("outline");
-        assert_eq!(
-            decl_targets(&d, &Ctx::default()),
-            vec!["crates/a/src/elsewhere.rs", "crates/a/src/elsewhere/mod.rs"]
-        );
+        assert_eq!(decl_targets(&d, &Ctx::default()), vec!["crates/a/src/elsewhere.rs", "crates/a/src/elsewhere/mod.rs"]);
     }
 
     fn decl(file: &str, inline: &[&str], name: &str, path: Option<&str>) -> Decl {
@@ -2370,46 +1977,20 @@ mod tests {
             decl_targets(&decl("crates/a/src/cmd/mod.rs", &["x"], "t", None), &c),
             vec!["crates/a/src/cmd/x/t.rs", "crates/a/src/cmd/x/t/mod.rs"]
         );
-        assert_eq!(
-            decl_targets(
-                &decl(
-                    "crates/a/src/cmd/up.rs",
-                    &[],
-                    "d",
-                    Some("../../tests/dead/mod.rs")
-                ),
-                &c
-            ),
-            vec!["crates/a/tests/dead/mod.rs"]
-        );
-        assert_eq!(
-            decl_targets(
-                &decl("crates/a/src/a.rs", &["inner"], "t", Some("t.rs")),
-                &c
-            ),
-            vec!["crates/a/src/a/inner/t.rs"]
-        );
+        assert_eq!(decl_targets(&decl("crates/a/src/cmd/up.rs", &[], "d", Some("../../tests/dead/mod.rs")), &c), vec!["crates/a/tests/dead/mod.rs"]);
+        assert_eq!(decl_targets(&decl("crates/a/src/a.rs", &["inner"], "t", Some("t.rs")), &c), vec!["crates/a/src/a/inner/t.rs"]);
         // Crate roots by layout (D7).
         assert_eq!(
             decl_targets(&decl("crates/a/src/bin/tool.rs", &[], "tests", None), &c),
             vec!["crates/a/src/bin/tests.rs", "crates/a/src/bin/tests/mod.rs"]
         );
-        assert_eq!(
-            decl_targets(&decl("crates/a/tests/suite.rs", &[], "m", None), &c),
-            vec!["crates/a/tests/m.rs", "crates/a/tests/m/mod.rs"]
-        );
+        assert_eq!(decl_targets(&decl("crates/a/tests/suite.rs", &[], "m", None), &c), vec!["crates/a/tests/m.rs", "crates/a/tests/m/mod.rs"]);
         // A crate root by manifest, and a file loaded by #[path].
         let mut c2 = Ctx::default();
         c2.roots.insert("crates/a/tests/stub/stub.rs".into());
         c2.modrs_like.insert("crates/a/src/tst/body.rs".into());
-        assert_eq!(
-            decl_targets(&decl("crates/a/tests/stub/stub.rs", &[], "m", None), &c2)[0],
-            "crates/a/tests/stub/m.rs"
-        );
-        assert_eq!(
-            decl_targets(&decl("crates/a/src/tst/body.rs", &[], "deep", None), &c2)[0],
-            "crates/a/src/tst/deep.rs"
-        );
+        assert_eq!(decl_targets(&decl("crates/a/tests/stub/stub.rs", &[], "m", None), &c2)[0], "crates/a/tests/stub/m.rs");
+        assert_eq!(decl_targets(&decl("crates/a/src/tst/body.rs", &[], "deep", None), &c2)[0], "crates/a/src/tst/deep.rs");
     }
 
     #[test]
@@ -2452,20 +2033,14 @@ mod tests {
         manifest_paths("crates/a/Cargo.toml", m, &mut c);
         assert!(c.test_targets.contains("tests/fc.rs"));
         assert!(c.roots.contains("crates/a/tests/stub/stub.rs"));
-        assert_eq!(
-            manifest_settings("[package]\nname = \"a\"\nversion = \"0.2.0\"\n"),
-            Vec::<String>::new()
-        );
+        assert_eq!(manifest_settings("[package]\nname = \"a\"\nversion = \"0.2.0\"\n"), Vec::<String>::new());
     }
 
     #[test]
     fn manifest_reading_round_3() {
         // Dotted keys and inline tables count.
         let dotted = "lib.test = false\npackage = { name = \"a\", autotests = false }\n";
-        assert_eq!(
-            manifest_settings(dotted),
-            vec!["lib{}.test = false", "package.autotests = false"]
-        );
+        assert_eq!(manifest_settings(dotted), vec!["lib{}.test = false", "package.autotests = false"]);
         // [features] counts when a target has required-features; profile.test and profile.dev.
         let f = "[package]\nname = \"a\"\n[features]\ndefault = [\"slow\"]\nslow = []\n\
                  [[bin]]\nname = \"b\"\nrequired-features = [\"slow\"]\n\
@@ -2479,48 +2054,21 @@ mod tests {
                 "profile.test.debug-assertions = false",
             ]
         );
-        assert_eq!(
-            manifest_settings("[features]\ndefault = [\"slow\"]\nslow = []\n"),
-            Vec::<String>::new()
-        );
+        assert_eq!(manifest_settings("[features]\ndefault = [\"slow\"]\nslow = []\n"), Vec::<String>::new());
         // A manifest that does not parse counts as a whole.
-        assert_eq!(
-            manifest_settings("[package"),
-            vec!["unreadable manifest: [package"]
-        );
+        assert_eq!(manifest_settings("[package"), vec!["unreadable manifest: [package"]);
     }
 
     #[test]
     fn workspace_members() {
-        let dirs = BTreeSet::from([
-            "".to_string(),
-            "crates/a".to_string(),
-            "crates/b".to_string(),
-            "tools/x".to_string(),
-        ]);
+        let dirs = BTreeSet::from(["".to_string(), "crates/a".to_string(), "crates/b".to_string(), "tools/x".to_string()]);
         let s = |m: &str| workspace_sets("Cargo.toml", m, &dirs);
         let all = BTreeSet::from(["crates/a".to_string(), "crates/b".to_string()]);
-        assert_eq!(
-            s("[workspace]\nmembers = [\"crates/*\"]\n"),
-            (all.clone(), all.clone())
-        );
-        assert_eq!(
-            s("[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/a\"]\n").0,
-            BTreeSet::from(["crates/b".to_string()])
-        );
-        assert_eq!(
-            s("[workspace]\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/b\"]\n").1,
-            BTreeSet::from(["crates/b".to_string()])
-        );
-        assert!(
-            s("[package]\nname = \"r\"\n[workspace]\nmembers = [\"tools/?\"]\n")
-                .0
-                .contains("")
-        );
-        assert_eq!(
-            s("[package]\nname = \"r\"\n"),
-            (BTreeSet::new(), BTreeSet::new())
-        );
+        assert_eq!(s("[workspace]\nmembers = [\"crates/*\"]\n"), (all.clone(), all.clone()));
+        assert_eq!(s("[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/a\"]\n").0, BTreeSet::from(["crates/b".to_string()]));
+        assert_eq!(s("[workspace]\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/b\"]\n").1, BTreeSet::from(["crates/b".to_string()]));
+        assert!(s("[package]\nname = \"r\"\n[workspace]\nmembers = [\"tools/?\"]\n").0.contains(""));
+        assert_eq!(s("[package]\nname = \"r\"\n"), (BTreeSet::new(), BTreeSet::new()));
         assert!(glob_match("crates/*", "crates/a"));
         assert!(!glob_match("crates/*", "crates/a/b"));
         assert!(glob_match("c?ates/a*", "crates/abc"));
@@ -2541,13 +2089,7 @@ mod tests {
         assert_eq!(u.len(), 1);
         assert_eq!(u[0].path, "");
         let mut want = tests_of(&["a"]);
-        want.insert(
-            "m::b".to_string(),
-            vec![TestFn {
-                ignored: true,
-                gate: Gate::new(),
-            }],
-        );
+        want.insert("m::b".to_string(), vec![TestFn { ignored: true, gate: Gate::new() }]);
         assert_eq!(u[0].tests, want);
     }
 
@@ -2568,10 +2110,7 @@ mod tests {
         assert_eq!(d["self"], vec!["```\n a();\n```".to_string()]);
         assert_eq!(d["d"], vec!["```\n assert_eq!(d(2), 4);\n```".to_string()]);
         assert_eq!(d["impl<S>::m"], vec!["```text\n x\n```".to_string()]);
-        assert_eq!(
-            d["impl<std::fmt::Display>for<S>::fmt"],
-            vec!["```\n y\n```".to_string()]
-        );
+        assert_eq!(d["impl<std::fmt::Display>for<S>::fmt"], vec!["```\n y\n```".to_string()]);
     }
 
     #[test]
@@ -2579,24 +2118,15 @@ mod tests {
         let f = syn::parse_file("impl A {} impl B {} impl A {} use x; use y;").expect("file");
         let mut seen = BTreeMap::new();
         let names: Vec<String> = f.items.iter().map(|i| item_name(i, &mut seen)).collect();
-        assert_eq!(
-            names,
-            vec!["impl<A>", "impl<B>", "impl<A>#2", "use#1", "use#2"]
-        );
+        assert_eq!(names, vec!["impl<A>", "impl<B>", "impl<A>#2", "use#1", "use#2"]);
     }
 
     #[test]
     fn doctest_offence_on_change() {
         let mut p = BTreeMap::new();
-        p.insert(
-            "a.rs".to_string(),
-            Docs::from([("d".to_string(), vec!["```\nx\n```".to_string()])]),
-        );
+        p.insert("a.rs".to_string(), Docs::from([("d".to_string(), vec!["```\nx\n```".to_string()])]));
         let mut h = BTreeMap::new();
-        h.insert(
-            "a.rs".to_string(),
-            Docs::from([("d".to_string(), vec!["```\ny\n```".to_string()])]),
-        );
+        h.insert("a.rs".to_string(), Docs::from([("d".to_string(), vec!["```\ny\n```".to_string()])]));
         let none = BTreeMap::new();
         assert_eq!(doctest_offences(&p, &h, &none), vec!["doctest a.rs::d"]);
         assert!(doctest_offences(&p, &p, &none).is_empty());
@@ -2611,33 +2141,21 @@ mod tests {
         assert_eq!(m, vec![Some(0)]);
         assert!(offences(&parent, &head, &m, &[], &[]).is_empty());
 
-        let head2 = vec![
-            unit("crates/a/src/b.rs", "tests", &["p", "q"], &[]),
-            unit("crates/a/src/c.rs", "tests", &["p", "q"], &[]),
-        ];
+        let head2 = vec![unit("crates/a/src/b.rs", "tests", &["p", "q"], &[]), unit("crates/a/src/c.rs", "tests", &["p", "q"], &[])];
         let m2 = match_units(&parent, &head2, &none);
         assert_eq!(m2, vec![None]);
         assert_eq!(
             offences(&parent, &head2, &m2, &[], &[]),
-            vec![
-                "removed crates/a/src/a.rs::tests::p".to_string(),
-                "removed crates/a/src/a.rs::tests::q".to_string(),
-            ]
+            vec!["removed crates/a/src/a.rs::tests::p".to_string(), "removed crates/a/src/a.rs::tests::q".to_string(),]
         );
     }
 
     #[test]
     fn renamed_file_matches_in_place() {
         let mut renamed = BTreeMap::new();
-        renamed.insert(
-            "crates/a/tests/t.rs".to_string(),
-            "crates/a/tests/u.rs".to_string(),
-        );
+        renamed.insert("crates/a/tests/t.rs".to_string(), "crates/a/tests/u.rs".to_string());
         let parent = vec![unit("crates/a/tests/t.rs", "", &["a"], &[("1", 1)])];
-        let head = vec![
-            unit("crates/a/tests/t.rs", "", &[], &[]),
-            unit("crates/a/tests/u.rs", "", &["a"], &[("1", 1)]),
-        ];
+        let head = vec![unit("crates/a/tests/t.rs", "", &[], &[]), unit("crates/a/tests/u.rs", "", &["a"], &[("1", 1)])];
         assert_eq!(match_units(&parent, &head, &renamed), vec![Some(1)]);
     }
 
@@ -2665,32 +2183,14 @@ mod tests {
         assert_eq!(
             kinds,
             vec![
-                Entry::Removed {
-                    id: "crates/a/tests/t.rs::f".into()
-                },
-                Entry::Renamed {
-                    old: "crates/a/src/lib.rs::tests::old".into(),
-                    new: "new".into()
-                },
-                Entry::Ignore {
-                    id: "crates/a/tests/t.rs::m::g".into()
-                },
-                Entry::Literals {
-                    file: "crates/a/tests/t.rs".into(),
-                    rest: "+\"b\" x1, -\"a\" x1 — K§9".into()
-                },
-                Entry::Checker {
-                    path: "scripts/check-test-edits.sh".into()
-                },
-                Entry::Fixture {
-                    path: "crates/a/tests/fixtures/g.json".into()
-                },
-                Entry::Doctest {
-                    id: "crates/a/src/lib.rs::d".into()
-                },
-                Entry::Manifest {
-                    path: "crates/a/Cargo.toml".into()
-                },
+                Entry::Removed { id: "crates/a/tests/t.rs::f".into() },
+                Entry::Renamed { old: "crates/a/src/lib.rs::tests::old".into(), new: "new".into() },
+                Entry::Ignore { id: "crates/a/tests/t.rs::m::g".into() },
+                Entry::Literals { file: "crates/a/tests/t.rs".into(), rest: "+\"b\" x1, -\"a\" x1 — K§9".into() },
+                Entry::Checker { path: "scripts/check-test-edits.sh".into() },
+                Entry::Fixture { path: "crates/a/tests/fixtures/g.json".into() },
+                Entry::Doctest { id: "crates/a/src/lib.rs::d".into() },
+                Entry::Manifest { path: "crates/a/Cargo.toml".into() },
             ]
         );
         assert_eq!(
@@ -2711,9 +2211,7 @@ mod tests {
 
     #[test]
     fn entries_line_forms() {
-        let want = Entry::Removed {
-            id: "crates/a/tests/t.rs::other".into(),
-        };
+        let want = Entry::Removed { id: "crates/a/tests/t.rs::other".into() };
         let line = "- removed crates/a/tests/t.rs::other — r";
         for node in [
             format!("# N\r\n\r\n## Test logic edits\r\n\r\n{line}\r\n\r\n## Plan\r\n"),
@@ -2734,21 +2232,14 @@ mod tests {
         let (es, bad) = entries(&h1);
         assert!(es.is_empty() && bad.is_empty(), "{es:?} {bad:?}");
         // A second section is an offence.
-        let twice =
-            format!("## Test logic edits\n\nNone.\n\n## Plan\n\n## Test logic edits\n\n{line}\n");
+        let twice = format!("## Test logic edits\n\nNone.\n\n## Plan\n\n## Test logic edits\n\n{line}\n");
         let (_, bad) = entries(&twice);
-        assert_eq!(
-            bad,
-            vec!["duplicate section: ## Test logic edits".to_string()]
-        );
+        assert_eq!(bad, vec!["duplicate section: ## Test logic edits".to_string()]);
         let (dup, _) = node(&format!("{line}\n{line}"));
         let parent = vec![unit("crates/a/tests/t.rs", "", &["other"], &[])];
         let head = vec![unit("crates/a/tests/t.rs", "", &[], &[])];
         let m = match_units(&parent, &head, &BTreeMap::new());
-        assert_eq!(
-            offences(&parent, &head, &m, &[], &dup),
-            vec![format!("not found: {line}")]
-        );
+        assert_eq!(offences(&parent, &head, &m, &[], &dup), vec![format!("not found: {line}")]);
     }
 
     #[test]
@@ -2765,23 +2256,11 @@ mod tests {
 
         let head2 = vec![unit("a.rs", "", &["f"], &[("\"b\"", 2)])];
         let m2 = match_units(&parent, &head2, &none);
-        assert_eq!(
-            offences(&parent, &head2, &m2, &[], &es),
-            vec![
-                "literals a.rs: +\"b\" x2".to_string(),
-                format!("not found: {line}")
-            ]
-        );
+        assert_eq!(offences(&parent, &head2, &m2, &[], &es), vec!["literals a.rs: +\"b\" x2".to_string(), format!("not found: {line}")]);
 
         let rline = "- removed a.rs::f — reason";
         let (res, _) = node(rline);
-        assert_eq!(
-            offences(&parent, &head1, &m1, &[], &res),
-            vec![
-                "literals a.rs: +\"b\" x1".to_string(),
-                format!("not found: {rline}")
-            ]
-        );
+        assert_eq!(offences(&parent, &head1, &m1, &[], &res), vec!["literals a.rs: +\"b\" x1".to_string(), format!("not found: {rline}")]);
     }
 
     #[test]
@@ -2792,23 +2271,13 @@ mod tests {
         head.tests.get_mut("g").expect("g")[0].ignored = true;
         let head = vec![head];
         let m = match_units(&parent, &head, &none);
-        assert_eq!(
-            offences(&parent, &head, &m, &[], &[]),
-            vec![
-                "ignore a.rs::g".to_string(),
-                "removed a.rs::old".to_string()
-            ]
-        );
+        assert_eq!(offences(&parent, &head, &m, &[], &[]), vec!["ignore a.rs::g".to_string(), "removed a.rs::old".to_string()]);
         let (es, _) = node("- renamed a.rs::old -> new — r\n- ignore a.rs::g — r");
         assert!(offences(&parent, &head, &m, &[], &es).is_empty());
         let (wrong, _) = node("- renamed a.rs::old -> g — r");
         assert_eq!(
             offences(&parent, &head, &m, &[], &wrong),
-            vec![
-                "ignore a.rs::g".to_string(),
-                "removed a.rs::old".to_string(),
-                "not found: - renamed a.rs::old -> g — r".to_string(),
-            ]
+            vec!["ignore a.rs::g".to_string(), "removed a.rs::old".to_string(), "not found: - renamed a.rs::old -> g — r".to_string(),]
         );
     }
 
@@ -2825,8 +2294,7 @@ mod tests {
         assert_eq!(
             offences(&parent, &head, &m, &[], &[]),
             vec![
-                "ignore a.rs::tests (attributes `#[cfg(test)]` -> `#[cfg(all (test , windows))]`)"
-                    .to_string(),
+                "ignore a.rs::tests (attributes `#[cfg(test)]` -> `#[cfg(all (test , windows))]`)".to_string(),
                 "ignore a.rs::tests::f (attributes `` -> `#[should_panic]`)".to_string(),
             ]
         );
@@ -2851,10 +2319,7 @@ mod tests {
         let (wrong, _) = node("- fixture crates/a/tests/h.json — r");
         assert_eq!(
             offences(&[], &[], &[], &extra[1..2], &wrong),
-            vec![
-                "fixture crates/a/tests/g.json".to_string(),
-                "not found: - fixture crates/a/tests/h.json — r".to_string()
-            ]
+            vec!["fixture crates/a/tests/g.json".to_string(), "not found: - fixture crates/a/tests/h.json — r".to_string()]
         );
     }
 }

@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use zygo_core::session_dir::SessionDir;
 
-use crate::Url;
 pub use crate::session::{SessionSettings, WindowArg};
+use crate::Url;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -152,8 +152,7 @@ impl SessionClient {
     /// Reads `SessionDir::url()` and `SessionDir::read_token()`; the session id is the directory's file name (§8.2 step 2).
     pub fn from_session_dir(dir: &Path) -> Result<SessionClient, ClientError> {
         let sd = SessionDir::new(dir.to_path_buf());
-        let session =
-            dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| session_err("no session id in the path"))?.to_string();
+        let session = dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| session_err("no session id in the path"))?.to_string();
         let raw = std::fs::read_to_string(sd.url()).map_err(|_| session_err("cannot read the proxy url file"))?;
         let mut base = Url::parse(raw.trim()).map_err(|_| session_err("the proxy url file holds no valid URL"))?;
         if !base.username().is_empty() || base.password().is_some() {
@@ -168,10 +167,7 @@ impl SessionClient {
         }
         // The token file's content never goes into the error.
         let token = sd.read_token().map_err(|_| session_err("cannot read the session token file"))?;
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| ClientError::Session(format!("runtime: {e}")))?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| ClientError::Session(format!("runtime: {e}")))?;
         let http = build_http(DEFAULT_TIMEOUT)?;
         Ok(SessionClient { base, session, token, timeout: DEFAULT_TIMEOUT, rt, http })
     }
@@ -209,32 +205,27 @@ impl SessionClient {
     }
 
     fn call<T: DeserializeOwned>(&self, m: reqwest::Method, leaf: &str, body: Option<Value>) -> Result<T, ClientError> {
-        let url = self
-            .base
-            .join(&format!("v1/zygo/sessions/{}/{leaf}", self.session))
-            .map_err(|_| session_err("invalid session id"))?;
-        let mut rb = self
-            .http
-            .request(m, url)
-            .header("authorization", format!("Bearer {}", self.token))
-            .header("x-zygo-session", &self.session);
+        let url = self.base.join(&format!("v1/zygo/sessions/{}/{leaf}", self.session)).map_err(|_| session_err("invalid session id"))?;
+        let mut rb = self.http.request(m, url).header("authorization", format!("Bearer {}", self.token)).header("x-zygo-session", &self.session);
         if let Some(b) = body {
             rb = rb.json(&b);
         }
-        let (status, bytes) = self.rt.block_on(async {
-            let r = rb.send().await?;
-            let status = r.status();
-            Ok::<_, reqwest::Error>((status, r.bytes().await?))
-        })
-        // `without_url`: the error text names no URL; the token is never in one. A builder error is a bad session
-        // file (a token or id that is no valid header value), with a fixed text.
-        .map_err(|e| {
-            if e.is_builder() {
-                session_err("the session token or id is not a valid header value")
-            } else {
-                ClientError::Unreachable(e.without_url().to_string())
-            }
-        })?;
+        let (status, bytes) = self
+            .rt
+            .block_on(async {
+                let r = rb.send().await?;
+                let status = r.status();
+                Ok::<_, reqwest::Error>((status, r.bytes().await?))
+            })
+            // `without_url`: the error text names no URL; the token is never in one. A builder error is a bad session
+            // file (a token or id that is no valid header value), with a fixed text.
+            .map_err(|e| {
+                if e.is_builder() {
+                    session_err("the session token or id is not a valid header value")
+                } else {
+                    ClientError::Unreachable(e.without_url().to_string())
+                }
+            })?;
         if !status.is_success() {
             let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             let field = |k: &str| v["error"][k].as_str().unwrap_or_default().to_string();

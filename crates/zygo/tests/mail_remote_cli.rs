@@ -46,29 +46,52 @@ const RESERVED: &str = "zygo: all, cli and zygo have no address; send to <name> 
 const BAD_FORM: &str = "zygo: not an address; send to a member name, a pane key, all, or <name>@<host>";
 const NO_HOST: &str = "zygo: set [mail] host to turn on mail sync; zygo does not publish the system host name";
 const BAD_BRANCH: &str = "zygo: mail sync is off: sync in [mail.workspace.app] is not zygo/ and 1 to 32 of a-z, 0-9 and -";
-const TWIN: &str = "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
+const TWIN: &str =
+    "zygo: another workspace writes with this mail identity (copied state?); run zygo mail sync --new-identity here, and set another [mail] host";
 
-fn at(s: u64) -> SystemTime { UNIX_EPOCH + Duration::from_secs(s) }
+fn at(s: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(s)
+}
 /// A built-in AWS access key id pattern match, split so the source holds no key.
-fn aws() -> String { ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat() }
-fn far() -> DeadlinePolicy { DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() } }
+fn aws() -> String {
+    ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat()
+}
+fn far() -> DeadlinePolicy {
+    DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() }
+}
 /// S§7.2 (rewritten): the read, ls and watch line of a value with `@` that is not local.
 fn not_local(v: &str) -> String {
     format!("zygo: {v} is not a local address; zygo mail read, ls and watch take a member of this machine\n")
 }
 
 struct Fixed(SystemTime);
-impl Clock for Fixed { fn now(&self) -> SystemTime { self.0 } }
+impl Clock for Fixed {
+    fn now(&self) -> SystemTime {
+        self.0
+    }
+}
 /// No public check runs: a send runs none, and the sync of a `file://` remote maps it to a local path (S§8.2).
 struct NoProbe;
-impl Probe for NoProbe { fn probe(&self, _: &str) -> Verdict { panic!("no public check runs in these tests") } }
+impl Probe for NoProbe {
+    fn probe(&self, _: &str) -> Verdict {
+        panic!("no public check runs in these tests")
+    }
+}
 /// The spawn seam: each start records the number of outbox files at that moment; `fail` makes the start an error.
-struct Spawns { sp: SyncPaths, seen: Arc<Mutex<Vec<usize>>>, fail: bool }
+struct Spawns {
+    sp: SyncPaths,
+    seen: Arc<Mutex<Vec<usize>>>,
+    fail: bool,
+}
 impl Spawner for Spawns {
     fn spawn_sync(&self, ws_id: &str) -> std::io::Result<()> {
         assert_eq!(ws_id, WS_ID);
         self.seen.lock().unwrap().push(pending(&self.sp).unwrap().len());
-        if self.fail { Err(std::io::Error::other("seam: no child")) } else { Ok(()) }
+        if self.fail {
+            Err(std::io::Error::other("seam: no child"))
+        } else {
+            Ok(())
+        }
     }
 }
 /// The wake seam: records the keys of each wake; the time is the fixed clock.
@@ -82,7 +105,13 @@ impl Wake for Woke {
 
 /// One machine with no remote: `Harness::no_tmux`, config `SYNC_ON` (host `a`), workspace `app` with ALICE `alice`,
 /// ELENA `elena`, ANON (no name), and a member cache that holds `bob@b`.
-struct X { h: Harness, w: Workspace, sp: SyncPaths, seen: Arc<Mutex<Vec<usize>>>, woke: Arc<Mutex<Vec<Vec<String>>>> }
+struct X {
+    h: Harness,
+    w: Workspace,
+    sp: SyncPaths,
+    seen: Arc<Mutex<Vec<usize>>>,
+    woke: Arc<Mutex<Vec<Vec<String>>>>,
+}
 fn setup() -> X {
     let h = Harness::no_tmux();
     h.config(SYNC_ON);
@@ -95,7 +124,9 @@ fn setup() -> X {
     cache(&sp, &[("b", &["bob"])]);
     X { h, w, sp, seen: Arc::default(), woke: Arc::default() }
 }
-fn config(x: &X, text: &str) { x.h.config(text); }
+fn config(x: &X, text: &str) {
+    x.h.config(text);
+}
 fn cache(sp: &SyncPaths, hosts: &[(&str, &[&str])]) {
     let mut c = MemberCache::default();
     for (h, ns) in hosts {
@@ -104,7 +135,9 @@ fn cache(sp: &SyncPaths, hosts: &[(&str, &[&str])]) {
     write_cache(sp, &c).unwrap();
 }
 /// The user config of `p`, as the binary loads it (`repo: None`).
-fn cfg(p: &Paths) -> Config { zygo_config::load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap().config }
+fn cfg(p: &Paths) -> Config {
+    zygo_config::load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap().config
+}
 fn env_of(x: &X, fail: bool, policy: DeadlinePolicy) -> Env {
     Env {
         paths: x.h.paths.clone(),
@@ -122,18 +155,28 @@ fn send_p(x: &X, pane: Option<&str>, to: &str, body: &str, fail: bool, policy: D
     let code = send_cli(&env_of(x, fail, policy), &x.w, pane, to, SUBJECT, body, &cfg(&x.h.paths), &mut o, &mut e);
     (code, String::from_utf8(o).unwrap(), String::from_utf8(e).unwrap())
 }
-fn send(x: &X, pane: Option<&str>, to: &str, body: &str) -> (i32, String, String) { send_p(x, pane, to, body, false, far()) }
+fn send(x: &X, pane: Option<&str>, to: &str, body: &str) -> (i32, String, String) {
+    send_p(x, pane, to, body, false, far())
+}
 /// A refusal: exit 1, no stdout, `line` on stderr.
-fn refused(r: (i32, String, String), line: &str) { assert_eq!(r, (1, String::new(), format!("{line}\n"))); }
-fn spawns(x: &X) -> Vec<usize> { x.seen.lock().unwrap().clone() }
-fn woke(x: &X) -> Vec<Vec<String>> { x.woke.lock().unwrap().clone() }
+fn refused(r: (i32, String, String), line: &str) {
+    assert_eq!(r, (1, String::new(), format!("{line}\n")));
+}
+fn spawns(x: &X) -> Vec<usize> {
+    x.seen.lock().unwrap().clone()
+}
+fn woke(x: &X) -> Vec<Vec<String>> {
+    x.woke.lock().unwrap().clone()
+}
 fn new_ids(x: &X, key: &str) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(mail_dir(&x.h.paths, WS_ID).join(key).join("new")) else { return Vec::new() };
     let mut v: Vec<String> = rd.map(|e| e.unwrap().path().file_stem().unwrap().to_string_lossy().into_owned()).collect();
     v.sort();
     v
 }
-fn errors(x: &X) -> String { std::fs::read_to_string(x.h.store(WS_ID).dir().join("errors.log")).unwrap_or_default() }
+fn errors(x: &X) -> String {
+    std::fs::read_to_string(x.h.store(WS_ID).dir().join("errors.log")).unwrap_or_default()
+}
 /// Nothing in `outbox/` or `outbox/tmp/`, and no child started.
 fn nothing_sent(x: &X) {
     assert!(pending(&x.sp).unwrap().is_empty());
@@ -146,8 +189,12 @@ fn zygo(h: &Harness, args: &[&str], extra: &[(&str, &OsStr)]) -> Output {
     env.extend_from_slice(extra);
     h.zygo(args, &env).output().unwrap()
 }
-fn out(o: &Output) -> String { String::from_utf8_lossy(&o.stdout).into_owned() }
-fn err(o: &Output) -> String { String::from_utf8_lossy(&o.stderr).into_owned() }
+fn out(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
 
 #[test] // C1: S§8.6 "At send", S§19 #4 CLI send part
 fn remote_send_with_an_aws_key_exits_1_with_the_pattern_id_and_writes_nothing() {
@@ -176,8 +223,10 @@ fn clear_remote_send_writes_one_outbox_file_then_starts_one_child_with_no_gap() 
     assert_eq!(files.len(), 1);
     assert_eq!(o, format!("sent {} to bob@b\n", files[0].0));
     let m: Message = serde_json::from_slice(&std::fs::read(&files[0].1).unwrap()).unwrap();
-    assert_eq!((m.from.as_str(), m.to.as_str(), m.subject.as_str(), m.body.as_str(), m.sent_at.as_str()),
-        ("alice@a", "bob@b", SUBJECT, BODY, "2023-11-14T22:13:20Z"));
+    assert_eq!(
+        (m.from.as_str(), m.to.as_str(), m.subject.as_str(), m.body.as_str(), m.sent_at.as_str()),
+        ("alice@a", "bob@b", SUBJECT, BODY, "2023-11-14T22:13:20Z")
+    );
     assert_eq!(spawns(&x), vec![1]); // one child, after the outbox link
     assert_eq!(read_last_start(&x.sp), Some(T0)); // a send writes no last_start
     assert!(woke(&x).is_empty());
@@ -244,7 +293,8 @@ fn own_host_address_is_a_local_send() {
 fn the_other_s7_2_refusals_write_nothing() {
     let x = setup();
     refused(send(&x, Some(ALICE), "carol@b", BODY), "zygo: unknown address; known addresses: bob@b");
-    save(&x.sp, &State { public: Some(PublicCache { url_sha256: vec!["0".repeat(64)], verdict: "public".into(), at: T0 }), ..Default::default() }).unwrap();
+    save(&x.sp, &State { public: Some(PublicCache { url_sha256: vec!["0".repeat(64)], verdict: "public".into(), at: T0 }), ..Default::default() })
+        .unwrap();
     refused(send(&x, Some(ALICE), "bob@b", BODY), PUBLIC);
     config(&x, "");
     refused(send(&x, Some(ALICE), "bob@b", BODY), SYNC_OFF);
@@ -257,8 +307,8 @@ fn the_other_s7_2_refusals_write_nothing() {
 #[test] // C9: S§8.1 row 1, S§7.6 step 4 (FX-28): mail/lock held exclusive for the whole wait
 fn remote_send_with_mail_lock_held_is_busy_and_starts_no_child() {
     let x = setup();
-    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
-        .open(mail_dir(&x.h.paths, WS_ID).join("lock")).unwrap();
+    let lock =
+        std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(mail_dir(&x.h.paths, WS_ID).join("lock")).unwrap();
     fs4::FileExt::try_lock(&lock).unwrap();
     refused(send(&x, Some(ALICE), "bob@b", BODY), "zygo: mail is busy; try again");
     nothing_sent(&x);
@@ -376,14 +426,20 @@ fn git_cmd() -> std::process::Command {
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = git_cmd()
         .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "commit.gpgSign=false"])
-        .args(args).current_dir(dir).output().unwrap();
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
     assert!(o.status.success(), "git {args:?}: {}", err(&o));
     out(&o).trim_end().to_string()
 }
 
 /// A bare repository `bare.git` with one commit on `main` (pushed from a seed clone), and its `file://` URL.
 /// (Copied from `tests/mail_sync_cli.rs`.)
-struct Remote { _t: tempfile::TempDir, url: String }
+struct Remote {
+    _t: tempfile::TempDir,
+    url: String,
+}
 fn remote() -> Remote {
     let t = tempfile::tempdir().unwrap();
     let p = t.path().canonicalize().unwrap();
@@ -416,18 +472,29 @@ fn machine(r: &Remote, host: &str, members: &[(&str, &str)]) -> Harness {
 
 /// No child starts in an in-process sync.
 struct NoSpawn;
-impl Spawner for NoSpawn { fn spawn_sync(&self, _: &str) -> std::io::Result<()> { Ok(()) } }
+impl Spawner for NoSpawn {
+    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 /// The wake of an in-process sync does nothing (MS-13 tests the wake).
 struct NoWake;
-impl Wake for NoWake { fn wake(&self, _: &Paths, _: &Workspace, _: &[String], _: &MailConfig, _: SystemTime) {} }
+impl Wake for NoWake {
+    fn wake(&self, _: &Paths, _: &Workspace, _: &[String], _: &MailConfig, _: SystemTime) {}
+}
 
 /// One in-process sync of machine `h` (`run_with`, `Mode::Cli`) with the fixed clock and an hour of secret-pass
 /// budget, as the zygo-mail-sync tests run it. The binary sync takes the 200 ms default, which a slow machine can
 /// miss at the commit-time secret check (global constraint: no deadline test in CI).
 fn sync_in(h: &Harness) -> Report {
     let env = Env {
-        paths: h.paths.clone(), clock: Box::new(Fixed(at(T0))), probe: Box::new(NoProbe), seam: Box::new(NoSeam),
-        spawner: Box::new(NoSpawn), wake: Box::new(NoWake), secret_policy: far(),
+        paths: h.paths.clone(),
+        clock: Box::new(Fixed(at(T0))),
+        probe: Box::new(NoProbe),
+        seam: Box::new(NoSeam),
+        spawner: Box::new(NoSpawn),
+        wake: Box::new(NoWake),
+        secret_policy: far(),
     };
     run_with(&env, WS_ID, Mode::Cli, &Opts::default()).unwrap()
 }
@@ -445,9 +512,13 @@ fn sent_to_bob() -> (Remote, Harness, Harness, String) {
     let spa = SyncPaths::new(&a.paths, WS_ID).unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let env = Env {
-        paths: a.paths.clone(), clock: Box::new(Fixed(at(T0))), probe: Box::new(NoProbe), seam: Box::new(NoSeam),
+        paths: a.paths.clone(),
+        clock: Box::new(Fixed(at(T0))),
+        probe: Box::new(NoProbe),
+        seam: Box::new(NoSeam),
         spawner: Box::new(Spawns { sp: spa.clone(), seen: Arc::clone(&seen), fail: false }),
-        wake: Box::new(Woke(Arc::default())), secret_policy: far(),
+        wake: Box::new(Woke(Arc::default())),
+        secret_policy: far(),
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
     let code = send_cli(&env, &wa, Some(ALICE), "bob@b", "\u{1b}[2Jhi", BODY, &cfg(&a.paths), &mut o, &mut e);
@@ -491,7 +562,7 @@ fn watch_and_read_print_an_imported_remote_subject_escaped() {
 fn watch_starts_the_sync_child_and_shows_its_import_at_a_later_look() {
     let (_r, b, _a, id) = sent_to_bob();
     assert!(new_of(&b, BOB).is_empty()); // nothing imported before the watch
-    // b's child sync has an empty outbox: no commit-time secret check runs; the 60 s timeout bounds the child's time.
+                                         // b's child sync has an empty outbox: no commit-time secret check runs; the 60 s timeout bounds the child's time.
     let w = zygo(&b, &["mail", "watch", "bob", "--timeout", "60s"], &[]);
     assert_eq!((w.status.code(), out(&w)), (Some(0), format!("{id} alice@a \\u{{1b}}[2Jhi\n")), "{}", err(&w));
 }
@@ -502,7 +573,11 @@ fn watch_with_runs_the_sync_step_before_each_look() {
     let dir = mail_dir(&x.h.paths, WS_ID);
     let base = Instant::now(); // an origin only: each call of `now` adds 1 s, so no test time is read
     let calls = Cell::new(0u64);
-    let now = || { let n = calls.get(); calls.set(n + 1); base + Duration::from_secs(n) };
+    let now = || {
+        let n = calls.get();
+        calls.set(n + 1);
+        base + Duration::from_secs(n)
+    };
     let (mut steps, mut o) = (0, Vec::new());
     assert_eq!(watch_with(&dir, ELENA, Duration::from_secs(3), Duration::ZERO, &now, &mut o, &mut || steps += 1), 1);
     assert_eq!((steps, o.len()), (3, 0)); // looks at +1 s, +2 s, +3 s (the timeout)
@@ -514,37 +589,64 @@ fn watch_with_runs_the_sync_step_before_each_look() {
 
 /// A clock that moves 10 s at each read: read `n` (from 0) is `T0 + 10 n`; `reads` counts the reads.
 struct Steps(Arc<AtomicU64>);
-impl Clock for Steps { fn now(&self) -> SystemTime { at(T0 + 10 * self.0.fetch_add(1, Ordering::SeqCst)) } }
+impl Clock for Steps {
+    fn now(&self) -> SystemTime {
+        at(T0 + 10 * self.0.fetch_add(1, Ordering::SeqCst))
+    }
+}
 /// The spawn seam of the watch: each start records the clock reads so far and returns at once; `fail` makes the start
 /// an error.
-struct Starts { reads: Arc<AtomicU64>, seen: Arc<Mutex<Vec<u64>>>, fail: bool }
+struct Starts {
+    reads: Arc<AtomicU64>,
+    seen: Arc<Mutex<Vec<u64>>>,
+    fail: bool,
+}
 impl Spawner for Starts {
     fn spawn_sync(&self, ws_id: &str) -> std::io::Result<()> {
         assert_eq!(ws_id, WS_ID);
         self.seen.lock().unwrap().push(self.reads.load(Ordering::SeqCst));
-        if self.fail { Err(std::io::Error::other("seam: no child")) } else { Ok(()) }
+        if self.fail {
+            Err(std::io::Error::other("seam: no child"))
+        } else {
+            Ok(())
+        }
     }
 }
 /// The clock reads and the starts of one watch of `x`.
-struct Watched { reads: Arc<AtomicU64>, seen: Arc<Mutex<Vec<u64>>>, code: i32, out: String }
+struct Watched {
+    reads: Arc<AtomicU64>,
+    seen: Arc<Mutex<Vec<u64>>>,
+    code: i32,
+    out: String,
+}
 /// `watch_with` of ELENA with `watch_sync_step` over the `Steps` clock and the `Starts` seam, a timeout of `looks` s
 /// and an `Instant` clock that moves 1 s at each call (no test time is read): `looks` looks when no mail lands.
 fn watch_steps(x: &X, looks: u64, fail: bool) -> Watched {
     let (reads, seen) = (Arc::new(AtomicU64::new(0)), Arc::new(Mutex::new(Vec::new())));
     let env = Env {
-        paths: x.h.paths.clone(), clock: Box::new(Steps(Arc::clone(&reads))), probe: Box::new(NoProbe),
-        seam: Box::new(NoSeam), spawner: Box::new(Starts { reads: Arc::clone(&reads), seen: Arc::clone(&seen), fail }),
-        wake: Box::new(NoWake), secret_policy: far(),
+        paths: x.h.paths.clone(),
+        clock: Box::new(Steps(Arc::clone(&reads))),
+        probe: Box::new(NoProbe),
+        seam: Box::new(NoSeam),
+        spawner: Box::new(Starts { reads: Arc::clone(&reads), seen: Arc::clone(&seen), fail }),
+        wake: Box::new(NoWake),
+        secret_policy: far(),
     };
     let base = Instant::now();
     let calls = Cell::new(0u64);
-    let now = || { let n = calls.get(); calls.set(n + 1); base + Duration::from_secs(n) };
+    let now = || {
+        let n = calls.get();
+        calls.set(n + 1);
+        base + Duration::from_secs(n)
+    };
     let mut o = Vec::new();
     let mut step = watch_sync_step(&env, &x.w);
     let code = watch_with(&mail_dir(&x.h.paths, WS_ID), ELENA, Duration::from_secs(looks), Duration::ZERO, &now, &mut o, &mut step);
     Watched { reads, seen, code, out: String::from_utf8(o).unwrap() }
 }
-fn starts(w: &Watched) -> Vec<u64> { w.seen.lock().unwrap().clone() }
+fn starts(w: &Watched) -> Vec<u64> {
+    w.seen.lock().unwrap().clone()
+}
 
 #[test] // W5: S§8.1 row 3, S§8.4 (review round 2 F1): the per-workspace rate limit of `mail/sync/last_start`
 fn watch_starts_the_sync_child_under_the_workspace_rate_limit() {
@@ -570,7 +672,7 @@ fn watch_starts_the_sync_child_under_the_workspace_rate_limit() {
 }
 
 #[test] // W6: S§8.1 row 3 (review F1/F3): the looks go on after each start; the step does not wait for the child
-// (the production `ChildSpawner` does not wait: `spawn_reaped`, tested in zygo-mail-sync)
+        // (the production `ChildSpawner` does not wait: `spawn_reaped`, tested in zygo-mail-sync)
 fn watch_looks_go_on_after_each_start() {
     let x = setup();
     let w = watch_steps(&x, 13, false); // the counting seam returns at once
@@ -596,7 +698,7 @@ fn watch_with_sync_off_or_a_bad_config_starts_no_child() {
 }
 
 #[test] // W8: S§8.1 row 3, S§8.4 (review round 2 F1): a child that does not start gives one errors.log line per start;
-// `last_start` is written before the start, as for a hook; the looks go on
+        // `last_start` is written before the start, as for a hook; the looks go on
 fn watch_child_that_does_not_start_writes_one_errors_log_line_per_start() {
     let x = setup();
     let w = watch_steps(&x, 7, true);

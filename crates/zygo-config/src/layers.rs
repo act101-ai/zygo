@@ -24,8 +24,7 @@ pub enum Layer {
     Session,
 }
 
-const LAYERS: [Layer; 7] =
-    [Layer::Builtin, Layer::Team, Layer::User, Layer::Repository, Layer::Profile, Layer::Flags, Layer::Session];
+const LAYERS: [Layer; 7] = [Layer::Builtin, Layer::Team, Layer::User, Layer::Repository, Layer::Profile, Layer::Flags, Layer::Session];
 
 impl Layer {
     pub fn name(self) -> &'static str {
@@ -327,9 +326,7 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
             Some(Layer::Builtin) => {
                 // A user entry may move the built-in marketplace to another ref, not another source (§15.1).
                 if e.get("source").is_some_and(|s| s.as_str() != Some(text(&old, "source"))) {
-                    rec.warnings.push(format!(
-                        "config: user marketplace[{i}]: a user entry cannot change the built-in source; ignored"
-                    ));
+                    rec.warnings.push(format!("config: user marketplace[{i}]: a user entry cannot change the built-in source; ignored"));
                     return;
                 }
                 let t = dst[at].as_table_mut().unwrap();
@@ -343,7 +340,9 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
                         t.insert(f.into(), v);
                     }
                 }
-                if clear { t.remove("commit"); }
+                if clear {
+                    t.remove("commit");
+                }
                 return;
             }
             Some(Layer::Team) => {
@@ -416,9 +415,11 @@ fn key_noun(path: &[String]) -> &'static str {
 
 fn parse_layer(t: &Table, layer: &'static str, path: &str, text: Option<&str>) -> Result<(), ConfigError> {
     check_duplicates(t, layer, path)?;
-    crate::typed::from_value::<Config>(Value::Table(t.clone()))
-        .map(drop)
-        .map_err(|e| ConfigError::Parse { layer, path: path.into(), message: e.describe(text) })
+    crate::typed::from_value::<Config>(Value::Table(t.clone())).map(drop).map_err(|e| ConfigError::Parse {
+        layer,
+        path: path.into(),
+        message: e.describe(text),
+    })
 }
 
 /// The built-in layer (layer 1), from `builtin::defaults`.
@@ -438,11 +439,7 @@ pub fn load_with_builtin(ctx: &LoadContext, builtin: Table) -> Result<Merged, Co
 
 /// [`load_with_builtin`] with `read` in place of the `.zygo.toml` read from the default branch. A test seam only.
 #[doc(hidden)]
-pub fn load_with_repo_reader(
-    ctx: &LoadContext,
-    mut builtin: Table,
-    read: impl FnOnce(&Path) -> RepoFile,
-) -> Result<Merged, ConfigError> {
+pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl FnOnce(&Path) -> RepoFile) -> Result<Merged, ConfigError> {
     let serve = ctx.team.is_some();
     let user_path = ctx.paths.config_file.display().to_string();
     let user_text: Option<String> = match std::fs::read_to_string(&ctx.paths.config_file) {
@@ -638,10 +635,8 @@ impl Merged {
         let guards = self.table.get("guards").and_then(Value::as_table);
         let min = level(guards.and_then(|g| g.get("min_level"))).unwrap_or_default();
         let defaults = GuardsConfig::default();
-        let low: Vec<&str> = GUARDS
-            .into_iter()
-            .filter(|g| level(guards.and_then(|t| t.get(*g))).or(defaults.get(g)).unwrap_or_default() < min)
-            .collect();
+        let low: Vec<&str> =
+            GUARDS.into_iter().filter(|g| level(guards.and_then(|t| t.get(*g))).or(defaults.get(g)).unwrap_or_default() < min).collect();
         if low.is_empty() {
             return;
         }
@@ -751,7 +746,11 @@ impl Merged {
     pub fn definition_file_of(&self, key: &str) -> Option<&str> {
         let segs = split_key(key);
         let (n, file) = (1..=segs.len()).rev().find_map(|n| self.definition.get(&join(&segs[..n])).map(|f| (n, f.as_str())))?;
-        if (n + 1..=segs.len()).any(|m| self.sources.contains_key(&join(&segs[..m]))) { None } else { Some(file) }
+        if (n + 1..=segs.len()).any(|m| self.sources.contains_key(&join(&segs[..m]))) {
+            None
+        } else {
+            Some(file)
+        }
     }
 
     /// Repository profile names that a user profile or a team preset shadows (R§8).
@@ -822,7 +821,11 @@ impl Merged {
     }
 
     fn refuse_team(&self, key: &str) -> Result<(), Refusal> {
-        if self.team_keys.contains(key) { Err(Refusal::TeamSet { key: key.into() }) } else { Ok(()) }
+        if self.team_keys.contains(key) {
+            Err(Refusal::TeamSet { key: key.into() })
+        } else {
+            Ok(())
+        }
     }
 
     /// One line per leaf, sorted by source key: `<key> = <value>  # <layer>`, or `# workspace-files <file>` for a key the

@@ -81,9 +81,16 @@ fn sd() -> (tempfile::TempDir, SessionDir) {
 
 /// `data_dir` = `<p>/data` is not under `$HOME`, so the state folder is `<p>/data/state`.
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 
 /// The stdout of `run_in` and of `run_member` (no `--event member`, `zygo` = a path that does not exist); asserts
@@ -222,8 +229,13 @@ fn c6_child_unparseable_view() {
     let out = RefCell::new(Vec::new());
     let got = guarded(
         &|b| {
-            session_start::run_member(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, &d, &paths(t), &t.join("no-zygo"),
-                &mut *out.borrow_mut())
+            session_start::run_member(
+                &HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?,
+                &d,
+                &paths(t),
+                &t.join("no-zygo"),
+                &mut *out.borrow_mut(),
+            )
         },
         &stdin,
     );
@@ -259,9 +271,17 @@ fn member_fx_as(t: &Path, agent: Agent) -> (SessionDir, Paths) {
     let p = paths(t);
     let d = SessionDir::new(p.sessions_dir.join(SID));
     d.create().unwrap();
-    let note = ResumeNote { clean_stop: true, interrupted: vec![SubagentRef { agent_id: "a1".into(), agent_type: "Explore".into(), ..Default::default() }],
-        closed_units: vec!["u-1".into()], ..Default::default() };
-    let ws = ViewWorkspace { member: Member { ws_id: WS_ID.into(), pane: PANE.into(), ..Default::default() }, resume_note: Some(note), ..Default::default() };
+    let note = ResumeNote {
+        clean_stop: true,
+        interrupted: vec![SubagentRef { agent_id: "a1".into(), agent_type: "Explore".into(), ..Default::default() }],
+        closed_units: vec!["u-1".into()],
+        ..Default::default()
+    };
+    let ws = ViewWorkspace {
+        member: Member { ws_id: WS_ID.into(), pane: PANE.into(), ..Default::default() },
+        resume_note: Some(note),
+        ..Default::default()
+    };
     SessionView { session: SID.into(), workspace: Some(ws), agent, ..view() }.save(&d).unwrap();
     let mut m = MemberRecord::new(agent);
     m.state = MemberState::Resumable;
@@ -323,8 +343,10 @@ fn subagent_start_member_view_sub_session_start_compact_gets_nothing() {
     let t = tempfile::tempdir().unwrap();
     let (d, p) = member_fx(t.path());
     let sub = fixture("SessionStart-sub");
-    assert_eq!((sub["hook_event_name"].as_str(), sub["source"].as_str(), sub.get("agent_id").is_some()),
-        (Some("SessionStart"), Some("compact"), true));
+    assert_eq!(
+        (sub["hook_event_name"].as_str(), sub["source"].as_str(), sub.get("agent_id").is_some()),
+        (Some("SessionStart"), Some("compact"), true)
+    );
     let view = std::fs::read(d.view_json()).unwrap();
     assert_eq!(member_run(t.path(), &d, &p, &sub), "");
     assert_eq!(std::fs::read(d.view_json()).unwrap(), view);
@@ -355,9 +377,17 @@ fn subagent_start_zygo_prefix_rule_matches_is_zygo() {
     view().save(&d).unwrap();
     let want = envelope(&[REDACT, ATTRIBUTION, STORE, NAV, TRAILER].join(" "));
     let sub = fixture("SubagentStart-sub");
-    for ty in [json!("zygote"), json!("my-plugin:zygo-x"), json!(" zygo-code"), json!("Zygo-code"), json!("ZYGO-code"),
-        json!(""), json!("zygo"), Value::Null, json!(7)]
-    {
+    for ty in [
+        json!("zygote"),
+        json!("my-plugin:zygo-x"),
+        json!(" zygo-code"),
+        json!("Zygo-code"),
+        json!("ZYGO-code"),
+        json!(""),
+        json!("zygo"),
+        Value::Null,
+        json!(7),
+    ] {
         assert_eq!(both(t.path(), &d, &input(&with(sub.clone(), "agent_type", ty.clone()))), want, "{ty}");
     }
     for ty in ["zygo-", "zygo-plan"] {
@@ -369,11 +399,13 @@ fn subagent_start_zygo_prefix_rule_matches_is_zygo() {
 /// OpenCode input with `--event subagent`. Constructed: `input.modelID` changed from `lead` to `read`, a request
 /// that the plugin sends with `--event subagent` (T§7.2 item 1). The hook does not read the model.
 fn oc_subagent() -> HookInput {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json");
     let mut v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
     v["input"]["modelID"] = json!("read");
-    HookInput { cli_event: Some("subagent".into()), ..HookInput::parse("opencode".parse::<Agent>().unwrap(), &serde_json::to_vec(&v).unwrap()).unwrap() }
+    HookInput {
+        cli_event: Some("subagent".into()),
+        ..HookInput::parse("opencode".parse::<Agent>().unwrap(), &serde_json::to_vec(&v).unwrap()).unwrap()
+    }
 }
 
 /// `run_member` (`zygo` = a path that does not exist) and `run_in` on `i`. Asserts that both return
@@ -566,8 +598,13 @@ fn c6_child_overrides_default() {
             let out = RefCell::new(Vec::new());
             let got = guarded(
                 &|b| {
-                    session_start::run_member(&HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?, &d, &paths(t),
-                        &t.join("no-zygo"), &mut *out.borrow_mut())
+                    session_start::run_member(
+                        &HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)?,
+                        &d,
+                        &paths(t),
+                        &t.join("no-zygo"),
+                        &mut *out.borrow_mut(),
+                    )
                 },
                 &stdin,
             );

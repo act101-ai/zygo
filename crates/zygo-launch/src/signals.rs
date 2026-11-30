@@ -183,9 +183,7 @@ extern "system" fn keep(ctrl: u32) -> i32 {
     if ctrl > 1 {
         return 0;
     }
-    if CHILD.load(Ordering::SeqCst) == 0
-        && PENDING.compare_exchange(0, libc::SIGINT, Ordering::SeqCst, Ordering::SeqCst).is_err()
-    {
+    if CHILD.load(Ordering::SeqCst) == 0 && PENDING.compare_exchange(0, libc::SIGINT, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return 0;
     }
     1

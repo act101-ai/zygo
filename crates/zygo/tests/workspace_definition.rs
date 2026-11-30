@@ -237,10 +237,8 @@ struct Run {
 /// captured lines, the runner `git` and a session callback that records its call; then `f`. The stub's preflight
 /// refuses, so a launch that reaches the agent exits 2 after `build`.
 fn run(fx: &Fx, git: Arc<dyn GitRunner + Send + Sync>, f: impl FnOnce(&mut LaunchOpts)) -> Run {
-    let env = vec![
-        (OsString::from("PATH"), OsString::from(fx.root.join("bin"))),
-        (OsString::from("ACT_CONFIG_DIR"), OsString::from(fx.root.join("act"))),
-    ];
+    let env =
+        vec![(OsString::from("PATH"), OsString::from(fx.root.join("bin"))), (OsString::from("ACT_CONFIG_DIR"), OsString::from(fx.root.join("act")))];
     let mut o = LaunchOpts::new(Env(env), fx.app.clone(), fx.paths.clone());
     o.builtin = Some(builtin());
     let buf: Arc<Mutex<Vec<u8>>> = Arc::default();
@@ -256,18 +254,16 @@ fn run(fx: &Fx, git: Arc<dyn GitRunner + Send + Sync>, f: impl FnOnce(&mut Launc
         Ok(())
     }));
     f(&mut o);
-    let stub = Stub {
-        program: std::env::current_exe().unwrap().display().to_string(),
-        refuse: fx.root.join("settings.json"),
-        seen: Mutex::new(None),
-    };
+    let stub =
+        Stub { program: std::env::current_exe().unwrap().display().to_string(), refuse: fx.root.join("settings.json"), seen: Mutex::new(None) };
     let code = Launcher::run(&stub, o).code;
     let err = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
     Run { code, err, seen: stub.seen.lock().unwrap().take(), called: called.load(Ordering::SeqCst) }
 }
 
 #[test]
-fn l1_a_pinned_launch_sends_the_profile_of_the_pinned_commit() { // R§7.4 bullets 3, 7; R§18 item 16 (a), (b); review focus 33
+fn l1_a_pinned_launch_sends_the_profile_of_the_pinned_commit() {
+    // R§7.4 bullets 3, 7; R§18 item 16 (a), (b); review focus 33
     for approve_new in [true, false] {
         let fx = fx();
         let pin0 = approve(&fx.app, &fx.paths.approvals_file);
@@ -295,7 +291,8 @@ fn l1_a_pinned_launch_sends_the_profile_of_the_pinned_commit() { // R§7.4 bulle
 }
 
 #[test]
-fn l2_a_failing_pinned_listing_stops_before_the_session() { // R§7.4 bullet 5 (rewritten); R§18 item 16
+fn l2_a_failing_pinned_listing_stops_before_the_session() {
+    // R§7.4 bullet 5 (rewritten); R§18 item 16
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     let r = run(&fx, Arc::new(FailLsTree), |o| o.definition = Some(pin.clone()));
@@ -306,7 +303,8 @@ fn l2_a_failing_pinned_listing_stops_before_the_session() { // R§7.4 bullet 5 (
 }
 
 #[test]
-fn l3_a_pruned_pin_stops_with_the_no_longer_line() { // R§7.4 bullet 4; R§11 row; R§18 item 16
+fn l3_a_pruned_pin_stops_with_the_no_longer_line() {
+    // R§7.4 bullet 4; R§11 row; R§18 item 16
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     prune(&fx.app, &pin.commit);
@@ -317,7 +315,8 @@ fn l3_a_pruned_pin_stops_with_the_no_longer_line() { // R§7.4 bullet 4; R§11 r
 }
 
 #[test]
-fn l4_a_pin_whose_approval_is_removed_stops() { // R§7.4 bullet 4 ("not in the store any more"); R§11 row
+fn l4_a_pin_whose_approval_is_removed_stops() {
+    // R§7.4 bullet 4 ("not in the store any more"); R§11 row
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     std::fs::write(&fx.paths.approvals_file, "").unwrap();
@@ -328,7 +327,8 @@ fn l4_a_pin_whose_approval_is_removed_stops() { // R§7.4 bullet 4 ("not in the 
 }
 
 #[test]
-fn l5_a_pin_with_another_digest_stops() { // R§7.4 bullet 3: the pinned read must give the saved digest
+fn l5_a_pin_with_another_digest_stops() {
+    // R§7.4 bullet 3: the pinned read must give the saved digest
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     let other = Pin::new(pin.commit.clone(), "0".repeat(64));
@@ -339,7 +339,8 @@ fn l5_a_pin_with_another_digest_stops() { // R§7.4 bullet 3: the pinned read mu
 }
 
 #[test]
-fn l6_passthrough_does_no_pinned_read_and_is_not_stopped() { // R§7.4 bullet 6; R§18 item 16 (pool member)
+fn l6_passthrough_does_no_pinned_read_and_is_not_stopped() {
+    // R§7.4 bullet 6; R§18 item 16 (pool member)
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     prune(&fx.app, &pin.commit);
@@ -355,7 +356,8 @@ fn l6_passthrough_does_no_pinned_read_and_is_not_stopped() { // R§7.4 bullet 6;
 }
 
 #[test]
-fn l7_a_user_profile_of_the_name_wins_over_a_pin_and_nothing_is_read() { // R§8 user first; R§7.4 bullet 3
+fn l7_a_user_profile_of_the_name_wins_over_a_pin_and_nothing_is_read() {
+    // R§8 user first; R§7.4 bullet 3
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     prune(&fx.app, &pin.commit);
@@ -368,7 +370,8 @@ fn l7_a_user_profile_of_the_name_wins_over_a_pin_and_nothing_is_read() { // R§8
 }
 
 #[test]
-fn l8_an_approved_pin_without_the_name_gives_the_not_found_line() { // R§7.4 bullet 3 (rewritten)
+fn l8_an_approved_pin_without_the_name_gives_the_not_found_line() {
+    // R§7.4 bullet 3 (rewritten)
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     let r = run(&fx, Arc::new(Rec::default()), |o| {
@@ -381,7 +384,8 @@ fn l8_an_approved_pin_without_the_name_gives_the_not_found_line() { // R§7.4 bu
 }
 
 #[test]
-fn l9_the_stop_line_escapes_the_saved_commit() { // R§7.4 bullet 4 (rewritten), R-C7, C6
+fn l9_the_stop_line_escapes_the_saved_commit() {
+    // R§7.4 bullet 4 (rewritten), R-C7, C6
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     let bad = Pin::new("\u{1b}[2Jab".into(), pin.digest.clone());
@@ -396,7 +400,8 @@ fn l9_the_stop_line_escapes_the_saved_commit() { // R§7.4 bullet 4 (rewritten),
 }
 
 #[test]
-fn l10_a_default_branch_read_gives_its_pin_to_the_caller() { // R§7.4 bullet 2 (rewritten), R§12 row (rewritten)
+fn l10_a_default_branch_read_gives_its_pin_to_the_caller() {
+    // R§7.4 bullet 2 (rewritten), R§12 row (rewritten)
     let fx = fx();
     let cell: Arc<Mutex<Option<Pin>>> = Arc::default();
     let r = run(&fx, Arc::new(Rec::default()), |o| o.definition_out = Some(cell.clone()));
@@ -417,7 +422,8 @@ fn l10_a_default_branch_read_gives_its_pin_to_the_caller() { // R§7.4 bullet 2 
 }
 
 #[test]
-fn l11_a_pin_outside_a_checkout_reads_at_the_main_worktree() { // R§7.4 "The repository of a member launch" (FX-39 R1)
+fn l11_a_pin_outside_a_checkout_reads_at_the_main_worktree() {
+    // R§7.4 "The repository of a member launch" (FX-39 R1)
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     let plain = fx.root.join("plain");
@@ -442,7 +448,8 @@ fn l11_a_pin_outside_a_checkout_reads_at_the_main_worktree() { // R§7.4 "The re
 }
 
 #[test]
-fn l13_a_huge_non_id_pin_gives_a_short_stop_line() { // R§7.4 bullet 4 (rewritten); review F5
+fn l13_a_huge_non_id_pin_gives_a_short_stop_line() {
+    // R§7.4 bullet 4 (rewritten); review F5
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     let bad = Pin::new("z".repeat(1 << 20), pin.digest.clone());
@@ -454,7 +461,8 @@ fn l13_a_huge_non_id_pin_gives_a_short_stop_line() { // R§7.4 bullet 4 (rewritt
 }
 
 #[test]
-fn l12_a_read_profile_that_validate_refuses_gives_no_pin() { // R§7.4 bullet 2 (a first start that applied the profile), R§12 row; review F2
+fn l12_a_read_profile_that_validate_refuses_gives_no_pin() {
+    // R§7.4 bullet 2 (a first start that applied the profile), R§12 row; review F2
     let fx = fx();
     commit_default(&fx.app, "overrides = { code = \"no-such-model\" }\n");
     approve(&fx.app, &fx.paths.approvals_file);
@@ -508,11 +516,7 @@ fn team_server(fx: &Fx, grant: String) -> String {
                     _ => (204, String::new()),
                 };
                 let ctype = if body.is_empty() { "" } else { "content-type: application/json\r\n" };
-                let _ = write!(
-                    s,
-                    "HTTP/1.1 {status} X\r\n{ctype}content-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
+                let _ = write!(s, "HTTP/1.1 {status} X\r\n{ctype}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
             });
         }
     });
@@ -520,7 +524,8 @@ fn team_server(fx: &Fx, grant: String) -> String {
 }
 
 #[test]
-fn l14_a_serve_grant_that_refuses_the_profile_gives_no_pin() { // R§7.4 bullet 2 (a start that applied the profile), R§12 row; review R2-1
+fn l14_a_serve_grant_that_refuses_the_profile_gives_no_pin() {
+    // R§7.4 bullet 2 (a start that applied the profile), R§12 row; review R2-1
     let fx = fx();
     approve(&fx.app, &fx.paths.approvals_file);
     // A real grant from a local proxy, with the server's profile refusal (zygo-proxy session.rs `create`).
@@ -560,12 +565,7 @@ fn l14_a_serve_grant_that_refuses_the_profile_gives_no_pin() { // R§7.4 bullet 
         }));
     });
     assert_eq!(r.code, 2, "{}", r.err);
-    assert_eq!(
-        count(&r.err, "zygo: profile.rust.overrides.code: model is not in the catalog; launching without the profile"),
-        1,
-        "{}",
-        r.err
-    );
+    assert_eq!(count(&r.err, "zygo: profile.rust.overrides.code: model is not in the catalog; launching without the profile"), 1, "{}", r.err);
     assert_eq!(at_callback.lock().unwrap().clone(), Some(None), "the callback saw a pin: {}", r.err);
     assert_eq!(cell.lock().unwrap().clone(), None, "a profile the server refused gives no pin: {}", r.err);
 }
@@ -599,7 +599,12 @@ fn seed_member_at(h: &Harness, app: &Path, cwd: &Path, m: &MemberRecord) {
     h.seed(WS_ID, &mut |w| {
         w.common_dir = app.join(".git");
         w.main_root = app.to_path_buf();
-        w.panes = vec![Pane { key: KEY.into(), cwd: cwd.to_path_buf(), kind: PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), ..Default::default() }];
+        w.panes = vec![Pane {
+            key: KEY.into(),
+            cwd: cwd.to_path_buf(),
+            kind: PaneKind::Agent("claude-code".parse::<Agent>().unwrap()),
+            ..Default::default()
+        }];
         w.members.clear();
         w.members.insert(KEY.into(), m.clone());
     });
@@ -647,7 +652,8 @@ const DEFAULT_LOOKUP: &str = "symbolic-ref --quiet refs/remotes/origin/HEAD";
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn b1_ws_run_resumes_with_the_pinned_profile_and_keeps_job_and_pin() { // R§7.4 bullets 3, 7; R§9.3 effect 2; R§10 `ws run`; review focus 33
+fn b1_ws_run_resumes_with_the_pinned_profile_and_keeps_job_and_pin() {
+    // R§7.4 bullets 3, 7; R§9.3 effect 2; R§10 `ws run`; review focus 33
     for approve_new in [true, false] {
         let h = Harness::no_tmux();
         config(&h, "");
@@ -674,7 +680,8 @@ fn b1_ws_run_resumes_with_the_pinned_profile_and_keeps_job_and_pin() { // R§7.4
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn b2_a_failing_pinned_listing_stops_ws_run_and_keeps_the_record() { // R§7.4 bullet 5 (rewritten); R§18 item 16
+fn b2_a_failing_pinned_listing_stops_ws_run_and_keeps_the_record() {
+    // R§7.4 bullet 5 (rewritten); R§18 item 16
     let h = Harness::no_tmux();
     config(&h, "");
     let app = repo_at(h.root(), &[(".zygo/profiles/rust.toml", RUST)]);
@@ -692,7 +699,8 @@ fn b2_a_failing_pinned_listing_stops_ws_run_and_keeps_the_record() { // R§7.4 b
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn b3_a_pruned_pin_stops_ws_run_and_keeps_the_record() { // R§7.4 bullet 4; R§11 row; R§18 item 16
+fn b3_a_pruned_pin_stops_ws_run_and_keeps_the_record() {
+    // R§7.4 bullet 4; R§11 row; R§18 item 16
     let h = Harness::no_tmux();
     config(&h, "");
     let app = repo_at(h.root(), &[(".zygo/profiles/rust.toml", RUST)]);
@@ -710,7 +718,8 @@ fn b3_a_pruned_pin_stops_ws_run_and_keeps_the_record() { // R§7.4 bullet 4; R§
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn b4_a_pool_member_with_a_gone_pin_starts_with_no_pinned_read() { // R§7.4 bullet 6; R§9.5; R§18 item 16
+fn b4_a_pool_member_with_a_gone_pin_starts_with_no_pinned_read() {
+    // R§7.4 bullet 6; R§9.5; R§18 item 16
     let h = Harness::no_tmux();
     config(&h, "");
     let app = repo_at(h.root(), &[(".zygo/profiles/rust.toml", RUST)]);
@@ -735,7 +744,8 @@ fn b4_a_pool_member_with_a_gone_pin_starts_with_no_pinned_read() { // R§7.4 bul
 
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
-fn b5_a_first_start_saves_the_pin_of_its_read_and_keeps_it() { // R§7.4 bullet 2 (rewritten); R§12 row (rewritten)
+fn b5_a_first_start_saves_the_pin_of_its_read_and_keeps_it() {
+    // R§7.4 bullet 2 (rewritten); R§12 row (rewritten)
     let h = Harness::no_tmux();
     config(&h, "");
     let app = repo_at(h.root(), &[(".zygo/profiles/rust.toml", RUST)]);
@@ -757,7 +767,8 @@ fn b5_a_first_start_saves_the_pin_of_its_read_and_keeps_it() { // R§7.4 bullet 
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn e1_a_fresh_up_pins_each_member_and_a_restore_sends_the_pinned_profile() { // R§7.4 bullets 1-3, 7; R§10 `up` (a restore); R§18 item 16
+fn e1_a_fresh_up_pins_each_member_and_a_restore_sends_the_pinned_profile() {
+    // R§7.4 bullets 1-3, 7; R§10 `up` (a restore); R§18 item 16
     for approve_new in [true, false] {
         let Some(h) = Harness::new() else { return };
         config(&h, "");
@@ -791,7 +802,8 @@ fn e1_a_fresh_up_pins_each_member_and_a_restore_sends_the_pinned_profile() { // 
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn e2_a_hand_start_with_a_repository_profile_gets_the_pin_and_keeps_it() { // R§7.4 bullet 2 (rewritten); R§18 item 16
+fn e2_a_hand_start_with_a_repository_profile_gets_the_pin_and_keeps_it() {
+    // R§7.4 bullet 2 (rewritten); R§18 item 16
     let Some(h) = Harness::new() else { return };
     config(&h, "");
     git_repo_at(&h, &h.repo());
@@ -818,11 +830,7 @@ fn e2_a_hand_start_with_a_repository_profile_gets_the_pin_and_keeps_it() { // R�
     );
     assert!(wait_starts(&h, &k, 1), "{}", hand_err());
     assert_eq!(view_of(&h, &k)["disabled_roles"], json!(["design"]));
-    assert!(
-        until(BOUND, || state(&h, &id).members.get(&k).is_some_and(|m| m.launch.definition.as_ref() == Some(&pin0))),
-        "{}",
-        hand_err()
-    );
+    assert!(until(BOUND, || state(&h, &id).members.get(&k).is_some_and(|m| m.launch.definition.as_ref() == Some(&pin0))), "{}", hand_err());
     commit_default(&app, NEWER);
     approve(&app, &h.paths.approvals_file);
     down(&h, &ws.name);
@@ -836,7 +844,8 @@ fn e2_a_hand_start_with_a_repository_profile_gets_the_pin_and_keeps_it() { // R�
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn e4_a_hand_resume_of_a_kept_record_launches_from_its_pin() { // R§7.4 bullet 2 (a hand resume), bullet 3; review F3
+fn e4_a_hand_resume_of_a_kept_record_launches_from_its_pin() {
+    // R§7.4 bullet 2 (a hand resume), bullet 3; review F3
     let Some(h) = Harness::new() else { return };
     config(&h, "[loadout.l14]\n[[loadout.l14.window]]\n[[loadout.l14.window.pane]]\nkind = \"shell\"\n");
     git_repo_at(&h, &h.repo());
@@ -855,8 +864,7 @@ fn e4_a_hand_resume_of_a_kept_record_launches_from_its_pin() { // R§7.4 bullet 
             Ok(())
         })
         .unwrap();
-    let script =
-        hand_script(&h, "hand", &["claude", "--profile", "rust", "--", "--resume", "abc"], &[("ZYGO_WORKSPACE", OsStr::new(&id))]);
+    let script = hand_script(&h, "hand", &["claude", "--profile", "rust", "--", "--resume", "abc"], &[("ZYGO_WORKSPACE", OsStr::new(&id))]);
     let at = app.display().to_string();
     let pane = h.tmux(&["split-window", "-P", "-F", "#{pane_id}", "-c", &at, "-t", &format!("={}:", ws.tmux_session), &script]);
     h.tmux(&["set-option", "-p", "-t", pane.trim(), "@zygo-pane", KEY]);
@@ -875,7 +883,8 @@ fn e4_a_hand_resume_of_a_kept_record_launches_from_its_pin() { // R§7.4 bullet 
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn e3_item_15_a_pool_member_with_a_profile() { // R§18 item 15 (stub launch part); R§9.5 "Launch"; R§14 row §12
+fn e3_item_15_a_pool_member_with_a_profile() {
+    // R§18 item 15 (stub launch part); R§9.5 "Launch"; R§14 row §12
     let Some(h) = Harness::new() else { return };
     config(&h, "");
     git_repo_at(&h, &h.repo());
@@ -972,9 +981,7 @@ fn withdraw(approvals: &Path, id: &str, digest: &str) {
     let mut t: toml::Table = std::fs::read_to_string(approvals).unwrap().parse().unwrap();
     let entries = t.get_mut("workspace").and_then(toml::Value::as_array_mut).expect("[[workspace]] entries");
     let n = entries.len();
-    entries.retain(|e| {
-        !(e.get("id").and_then(toml::Value::as_str) == Some(id) && e.get("digest").and_then(toml::Value::as_str) == Some(digest))
-    });
+    entries.retain(|e| !(e.get("id").and_then(toml::Value::as_str) == Some(id) && e.get("digest").and_then(toml::Value::as_str) == Some(digest)));
     assert_eq!(entries.len(), n - 1, "exactly one entry is the pin's");
     std::fs::write(approvals, toml::to_string(&t).unwrap()).unwrap();
     assert!(!is_workspace_approved_in(approvals, id, digest), "the pin is still approved");
@@ -1050,10 +1057,7 @@ fn wrapped_at(h: &Harness, app: &Path, cwd: &Path, m: &MemberRecord, env: &[(OsS
     let before = state_bytes(h);
     let bin = h.root().join("nobin");
     std::fs::create_dir_all(&bin).unwrap();
-    let mut vars = vec![
-        (OsString::from("PATH"), OsString::from(&bin)),
-        (OsString::from("ACT_CONFIG_DIR"), OsString::from(h.root().join("act"))),
-    ];
+    let mut vars = vec![(OsString::from("PATH"), OsString::from(&bin)), (OsString::from("ACT_CONFIG_DIR"), OsString::from(h.root().join("act")))];
     vars.extend(env.iter().cloned());
     let mut o = zygo::cmd::ws::member_launch_opts(m, m.agent_session.is_some(), Env(vars), cwd.to_path_buf(), h.paths.clone())
         .expect("the saved launch maps");
@@ -1063,11 +1067,8 @@ fn wrapped_at(h: &Harness, app: &Path, cwd: &Path, m: &MemberRecord, env: &[(OsS
     let rec = Arc::new(Rec::default());
     o.definition_git = Some(rec.clone());
     o.agent_session = m.agent_session.clone().map(zygo_launch::launcher::AgentSession::Resume);
-    let stub = Stub {
-        program: std::env::current_exe().unwrap().display().to_string(),
-        refuse: h.root().join("settings.json"),
-        seen: Mutex::new(None),
-    };
+    let stub =
+        Stub { program: std::env::current_exe().unwrap().display().to_string(), refuse: h.root().join("settings.json"), seen: Mutex::new(None) };
     let ctx = zygo::cmd::member::MemberCtx {
         ws_id: WS_ID.into(),
         pane: KEY.into(),
@@ -1099,7 +1100,8 @@ struct Case {
 }
 
 #[test]
-fn pin_gone_stops_exactly_the_r11_members() { // R§11 row "A pinned commit or object is gone …" (FX-31 review F1-F6); R§7.4; R§18 item 16
+fn pin_gone_stops_exactly_the_r11_members() {
+    // R§11 row "A pinned commit or object is gone …" (FX-31 review F1-F6); R§7.4; R§18 item 16
     let cases = [
         Case { what: "a repository-only profile", profile: Some("rust"), passthrough: false, user: "", team: false, pinned_read: true },
         Case { what: "no profile", profile: None, passthrough: false, user: "", team: false, pinned_read: false },
@@ -1212,7 +1214,8 @@ fn assert_stopped(r: &Wrapped, line: &str, what: &str) {
 }
 
 #[test]
-fn withdrawn_pin_stops_a_member_whose_folder_is_dot_git() { // R§7.4 approval bullet (FX-39 D1); R-F1
+fn withdrawn_pin_stops_a_member_whose_folder_is_dot_git() {
+    // R§7.4 approval bullet (FX-39 D1); R-F1
     let h = Harness::no_tmux();
     let (app, pin, id) = approved_app(&h);
     withdraw(&h.paths.approvals_file, &id, &pin.digest);
@@ -1265,13 +1268,15 @@ fn run_checkout_child(stub: &str) {
 }
 
 #[test]
-fn withdrawn_pin_stops_when_the_checkout_read_fails() { // R§7.4 "The repository of a member launch" (FX-39 R1); R§18 item 16
+fn withdrawn_pin_stops_when_the_checkout_read_fails() {
+    // R§7.4 "The repository of a member launch" (FX-39 R1); R§18 item 16
     run_checkout_child("#!/bin/sh\necho 'fatal: stub failure' >&2\nexit 128\n");
 }
 
 #[test]
 #[ignore = "timing: the stub git sleeps 5 s past the 2 s checkout bound"]
-fn withdrawn_pin_stops_when_the_checkout_read_times_out() { // R§7.4 "The repository of a member launch" (FX-39 R1, R7); R§18 item 16
+fn withdrawn_pin_stops_when_the_checkout_read_times_out() {
+    // R§7.4 "The repository of a member launch" (FX-39 R1, R7); R§18 item 16
     run_checkout_child("#!/bin/sh\nsleep 5\n");
 }
 
@@ -1313,7 +1318,8 @@ fn app_with_sub_and_nested(root: &Path) -> PathBuf {
 }
 
 #[test]
-fn approved_member_in_a_submodule_launches() { // R§7.4 "The repository of a member launch" (FX-39 R1); R§18 item 16
+fn approved_member_in_a_submodule_launches() {
+    // R§7.4 "The repository of a member launch" (FX-39 R1); R§18 item 16
     let h = Harness::no_tmux();
     let app = app_with_sub_and_nested(h.root());
     let pin = approve(&app, &h.paths.approvals_file);
@@ -1328,7 +1334,8 @@ fn approved_member_in_a_submodule_launches() { // R§7.4 "The repository of a me
 }
 
 #[test]
-fn approved_member_with_a_profile_in_a_submodule_gets_the_pinned_profile() { // R§7.4 "The repository of a member launch" (FX-39 R1, R7); R§18 item 16
+fn approved_member_with_a_profile_in_a_submodule_gets_the_pinned_profile() {
+    // R§7.4 "The repository of a member launch" (FX-39 R1, R7); R§18 item 16
     let h = Harness::no_tmux();
     let app = app_with_sub_and_nested(h.root());
     let pin = approve(&app, &h.paths.approvals_file);
@@ -1346,7 +1353,8 @@ fn approved_member_with_a_profile_in_a_submodule_gets_the_pinned_profile() { // 
 }
 
 #[test]
-fn a_state_id_does_not_change_the_check() { // R§7.4 "The repository of a member launch" (FX-39 R1): the id comes from git at the main worktree
+fn a_state_id_does_not_change_the_check() {
+    // R§7.4 "The repository of a member launch" (FX-39 R1): the id comes from git at the main worktree
     let h = Harness::no_tmux();
     let app = app_with_sub_and_nested(h.root());
     let id = ws_id(&app);
@@ -1365,7 +1373,8 @@ fn a_state_id_does_not_change_the_check() { // R§7.4 "The repository of a membe
 }
 
 #[test]
-fn a_main_worktree_without_a_checkout_stops_a_pinned_member() { // R§7.4 "The repository of a member launch" (FX-39 R1); R§11 row
+fn a_main_worktree_without_a_checkout_stops_a_pinned_member() {
+    // R§7.4 "The repository of a member launch" (FX-39 R1); R§11 row
     let h = Harness::no_tmux();
     let (app, pin, _) = approved_app(&h);
     let plain = h.root().join("plain");
@@ -1377,7 +1386,8 @@ fn a_main_worktree_without_a_checkout_stops_a_pinned_member() { // R§7.4 "The r
 }
 
 #[test]
-fn a_pane_folder_linked_into_the_git_dir_stops() { // R§7.4 "The pane folder" (FX-39 R2); R§6.2 `cwd`; R§18 item 16
+fn a_pane_folder_linked_into_the_git_dir_stops() {
+    // R§7.4 "The pane folder" (FX-39 R2); R§6.2 `cwd`; R§18 item 16
     let h = Harness::no_tmux();
     let app = app_with_sub_and_nested(h.root());
     // A committed link `w -> .git`: the text of `cwd = "w"` passes R§6.2.
@@ -1386,11 +1396,9 @@ fn a_pane_folder_linked_into_the_git_dir_stops() { // R§7.4 "The pane folder" (
     git(&app, &["commit", "-q", "-m", "link"]);
     git(&app, &["push", "-q", "origin", "HEAD:main"]);
     let pin = approve(&app, &h.paths.approvals_file);
-    for (dir, resolved) in [
-        (app.join("w"), app.join(".git")),
-        (app.join(".git"), app.join(".git")),
-        (app.join("nested/.git"), app.join("nested/.git")),
-    ] {
+    for (dir, resolved) in
+        [(app.join("w"), app.join(".git")), (app.join(".git"), app.join(".git")), (app.join("nested/.git"), app.join("nested/.git"))]
+    {
         let r = wrapped_at(&h, &app, &dir, &no_profile(&pin), &[]);
         assert_stopped(&r, &dir_line(&resolved), &dir.display().to_string());
     }

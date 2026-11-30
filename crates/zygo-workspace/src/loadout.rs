@@ -9,8 +9,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use zygo_config::repo_def::{Pin, REPOSITORY_LOADOUT};
-use zygo_config::{BUILTIN_LOADOUT, Config, LOADOUT_KINDS, Loadout, LoadoutPane, LoadoutWindow, or_list};
-use zygo_core::{Agent, esc};
+use zygo_config::{or_list, Config, Loadout, LoadoutPane, LoadoutWindow, BUILTIN_LOADOUT, LOADOUT_KINDS};
+use zygo_core::{esc, Agent};
 
 use crate::identity::Worktree;
 
@@ -115,8 +115,7 @@ pub fn builtin_solo() -> Loadout {
 /// `repository` has [`Source::Repository`] only when `repository_from_files` says the workspace definition added it;
 /// else it is a user key.
 pub fn list(cfg: &Config, repository_from_files: bool) -> Vec<(String, Source)> {
-    let source =
-        |k: &str| if repository_from_files && k == REPOSITORY_LOADOUT { Source::Repository } else { Source::User };
+    let source = |k: &str| if repository_from_files && k == REPOSITORY_LOADOUT { Source::Repository } else { Source::User };
     let mut all: Vec<(String, Source)> = cfg.loadout.keys().map(|k| (k.clone(), source(k))).collect();
     if !cfg.loadout.contains_key(BUILTIN_LOADOUT) {
         all.push((BUILTIN_LOADOUT.to_string(), Source::Builtin));
@@ -168,13 +167,7 @@ pub fn resolve_repository(l: &Loadout, pin: &Pin, main_root: &Path, worktrees: &
 }
 
 /// The plan of `loadout` named `name`; each pane gets `definition`.
-fn plan_of(
-    name: &str,
-    loadout: &Loadout,
-    definition: Option<&Pin>,
-    main_root: &Path,
-    worktrees: &[Worktree],
-) -> Result<Plan, LoadoutError> {
+fn plan_of(name: &str, loadout: &Loadout, definition: Option<&Pin>, main_root: &Path, worktrees: &[Worktree]) -> Result<Plan, LoadoutError> {
     if loadout.window.is_empty() {
         return Err(LoadoutError::NoWindow { name: name.to_string() });
     }
@@ -196,19 +189,13 @@ fn plan_of(
             };
             let (cwd, missing) = pane_cwd(p.cwd.as_deref(), main_root, worktrees);
             if let Some(branch) = missing {
-                let warning = format!(
-                    "loadout {}: no worktree has branch `{}` checked out; using the main worktree",
-                    esc(name),
-                    esc(&branch)
-                );
+                let warning = format!("loadout {}: no worktree has branch `{}` checked out; using the main worktree", esc(name), esc(&branch));
                 if !warnings.contains(&warning) {
                     warnings.push(warning);
                 }
             }
             // M§6, AU53: only an agent pane has a name; a shell pane's name is dropped and takes no name from a later pane.
-            let name = p.name.clone().filter(|n| {
-                matches!(kind, PaneKind::Agent(_)) && zygo_core::ids::valid_member_name(n) && !names.contains(n)
-            });
+            let name = p.name.clone().filter(|n| matches!(kind, PaneKind::Agent(_)) && zygo_core::ids::valid_member_name(n) && !names.contains(n));
             names.extend(name.clone());
             panes.push(PlanPane {
                 kind,

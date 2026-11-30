@@ -1,5 +1,6 @@
 #![cfg(unix)]
 //! ML-2: the maildir store (M§5, M-C3, M-C4, M§10 "Write fails partway"; S§6.2, S§8.5 steps 1 and 3).
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
@@ -9,7 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use serde_json::{json, Value};
 use tempfile::TempDir;
 use zygo_core::paths::Paths;
 use zygo_workspace::mail::store::{self, Summary};
@@ -26,26 +26,48 @@ const HOUR: Duration = Duration::from_secs(3600);
 const S1: Duration = Duration::from_secs(1);
 const ULID: &str = "01JDQ2Y7Z8K4M5N6P7Q8R9S0TV";
 
-fn at(secs: u64) -> SystemTime { UNIX_EPOCH + Duration::from_secs(secs) }
+fn at(secs: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(secs)
+}
 fn paths(p: &Path) -> Paths {
-    Paths { config_file: p.join("config.toml"), cache_dir: p.join("cache"), data_dir: p.join("data"),
-        sessions_dir: p.join("cache/sessions"), marketplaces_dir: p.join("cache/marketplaces"),
-        plugin_store: p.join("data/plugins"), approvals_file: p.join("data/approvals.toml"), usage_db: p.join("data/usage.db") }
+    Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    }
 }
 /// A temporary folder and the mail folder of workspace `ID` in it (not created).
-fn setup() -> (TempDir, PathBuf) { let t = TempDir::new().unwrap(); let m = mail_dir(&paths(t.path()), ID); (t, m) }
-fn msg(subject: &str, secs: u64) -> Message { Message::new("lead", "elena", subject, "hello", at(secs)).unwrap() }
-fn sub(m: &Path, key: &str, s: &str) -> PathBuf { m.join(key).join(s) }
-fn file(m: &Path, key: &str, s: &str, id: &str) -> PathBuf { sub(m, key, s).join(format!("{id}.json")) }
+fn setup() -> (TempDir, PathBuf) {
+    let t = TempDir::new().unwrap();
+    let m = mail_dir(&paths(t.path()), ID);
+    (t, m)
+}
+fn msg(subject: &str, secs: u64) -> Message {
+    Message::new("lead", "elena", subject, "hello", at(secs)).unwrap()
+}
+fn sub(m: &Path, key: &str, s: &str) -> PathBuf {
+    m.join(key).join(s)
+}
+fn file(m: &Path, key: &str, s: &str, id: &str) -> PathBuf {
+    sub(m, key, s).join(format!("{id}.json"))
+}
 /// The sorted file names in `dir`; empty when `dir` is missing.
 fn names(dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(dir).map(|r| r.map(|e| e.unwrap().file_name().into_string().unwrap()).collect())
-        .unwrap_or_default();
+    let mut v: Vec<String> = fs::read_dir(dir).map(|r| r.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()).unwrap_or_default();
     v.sort();
     v
 }
-fn mode(p: &Path) -> u32 { fs::metadata(p).unwrap().permissions().mode() & 0o777 }
-fn mtime(p: &Path) -> SystemTime { fs::metadata(p).unwrap().modified().unwrap() }
+fn mode(p: &Path) -> u32 {
+    fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+fn mtime(p: &Path) -> SystemTime {
+    fs::metadata(p).unwrap().modified().unwrap()
+}
 /// Puts `n` valid message files straight into `mail/<key>/new/`, named `Ulid::from_parts(i, 0)`.
 fn fill_new(m: &Path, key: &str, n: u64) {
     fs::create_dir_all(sub(m, key, "new")).unwrap();
@@ -117,7 +139,9 @@ fn a_1_mib_body_arrives_byte_equal() {
     let (_t, m) = setup();
     let unit = "a\"\\\né\u{1}"; // 7 bytes: quote, backslash, newline, two-byte char, control char
     let mut body = unit.repeat(BODY_MAX / unit.len());
-    while body.len() < BODY_MAX { body.push('z'); }
+    while body.len() < BODY_MAX {
+        body.push('z');
+    }
     assert_eq!(body.len(), BODY_MAX);
     let x = Message::new("lead", "elena", "big", &body, at(T0)).unwrap();
     store::deliver(&m, KEY, "elena", &x, 500).unwrap();
@@ -157,7 +181,9 @@ fn a_partial_file_in_tmp_is_never_counted_listed_or_read() {
 fn read_moves_oldest_first_and_returns_at_most_max() {
     let (_t, m) = setup();
     let (three, one, two) = (msg("three", T0 + 3), msg("one", T0 + 1), msg("two", T0 + 2));
-    for x in [&three, &one, &two] { store::deliver(&m, KEY, "elena", x, 500).unwrap(); }
+    for x in [&three, &one, &two] {
+        store::deliver(&m, KEY, "elena", x, 500).unwrap();
+    }
     let got = store::read(&m, KEY, 2).unwrap();
     assert_eq!(got.iter().map(|x| x.subject.as_str()).collect::<Vec<_>>(), ["one", "two"]);
     assert_eq!(names(&sub(&m, KEY, "new")), [format!("{}.json", three.id)]);
@@ -171,26 +197,34 @@ fn two_readers_and_a_sender_get_each_message_once() {
     let (_t, m) = setup();
     const N: u64 = 60;
     let done = Arc::new(AtomicBool::new(false));
-    let sender = { let (m, done) = (m.clone(), done.clone()); thread::spawn(move || {
-        let mut ids = BTreeSet::new();
-        for i in 0..N {
-            let x = msg(&format!("s{i}"), T0 + i);
-            store::deliver(&m, KEY, "elena", &x, 500).unwrap();
-            ids.insert(x.id);
-        }
-        done.store(true, Ordering::SeqCst);
-        ids
-    }) };
-    let reader = || { let (m, done) = (m.clone(), done.clone()); thread::spawn(move || {
-        let mut got = Vec::new();
-        loop {
-            let finished = done.load(Ordering::SeqCst); // read before the read: a last empty read after it means new/ is empty
-            let r = store::read(&m, KEY, 7).unwrap();
-            let empty = r.is_empty();
-            got.extend(r.into_iter().map(|x| x.id));
-            if finished && empty { break got; }
-        }
-    }) };
+    let sender = {
+        let (m, done) = (m.clone(), done.clone());
+        thread::spawn(move || {
+            let mut ids = BTreeSet::new();
+            for i in 0..N {
+                let x = msg(&format!("s{i}"), T0 + i);
+                store::deliver(&m, KEY, "elena", &x, 500).unwrap();
+                ids.insert(x.id);
+            }
+            done.store(true, Ordering::SeqCst);
+            ids
+        })
+    };
+    let reader = || {
+        let (m, done) = (m.clone(), done.clone());
+        thread::spawn(move || {
+            let mut got = Vec::new();
+            loop {
+                let finished = done.load(Ordering::SeqCst); // read before the read: a last empty read after it means new/ is empty
+                let r = store::read(&m, KEY, 7).unwrap();
+                let empty = r.is_empty();
+                got.extend(r.into_iter().map(|x| x.id));
+                if finished && empty {
+                    break got;
+                }
+            }
+        })
+    };
     let (a, b) = (reader(), reader());
     let sent = sender.join().unwrap();
     let mut all = a.join().unwrap();
@@ -254,10 +288,13 @@ fn list_and_unread_move_nothing() {
     let (second, first) = (msg("second", T0 + 2), msg("first", T0 + 1));
     store::deliver(&m, KEY, "elena", &second, 500).unwrap();
     store::deliver(&m, KEY, "elena", &first, 500).unwrap();
-    assert_eq!(store::list(&m, KEY).unwrap(), [
-        Summary { id: first.id.clone(), from: "lead".into(), subject: "first".into() },
-        Summary { id: second.id.clone(), from: "lead".into(), subject: "second".into() },
-    ]);
+    assert_eq!(
+        store::list(&m, KEY).unwrap(),
+        [
+            Summary { id: first.id.clone(), from: "lead".into(), subject: "first".into() },
+            Summary { id: second.id.clone(), from: "lead".into(), subject: "second".into() },
+        ]
+    );
     assert_eq!(store::unread(&m, KEY).unwrap(), 2);
     assert_eq!(names(&sub(&m, KEY, "new")).len(), 2);
     assert!(names(&sub(&m, KEY, "cur")).is_empty());
@@ -276,13 +313,24 @@ fn sweep_deletes_old_cur_and_tmp_and_nothing_in_new() {
     fs::write(&tmp, b"{\"version\":1,").unwrap();
     let incoming = stage(&m, ULID, b"x"); // S§8.5: incoming/ is not swept
     let (tm, cm) = (mtime(&tmp), mtime(&cur));
-    let all = |c: bool, t: bool| { assert_eq!(cur.exists(), c); assert_eq!(tmp.exists(), t); assert!(new.exists()); assert!(incoming.exists()); };
-    store::sweep(&m, KEEP, UNIX_EPOCH); all(true, true); // a clock before every file
-    store::sweep(&m, KEEP, tm + HOUR - S1); all(true, true);
-    store::sweep(&m, KEEP, tm + HOUR + S1); all(true, false);
-    store::sweep(&m, KEEP, cm + KEEP - S1); all(true, false);
-    store::sweep(&m, KEEP, cm + KEEP + S1); all(false, false);
-    store::sweep(&m, KEEP, cm + KEEP * 100); all(false, false);
+    let all = |c: bool, t: bool| {
+        assert_eq!(cur.exists(), c);
+        assert_eq!(tmp.exists(), t);
+        assert!(new.exists());
+        assert!(incoming.exists());
+    };
+    store::sweep(&m, KEEP, UNIX_EPOCH);
+    all(true, true); // a clock before every file
+    store::sweep(&m, KEEP, tm + HOUR - S1);
+    all(true, true);
+    store::sweep(&m, KEEP, tm + HOUR + S1);
+    all(true, false);
+    store::sweep(&m, KEEP, cm + KEEP - S1);
+    all(true, false);
+    store::sweep(&m, KEEP, cm + KEEP + S1);
+    all(false, false);
+    store::sweep(&m, KEEP, cm + KEEP * 100);
+    all(false, false);
 }
 
 #[test]
@@ -341,8 +389,10 @@ fn write_synced_creates_new_0600_and_refuses_an_existing_file() {
 #[test]
 fn deliver_staged_puts_the_staged_bytes_into_new_unchanged() {
     let (_t, m) = setup();
-    let bytes = format!("{{ \"to\" :\"elena@mac\",\n  \"zz\": {{\"k\": [1, 2]}},\"version\":1, \"body\":\"b\",\"subject\":\"s\",\
-        \"from\":\"lead@mac\",\"sent_at\":\"2023-11-14T22:13:20Z\",  \"id\":\"{ULID}\"}}\n");
+    let bytes = format!(
+        "{{ \"to\" :\"elena@mac\",\n  \"zz\": {{\"k\": [1, 2]}},\"version\":1, \"body\":\"b\",\"subject\":\"s\",\
+        \"from\":\"lead@mac\",\"sent_at\":\"2023-11-14T22:13:20Z\",  \"id\":\"{ULID}\"}}\n"
+    );
     let staged = stage(&m, ULID, bytes.as_bytes());
     assert_eq!(mode(&staged), 0o600);
     assert!(store::deliver_staged(&m, KEY, ULID, &staged, 500).unwrap());
@@ -351,7 +401,8 @@ fn deliver_staged_puts_the_staged_bytes_into_new_unchanged() {
     assert_eq!(mode(&file(&m, KEY, "new", ULID)), 0o600);
     let got = store::read(&m, KEY, 10).unwrap();
     assert_eq!(got[0].extra["zz"], json!({"k": [1, 2]}));
-    assert_eq!(fs::read(file(&m, KEY, "cur", ULID)).unwrap(), bytes.as_bytes()); // read never rewrites
+    assert_eq!(fs::read(file(&m, KEY, "cur", ULID)).unwrap(), bytes.as_bytes());
+    // read never rewrites
 }
 
 #[test]
@@ -359,8 +410,15 @@ fn deliver_staged_refuses_a_bad_key_or_id_with_no_rename() {
     let (_t, m) = setup();
     let staged = stage(&m, ULID, b"{}");
     assert!(matches!(store::deliver_staged(&m, "../x", ULID, &staged, 500), Err(MailError::BadKey)));
-    for bad in ["", "01JDQ2Y7Z8K4M5N6P7Q8R9S0T", "01JDQ2Y7Z8K4M5N6P7Q8R9S0TVX", "01jdq2y7z8k4m5n6p7q8r9s0tv",
-                "01JDQ2Y7Z8K4M5N6P7Q8R9S0TI", "01JDQ2Y7Z8K4M5N6P7Q8R9S0TU", "../../../../../../../x.json"] {
+    for bad in [
+        "",
+        "01JDQ2Y7Z8K4M5N6P7Q8R9S0T",
+        "01JDQ2Y7Z8K4M5N6P7Q8R9S0TVX",
+        "01jdq2y7z8k4m5n6p7q8r9s0tv",
+        "01JDQ2Y7Z8K4M5N6P7Q8R9S0TI",
+        "01JDQ2Y7Z8K4M5N6P7Q8R9S0TU",
+        "../../../../../../../x.json",
+    ] {
         let e = store::deliver_staged(&m, KEY, bad, &staged, 500).unwrap_err();
         assert!(matches!(e, MailError::BadId), "{bad:?}");
     }
@@ -382,7 +440,9 @@ fn deliver_staged_skips_an_id_already_in_new_or_cur() {
         assert!(!store::deliver_staged(&m, KEY, ULID, &staged, 500).unwrap(), "{s}");
         assert!(!staged.exists(), "{s}");
         assert_eq!(fs::read(file(&m, KEY, s, ULID)).unwrap(), b"old");
-        if s == "cur" { assert!(!file(&m, KEY, "new", ULID).exists()); }
+        if s == "cur" {
+            assert!(!file(&m, KEY, "new", ULID).exists());
+        }
     }
 }
 
@@ -415,7 +475,9 @@ fn deliver_staged_never_overwrites_an_existing_file_in_new() {
 // Review round 1.
 
 /// Sets the modification time of `p` to `t`.
-fn set_mtime(p: &Path, t: SystemTime) { fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap(); }
+fn set_mtime(p: &Path, t: SystemTime) {
+    fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+}
 fn mkfifo(p: &Path) {
     let c = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
@@ -513,9 +575,14 @@ fn a_file_over_8_mib_is_not_listed_or_returned() {
 fn existing_loose_folders_are_set_to_0700() {
     let (_t, m) = setup();
     let all = [m.clone(), m.join(KEY), sub(&m, KEY, "tmp"), sub(&m, KEY, "new"), sub(&m, KEY, "cur")];
-    for d in &all { fs::create_dir_all(d).unwrap(); fs::set_permissions(d, fs::Permissions::from_mode(0o755)).unwrap(); }
+    for d in &all {
+        fs::create_dir_all(d).unwrap();
+        fs::set_permissions(d, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     store::deliver(&m, KEY, "elena", &msg("a", T0), 500).unwrap();
-    for d in &all { assert_eq!(mode(d), 0o700, "{}", d.display()); }
+    for d in &all {
+        assert_eq!(mode(d), 0o700, "{}", d.display());
+    }
 }
 
 #[test]

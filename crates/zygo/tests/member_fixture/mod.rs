@@ -27,13 +27,9 @@ pub fn view(dir: &Path, sid: &str, ws_id: &str, pane: &str) {
     let sd = SessionDir::new(dir.to_path_buf());
     sd.create().unwrap();
     let member = Member { ws_id: ws_id.into(), pane: pane.into(), ..Default::default() };
-    SessionView {
-        session: sid.into(),
-        workspace: Some(ViewWorkspace { member, resume_note: None, ..Default::default() }),
-        ..Default::default()
-    }
-    .save(&sd)
-    .unwrap();
+    SessionView { session: sid.into(), workspace: Some(ViewWorkspace { member, resume_note: None, ..Default::default() }), ..Default::default() }
+        .save(&sd)
+        .unwrap();
 }
 
 /// A record in state `running` whose committed zygo session is `sid`.
@@ -130,9 +126,7 @@ pub fn patching_session_at(sessions: &Path, id: &str, on_patch: fn(&Path)) -> Pa
 
 /// A session folder whose proxy reads each request (head and `content-length` body), then replies with the status
 /// and body that `respond` gives for the folder's `overrides.json` path.
-fn serving_session_at(
-    sessions: &Path, id: &str, respond: impl Fn(&Path) -> (&'static str, &'static str) + Send + 'static,
-) -> PathBuf {
+fn serving_session_at(sessions: &Path, id: &str, respond: impl Fn(&Path) -> (&'static str, &'static str) + Send + 'static) -> PathBuf {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dir = session_at(sessions, id, &format!("http://{}/", l.local_addr().unwrap()));
     let file = dir.join("overrides.json");
@@ -146,16 +140,16 @@ fn serving_session_at(
                 if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                     break;
                 }
-                if let Some((k, v)) = line.split_once(':') && k.eq_ignore_ascii_case("content-length") {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.eq_ignore_ascii_case("content-length")
+                {
                     len = v.trim().parse().unwrap_or(0);
                 }
             }
             let _ = r.read_exact(&mut vec![0; len]);
             let (status, body) = respond(&file);
-            let reply = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            let reply =
+                format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
             let _ = r.get_mut().write_all(reply.as_bytes());
         }
     });

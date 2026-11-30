@@ -92,8 +92,7 @@ fn env_config(cwd: &Path) -> Option<Merged> {
     if let Some(RepoFile::Unread { why }) = m.as_ref().map(|m| &m.repo_file) {
         unread = Some(why.clone());
     }
-    let mut lines: Vec<String> =
-        unread.map(|why| format!(".zygo.toml not read ({why}); user and team levels apply")).into_iter().collect();
+    let mut lines: Vec<String> = unread.map(|why| format!(".zygo.toml not read ({why}); user and team levels apply")).into_iter().collect();
     lines.extend(team);
     lines.extend(m.iter().flat_map(|m| m.warnings.iter().cloned()));
     if !lines.is_empty() && !CONFIG_LINES_SAID.swap(true, Ordering::Relaxed) {
@@ -218,7 +217,9 @@ fn begin(input: &HookInput, ctx: &HookCtx, cwd: &Path) -> anyhow::Result<()> {
     {
         let u = item.unit();
         if args.unit == u || args.unit.starts_with(&format!("{u}:")) {
-            if args.check.is_empty() && let Some(h) = item.check_hint {
+            if args.check.is_empty()
+                && let Some(h) = item.check_hint
+            {
                 args.check = h;
             }
             if args.files.is_empty() {
@@ -316,8 +317,8 @@ fn git_marker(cwd: &Path) -> bool {
     let ceilings: Vec<PathBuf> = std::env::var_os("GIT_CEILING_DIRECTORIES")
         .map(|v| std::env::split_paths(&v).filter_map(|p| p.canonicalize().ok()).collect())
         .unwrap_or_default();
-    let across = std::env::var("GIT_DISCOVERY_ACROSS_FILESYSTEM")
-        .is_ok_and(|v| !matches!(v.to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off"));
+    let across =
+        std::env::var("GIT_DISCOVERY_ACROSS_FILESYSTEM").is_ok_and(|v| !matches!(v.to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off"));
     git_marker_in(cwd, &ceilings, across, &device)
 }
 
@@ -343,9 +344,7 @@ fn git_marker_in(cwd: &Path, ceilings: &[PathBuf], across_fs: bool, dev: &dyn Fn
     start
         .ancestors()
         .enumerate()
-        .take_while(|(i, a)| {
-            *i == 0 || (!ceilings.iter().any(|c| c == a) && (across_fs || home.is_none() || dev(a) == home))
-        })
+        .take_while(|(i, a)| *i == 0 || (!ceilings.iter().any(|c| c == a) && (across_fs || home.is_none() || dev(a) == home)))
         .any(|(_, a)| a.join(".git").exists())
 }
 
@@ -436,8 +435,7 @@ pub fn post_tool_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOu
     let h = call_hash(&tool, &tin);
     // A background command's result is not observed: it is no check run.
     let background = tin.get("run_in_background") == Some(&Value::Bool(true));
-    let failed = input.event.as_deref() == Some("PostToolUseFailure")
-        || input.raw.pointer("/tool_response/interrupted") == Some(&Value::Bool(true));
+    let failed = input.event.as_deref() == Some("PostToolUseFailure") || input.raw.pointer("/tool_response/interrupted") == Some(&Value::Bool(true));
     let edit = if !failed && EDIT_TOOLS.contains(&tool.as_str()) {
         ["file_path", "notebook_path"].iter().find_map(|k| tin.get(k)?.as_str()).map(|p| {
             let p = cwd.join(p);
@@ -594,7 +592,9 @@ impl BeginArgs {
     pub fn parse(v: &Value) -> Result<BeginArgs, String> {
         let unit = v.get("unit").and_then(Value::as_str).ok_or("`unit` must be a string")?;
         if !valid_unit(unit) {
-            return Err(format!("`unit` must be <source>:<id>[:<part>], each 1-48 of [A-Za-z0-9._-] starting alphanumeric, at most 128 bytes: `{unit}`"));
+            return Err(format!(
+                "`unit` must be <source>:<id>[:<part>], each 1-48 of [A-Za-z0-9._-] starting alphanumeric, at most 128 bytes: `{unit}`"
+            ));
         }
         let round = v
             .get("round")
