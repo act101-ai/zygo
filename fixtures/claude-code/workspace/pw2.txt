@@ -1,4 +1,4 @@
-Claude Code 2.1.330
+Claude Code 2.1.332
 2.1 ok SessionStart input has session_id: yes (source startup)
 2.2 ok SessionStart fires again after /clear: yes; source clear; new session_id: yes
 2.4 note the next Stop input after /clear has the new session_id: yes

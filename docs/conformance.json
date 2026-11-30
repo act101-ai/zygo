@@ -9,7 +9,7 @@
     {
       "id": "claude-code",
       "name": "Claude Code",
-      "version": "2.1.328",
+      "version": "2.1.332",
       "supported": true,
       "matrix": {
         "A-1": {

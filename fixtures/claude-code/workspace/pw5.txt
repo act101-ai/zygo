@@ -1,4 +1,4 @@
-Claude Code 2.1.330
+Claude Code 2.1.332
 5.1 ok PreToolUse deny on Agent: PreToolUse inputs 1; SubagentStart inputs 0; subagent requests 0; dispatch blocked: yes
 5.2 ok the next request of the lead (the first one with the tool result, not the prompt-suggestion request) holds the deny reason: yes
 5.3 ok the turn ended after the deny (Stop within 60 s; scripted lead on the mock): yes

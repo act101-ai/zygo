@@ -359,7 +359,7 @@ expect_fail "PC99: evidence path fixtures/codex/empty.json is missing, not a reg
 
 CASE="PW15-bash gets the row checks"
 D=$(mk pw15bash)
-edit "$D/docs/premises.md" 's/^\(| PW15-bash | [^|]* | [^|]* | [^|]* | \)2026-11-23 |/\12026-11-3 |/'
+edit "$D/docs/premises.md" 's/^\(| PW15-bash | [^|]* | [^|]* | [^|]* | \)2026-11-30 |/\12026-11-3 |/'
 [ "$(grep -c '^| PW15-bash | .* | 2026-11-3 |' "$D/docs/premises.md")" -eq 1 ] || fail "planted change did not apply"
 run "$D"
 expect_fail "PW15-bash: date '2026-11-3' is not YYYY-MM-DD"
@@ -449,10 +449,10 @@ expect_fail "PC99: agent 'Cursor' has no header line 'Cursor: <version>' before 
 
 CASE="a header value with extra words"
 D=$(mk hdrwords)
-edit "$D/docs/premises.md" 's/^Claude Code: 2\.1\.328$/Claude Code: 2.1.328 or later/'
-[ "$(grep -cx 'Claude Code: 2\.1\.328 or later' "$D/docs/premises.md")" -eq 1 ] || fail "planted change did not apply"
+edit "$D/docs/premises.md" 's/^Claude Code: 2\.1\.332$/Claude Code: 2.1.332 or later/'
+[ "$(grep -cx 'Claude Code: 2\.1\.332 or later' "$D/docs/premises.md")" -eq 1 ] || fail "planted change did not apply"
 run "$D"
-expect_fail "P1: header 'Claude Code: 2.1.328 or later': header version must be a bare dotted version"
+expect_fail "P1: header 'Claude Code: 2.1.332 or later': header version must be a bare dotted version"
 
 CASE="another table after the Results table"
 D=$(mk table2)
@@ -688,7 +688,7 @@ expect_fail "PC99: evidence path fixtures//codex/pc1.txt $INREPO"
 CASE="a joint agent with no header for the second"
 D=$(mk joint)
 evidence "$D"
-add_row "$D" "$(row PC99 'Claude Code + Cursor' '2.1.328 + 1.0' verified fixtures/codex/pc1.txt)"
+add_row "$D" "$(row PC99 'Claude Code + Cursor' '2.1.332 + 1.0' verified fixtures/codex/pc1.txt)"
 run "$D"
 expect_fail "PC99: agent 'Cursor' $NOHDR"
 

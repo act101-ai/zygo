@@ -41,7 +41,7 @@ cat >"$T/bin/claude" <<'PY'
 import json, os, select, signal, subprocess, sys, termios, time, tty, unicodedata
 a = sys.argv[1:]
 if a == ["--version"]:
-    print(os.environ.get("STUB_CC_VER", "2.1.330") + " (Claude Code)")
+    print(os.environ.get("STUB_CC_VER", "2.1.334") + " (Claude Code)")
     sys.exit(0)
 s = json.load(open(a[a.index("--settings") + 1]))["statusLine"]
 cmd, every = s["command"], s.get("refreshInterval", 2)
@@ -203,7 +203,7 @@ fx_kept() {
 
 # L7: Claude Code below the minimum: exit 1 before any tmux server starts.
 run "$T/l7.out" STUB_CC_VER=2.1.327
-if [ "$rc" -eq 1 ] && grep -q 'the minimum is 2.1.328' "$T/l7.out"; then ok "L7 claude below the minimum"
+if [ "$rc" -eq 1 ] && grep -q 'the minimum is 2.1.332' "$T/l7.out"; then ok "L7 claude below the minimum"
 else no "L7 claude below the minimum" "exit $rc: $(tail -n 2 "$T/l7.out" | tr '\n' '|')"; fi
 clean_after L7 "$rc"
 

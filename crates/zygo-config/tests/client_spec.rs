@@ -12,7 +12,7 @@ fn min_agent_version_reads_the_descriptor() {
     for a in Agent::ALL {
         assert_eq!(min_agent_version(a), Version::parse(a.spec().min_version).unwrap(), "{a}");
     }
-    assert_eq!(min_agent_version("claude-code".parse().unwrap()), Version::new(2, 1, 328));
+    assert_eq!(min_agent_version("claude-code".parse().unwrap()), Version::new(2, 1, 332));
     assert_eq!(min_agent_version("opencode".parse().unwrap()), Version::new(1, 18, 16));
 }
 

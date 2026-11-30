@@ -18,7 +18,7 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(c.verb, "claude");
     assert_eq!(c.config_dir, ".claude");
     assert_eq!(c.install_hint, "zygo: claude not found on PATH; install Claude Code: https://code.claude.com/docs/en/setup");
-    assert_eq!(c.min_version, "2.1.328");
+    assert_eq!(c.min_version, "2.1.332");
     assert_eq!(c.max_version, None);
     assert!(c.supported);
     assert!(c.status_line);
