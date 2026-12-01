@@ -224,21 +224,22 @@ mod tests {
 
     #[test]
     fn registry_shaper_all_has_every_shaper() {
-        // No wildcard arm: a new variant does not compile until it has an arm here, and its arm `Shaper::ALL[9]`
-        // does not compile (index out of bounds) until `ALL` has it.
+        // No wildcard arm: a new variant does not compile until it has an arm here, and then the length check fails
+        // until `ALL` has it. Each index of `ALL` holds the variant of that index, so a duplicate fails.
         let at = |s: Shaper| match s {
-            Shaper::Libtest => Shaper::ALL[0],
-            Shaper::Pytest => Shaper::ALL[1],
-            Shaper::Gotest => Shaper::ALL[2],
-            Shaper::Diff => Shaper::ALL[3],
-            Shaper::Json => Shaper::ALL[4],
-            Shaper::Log => Shaper::ALL[5],
-            Shaper::Dedup => Shaper::ALL[6],
-            Shaper::Clean => Shaper::ALL[7],
-            Shaper::Size => Shaper::ALL[8],
+            Shaper::Libtest => 0,
+            Shaper::Pytest => 1,
+            Shaper::Gotest => 2,
+            Shaper::Diff => 3,
+            Shaper::Json => 4,
+            Shaper::Log => 5,
+            Shaper::Dedup => 6,
+            Shaper::Clean => 7,
+            Shaper::Size => 8,
         };
-        for s in Shaper::ALL {
-            assert_eq!(at(s), s);
+        assert_eq!(Shaper::ALL.len(), 9);
+        for (i, s) in Shaper::ALL.into_iter().enumerate() {
+            assert_eq!(at(s), i, "{s:?}");
         }
     }
 

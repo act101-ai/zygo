@@ -820,7 +820,7 @@ mod tests {
         let src = include_str!("runner.rs");
         let code = &src[..src.find("#[cfg(test)]").expect("a test module")];
         let word = Regex::new(r"\bmatch(es!)?\b").expect("regex");
-        for head in ["pub fn hidden_by(", "fn has_summary(", "fn section(", "pub fn view(", "fn may_have_section(", "fn other_sections("] {
+        for head in ["pub fn hidden_by(", "fn has_summary(", "fn section(", "pub fn view(", "fn may_have_section(", "fn other_sections(", "fn row("] {
             let at = code.find(&format!("\n{head}")).unwrap_or_else(|| panic!("{head}"));
             let body = &code[at + 1..];
             let body = &body[..body.find("\n}\n").unwrap_or_else(|| panic!("the end of {head}"))];
