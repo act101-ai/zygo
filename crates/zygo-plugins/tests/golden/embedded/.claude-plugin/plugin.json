@@ -1,0 +1,5 @@
+{
+  "name": "zygo",
+  "version": "@VERSION@",
+  "description": "zygo commands and the zygo-cli skill"
+}

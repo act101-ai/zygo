@@ -36,7 +36,7 @@ The compare reads raw bytes (`std::fs::read`) and makes no change to them. `.git
 
 ### Steps
 
-- [ ] 1. Create `crates/zygo-plugins/tests/embedded_golden.rs` with a `//!` line (the embedded plugin files against their stored files, HC§6.10; `ZYGO_BLESS=1` writes the stored files again) and these four private helpers. No test in this step.
+- [x] 1. Create `crates/zygo-plugins/tests/embedded_golden.rs` with a `//!` line (the embedded plugin files against their stored files, HC§6.10; `ZYGO_BLESS=1` writes the stored files again) and these four private helpers. No test in this step.
 
   ```rust
   const MANIFEST: &str = ".claude-plugin/plugin.json";
@@ -64,7 +64,7 @@ The compare reads raw bytes (`std::fs::read`) and makes no change to them. `.git
   fn files_below(dir: &Path, prefix: &str, out: &mut Vec<String>);
   ```
 
-- [ ] 2. Add the two tests that prove the compare. They use a sample and a temporary root only, never the stored folder, so a `ZYGO_BLESS=1` run of the target cannot race them. They do not read `ZYGO_BLESS`.
+- [x] 2. Add the two tests that prove the compare. They use a sample and a temporary root only, never the stored folder, so a `ZYGO_BLESS=1` run of the target cannot race them. They do not read `ZYGO_BLESS`.
 
   ```rust
   fn sample() -> Vec<(String, Vec<u8>)> {
@@ -144,7 +144,7 @@ The compare reads raw bytes (`std::fs::read`) and makes no change to them. `.git
   }
   ```
 
-- [ ] 3. Add the test of the stored files. It is the only test of the target that reads `ZYGO_BLESS` (HC§6.12).
+- [x] 3. Add the test of the stored files. It is the only test of the target that reads `ZYGO_BLESS` (HC§6.12).
 
   ```rust
   #[test]
@@ -172,13 +172,13 @@ The compare reads raw bytes (`std::fs::read`) and makes no change to them. `.git
   }
   ```
 
-- [ ] 4. `cargo fmt --all`, then the red step for the stored files: `cargo test --locked -p zygo-plugins --test embedded_golden`. Pass means: `a_changed_byte_fails_the_compare` and `bless_writes_the_golden_again` pass; `embedded_files_match_the_goldens` fails with 21 lines that end in `: missing`, the first `.claude-plugin/plugin.json: missing`; `crates/zygo-plugins/tests/golden` does not exist.
+- [x] 4. `cargo fmt --all`, then the red step for the stored files: `cargo test --locked -p zygo-plugins --test embedded_golden`. Pass means: `a_changed_byte_fails_the_compare` and `bless_writes_the_golden_again` pass; `embedded_files_match_the_goldens` fails with 21 lines that end in `: missing`, the first `.claude-plugin/plugin.json: missing`; `crates/zygo-plugins/tests/golden` does not exist.
 
-- [ ] 5. Write the stored files one time: `ZYGO_BLESS=1 cargo test --locked -p zygo-plugins --test embedded_golden` → `3 passed; 0 failed`. Do not edit a stored file by hand, now or later.
+- [x] 5. Write the stored files one time: `ZYGO_BLESS=1 cargo test --locked -p zygo-plugins --test embedded_golden` → `3 passed; 0 failed`. Do not edit a stored file by hand, now or later.
 
-- [ ] 6. Check the list and the count. `find crates/zygo-plugins/tests/golden/embedded -type f | sort` prints exactly 21 paths: `.claude-plugin/plugin.json`, `skills/zygo-cli/SKILL.md`, and `commands/<name>.md` for each of `compact`, `compact-tool`, `decision`, `down`, `guards`, `help`, `ls`, `mail`, `marketplace`, `plugins`, `profile`, `redaction`, `results`, `statusline`, `status`, `units`, `usage`, `work`, `workspace`. These are the names of `VERB_SPECS` (`crates/zygo-core/src/verbs.rs:20-48`). Against the source folder: `cmp crates/zygo-plugins/embedded/skills/zygo-cli/SKILL.md crates/zygo-plugins/tests/golden/embedded/skills/zygo-cli/SKILL.md` → exit 0; `find crates/zygo-plugins/embedded -type f` prints that one source file only. A different list: stop and report.
+- [x] 6. Check the list and the count. `find crates/zygo-plugins/tests/golden/embedded -type f | sort` prints exactly 21 paths: `.claude-plugin/plugin.json`, `skills/zygo-cli/SKILL.md`, and `commands/<name>.md` for each of `compact`, `compact-tool`, `decision`, `down`, `guards`, `help`, `ls`, `mail`, `marketplace`, `plugins`, `profile`, `redaction`, `results`, `statusline`, `status`, `units`, `usage`, `work`, `workspace`. These are the names of `VERB_SPECS` (`crates/zygo-core/src/verbs.rs:20-48`). Against the source folder: `cmp crates/zygo-plugins/embedded/skills/zygo-cli/SKILL.md crates/zygo-plugins/tests/golden/embedded/skills/zygo-cli/SKILL.md` → exit 0; `find crates/zygo-plugins/embedded -type f` prints that one source file only. A different list: stop and report.
 
-- [ ] 7. Check the content.
+- [x] 7. Check the content.
   - `crates/zygo-plugins/tests/golden/embedded/.claude-plugin/plugin.json` is exactly these 5 lines, with no newline after `}`: `{`, `  "name": "zygo",`, `  "version": "@VERSION@",`, `  "description": "zygo commands and the zygo-cli skill"`, `}`.
   - No machine value (premise 1): `grep -rnE '[0-9]+\.[0-9]+\.[0-9]+|/home/|/tmp/|/Users/|/var/' crates/zygo-plugins/tests/golden/embedded` → no line, exit 1.
   - Line endings: `grep -rlU "$(printf '\r')" crates/zygo-plugins/tests/golden/embedded` → no line; `git add crates/zygo-plugins/tests`; `git ls-files --eol crates/zygo-plugins/tests/golden/embedded` → each of the 21 lines starts with `i/lf` and `w/lf`, none with `i/-text`, `i/crlf` or `i/mixed`.
@@ -186,16 +186,16 @@ The compare reads raw bytes (`std::fs::read`) and makes no change to them. `.git
 
   A value that does not agree: stop and report (see "Premises" and "Binary files and line endings").
 
-- [ ] 8. Compare without bless: `cargo test --locked -p zygo-plugins --test embedded_golden` → `3 passed; 0 failed`; `git status --short crates/zygo-plugins/tests` shows only added files (`A `), no unstaged change.
+- [x] 8. Compare without bless: `cargo test --locked -p zygo-plugins --test embedded_golden` → `3 passed; 0 failed`; `git status --short crates/zygo-plugins/tests` shows only added files (`A `), no unstaged change.
 
-- [ ] 9. Red step on the real stored files (they are staged from step 7). Run the command of step 8 after each change; each time only `embedded_files_match_the_goldens` fails, with exactly the line given.
+- [x] 9. Red step on the real stored files (they are staged from step 7). Run the command of step 8 after each change; each time only `embedded_files_match_the_goldens` fails, with exactly the line given.
   - Change one byte of `crates/zygo-plugins/tests/golden/embedded/commands/down.md` in an editor → `commands/down.md: differs from files()`. `git restore crates/zygo-plugins/tests/golden`.
   - Copy that file to `crates/zygo-plugins/tests/golden/embedded/commands/extra.md` → `commands/extra.md: files() does not give this file`. Delete the copy.
   - Delete `crates/zygo-plugins/tests/golden/embedded/commands/ls.md` → `commands/ls.md: missing`. `git restore crates/zygo-plugins/tests/golden`.
 
   Then `git status --short` shows only added files and no unstaged change, and the command of step 8 passes.
 
-- [ ] 10. Commit the test file and the 21 stored files. `git diff --name-only cbea29165a03c17f562c30c649a2df5886cf1efd HEAD` → only `docs/work/phase5/nodes/HC-3.md`, `crates/zygo-plugins/tests/embedded_golden.rs` and the 21 paths under `crates/zygo-plugins/tests/golden/embedded/`; no path under `crates/*/src`; no `Cargo.toml`, no `Cargo.lock`, no `.gitattributes`.
+- [x] 10. Commit the test file and the 21 stored files. `git diff --name-only cbea29165a03c17f562c30c649a2df5886cf1efd HEAD` → only `docs/work/phase5/nodes/HC-3.md`, `crates/zygo-plugins/tests/embedded_golden.rs` and the 21 paths under `crates/zygo-plugins/tests/golden/embedded/`; no path under `crates/*/src`; no `Cargo.toml`, no `Cargo.lock`, no `.gitattributes`.
 
 - [ ] 11. `cargo fmt --all --check` → exit 0.
 
