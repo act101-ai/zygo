@@ -1,0 +1,643 @@
+//! The data registry of the feature modules (host contract design HC§6.1, lower layer; HC§6.2): the module kind
+//! `Module`, `Module::ALL` and `Module::spec()`, which gives each module's descriptor (`ModuleSpec`), the declaration
+//! types, the order lists (`order`), and `declared`, `owner` and `spec_faults`. `FromStr`, `as_str` and `Display` are
+//! built from the descriptors. Only this folder matches on the kind (HC§6.7 rule 4). The per-module files are private:
+//! their descriptors are reached through `Module::spec()`.
+
+use std::fmt;
+use std::str::FromStr;
+use std::time::Duration;
+
+use crate::client::ClientSpec;
+
+mod base;
+mod compact_tool;
+mod mail;
+mod results;
+mod work_units;
+mod workspace_tool;
+
+pub mod order;
+
+/// A feature module (HC§6.2). The field and its type `Kind` are private to this module, and `PartialEq` and `Eq` are
+/// written by hand, not derived, so `Module` is not structural-match.
+///
+/// Among the constructs the compiler refuses outside this module, four are proved by `compile_fail` blocks below, each
+/// next to a twin that compiles and differs only in that construct (HC§6.11, acceptance item 12): a variant path (pair
+/// 1 proves the refusal for a variant path, `Module::Mail`), a read of the field (`m.0`), a construction (`Module(..)`)
+/// and a constant of type `Module` used as a pattern. The field-read and construction blocks fail because the field or
+/// its type `Kind` is private. The compiler also refuses, with no block here, the tuple-struct pattern `Module(..)`
+/// (E0532), the braced field pattern `Module { 0: _ }` and the braced construction `Module { 0: any() }` (E0451) and a
+/// path into the private `Kind` (E0603).
+///
+/// Rustdoc is the only source of truth for which blocks run: 4 `compile fail` and 5 plain doc-tests here. A doc-comment
+/// edit that changes that count is caught only by the review gate and by CI, which runs the doc-tests.
+///
+/// The compiler does not refuse a value comparison or a read of a module's data: `m == Module::ALL[0]`, the place of a
+/// module in `Module::ALL`, and a read of `as_str()`, the `Debug` text or the `spec()` fields all compile. There is no
+/// public per-module constant. The node review gate is the control for these (HC§6.11). A module comes from
+/// `Module::ALL`, from its id (`FromStr`) or from a value that holds one.
+///
+/// `Module::ALL` holds each module once, in the order of the macro call, and `Debug` prints the kind's name:
+///
+/// ```
+/// use zygo_core::module::Module;
+///
+/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail"]);
+/// assert_eq!(Module::ALL.map(|m| m.as_str().parse::<Module>().unwrap()), Module::ALL);
+/// assert_ne!(Module::ALL[0], Module::ALL[1]);
+/// assert_eq!(
+///     Module::ALL.map(|m| format!("{m:?}")),
+///     ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail"]
+/// );
+/// ```
+///
+/// A variant path does not compile outside this module (E0599: no associated item `Mail`):
+///
+/// ```compile_fail,E0599
+/// use zygo_core::module::Module;
+///
+/// let _ = Module::Mail;
+/// ```
+///
+/// A module taken from `Module::ALL` compiles:
+///
+/// ```
+/// use zygo_core::module::Module;
+///
+/// let _ = Module::ALL[5];
+/// ```
+///
+/// A read of the field does not compile outside this module (E0616: the field or its type `Kind` is private):
+///
+/// ```compile_fail,E0616
+/// use zygo_core::module::Module;
+///
+/// fn is_any(m: Module) -> bool {
+///     match m.0 {
+///         _ => true,
+///     }
+/// }
+///
+/// let _ = is_any(Module::ALL[0]);
+/// ```
+///
+/// The same match on the module compiles:
+///
+/// ```
+/// use zygo_core::module::Module;
+///
+/// fn is_any(m: Module) -> bool {
+///     match m {
+///         _ => true,
+///     }
+/// }
+///
+/// let _ = is_any(Module::ALL[0]);
+/// ```
+///
+/// A construction does not compile outside this module (E0423: the tuple struct has a private field):
+///
+/// ```compile_fail,E0423
+/// use zygo_core::module::Module;
+///
+/// fn any<T>() -> T {
+///     unreachable!()
+/// }
+///
+/// fn _make() -> Module {
+///     Module(any())
+/// }
+/// ```
+///
+/// The same function without the construction compiles:
+///
+/// ```
+/// use zygo_core::module::Module;
+///
+/// fn any<T>() -> T {
+///     unreachable!()
+/// }
+///
+/// fn _make() -> Module {
+///     any()
+/// }
+/// ```
+///
+/// A constant of type `Module` is not a pattern (`Module` does not derive `PartialEq`, so it is not structural-match):
+///
+/// ```compile_fail
+/// use zygo_core::module::Module;
+///
+/// const B: Module = Module::ALL[0];
+/// const X: Module = Module::ALL[1];
+///
+/// fn which(m: Module) -> u8 {
+///     match m {
+///         B => 0,
+///         X => 1,
+///         _ => 2,
+///     }
+/// }
+///
+/// let _ = which(Module::ALL[0]);
+/// ```
+///
+/// The same constants compared with `==` in guards compile:
+///
+/// ```
+/// use zygo_core::module::Module;
+///
+/// const B: Module = Module::ALL[0];
+/// const X: Module = Module::ALL[1];
+///
+/// fn which(m: Module) -> u8 {
+///     match m {
+///         m if m == B => 0,
+///         m if m == X => 1,
+///         _ => 2,
+///     }
+/// }
+///
+/// let _ = which(Module::ALL[0]);
+/// ```
+#[derive(Clone, Copy)]
+pub struct Module(Kind);
+
+/// Compares the private kinds. Written by hand, not derived, so a constant of type `Module` cannot be a pattern.
+impl PartialEq for Module {
+    fn eq(&self, other: &Module) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Module {}
+
+/// Declares the private `enum Kind`, `Module::ALL` and `Module::COUNT` from one list, so `ALL` holds each kind once.
+macro_rules! modules {
+    ($($(#[$m:meta])* $v:ident),+ $(,)?) => {
+        /// The module kinds. Private: the only matches on it are in the `module` folder (HC§6.7 rule 4).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Kind {
+            $($(#[$m])* $v,)+
+        }
+
+        impl Module {
+            /// The number of modules.
+            pub const COUNT: usize = [$(stringify!($v)),+].len();
+            /// Every module, in id order of the macro call.
+            pub const ALL: [Module; Module::COUNT] = [$(Module(Kind::$v)),+];
+        }
+    };
+}
+
+modules! { Base, Results, WorkUnits, CompactTool, WorkspaceTool, Mail }
+
+/// The id of each module of `Module::ALL`, in that order, read from the descriptors when the crate compiles.
+static IDS: [&str; Module::COUNT] = {
+    let mut ids = [""; Module::COUNT];
+    let mut i = 0;
+    while i < Module::COUNT {
+        ids[i] = Module::ALL[i].spec().id;
+        i += 1;
+    }
+    ids
+};
+
+impl Module {
+    /// This module's descriptor.
+    pub const fn spec(self) -> &'static ModuleSpec {
+        match self.0 {
+            Kind::Base => &base::SPEC,
+            Kind::Results => &results::SPEC,
+            Kind::WorkUnits => &work_units::SPEC,
+            Kind::CompactTool => &compact_tool::SPEC,
+            Kind::WorkspaceTool => &workspace_tool::SPEC,
+            Kind::Mail => &mail::SPEC,
+        }
+    }
+
+    /// The position of this module in `ALL`; the exhaustive match makes a new variant name its place.
+    const fn index(self) -> usize {
+        match self.0 {
+            Kind::Base => 0,
+            Kind::Results => 1,
+            Kind::WorkUnits => 2,
+            Kind::CompactTool => 3,
+            Kind::WorkspaceTool => 4,
+            Kind::Mail => 5,
+        }
+    }
+
+    /// The module id (`ModuleSpec::id`).
+    pub fn as_str(&self) -> &'static str {
+        self.spec().id
+    }
+
+    /// The module of `Module::ALL` whose descriptor id is `s`.
+    fn from_id(s: &str) -> Option<Module> {
+        Module::ALL.into_iter().find(|m| m.spec().id == s)
+    }
+}
+
+// Each variant of `ALL` sits at its own index, checked when the crate compiles.
+const _: () = {
+    let mut i = 0;
+    while i < Module::ALL.len() {
+        assert!(Module::ALL[i].index() == i);
+        i += 1;
+    }
+};
+
+/// The kind's name (`Base`, `Results`, `WorkUnits`, `CompactTool`, `WorkspaceTool`, `Mail`).
+impl fmt::Debug for Module {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl fmt::Display for Module {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Module {
+    type Err = anyhow::Error;
+    /// The module of `Module::ALL` whose id is `s`.
+    fn from_str(s: &str) -> anyhow::Result<Self> {
+        match Module::from_id(s) {
+            Some(m) => Ok(m),
+            None => {
+                let (last, rest) = IDS.split_last().expect("at least one module");
+                anyhow::bail!("unknown module `{s}` ({} or {last})", rest.join(", "))
+            }
+        }
+    }
+}
+
+/// The descriptor of one module (HC§6.2): its id, its toggle, its gate and its declarations of each kind.
+#[derive(Debug)]
+pub struct ModuleSpec {
+    /// The module id; for a module with a toggle key, the key (HC-D7).
+    pub id: &'static str,
+    /// How the module is turned on and off (HC§6.2 rule 2).
+    pub toggle: Toggle,
+    /// The gate of the whole module (HC§6.3).
+    pub gate: Gate,
+    /// The MCP tools.
+    pub tools: &'static [Decl],
+    /// The hooks.
+    pub hooks: &'static [HookDecl],
+    /// The setting verbs.
+    pub verbs: &'static [Decl],
+    /// The status line segments.
+    pub segments: &'static [Decl],
+    /// The sentences of the session text.
+    pub sentences: &'static [Decl],
+    /// The `zygo doctor` checks.
+    pub doctor_checks: &'static [Decl],
+    /// The config checks.
+    pub config_checks: &'static [Decl],
+    /// The guards.
+    pub guards: &'static [Decl],
+    /// The usage metrics.
+    pub metrics: &'static [MetricDecl],
+}
+
+/// One declared contribution: its name, unique in its kind, and its gate (HC§6.2).
+#[derive(Debug, Clone, Copy)]
+pub struct Decl {
+    pub name: &'static str,
+    pub gate: Gate,
+}
+
+/// One declared hook. The gate applies at a listing only (HC§6.3); the deadline is recorded, not applied (HC§6.5).
+#[derive(Debug, Clone, Copy)]
+pub struct HookDecl {
+    pub name: &'static str,
+    pub gate: Gate,
+    /// The hook reads its input from stdin (the value of `TABLE`).
+    pub reads_stdin: bool,
+    /// The bound of the hook's run; `None`: no bound.
+    pub deadline: Option<Duration>,
+}
+
+/// One declared usage metric (HC§6.2).
+#[derive(Debug, Clone, Copy)]
+pub struct MetricDecl {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub unit: Unit,
+}
+
+/// The unit of a metric.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Count,
+    Tokens,
+    Usd,
+}
+
+/// When a module or a declaration is active (HC§6.3).
+#[derive(Debug, Clone, Copy)]
+pub struct Gate {
+    /// The clients for which it applies.
+    pub clients: Clients,
+    /// The facts of the launch that it needs.
+    pub needs: &'static [Need],
+    /// The ids of other modules that must be on.
+    pub also: &'static [&'static str],
+    /// When it is listed.
+    pub listed: Listed,
+}
+
+/// The clients of a gate (HC§6.3).
+#[derive(Debug, Clone, Copy)]
+pub enum Clients {
+    /// Each client.
+    All,
+    /// Each client whose descriptor gives true.
+    Fact(fn(&ClientSpec) -> bool),
+}
+
+/// A fact of the launch that a gate needs (HC§6.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    SessionDir,
+    View,
+    Member,
+    PaneMember,
+    Lead,
+}
+
+/// When a gated contribution is listed (HC§6.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listed {
+    WhenActive,
+    WhenSupported,
+}
+
+/// How a module is turned on and off (HC§6.2 rule 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toggle {
+    /// No toggle: the module is always on.
+    Always,
+    /// The `[features]` key of the module.
+    Key(ToggleKey),
+}
+
+/// The `[features]` key of a module and where it can be set (HC§6.2 rule 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToggleKey {
+    /// The `[features]` key.
+    pub key: &'static str,
+    /// The built-in default.
+    pub default: bool,
+    /// A profile can set it.
+    pub profile: bool,
+    /// How the copy in the session view is used.
+    pub view: ViewUse,
+    /// A session override can set it.
+    pub session: bool,
+}
+
+/// How the copy of a toggle in the session view is used (HC§6.2 rule 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewUse {
+    /// The view holds no copy.
+    No,
+    /// The view value replaces the config value.
+    Replaces,
+    /// The config value and the view value must both be on.
+    Both,
+}
+
+/// The open gate: each client, no need, no other module, listed when active.
+const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
+
+/// The tool names that code outside `crates/zygo-mcp/src/tools/` must name (HC§6.11).
+pub mod tools {
+    /// The tool of the `compact_tool` module.
+    pub const COMPACT: &str = "compact";
+    /// The first tool of the `work_units` module.
+    pub const WORK_BEGIN: &str = "work_begin";
+    /// The second tool of the `work_units` module.
+    pub const WORK_VERDICT: &str = "work_verdict";
+}
+
+/// Declares `enum Contribution` and the private `KINDS` from one list, so `KINDS` holds each kind once and a kind
+/// cannot exist outside `KINDS`.
+macro_rules! contributions {
+    ($($v:ident),+ $(,)?) => {
+        /// A kind of contribution that a module declares (HC§6.2).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Contribution {
+            $($v,)+
+        }
+
+        /// Each kind of contribution, in declaration order of `Contribution`.
+        const KINDS: [Contribution; [$(stringify!($v)),+].len()] = [$(Contribution::$v),+];
+    };
+}
+
+contributions! { Tool, Hook, Verb, Segment, Sentence, DoctorCheck, ConfigCheck, Guard, Metric }
+
+impl Contribution {
+    /// The position of this kind in `KINDS`; the exhaustive match makes a new variant name its place.
+    const fn index(self) -> usize {
+        match self {
+            Contribution::Tool => 0,
+            Contribution::Hook => 1,
+            Contribution::Verb => 2,
+            Contribution::Segment => 3,
+            Contribution::Sentence => 4,
+            Contribution::DoctorCheck => 5,
+            Contribution::ConfigCheck => 6,
+            Contribution::Guard => 7,
+            Contribution::Metric => 8,
+        }
+    }
+
+    /// The word of this kind in a fault text.
+    const fn word(self) -> &'static str {
+        match self {
+            Contribution::Tool => "tool",
+            Contribution::Hook => "hook",
+            Contribution::Verb => "verb",
+            Contribution::Segment => "segment",
+            Contribution::Sentence => "sentence",
+            Contribution::DoctorCheck => "doctor check",
+            Contribution::ConfigCheck => "config check",
+            Contribution::Guard => "guard",
+            Contribution::Metric => "metric",
+        }
+    }
+}
+
+// Each kind of `KINDS` sits at its own index, checked when the crate compiles.
+const _: () = {
+    let mut i = 0;
+    while i < KINDS.len() {
+        assert!(KINDS[i].index() == i);
+        i += 1;
+    }
+};
+
+/// The names that `spec` declares of `kind`, in declaration order.
+fn names(spec: &ModuleSpec, kind: Contribution) -> Vec<&'static str> {
+    let decls = |d: &[Decl]| d.iter().map(|d| d.name).collect();
+    match kind {
+        Contribution::Tool => decls(spec.tools),
+        Contribution::Hook => spec.hooks.iter().map(|h| h.name).collect(),
+        Contribution::Verb => decls(spec.verbs),
+        Contribution::Segment => decls(spec.segments),
+        Contribution::Sentence => decls(spec.sentences),
+        Contribution::DoctorCheck => decls(spec.doctor_checks),
+        Contribution::ConfigCheck => decls(spec.config_checks),
+        Contribution::Guard => decls(spec.guards),
+        Contribution::Metric => spec.metrics.iter().map(|m| m.name).collect(),
+    }
+}
+
+/// The name and the gate of each declaration of `kind` in `spec`, in declaration order. A metric has no gate.
+fn gates(spec: &ModuleSpec, kind: Contribution) -> Vec<(&'static str, &Gate)> {
+    let decls = |d: &'static [Decl]| d.iter().map(|d| (d.name, &d.gate)).collect();
+    match kind {
+        Contribution::Tool => decls(spec.tools),
+        Contribution::Hook => spec.hooks.iter().map(|h| (h.name, &h.gate)).collect(),
+        Contribution::Verb => decls(spec.verbs),
+        Contribution::Segment => decls(spec.segments),
+        Contribution::Sentence => decls(spec.sentences),
+        Contribution::DoctorCheck => decls(spec.doctor_checks),
+        Contribution::ConfigCheck => decls(spec.config_checks),
+        Contribution::Guard => decls(spec.guards),
+        Contribution::Metric => Vec::new(),
+    }
+}
+
+/// The declared names of `kind`, in `Module::ALL` order and then in declaration order.
+pub fn declared(kind: Contribution) -> Vec<&'static str> {
+    Module::ALL.iter().flat_map(|m| names(m.spec(), kind)).collect()
+}
+
+/// The module of `Module::ALL` that declares `name` of `kind`.
+pub fn owner(kind: Contribution, name: &str) -> Option<Module> {
+    Module::ALL.into_iter().find(|m| names(m.spec(), kind).contains(&name))
+}
+
+/// Each value of `items` that occurs more than one time, in first-seen order, with its count.
+fn repeats<'a>(items: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, usize)> {
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    for item in items {
+        match seen.iter_mut().find(|(s, _)| *s == item) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((item, 1)),
+        }
+    }
+    seen.into_iter().filter(|(_, n)| *n > 1).collect()
+}
+
+/// The breaches of HC§6.2 rule 5 in `specs`, each text with its kind and its name: a name declared more than one time
+/// in one kind; a module id or a toggle key of more than one module; an `also` entry that is not an id of `specs` or
+/// is the module itself. One name in two kinds is not a fault.
+pub fn spec_faults(specs: &[&ModuleSpec]) -> Vec<String> {
+    let mut faults = Vec::new();
+    for kind in KINDS {
+        let pairs: Vec<(&str, &str)> = specs.iter().flat_map(|s| names(s, kind).into_iter().map(move |n| (n, s.id))).collect();
+        for (name, n) in repeats(pairs.iter().map(|(name, _)| *name)) {
+            let ids: Vec<&str> = pairs.iter().filter(|(x, _)| *x == name).map(|(_, id)| *id).collect();
+            faults.push(format!("{} {name}: declared {n} times ({})", kind.word(), ids.join(", ")));
+        }
+    }
+    for (id, n) in repeats(specs.iter().map(|s| s.id)) {
+        faults.push(format!("module id {id}: {n} modules have this id"));
+    }
+    let keys = specs.iter().filter_map(|s| match s.toggle {
+        Toggle::Key(k) => Some(k.key),
+        Toggle::Always => None,
+    });
+    for (key, n) in repeats(keys) {
+        faults.push(format!("toggle key {key}: {n} modules have this key"));
+    }
+    let ids: Vec<&str> = specs.iter().map(|s| s.id).collect();
+    let also = |faults: &mut Vec<String>, what: &str, id: &str, gate: &Gate| {
+        for x in gate.also {
+            if *x == id {
+                faults.push(format!("{what}: also {x} is the module itself"));
+            } else if !ids.contains(x) {
+                faults.push(format!("{what}: also {x} is not a module id"));
+            }
+        }
+    };
+    for s in specs {
+        also(&mut faults, &format!("module {}", s.id), s.id, &s.gate);
+        for kind in KINDS {
+            for (name, gate) in gates(s, kind) {
+                also(&mut faults, &format!("{} {name} of module {}", kind.word(), s.id), s.id, gate);
+            }
+        }
+    }
+    faults
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_all_holds_each_variant_at_its_index() {
+        fn at(k: Kind) -> usize {
+            match k {
+                Kind::Base => 0,
+                Kind::Results => 1,
+                Kind::WorkUnits => 2,
+                Kind::CompactTool => 3,
+                Kind::WorkspaceTool => 4,
+                Kind::Mail => 5,
+            }
+        }
+        for (i, m) in Module::ALL.iter().enumerate() {
+            assert_eq!(at(m.0), i);
+            assert_eq!(m.index(), i);
+        }
+    }
+
+    #[test]
+    fn module_all_len_is_the_variant_count() {
+        assert_eq!(Module::ALL.len(), Module::COUNT);
+        assert_eq!(Module::COUNT, 6);
+        let mut seen = [false; Module::COUNT];
+        for m in Module::ALL {
+            assert!(!seen[m.index()], "{m:?} seen twice");
+            seen[m.index()] = true;
+        }
+        assert!(seen.iter().all(|s| *s));
+    }
+
+    #[test]
+    fn module_kinds_hold_each_contribution_at_its_index() {
+        fn at(c: Contribution) -> usize {
+            match c {
+                Contribution::Tool => 0,
+                Contribution::Hook => 1,
+                Contribution::Verb => 2,
+                Contribution::Segment => 3,
+                Contribution::Sentence => 4,
+                Contribution::DoctorCheck => 5,
+                Contribution::ConfigCheck => 6,
+                Contribution::Guard => 7,
+                Contribution::Metric => 8,
+            }
+        }
+        assert_eq!(KINDS.len(), 9);
+        let mut seen = [false; 9];
+        for (i, c) in KINDS.iter().enumerate() {
+            assert_eq!(at(*c), i);
+            assert_eq!(c.index(), i);
+            assert!(!seen[c.index()], "{c:?} seen twice");
+            seen[c.index()] = true;
+        }
+        assert!(seen.iter().all(|s| *s));
+    }
+}

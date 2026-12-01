@@ -1,0 +1,367 @@
+//! The module data registry (host contract design HC§6.2): the ids, toggles and declarations of the six descriptors
+//! against the tables of rules 2 and 4, the order lists against the declarations, and the faults of `spec_faults`
+//! (rule 5).
+
+use std::time::Duration;
+
+use zygo_core::module::{
+    declared, order, owner, spec_faults, tools, Clients, Contribution, Decl, Gate, HookDecl, Listed, Module, ModuleSpec, Need, Toggle, ToggleKey,
+    ViewUse,
+};
+use zygo_core::overrides::Overrides;
+use zygo_core::registry::{table_faults, Words};
+use zygo_core::session_view::SessionView;
+use zygo_core::Agent;
+
+fn m(id: &str) -> Module {
+    id.parse().unwrap()
+}
+
+fn specs() -> Vec<&'static ModuleSpec> {
+    Module::ALL.iter().map(|m| m.spec()).collect()
+}
+
+fn names(decls: &[Decl]) -> Vec<&'static str> {
+    decls.iter().map(|d| d.name).collect()
+}
+
+fn hook_names(decls: &[HookDecl]) -> Vec<&'static str> {
+    decls.iter().map(|d| d.name).collect()
+}
+
+/// The gate of a declaration, by kind and name, in the descriptor of `id`.
+fn gate(id: &str, kind: &str, name: &str) -> Gate {
+    let s = m(id).spec();
+    match kind {
+        "tool" => s.tools.iter().find(|d| d.name == name).unwrap().gate,
+        "hook" => s.hooks.iter().find(|d| d.name == name).unwrap().gate,
+        "verb" => s.verbs.iter().find(|d| d.name == name).unwrap().gate,
+        _ => panic!("no kind {kind}"),
+    }
+}
+
+fn hook(name: &str) -> HookDecl {
+    Module::ALL.iter().flat_map(|m| m.spec().hooks.iter()).find(|h| h.name == name).copied().unwrap()
+}
+
+#[test]
+fn module_ids_toggles_and_flags_match_rule_2() {
+    // HC§6.2 rule 2: (id, (key, default, profile, view, session)).
+    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 6] = [
+        ("base", None),
+        ("results", Some(("results", true, true, ViewUse::Replaces, true))),
+        ("work_units", Some(("work_units", true, true, ViewUse::Replaces, true))),
+        ("compact_tool", Some(("compact_tool", true, true, ViewUse::Replaces, false))),
+        ("workspace_tool", Some(("workspace_tool", false, false, ViewUse::No, false))),
+        ("mail", Some(("mail", true, false, ViewUse::Both, false))),
+    ];
+    assert_eq!(Module::COUNT, 6);
+    assert_eq!(Module::ALL.map(|m| m.as_str()), table.map(|(id, _)| id));
+    for (id, row) in table {
+        let want = match row {
+            None => Toggle::Always,
+            Some((key, default, profile, view, session)) => {
+                assert_eq!(key, id, "the toggle key of {id} is its id (HC-D7)");
+                Toggle::Key(ToggleKey { key, default, profile, view, session })
+            }
+        };
+        assert_eq!(m(id).spec().toggle, want, "toggle of {id}");
+    }
+}
+
+#[test]
+fn module_session_flag_is_an_overrides_field() {
+    for module in Module::ALL {
+        let Toggle::Key(k) = module.spec().toggle else { continue };
+        let json = format!("{{\"{}\":false}}", k.key);
+        let read = Overrides::parse(Some(json.as_bytes())) != Overrides::default();
+        assert_eq!(read, k.session, "session flag of {}", k.key);
+    }
+}
+
+#[test]
+fn module_view_use_matches_a_session_view_field() {
+    let view = serde_json::to_value(SessionView::default()).unwrap();
+    for module in Module::ALL {
+        let Toggle::Key(k) = module.spec().toggle else { continue };
+        let field = view.get(k.key).is_some_and(serde_json::Value::is_boolean);
+        assert_eq!(field, k.view != ViewUse::No, "view use of {} against the SessionView field", k.key);
+    }
+}
+
+#[test]
+fn module_id_text_debug_and_parse() {
+    let ids = ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail"];
+    assert_eq!(Module::ALL.map(|m| m.to_string()), ids);
+    assert_eq!(Module::ALL.map(|m| format!("{m:?}")), ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail"]);
+    for (i, id) in ids.iter().enumerate() {
+        assert!(id.parse::<Module>().unwrap() == Module::ALL[i], "{id}");
+    }
+    assert_eq!(
+        "x".parse::<Module>().unwrap_err().to_string(),
+        "unknown module `x` (base, results, work_units, compact_tool, workspace_tool or mail)"
+    );
+}
+
+#[test]
+fn module_declarations_match_rule_4() {
+    // HC§6.2 rule 4: (id, tools, hooks, verbs).
+    let table: [(&str, &[&str], &[&str], &[&str]); 6] = [
+        (
+            "base",
+            &[],
+            &["token", "statusline", "session-start", "role-guard", "prompt", "pre-compact", "guard", "workspace"],
+            &[
+                "help",
+                "status",
+                "usage",
+                "compact",
+                "redaction",
+                "guards",
+                "work",
+                "plugins",
+                "marketplace",
+                "profile",
+                "statusline",
+                "down",
+                "ls",
+                "workspace",
+                "decision",
+            ],
+        ),
+        ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
+        ("work_units", &["work_begin", "work_verdict"], &["work"], &["units"]),
+        ("compact_tool", &["compact"], &[], &["compact-tool"]),
+        ("workspace_tool", &["workspace_down"], &[], &[]),
+        ("mail", &["mail_send", "mail_read", "mail_list"], &[], &["mail"]),
+    ];
+    for (id, tools, hooks, verbs) in table {
+        let s = m(id).spec();
+        assert_eq!(names(s.tools), tools, "tools of {id}");
+        assert_eq!(hook_names(s.hooks), hooks, "hooks of {id}");
+        assert_eq!(names(s.verbs), verbs, "verbs of {id}");
+        assert!(s.segments.is_empty(), "segments of {id}");
+        assert!(s.sentences.is_empty(), "sentences of {id}");
+        assert!(s.doctor_checks.is_empty(), "doctor checks of {id}");
+        assert!(s.config_checks.is_empty(), "config checks of {id}");
+        assert!(s.guards.is_empty(), "guards of {id}");
+        assert!(s.metrics.is_empty(), "metrics of {id}");
+    }
+}
+
+/// Asserts that `g` is the gate with the clients variant `all` (true: `All`), `needs`, no `also` and `listed`.
+fn assert_gate(what: &str, g: Gate, all: bool, needs: &[Need], listed: Listed) {
+    assert_eq!(matches!(g.clients, Clients::All), all, "clients of {what}");
+    assert_eq!(g.needs, needs, "needs of {what}");
+    assert!(g.also.is_empty(), "also of {what}");
+    assert_eq!(g.listed, listed, "listed of {what}");
+}
+
+#[test]
+fn module_gates_match_rule_4() {
+    use Need::*;
+    for module in Module::ALL {
+        assert_gate(&format!("module {module}"), module.spec().gate, true, &[], Listed::WhenActive);
+    }
+    let compact = gate("compact_tool", "tool", "compact");
+    assert_gate("tool compact", compact, false, &[], Listed::WhenActive);
+    let Clients::Fact(f) = compact.clients else { panic!("tool compact: clients is not Fact") };
+    for a in Agent::ALL {
+        assert_eq!(f(a.spec()), a.spec().lists_compact_tool, "compact fact of {a}");
+    }
+    for t in ["result_view", "result_search", "result_tree"] {
+        assert_gate(t, gate("results", "tool", t), true, &[SessionDir], Listed::WhenActive);
+    }
+    for t in ["work_begin", "work_verdict"] {
+        assert_gate(t, gate("work_units", "tool", t), true, &[SessionDir], Listed::WhenActive);
+    }
+    assert_gate("workspace_down", gate("workspace_tool", "tool", "workspace_down"), true, &[SessionDir, View, PaneMember], Listed::WhenActive);
+    for t in ["mail_send", "mail_read", "mail_list"] {
+        assert_gate(t, gate("mail", "tool", t), true, &[SessionDir, View, Member], Listed::WhenActive);
+    }
+    for module in Module::ALL {
+        for h in module.spec().hooks {
+            let (needs, listed): (&[Need], Listed) = match h.name {
+                "trim" => (&[], Listed::WhenSupported),
+                "role-guard" => (&[Lead], Listed::WhenActive),
+                "workspace" => (&[Member], Listed::WhenActive),
+                _ => (&[], Listed::WhenActive),
+            };
+            assert_gate(&format!("hook {}", h.name), h.gate, true, needs, listed);
+        }
+        for v in module.spec().verbs {
+            assert_gate(&format!("verb {}", v.name), v.gate, true, &[], Listed::WhenActive);
+        }
+    }
+}
+
+#[test]
+fn module_hook_stdin_and_deadlines_match_rule_4() {
+    let all = declared(Contribution::Hook);
+    assert_eq!(all.len(), 10);
+    for name in all {
+        let h = hook(name);
+        assert_eq!(h.reads_stdin, !matches!(name, "token" | "statusline"), "reads_stdin of {name}");
+        let deadline = match name {
+            "statusline" => Some(Duration::from_secs(3)),
+            "prompt" | "role-guard" => Some(Duration::from_secs(5)),
+            _ => None,
+        };
+        assert_eq!(h.deadline, deadline, "deadline of {name}");
+    }
+}
+
+#[test]
+fn module_tool_constants_name_their_declarations() {
+    assert_eq!([tools::COMPACT, tools::WORK_BEGIN, tools::WORK_VERDICT], ["compact", "work_begin", "work_verdict"]);
+    assert!(owner(Contribution::Tool, tools::COMPACT) == Some(m("compact_tool")));
+    assert!(owner(Contribution::Tool, tools::WORK_BEGIN) == Some(m("work_units")));
+    assert!(owner(Contribution::Tool, tools::WORK_VERDICT) == Some(m("work_units")));
+}
+
+#[test]
+fn module_order_tools_holds_each_declared_tool_once() {
+    let words = Words { entry: "tool", table: "order::TOOLS", set: "the module registry" };
+    assert_eq!(table_faults(&words, &declared(Contribution::Tool), order::TOOLS), Vec::<String>::new());
+    assert_eq!(
+        order::TOOLS,
+        [
+            "compact",
+            "result_view",
+            "result_search",
+            "result_tree",
+            "work_begin",
+            "work_verdict",
+            "workspace_down",
+            "mail_send",
+            "mail_read",
+            "mail_list",
+        ]
+    );
+}
+
+#[test]
+fn module_order_verbs_holds_each_declared_verb_once() {
+    let words = Words { entry: "verb", table: "order::VERBS", set: "the module registry" };
+    assert_eq!(table_faults(&words, &declared(Contribution::Verb), order::VERBS), Vec::<String>::new());
+}
+
+#[test]
+fn module_declared_and_owner() {
+    assert_eq!(
+        declared(Contribution::Tool),
+        [
+            "result_view",
+            "result_search",
+            "result_tree",
+            "work_begin",
+            "work_verdict",
+            "compact",
+            "workspace_down",
+            "mail_send",
+            "mail_read",
+            "mail_list",
+        ]
+    );
+    assert!(declared(Contribution::Hook).ends_with(&["trim", "work"]));
+    assert!(declared(Contribution::Segment).is_empty());
+    assert!(owner(Contribution::Verb, "units") == Some(m("work_units")));
+    assert!(owner(Contribution::Hook, "units").is_none());
+    assert!(owner(Contribution::Tool, "nothing").is_none());
+}
+
+#[test]
+fn module_spec_faults_of_all_is_empty() {
+    assert_eq!(spec_faults(&specs()), Vec::<String>::new());
+}
+
+const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
+
+static PLANT_COMPACT: ModuleSpec = ModuleSpec {
+    id: "plant",
+    toggle: Toggle::Always,
+    gate: OPEN,
+    tools: &[Decl { name: "compact", gate: OPEN }],
+    hooks: &[],
+    verbs: &[],
+    segments: &[],
+    sentences: &[],
+    doctor_checks: &[],
+    config_checks: &[],
+    guards: &[],
+    metrics: &[],
+};
+
+#[test]
+fn module_spec_faults_reports_a_second_compact() {
+    assert_eq!(spec_faults(&[specs(), vec![&PLANT_COMPACT]].concat()), ["tool compact: declared 2 times (compact_tool, plant)"]);
+}
+
+static PLANT_NO_ID: ModuleSpec = ModuleSpec {
+    id: "plant",
+    toggle: Toggle::Always,
+    gate: Gate { clients: Clients::All, needs: &[], also: &["nothing"], listed: Listed::WhenActive },
+    tools: &[],
+    hooks: &[],
+    verbs: &[Decl { name: "v", gate: Gate { clients: Clients::All, needs: &[], also: &["none"], listed: Listed::WhenActive } }],
+    segments: &[],
+    sentences: &[],
+    doctor_checks: &[],
+    config_checks: &[],
+    guards: &[],
+    metrics: &[],
+};
+
+#[test]
+fn module_spec_faults_reports_an_also_that_is_no_module_id() {
+    assert_eq!(
+        spec_faults(&[specs(), vec![&PLANT_NO_ID]].concat()),
+        ["module plant: also nothing is not a module id", "verb v of module plant: also none is not a module id"]
+    );
+}
+
+static PLANT_SELF: ModuleSpec = ModuleSpec {
+    id: "plant",
+    toggle: Toggle::Always,
+    gate: Gate { clients: Clients::All, needs: &[], also: &["plant"], listed: Listed::WhenActive },
+    tools: &[],
+    hooks: &[],
+    verbs: &[Decl { name: "v", gate: Gate { clients: Clients::All, needs: &[], also: &["plant"], listed: Listed::WhenActive } }],
+    segments: &[],
+    sentences: &[],
+    doctor_checks: &[],
+    config_checks: &[],
+    guards: &[],
+    metrics: &[],
+};
+
+#[test]
+fn module_spec_faults_reports_an_also_that_is_the_module_itself() {
+    assert_eq!(
+        spec_faults(&[specs(), vec![&PLANT_SELF]].concat()),
+        ["module plant: also plant is the module itself", "verb v of module plant: also plant is the module itself"]
+    );
+}
+
+static PLANT_TWINS: ModuleSpec = ModuleSpec {
+    id: "mail",
+    toggle: Toggle::Key(ToggleKey { key: "results", default: true, profile: false, view: ViewUse::No, session: false }),
+    gate: OPEN,
+    tools: &[],
+    hooks: &[],
+    verbs: &[],
+    segments: &[],
+    sentences: &[],
+    doctor_checks: &[],
+    config_checks: &[],
+    guards: &[],
+    metrics: &[],
+};
+
+#[test]
+fn module_spec_faults_reports_a_second_id_and_a_second_toggle_key() {
+    assert_eq!(
+        spec_faults(&[specs(), vec![&PLANT_TWINS]].concat()),
+        ["module id mail: 2 modules have this id", "toggle key results: 2 modules have this key"]
+    );
+}

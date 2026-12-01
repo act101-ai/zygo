@@ -3,6 +3,7 @@ pub mod exit;
 pub mod file_lock;
 pub mod hook;
 pub mod ids;
+pub mod module;
 pub mod overrides;
 pub mod paths;
 pub mod registry;

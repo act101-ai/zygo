@@ -6,14 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| EN-4 | A direct member in the hooks: Stop block in each phase, item 8 tails for each client, HUD phase | NP-1, EN-2 | TODO | implementation | P5-40 |
-| WS-2 | Loadout line: `zygo up` names the loadout and its source on stderr | WS-1, EN-7 | TODO | implementation | P5-42 |
-| HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | TODO | judgment | P5-15 |
-| UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | TODO | judgment | P5-31 |
-| UP-5 | Premise PU1: Claude Code under a zygo launch announces its own updates; its release source | EN-2 | TODO | implementation | P5-32 |
-| FM-8 | The hook table `TABLE` is checked with `table_faults` | HC-6 | TODO | mechanical | P5-16 |
-| NP-2 | The choice at delivery in `deliver_from`: never both navigation plugins, choice lines A and B at launch and in `zygo plugins list`, the `PATH` parameter of `delivered_in`; base-spec §15.2, §15.3, §15.9, O11, item 40a; `docs/install.md`, `README.md` | LQ-2 | TODO | judgment | P5-44 |
-| WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | TODO | judgment | P5-43 |
 | HC-8 | Three tool-name sites read `module::tools`; descriptor fact `ClientSpec.mcp_tool` and `tools::SERVER` | HC-7 | TODO | judgment | P5-29 |
 | UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | TODO | judgment | P5-31 |
 | UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | TODO | judgment | P5-31 |
@@ -113,3 +105,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - (low, EN-7 review 2 L2) `ws forget` continues when the second state read under `lock` fails (`admin.rs:924`); a newer zygo that joins between the two reads and writes a `Newer` state can lose its state and mail. Needs two zygo versions on one host.
 - (low, EN-7 review 2 L3) The T2 test (`tests/down.rs:2793`) does not tell "launcher not live" from "state ended"; a count of `Running` direct records also passes. The two differ only when the sweep is skipped.
 - (low, SL-11 review L4) `plan_report` "one line" refuses `char::is_control` only (D-a); U+2028 and U+2029 (Zl, Zp) pass store and load. Check that the H-C6 escape on print (SL-12 or the render node) handles them.
+- (low, EN-4 plan D-d) Item 8 no-name clause says "others reach you by pane", which is wrong for a direct member (E§9 row 28); the spec gives no direct-member text. Spec gap.
