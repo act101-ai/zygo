@@ -123,12 +123,13 @@ fn enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check() {
                                        // `zygo workspace` with the session environment, and from the folder: the status, with the member.
     for by_env in [Some(std::ffi::OsStr::new(&e.ws_id)), None] {
         let s = admin::status(&p, &root, by_env).unwrap();
-        assert_eq!(s, format!("workspace app: down\n{} claude-code running -", e.key));
+        assert_eq!(s, format!("workspace app: down\n{} claude-code running - direct", e.key));
     }
-    // `zygo ls`: the row, with one running agent, none saved, none detached.
+    // `zygo ls`: the row, with no pane agent, one direct member.
     let rows = admin::list(&p, &no_tmux(t.path()));
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].agents, Some((1, 0, 0)));
+    assert_eq!(rows[0].agents, Some((0, 0, 0)));
+    assert_eq!(rows[0].direct, Some(1));
     // E AU8: no pane launcher is live, so `up`, `down`, `ls`, `attach` and the repair do not see one; `ws forget` does.
     let store = Store::open(&p, &e.ws_id);
     assert_eq!(store.live_launcher(&ws), None);

@@ -138,8 +138,10 @@ pub struct ListRow {
     pub name: String,
     pub main_root: Option<PathBuf>,
     pub state: ListState,
-    /// Running, saved and detached members (D9).
+    /// Running, saved and detached pane members (D9); a direct record is never counted here.
     pub agents: Option<(usize, usize, usize)>,
+    /// The direct members whose launcher is live (E§5.8); `None` for a state that cannot be read.
+    pub direct: Option<usize>,
     /// Attached clients, only for a session of this workspace.
     pub clients: Option<u32>,
     /// Unread messages over all member records (M§9); `None` when the state or a member's maildir cannot be read.
@@ -152,7 +154,9 @@ impl fmt::Display for ListRow {
         let agents = self.agents.map_or_else(|| "-".to_string(), |(r, s, d)| format!("{r}/{s}/{d}"));
         let clients = self.clients.map_or_else(|| "-".to_string(), |n| n.to_string());
         let unread = self.unread.map_or_else(|| "-".to_string(), |n| n.to_string());
-        write!(f, "{}  {root}  {}  agents {agents}  clients {clients}  unread {unread}", esc(&self.name), self.state)
+        // E§5.8: the `direct <n>` column only when a direct member is live, so a row of pane members does not change.
+        let direct = self.direct.filter(|n| *n > 0).map_or_else(String::new, |n| format!("  direct {n}"));
+        write!(f, "{}  {root}  {}  agents {agents}{direct}  clients {clients}  unread {unread}", esc(&self.name), self.state)
     }
 }
 
@@ -265,6 +269,7 @@ fn list_by(paths: &Paths, no_tmux: bool, mux_of: &dyn Fn(&Path) -> Box<dyn Multi
                     main_root: None,
                     state: ListState::Unreadable,
                     agents: None,
+                    direct: None,
                     clients: None,
                     unread: None,
                 });
@@ -299,7 +304,8 @@ fn list_by(paths: &Paths, no_tmux: bool, mux_of: &dyn Fn(&Path) -> Box<dyn Multi
         };
         let mail = mail_dir(paths, &id);
         let unread = ws.members.keys().map(|k| mail_store::unread(&mail, k).ok()).sum::<Option<usize>>();
-        rows.push(ListRow { id, name: ws.name.clone(), main_root: Some(ws.main_root.clone()), state, agents: Some(agents), clients, unread });
+        let direct = Some(store.live_direct(&ws).len());
+        rows.push(ListRow { id, name: ws.name.clone(), main_root: Some(ws.main_root.clone()), state, agents: Some(agents), direct, clients, unread });
     }
     rows
 }
@@ -369,14 +375,16 @@ fn ask(
     }
 }
 
-/// Running, saved and detached members (D9).
+/// Running, saved and detached pane members (D9). A direct record is never counted (E§5.8): `ListRow::direct` counts
+/// the live ones, and a dead one is neither saved nor detached; the sweep removes or ends its record.
 fn agents(store: &Store, ws: &Workspace) -> (usize, usize, usize) {
     let (mut running, mut saved, mut detached) = (0, 0, 0);
     for (key, m) in &ws.members {
+        if m.direct {
+            continue;
+        }
         if member_live(store, ws, key) {
             running += 1;
-        } else if m.direct {
-            // A dead member with no pane is neither saved nor detached; the next enlistment removes its record.
         } else if matches!(m.state, MemberState::Running | MemberState::Resumable) && m.agent_session.is_some() {
             if ws.panes.iter().any(|p| p.key == *key) {
                 saved += 1;
@@ -442,14 +450,21 @@ pub fn status(paths: &Paths, cwd: &Path, zygo_workspace: Option<&OsStr>) -> anyh
     };
     let mut lines = vec![format!("workspace {}: {}", esc(&ws.name), phase_word(ws.phase))];
     let mail = mail_dir(paths, &id);
+    let live = Store::open(paths, &id).live_direct(&ws);
     for (key, m) in &ws.members {
         let session = m.agent_session.as_deref().map_or_else(|| "-".to_string(), esc);
+        // E§5.8: a direct member is `running` while its launcher is live, else `ended`, and is marked ` direct`.
+        let (state, mark) = match (m.direct, live.contains(key)) {
+            (false, _) => (state_word(m.state), ""),
+            (true, true) => ("running", " direct"),
+            (true, false) => ("ended", " direct"),
+        };
         let unread = match mail_store::unread(&mail, key) {
             Ok(0) => String::new(),
             Ok(n) => format!(" unread {n}"),
             Err(_) => " unread -".to_string(),
         };
-        lines.push(format!("{key} {} {} {session}{unread}", m.launch.kind.as_str(), state_word(m.state)));
+        lines.push(format!("{key} {} {state} {session}{mark}{unread}", m.launch.kind.as_str()));
     }
     if ws.members.is_empty() {
         lines.push("no members".to_string());
@@ -800,11 +815,16 @@ fn no_tmux(tmux: &Path) -> bool {
     matches!(Tmux::new(tmux.to_path_buf(), None).version(), Err(MuxError::Spawn { .. }))
 }
 
-/// D15: a live launcher, a socket that fails AU62, the workspace's own session, or a tmux error refuses; FIX-30: the
+/// D15: a live pane launcher, a live direct member (E§5.8), a socket that fails AU62, the workspace's own session, or a tmux error refuses; FIX-30: the
 /// socket of the session check (saved or from `$TMUX`) that fails AU54 refuses with exit 2, right before that call.
 fn check_readable(store: &Store, ws: &Workspace, tmux: &Path, tmux_env: Option<&OsStr>) -> Result<(), ForgetError> {
-    if let Some(key) = store.live_member(ws) {
+    if let Some(key) = store.live_launcher(ws) {
         return Err(ForgetError::Line(format!("zygo: {} has a live agent launcher (pane {key}); it is not forgotten", ws.name)));
+    }
+    let live = store.live_direct(ws);
+    if !live.is_empty() {
+        let (n, keys) = (live.len(), live.join(", "));
+        return Err(ForgetError::Line(format!("zygo: {} has {n} running sessions outside tmux ({keys}); end them first", ws.name)));
     }
     // Round 2 R5: the AU62 check runs also when no tmux can run, as in `check_invalid`.
     if let Some(sock) = &ws.tmux_socket {
@@ -971,6 +991,8 @@ fn rename_run(paths: &Paths, tmux: &Path, workspace: Option<&str>, cwd: &Path, k
         }
         if let Some(m) = c.members.get_mut(key) {
             m.name = Some(new_name.to_string());
+            // E§5.3: a name that the operator gives is not derived; a later enlistment does not take it.
+            m.name_derived = false;
         }
         // A shell pane has no name (`up.rs`, `forget_pane`); only the record is renamed then.
         if let Some(p) = c.panes.iter_mut().find(|p| p.key == key && p.kind != PaneKind::Shell) {
