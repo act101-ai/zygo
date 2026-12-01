@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use zygo_work::lead_edit::{changed_lines, count, lines, Count, Measured};
+use zygo_work::lead_edit::{self, changed_lines, count, lines, Base, Count, Measured};
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
@@ -314,4 +314,149 @@ fn count_binary_file_with_an_attribute_is_one_file_no_lines() {
     fs::write(w.join("text.dat"), [b'a', 0, b'\n', b'b', b'\n']).unwrap();
     fs::write(w.join("bin"), [0u8, 9, 9, 9, b'\n', 7, b'\n']).unwrap();
     assert_eq!(inside(&w.join("a")), c(0, 2));
+}
+
+// ---- the lead edit base (L§6.11) ----
+
+fn base(head: &str, lines: u64, files: u64) -> Base {
+    Base { head: head.into(), lines, files }
+}
+
+#[test]
+fn lead_base_read_gives_none_without_the_object() {
+    let t = TempDir::new().unwrap();
+    let (top, file) = (Path::new("/co/a"), t.path().join("lead-edit-base.json"));
+    assert_eq!(lead_edit::BASE_FILE, "lead-edit-base.json");
+    assert_eq!(lead_edit::read_base(t.path(), top), None, "no file");
+    for text in [
+        "not json",
+        "[]",
+        r#"{"/co/a":{"head":"h","lines":-1,"files":0}}"#,
+        r#"{"/co/a":{"head":"h","lines":1}}"#,
+        r#"{"/co/b":{"head":"h","lines":1,"files":1}}"#,
+    ] {
+        fs::write(&file, text).unwrap();
+        assert_eq!(lead_edit::read_base(t.path(), top), None, "{text}");
+    }
+    fs::write(&file, r#"{"/co/a":{"head":"h","lines":60,"files":6}}"#).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), top), Some(base("h", 60, 6)));
+}
+
+#[test]
+fn lead_base_write_keeps_the_entry_of_a_second_checkout() {
+    let t = TempDir::new().unwrap();
+    let (a, b) = (Path::new("/co/a"), Path::new("/co/b"));
+    lead_edit::write_base(t.path(), a, &base("h1", 60, 6)).unwrap();
+    lead_edit::write_base(t.path(), b, &base("h2", 3, 1)).unwrap();
+    lead_edit::write_base(t.path(), a, &base("h3", 7, 2)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), a), Some(base("h3", 7, 2)));
+    assert_eq!(lead_edit::read_base(t.path(), b), Some(base("h2", 3, 1)));
+    // The form of L§6.11, and no temporary file stays (a new file and a rename).
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(t.path().join("lead-edit-base.json")).unwrap()).unwrap();
+    assert_eq!(v, serde_json::json!({"/co/a": {"head": "h3", "lines": 7, "files": 2}, "/co/b": {"head": "h2", "lines": 3, "files": 1}}));
+    assert_eq!(fs::read_dir(t.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn lead_base_write_replaces_text_that_is_not_the_object() {
+    let t = TempDir::new().unwrap();
+    fs::write(t.path().join("lead-edit-base.json"), "not json").unwrap();
+    lead_edit::write_base(t.path(), Path::new("/co/a"), &base("h", 1, 1)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), Path::new("/co/a")), Some(base("h", 1, 1)));
+}
+
+/// The commit id of `HEAD` in `dir`.
+fn head(dir: &Path) -> String {
+    let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", "HEAD"]).output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn lead_base_checkout_count_gives_top_head_and_count() {
+    let (_t, w) = repo();
+    fs::write(w.join("a"), body(12)).unwrap(); // 2 lines, 1 file
+    fs::write(w.join("new"), body(3)).unwrap(); // 3 lines, 1 file
+    fs::create_dir(w.join("sub")).unwrap();
+    let want = Some((zygo_core::paths::canonical(&w).unwrap(), base(&head(&w), 5, 2)));
+    assert_eq!(lead_edit::checkout_count(&w, far()), Ok(want.clone()));
+    assert_eq!(lead_edit::checkout_count(&w.join("sub"), far()), Ok(want), "the top, not the cwd");
+    // The same count as the guard measures (L§6.2).
+    assert_eq!(inside(&w.join("a")), c(5, 2));
+}
+
+#[test]
+fn lead_base_checkout_count_outside_and_failures() {
+    let t = TempDir::new().unwrap();
+    assert_eq!(lead_edit::checkout_count(t.path(), far()), Ok(None), "in no git work tree");
+    assert_eq!(lead_edit::checkout_count(&t.path().join("missing"), far()), Err("git rev-parse: failed".to_string()));
+    git(t.path(), &["init", "-q", "-b", "main", "w"]);
+    assert_eq!(lead_edit::checkout_count(&t.path().join("w"), far()), Err("git diff: failed".to_string()), "no commit");
+    let (_t2, w) = repo();
+    assert_eq!(lead_edit::checkout_count(&w, Instant::now()), Err("git rev-parse: timed out".to_string()));
+}
+
+/// The text of one entry for `top`, with spaces after it up to `len` bytes: JSON of each length.
+fn padded(top: &str, len: usize) -> String {
+    let entry = format!(r#"{{"{top}":{{"head":"h","lines":1,"files":1}}}}"#);
+    format!("{entry}{}", " ".repeat(len - entry.len()))
+}
+
+#[test]
+fn lead_base_file_above_the_bound_is_no_base() {
+    // 64 KiB is the largest file that is read.
+    let t = TempDir::new().unwrap();
+    let (a, b, file) = (Path::new("/co/a"), Path::new("/co/b"), t.path().join("lead-edit-base.json"));
+    fs::write(&file, padded("/co/b", 64 * 1024)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), b), Some(base("h", 1, 1)), "at the bound");
+    fs::write(&file, padded("/co/b", 64 * 1024 + 1)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), b), None, "above the bound");
+    // A write starts from no entries, as for text that is not the object.
+    lead_edit::write_base(t.path(), a, &base("h2", 2, 2)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), a), Some(base("h2", 2, 2)));
+    assert_eq!(lead_edit::read_base(t.path(), b), None);
+}
+
+#[test]
+fn lead_base_path_that_is_not_a_regular_file_is_no_base() {
+    let t = TempDir::new().unwrap();
+    fs::create_dir(t.path().join("lead-edit-base.json")).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), Path::new("/co/a")), None);
+}
+
+#[test]
+fn lead_base_write_with_a_directory_at_the_path_is_an_error() {
+    // The present result: the rename onto a directory fails, the error goes to the caller, nothing is deleted.
+    let t = TempDir::new().unwrap();
+    let dir = t.path().join("lead-edit-base.json");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("kept"), "x").unwrap();
+    assert!(lead_edit::write_base(t.path(), Path::new("/co/a"), &base("h", 1, 1)).is_err());
+    assert_eq!(fs::read_to_string(dir.join("kept")).unwrap(), "x");
+    assert_eq!(fs::read_dir(t.path()).unwrap().count(), 1, "no temporary file stays");
+}
+
+/// A FIFO at the path is not a base. The open does not wait for a writer, so the read cannot block.
+#[cfg(unix)]
+#[test]
+fn lead_base_fifo_at_the_path_is_no_base() {
+    use std::os::unix::ffi::OsStrExt;
+    let t = TempDir::new().unwrap();
+    let path = std::ffi::CString::new(t.path().join("lead-edit-base.json").as_os_str().as_bytes()).unwrap();
+    // SAFETY: `path` is a NUL-terminated string that lives for the call.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    assert_eq!(lead_edit::read_base(t.path(), Path::new("/co/a")), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn lead_base_symbolic_link_to_a_base_file_is_no_base() {
+    let t = TempDir::new().unwrap();
+    let (real, session) = (t.path().join("real"), t.path().join("s"));
+    fs::create_dir_all(&real).unwrap();
+    fs::create_dir_all(&session).unwrap();
+    lead_edit::write_base(&real, Path::new("/co/a"), &base("h", 1, 1)).unwrap();
+    assert_eq!(lead_edit::read_base(&real, Path::new("/co/a")), Some(base("h", 1, 1)));
+    std::os::unix::fs::symlink(real.join("lead-edit-base.json"), session.join("lead-edit-base.json")).unwrap();
+    assert_eq!(lead_edit::read_base(&session, Path::new("/co/a")), None);
 }

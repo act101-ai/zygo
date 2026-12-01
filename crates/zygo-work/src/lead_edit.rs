@@ -1,7 +1,9 @@
 //! Lead quick edit (`docs/specs/2026-11-30-lead-quick-edit-design.md`, `L§n`): the line measure, the count of a
 //! checkout against its `HEAD` (L§6.2), the size of one edit call (L§6.3) and the decision (L§6.4 steps 2 to 13).
-//! Nothing here changes a file, the index or a git object (L-C2).
+//! Nothing here changes a file of a checkout, the index or a git object (L-C2). [`write_base`] is the one function here
+//! that writes a file (`lead-edit-base.json` in the session directory, L§6.11); the guard does not call it.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -37,6 +39,69 @@ pub const TIMED_OUT: &str = "timed out";
 const NOT_A_REPOSITORY: &str = "not a git repository (or any";
 /// The scan of an `Edit` for its `old_string` checks the deadline each time it has read this many bytes of the file.
 const SCAN_STEP: usize = 64 * 1024;
+
+/// L§6.11: the name of the file in the session directory that holds the base of each checkout.
+pub const BASE_FILE: &str = "lead-edit-base.json";
+
+/// L§6.11: the base of one checkout: the count at the reset, and the `HEAD` commit id that the count was against.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Base {
+    pub head: String,
+    pub lines: u64,
+    pub files: u64,
+}
+
+/// The most bytes of [`BASE_FILE`] that are read. A larger file is no base.
+const BASE_MAX: u64 = 64 * 1024;
+
+/// The entries of [`BASE_FILE`]: the canonical top directory of each checkout and its base. None (no base, the
+/// stricter result) for no file, a path that is not a regular file, a file above [`BASE_MAX`], a file that cannot be
+/// read, or text that is not the object of L§6.11.
+///
+/// The path is opened one time and each test is on the open handle, so a change of the path after the open has no
+/// effect. On Unix the open does not follow a link at the path and does not wait: a FIFO there opens at once, is not a
+/// regular file and is not read. At most [`BASE_MAX`] bytes and one more are read; a file that grew above the bound
+/// after the test of its size is no base.
+fn base_map(file: &Path) -> Option<BTreeMap<String, Base>> {
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = open.open(file).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > BASE_MAX {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(BASE_MAX + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > BASE_MAX {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// L§6.11: the base entry of the checkout `top` in the session directory. None for no file, a path that is not a
+/// regular file, a file above 64 KiB, a file that cannot be read, text that is not the object of L§6.11, or no entry
+/// for `top`. It writes nothing.
+pub fn read_base(session_dir: &Path, top: &Path) -> Option<Base> {
+    base_map(&session_dir.join(BASE_FILE))?.remove(top.to_str()?)
+}
+
+/// L§6.11 "What a reset does" item 3: replaces the entry of `top` and keeps the other entries. A file that is absent,
+/// is above the size bound or holds text that is not the object starts as no entries. The write is a new file and a
+/// rename; a path that is not a regular file (a directory) can make the rename fail, and the error goes to the caller.
+/// The guard does not call this.
+pub fn write_base(session_dir: &Path, top: &Path, base: &Base) -> std::io::Result<()> {
+    let key = top.to_str().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "the top directory is not UTF-8"))?;
+    let file = session_dir.join(BASE_FILE);
+    let mut map = base_map(&file).unwrap_or_default();
+    map.insert(key.to_string(), base.clone());
+    let bytes = serde_json::to_vec(&map).map_err(std::io::Error::other)?;
+    zygo_core::session_dir::write_atomic(&file, &bytes).map_err(std::io::Error::other)
+}
 
 /// L§6.7: `limits.lead_edit_lines` and `limits.lead_edit_files`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +259,21 @@ fn outside(stderr: &[u8]) -> bool {
     !text.contains('\n') && text.contains(NOT_A_REPOSITORY)
 }
 
+/// The call G1 (L§6.2) for the canonical directory `dir`: the canonical top directory of the checkout that holds it.
+/// None is "outside a repository", which is only the result of [`outside`] with no `.git` entry above `dir`; each
+/// other result that is not a top directory is an error with the reason of T3.
+fn top_of(dir: &Path, deadline: Instant) -> Result<Option<PathBuf>, String> {
+    let failed = || git_reason("rev-parse", RunError::Failed);
+    let out = match run_bounded_err(g1(dir), deadline) {
+        Ok(out) => String::from_utf8(out).map_err(|_| failed())?,
+        Err((RunError::Failed, err)) if outside(&err) && !git_entry_above(dir) => return Ok(None),
+        Err((RunError::Failed, _)) => return Err(failed()),
+        Err((e, _)) => return Err(git_reason("rev-parse", e)),
+    };
+    let top = out.lines().next().filter(|l| !l.is_empty()).ok_or_else(failed)?;
+    zygo_core::paths::canonical(Path::new(top)).map(Some).map_err(|_| failed())
+}
+
 /// G1 (L§6.2). A target with a `..` component is a failure before any git call: the nearest ancestor that exists
 /// could be outside the repository that the path names. `dir` is the nearest ancestor directory of `target` that
 /// exists. `Outside` is only the result of [`outside`]; each other result that is not a top directory holding the
@@ -206,14 +286,7 @@ fn locate(target: &Path, deadline: Instant) -> Result<Found, String> {
     let dir = target.ancestors().skip(1).find(|d| d.is_dir()).ok_or(INCOMPLETE)?;
     let rest = target.strip_prefix(dir).map_err(|_| failed())?;
     let dir = zygo_core::paths::canonical(dir).map_err(|_| failed())?;
-    let out = match run_bounded_err(g1(&dir), deadline) {
-        Ok(out) => String::from_utf8(out).map_err(|_| failed())?,
-        Err((RunError::Failed, err)) if outside(&err) && !git_entry_above(&dir) => return Ok(Found::Outside),
-        Err((RunError::Failed, _)) => return Err(failed()),
-        Err((e, _)) => return Err(git_reason("rev-parse", e)),
-    };
-    let top = out.lines().next().filter(|l| !l.is_empty()).ok_or_else(failed)?;
-    let top = zygo_core::paths::canonical(Path::new(top)).map_err(|_| failed())?;
+    let Some(top) = top_of(&dir, deadline)? else { return Ok(Found::Outside) };
     let mut parts: Vec<&str> = Vec::new();
     let below = dir.strip_prefix(&top).map_err(|_| failed())?;
     for part in below.components().chain(rest.components()) {
@@ -232,6 +305,18 @@ fn locate(target: &Path, deadline: Instant) -> Result<Found, String> {
 /// One git call of G2 to G4 through the pinned runner (L-C2): the whole stdout and the exit status.
 fn run(top: &Path, call: &str, args: &[&str], deadline: Instant) -> Result<Ran, String> {
     run_bounded_out(guard_git(top, args), deadline, None).map_err(|e| git_reason(call, e))
+}
+
+/// L§6.11: the commit id of `HEAD` in the checkout `top`. A call that does not exit with 0, or that gives no id, is
+/// `git rev-parse: failed`.
+fn head(top: &Path, deadline: Instant) -> Result<String, String> {
+    let failed = || git_reason("rev-parse", RunError::Failed);
+    let ran = run(top, "rev-parse", &["rev-parse", "HEAD"], deadline)?;
+    if !ran.ok {
+        return Err(failed());
+    }
+    let out = String::from_utf8(ran.out).map_err(|_| failed())?;
+    out.lines().next().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).ok_or_else(failed)
 }
 
 /// G2 (L§6.2): true when git ignores `rel`. Exit 0 is "ignored", exit 1 is "not ignored"; each other exit is a failure.
@@ -387,6 +472,18 @@ pub fn count(target: &Path, deadline: Instant) -> Result<Measured, String> {
     Ok(Measured::Inside(Count { lines: tree.lines(&place.top, deadline)?, files: tree.files() }))
 }
 
+/// L§6.11 "What a reset does" items 1 and 2: the checkout that holds the directory `cwd`: its canonical top directory,
+/// the commit id of its `HEAD` and its count as the guard measures it (G1, G3, G4; no base is taken from it). None
+/// when `cwd` is in no git work tree. The error is the reason of T3 (L§6.6).
+pub fn checkout_count(cwd: &Path, deadline: Instant) -> Result<Option<(PathBuf, Base)>, String> {
+    let dir = zygo_core::paths::canonical(cwd).map_err(|_| git_reason("rev-parse", RunError::Failed))?;
+    let Some(top) = top_of(&dir, deadline)? else { return Ok(None) };
+    let tree = tree(&top, deadline)?;
+    let (lines, files) = (tree.lines(&top, deadline)?, tree.files());
+    let head = head(&top, deadline)?;
+    Ok(Some((top, Base { head, lines, files })))
+}
+
 /// A search for the occurrences of `needle` (not empty) in `hay` that do not overlap, in order (Knuth-Morris-Pratt:
 /// each byte of `hay` is read one time, whatever the two texts are, UTF-8 or not). The clock is asked before the
 /// first byte and then each time [`SCAN_STEP`] more bytes are read.
@@ -510,12 +607,29 @@ fn plain_path(path: &str) -> bool {
 
 /// L§6.4 steps 2 to 13 for one lead call. `tool` is `Edit`, `Write` or `NotebookEdit` (compared without case);
 /// `input` is the tool input; `cwd` is the `cwd` of the hook input, for a relative target; `limit` has no 0 (step 1
-/// is the caller's); `own` holds the folders and files of zygo's own data (step 3b). The call is not applied.
-pub fn decide(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit, own: &[PathBuf], deadline: Instant) -> Decision {
-    decide_in(tool, input, cwd, limit, own, deadline).unwrap_or_else(Decision::NoCount)
+/// is the caller's); `own` holds the folders and files of zygo's own data (step 3b); `session_dir` is the session
+/// directory, which can hold `lead-edit-base.json` (L§6.11), and None is "no base". The call is not applied.
+pub fn decide(
+    tool: &str,
+    input: Option<&Value>,
+    cwd: Option<&str>,
+    limit: Limit,
+    own: &[PathBuf],
+    session_dir: Option<&Path>,
+    deadline: Instant,
+) -> Decision {
+    decide_in(tool, input, cwd, limit, own, session_dir, deadline).unwrap_or_else(Decision::NoCount)
 }
 
-fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit, own: &[PathBuf], deadline: Instant) -> Result<Decision, String> {
+fn decide_in(
+    tool: &str,
+    input: Option<&Value>,
+    cwd: Option<&str>,
+    limit: Limit,
+    own: &[PathBuf],
+    session_dir: Option<&Path>,
+    deadline: Instant,
+) -> Result<Decision, String> {
     let notebook = tool.eq_ignore_ascii_case("NotebookEdit");
     let write = tool.eq_ignore_ascii_case("Write");
     let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
@@ -584,13 +698,18 @@ fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit,
     }
     // Step 10.
     let tree = tree(&place.top, deadline)?;
+    // L§6.11: the base of the checkout, when its entry has the `HEAD` of now. No entry: no git call.
+    let base = match session_dir.and_then(|d| read_base(d, &place.top)) {
+        Some(base) if head(&place.top, deadline)? == base.head => base,
+        _ => Base { head: String::new(), lines: 0, files: 0 },
+    };
     // Step 11: no read of a new file for this result.
-    let files = tree.files() + u64::from(changes && !tree.holds(&place.rel));
+    let files = tree.files().saturating_sub(base.files) + u64::from(changes && !tree.holds(&place.rel));
     if files > u64::from(limit.files) {
         return Ok(Decision::OverFiles { files, limit: limit.files });
     }
     // Step 12.
-    let lines = tree.lines(&place.top, deadline)? + size;
+    let lines = tree.lines(&place.top, deadline)?.saturating_sub(base.lines) + size;
     if lines > u64::from(limit.lines) {
         return Ok(Decision::OverLines { lines, limit: limit.lines });
     }
