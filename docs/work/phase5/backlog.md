@@ -105,3 +105,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - (low, EN-2 plan) Run the live check LC_EN again after EN-7, so that the member name in `zygo workspace` is measured and not only a note.
 - (low, EN-2 plan) `live-mail.sh --en1` has no offline self-test: `scripts/live-selftest.sh` is outside the Files line of EN-2.
 - (low, EN-7 plan Q8) Audit doubt F15: `/zygo:down` from a direct member has no test and no decided behavior.
+- (low, NP-1 review L4) Base-spec item 19a has no single full-launch test (only `act101:act101` selected, a stub `act` on `PATH`, session text names act101); each step has its own test, and the launcher test uses a substitute adapter.
