@@ -27,8 +27,33 @@ pub struct Session {
     pub session_dir: Option<SessionDir>,
 }
 
+/// Sets the process environment that the tools of a session of [`make`] read: `HOME` is `root` and `ZYGO_CONFIG` is
+/// `root/config.toml`, the config file that `make` writes for the same `root`. `mail::tools` loads the config of
+/// `Paths::from_env()` and not that of the `McpCtx` (crates/zygo-mcp/src/tools/mail.rs:51-54).
+///
+/// A test target calls this one time, from one test, before that test builds a kind. The variables are not restored.
+/// Thus `root` must be a directory that lives until the process ends (for example a leaked `TempDir`), so that no
+/// later code of the process sees a `HOME` that is gone.
+pub fn set_env(root: &Path) {
+    // SAFETY: a write of the environment is sound only when no other thread reads or writes it without the lock of
+    // `std::env` at the same time. The target calls this one time, from one test. The other tests of the target read
+    // the environment only through `std::env`, which takes that lock, and they read none of the variables set here.
+    // A later test of the target that reads `HOME` or `ZYGO_CONFIG` must not run beside the test that calls this.
+    // The variables are not restored: `HOME` stays a directory that lives for the whole test and until the process
+    // ends.
+    unsafe {
+        std::env::set_var("HOME", root);
+        std::env::set_var("ZYGO_CONFIG", root.join("config.toml"));
+    }
+}
+
 /// The session of `kind` under `root`: the config file and, for a kind with a session, the session directory with its
 /// `view.json`. A key has the same value in the config and in the view.
+///
+/// The mail tools read the process environment and not the `Session`: `zygo_mcp::tools::build` lists them only when
+/// `HOME` and `ZYGO_CONFIG` give a config that loads, and it must be the config of this `root`. [`set_env`] sets the
+/// two variables. A target calls `set_env` one time, from one test, before that test builds a kind with `make`;
+/// without it a member kind gets the mail tools of the config of the machine, or none.
 pub fn make(kind: &str, agent: Agent, root: &Path) -> Session {
     if !KINDS.contains(&kind) {
         panic!("unknown session kind {kind}");

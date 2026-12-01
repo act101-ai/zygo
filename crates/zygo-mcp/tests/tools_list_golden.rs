@@ -5,7 +5,7 @@ mod session_kinds;
 
 use std::path::Path;
 
-use session_kinds::{golden_names, golden_path, make, Session, KINDS};
+use session_kinds::{golden_names, golden_path, make, set_env, Session, KINDS};
 use zygo_core::Agent;
 use zygo_mcp::McpCtx;
 
@@ -51,17 +51,6 @@ fn files_below(dir: &Path, prefix: &str, out: &mut Vec<String>) {
     }
 }
 
-/// The one place of this target that sets the process environment. `mail::tools` loads the config of
-/// `Paths::from_env()` and not that of the `McpCtx` (crates/zygo-mcp/src/tools/mail.rs:51-54).
-fn set_env(root: &Path) {
-    // SAFETY: only `tools_list_matches_the_goldens` calls this, one time, before it builds a kind. The other
-    // tests of this target read no variable that it sets.
-    unsafe {
-        std::env::set_var("HOME", root);
-        std::env::set_var("ZYGO_CONFIG", root.join("config.toml"));
-    }
-}
-
 /// The full `tools/list` result of the session, pretty-printed, with one newline at the end.
 fn rendered(agent: Agent, s: &Session) -> String {
     let mut warn = Vec::new();
@@ -98,6 +87,15 @@ fn a_changed_byte_fails_the_compare() {
     std::fs::write(&f, &bad).unwrap();
     assert_eq!(problems(d.path(), &got, false), ["opencode/direct.json: differs from the tools/list result"]);
     assert_eq!(std::fs::read(&f).unwrap(), bad);
+    // a removed trailing newline, a truncated file, an empty file, an added trailing byte
+    assert_eq!(good.last(), Some(&b'\n'));
+    let mut longer = good.clone();
+    longer.push(b'\n');
+    for other in [&good[..good.len() - 1], &good[..good.len() / 2], &b""[..], &longer[..]] {
+        std::fs::write(&f, other).unwrap();
+        assert_eq!(problems(d.path(), &got, false), ["opencode/direct.json: differs from the tools/list result"], "{other:?}");
+        assert_eq!(std::fs::read(&f).unwrap(), other);
+    }
     std::fs::remove_file(&f).unwrap();
     assert_eq!(problems(d.path(), &got, false), ["opencode/direct.json: missing"]);
     std::fs::write(&f, &good).unwrap();
@@ -167,7 +165,10 @@ const NAMES: [(&str, &[&str]); 9] = [
 fn tools_list_matches_the_goldens() {
     // HC§6.12: the only test of this target that reads ZYGO_BLESS
     let bless = std::env::var("ZYGO_BLESS").as_deref() == Ok("1");
-    let d = tempfile::tempdir().unwrap();
+    assert_eq!(KINDS.into_iter().collect::<std::collections::BTreeSet<_>>().len(), 9); // 9 kinds, each a different name
+                                                                                       // The one call of this target that sets the process environment. The variables are not restored, so the directory
+                                                                                       // is leaked: `HOME` stays a directory that exists until the process ends.
+    let d: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
     set_env(d.path());
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/tools_list");
     let mut got = Vec::new();
@@ -179,9 +180,17 @@ fn tools_list_matches_the_goldens() {
             got.push((agent, kind, rendered(agent, &s)));
         }
     }
-    assert_eq!(got.len(), Agent::ALL.len() * 9);
     let p = problems(&root, &got, bless);
     assert!(p.is_empty(), "{}", p.join("\n"));
+    // HC§6.10, acceptance item 1: one folder for each client of `Agent::ALL`, with 9 files
+    let mut folders: Vec<String> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    folders.sort();
+    let mut clients: Vec<String> = Agent::ALL.iter().map(|a| a.as_str().to_string()).collect();
+    clients.sort();
+    assert_eq!(folders, clients);
+    for c in &clients {
+        assert_eq!(std::fs::read_dir(root.join(c)).unwrap().count(), 9, "{c}");
+    }
     for (agent, kind, text) in &got {
         let want: Vec<&str> =
             NAMES.iter().find(|(k, _)| k == kind).unwrap().1.iter().copied().filter(|n| *n != "compact" || agent.spec().lists_compact_tool).collect();
