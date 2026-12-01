@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| LQ-1 | Lead edit base: `lead-edit-base.json`, and the guard takes the base from the count | — | DONE | judgment | P5-41; #337, 1dc64877; Acceptance 4 and 10 `lead_base_` tests passed, 0 failed |
 | EN-1 | Enlistment base: `Store::live_direct`, the sweep as a function, the tests of E§11 steps 1 to 3 | — | DONE | implementation | P5-40; #339, f98131ed; Acceptance 3, 23 and 4 `enlist_` tests passed, 0 failed |
 | WS-1 | Pane line: `zygo ws run` says that the pane is now a shell of a workspace | — | DONE | implementation | P5-42; #338, dfb7e487; `cargo test -p zygo --locked` 0 failed, 6 `pane_line_` tests |
 | WS-3 | Premises PW18 and PW19: measurement of a tmux server started through `systemd-run`, and its record | — | DONE | implementation | P5-43; #341, bb25f50d; PW18 verified (`fixtures/tmux/pw18.txt`), PW19 not run; `sh scripts/accept/WS-3.sh` exit 0 |
@@ -301,11 +300,11 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | HC-6 | Module data registry: `Module`, `ModuleSpec`, six descriptors, `order::TOOLS`, `order::VERBS`, `module::tools`, uniqueness, `compile_fail` blocks | HC-5 | DONE | judgment | P5-15; #360, 4f37b45c; Acceptance 26 passed, doc tests 11 plain and 9 compile_fail |
 | SL-11 | Plan report store: `plan-status.json`, write rules, secret result, read rules, the 4 h end, the age | SL-9 | DONE | judgment | P5-7; #359, ce412fac; Acceptance 33 passed |
 | LQ-2 | The slash command `/zygo:lead-edit reset`, and the refusal of its shell form | LQ-1, NP-1, HC-3, HC-4 | DONE | judgment | P5-41; #362, 22fa6926; Acceptance 1326 passed, 0 failed |
-| EN-3 | The direct start: the missing rules and lines of E§5.1, E§5.4, E§5.5, E§7.2, E§8; the tests of E§11 steps 4 and 5 | NP-1, WS-1 | IN-PROGRESS | judgment | P5-40; .worktrees/phase5/EN-3; phase-5--EN-3 |
+| EN-3 | The direct start: the missing rules and lines of E§5.1, E§5.4, E§5.5, E§7.2, E§8; the tests of E§11 steps 4 and 5 | NP-1, WS-1 | DONE | judgment | P5-40; #363, bc5b1157; Acceptance 42 passed, 0 failed |
 | EN-4 | A direct member in the hooks: Stop block in each phase, item 8 tails for each client, HUD phase | NP-1, EN-2 | DONE | implementation | P5-40; #361, 280d08e8; Acceptance 15 passed |
 | WS-2 | Loadout line: `zygo up` names the loadout and its source on stderr | WS-1, EN-7 | IN-PROGRESS | implementation | P5-42; .worktrees/phase5/WS-2; phase-5--WS-2 |
 | HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | IN-PROGRESS | judgment | P5-15; .worktrees/phase5/HC-7; phase-5--HC-7 |
-| UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | TODO | judgment | P5-31 |
+| UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | IN-PROGRESS | judgment | P5-31; .worktrees/phase5/UP-1; phase-5--UP-1 |
 | UP-5 | Premise PU1: Claude Code under a zygo launch announces its own updates; its release source | EN-2 | TODO | implementation | P5-32 |
 | FM-8 | The hook table `TABLE` is checked with `table_faults` | HC-6 | TODO | mechanical | P5-16 |
 | NP-2 | The choice at delivery in `deliver_from`: never both navigation plugins, choice lines A and B at launch and in `zygo plugins list`, the `PATH` parameter of `delivered_in`; base-spec §15.2, §15.3, §15.9, O11, item 40a; `docs/install.md`, `README.md` | LQ-2 | TODO | judgment | P5-44 |
