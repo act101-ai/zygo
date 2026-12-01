@@ -245,3 +245,55 @@ fn tool_calls_insert_into_a_table_with_an_added_column() {
     s.insert_tool_call(&call("S1", "results", "result_view", true, 3, 4)).unwrap();
     assert_eq!(raw_rows(&t.db()), [(4, "S1".to_string(), "results".to_string(), "result_view".to_string(), 1, 3)]);
 }
+
+fn tool_call_ts(db: &Path) -> Vec<i64> {
+    Connection::open(db)
+        .unwrap()
+        .prepare("SELECT ts FROM tool_calls ORDER BY ts")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+}
+
+#[test] // item 25: fixed timestamps far from each cutoff, so no clock margin
+fn tool_calls_prune_deletes_old_rows_and_keeps_new() {
+    const OLD_TS: i64 = 1;
+    const NEW_TS: i64 = 4_102_444_800;
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    s.insert_tool_call(&call("S1", "results", "result_view", true, 5, OLD_TS)).unwrap();
+    s.insert_tool_call(&call("S1", "results", "result_view", true, 5, NEW_TS)).unwrap();
+    s.prune(90).unwrap();
+    assert_eq!(tool_call_ts(&t.db()), [NEW_TS]);
+    s.prune(0).unwrap();
+    assert_eq!(tool_call_ts(&t.db()), [NEW_TS]);
+} // mutation: the `DELETE FROM tool_calls` line removed
+
+#[test] // the cutoff is kept, cutoff - 1 is deleted (`ts < cutoff`, the rule of the other tables)
+fn tool_calls_prune_boundary_with_an_injected_clock() {
+    const NOW: i64 = 1_800_000_000;
+    let cutoff = NOW - 90 * 86_400;
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    for ts in [cutoff - 1, cutoff, NOW] {
+        s.insert_tool_call(&call("S1", "results", "result_view", true, 5, ts)).unwrap();
+        s.insert_request(&req("S1", ts)).unwrap();
+    }
+    s.prune_at(90, NOW).unwrap();
+    assert_eq!(tool_call_ts(&t.db()), [cutoff, NOW]);
+    let req_ts: Vec<i64> = s.requests_for_session("S1").unwrap().into_iter().map(|r| r.ts).collect();
+    assert_eq!(req_ts, [cutoff, NOW]);
+} // mutation: `ts <= ?1` for `tool_calls`
+
+#[test] // decision D3: `prune` deletes from `tool_calls` as from `readbacks`; with no table it fails and deletes nothing
+fn tool_calls_prune_is_all_or_nothing() {
+    let t = Tmp::new();
+    old_db(&t.db());
+    let s = Store::open_bounded(&t.db(), HOOK_DB_BOUND).unwrap();
+    assert!(s.prune(90).is_err());
+    drop(s);
+    assert_eq!(count(&t.db(), "requests"), 1);
+    assert_eq!(count(&t.db(), "trims"), 1);
+}

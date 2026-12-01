@@ -415,15 +415,22 @@ impl Store {
     }
 
     pub fn prune(&self, retain_days: u32) -> Result<()> {
+        self.prune_at(retain_days, time::OffsetDateTime::now_utc().unix_timestamp())
+    }
+
+    /// `prune` with `now` (Unix seconds) in place of the clock read: the test seam of the boundary (HC-C5).
+    #[doc(hidden)]
+    pub fn prune_at(&self, retain_days: u32, now: i64) -> Result<()> {
         if retain_days == 0 {
             return Ok(());
         }
-        let cutoff = time::OffsetDateTime::now_utc().unix_timestamp() - i64::from(retain_days) * 86_400;
+        let cutoff = now - i64::from(retain_days) * 86_400;
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM requests WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM upstream_errors WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM trims WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM readbacks WHERE ts < ?1", [cutoff])?;
+        tx.execute("DELETE FROM tool_calls WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM work_units WHERE began_at < ?1", [cutoff])?;
         tx.commit()?;
         Ok(())
