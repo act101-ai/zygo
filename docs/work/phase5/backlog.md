@@ -105,3 +105,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - (low, EN-7 review 2 L2) `ws forget` continues when the second state read under `lock` fails (`admin.rs:924`); a newer zygo that joins between the two reads and writes a `Newer` state can lose its state and mail. Needs two zygo versions on one host.
 - (low, EN-7 review 2 L3) The T2 test (`tests/down.rs:2793`) does not tell "launcher not live" from "state ended"; a count of `Running` direct records also passes. The two differ only when the sweep is skipped.
 - (low, SL-11 review L4) `plan_report` "one line" refuses `char::is_control` only (D-a); U+2028 and U+2029 (Zl, Zp) pass store and load. Check that the H-C6 escape on print (SL-12 or the render node) handles them.
+- (low, EN-4 plan D-d) Item 8 no-name clause says "others reach you by pane", which is wrong for a direct member (E§9 row 28); the spec gives no direct-member text. Spec gap.
