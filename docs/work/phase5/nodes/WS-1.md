@@ -51,7 +51,7 @@ New symbols of this node (inside the crate only): `member::pane_line`, `member::
 
 **A. The line text (`member.rs`)**
 
-- [ ] 1. In `crates/zygo/src/cmd/member.rs`, in `mod tests`, add these five tests after `exit_lines_are_the_spec_texts`:
+- [x] 1. In `crates/zygo/src/cmd/member.rs`, in `mod tests`, add these five tests after `exit_lines_are_the_spec_texts`:
 
 ```rust
 #[test]
@@ -106,10 +106,10 @@ fn pane_line_is_none_for_a_hand_start() {
 }
 ```
 
-- [ ] 2. Run `cargo test -p zygo --locked --lib pane_line`. Pass means: the build fails with `cannot find function pane_line`.
-- [ ] 3. In `member.rs`, directly after `exit_lines`, add `pub(crate) fn pane_line(kind: Agent, hand: Option<&HandJoin>, exit: Exit, name: &str, session: &str) -> Option<String>`. It is the one decision "print the pane line or not"; each caller prints only what it returns. `hand` is the `hand` field of the `MemberCtx` of the launch: `Some` (a hand start) gives `None`. `Exit::NotStarted` gives `None`. Each other case gives `Some` of the text of "What the node builds", with no newline, `verb(kind)` as `<kind>`, `zygo_core::esc(name)` as `<name>` and `session` as it is. The doc comment names WS§6.1 and W§8.2 step 8.
-- [ ] 4. Run `cargo test -p zygo --locked --lib pane_line`. Pass means: `5 passed; 0 failed`.
-- [ ] 5. Commit: `feat(ws): the text of the pane line (WS-1)`, with the trailers `Zygo-Session` and `Zygo-Work: phase5:WS-1`.
+- [x] 2. Run `cargo test -p zygo --locked --lib pane_line`. Pass means: the build fails with `cannot find function pane_line`.
+- [x] 3. In `member.rs`, directly after `exit_lines`, add `pub(crate) fn pane_line(kind: Agent, hand: Option<&HandJoin>, exit: Exit, name: &str, session: &str) -> Option<String>`. It is the one decision "print the pane line or not"; each caller prints only what it returns. `hand` is the `hand` field of the `MemberCtx` of the launch: `Some` (a hand start) gives `None`. `Exit::NotStarted` gives `None`. Each other case gives `Some` of the text of "What the node builds", with no newline, `verb(kind)` as `<kind>`, `zygo_core::esc(name)` as `<name>` and `session` as it is. The doc comment names WS§6.1 and W§8.2 step 8.
+- [x] 4. Run `cargo test -p zygo --locked --lib pane_line`. Pass means: `5 passed; 0 failed`.
+- [x] 5. Commit: `feat(ws): the text of the pane line (WS-1)`, with the trailers `Zygo-Session` and `Zygo-Work: phase5:WS-1`.
 
 **B. `ws run` prints the line (`member.rs`, `ws.rs`, `workspace_run.rs`)**
 
