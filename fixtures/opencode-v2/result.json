@@ -1502,7 +1502,14 @@
           "/Library/Application Support/opencode/opencode.jsonc"
         ],
         "windows": []
-      }
+      },
+      "notes": [
+        "the managed config is not measured: the run reads only the strings of the executable (no managed or MDM config source, no documentation)",
+        "linux: /etc/opencode/opencode.json is not in the strings as a whole path; the rule adds the file name to the observed folder text",
+        "linux: /etc/opencode/opencode.jsonc is not in the strings as a whole path; the rule adds the file name to the observed folder text",
+        "macos: /Library/Application Support/opencode/opencode.json is not in the strings as a whole path; the rule adds the file name to the observed folder text",
+        "macos: /Library/Application Support/opencode/opencode.jsonc is not in the strings as a whole path; the rule adds the file name to the observed folder text"
+      ]
     },
     "PV8": {
       "result": "holds",
@@ -1535,6 +1542,9 @@
       "version": "2.4.3",
       "evidence": [
         "fixtures/opencode-v2/v-premises/probe-inline-paths.json"
+      ],
+      "unconfirmed": [
+        "the server watches the skill folder: skill.updated not seen after a new file in the skill folder (notes.md, not SKILL.md)"
       ]
     }
   }
