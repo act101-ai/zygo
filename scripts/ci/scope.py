@@ -174,6 +174,9 @@ ALONE_READS = (
     ("fixtures/claude-code/sse", ("zygo-proxy",)),
     ("fixtures/codex", ("zygo-proxy",)),
     ("fixtures/opencode", ("zygo-hooks", "zygo-launch", "zygo-workspace")),
+    # crates/zygo-launch/tests/premise.rs reads result.json and the evidence files that the record names in
+    # v-premises/; the paths come from the record at run time, so the entry is the folder.
+    ("fixtures/opencode-v2", ("zygo-launch",)),
     ("fixtures/shaping", ("zygo-hooks",)),
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),

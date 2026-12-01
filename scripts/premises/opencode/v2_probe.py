@@ -766,7 +766,7 @@ def analyze(run, fx, version, schema_url, date, key, server_pw, dummy):
     put("inline-config-native.json", load(run + "/inline-native.json"), cut=2000)
 
 
-# ---- OC-1: the V premises (V§11 of docs/specs/2026-11-30-opencode-2-design.md) --------------------------
+# ---- OC-1: the V premises (V§11 of the OpenCode 2 design spec) ---------------------------------------------
 # The entry of each id that did not run: the default branch and the more keys of the contract line **Premises**.
 V_DEFAULTS = {
     "PV1": {"branch": "holds"},

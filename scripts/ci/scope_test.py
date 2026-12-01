@@ -1321,10 +1321,10 @@ class OutsideReads(unittest.TestCase):
     def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
         # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the two
         # folders that the sources name in comments only. `premises` takes the whole of fixtures/.
-        for f in ["fixtures/zzz-new/x", "fixtures/opencode-v2/result.json", "fixtures/claude-code-next/a/b.json",
+        for f in ["fixtures/zzz-new/x", "fixtures/claude-code-next/a/b.json",
                   "fixtures/new-file.txt", "fixtures/tmux/pw15.txt", "fixtures/mail-sync/sp1.txt"]:
             self.assertEqual(self.changed(f), {"zygo-scan", "premises"}, f)
-        pr = ["fixtures/opencode-v2/result.json", "scripts/premises/run-opencode-v2.sh", "docs/roadmap/x.md"]
+        pr = ["fixtures/mail-sync/sp1.txt", "scripts/premises/run-opencode-v2.sh", "docs/roadmap/x.md"]
         self.assertEqual(self.changed(*pr), {"zygo-scan", "premises"})
 
     def test_fixture_folder_changes_the_crates_that_read_it(self):
@@ -1351,6 +1351,8 @@ class OutsideReads(unittest.TestCase):
               "zygo-workspace", "zygo-launch", "zygo"}),
             ("fixtures/opencode/help.txt", {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work"}),
+            ("fixtures/opencode-v2/result.json", {"zygo-launch"},
+             {"zygo", "zygo-core", "zygo-config", "zygo-hooks", "zygo-proxy", "zygo-workspace"}),
             ("fixtures/shaping/clean/c/stdout", {"zygo-hooks", "zygo-results"},
              {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-work", "zygo-workspace"}),
         ]
@@ -1362,8 +1364,7 @@ class OutsideReads(unittest.TestCase):
             self.assertEqual(not_changed & got, set(), f)
         # Each tracked top-level folder of fixtures/ has a case here or in the test of the unread folders.
         tracked = {t.split("/")[1] for t in self.tracked if t.startswith("fixtures/") and t.count("/") > 1}
-        # opencode-v2: the OpenCode 2.x premise capture (P5-33); no crate reads it until P5-38.
-        self.assertEqual(tracked - folders, {"tmux", "mail-sync", "opencode-v2"})
+        self.assertEqual(tracked - folders, {"tmux", "mail-sync"})
 
     def test_conformance_reads_each_client_fixtures_folder(self):
         # zygo-core's conformance test checks fixtures/<client id> for each client of `Agent::ALL` (the `id` of each

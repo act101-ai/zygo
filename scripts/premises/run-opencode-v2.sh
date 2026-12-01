@@ -1,6 +1,6 @@
 #!/bin/sh
 # P5-33: the OpenCode premises on OpenCode 2.x (docs/roadmap/phase-5-opencode-2-premises.md).
-# OC-1: the V premises PV1 to PV8 and the three probes of V§11 (docs/specs/2026-11-30-opencode-2-design.md).
+# OC-1: the V premises PV1 to PV8 and the three probes of V§11 (the OpenCode 2 design spec).
 # run-all.sh does not call this script: zygo supports OpenCode 1.x only until the OpenCode 2 track is
 # done, and fixtures/opencode/ stays the 1.x capture.
 #
