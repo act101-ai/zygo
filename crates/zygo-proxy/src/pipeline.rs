@@ -161,43 +161,47 @@ pub const STAGES: &[StageRow] = &[
     StageRow { name: "redaction", make: make_redaction },
 ];
 
-/// Stage 2 is `PassthroughStage` (§12.4), which runs `ResolveStage` outside passthrough.
-#[cfg(feature = "test-hooks")]
-fn make_resolution(d: &StageDeps) -> Arc<dyn Stage> {
-    Arc::new(PassthroughStage::with_test_hosts(d.test_hosts.clone()))
-}
+// Each `make_*` is one body for both builds and names its stage type once (`type S`); the `let s: S` holds the type, so
+// only the choice of constructor depends on `test-hooks` (the `with_…` constructors exist only with it).
 
-#[cfg(not(feature = "test-hooks"))]
+/// Stage 2 is the passthrough stage (§12.4), which runs the resolve stage outside passthrough.
 fn make_resolution(_d: &StageDeps) -> Arc<dyn Stage> {
-    Arc::new(PassthroughStage::new())
+    type S = PassthroughStage;
+    #[cfg(feature = "test-hooks")]
+    let s: S = S::with_test_hosts(_d.test_hosts.clone());
+    #[cfg(not(feature = "test-hooks"))]
+    let s: S = S::new();
+    Arc::new(s)
 }
 
 fn make_meter(_d: &StageDeps) -> Arc<dyn Stage> {
-    Arc::new(WindowStage)
+    type S = WindowStage;
+    let s: S = S {};
+    Arc::new(s)
 }
 
 fn make_cache(_d: &StageDeps) -> Arc<dyn Stage> {
-    Arc::new(CacheStage)
+    type S = CacheStage;
+    let s: S = S {};
+    Arc::new(s)
 }
 
-#[cfg(feature = "test-hooks")]
 fn make_provider(d: &StageDeps) -> Arc<dyn Stage> {
-    Arc::new(ProviderStage::with_test_hosts(d.keys.clone(), d.test_hosts.clone()))
+    type S = ProviderStage;
+    #[cfg(feature = "test-hooks")]
+    let s: S = S::with_test_hosts(d.keys.clone(), d.test_hosts.clone());
+    #[cfg(not(feature = "test-hooks"))]
+    let s: S = S::new(d.keys.clone());
+    Arc::new(s)
 }
 
-#[cfg(not(feature = "test-hooks"))]
-fn make_provider(d: &StageDeps) -> Arc<dyn Stage> {
-    Arc::new(ProviderStage::new(d.keys.clone()))
-}
-
-#[cfg(feature = "test-hooks")]
-fn make_redaction(d: &StageDeps) -> Arc<dyn Stage> {
-    Arc::new(RedactStage::with_limits(d.limits.clone()))
-}
-
-#[cfg(not(feature = "test-hooks"))]
 fn make_redaction(_d: &StageDeps) -> Arc<dyn Stage> {
-    Arc::new(RedactStage::new())
+    type S = RedactStage;
+    #[cfg(feature = "test-hooks")]
+    let s: S = S::with_limits(_d.limits.clone());
+    #[cfg(not(feature = "test-hooks"))]
+    let s: S = S::new();
+    Arc::new(s)
 }
 
 pub struct Pipeline {
@@ -314,6 +318,21 @@ mod tests {
         for (name, p) in &pipelines {
             assert_eq!(p.stages.len(), 5, "{name}");
             assert_eq!(type_names(p), rows, "{name}");
+        }
+    }
+
+    /// The tests run with `test-hooks` only: the release build must make each stage with the same text, so each `make_*`
+    /// is one function that names its stage type once.
+    #[test]
+    fn stages_make_fns_are_one_body_for_both_builds() {
+        let src = include_str!("pipeline.rs");
+        let code = &src[..src.find("\n#[cfg(test)]\nmod tests").expect("test module")];
+        assert_eq!(code.matches("fn make_").count(), STAGES.len(), "one `make_*` per row");
+        let start = code.find("fn make_resolution").expect("make_resolution");
+        let end = code.find("pub struct Pipeline").expect("Pipeline");
+        let rows = &code[start..end];
+        for ty in ["PassthroughStage", "WindowStage", "CacheStage", "ProviderStage", "RedactStage"] {
+            assert_eq!(rows.matches(ty).count(), 1, "{ty} in the `make_*` functions: {rows}");
         }
     }
 
