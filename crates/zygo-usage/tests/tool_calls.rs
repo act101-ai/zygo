@@ -1,7 +1,10 @@
 //! HC-10: the usage store table `tool_calls` (HC§6.9). No test reads the clock or measures elapsed time (item 26).
 
 use rusqlite::Connection;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use zygo_usage::{
     store::{HOOK_DB_BOUND, SCHEMA_VERSION},
     *,
@@ -151,4 +154,94 @@ fn tool_calls_bounded_open_makes_no_table() {
     old_db(&t.db());
     drop(Store::open_bounded(&t.db(), HOOK_DB_BOUND).unwrap());
     assert!(!has_table(&t.db(), "tool_calls"));
+}
+
+fn call(session: &str, module: &str, tool: &str, ok: bool, latency_ms: i64, ts: i64) -> ToolCallRow {
+    ToolCallRow { ts, session: session.into(), module: module.into(), tool: tool.into(), ok, latency_ms }
+}
+
+type RawRow = (i64, String, String, String, i64, i64);
+
+fn raw_rows(db: &Path) -> Vec<RawRow> {
+    Connection::open(db)
+        .unwrap()
+        .prepare("SELECT ts, session, module, tool, ok, latency_ms FROM tool_calls ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+}
+
+#[test]
+fn tool_calls_insert_round_trip() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    s.insert_tool_call(&call("S1", "results", "result_view", true, 12, 100)).unwrap();
+    s.insert_tool_call(&call("S1", "work_units", "work_begin", false, 7, 101)).unwrap();
+    assert_eq!(
+        raw_rows(&t.db()),
+        [
+            (100, "S1".to_string(), "results".to_string(), "result_view".to_string(), 1, 12),
+            (101, "S1".into(), "work_units".into(), "work_begin".into(), 0, 7),
+        ]
+    );
+    for (table, n) in counts(&t.db()) {
+        assert_eq!(n, if table == "tool_calls" { 2 } else { 0 }, "{table}");
+    }
+}
+
+#[test] // HC§6.9: before the launcher's full open, a write fails and is dropped
+fn tool_calls_insert_through_bounded_open_on_an_old_database_fails_and_writes_nothing() {
+    let t = Tmp::new();
+    old_db(&t.db());
+    let before = counts(&t.db());
+    let s = Store::open_bounded(&t.db(), HOOK_DB_BOUND).unwrap();
+    assert!(s.insert_tool_call(&call("S1", "results", "result_view", true, 1, 2)).is_err());
+    drop(s);
+    assert!(!has_table(&t.db(), "tool_calls"));
+    assert_eq!(counts(&t.db()), before);
+}
+
+#[test] // HC-C5, item 26: the bounded write gives an error on a held lock; the test asserts no time
+fn tool_calls_insert_on_a_busy_database_fails_and_writes_nothing() {
+    let t = Tmp::new();
+    drop(Store::open(&t.db()).unwrap());
+    let holder = Connection::open(t.db()).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let s = Store::open_bounded(&t.db(), Duration::ZERO).unwrap();
+    assert!(s.insert_tool_call(&call("S1", "results", "result_view", true, 1, 2)).is_err());
+    holder.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(count(&t.db(), "tool_calls"), 0);
+}
+
+#[test]
+fn tool_calls_two_writers_interleave_with_no_lost_row() {
+    let t = Tmp::new();
+    let a = Store::open(&t.db()).unwrap();
+    let b = Store::open_bounded(&t.db(), HOOK_DB_BOUND).unwrap();
+    for i in 0..50 {
+        a.insert_tool_call(&call("A", "results", "result_view", true, i, i)).unwrap();
+        b.insert_tool_call(&call("B", "results", "result_view", true, i, i)).unwrap();
+    }
+    assert_eq!(count(&t.db(), "tool_calls"), 100);
+    let c = Connection::open(t.db()).unwrap();
+    let pairs: i64 = c.query_row("SELECT count(*) FROM (SELECT DISTINCT session, ts FROM tool_calls)", [], |r| r.get(0)).unwrap();
+    assert_eq!(pairs, 100);
+    for session in ["A", "B"] {
+        for i in 0..50i64 {
+            let n: i64 =
+                c.query_row("SELECT count(*) FROM tool_calls WHERE session = ?1 AND ts = ?2", rusqlite::params![session, i], |r| r.get(0)).unwrap();
+            assert_eq!(n, 1, "{session} {i}");
+        }
+    }
+}
+
+#[test] // HC-C4: a newer additive shape (an added column) does not break the insert, which names its columns
+fn tool_calls_insert_into_a_table_with_an_added_column() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    Connection::open(t.db()).unwrap().execute_batch("ALTER TABLE tool_calls ADD COLUMN extra TEXT").unwrap();
+    s.insert_tool_call(&call("S1", "results", "result_view", true, 3, 4)).unwrap();
+    assert_eq!(raw_rows(&t.db()), [(4, "S1".to_string(), "results".to_string(), "result_view".to_string(), 1, 3)]);
 }

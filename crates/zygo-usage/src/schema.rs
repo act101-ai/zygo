@@ -177,6 +177,23 @@ pub struct ReadbackRow {
     pub bytes: u64,
 }
 
+/// One `tools/call` of a tool that the module registry declares (HC§6.9). Metadata only: no tool input and no reply
+/// (HC-C3). Every timestamp is Unix seconds.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ToolCallRow {
+    /// Unix seconds.
+    pub ts: i64,
+    pub session: String,
+    /// The module id.
+    pub module: String,
+    /// The declared tool name.
+    pub tool: String,
+    /// False for an error reply or a tool failure.
+    pub ok: bool,
+    /// Stored as given; the read clamps it to 0 to [`LATENCY_MS_CAP`] (HC§6.13 (1)).
+    pub latency_ms: i64,
+}
+
 /// One agent's span on a work unit and round. Every timestamp is Unix seconds.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkUnitRow {

@@ -380,6 +380,15 @@ impl Store {
         Ok(())
     }
 
+    /// One `tool_calls` row (HC§6.9). The MCP server writes it through the bounded open; on a store without the table
+    /// (before the launcher's full open), the write is an error and makes no table.
+    pub fn insert_tool_call(&self, r: &ToolCallRow) -> Result<()> {
+        self.conn
+            .prepare_cached("INSERT INTO tool_calls (ts, session, module, tool, ok, latency_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?
+            .execute(rusqlite::params![r.ts, r.session, r.module, r.tool, r.ok, r.latency_ms])?;
+        Ok(())
+    }
+
     pub fn insert_work_unit(&self, u: &WorkUnitRow) -> Result<()> {
         if let Some(v) = u.verdict.as_deref().filter(|v| !VERDICTS.contains(v)) {
             return Err(anyhow!("invalid verdict {v:?}: expected keep, discard or rework"));
