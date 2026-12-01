@@ -272,3 +272,33 @@ impl SessionView {
         write_atomic(&dir.view_json(), &serde_json::to_vec(self)?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Member;
+    use serde_json::json;
+
+    const WS: &str = "0123456789abcdef";
+    const KEY: &str = "kabcdefgh";
+
+    #[test] // E§6: absent means false
+    fn enlist_marker_direct_defaults_false() {
+        let m: Member = serde_json::from_value(json!({"ws_id": WS, "pane": KEY})).unwrap();
+        assert!(!m.direct);
+        assert_eq!(m, Member { ws_id: WS.into(), pane: KEY.into(), ..Member::default() });
+    }
+
+    #[test]
+    fn enlist_marker_direct_round_trips() {
+        let m = Member { ws_id: WS.into(), pane: KEY.into(), name: Some("phase-5".into()), direct: true, ..Member::default() };
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v, json!({"ws_id": WS, "pane": KEY, "name": "phase-5", "direct": true}));
+        assert_eq!(serde_json::from_value::<Member>(v).unwrap(), m);
+    }
+
+    #[test] // a pane member: the bytes are those of a view before the field existed
+    fn enlist_marker_without_direct_is_written_as_before() {
+        let m = Member { ws_id: WS.into(), pane: KEY.into(), name: Some("lead".into()), ..Member::default() };
+        assert_eq!(serde_json::to_string(&m).unwrap(), r#"{"ws_id":"0123456789abcdef","pane":"kabcdefgh","name":"lead"}"#);
+    }
+}

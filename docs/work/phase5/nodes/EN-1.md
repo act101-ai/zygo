@@ -45,7 +45,7 @@ Lead decision (2026-12-01): `join` changes no behavior. It keeps `mail/lock` and
 
 ### Task 1: the view marker (E§11 step 2)
 
-- [ ] 1. In `crates/zygo-core/src/session_view.rs`, add at the end of the file (the file has no test module today, and it is the one `zygo-core` file of the contract):
+- [x] 1. In `crates/zygo-core/src/session_view.rs`, add at the end of the file (the file has no test module today, and it is the one `zygo-core` file of the contract):
 
 ```rust
 #[cfg(test)]
@@ -79,8 +79,8 @@ mod tests {
 }
 ```
 
-- [ ] 2. Run `cargo test -p zygo-core --locked enlist_`. Result: 3 passed. They pass with no code change, because pull request #324 built the field. A test that fails is a finding: stop and report it; do not change the assertion.
-- [ ] 3. Commit: `test(core): the enlist_marker tests of E§11 step 2`.
+- [x] 2. Run `cargo test -p zygo-core --locked enlist_`. Result: 3 passed. They pass with no code change, because pull request #324 built the field. A test that fails is a finding: stop and report it; do not change the assertion.
+- [x] 3. Commit: `test(core): the enlist_marker tests of E§11 step 2`.
 
 ### Task 2: the state fields and `live_direct` (E§11 step 1)
 
