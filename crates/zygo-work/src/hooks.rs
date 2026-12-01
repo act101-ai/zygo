@@ -285,8 +285,8 @@ const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
 /// The navigation tools of the two navigation plugins, act101 and act-lite (§10.5, navigation plugin choice design NP§6.3).
 const NAV_TOOLS: [&str; 4] = ["skeleton", "symbols", "symbols_batch", "repo_outline"];
 /// The MCP server names of the two navigation plugins (NP§6.3), the plugins of `zygo_plugins::select::NAV_PLUGINS`,
-/// which this crate does not depend on.
-const NAV_SERVERS: [&str; 2] = ["act101", "act-lite"];
+/// which this crate does not depend on. The session text names only these plugins (zygo-hooks).
+pub const NAV_SERVERS: [&str; 2] = ["act101", "act-lite"];
 const NAV_KEYS: [&str; 5] = ["path", "file_path", "file", "paths", "files"];
 
 /// A copy of `v` with every object's keys in sorted order.
