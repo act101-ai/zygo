@@ -539,8 +539,8 @@ pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, boun
 
 ### Task 5: the test-edit check and the last checks
 
-- [ ] 23. Run `sh scripts/check-test-edits.sh $(git merge-base HEAD origin/phase-5) docs/work/phase5/nodes/EN-1.md` (`graph.md:134`). Result now: exit 1; the lines are the 6 renames of step 11 and one `literals <file>: <delta>` line for each of `crates/zygo-workspace/tests/enlist.rs` and `crates/zygo-workspace/tests/state.rs`. Another kind of line (`removed`, `ignore`, a changed attribute) is a fault of the work: correct the test file, not the list.
-- [ ] 24. Add at the end of this node file the section `## Test logic edits` with one entry for each line of step 23. The 6 rename entries:
+- [x] 23. Run `sh scripts/check-test-edits.sh $(git merge-base HEAD origin/phase-5) docs/work/phase5/nodes/EN-1.md` (`graph.md:134`). Result now: exit 1; the lines are the 6 renames of step 11 and one `literals <file>: <delta>` line for each of `crates/zygo-workspace/tests/enlist.rs` and `crates/zygo-workspace/tests/state.rs`. Another kind of line (`removed`, `ignore`, a changed attribute) is a fault of the work: correct the test file, not the list.
+- [x] 24. Add at the end of this node file the section `## Test logic edits` with one entry for each line of step 23. The 6 rename entries:
 
 ```
 - renamed crates/zygo-workspace/tests/enlist.rs::enlist_join_creates_the_state_and_a_direct_member -> enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check — the name of E§11 step 3 (Acceptance)
@@ -552,10 +552,10 @@ pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, boun
 ```
 
   For each `literals` line that the check printed, the entry is `- `, then the printed line, then ` — the new tests of E§11 steps 1 and 3; no literal of a test of today is removed`. Each delta must have only `+` parts; a `-` part is a fault of the work. If the check prints a rename in another form, use the printed form.
-- [ ] 25. Run the command of step 23 again. Result: exit 0, no line. Commit: `docs(phase-5): test logic edits of node EN-1`.
-- [ ] 26. Run `cargo fmt --all --check`. Result: exit 0, no output. (When it fails: run `cargo fmt --all`, commit `style: cargo fmt`, run the check again.)
-- [ ] 27. Run `cargo test -p zygo-workspace -p zygo-core --locked enlist_`. Result: 0 failed and nothing ignored. `zygo-core` runs 3 tests (`enlist_marker_…`). `zygo-workspace` runs 26: 4 in `tests/state.rs` (the names of E§11 step 1) and 22 in `tests/enlist.rs` (the 15 names of E§11 step 3, the 6 names of step 20 and the guard test of step 17). Find each of the 22 names of E§11 steps 1, 2 and 3 in the output with ` ... ok`.
-- [ ] 28. Run `cargo test -p zygo-scan --test forbidden_content`. Result: 0 failed.
+- [x] 25. Run the command of step 23 again. Result: exit 0, no line. Commit: `docs(phase-5): test logic edits of node EN-1`.
+- [x] 26. Run `cargo fmt --all --check`. Result: exit 0, no output. (When it fails: run `cargo fmt --all`, commit `style: cargo fmt`, run the check again.)
+- [x] 27. Run `cargo test -p zygo-workspace -p zygo-core --locked enlist_`. Result: 0 failed and nothing ignored. `zygo-core` runs 3 tests (`enlist_marker_…`). `zygo-workspace` runs 26: 4 in `tests/state.rs` (the names of E§11 step 1) and 22 in `tests/enlist.rs` (the 15 names of E§11 step 3, the 6 names of step 20 and the guard test of step 17). Find each of the 22 names of E§11 steps 1, 2 and 3 in the output with ` ... ok`.
+- [x] 28. Run `cargo test -p zygo-scan --test forbidden_content`. Result: 0 failed.
 
 ### Requirement to step
 
@@ -573,3 +573,14 @@ pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, boun
 | Premise; the change-log line | 15 |
 | No wall-clock test; no real `claude`, `opencode`, `tmux` | 17 (`now` and the message time are given; the bound of each held-lock test is zero); the tests of `join` use `no-such-tmux` and a held file lock as the live session |
 | Review focus | No "Review focus" line of `graph.md` names EN-1 (lines 159 and 160 name EN-3, EN-4, EN-6, EN-7) |
+
+## Test logic edits
+
+- renamed crates/zygo-workspace/tests/enlist.rs::enlist_join_creates_the_state_and_a_direct_member -> enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check — the name of E§11 step 3 (Acceptance)
+- renamed crates/zygo-workspace/tests/enlist.rs::enlist_two_sessions_in_one_folder_have_different_names -> enlist_choose_passes_over_a_live_direct_name — the name of E§11 step 3 (Acceptance)
+- renamed crates/zygo-workspace/tests/enlist.rs::enlist_an_explicit_name_is_taken_or_refused -> enlist_choose_refuses_a_held_explicit_name — the name of E§11 step 3 (Acceptance)
+- renamed crates/zygo-workspace/tests/enlist.rs::enlist_a_stale_record_of_a_dead_session_goes_at_the_next_join -> enlist_sweep_removes_a_stale_record_with_no_unread_mail — the name of E§11 step 3 (Acceptance)
+- renamed crates/zygo-workspace/tests/enlist.rs::enlist_a_stale_record_with_unread_mail_stays_ended -> enlist_sweep_keeps_a_stale_record_with_unread_mail_as_ended — the name of E§11 step 3 (Acceptance)
+- renamed crates/zygo-workspace/tests/enlist.rs::enlist_derived_names_are_valid_member_names -> enlist_slug_table — the name of E§11 step 3 (Acceptance)
+- literals crates/zygo-workspace/tests/enlist.rs: +"" x1, +"---" x1, +"0123456789abcdef" x1, +"2026-plan" x1, +"Phase-5" x1, +"a" x2, +"app" x16, +"app-2" x2, +"app-3" x1, +"b" x1, +"edge" x2, +"elena" x2, +"fedcba9876543210" x1, +"kaaaaaaab" x7, +"kaaaaaaac" x4, +"kaaaaaaad" x2, +"kaaaaaa{}{}" x1, +"kept" x2, +"lead" x1, +"mail" x1, +"mail/lock" x2, +"my repo" x1, +"my-repo" x1, +"none" x1, +"old" x3, +"phase-5" x1, +"s" x1, +"seed" x2, +"session" x1, +"src" x5, +"the body" x1, +"w-2026-plan" x1, +"zygo-app" x1, +"{}" x1, +"{}-{}" x1, +0 x2, +1 x7, +101 x1, +1_700_000_000 x1, +2 x2, +26 x2, +31 x2, +5 x1, +8 x1, +b'a' x2 — the new tests of E§11 steps 1 and 3; no literal of a test of today is removed
+- literals crates/zygo-workspace/tests/state.rs: +".." x1, +"01DEAD" x3, +"01LIVE" x7, +"auto_enlisted" x2, +"claude-code" x3, +"direct" x2, +"kaaaaaaaa" x4, +"kbbbbbbbb" x3, +"kccccccca" x1, +"kddddddda" x2, +"kind" x1, +"launch" x1, +"members" x5, +"name_derived" x2, +"pid" x1, +"running" x1, +"state" x1, +"t" x1, +"token" x1 — the new tests of E§11 steps 1 and 3; no literal of a test of today is removed
