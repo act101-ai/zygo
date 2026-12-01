@@ -225,16 +225,7 @@ OpenCode has no output style (premise PP2). The OpenCode delivery reads only `sk
 | PS-D12 | `zygo marketplace add` lists an external plugin and does not enable it; `zygo plugins enable` does | author |
 | PS-D13 | No `outputStyles` manifest key, no style key in a repository file, no verb for the key | author |
 
-**Note to PS-D10: the name of the marketplace file (lead, 2026-12-01).** This is not a change of zygo. The marketplace file of `act101-ai/act101` gets its `name` changed from `act101-marketplace` to `act101`, in a pull request on that repository. Claude Code's own id of the plugin then becomes `structured-dialog@act101`. The ids of zygo do not change: zygo takes the marketplace part from the `[[marketplace]] name` of its config, which is `act101` for the built-in entry (`crates/zygo-config/data/marketplace.toml:3`), and not from the marketplace file. The uses of the string `act101-marketplace` in the zygo repository (read 2026-12-01):
-
-| Place | Kind | Action |
-|---|---|---|
-| `fixtures/act101-marketplace/tree/.claude-plugin/marketplace.json:3` | data: the copy of the marketplace file at the pinned commit, written by `scripts/pin-builtin-marketplace.sh` | none; the next pin move writes the new name |
-| The folder name `fixtures/act101-marketplace` (`scripts/pin-builtin-marketplace.sh:60`, `scripts/ci/scope.py:168`, `scripts/ci/scope_test.py:1335`, `crates/zygo-plugins/tests/builtin.rs:442`, `:718`) | a folder name of zygo, not the marketplace name | none |
-| The `zygo doctor` line `also installed in Claude Code as <key>` (`crates/zygo/src/cmd/doctor.rs:436-437`) | data: `<key>` is read from Claude Code's `installed_plugins.json` | none |
-| `fixtures/claude-code/live/doctor-default.txt`, `doctor-custom-dir.txt`, `installed_plugins.json`; `docs/live-checks.md:670` | data: the record of the live check N35-D of 2026-11-19 | none; a new run of the check writes new records |
-| `scripts/premises/live-doctor.sh:3`, `:13`, `:22` | a literal: the script installs `act-lite@act101-marketplace` and expects that key in the doctor line | the selection part of the row (node PS-3) changes the three places to `act-lite@act101`, when the default branch of `act101-ai/act101` has the new name at that time; else the script stays, and the node file says so |
-| `docs/specs/2026-11-30-status-line-design.md`, `docs/work/phase5/nodes/SL-9.md` | text of another row | not a file of this row |
+The marketplace file of `act101-ai/act101` keeps the name `act101-marketplace`; zygo's ids use zygo's own marketplace name `act101` (`crates/zygo-config/data/marketplace.toml:3`). A rename was made and rolled back on 2026-12-01 (operator).
 
 ## 8. Alternatives considered and rejected
 
@@ -267,7 +258,6 @@ OpenCode has no output style (premise PP2). The OpenCode delivery reads only `sk
 | `crates/zygo-launch/src/adapter.rs` | PS§6.6, PS§6.7 | the choice in `snapshot_delivery`; the one line of `converted_delivery` |
 | `crates/zygo-launch/src/client/claude_code/mod.rs` | PS§6.6 | `outputStyle` in the settings file |
 | `crates/zygo/src/cmd/doctor.rs` | PS§6.8 | the style lines |
-| `scripts/premises/live-doctor.sh` | note to PS-D10 | the plugin key with the new marketplace name |
 | `crates/zygo-plugins/tests/sync_external.rs` (new), `tests/style.rs` (new), `tests/check.rs`, `tests/sync.rs`, `tests/snapshot.rs`, `tests/marketplace.rs`, `tests/common/mod.rs`; `crates/zygo-launch/tests/output_style.rs` (new), `claude_code.rs`; `crates/zygo-config/tests/profile.rs`, `config_layers.rs`; `crates/zygo/src/cmd/plugins.rs` (its tests); `crates/zygo/tests/usage_doctor.rs` | PS§13 | new tests; each expected `plugins list` row gets `styles:`; each struct literal with a new field |
 | `scripts/premises/run-PP1.sh` (new), `fixtures/claude-code/pp1/` (new), `scripts/check-premises.sh`, `docs/premises.md` | PS§11 | the measurement and the record of PP1 |
 | `docs/conformance/capabilities.toml`, `claude-code.toml`, `opencode.toml`, `docs/conformance.md`, `docs/conformance.json` | PS§12 | criterion A-11.3 |
@@ -368,10 +358,11 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 - **Two machines can hold two commits of one external plugin**, when the entry has no `sha` and the machines synced at different times. Each machine approved the bytes that it has. A team approval names one digest; a machine with another commit prints the `code needs approval` line and delivers nothing.
 - **More approvals.** Each external plugin and each plugin with a style needs one `zygo plugins approve` for each new digest, also when it holds only text.
 - **The `plugins list` row gets a field.** A script that reads the row by position changes. The field order of the fields of today does not change.
-- **The same plugin in the user's own Claude Code config.** The operator has `structured-dialog@act101-marketplace` installed there (`structured-dialog@act101` after the change of the note to PS-D10); a zygo session would then load the plugin two times. `zygo doctor` reports this today, and this design does not change it.
+- **The same plugin in the user's own Claude Code config.** The operator has `structured-dialog@act101-marketplace` installed there; a zygo session would then load the plugin two times. `zygo doctor` reports this today, and this design does not change it.
 - **Shared files with P5-44.** `select.rs`, `snapshot.rs` and the base spec change in both rows; the work graph puts the rows in an order.
 
 ## Change log
 
 - 2026-12-01: first text.
 - 2026-12-01: PS-D10 decided (lead; the operator gave the choice to the author): the short form `<marketplace>:<plugin>` for a plugin with one style, the long form for more; the two short-form lines in PS§6.6; acceptance items 25 to 27; the note on the name of the marketplace file, with each use of the old name in the repository.
+- 2026-12-01 (operator): the rename of the marketplace file of `act101-ai/act101` to `act101` is rolled back. The note to PS-D10 on that rename is removed, and its place holds one line; the row `scripts/premises/live-doctor.sh` of PS§9 is removed; PS-D10 does not change.

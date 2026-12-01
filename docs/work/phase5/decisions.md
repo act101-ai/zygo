@@ -1,0 +1,857 @@
+# Phase 5 work graph: decisions
+
+This file is the record that stays after the graph closes (`CLAUDE.md` "Work graphs"). It holds the decisions that made `docs/work/phase5/graph.md`, the edges that the integrator added, the coverage of the specs, the author's calls of the planners, and the doubts that are open.
+
+Seven planners wrote the 103 node contracts, one planner for each fragment: HC (host contract), OC (OpenCode 2), WS (prefixes WS, UP, EN, LQ, REL), SL (status line), FM (feature modules), NP (navigation plugin choice), PS (plugin sources). One integrator joined them on 2026-12-01.
+
+## 1. Decisions of the lead and of the operator
+
+D1 to D18: lead, 2026-12-01. D19: operator, 2026-12-01.
+
+- **D1 (lead, 2026-12-01).** The program directory is `docs/work/phase5/`. The goal: build all open Phase 5 rows for release 0.5.1. The authority: the specs that the fragments name (host contract, OpenCode 2, status line, feature modules, workspace slice, client model K§6.5, auto-enlistment, lead quick edit L§6.11, navigation plugin choice, plugin sources) and the roadmap.
+- **D2 (lead, 2026-12-01).** Run line: `parallel=3 · worktrees=.worktrees/phase5/ · disk-per-node=—`. `.worktrees/` is ignored at `.gitignore:2`.
+- **D3 (lead, 2026-12-01).** Workflows, each from `docs/roadmap/phase-5.md` "Plan of work": the review gate per node of up to 3 rounds with the P3-8 disposition rule (item 3); each node in its own pull request into the rendezvous branch `phase-5`, merged by the lead after its gate and green CI (item 4); `phase-5` reaches `main` only on the operator's word (item 4); the pull requests of WS nodes hold `Refs #28` and no closing keyword (item 9); the release is 0.5.1 and closes issue #28 (items 9, 10).
+- **D4 (lead, 2026-12-01).** Each roadmap row id that a planner wrote as a placeholder in a Depends cell, and each prefix placeholder in a Consumes line, is resolved to a node id (the rows below are the placeholders). `P5-10` → FM-4; `P5-12` → FM-5; `P5-18` → FM-14; `P5-28` → FM-30; `P5-35` → OC-6 (the whole plugin) or OC-5 (wiring and tool hooks only); a working `zygo opencode` → OC-9; `P5-38` → OC-9 or OC-10; `P5-31` → the UP node that produces the consumed name; `P5-44` → NP-2, or NP-1 when only its names are consumed; `P5-1` → SL-1; `P5-8` → SL-14; `P5-40` → the last EN node; `P5-41` → LQ-2; `P5-42` and `P5-43` → the WS node that changes the shared file. A consumed name that no node produces is corrected in the producer or in the consumer.
+- **D5 (lead, 2026-12-01).** `plan_status`: the tool contract (FM-4) is before SL-12; `plan_status` is born as a module contribution; FM-5 does not migrate it. SL-12 consumes `ToolDecl`, `HookCall`, `ToolGroup` and `TOOLS` from the FM nodes that produce them. SL-D11 puts `plan_status` in `work_units` first, and FM-26 (module `plan`) moves it at P5-28; thus FM-26 depends on SL-12, SL-13 and SL-14.
+- **D6 (lead, 2026-12-01).** The `nav` sentence: NP-1 is before FM-14. `Sentence` keeps `text` (a constant, the act-lite wording) and gets `text_for`. HC-13 consumes `text`. FM§6.8 got the field and one change-log line.
+- **D7 (lead, 2026-12-01).** `plugin-v2.golden` (HC§6.10): OC-6 owns it. FM-10 and SL-17 consume it from OC-6.
+- **D8 (lead, 2026-12-01).** Base-spec text: FM-32 is the one node for the FM§12 text. For the other prefixes the choice of the planner stays, and each pair of nodes that change one spec file has a dependency path: where no natural path exists, one chain for each shared spec file, in graph order.
+- **D9 (lead, 2026-12-01).** UP-3 and UP-8 against the verbose style, which SL-2 removes: UP-1 to UP-4 are before SL-1. UP-8 is before SL-1, or, when that makes SL-1 wait for the OpenCode chain, UP-8 is after SL-15 with a path to each SL node that changes the same file; the order with fewer blocked nodes is chosen.
+- **D10 (lead, 2026-12-01).** The status line premises have the ids `SL-PS1`, `SL-PS2`, `SL-PS3` in the contracts, because `PS1` is in use in `docs/premises.md`. The status line spec got one change-log line. The premise ids of the new specs were checked for the same collision.
+- **D11 (lead, 2026-12-01).** A premise that the executor cannot measure: `scripts/check-premises.sh` accepts only `verified` or `failed` with an evidence file. A premise that was not run gets no Results row in `docs/premises.md`; the node writes one line in `docs/live-checks.md` (`not run`, the reason, the default applied).
+- **D12 (lead, 2026-12-01).** PW18 with the outcome `failed`: WS-5 and WS-6 become `BLOCKED(PW18 failed)` with the evidence, and REL-1 cannot start. No contract says that the executor stops, asks or waits for the operator. REL-1 keeps its premise form (`phase-5` is merged to `main` → release; not merged → the node stays `TODO`).
+- **D13 (lead, 2026-12-01).** REL-1 depends on every other node. REL-1 also marks the roadmap rows done and deletes `graph.md`, `history.md`, `backlog.md` and `nodes/` (`CLAUDE.md` "Work graphs"); `decisions.md` stays.
+- **D14 (lead, 2026-12-01).** Acceptance is one command. A contract that joined commands gets one `cargo test` call with `-p` flags and a filter, or, when that is not possible, a small script `scripts/accept/<id>.sh` that the node adds.
+- **D15 (lead, 2026-12-01).** HC§11 item 21 against HC§9 (the `USAGE` text): HC-13 changes the one literal in `usage_doctor.rs`. The host contract spec got one change-log line.
+- **D16 (lead, 2026-12-01).** P5-41 for OpenCode: no node. `LQ` is for Claude Code only, as the roadmap row says.
+- **D17 (lead, 2026-12-01).** An edge stays only for a consumed name or a shared file. FM-18 to FM-21 have no edge to HC-5. Where a planner left a shared file with no direction, the direction that blocks the fewest nodes and that respects the consumed names is chosen; short chains for each file, not one global chain.
+- **D18 (lead, 2026-12-01).** Capability comes from the fragments. A node that changes an interface that three or more other nodes consume, or that carries a security or data-loss risk, is `judgment`.
+- **D19 (operator, 2026-12-01).** The rename of the marketplace `act101-marketplace` to `act101` in the repositories `act101-ai/act101` and `act101-admin/act` is rolled back. The "Note to PS-D10" of the plugin sources spec is removed, and one line is in its place. PS-3 does not change `scripts/premises/live-doctor.sh` and has no premise about the new name. PS-D10 (the short style name `act101:structured-dialog` in the zygo config) stays.
+
+## 2. How the integrator applied the decisions
+
+- **D4.** `P5-31` → UP-4 (FM-7: the A-22 registry and grade files). `P5-38` → OC-9 (UP-6 consumes `min_version`). `P5-35` → OC-6 (FM-10 consumes `ws`). `P5-44` → NP-1 (FM-14, FM-28) and NP-2 (PS-2). `P5-40` → EN-7, and `P5-42`, `P5-43` → WS-6 (FM-22). `P5-7` → SL-12, SL-13; `P5-8` → SL-14 (FM-26). `P5-33` → no node (the row is done). Produces lines corrected so that a consumed name resolves: FM-4 (`ToolGroup`), FM-14 (`Sentence`), NP-1 (`NAV_PLUGINS`), FM-9 (`WIRING`, as a behavior), OC-6 (`PLUGIN_V2_GOLDEN`).
+- **D5.** Fixed order: FM-3, FM-4, FM-5, FM-7, FM-9 → SL-12 → SL-13 → SL-14 → FM-26. SL-12 also depends on FM-5 (the tool is listed through `TOOLS` with no `if` in `build_with`), on FM-7 (the `listed` check exists, and SL-12 adds criterion `A-9.11`) and on FM-9 (the `PreToolUse` entry comes from the declaration; SL-12 does not change `claude_code/mod.rs`, and the file left its Files line). The two-outcome premises of SL-12, SL-13, SL-14, FM-3, FM-5, FM-7, FM-9 and FM-26 on this point have the fixed order.
+- **D9.** UP-8 needs OC-9 through UP-7 and UP-6 (`min_version`). UP-8 before SL-1 makes SL-1, all SL nodes and the FM nodes after them wait for UP-5 to UP-8. The chosen order is UP-8 after SL-15: UP-8 has few dependents (PS-3, FM-22, FM-31 and the nodes after them). UP-8 builds no verbose form. UP-3 is before SL-1 and builds the two forms of K§6.5.5; SL-2 removes the verbose form.
+- **D10.** Only `PS1` collides. The ids of the other new premises (`PW18`, `PW19`, `EN1`, `PU1`, `PU2`, `PV1` to `PV8`, `PF1` to `PF3`, `NP-P1`, `PP1`, `PP2`) are not in `docs/premises.md`.
+- **D11.** The record of a premise that was not run is one row in the Results table of `docs/live-checks.md` (that table has the cell `not run: <reason>` today). Changed contracts: EN-2, EN-4, UP-5, UP-6, UP-7, UP-8, WS-3, WS-5, WS-6, OC-10, PS-3. SL-4 and SL-15 had this form. PS-3 adds the id `PP1` to the id list of `scripts/check-premises.sh` only when the row exists.
+- **D13, not applied as written.** A row is at most 600 characters, and 102 ids are longer. REL-1 depends on each node that has no dependent; each other node is then an ancestor of REL-1, which a script confirmed. The deletion and the roadmap rows are step (h) of REL-1, a closing pull request into `main` after the release, because REL-1 starts only after `phase-5` is on `main`.
+- **D14.** One `cargo test` call: EN-1, EN-3, EN-5, EN-6, EN-7, LQ-1, LQ-2, UP-1, UP-2, UP-3, UP-4, UP-7, UP-8, WS-4, WS-5, WS-6, PS-1, PS-2. Where a call names whole crates in place of single targets, it runs more tests than the planner's commands, not fewer. EN-7 lost its second command (the whole suite of the crate); the CI of the node's pull request runs it. Six scripts: `scripts/accept/EN-2.sh`, `UP-5.sh`, `UP-6.sh`, `WS-3.sh`, `PS-3.sh`, `REL-1.sh`; each joins `sh scripts/check-premises.sh` or `gh` calls with other checks. `cargo test -p a -p b --test x --test y` was run on this repository with two packages that each have one of the two targets: cargo accepts it.
+- **D17, D8.** The method: the nodes are put in graph order (dependency depth first, then the prefix order LQ, EN, NP, WS, HC, OC, UP, PS, SL, FM); for each shared file, each node that changes it depends on the node before it in that order, when no path exists. The table of section 3 gives each such edge. Generated files (`docs/conformance.md`, `docs/conformance.json`) stay in the Files lines, because a node that changes a registry or grade file must write them again.
+- **D18.** Raised to `judgment` for three or more consumers of the produced interface: HC-1, HC-2, HC-3, HC-4, HC-5, HC-8, HC-10, OC-1, OC-2, OC-9, UP-3, SL-5, SL-13, SL-14, FM-1, FM-4, FM-7. Raised for a security risk: LQ-1 and LQ-2 (the lead guard and its reset), WS-4 (a config value that becomes an argument of `systemd-run`), UP-7 (an answer from the network that is not trusted).
+- **D19.** The spec change is made. PS-3: the file `scripts/premises/live-doctor.sh`, the Spec clause and the premise about the marketplace name are removed. The coverage line and the doubt of the PS fragment on this point are not in this file.
+
+## 3. Edges that the integrator added or turned
+
+An edge that is implied by another edge is not in the node table (the table holds the transitive reduction), so a row of the first table can be absent from a Depends cell and still hold through a path.
+
+Order decisions of the integrator (not from one file chain alone):
+
+| Later node | Earlier node | Reason |
+|---|---|---|
+| EN-3 | WS-1 | Turned: the WS planner had WS-1 after EN-3 (shared `crates/zygo/src/cmd/member.rs`, `crates/zygo/tests/workspace_member.rs`; no name consumed). WS-1 is small and is in the Next line; the direct start waits for the pane line. |
+| NP-1 | EN-1 | Shared `crates/zygo-core/src/session_view.rs`. Both ids are in the Next line; only one can be first, and EN is before NP in the work order. |
+| UP-1 | HC-6 | Shared `crates/zygo-core/src/lib.rs` (one `pub mod` line each; HC-5 and HC-6 change it too). The module registry is before the update state, so that HC-6 and its dependents do not wait for UP-1. |
+| SL-1 | FM-3 | Shared files of `crates/zygo-core/src/module/`. The declaration types are before the segment registry, so the FM nodes do not wait for the update notices. |
+| SL-12 | FM-5, FM-7, FM-9 | D5: see section 2. |
+| SL-13 | FM-13 | The verb registry of P5-17 is before the verb `plan` (the premise of SL-13); shared `crates/zygo-core/src/verbs.rs`, `crates/zygo/src/cmd/mod.rs`. |
+| FM-26 | SL-12, SL-13, SL-14 | D5: the module `plan` takes the tool, the verb and the nine segments. |
+| UP-8 | SL-15 | D9: see section 2. |
+| UP-7 | SL-6 | Shared `crates/zygo-config/src/check.rs`, `schema.rs`. UP-7 waits for OC-9 through UP-6; it is after the status line config nodes, so that it does not hold them. |
+| OC-9 | SL-4 | Shared `docs/premises.md`. SL-4 is before OC-9, so that SL-5 and the nodes after it do not wait for a second OpenCode node. |
+| WS-5 | OC-8 | Shared `docs/specs/2026-11-20-workspaces-design.md`. WS-5 and WS-6 can become `BLOCKED(PW18 failed)`; they are last in the chain of that file, so that they block no OpenCode node. |
+| FM-22 | UP-7, UP-8, SL-7, SL-8, PS-3 | Shared `crates/zygo/src/cmd/member.rs`, `doctor.rs`, `verbs.rs`. FM-22 depends on WS-6 (the FM planner's edge). FM-22 is last in each of these chains, so that a failed PW18 blocks only WS-5, WS-6, FM-22, FM-32 and REL-1. |
+| PS-1 | OC-10 | Shared base spec. The plugin sources chain (P5-45; the roadmap gives it no feature dependency) is late in the chain of each shared file, so that it blocks few nodes; before this choice PS-3 was before FM-2, FM-7, FM-9, FM-15, FM-16 and OC-5. |
+| PS-3 | SL-8, SL-15, SL-18 | The same reason: shared `doctor.rs`, `usage_doctor.rs`, `docs/premises.md`, the conformance files, the base spec. |
+| HC-11, HC-12, HC-13 | FM-30; HC-11 also FM-5; HC-13 also FM-4, FM-14 | D4: the HC planner's edges to `P5-28`, `P5-12`, `P5-10`, `P5-18`. |
+| FM-10, SL-17 | OC-6 | D7: `PLUGIN_V2_GOLDEN`. |
+| FM-14, FM-28 | NP-1 | D6, D4. |
+
+One chain for each shared file, in graph order (D8, D17). Each line is an edge that is in the node table and that no planner gave:
+
+| Later node | Earlier node | Shared files |
+|---|---|---|
+| LQ-2 | NP-1 | `docs/specs/2026-11-18-zygo-design.md` |
+| EN-3 | NP-1 | `crates/zygo-launch/src/launcher.rs` |
+| EN-4 | NP-1 | `crates/zygo-hooks/tests/session_text.rs` |
+| NP-1 | EN-1 | `crates/zygo-core/src/session_view.rs` |
+| NP-2 | LQ-2 | `crates/zygo-plugins/tests/snapshot.rs`, `docs/specs/2026-11-18-zygo-design.md` |
+| HC-8 | HC-7 | `crates/zygo-core/src/module/mod.rs` |
+| HC-9 | OC-1 | `scripts/ci/scope.py`, `scripts/ci/scope_test.py` |
+| HC-13 | PS-3 | `crates/zygo/tests/usage_doctor.rs`, `docs/specs/2026-11-18-zygo-design.md` |
+| OC-2 | NP-2 | `docs/specs/2026-11-18-zygo-design.md` |
+| OC-4 | HC-8 | `crates/zygo-core/src/client/opencode.rs` |
+| OC-5 | EN-4 | `crates/zygo-hooks/tests/session_text.rs` |
+| OC-5 | WS-4 | `docs/specs/2026-11-20-workspaces-design.md` |
+| OC-6 | EN-3 | `crates/zygo-launch/tests/stub_member.rs` |
+| OC-7 | UP-4 | `docs/specs/2026-11-18-zygo-design.md` |
+| OC-8 | SL-2 | `crates/zygo-launch/src/launcher.rs`, `docs/specs/2026-11-18-zygo-design.md` |
+| OC-8 | FM-10 | `crates/zygo-launch/src/client/opencode/mod.rs` |
+| OC-9 | SL-12 | `crates/zygo-launch/tests/stub_launch.rs`, `docs/conformance.json`, `docs/conformance.md`, `docs/conformance/opencode.toml` |
+| OC-10 | SL-13 | `crates/zygo/tests/cli_surface.rs`, `docs/specs/2026-11-18-zygo-design.md` |
+| UP-2 | EN-3 | `crates/zygo/src/cmd/member.rs` |
+| UP-4 | OC-5 | `docs/specs/2026-11-18-zygo-design.md` |
+| UP-6 | OC-10 | `docs/live-checks.md`, `docs/premises.md`, `fixtures/opencode/update/summary.txt`, `scripts/premises/run-all.sh` |
+| UP-8 | SL-8 | `crates/zygo/src/cmd/doctor.rs` |
+| UP-8 | SL-18 | `docs/conformance.json`, `docs/conformance.md`, `docs/conformance/claude-code.toml`, `docs/conformance/opencode.toml` |
+| PS-1 | UP-7 | `docs/specs/2026-11-18-zygo-design.md` |
+| PS-2 | SL-7 | `crates/zygo-plugins/tests/snapshot.rs` |
+| PS-3 | UP-8 | `crates/zygo/src/cmd/doctor.rs`, `docs/conformance.json`, `docs/conformance.md`, `docs/conformance/claude-code.toml`, `docs/conformance/opencode.toml` |
+| SL-2 | OC-7 | `docs/specs/2026-11-18-zygo-design.md` |
+| SL-2 | FM-2 | `crates/zygo-launch/src/launcher.rs` |
+| SL-2 | FM-7 | `docs/conformance.json`, `docs/conformance.md`, `docs/conformance/claude-code.toml` |
+| SL-2 | FM-11 | `crates/zygo-core/src/verbs.rs` |
+| SL-2 | FM-12 | `crates/zygo/src/cmd/help.rs`, `crates/zygo/src/cmd/verbs.rs` |
+| SL-2 | FM-16 | `crates/zygo-config/src/check.rs` |
+| SL-3 | OC-8 | `crates/zygo-launch/src/launcher.rs` |
+| SL-4 | UP-5 | `docs/live-checks.md`, `docs/premises.md` |
+| SL-5 | OC-9 | `crates/zygo-launch/src/launcher.rs` |
+| SL-7 | OC-10 | `crates/zygo/tests/cli_surface.rs` |
+| SL-12 | OC-8 | `crates/zygo-launch/tests/stub_launch.rs`, `docs/specs/2026-11-18-zygo-design.md` |
+| SL-12 | FM-23 | `crates/zygo-core/src/module/mod.rs`, `crates/zygo-core/tests/module.rs` |
+| SL-12 | FM-28 | `crates/zygo-work/src/hooks.rs` |
+| SL-13 | FM-24 | `crates/zygo-core/src/module/base.rs` |
+| SL-14 | FM-25 | `crates/zygo-core/src/module/base.rs` |
+| SL-15 | UP-6 | `docs/live-checks.md`, `docs/premises.md` |
+| SL-18 | PS-2 | `docs/specs/2026-11-18-zygo-design.md` |
+| FM-1 | UP-3 | `crates/zygo-core/src/session_view.rs` |
+| FM-2 | UP-4 | `crates/zygo-launch/src/launcher.rs` |
+| FM-4 | EN-5 | `crates/zygo-mcp/src/tools/mail.rs` |
+| FM-10 | OC-7 | `crates/zygo-launch/src/client/opencode/mod.rs` |
+| FM-15 | UP-4 | `crates/zygo/src/cmd/doctor.rs` |
+| FM-16 | WS-4 | `crates/zygo-config/src/check.rs` |
+| FM-24 | SL-12 | `crates/zygo-core/src/module/mod.rs`, `crates/zygo-core/tests/module.rs` |
+| FM-25 | SL-13 | `crates/zygo-core/src/module/base.rs` |
+| FM-31 | HC-12 | `crates/zygo-core/src/module/results.rs`, `crates/zygo-core/src/module/work_units.rs` |
+| FM-31 | PS-3 | `docs/conformance.json`, `docs/conformance.md`, `docs/conformance/capabilities.toml`, `docs/conformance/claude-code.toml`, `docs/conformance/opencode.toml` |
+| FM-32 | HC-13 | `docs/specs/2026-11-18-zygo-design.md` |
+
+Edges between two prefixes in the node table (REL-1 not counted): 85.
+
+## 4. Roadmap rows and their nodes
+
+| Row | Nodes | State at the creation of the graph |
+|---|---|---|
+| P5-1 | SL-1 | open |
+| P5-2 | SL-2, SL-3, SL-4 | open |
+| P5-3 | SL-5 | open |
+| P5-4 | SL-6 | open |
+| P5-5 | SL-7, SL-8 | open |
+| P5-6 | SL-9, SL-10 | open |
+| P5-7 | SL-11, SL-12, SL-13 | open |
+| P5-8 | SL-14, SL-15 | open |
+| P5-9 | SL-16, SL-17, SL-18 | open |
+| P5-10 | FM-3, FM-4, FM-32 | open |
+| P5-11 | FM-1, FM-2, FM-32 | open |
+| P5-12 | FM-5, FM-32 | open |
+| P5-13 | FM-6, FM-32 | open |
+| P5-14 | FM-7, FM-32 | open |
+| P5-15 | HC-6, HC-7 | open |
+| P5-16 | FM-3, FM-8, FM-9, FM-10, FM-32 | open |
+| P5-17 | FM-3, FM-11, FM-12, FM-13, FM-32 | open |
+| P5-18 | FM-3, FM-14, FM-32 | open |
+| P5-19 | FM-1, FM-2, FM-32 | open |
+| P5-20 | FM-3, FM-15, FM-16, FM-32 | open |
+| P5-21 | FM-3, FM-17, FM-32 | open |
+| P5-22 | FM-18, FM-32 | open |
+| P5-23 | FM-19, FM-32 | open |
+| P5-24 | FM-20, FM-21, FM-32 | open |
+| P5-25 | HC-5 | open |
+| P5-26 | FM-22, FM-32 | open |
+| P5-27 | HC-10, HC-11, HC-12, HC-13 | open |
+| P5-28 | FM-12, FM-23, FM-24, FM-25, FM-26, FM-27, FM-28, FM-29, FM-30, FM-32 | open |
+| P5-29 | HC-1, HC-2, HC-3, HC-4, HC-8, HC-9 | open |
+| P5-30 | FM-31, FM-32 | open |
+| P5-31 | UP-1, UP-2, UP-3, UP-4 | open |
+| P5-32 | UP-5, UP-6, UP-7, UP-8 | open |
+| P5-33 | — | done on `main`: commit `222f2218` (the OpenCode 2 premise run). No node; OC-1 holds the follow-up |
+| P5-34 | OC-1, OC-4, OC-7 | open |
+| P5-35 | OC-1, OC-5, OC-6 | open |
+| P5-36 | OC-8 | open |
+| P5-37 | OC-1, OC-2, OC-3 | open |
+| P5-38 | OC-9, OC-10, OC-11 | open |
+| P5-39 | — | done on `main`: pull request #318 (Claude Code). No node |
+| P5-40 | EN-1, EN-2, EN-3, EN-4, EN-5, EN-6, EN-7 | done in part on `main`: pull request #324 (merge `7005e382`); the EN nodes build the rest |
+| P5-41 | LQ-1, LQ-2 | open |
+| P5-42 | WS-1, WS-2, REL-1 | open |
+| P5-43 | WS-3, WS-4, WS-5, WS-6, REL-1 | open |
+| P5-44 | NP-1, NP-2 | open |
+| P5-45 | PS-1, PS-2, PS-3 | open |
+
+## 5. Coverage
+
+From each spec section, acceptance item, premise and base-spec change to the node that covers it. The tables are those of the planners, with the node ids of the graph.
+
+### Workspace slice, update notices, enlistment, lead edit reset, release (prefixes WS, UP, EN, LQ, REL)
+
+Workspace slice spec:
+
+| Spec item | Node |
+|---|---|
+| WS§1 (intent, triage) | WS-1, WS-2, WS-3 (table row 3) |
+| WS-G1 | WS-1 |
+| WS-G2 | WS-2 |
+| WS-G3 | WS-4, WS-5 |
+| WS-G4 | WS-6 |
+| WS§3 non-goals; WS§8 rejected alternatives | WS-4 (the adopt verb in W:598; no slice in a repository file), WS-5, WS-6; no node builds a non-goal |
+| WS-C1, WS-C2 | WS-5 |
+| WS-C3 | WS-2 |
+| WS-C4 | WS-3, WS-5, WS-6 |
+| WS-C5 | WS-4 |
+| WS§6.1 | WS-1 |
+| WS§6.2 | WS-2 (the two lines), WS-5 (the `slice` part) |
+| WS§6.3 "The key" | WS-4 |
+| WS§6.3 "The state" | WS-4 (the field), WS-5 (the step 8 write) |
+| WS§6.3 "The server" items 1 to 6, 9, 10; "Nested slices" | WS-5 |
+| WS§6.3 "The server" items 7, 8 | WS-6 |
+| WS§6.4 | WS-4, WS-5 |
+| WS§6.5 | WS-1 (5), WS-4 (1), WS-5 (1, 2, 4, 5; normal path; failure of `systemd-run`), WS-6 (3; failure of the check; two actors; the repair and the live session) |
+| WS-D1, WS-D2 | WS-1 |
+| WS-D3 | WS-2 |
+| WS-D4, WS-D5, WS-D6, WS-D11 | WS-4 |
+| WS-D7, WS-D8 | WS-5 |
+| WS-D9 | WS-6 |
+| WS-D10 | WS-4 (the field), WS-5 (the restore) |
+| WS§9 (files) | each WS node, by its **Files** line |
+| WS§10 (left to the builder) | WS-4 (the value function), WS-1 (the exit class), WS-5 and WS-6 (helpers, test doubles, the seam), WS-2 (the list of changed tests) |
+| PW18, PW19 | WS-3 (measurement and record), WS-5 and WS-6 (the action for each outcome) |
+| WS§12 row "W§8.2 step 8, AU15, AU17" | WS-1 |
+| WS§12 row "W§8.1 steps 5 to 9, step 13" | WS-2 (the loadout line), WS-5 (checks, stored `slice`, own socket, wrapper), WS-6 (the two cgroup checks) |
+| WS§12 row "AU62" | WS-5 |
+| WS§12 rows "W§7", "W§11", "W:598" | WS-4 |
+| WS§13 items 1 to 4 | WS-1 |
+| WS§13 items 5, 6 | WS-2 |
+| WS§13 items 7, 8 | WS-4 |
+| WS§13 items 9, 11, 12, 13, 14 | WS-5 |
+| WS§13 items 10, 10a | WS-6 |
+| WS§13 item 15 | WS-5 (the tmux arguments), WS-6 (no cgroup read) |
+| WS§13 item 16 | WS-3 |
+| WS§13 item 17 | WS-1 to WS-6 (global constraint) |
+| WS§13 item 18 | REL-1 |
+| WS§14 risks | WS-5 (1, 2, 4), WS-6 (2, 3), WS-2 (5) |
+| Roadmap "Plan of work" item 9 | WS-1 to WS-6 (`Refs #28`), REL-1 |
+| Roadmap "Plan of work" item 10; item 4 (the merge of `phase-5`) | REL-1 (the merge itself is a premise, not a step) |
+
+Update notices (K§6.5):
+
+| Spec item | Node |
+|---|---|
+| K§6.5.1 (what exists) | UP-1 (the start check keeps its behavior) |
+| K§6.5.2 | UP-2; "Start check unchanged": UP-1, UP-4 |
+| K§6.5.3, K-D36 | UP-1 |
+| K§6.5.4 "Fact", K-D40 | UP-5, UP-6 (measurement), UP-7 (descriptor) |
+| K§6.5.4 "Flag", K-D38; "Release source"; "Check" | UP-7 |
+| K§6.5.4 "Notice"; "Ungraded notice" | UP-8 |
+| K§6.5.5, zygo update column | UP-3 (HUD), UP-4 (`zygo status`, exit line) |
+| K§6.5.5, client update and ungraded columns | UP-8 |
+| K§6.5.5 "Codex" | not built (roadmap "Deferred") |
+| K§6.5.6; K§12 row "§3" | UP-7 |
+| K§6.6 rows of the update files and the running versions | UP-1, UP-3 |
+| K§6.7 bullets of the update files and the release sources | UP-1, UP-3, UP-7 |
+| K§6.8 flow 5 | UP-2, UP-3, UP-4 |
+| K§6.2.2 A-22, K-D42; K§12 row "§8.1" | UP-4 (A-22, A-22.1), UP-8 (A-22.2, A-22.3) |
+| K§12 rows "H§6.2, H§6.7", "U" | UP-3, UP-1 |
+| K§10 (call site, field names, npm package names) | UP-2, UP-3, UP-5, UP-6 |
+| K§11 items 39, 42, 43, 44 | UP-2 |
+| K§11 items 40, 41 | UP-1 |
+| K§11 items 45, 46 | UP-3 |
+| K§11 item 47 | UP-4 |
+| K§11 item 48 | UP-7 (the GET), UP-8 (the notice) |
+| K§11 items 49, 51 | UP-8 |
+| K§11 item 50 | UP-7 |
+| K§11 item 52 | UP-5 (the `grep`, PU1), UP-6 (PU2), UP-8 (A-22.2 cites the rows); the Codex part: not built |
+| K-D52 (the split) | UP-1 to UP-4 against UP-5 to UP-8 |
+| SL§6.1 rule 2, SL§12 row "K§6.5.5" | the premise of UP-3 and UP-8; the registry entry: row P5-1 (status line planner) |
+
+Enlistment (the parts that pull request #324 did not build) and the lead edit reset:
+
+| Spec item | Node |
+|---|---|
+| E§11 steps 1, 2, 3 | EN-1 |
+| E§11 steps 4, 5 | EN-3 |
+| E§11 step 6 | EN-4 |
+| E§11 step 7 | EN-5 |
+| E§11 step 8 | EN-7 |
+| E§11 step 9 | EN-6 |
+| E§11 step 10; E§12 EN1 | EN-2 (measurement), EN-4 (the action) |
+| E§13 items 1, 2, 9, 11 | EN-3 |
+| E§13 items 3, 8 | EN-1 |
+| E§13 item 4 | EN-4, EN-5 |
+| E§13 item 5 | EN-5 |
+| E§13 items 6, 7 | EN-7 |
+| E§13 item 10 | EN-6 |
+| E§13 item 12 | each EN node |
+| L§6.11 "What the guard does with the base"; items 2, 4, 8 | LQ-1 |
+| L§6.11 the command, the replies, "Who can reset", "Scope", "OpenCode"; items 1, 3, 5, 6, 7; §17.1 | LQ-2 |
+| L-D14 | LQ-1, LQ-2 |
+
+### Navigation plugin choice (prefix NP)
+
+| Spec part | Node |
+|---|---|
+| NP§5 terms, `NAV_PLUGINS` | NP-1 |
+| NP§6.1 the choice at delivery (each case of its table) | NP-2 |
+| NP§6.2 the choice line (launch, `zygo plugins list`; `zygo doctor` no change) | NP-2 |
+| NP§6.3 navigation with the delivered plugin | NP-1 |
+| NP§6.4 a profile chooses | NP-2 |
+| NP§6.5 the installers (no change; nothing to build) | NP-2 |
+| NP§6.6 flows and hostile input | NP-2 (inputs 1 and 2), NP-1 (input 3) |
+| NP-C1, NP-C2 | NP-2 |
+| NP-C3 | NP-1 |
+| NP-C4 | NP-1, NP-2 |
+| Premise NP-P1 | NP-1 |
+| NP§12: §8.6 item 7, §10.5 (four rows), §15.4, O12, new item 19a | NP-1 |
+| NP§12: §15.2, §15.3, §15.9, O11, item 40a, `docs/install.md`, `README.md` | NP-2 |
+| NP§13 items 1 to 6 | NP-1 |
+| NP§13 items 7 to 16 | NP-2 |
+| NP§13 item 17 | NP-1 and NP-2, each for its rows of NP§12 |
+
+### Host contract (prefix HC)
+
+| Spec part | Node |
+|---|---|
+| HC§1 to HC§5 (intent, goals, non-goals, constraints, terms) | no work of their own; HC-G1 HC-6; HC-G2 HC-7; HC-G3 HC-5, HC-6; HC-G4 HC-6, HC-5; HC-G5 HC-1 to HC-4; HC-G6 HC-12, HC-13; HC-C1 to HC-C9 in "Global constraints" |
+| HC§6.1 lower layer and crate layout | HC-6 |
+| HC§6.1 the form of a behavior table and its `table_faults` test | HC-5 (the check); HC-12 (`METRICS`); each other table: the rows of the feature module spec and the status line spec |
+| HC§6.2 the types, rules 1 to 5, the three tables | HC-6 |
+| HC§6.3 the gate, the table of gate use, `Toggles`, the process entries | HC-7 |
+| HC§6.4 `order::TOOLS`, `order::VERBS` | HC-6 |
+| HC§6.4 the other order lists | not HC: P5-18, P5-21, P5-20, P5-1, P5-3, P5-16 (HC§6.4 last sentence) |
+| HC§6.5 deadlines (`HookDecl.deadline`; no host stop) | HC-6 |
+| HC§6.5 the write of the host to the usage store | HC-11 |
+| HC§6.6 a contribution to a seam (`also`) | HC-6 (the rule 5 test), HC-7 (the gate) |
+| HC§6.7 rule 1 | HC-6 |
+| HC§6.7 rules 2 and 3 (`table_faults`) | HC-5 |
+| HC§6.7 rule 4 | HC-8, HC-9 |
+| HC§6.8 closed registries | not HC: P5-22, P5-23, P5-24, P5-26; HC-5 gives `table_faults` |
+| HC§6.9 what is recorded (the table) | HC-10 |
+| HC§6.9 what is recorded (the writer); what is not recorded | HC-11 |
+| HC§6.9 the metric contribution; saving | HC-12 |
+| HC§6.9 overhead figure 1 | HC-10 (the read), HC-13 (the line) |
+| HC§6.9 overhead figure 2; the report | HC-13 |
+| HC§6.10 `tools/list` goldens | HC-1 |
+| HC§6.10 Claude Code hook wiring goldens | HC-2 |
+| HC§6.10 embedded plugin file goldens | HC-3 |
+| HC§6.10 verb list goldens | HC-4 |
+| HC§6.10 the tests that exist and are in the set | no work; each node keeps them (Global constraints) |
+| HC§6.10 the OpenCode plugin golden `plugin-v2.golden` | not HC: P5-35 |
+| HC§6.10 the rule for a migration row | not HC: the migration rows; in "Global constraints" |
+| HC§6.11 the compiler (opaque `Module`, four `compile_fail` blocks) | HC-6; the pin in `agent_doc_pairs.rs` HC-9 |
+| HC§6.11 the scanner, the exception list, the eleven sites | HC-9 |
+| HC§6.11 the three sites that read the registry | HC-8 |
+| HC§6.12 owners of state | HC-6 (list), HC-7 (toggle), HC-11 (rows), HC-9 (exception list), HC-1 to HC-4 (goldens) |
+| HC§6.13 flows; hostile input (1), (2), (3) | HC-11 (flows); HC-10 and HC-13 (1); HC-9 (2); HC-13 (3) |
+| HC§7 decisions HC-D1 to HC-D20 | HC-D1, D2, D3, D6, D7, D11: HC-6; D4, D5, D8, D9, D20: HC-7 (D5 values in HC-6); D10: not HC; D12: HC-5; D13: HC-1 to HC-4; D14: HC-9; D15, D16: HC-10, HC-11; D17, D18: HC-12, HC-13; D19: the Depends of HC-11 to HC-13 |
+| HC§9 files | each file is in the Files line of the node of its row; `crates/zygo-usage/src/query.rs`, the helper modules and the new test files are added (Author's calls) |
+| HC§10 left to the builder | no node; the premises of HC-1 to HC-4 (mask, stub directories), HC-9 (helper), HC-10 (median), HC-13 (plural) |
+| HC§11 item 1 | HC-1 |
+| HC§11 item 2 | HC-2 (settings files), HC-3 (`embedded_golden`), HC-4 (`help_golden`) |
+| HC§11 items 3, 4 | HC-1, HC-2, HC-3, HC-4 |
+| HC§11 item 5 | HC-6 |
+| HC§11 item 6 | HC-7 |
+| HC§11 items 7, 8 | HC-6 |
+| HC§11 items 9, 10 | HC-7 |
+| HC§11 items 11, 12 | HC-6 |
+| HC§11 item 13 | HC-6, HC-7 |
+| HC§11 item 14 | HC-5 |
+| HC§11 items 15, 16 | HC-9 |
+| HC§11 item 17 | HC-8 |
+| HC§11 item 18 | HC-9 |
+| HC§11 item 19 | HC-10 |
+| HC§11 item 20 | HC-11 |
+| HC§11 items 21, 22 | HC-13 |
+| HC§11 item 23 | HC-12 (the values), HC-13 (the three printed forms) |
+| HC§11 item 24 | HC-13 |
+| HC§11 item 25 | HC-10 |
+| HC§11 item 26 | HC-10, HC-11, HC-12, HC-13 |
+| HC§12 base-spec change §14 | HC-13 |
+| HC§12 base-spec change §10.7 | HC-13 |
+| HC§12 K§6.1.1 is not changed | no work |
+| HC§13 risks | first: HC-6, HC-7 (items 6 to 8); second: HC-7 (HC-D20); third: not HC (P5-28); fourth: HC-9 |
+| Premises | the spec has no premises section; each node has the execution premises of its own work |
+| FM§6.5 item 1 (`mcp_tool`, `tools::SERVER`), FM§13 item 10 | HC-8 |
+| FM-D17, FM§12 (the change to HC§6.9), FM§13 item 34 | HC-13 |
+
+### OpenCode 2 (prefix OC)
+
+| Spec item | Node |
+|---|---|
+| V-G1 | OC-2 to OC-9; shown by OC-11 |
+| V-G2 | OC-2 to OC-9 (V§12 rows below) |
+| V-G3 | OC-2 (no edit rule), OC-5 (the rule in the plugin) |
+| V-G4 | OC-4 |
+| V-G5 | OC-9 |
+| V-C1 to V-C6 | each node ("Global constraints"); V-C1 OC-1; V-C6 OC-9 |
+| V§6.1.1, V§6.1.2, V§6.1.3, V§6.1.6 | OC-7 |
+| V§6.1.4, V§6.1.5 | OC-4 |
+| V§6.2.1 | OC-2; rows `plugins` and `skills`: OC-4 |
+| V§6.2.2 | OC-2; the descriptor field: OC-5 |
+| V§6.2.3 | OC-3 |
+| V§6.3.1 to V§6.3.5 | OC-8 |
+| V§6.4.1 | OC-5; the place of the file: OC-4 |
+| V§6.4.2, V§6.4.3, V§6.4.6, V§6.4.7 | OC-5 |
+| V§6.4.4, V§6.4.8 | OC-6 |
+| V§6.4.5 | OC-5 (before 3 to 5, after 2 and 3); OC-6 (before 1 and 2, after 1, the order) |
+| V§6.4.9 | OC-4 |
+| V§6.5 bullets 1 to 4 | OC-9 |
+| V§6.5 bullets 5 to 7 | OC-9 (`version`, header); OC-10 (the rest) |
+| V§6.6 | the Depends column; "Global constraints" |
+| V-D1, V-D15 | OC-9 |
+| V-D2 | OC-2, OC-5 |
+| V-D3, V-D4 | OC-7 |
+| V-D5 | OC-4 |
+| V-D6, V-D8 | OC-2 |
+| V-D7 | OC-3 |
+| V-D9, V-D10 | OC-8 |
+| V-D11, V-D14 | OC-5 |
+| V-D12, V-D13 | OC-6 |
+| V-D16 | the Depends column |
+| V§11 probes (config dir, server socket, inline paths) | OC-1 (run); OC-7 (item 8) |
+| PV1 | OC-1 (run); OC-3, OC-4 (branches) |
+| PV2, PV7 | OC-1 (run); OC-3 |
+| PV3, PV4 | OC-1 (run); OC-5 |
+| PV5, PV8 | OC-1 (run); OC-6 |
+| PV6 | OC-1 (run); OC-7 |
+| V§12: §8.2 steps 1 and 5 | OC-7 |
+| V§12: §8.3; §17 N65; AU3, AU30; W§8.2 step 7; AU27 limits 2 and 8 | OC-8 |
+| V§12: §8.7 bullet 1 | OC-3 (preflight), OC-4 (delivery) |
+| V§12: §8.7 bullet 2 | OC-2; the POC2 note: OC-3, OC-10 |
+| V§12: §8.7 bullets 3 and 4, N33; §8.1 note N2 | OC-2 |
+| V§12: §8.7 bullet 5 | OC-4 (path), OC-5 (hook names) |
+| V§12: §15.3 | OC-4 |
+| V§12: AU27, W§9.1 | OC-5 (session kind), OC-6 (V§6.4.4, limit 4) |
+| V§12: M§7.2 | OC-6 |
+| V§12: T§7.1, T§10; O§7.2, O§7.8, O§7.12 | OC-5 |
+| V§12: K§6.1.2 | OC-4 (`env_set`), OC-5 (`lead_quick_edit`), OC-9 (`refuse_below`) |
+| V§12: L§6.8, L§6.9, L§12 | OC-5 |
+| V§12: `docs/premises.md:3` | OC-9 |
+| Acceptance 1, 2 | OC-2 (the keys `plugins`, `skills` of item 1: OC-4) |
+| Acceptance 3, 3a | OC-3 |
+| Acceptance 4, 5, 8 | OC-7 |
+| Acceptance 6, 7 | OC-4 |
+| Acceptance 9, 10, 11, 12 | OC-8 |
+| Acceptance 13, 16, 16a | OC-5 and OC-6 (the split is in each **Spec** line) |
+| Acceptance 14, 15 | OC-5 |
+| Acceptance 17, 18 | OC-9 |
+| Acceptance 19 | OC-9 (version), OC-10 (A-15.3) |
+| Acceptance 20 | OC-10 |
+| Acceptance 21 | OC-11 |
+| L§6.9 input 1 | OC-2 |
+| L§6.9 inputs 2 to 6 (LQ2 = PV4, LQ3 = PV3) | OC-5 |
+| V§14 risks | OC-7 (new subcommand), OC-11 (synthetic mail in the TUI); the others are accepted limits with no node |
+| Roadmap row P5-33 | done on `main` (`222f2218`); no node |
+
+### Plugin sources and output styles (prefix PS)
+
+| Spec part | Node |
+|---|---|
+| PS§1 intent; PS-G1, PS-G4 | PS-1 |
+| PS-G2 | PS-2 |
+| PS-G3 | PS-3 |
+| PS§3 non-goals (nothing to build; each one is kept by the node of its part) | PS-1 (source forms, built-in `default_on`), PS-2 (`outputStyles`), PS-3 (no verb, no repository key, OpenCode) |
+| PS-C1, PS-C2, PS-C3, PS-C5, PS-C6 | PS-1 |
+| PS-C4 | PS-2, PS-3 |
+| PS§5 terms: relative source, external source, external plugin, external pin, source cache | PS-1 |
+| PS§5 terms: style file, style, forced style | PS-2 |
+| PS§5 term: style name; PS-D10 | PS-3 |
+| PS§6.1 the source forms | PS-1 |
+| PS§6.2 the external pin | PS-1 |
+| PS§6.3 fetch, check and store | PS-1 |
+| PS§6.4 trust: `external-file` | PS-1 |
+| PS§6.4 trust: `output-style` | PS-2 |
+| PS§6.5 the `output-styles/` part and its delivery | PS-2 |
+| PS§6.6 the selection | PS-3 |
+| PS§6.7 OpenCode | PS-3 (the line, the criterion); PS-2 (no style file in the session) |
+| PS§6.8 `zygo plugins sync`, `enable`, `approve`, `zygo marketplace add`, `update`, the `external` and `skipped` lines of `zygo plugin check` | PS-1 |
+| PS§6.8 `zygo plugins list` fields `styles:` and `source:`; the `output-style` items of `zygo plugin check` | PS-2 |
+| PS§6.8 `zygo plugins list` mark ` (selected)` and the not-applied line; `zygo doctor`; `zygo config check` | PS-3 |
+| PS§6.9 owners of state | PS-1 (rows 1 to 4), PS-3 (rows 5 to 7) |
+| PS§6.10 flows and hostile input | PS-1 (inputs 1 to 4, 7), PS-2 (input 5), PS-3 (inputs 6, 7) |
+| PS-D1, PS-D3, PS-D4, PS-D5, PS-D6, PS-D8, PS-D12 | PS-1 |
+| PS-D2, PS-D7 | PS-2 |
+| PS-D9 | PS-2 (a forced style is not delivered), PS-3 (the keys, the default, `outputStyle`) |
+| PS-D10, PS-D11 | PS-3 |
+| PS-D13 | PS-2 (no `outputStyles` key), PS-3 (no repository key, no verb) |
+| PS§8 alternatives (nothing to build) | PS-1 (items 1 to 5, 7), PS-2 (items 6, 8), PS-3 (items 9 to 12) |
+| PS§10 left to the builder | PS-1 (items 1, 2), PS-2 (item 4), PS-3 (items 3, 5) |
+| Premise PP1 | PS-3 |
+| Premise PP2 | PS-3 |
+| PS§12: §15.1 "Layout" sentence 2, §15.1 "Pin", §15.3 first bullet, note N30 "skipped-source", §15.7 `:809` (external plugin) and `:810`, §15.8 `add` and `update`, A20, item 38 (external plugin), new item 39a | PS-1 |
+| PS§12: §15.1 "Layout" sentence 3, §15.3 "Claude Code", §15.3 `zygo plugins list` row format, §15.7 `:809` (`output-styles/`), item 38 (`output-styles/`) | PS-2 |
+| PS§12: §15.2 new bullet, §15.3 "OpenCode", the `zygo doctor` sentence, note N30 "not-applied output style", §11.1 shape, new item 40b, criterion A-11.3 with `docs/conformance.md` and `docs/conformance.json`, `docs/install.md` | PS-3 |
+| PS§13 items 1, 3 to 11 | PS-1 |
+| PS§13 item 2 | PS-1 (the store, the record, the source cache), PS-2 (the `source:` field of `zygo plugins list`) |
+| PS§13 items 12 to 15, 24 | PS-2 |
+| PS§13 items 16 to 23, 25 to 27 | PS-3 |
+| PS§13 "all items" (format, workspace tests, forbidden content) | PS-1, PS-2, PS-3 |
+| PS§14 risks | PS-1 (risks 2 to 5), PS-2 (risk 6), PS-3 (risks 1, 7); risk 8 is for the integrator |
+
+### Status line (prefix SL)
+
+| Spec part | Node |
+|---|---|
+| SL§1, SL§2 (SL-G1 to SL-G6), SL§3, SL§4 (SL-C1 to SL-C5), SL§5 | no work of their own; SL-G1 SL-1, SL-2, SL-5, SL-6; SL-G2 SL-1; SL-G3 SL-5, SL-6, SL-7; SL-G4 SL-9, SL-10, SL-11, SL-12, SL-14; SL-G5 SL-2, SL-14; SL-G6 SL-13, SL-16, SL-17; the constraints in "Global constraints" |
+| SL§6.1 the declaration, the order lists and their test, the 22 entries, rules 1, 2, 4, 6, 7, 8, "P5-1 changes no output" | SL-1 (rule 6 in a layout: SL-5; rule 8 with a custom color: SL-6) |
+| SL§6.1 rules 3 and 5 (one text form; `effort` alone) | SL-2 |
+| SL§6.1 `LINE_2`, `LINE_2_DROPS` values | SL-14 |
+| SL§6.2 output rule, line 1 gaps, line 2 head, the style table except the `overrides.json` row | SL-2 |
+| SL§6.2 the `overrides.json` row; `line2 = false` | SL-3 |
+| SL§6.3 | SL-5 (the verb place of SL-D6: SL-7) |
+| SL§6.4 | SL-6 (the verb place of SL-D6: SL-7) |
+| SL§6.5 "From config to the hook", "Session form" | SL-3 (`line2`), SL-5 (`line1`, `drop`), SL-6 (`icons`, `colors`), SL-7 (the verb as the one writer) |
+| SL§6.5 "Layers", "The verb", the replies | SL-7 |
+| SL§6.5 "Preview in `zygo doctor`" | SL-8 |
+| SL§6.6 the reader, the selection, the bounds, the derived values, the malformed cases | SL-9 |
+| SL§6.6 the hook part (`common_dir`, no process, the budget in `collect`) | SL-10 |
+| SL§6.7 storage, secret results, read, end, age | SL-11 |
+| SL§6.7 the tool, lead only on Claude Code, modules | SL-12 |
+| SL§6.7 the verb, outside a session | SL-13 |
+| SL§6.7 lead only on OpenCode | SL-17 |
+| SL§6.8 | SL-14 |
+| SL§6.9 Claude Code | SL-14 (no wiring change) |
+| SL§6.9 `zygo status` | SL-16 (`zygo plan` prints the same lines: SL-13) |
+| SL§6.9 OpenCode | SL-17 (the verb `zygo statusline` in an OpenCode session: SL-7) |
+| SL§6.9 Conformance | SL-18 |
+| SL§6.10 | the Depends column of "Rows" |
+| SL-D1 | SL-1, SL-2; SL-D2 SL-1; SL-D3 SL-2; SL-D4, SL-D5 SL-5; SL-D6 SL-3, SL-5, SL-6, SL-7; SL-D7, SL-D8 SL-6; SL-D9 SL-7; SL-D10 SL-9, SL-10; SL-D11 SL-12; SL-D12 SL-13; SL-D13 SL-11; SL-D14 SL-9, SL-14; SL-D15 SL-2, SL-3; SL-D16 SL-14 |
+| SL§8 (rejected alternatives) | no work; each is a "must not" of the node of its subject (SL-5, SL-6, SL-9, SL-11, SL-13, SL-14) |
+| SL§9 file table | the Files line of each node; the no-change set rows: P5-2 SL-2; P5-5 SL-7, SL-8; P5-7 SL-12, SL-13; P5-9 SL-17 |
+| SL§10 | SL-1 (row type), SL-3 (crate of the checks: `zygo-core`), SL-8 (sample data), SL-9 (parser use by the source), SL-12 (secret pass), SL-5 and SL-14 (golden names) |
+| SL-PS1 | SL-15 |
+| SL-PS2 | SL-4 |
+| SL-PS3 | SL-17 |
+| SL§12 rows marked P5-1 (H§6.2 segment 16, H§6.7 `update` first, HC§6.2, HC§6.3, HC§6.4) | SL-1 |
+| SL§12 rows with no row named (H OP4, H§3, H§10; H OP7, H AU1, H§8; H OP10, H OP11, H AU8; H AU2; H AU7, H AU13, H§6.2; H AU9, H§6.7; H§6.4; H§14; §6.1, §17, §17.1 `zygo statusline`; K§6.5.5; M§9a; T§2.4) | SL-2 |
+| SL§12 §17, §17.1 the verb `plan` (P5-7) | SL-13 |
+| SL§12 §13.3 `plan_status` (P5-7) | SL-12 |
+| SL§12 H§7.7 `common_dir` (P5-6) | SL-10 |
+| SL§12 §8.1 A-9 row, K§6.2.2 (P5-9) | SL-18 |
+| SL§12 V§6.4.5, V§13 item 13 (P5-9) | SL-17 |
+| Acceptance item 1 | SL-1 (first sentence), SL-2 (second sentence) |
+| Items 2, 3 | SL-1 |
+| Items 4, 5 | SL-2 |
+| Item 6 | SL-3 |
+| Item 7 | SL-4 |
+| Items 8, 9, 10, 11a | SL-5 |
+| Item 11 | SL-5 (three places), SL-7 (the verb) |
+| Items 12, 13, 15 | SL-6 |
+| Item 14 | SL-6 (three places), SL-7 (the verb) |
+| Items 16, 17, 18 | SL-7 |
+| Item 19 | SL-8 |
+| Items 20, 21 | SL-9 |
+| Item 22 | SL-9 (the rules), SL-10 (the linked worktree in the hook), SL-13 (the linked worktree in the verb) |
+| Item 23 | SL-10 |
+| Item 23a | SL-9 (the reader), SL-10 (line 1 whole, the deadline) |
+| Item 24, 25 | SL-11 (the store), SL-12 (the tool), SL-13 (the verb) |
+| Item 25a | SL-11 |
+| Items 26, 27 | SL-12 |
+| Item 28 | SL-13 |
+| Items 29, 30, 31, 33 | SL-14 |
+| Item 32 | SL-11 (the age texts), SL-14 (the color) |
+| Item 34 | SL-3 (the key), SL-14 (with a plan and a report) |
+| Item 35 | SL-15 |
+| Item 36 | SL-13 (`zygo plan`), SL-16 (`zygo status`) |
+| Item 37 | SL-17 |
+| Item 38 | SL-18 |
+| SL§14 risks | SL-14 (first, second), SL-9 (third), SL-7 (fourth) |
+
+### Feature modules (prefix FM)
+
+| Spec part | Node |
+|---|---|
+| FM§1, FM§2 (FM-G1 to FM-G5) | no work of their own; FM-G1: FM-5, FM-9, FM-13, FM-14, FM-15, FM-16, FM-17, FM-30; FM-G2: FM-23 to FM-26, FM-30; FM-G3: FM-18 to FM-22; FM-G4: FM-7, FM-31; FM-G5: each migration node, FM-30 |
+| FM§3 non-goals, FM§4 (FM-C1 to FM-C5) | "Global constraints" |
+| FM§5 terms | no work |
+| FM§6.1 the order of `Module::ALL`, the table | FM-23, FM-24, FM-25, FM-26; the proof FM-30 |
+| FM§6.1 note "`plan`" (FM-D2) | FM-26 |
+| FM§6.1 note "`mail` and the `[mail]` table" (FM-D16) | FM-24 (owner), FM-16 (the violations with `mail` off) |
+| FM§6.1 notes on the `guard` hook, the verb `guards`, the pre-compact text | FM-3 (declared in `base`), FM-30 (the table) |
+| FM§6.1 note on a row that is not built | premises of FM-23, FM-25, FM-26, FM-30 |
+| FM§6.1 note on the report of HC§6.9 (FM-D17) | HC-13 (the code); FM-32 (the text of HC§6.9) |
+| FM§6.1 item 1 (four descriptor files) | FM-23 to FM-26 |
+| FM§6.1 item 2, `trim.rs:333` | FM-27 |
+| FM§6.1 item 2, `trim.rs:369` and `units_on` | FM-28 |
+| FM§6.1 item 2, `store_on` | FM-17 |
+| FM§6.1 item 2, `with_overrides` | FM-29 |
+| FM§6.1 item 2, `help.rs:60-67` | FM-12 |
+| FM§6.1 item 2, the two `view.mail` reads; item 3 (proxy sites) | no change; pinned by FM-30 |
+| FM§6.2 the declaration (`ToolDecl`, `HookCall`) | FM-3 |
+| FM§6.2 what the declaration does not hold; the behavior table | FM-4 |
+| FM§6.2 the record of what each tool touches | no work (a record) |
+| FM§6.3 enable and disable; the layer table | FM-2 (the tests of item 9) |
+| FM§6.3 the six functions; the rule for a new key; the widened test | FM-1 |
+| FM§6.3 the four sites | FM-2 |
+| FM§6.4 | FM-5 |
+| FM§6.5 item 1 | HC-8 |
+| FM§6.5 item 2 | FM-9 |
+| FM§6.5 items 3, 5 | FM-6 |
+| FM§6.5 item 4 | no change; stated in FM-6 |
+| FM§6.6 the hook table; FM-D7 | FM-8 |
+| FM§6.6 the wiring of Claude Code | FM-9 |
+| FM§6.6 the wiring of OpenCode | FM-10 |
+| FM§6.7 the declaration | FM-3 (type and values), FM-13 (the table check) |
+| FM§6.7 the verb data; the slash form and the command files | FM-11 |
+| FM§6.7 the behavior table (`now`) | FM-12 |
+| FM§6.7 the command line | FM-13 |
+| FM§6.8 | FM-3 (`SentenceDecl`, `order::SENTENCES`), FM-14 |
+| FM§6.9 doctor | FM-3 (`order::DOCTOR`, item 23), FM-15 |
+| FM§6.9 config check | FM-3 (`order::CONFIG`, item 23), FM-16 |
+| FM§6.10 | FM-3 (`GuardDecl`, `order::GUARDS`), FM-17 |
+| FM§6.11.1 | FM-18 |
+| FM§6.11.2 | FM-19 |
+| FM§6.11.3 | FM-20 |
+| FM§6.11.4 | FM-21 |
+| FM§6.11.5 | FM-22 |
+| FM§6.12 the order of the rows | the Depends column; the three edges that are left out are named under "Rows" |
+| FM§6.13 the no-change set; the one more permitted edit | "Global constraints"; FM-22; the text in HC§6.10: FM-32 |
+| FM§6.14 tools | FM-3 (`listed` values), FM-7 |
+| FM§6.14 the other kinds | FM-3 (`capability` values), FM-31 |
+| FM§6.15 owners of state | each row in the node of its table: FM-3, FM-4, FM-1, FM-9, FM-10, FM-11, FM-17, FM-22 |
+| FM§6.16 flows and hostile input | FM-5 (normal path, a failure partway), FM-8 (a hook with no row), FM-1 and FM-2 (hostile input), FM-14 and FM-17 (each other entry) |
+| FM-D1, FM-D2 | FM-23 to FM-26 |
+| FM-D3, FM-D5 | FM-3 |
+| FM-D4 | FM-4 |
+| FM-D6 | FM-1, FM-2 |
+| FM-D7 | FM-8 |
+| FM-D8 | FM-9, FM-10 |
+| FM-D9 | FM-11, FM-12, FM-13 |
+| FM-D10 | FM-14 |
+| FM-D11 | FM-17 |
+| FM-D12 | FM-18 |
+| FM-D13 | FM-21 |
+| FM-D14 | FM-22 |
+| FM-D15 | FM-3, FM-7, FM-31 |
+| FM-D16 | FM-24, FM-16 |
+| FM-D17 | HC-13; FM-32 |
+| FM-D18 | FM-5 |
+| FM§8 alternatives | no work |
+| FM§9 files | each file is in the Files line of the node of its row; `CLAUDE.md` and `docs/specs/`: FM-32 |
+| FM§10 left to the builder | no node; premises of FM-10 (the pattern), FM-13 (the dispatch), FM-17, FM-15, FM-20 (the struct fields), FM-19, FM-21 (the function types); "if P5-11 and P5-19 are one node": two nodes, FM-1 and FM-2 |
+| Premise PF1 | FM-10 |
+| Premise PF2 | FM-7 |
+| Premise PF3 | FM-12, FM-17, FM-27, FM-28, FM-29; listed by FM-30 |
+| FM§12 HC§6.2, HC-G2 and HC§6.3, HC§6.9, HC§6.10, HC§11 items 5 and 8 | FM-32 |
+| FM§12 SL§6.1, SL§6.7, SL§6.8, SL-D11 | FM-32 |
+| FM§12 K§6.1.2 concern 5; K§6.2.2 and §8.1 | FM-32 |
+| FM§12 §13.2, §15.4, §17.1, W§13 | FM-32 |
+| FM§12 roadmap P5-10, P5-22, P5-28 | done on the branch (`docs/roadmap/phase-5.md:228`, `:240`, `:246`); no node |
+| FM§13 first paragraph | "Global constraints"; each node |
+| FM§13 item 1, 2 | FM-4 |
+| FM§13 item 3 | FM-3 |
+| FM§13 items 4, 5, 6 | FM-5 |
+| FM§13 item 7 | FM-1 |
+| FM§13 items 8, 9 | FM-2 |
+| FM§13 item 10 | HC-8 (FM-6 has a premise for it) |
+| FM§13 item 11 | FM-6 |
+| FM§13 item 12 | FM-9 |
+| FM§13 item 13 | FM-8 (`TABLE`), FM-9 (Claude Code), FM-10 (OpenCode) |
+| FM§13 item 14 | FM-10 |
+| FM§13 item 15 | FM-9 |
+| FM§13 item 16 | FM-11 (the five constants, `run_verb`, `embedded::files`), FM-12 (`help.rs`) |
+| FM§13 item 17 | FM-11, FM-12, FM-13 |
+| FM§13 item 18 | FM-13 |
+| FM§13 item 19 | FM-14 |
+| FM§13 item 20 | FM-14 (the table), FM-3 (the order list) |
+| FM§13 item 21 | FM-15 |
+| FM§13 item 22 | FM-16 |
+| FM§13 item 23 | FM-3 |
+| FM§13 items 24, 25 | FM-17 |
+| FM§13 item 26 | FM-18 |
+| FM§13 item 27 | FM-19 |
+| FM§13 item 28 | FM-20 (stages), FM-21 (translators) |
+| FM§13 item 29 | FM-22 |
+| FM§13 item 30 | FM-7 (the tool criteria, WA-4), FM-31 (A-23) |
+| FM§13 item 31 | FM-7 (the `listed` check), FM-31 (the id check) |
+| FM§13 item 32 | FM-23 to FM-26 (each module), FM-30 (the whole table) |
+| FM§13 item 33 | FM-12, FM-17, FM-27, FM-28, FM-29 (each site), FM-24 (`view.mail`), FM-30 (the one test over all sites) |
+| FM§13 item 34 | FM-30 (the no-change set); HC-13 (no block for `statusline`, `workspace`, `lead_edit`) |
+| FM§14 risks | first: the chain FM-3, FM-23 to FM-26, FM-31; second: FM-5; third: "Review focus"; fourth: FM-26, FM-30 and the edges of HC-11 to HC-13; fifth: FM-10; sixth: FM-18 |
+
+## 6. Author's calls
+
+Each choice that a planner made and that a spec did not fix. The prefix names the planner.
+
+### WS
+
+- WS: six nodes. The measurement of PW18 is its own node (WS-3), because row P5-43 measures it first and its result decides the argument list of WS-5.
+- WS: the key and the state field (WS-4) are apart from the server start (WS-5), and the cgroup checks (WS-6) are apart from the start; a reviewer can reject the check and approve the start.
+- WS-2 produces `loadout_line(…, slice)` with the `slice` parameter from the start, so WS-5 adds the `slice` part with no change of the signature.
+- WS-4: the value check is `zygo_config::check::valid_slice`, with the text in `SLICE_RULE` (WS§10 leaves the name and the crate open; `zygo-workspace` depends on `zygo-config`).
+- WS-5: the search for `systemd-run` is `find_systemd_run` in `crates/zygo/src/cmd/up.rs`, not in `cmd/mod.rs` (WS§9 names both files): `mod.rs` is a file that many nodes change.
+- WS-5: `UpOpts` gets a third field, `proc_dir`, as the test seam of the cgroup read (WS§10 permits "a path that a test replaces"); WS-5 adds it with the two fields of WS§6.3 item 1, so each `UpOpts` literal changes one time.
+- WS-6: the shared read of the server process id is `Tmux::server_pid`.
+- WS-3, outcome "PW18 failed": the executor sets WS-5 and WS-6 to `BLOCKED`. WS§11 says "the row stops and reports"; `BLOCKED` is the graph form of that, and REL-1 (which depends on all nodes) then cannot start.
+- WS-3, outcome "the executor cannot run the check": WS-5 builds the form of WS§6.3 item 6 as written, because the run-time check of item 7 refuses each start outside the slice.
+- Premise records: a premise that was not measured gets a plain line under `## Method` of `docs/premises.md`, not a Results row, because `scripts/check-premises.sh` accepts only `verified` or `failed` with an evidence file in a Results row. The same form for PW18, PW19, EN1, PU1, PU2. **Superseded by D11 (lead, 2026-12-01): the record is one row in the Results table of `docs/live-checks.md`.**
+- PW18 and PW19 are not added to the `WIDS` list of `scripts/check-premises.sh`: that list needs a W§17 row in the workspaces spec, and the two premises are in WS§11.
+- UP: eight nodes; P5-31 is UP-1 to UP-4, P5-32 is UP-5 to UP-8. The names `Zygo`, `ClientResult`, `read_zygo`, `write_zygo`, `read_client`, `write_client`, `Check`, `tick`, `spawn`, `tick_client`, `ReleaseSource`, `UpdateClient`, `announce_client_updates`, `zygo_version`, `agent_version` are the author's (K§10 leaves them open).
+- UP-2: the one call site of the thread is `crates/zygo/src/cmd/member.rs` (the call of `Launcher::run` at `:139`), which `zygo <client>` and `zygo ws run` both pass.
+- UP-4 holds A-22 and A-22.1: the criterion needs the status surface or `zygo status` and the exit line, so the last P5-31 node grades it.
+- UP-3 and UP-8: the K§6.5.5 verbose forms are built only when the style `verbose` exists at the start of the node; else SL§12 row "K§6.5.5" applies.
+- PU1 and PU2: `verified` means "the client announces its own updates under a zygo launch" (fact `true`); `failed` means that it does not (fact `false`). Not measured: the expected value `true` of K§6.5.4, no release source, and A-22.2 and A-22.3 stay `not-met` with the reason.
+- UP-6 depends on `OC-9` also (the roadmap row names P5-33 only): a measurement "under a zygo launch" on OpenCode 2.x needs a zygo that starts OpenCode 2.x.
+- EN: seven nodes, by the steps of E§11; steps 1 to 3 are one node, steps 4 and 5 are one node, step 10 is before step 6 because the EN1 result decides the Claude Code tail.
+- EN-1 and EN-3: the structure of `main` stays (`enlist::join`, `LaunchOpts.enlist`) where it gives the behavior of the spec; the node records the difference from E§11 (`choose`, `new_state`, `SetMember`, `direct_start`) in the change log of the spec. Only `sweep` must become a function, because E§11 step 8 calls it from the repair step.
+- EN-2, outcome "EN1 not measured": the Claude Code tail has no watch sentence (the same as "failed").
+- EN tests that start the binary and that the project rule on wall-clock tests forces to `#[ignore]` are run with `--include-ignored` in the acceptance command.
+- LQ: two nodes: the base and the guard (LQ-1), the verb (LQ-2). The names `BASE_FILE`, `Base`, `read_base`, `write_base`, `checkout_count` and the parameter `session_dir` of `decide` are the author's.
+- REL-1: the steps are from the last release (commit `686b4163`, pull request #326, tag `v0.4.5`, `release.yml`). The release notes come from `--generate-notes`; the node adds one line that names issue #28 with `gh release edit`. `gh issue close 28 --comment …` posts the one comment and closes (WS§13 item 18).
+- REL-1 has three more premises than the brief names: the approval of the release pull request into `main` (`CLAUDE.md`), the result of the release run, and a dropped WS node.
+- Many edges are file-only edges (listed under the table), with the enlistment nodes first, because the roadmap builds P5-40 directly after P5-39.
+
+### NP
+
+- Two nodes, not one: navigation with act101 (NP-1) and the choice (NP-2) are in different crates and a reviewer can reject one and approve the other.
+- NP-1 is first: with the choice and no NP-1, a session with both plugins selected loses the sentence and the guard that it has today through act-lite.
+- `NAV_PLUGINS` is in `zygo-plugins` (`select.rs`), because `zygo-launch` depends on `zygo-plugins` already (`crates/zygo-launch/src/adapter.rs` calls `snapshot_in`).
+- `PluginDelivery.navigation` and `SessionView.navigation` stay; `navigation_plugin` is added beside each. The many test literals that set `navigation` then do not change.
+- The test filters `np_nav` and `np_choice` are names for the new tests; the spec does not fix test names.
+- NP-2 has the capability `judgment`: `deliver_from` is the one delivery path of both clients. NP-1 is `implementation`.
+- `README.md` and `docs/install.md` go to NP-2, because their new text is the "never both" rule.
+
+### HC
+
+- The fixtures of P5-29 are four nodes (one for each seam and crate), not one: each has its own test target and can be rejected alone.
+- HC-5 (P5-25) depends on nothing, and HC-6 (P5-15) depends on HC-5. The roadmap column says P5-25 after P5-15. `table_faults` uses nothing of `Module`; the one real edge is the shared `crates/zygo-core/src/lib.rs`. This order gives `table_faults` early to the closed registry rows (P5-22 to P5-26).
+- P5-15 is two nodes: the data (HC-6) and the gate functions (HC-7). `Toggles` and `HostCtx` are in a new file `crates/zygo-core/src/module/gate.rs` and are exported from `zygo_core::module`.
+- `Toggles` and `HostCtx` have a lifetime parameter (`Toggles<'a>`, `HostCtx<'a>`); HC§6.3 writes `-> Toggles`.
+- The constructor `HostCtx::new(agent, session_dir: bool, toggles)` and the readers `HostCtx::agent`, `HostCtx::toggles`: HC§6.3 gives no constructor. The view of the `Need` checks is the view of the view source of `toggles`.
+- `HostCtx::listed_names(kind)`, `module::Contribution`, `module::declared(kind)`, `module::owner(kind, name)` and `module::spec_faults(specs)` are added helpers: each table test and each seam needs the declared names of one kind, and the writer of HC-11 needs the module of a tool.
+- The helper modules `crates/zygo-mcp/tests/session_kinds/mod.rs` and `crates/zygo-launch/tests/wiring_kinds/mod.rs`: the tests of items 6 and 10 are in new test files (item 13 forbids a change to a file of the no-change set), so the kinds are shared code of two test targets.
+- The names of the new test files: `crates/zygo-core/tests/module.rs`, `module_gate.rs`; `crates/zygo/tests/module_registry.rs`; `crates/zygo-config/tests/module_toggles.rs`; `crates/zygo-mcp/tests/module_tools.rs`, `tool_call_rows.rs`; `crates/zygo-launch/tests/module_hooks.rs`; `crates/zygo-usage/tests/tool_calls.rs`, `module_metrics.rs`; `crates/zygo/tests/usage_modules.rs`. The scan helper is `crates/zygo-core/tests/boundary_scan/mod.rs`.
+- The test name prefixes `module_` (HC-6) and `hostgate_` (HC-7) exist so that one `cargo test` filter runs the tests of one node in three crates.
+- The three new settings goldens are compared by bytes after a render in the form of the stored file; `fixture` of today compares JSON values, and item 3 needs a one-byte proof.
+- The three sites of HC§6.11 are a node of their own (HC-8) before the scanner (HC-9). HC-8 also adds `ClientSpec.mcp_tool` and `tools::SERVER` (FM§6.5: "the first row that needs it adds it").
+- P5-27 is four nodes: the table (HC-10, no dependency), the writer (HC-11), the metric contribution (HC-12), the report (HC-13).
+- `ToolCallRow`, `ToolCallStats`, `tool_call_stats_in` and `Store::tool_call_stats` are in `schema.rs`, `query.rs` and `store.rs`; HC§9 does not name `query.rs`.
+- The median of an even count is the lower middle value.
+- `serve` keeps its signature and records nothing; the new entry `serve_recorded` takes a `ToolCalls` value with an injected `Clock`. Item 20 says "through `serve`"; the tests of the no-change set call `serve` with four arguments, so its signature stays.
+- `MetricValue`, `MetricFn`, `Metric`, `ModuleReport` and `Store::module_report`: HC§6.9 gives the inputs and the result of a metric in words; these are the types.
+- Both base-spec changes (§14 and §10.7) are in HC-13, the last node of P5-27, so that only one HC node changes the base spec.
+- HC-11 and HC-12 wait for P5-28 (FM§14), which is later than the P5-12 and P5-18 of HC-D19.
+- `usage_doctor.rs:507` gets `[--modules]` in HC-13 (see doubts).
+
+### OC
+
+- One premise node (OC-1) runs PV1 to PV8 and the three probes. The spec gives each premise to its row (V§11); one node keeps the live run and the shared `result.json` in one pull request.
+- The form of the entries: the key `v_premises` in `result.json`, with `result` and `branch` (OC-1 **Produces**).
+- The default branch when a premise cannot run: PV1, PV3, PV4, PV5, PV8 and the probes `holds` (the spec as written); PV2 and PV6 `fails` (the branch that refuses); PV7 the Linux system config paths of `PR` §2 B only. The spec gives no default.
+- P5-37 is two nodes (config, preflight); P5-34 is two nodes (delivery, command path with refusals); P5-35 is two nodes (core, member); P5-38 is three nodes (version, evidence, live run).
+- The plugin nodes are before the command line nodes (V§10 leaves the order free but V§6.6).
+- The inline keys `plugins` and `skills` and the place of the plugin file are in OC-4, not in OC-2 and OC-5, so that the session folder is one node.
+- `SUBCOMMANDS`, `STANDALONE` and `command_path` are in `crates/zygo-core/src/client/opencode.rs`, beside the walk `subcommand`.
+- `ClientSpec.session_args_after` becomes `&'static [&'static str]` (V§6.3.4 says only that it "holds the two names").
+- The names `main_edit_denied`, `PLUGIN_FILE`, `place_standalone`, `tui_pick`, `command_path`, `below_refusal`, `v2_run`, and the JavaScript names `kind`, `pending`, `MEMBER` (`run` and `ws` are the names of the 1.x plugin).
+- The system config root of the preflight is a function parameter, not an environment variable (item 3 says only "a test root in place of `/etc`").
+- Each node's tests have a name that holds `oc2_<part>`, so that one `cargo test` filter is the acceptance command.
+- The `version` line of the grade file and the `docs/premises.md` header change in OC-9 with the descriptor, because the conformance test compares the three (K§6.2.5 item 7).
+- Acceptance item 21 is a node (OC-11) with a committed record `fixtures/opencode/live/run-2x.json` and a test that reads it; the spec says "a run by hand, recorded in the pull request". With no binary the record says `not-run` and item 21 stays open.
+- A probe entry of V§11 with the result `fails` has no branch in the spec: OC-7 records it in §8.7 and builds V§6.1 as written.
+
+### PS
+
+- Three nodes. A reviewer can reject the trust rules of an external source (PS-1) and approve the style part (PS-2), or approve both and reject the selection (PS-3).
+- The order PS-1 → PS-2 → PS-3 comes from the shared files and from item 24, which needs both the external sync and the style part.
+- No OpenCode node. OpenCode gets no style; the one line and the criterion are in PS-3.
+- The ` · source: ` field of `zygo plugins list` is in PS-2, not PS-1, so that PS-1 does not change `select.rs` and needs no order against P5-44.
+- The configured value is a field of `Selection`, not of the plugin request or of the launch context, so that `launcher.rs` and each test literal of the plugin request do not change.
+- The OpenCode line comes from `converted_delivery` in `adapter.rs`, not from the OpenCode adapter, so that no PS node needs an order against the OpenCode 2 rows.
+- The style name has its own file in `zygo-config` (`style_name.rs`), because `zygo config check` cannot use `zygo-plugins`, and one file holds the two forms of PS-D10.
+- The new launch tests go to a new target `crates/zygo-launch/tests/output_style.rs`, not to `opencode.rs`, which the OpenCode 2 rows write again.
+- The premise ids are `PP1` and `PP2`; `PS1` is in use in `docs/premises.md`.
+- PP1 is measured in PS-3, not in a node of its own: only the selection depends on it.
+- Capability: PS-1 is `judgment` (a second origin, the trust rule, the sync path of each launch). PS-2 and PS-3 are `implementation`.
+- The test name filters (`external_`, `style_`, `no_style_file_`, `style_name_`, `choose_`, `output_style_`) are names for the new tests; the spec does not fix test names.
+
+### SL
+
+- The shared checks and the settings type are in `zygo-core` (`crates/zygo-core/src/statusline.rs`), because `zygo-config` (the config check) cannot depend on `zygo-hooks` (SL§10 leaves the crate open).
+- The `[statusline]` keys `line1`, `drop`, `icons`, `line2`, `colors` are raw `toml::Value` in `StatuslineConfig`, so a config with a bad value loads and the launch continues (SL-D6 rule 2 needs this).
+- `Overrides.statusline` and `SessionView.statusline` are raw `serde_json::Value`; one reader, `Settings::read`, applies the rules.
+- Item 6 and the key `line2` are their own node (SL-3), apart from the removal of the style (SL-2).
+- The verb refusals of items 11 and 14 are tested in SL-7, where the verb forms are built; SL-5 and SL-6 test the other three places.
+- The preview (item 19) is its own node and waits for line 2 (SL-14), because it prints line 2 with content; the roadmap lets P5-5 wait for P5-3 and P5-4 only.
+- SL-PS1 and SL-PS2 are their own nodes. When the executor cannot run a live part, the default is the spec as written, and the result is a row `not run` in `docs/live-checks.md`.
+- The row ids of the premises in `docs/premises.md` are `SL-PS1`, `SL-PS2`, `SL-PS3`, because `PS1` is in use there (line 94).
+- `LINE_2` and `LINE_2_DROPS` are empty lists in SL-1; SL-14 gives the nine declarations and the values.
+- `LINE_2_DROPS` holds `plan.report` and `plan.age` as its last two names, so that the test of SL§6.1 (each not-pinned segment one time in the drop list) holds.
+- Until SL-14, line 2 gets content only from the test seam `ZYGO_TEST_LINE2` (feature `test-hooks`).
+- After SL-2 and until SL-7, the verb `statusline` has only the no-argument form and an empty arguments text.
+- P5-6 is two nodes: the reader (SL-9, no dependency) and the hook part (SL-10). P5-7 is three nodes: store, tool, verb.
+- The tool is in a new file `crates/zygo-mcp/src/tools/plan.rs` (SL§9 names `work.rs`; FM§6.2 gives the tool a row of its own).
+- The store gets the secret pass as a function argument, so `zygo-work` gets no dependency on `zygo-redact`; SL-12 builds the function for a session and SL-13 uses the same one.
+- The report rules and the reader are in `zygo-work` (`plan.rs`, `plan_report.rs`); `read_capped` is of the reader and the store uses it.
+- `HudData` gets `now`, so the render of the age stays a pure function (SL-C2).
+- The OpenCode step is directly after the lead rule and before `guard`, and it calls `zygo hook work --event status` so that the refusal text has one source.
+- The OpenCode node waits for OC-10, not OC-6, because of `crates/zygo-launch/tests/opencode.rs`.
+- The test `zygo statusline` in an OpenCode session is in SL-7, not SL-17, to keep `statusline_cmd.rs` on one path.
+- Test name prefixes, one for each node: `segreg_`, `twoline_`, `slset_`, `ps2_`, `layout_`, `slcolor_`, `slverb_`, `preview_`, `planread_`, `planhud_`, `planreport_`, `planstatus_`, `planverb_`, `line2_`, `ps1_`, `planlines_`, `oc2_planstatus_`.
+
+### FM
+
+- All declaration types and declarations of P5-10 and P5-16 to P5-21 are one node (FM-3), before the seams. Reason: each kind changes `mod.rs`, `order.rs` and `base.rs`; with one node for each kind the six seams form one chain. With FM-3, the nodes FM-4, FM-9, FM-13, FM-14, FM-15, FM-16 and FM-17 can run at the same time.
+- FM-3 also gives `listed` and `capability` their values (FM§6.14), because the fields are a part of the types; FM-7 and FM-31 add the registry ids and the checks.
+- `gate_of` and `tool_decl` are added helpers of FM-3: a seam that applies `active` needs the owner and the gate of one declared name.
+- P5-11 and P5-19 are two nodes: the six functions (FM-1), then the four sites (FM-2). FM§10 leaves this to the graph.
+- FM-1 changes `gate.rs` so that `Toggles` uses the six functions; thus it waits for HC-7.
+- `with_host` and `build_from` (FM-5): a `HostCtx` borrows its sources, so the one function of FM§6.4 step 1 takes a closure; `build_from` takes the table as an argument so that item 6 can plant a row.
+- `compact::tools` is new (FM-4): `make` of the `compact` row needs a function, and today the tool is made inline.
+- The hook table check is a node of its own (FM-8), and it changes the test of HC-6 in `module_registry.rs`; the verb table check is in a new file (`verb_table.rs`), so that FM-8 and FM-13 share no file.
+- P5-17 is three nodes: the data of `VerbSpec` (FM-11), `now` (FM-12), the dispatch with the table check (FM-13). FM-11 and FM-12 share no file.
+- The three `now` functions read the toggle through `Toggles` in FM-12, so the site `help.rs:60-67` of P5-28 is closed there and not by a later node.
+- The `now` functions are in `crates/zygo/src/cmd/help.rs`.
+- P5-20 is two nodes (FM-15, FM-16); P5-24 is two nodes (FM-20, FM-21); P5-23 is one node (one acceptance item, three files of one module).
+- No closed registry test uses `table_faults`: the tests of FM§6.11 compare enum variants or a default list. Thus FM-18 to FM-21 depend on nothing.
+- FM-22 is last among the nodes that share its files, because it is a sweep over 17 files: it depends on FM-15, FM-12 and the rows of the other prefixes that change the same workspace files.
+- P5-28 is eight nodes: one for each new module (FM-23 to FM-26, a chain in the order `statusline`, `workspace`, `lead_edit`, `plan`, because `plan` waits for the status line rows), one for each toggle read site that is not closed by a kind node (FM-27 `results`, FM-28 `work_units`, FM-29 session start), and the close (FM-30).
+- FM-30 changes no source file: it holds the test of item 32 over the whole table and the one test of item 33.
+- All base-spec text of FM§12 is one node at the end (FM-32), and not in the node that builds each part. Reason: five nodes would change `docs/specs/2026-11-18-zygo-design.md` and four would change the host contract spec, and each such node would need a path to each node of another prefix that changes the same file. FM§12 says "each change is made by the row that builds its part"; the lead can overrule this call.
+- FM-32 has `sh scripts/check-premises.sh` as its command, and a checked line for each row of FM§12 in its pull request.
+- Test name prefixes (`tooltable_`, `toolbuild_`, `togglekeys_`, `wiring_`, `verbspec_`, `helpnow_`, `verbtable_`, `sentences_`, `doctortable_`, `checktable_`, `guardtable_`, `sourcetable_`, `registry_`, `stages_`, `translators_`, `trimtoggle_`, `unitstoggle_`, `startoverrides_`) and the new test file names are not fixed by the spec.
+- The words of each `table_faults` call are left to the node (HC§6.7 fixes the form only).
+- `Sentence` gets a field `text_for` only when NP-1 made the `nav` sentence depend on the view (premise of FM-14).
+- `SegDecl.capability` is added by FM-31 when the status line rows did not add it.
+
+## 7. Not done, and doubts that are open
+
+From the integrator:
+
+- **D13.** REL-1 does not list each node id (row cap of 600 characters). See section 2.
+- **Order-dependent premises.** Only the premises that D5, D6, D7 and D9 name, and those on the same points in FM-3, FM-5, FM-7 and FM-9, were changed to a fixed order. Other contracts keep a premise with two outcomes ("the row P5-n is done" / "is not done"): FM-3 (`preview`, `SegDecl`), FM-12, FM-15, FM-23, FM-30, FM-31, SL-1, SL-2, SL-13 and others. Each outcome is written, so each is correct for the order of the graph; they were not made shorter.
+- **Chains through large files.** `docs/specs/2026-11-18-zygo-design.md` is in the Files lines of 21 nodes, and `crates/zygo-launch/src/launcher.rs` of 12. Each is one chain. The chains join the OpenCode nodes with the status line nodes (for example SL-2 → OC-8 → SL-12 → SL-13 → OC-10). A node that takes long holds nodes of other prefixes. The longest path has 26 nodes (25 without REL-1): EN-1 → NP-1 → LQ-2 → NP-2 → OC-2 → OC-3 → OC-4 → OC-5 → UP-4 → FM-2 → SL-2 → OC-8 → SL-12 → FM-24 → SL-13 → OC-10 → UP-6 → UP-7 → PS-1 → PS-2 → SL-18 → UP-8 → PS-3 → FM-22 → FM-32 → REL-1.
+- **A node that moves code under a later node.** The FM planner's doubt holds for the order of the graph: FM-15, FM-16 and FM-23 to FM-25 move doctor checks, config checks and declarations before SL-6, SL-8, SL-13, SL-14, UP-8 and PS-3 change them; the Files lines of the later nodes name the files of today.
+- **OC-10 and a premise row with no 2.x fixture.** The contract now keeps the evidence file of that one row, because `scripts/check-premises.sh` needs one row with `verified` or `failed` for each id of its list. This is against "the fixture root holds the OpenCode 2.4.3 data only" for that one file. P5-33 is done, so the case is not expected.
+- **REL-1 with a `DROPPED` WS node.** Premise 2 leaves issue #28 open; the acceptance script expects the state `CLOSED`. The acceptance cannot pass then; the operator decides the stuck node at resume.
+- **The live parts of SL-PS1 and SL-PS2.** The live scripts need a stored login. The project rule forbids the owner's login for premise runs. An executor then applies the default (the outcome "cannot run"), and the row goes to `docs/live-checks.md`.
+- **The plugin sources spec, PS§11 row PP1,** still says "the row of `docs/premises.md` says `not measured`". The contract of PS-3 follows D11. The spec text was not changed, because the brief named only the change-log lines of D6, D10, D15 and the change of D19.
+- **Stacked pull requests.** The Phase 4 header had the operator's rule of 2026-11-25 for stacked pull requests. The Phase 5 roadmap (item 4) and `CLAUDE.md` do not name it; D3 gives one pull request for each node. The rule is not in the header.
+- **Review focus.** The header holds each line of the seven fragments. The lines were not put in one order of likelihood across the fragments.
+- **No acceptance command of a node was run.** The nodes build the tests that the commands name.
+
+From the planners (still true):
+
+- HC: `features_ok` (`crates/zygo-config/src/profile.rs:160`) is private; it was not confirmed that `validate` can be called with a profile that holds one `[features]` key (HC-6; the same for FM-2).
+- HC: HC§6.2 gives no named constant for a module; code outside `zygo_core::module` gets a `Module` from `Module::ALL`, `owner` or `FromStr`.
+- HC: not confirmed: that the new `ClientSpec` field `mcp_tool` needs no conformance entry (HC-8); how the mail tools find their config and database in a test (HC-1); that `scripts/ci/scope.py` reads a second exception list (HC-9); that the scanner finds exactly the eleven `compact` sites (no scanner was run).
+- OC: the test file lists in the Files lines come from V§9 and a text search; a node can find one more test file or one less.
+- OC: V§6.6 lets each node change an evidence line of `docs/conformance/opencode.toml`; the file is in the Files lines of OC-9 and OC-10 only.
+- OC: it is not known if the executor's machine has OpenCode 2.4.3, `node` and an upstream credential. OC-1 and OC-11 have a `not-run` outcome. V§11 says that a person runs the premise script; the contracts make the executor run it.
+- WS: the enlistment spec header says that each author's call waits for the operator's approval; no record of that approval was found. The same holds for L§6.11 (P5-41) beyond the merge of pull request #331.
+- WS: `workspace_down` is not listed for a direct member on `main`; E§5.8 says that a direct member can run `/zygo:down`. No EN node changes this.
+- WS: E§5.8 changes H AU25, and no EN node lists the HUD spec.
+- WS: three tests of `crates/zygo/tests/auto_enlist.rs` and one of `crates/zygo-workspace/tests/down.rs` have `#[ignore = "timing: …"]`, and no workflow runs ignored tests; EN-3 and EN-7 run them with `--include-ignored`.
+- WS: PU1, PU2, LC-CC1 and LC-OC1 are named only in the file list K§9; UP-5 and UP-6 define what `verified` and `failed` mean.
+- WS: WS-2: the full list of tests whose stderr changes is not known before the line exists.
+- WS: REL-1: `cargo check --workspace` as the command that writes the version into `Cargo.lock` comes from the diff of commit `686b4163`, not from a written procedure.
+- SL: `width.rs` is in the Files line of UP-3 and UP-8 and of no SL node; SL-14 adds it if the line 2 cut needs a width helper.
+- SL: the step count of V§6.4.5 (SL§12 says "four becomes five"; the text has five steps); SL-17 adds one step to what it finds.
+- SL: the conformance evidence of SL-2 (`run_time_segment_op13_verbose_bytes`); which file holds the mirror tests of the member record copy (SL-3); the seam of the process count of item 23.
+- SL: `work_graph.py ready` prints the ready set of `graph.md` only; SL-9 gives the fixture rule.
+- FM: FM-31 adds `SegDecl.capability` when it is absent; FM-32 writes the FM§12 text for HC§6.9 and K§6.1.2.
+- FM: source tests (items 4, 8, 11, 16, 19, 24, 26, 27, 28, 33) are tests that read a source file; the exact pattern is left to the node.
+- FM: FM-15 `in_report` (FM§6.9 says "the first ten" checks; the code prints nine before `preview`); FM-16: not confirmed that each rule block of `check_with` is one continuous block.
+- NP: premise NP-P1 has no repository fixture; NP-1 measures again only when its executor has `act`.
+- NP, PS: each spec has the status "proposed"; the operator approved the row, not the text.
+- PS: PP1 is not measured by a run; PP2 comes from the keys that zygo writes.
+- PS: not traced in the code: the layer rule of `[plugins] output_style` in a team config; how `zygo marketplace update` asks for approvals; how a new spec and its ids are added to `scripts/check-premises.sh`.
+- PS: a full clone of a source repository has only the 5 s bound as a size limit; the base-spec line numbers of PS§12 are those of commit `a07a8439`.

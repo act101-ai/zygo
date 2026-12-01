@@ -5,6 +5,6 @@
 **Consumes:** `EN1` (EN-2)
 **Produces:** —
 **Acceptance:** `cargo test -p zygo-hooks --locked enlist_` → at least 12 tests named `enlist_…` run (0 tests is a fail) and all pass; each test name of E§11 step 6 exists (12 names) and runs with no `--ignored`. The tests show these behaviors that `main` does not have: the Stop block for unread mail of a direct member in the phases `draining` and `stopping`; one item 8 tail for a Claude Code direct member and one for an OpenCode direct member, with the texts of E§5.7; no phase segment on the HUD for a marker with `direct`, with the member name and the mail segments shown
-**Premises:** the EN1 record of EN-2: a Results row `verified` → the Claude Code tail is the text of E§5.7 with the sentence about `zygo mail watch --timeout 12h`; a Results row `failed`, or the line `EN1 not measured:` → the Claude Code tail has no watch sentence (E§12), and `enlist_item_8_for_a_direct_claude_code_member` expects that text (E§11 step 10)
+**Premises:** the EN1 record of EN-2: a Results row `verified` → the Claude Code tail is the text of E§5.7 with the sentence about `zygo mail watch --timeout 12h`; a Results row `failed`, or the row `EN1` of `docs/live-checks.md` with `not run:` → the Claude Code tail has no watch sentence (E§12), and `enlist_item_8_for_a_direct_claude_code_member` expects that text (E§11 step 10)
 
 ## Plan
