@@ -26,6 +26,9 @@ struct Fx {
     sel: Selection,
     /// A folder with an `act-lite` program.
     bin: PathBuf,
+    /// A folder with an `act` program (the command of the `act101` plugin's MCP server; NP-1) when the marketplace
+    /// holds `act101`; else an empty folder (each copy of the test binary is large).
+    act_bin: PathBuf,
     /// A folder with no program.
     empty: PathBuf,
 }
@@ -50,13 +53,27 @@ fn write(p: &Path, bytes: &str) {
 
 /// The `act101` marketplace synced into the store, `act-lite`'s code approved, and an `act-lite` program in `bin`.
 fn fixture() -> Fx {
+    fixture_with(false, "\"act-lite\", \"demo\"")
+}
+
+/// [`fixture`], with `default_on` (the inside of the TOML array) as the marketplace's `default_on`; with `act101`, the
+/// marketplace also holds the plugin `act101` (an MCP server `act101` with the command `act`, a skill), its code approved.
+fn fixture_with(act101: bool, default_on: &str) -> Fx {
     let t = tempfile::tempdir().unwrap();
     let root = t.path().to_path_buf();
     let m = root.join("act101");
+    let act101_entry = if act101 { r#",{"name":"act101","source":"./plugins/act101","description":"Demo","version":"2.0.0"}"# } else { "" };
     write(
         &m.join(".claude-plugin/marketplace.json"),
-        r#"{"name":"act101","owner":{"name":"Owner"},"plugins":[{"name":"act-lite","source":"./plugins/act-lite","description":"Demo","version":"1.2.3"},{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}]}"#,
+        &format!(
+            r#"{{"name":"act101","owner":{{"name":"Owner"}},"plugins":[{{"name":"act-lite","source":"./plugins/act-lite","description":"Demo","version":"1.2.3"}},{{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}}{act101_entry}]}}"#
+        ),
     );
+    if act101 {
+        write(&m.join("plugins/act101/.claude-plugin/plugin.json"), r#"{"name":"act101","version":"2.0.0","description":"Demo plugin","license":"MIT"}"#);
+        write(&m.join("plugins/act101/.mcp.json"), r#"{"mcpServers":{"act101":{"command":"act","args":["mcp","serve"]}}}"#);
+        write(&m.join("plugins/act101/skills/explore/SKILL.md"), "---\nname: explore\ndescription: Explores\n---\nExplore.\n");
+    }
     write(
         &m.join("plugins/act-lite/.claude-plugin/plugin.json"),
         r#"{"name":"act-lite","version":"1.2.3","description":"Demo plugin","license":"MIT"}"#,
@@ -85,7 +102,7 @@ fn fixture() -> Fx {
     let src = toml::Value::String(m.display().to_string());
     write(
         &paths.config_file,
-        &format!("[[marketplace]]\nname = \"act101\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [\"act-lite\", \"demo\"]\n"),
+        &format!("[[marketplace]]\nname = \"act101\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [{default_on}]\n"),
     );
     let cfg: Merged = load_with_builtin(&LoadContext { paths: paths.clone(), repo: None, team: None }, toml::Table::new()).unwrap();
     let empty_cfg = root.join("empty-gitconfig");
@@ -95,16 +112,24 @@ fn fixture() -> Fx {
     let rep = sync_with(&cfg, &paths, wide, &opts);
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
     let st = zygo_plugins::store::state(&paths.plugin_store);
-    let p = st.plugins.iter().find(|p| p.entry.plugin == "act-lite").unwrap_or_else(|| panic!("synced: {:?}", rep.lines));
-    let digest = p.entry.digest.clone().expect("act-lite has code");
-    zygo_plugins::approve::approve_in(&paths.approvals_file, "act101", "act-lite", &digest).unwrap();
+    // The code of each navigation plugin that `default_on` names (so the store holds it) is approved.
+    for name in ["act-lite", "act101"].into_iter().filter(|n| default_on.contains(&format!("\"{n}\""))) {
+        let p = st.plugins.iter().find(|p| p.entry.plugin == name).unwrap_or_else(|| panic!("synced: {:?}", rep.lines));
+        let digest = p.entry.digest.clone().unwrap_or_else(|| panic!("{name} has code"));
+        zygo_plugins::approve::approve_in(&paths.approvals_file, "act101", name, &digest).unwrap();
+    }
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::copy(std::env::current_exe().unwrap(), bin.join(format!("act-lite{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    let act_bin = root.join("act-bin");
+    std::fs::create_dir_all(&act_bin).unwrap();
+    if act101 {
+        std::fs::copy(std::env::current_exe().unwrap(), act_bin.join(format!("act{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    }
     let empty = root.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
     let sel = selection(&cfg, None);
-    Fx { _t: t, root, paths, sel, bin, empty }
+    Fx { _t: t, root, paths, sel, bin, act_bin, empty }
 }
 
 fn far() -> Instant {
@@ -117,6 +142,8 @@ struct Out {
     plugins: Vec<String>,
     lines: Vec<String>,
     navigation: bool,
+    /// The delivered navigation plugin (NP§6.3).
+    navigation_plugin: Option<&'static str>,
     value: Box<dyn Any>,
 }
 
@@ -142,7 +169,7 @@ fn deliver(fx: &Fx, id: &str, sd: &SessionDir, search: &Path) -> Out {
         (None, Some(x)) => delivered_ids(x),
         (None, None) => vec![],
     };
-    Out { plugins, lines: d.lines, navigation: d.navigation, value: Box::new(d.value) }
+    Out { plugins, lines: d.lines, navigation: d.navigation, navigation_plugin: d.navigation_plugin, value: Box::new(d.value) }
 }
 
 fn snapshot_ids(s: &Snapshot) -> Vec<String> {
@@ -228,4 +255,63 @@ fn the_opencode_value_holds_the_store_lock_until_it_is_dropped() {
     let o = deliver(&fx, "claude-code", &sd, &fx.bin);
     assert!(store_lock_free(&fx), "the snapshot is a copy: it holds no store lock");
     drop(o.value);
+}
+
+// ---- NP-1: the delivered navigation plugin (navigation plugin choice design NP§5, NP§6.3; NP§13 items 4 and 5) ----
+
+const CLIENTS: [&str; 2] = ["claude-code", "opencode"];
+
+/// The plugin ids of a delivery without the snapshot detail (`act101:act101`, not its skills and servers).
+fn ids(o: &Out) -> Vec<&str> {
+    o.plugins.iter().map(|p| p.split(' ').next().unwrap()).collect()
+}
+
+#[test]
+fn np_nav_plugins_are_act101_then_act_lite() {
+    assert_eq!(zygo_plugins::select::NAV_PLUGINS, [("act101", "act101"), ("act101", "act-lite")]);
+}
+
+#[test] // NP§13 item 5
+fn np_nav_act_lite_store_names_act_lite() {
+    let fx = fixture();
+    let sd = session(&fx);
+    for id in CLIENTS {
+        let o = deliver(&fx, id, &sd, &fx.bin);
+        assert!(o.navigation, "{id}");
+        assert_eq!(o.navigation_plugin, Some("act-lite"), "{id}");
+        drop(o);
+        let o = deliver(&fx, id, &sd, &fx.empty);
+        assert!(!o.navigation, "{id}");
+        assert_eq!(o.navigation_plugin, None, "{id}");
+    }
+}
+
+#[test] // NP§13 item 4
+fn np_nav_act101_store_names_act101() {
+    let fx = fixture_with(true, "\"act101\", \"demo\"");
+    let sd = session(&fx);
+    for id in CLIENTS {
+        let o = deliver(&fx, id, &sd, &fx.act_bin);
+        assert!(o.navigation, "{id}");
+        assert_eq!(o.navigation_plugin, Some("act101"), "{id}");
+        assert!(ids(&o).contains(&"act101:act101"), "{id}: {:?}", o.plugins);
+        assert!(!ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        drop(o);
+        let o = deliver(&fx, id, &sd, &fx.empty);
+        assert!(!o.navigation, "{id}");
+        assert_eq!(o.navigation_plugin, None, "{id}");
+    }
+}
+
+#[test] // NP§5: the order of NAV_PLUGINS decides, not the order of the delivered set (where act-lite sorts first)
+fn np_nav_both_delivered_names_act101_first() {
+    let fx = fixture_with(true, "\"act-lite\", \"act101\", \"demo\"");
+    let sd = session(&fx);
+    let both = PathBuf::from(std::env::join_paths([&fx.bin, &fx.act_bin]).unwrap());
+    for id in CLIENTS {
+        let o = deliver(&fx, id, &sd, &both);
+        assert!(ids(&o).contains(&"act101:act101") && ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(o.navigation, "{id}");
+        assert_eq!(o.navigation_plugin, Some("act101"), "{id}");
+    }
 }

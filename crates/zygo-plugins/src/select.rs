@@ -18,6 +18,10 @@ use crate::check::valid_name;
 use crate::snapshot::{code_approved, deliver_from, filter_mcp, lock_failed, parts, server_names, BUSY};
 use crate::store::{self, StoreState};
 
+/// The navigation plugins, as (marketplace, plugin), in the order of preference (navigation plugin choice design
+/// NP§5): when both are delivered with their MCP server, the first one is the navigation plugin of the session.
+pub const NAV_PLUGINS: [(&str, &str); 2] = [("act101", "act101"), ("act101", "act-lite")];
+
 /// `<marketplace>:<plugin>`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PluginId {

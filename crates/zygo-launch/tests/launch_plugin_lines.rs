@@ -55,7 +55,12 @@ impl AgentAdapter for WithLines {
         self.0.resume_args(id)
     }
     fn deliver_plugins(&self, _req: &PluginRequest<'_>) -> PluginDelivery {
-        PluginDelivery { lines: LINES.map(String::from).to_vec(), navigation: false, value: PluginValue::new(Snapshot::default()) }
+        PluginDelivery {
+            lines: LINES.map(String::from).to_vec(),
+            navigation: false,
+            navigation_plugin: None,
+            value: PluginValue::new(Snapshot::default()),
+        }
     }
     fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
         self.0.env_rows(parent, cfg, set)
