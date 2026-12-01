@@ -331,14 +331,14 @@ The contribution kind is a sentence of the mechanics text (`mechanics`, `crates/
 ```rust
 pub struct SentenceDecl { pub name: &'static str, pub gate: Gate, pub capability: &'static str }   // zygo-core
 
-pub struct Sentence { pub name: &'static str, pub text: &'static str, pub also: Option<fn(&SessionView) -> bool> }
+pub struct Sentence { pub name: &'static str, pub text: &'static str, pub text_for: Option<fn(&SessionView) -> Option<String>>, pub also: Option<fn(&SessionView) -> bool> }
 pub const SENTENCES: &[Sentence];                                                                   // session_text.rs
 ```
 
-- `mechanics(v)` keeps its signature. It makes a `HostCtx` from the view that its caller gives (the client of the view; `Toggles` with the view as its one source), and joins with one space the `text` of each sentence, in `order::SENTENCES` order, that is `active` and whose `also` holds.
+- `mechanics(v)` keeps its signature. It makes a `HostCtx` from the view that its caller gives (the client of the view; `Toggles` with the view as its one source), and joins with one space the `text` of each sentence (or the text that its `text_for` gives for the view, when `text_for` is set and gives one), in `order::SENTENCES` order, that is `active` and whose `also` holds.
 - The callers apply the overrides to the view before the call, as today (`with_overrides`, `crates/zygo-hooks/src/session_start.rs:69-75`; the launcher calls with the view of the launch, `crates/zygo-launch/src/client/claude_code/mod.rs:443`).
 - `store` is of `results` and `trailer` is of `work_units`; their gate is the module toggle, which is the view value (`ViewUse::Replaces`). `redact`, `attribution` and `nav` are of `base`. `nav` has `also: |v| v.navigation`: navigation is switched by a plugin selection, not by a module toggle (§15.4).
-- The words do not change (roadmap P5-18). The text of a sentence is a constant, so the report of HC§6.9 reads it with no session.
+- The words do not change (roadmap P5-18). The `text` of a sentence is a constant, so the report of HC§6.9 reads it with no session. Only `nav` sets `text_for`: it gives the sentence with the name of the navigation plugin of the session (NP§6.3), and the `text` of `nav` is the act-lite wording.
 
 **Not a sentence contribution.** The other sections of `build` (`session_text.rs:50-80`: the prompts, the work item, the legend, the alias sentence, the capabilities, the lead edit text) are made from the roles and the limits of the session, in a fixed order. They stay code of `build`. The mail item and the resume note of a member (`crates/zygo-hooks/src/workspace.rs:1041`, `:1085`) and the pre-compact text stay where they are.
 
@@ -764,3 +764,4 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 
 - 2026-12-01: first text.
 - 2026-12-01, after the one audit (11 findings, each confirmed against the code): the two closures of `build_with` keep the toggle rule alone, and the four tool functions keep their checks (FM-D18); `VERB_SPECS` and `VERBS` stay, tied by position, with the side lists in `VerbSpec` (FM-D9); the slash capability is A-23; the two `view.mail` reads stay; the type of `now`; `mcp_tool` is added by P5-16 or the boundary check; `with_overrides` does not change; acceptance items 4, 5, 8, 11, 16 to 18 and 33; the visibility of the module `tmux`; the roadmap text of P5-28.
+- 2026-12-01 (lead): FM§6.8 gets the field `text_for` of `Sentence`, because of NP§6.3 (`docs/specs/2026-12-01-navigation-plugin-choice-design.md`): the sentence `nav` names the navigation plugin of the session. `text` stays a constant with the act-lite wording, and the report of HC§6.9 reads `text`. The work graph puts the navigation row (NP-1) before the sentence row (FM-14).

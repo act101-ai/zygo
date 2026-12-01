@@ -1,0 +1,87 @@
+# Phase 5 Work Graph — Backlog
+
+Open nodes waiting for a slot in graph.md. Never resume from this file.
+
+## Nodes
+
+| ID | Node | Depends | State | Capability | Refs |
+|----|------|---------|-------|------------|------|
+| EN-4 | A direct member in the hooks: Stop block in each phase, item 8 tails for each client, HUD phase | NP-1, EN-2 | TODO | implementation | P5-40 |
+| WS-2 | Loadout line: `zygo up` names the loadout and its source on stderr | WS-1, EN-7 | TODO | implementation | P5-42 |
+| HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | TODO | judgment | P5-15 |
+| UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | TODO | judgment | P5-31 |
+| UP-5 | Premise PU1: Claude Code under a zygo launch announces its own updates; its release source | EN-2 | TODO | implementation | P5-32 |
+| FM-8 | The hook table `TABLE` is checked with `table_faults` | HC-6 | TODO | mechanical | P5-16 |
+| NP-2 | The choice at delivery in `deliver_from`: never both navigation plugins, choice lines A and B at launch and in `zygo plugins list`, the `PATH` parameter of `delivered_in`; base-spec §15.2, §15.3, §15.9, O11, item 40a; `docs/install.md`, `README.md` | LQ-2 | TODO | judgment | P5-44 |
+| WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | TODO | judgment | P5-43 |
+| HC-8 | Three tool-name sites read `module::tools`; descriptor fact `ClientSpec.mcp_tool` and `tools::SERVER` | HC-7 | TODO | judgment | P5-29 |
+| UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | TODO | judgment | P5-31 |
+| UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | TODO | judgment | P5-31 |
+| FM-11 | `VerbSpec` holds the slash data (`slash_args`, `slash_body`, `shell_fallback`, `raw_args`); the side lists are removed | HC-3, LQ-2 | TODO | implementation | P5-17 |
+| FM-27 | Feature `results`: the trim hook reads the toggle through `Toggles` | HC-7 | TODO | implementation | P5-28 |
+| HC-9 | Module boundary scanner, exception list, shared scan helper, pinned `Module` doc blocks | OC-1, HC-8 | TODO | implementation | P5-29 |
+| OC-2 | Native inline config (`providers`, `policies`, `agents`, `mcp.servers`, `commands`) and the edit deny rule | OC-1, NP-2 | TODO | judgment | P5-37 |
+| FM-1 | A toggle is read and written by its key: `toggle` and `set_toggle` of `Features`, `SessionView`, `Overrides`; the widened toggle test | HC-7, UP-3 | TODO | judgment | P5-19, P5-11 |
+| FM-6 | The Responses parse of `compact` reads the constant of the registry | HC-8 | TODO | mechanical | P5-13 |
+| OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | TODO | judgment | P5-37 |
+| FM-3 | Declaration types and declarations of each kind in `zygo_core::module`: `ToolDecl`, `HookCall`, `VerbDecl`, `SentenceDecl`, `GuardDecl`, `HookDecl.capability`, four order lists, `gate_of`, `tool_decl` | HC-8, FM-1 | TODO | judgment | P5-10, P5-16, P5-17, P5-18, P5-20, P5-21 |
+| FM-12 | `Verb.now`: the `now:` text of `zygo help` comes from the verb row, with the toggle read through `Toggles` | HC-4, LQ-2, FM-1 | TODO | implementation | P5-17, P5-28 |
+| FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | TODO | judgment | P5-28 |
+| FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | TODO | implementation | P5-28 |
+| OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | TODO | implementation | P5-34 |
+| FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | TODO | judgment | P5-10 |
+| FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | TODO | judgment | P5-16 |
+| FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | TODO | implementation | P5-17 |
+| FM-14 | Mechanics sentences table `SENTENCES`; `mechanics` walks `order::SENTENCES` | FM-3 | TODO | implementation | P5-18 |
+| FM-16 | Config checks table `CONFIG_CHECKS` | WS-4, FM-3 | TODO | implementation | P5-20 |
+| FM-17 | Guard registry: `GUARDS`, `Guard::ALL`, the chain of `guard_tool` walks `order::GUARDS`; `store_on` removed | FM-3 | TODO | judgment | P5-21 |
+| OC-5 | V2 plugin, part 1: form, the call to zygo, session kind, tool hooks with the lead rule, session text, compaction | EN-4, WS-4, OC-4 | TODO | judgment | P5-35 |
+| FM-5 | `build_with` lists the tools through the gate and `TOOLS`; `with_host`, `build_from` | FM-4 | TODO | judgment | P5-12 |
+| OC-6 | V2 plugin, part 2: the workspace member (main session, turn set, hold, signals, tool events, mail line) | EN-3, OC-5 | TODO | judgment | P5-35 |
+| UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | TODO | implementation | P5-31 |
+| OC-7 | The one command path rule, `--standalone`, and the launch refusals | UP-4, OC-6 | TODO | judgment | P5-34 |
+| SL-1 | Segment registry: `SegDecl`, the four order lists, the table `SEGMENTS`, 22 line 1 entries; no output change | UP-4, FM-3 | TODO | judgment | P5-1 |
+| FM-2 | The four sites with a hand-written list of toggle keys read the registry: `features_ok`, the two `profile_features`, the view write of the launcher | FM-1, UP-4 | TODO | implementation | P5-11, P5-19 |
+| FM-7 | Tool conformance: criteria A-7.8, A-19.5, WA-3.5, capability WA-4, grades, the `listed` check | HC-9, UP-4, FM-3 | TODO | judgment | P5-14 |
+| FM-15 | Doctor checks table `DOCTOR_CHECKS` | UP-4, FM-3 | TODO | implementation | P5-20 |
+| SL-2 | Two lines: line 1 and the line 2 slot with its head; the compact/verbose style is removed; base-spec text | FM-11, FM-2, FM-12, SL-1, FM-7, FM-16, OC-7 | TODO | judgment | P5-2 |
+| FM-10 | OpenCode adapter lists `CALLED` and `NOT_CALLED`, checked against the V2 plugin text | OC-7 | TODO | implementation | P5-16 |
+| FM-23 | Module `statusline`: hook, verb, doctor check, config check and line 1 segments leave `base` | SL-1, FM-9, FM-13, FM-15, FM-16 | TODO | implementation | P5-28 |
+| OC-8 | OpenCode 2 command line: flag tables, the TUI pick, `--yolo`, resume, `events_off` | SL-2, FM-10 | TODO | implementation | P5-36 |
+| WS-5 | A workspace with a slice: own socket, checks before a write, server start through `systemd-run` | OC-8 | TODO | judgment | P5-43 |
+| SL-3 | Settings path: the `statusline` object in user config, `view.json` and `overrides.json`; the key `line2` | OC-8 | TODO | judgment | P5-2 |
+| SL-12 | MCP tool `plan_status` as a module contribution; the `status` event of the `work` hook; the Claude Code matcher | SL-11, FM-28, FM-5, FM-23, OC-8 | TODO | judgment | P5-7 |
+| WS-6 | The cgroup check of a workspace with a slice: after the start, and at each `up` on a live session | WS-5 | TODO | judgment | P5-43 |
+| SL-4 | Premise PS2: the row count changes between refreshes; the live script part; the latch only on "false" | UP-5, SL-3 | TODO | implementation | P5-2 |
+| FM-24 | Module `workspace`: hook, verbs, doctor checks and config checks leave `base` | SL-12 | TODO | implementation | P5-28 |
+| OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | TODO | judgment | P5-38 |
+| SL-13 | Verb `zygo plan`: show, `report`, `clear`; the `plan:` and `report:` lines | FM-24 | TODO | judgment | P5-7 |
+| OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | TODO | implementation | P5-38 |
+| SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | TODO | judgment | P5-3 |
+| SL-16 | The plan lines of `zygo status` | SL-13 | TODO | implementation | P5-9 |
+| FM-25 | Module `lead_edit`: `role-guard` hook, guard `lead`, verb and config check leave `base` | FM-17, SL-13 | TODO | implementation | P5-28 |
+| OC-11 | Live run of `zygo opencode` on OpenCode 2.4.3 or later, with its record | OC-10 | TODO | implementation | P5-38 |
+| UP-6 | Premise PU2: OpenCode 2.x under a zygo launch announces its own updates; its release source | OC-10 | TODO | implementation | P5-32 |
+| SL-6 | Icon set key and colors by slot for both lines; the color value grammar | SL-5 | TODO | judgment | P5-4 |
+| SL-17 | OpenCode: the lead check for `plan_status` in the V2 plugin; the report in `zygo status` | SL-16, OC-10 | TODO | implementation | P5-9 |
+| UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | TODO | judgment | P5-32 |
+| SL-7 | Verb `zygo statusline`: five forms, `reset`, `--save`, the print form; the layers | OC-10, SL-6 | TODO | implementation | P5-5 |
+| SL-10 | The hook collects the plan: `common_dir` in the git part of the cache, the 200 ms budget, no process | SL-6 | TODO | judgment | P5-6 |
+| PS-1 | External plugin sources: the GitHub object form and each refused form with its line, the recorded pin, the source cache, the check of the tree, approval of each file; `zygo marketplace add` and `update`; base-spec §15.1, §15.3, §15.7, §15.8, A20, item 39a | UP-7 | TODO | judgment | P5-45 |
+| SL-14 | Line 2 content and width: nine plan segments, `LINE_2`, the sentence and its age, four golden files | FM-25, SL-10 | TODO | judgment | P5-8 |
+| PS-2 | The `output-styles/` part: store copy, the `output-style` code item, the style list, the Claude Code snapshot with no forced style, the fields `styles:` and `source:` of `zygo plugins list`; base-spec §15.1, §15.3, §15.7 | PS-1, SL-7 | TODO | implementation | P5-45 |
+| SL-8 | Status line preview in `zygo doctor` | SL-7, SL-14 | TODO | implementation | P5-5 |
+| SL-15 | Premise PS1: the four glyphs of line 2 have a width of 1 cell; the probe part; a plain word only on "false" | UP-6, SL-14 | TODO | implementation | P5-8 |
+| FM-26 | Module `plan`: tool `plan_status`, verb `plan` and the nine line 2 segments; `Module::ALL` has the ten modules | SL-14 | TODO | judgment | P5-28 |
+| SL-18 | Conformance: criteria A-9.8 to A-9.10 and their grades; §8.1 and K§6.2.2 text | SL-17, PS-2, SL-14 | TODO | mechanical | P5-9 |
+| FM-30 | Close of the feature migration: the ten modules against the table of FM§6.1; no toggle read by a field | FM-27, FM-29, FM-14, FM-26 | TODO | implementation | P5-28 |
+| HC-11 | MCP server writes one `tool_calls` row for each call of a declared tool | HC-10, FM-30 | TODO | judgment | P5-27 |
+| HC-12 | Metric contribution: four `MetricDecl` rows, behavior table `METRICS`, `Store::module_report` | HC-10, FM-30 | TODO | implementation | P5-27 |
+| UP-8 | The client update notice and the ungraded notice on each surface; A-22.2 and A-22.3 graded | SL-8, SL-15, SL-18 | TODO | implementation | P5-32 |
+| PS-3 | Output style selection: `[plugins] output_style` and the profile key, the default style of `act101:structured-dialog` (on by default by one constant of the selection; one approval), the style name of PS-D10 (short and long form) in one file, premise PP1, `outputStyle` of the session, the not-applied lines for both clients, `zygo doctor`, `zygo config check`, criterion A-11.3; base-spec §11.1, §15.2, §15.3, item 40b; `docs/install.md` | UP-8 | TODO | implementation | P5-45 |
+| HC-13 | Report `zygo usage --modules`; base-spec text for §10.7 and §14 | PS-3, HC-11, HC-12 | TODO | implementation | P5-27 |
+| FM-22 | Multiplexer factory: `mux::open` and the alias `Mux` are the one construction site | WS-6, PS-3 | TODO | implementation | P5-26 |
+| FM-31 | Conformance for each contribution kind: capability A-23, the check of each `capability` and `listed` id, `SegDecl.capability` | PS-3, HC-12 | TODO | implementation | P5-30 |
+| FM-32 | Base-spec text follows the code: each change of FM§12 | FM-18, FM-22, FM-31, HC-13 | TODO | mechanical | P5-10 to P5-14, P5-16 to P5-24, P5-26, P5-28, P5-30 |
+| PS-4 | Approval at a launch and the source approval: an interactive launch asks and writes the record of `zygo plugins approve`; the field `source` of the approval row for `act101:structured-dialog` (its later versions from the same source need no new answer); the gate, `zygo plugins list`, `zygo doctor`; base-spec §15.3, §15.7, item 40c; `docs/install.md` (D22) | FM-32 | TODO | judgment | P5-45 |
+| REL-1 | Release 0.5.1: version, tag, release notes that name issue #28, the comment and the close of the issue; then the roadmap rows marked done and the graph files deleted | EN-6, OC-11, FM-6, FM-8, FM-19, FM-20, FM-21, PS-4 | TODO | judgment | P5-42, P5-43; roadmap "Plan of work" items 9, 10 |
