@@ -39,6 +39,9 @@ The contract has none. The code that the steps call, as it is now:
 - `zygo_workspace::state::Store::live_direct(&self, ws: &Workspace) -> Vec<String>`: the keys of the direct records whose launcher is live, in key order.
 - `zygo_workspace::enlist::sweep(store: &Store, sessions_dir: &Path, keep: Duration, now: u64, bound: Duration) -> Vec<String>`: E§5.6; the removed keys; `join` calls it. `now` is unix seconds.
 - `zygo_workspace::enlist::LOCK_WAIT: Duration` = 5 s (new; the constant that the Acceptance names). `enlist::WAIT` stays 2 s (`crates/zygo/src/cmd/mail.rs:474` uses it).
+- `zygo_workspace::enlist::join_within(paths: &Paths, top: &Path, common_dir: &Path, session: &str, kind: Agent, name: Option<&str>, git_bound: Duration, keep: Duration, mail_wait: Duration) -> Result<Enlisted, JoinError>` (new): `join` with the bound of `mail/lock` given. `join` is `join_within(…, WAIT)`. It exists because the bound of `mail/lock` in `join` is fixed, and a test that holds `mail/lock` must not wait on the wall clock: the guard test gives a zero bound.
+
+Lead decision (2026-12-01): `join` changes no behavior. It keeps `mail/lock` and `lock` and its one write, and a stale record gives its key only when the sweep ran under `mail/lock` (the guard of pull request #324, `enlist.rs:98-106`). "`join` calls it" means one copy of the sweep rule: a private core that `sweep` and `join` both call, each inside its own locks.
 
 ### Task 1: the view marker (E§11 step 2)
 
@@ -345,7 +348,39 @@ fn enlist_choose_gives_no_name_after_99() {
     assert_eq!((enlist::LOCK_WAIT, enlist::WAIT), (Duration::from_secs(5), Duration::from_secs(2)));
 ```
 
-- [ ] 17. Add to `crates/zygo-workspace/tests/enlist.rs` the helpers and the 3 tests of `sweep`. No git, no wall clock: the time of each message and `now` are given.
+- [ ] 17. Add to `crates/zygo-workspace/tests/enlist.rs` the helpers, the 3 tests of `sweep` and the guard test of `join`. No wall clock: the time of each message and `now` are given, and each call that meets a held `mail/lock` has a zero bound. The guard test is an added test, not one of the 22 names:
+
+```rust
+#[test] // the guard of `join`: with `mail/lock` not taken there is no sweep, and no stale record gives its key
+fn enlist_join_does_not_take_a_stale_key_while_mail_lock_is_held() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let a = join(&p, &root, SID); // no session folder: the launcher is not live
+    let store = Store::open(&p, &a.ws_id);
+    send(&p, &store, None, "app", "kept");
+    let before = store.read().unwrap().unwrap().members[&a.key].clone();
+    let lock = fs::OpenOptions::new().read(true).write(true).open(store.dir().join("mail/lock")).unwrap();
+    fs4::FileExt::try_lock(&lock).unwrap();
+    let (_l2, _l3) = (live_session(&p, SID2), live_session(&p, SID3));
+    let co = checkout(&root, std::time::Instant::now() + S5).unwrap();
+    // The bound of `mail/lock` is zero, so the join does not wait for the held lock.
+    let b = enlist::join_within(&p, &co.top, &co.common_dir, SID2, agent(), None, S5, KEEP, Duration::ZERO).unwrap();
+    assert_ne!(b.key, a.key);
+    assert_eq!(b.name.as_deref(), Some("app-2"));
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.len(), 2);
+    assert_eq!(ws.members[&a.key], before); // no sweep: the stale record is as it was
+    // `--name` with the name of the stale record is refused, as today.
+    assert!(matches!(enlist::join_within(&p, &co.top, &co.common_dir, SID3, agent(), Some("app"), S5, KEEP, Duration::ZERO), Err(JoinError::NameHeld(_))));
+    drop(lock);
+    // With `mail/lock` free, the next join takes the key and the name of the stale record.
+    let c = join(&p, &root, SID3);
+    assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some("app")));
+}
+```
+
+The helpers and the 3 tests of `sweep` (no git):
 
 ```rust
 const WS: &str = "0123456789abcdef";
@@ -440,41 +475,49 @@ fn enlist_sweep_does_nothing_while_mail_lock_is_held() {
 }
 ```
 
-- [ ] 18. Run `cargo test -p zygo-workspace --locked --test enlist enlist_`. Result: it does not compile: no `LOCK_WAIT` and no `sweep` in `enlist`.
+- [ ] 18. Run `cargo test -p zygo-workspace --locked --test enlist enlist_`. Result: it does not compile: no `LOCK_WAIT`, no `sweep` and no `join_within` in `enlist`.
 - [ ] 19. In `crates/zygo-workspace/src/enlist.rs`:
   - Add `pub const LOCK_WAIT: Duration = Duration::from_secs(5);` with the doc line "The wait for `lock` of the join write (E§5.2: 5 s, as for launchers)." Change the doc line of `WAIT` to: "The wait for `mail/lock` held exclusive (E§5.5, E§5.6), and for `lock` of the leave write." `WAIT` stays 2 s.
-  - Add `sweep`. The body is the block of `join` at lines 174-187, with its own locks:
+  - Add the private core and `sweep`. The core is the block of `join` at lines 174-187; it takes no lock:
 
 ```rust
-/// The sweep of stale records (E§5.6). A stale record is the record of a direct member whose launcher is not live.
-/// Under `mail/lock` held exclusive and then `lock` (each at most `bound`): the unread messages of a stale record that
-/// are older than `keep` at `now` (unix seconds; the ULID time of the file name, no file is opened) are deleted; then
-/// a stale record with no unread mail is removed, and its maildir after the write; each other stale record is set to
-/// `ended`. A pane member record and a record whose launcher is live do not change. Returns the removed keys, in key
-/// order. With `mail/lock` not taken, with `lock` not taken, or with no state, it changes nothing and returns none.
+/// The sweep rule (E§5.6) on `ws`, for a caller that holds `mail/lock` exclusive and `lock`. A stale record is the
+/// record of a direct member whose launcher is not live. The unread messages of a stale record that are older than
+/// `keep` at `at` (the ULID time of the file name, no file is opened) are deleted; then a stale record with no unread
+/// mail is removed from `ws`, and each other stale record is set to `ended`. A pane member record and a record whose
+/// launcher is live do not change. Returns the removed keys, in key order: the caller removes their maildirs
+/// (`remove_maildir_held`) after its write.
+fn sweep_held(store: &Store, ws: &mut Workspace, keep: Duration, at: SystemTime) -> Vec<String> {
+    let mail = store.dir().join("mail");
+    let live = store.live_direct(ws);
+    let stale: Vec<String> = ws.members.iter().filter(|(k, m)| m.direct && !live.contains(*k)).map(|(k, _)| k.clone()).collect();
+    let mut gone = Vec::new();
+    for k in stale {
+        let _ = mail_store::drop_unread_older(&mail, &k, keep, at);
+        // An error of the read counts as mail, so nothing is removed.
+        if matches!(mail_store::unread(&mail, &k), Ok(0)) {
+            ws.members.remove(&k);
+            gone.push(k);
+        } else if let Some(m) = ws.members.get_mut(&k) {
+            m.state = MemberState::Ended;
+        }
+    }
+    gone
+}
+
+/// The sweep of stale records (E§5.6; the rule: `sweep_held`), under `mail/lock` held exclusive and then `lock` (each
+/// at most `bound`), at `now` (unix seconds). Returns the removed keys, in key order; their maildirs are removed after
+/// the write. With `mail/lock` not taken, with `lock` not taken, or with no state, it changes nothing and returns none.
 /// `Store` holds the sessions directory of its `Paths`, so `sessions_dir` is not read (the signature is of E§11).
 pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, bound: Duration) -> Vec<String> {
     with_exclusive(store, bound, |mail_held| {
         if !mail_held {
             return Vec::new();
         }
-        let mail = store.dir().join("mail");
         let at = UNIX_EPOCH + Duration::from_secs(now);
         let mut gone: Vec<String> = Vec::new();
         let written = store.update_existing(bound, &mut |ws| {
-            gone.clear();
-            let live = store.live_direct(ws);
-            let stale: Vec<String> = ws.members.iter().filter(|(k, m)| m.direct && !live.contains(*k)).map(|(k, _)| k.clone()).collect();
-            for k in stale {
-                let _ = mail_store::drop_unread_older(&mail, &k, keep, at);
-                // An error of the read counts as mail, so nothing is removed.
-                if matches!(mail_store::unread(&mail, &k), Ok(0)) {
-                    ws.members.remove(&k);
-                    gone.push(k);
-                } else if let Some(m) = ws.members.get_mut(&k) {
-                    m.state = MemberState::Ended;
-                }
-            }
+            gone = sweep_held(store, ws, keep, at);
             Ok(())
         });
         if !matches!(written, Ok(Some(_))) {
@@ -488,9 +531,9 @@ pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, boun
 }
 ```
 
-  - Change `join`: (a) after the `fresh` value is made and before the write, call `sweep(&store, &paths.sessions_dir, keep, now_secs(), WAIT);` (the result is not used; with no state it does nothing); (b) the write is `store.update(LOCK_WAIT, …)` and is no longer inside `with_exclusive`; (c) delete the `if mail_held { … }` block, `gone`, and the `remove_maildir_held` loop after the write; (d) `holder` loses the parameter `swept`: a new session may take a name over when its record is `direct` and `store.live_session(m).is_none()` (E§5.3 "Held"). The signature of `join`, its results and its error lines do not change. `leave` and `no_unread` do not change.
-  - Write the doc text of `join` and of `holder` again for (a) to (d): the sweep is a call before the write (E§5.6 item 1), under its own locks; the write is under `lock` only (E§5.5), bound `LOCK_WAIT`.
-- [ ] 20. Run `cargo test -p zygo-workspace --locked --test enlist`. Result: 21 passed, 0 failed. The 6 tests that keep their name of today (`enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout`, `enlist_join_keeps_an_existing_state`, `enlist_join_refuses_a_state_that_cannot_be_read`, `enlist_sync_for_workspace_is_unconfirmed_for_an_enlisted_state`, `enlist_old_mail_of_a_stale_record_is_not_handed_over`, `enlist_up_refuses_a_pane_name_that_a_live_direct_member_holds`) pass with no change of their text.
+  - Add `pub fn join_within` with the signature of "Produces": it is the body of `join` of today with three changes: (a) `with_exclusive(&store, mail_wait, …)` in place of `with_exclusive(&store, WAIT, …)`; (b) the write is `store.update(LOCK_WAIT, …)`; (c) the `if mail_held { … }` block (lines 174-187) is `if mail_held { gone = sweep_held(&store, ws, keep, SystemTime::now()); }`. All the rest stays: `gone.clear()`, `holder` with `swept = mail_held`, the name choice, the record, the two error lines, and the `remove_maildir_held` loop after the write.
+  - `join` keeps its signature and its doc text, and its body is `join_within(paths, top, common_dir, session, kind, name, git_bound, keep, WAIT)`. In the doc text, change only the bounds: `mail/lock` at most `WAIT`, `lock` at most `LOCK_WAIT`. The doc of `join_within`: "[`join`] with the bound of `mail/lock` given (`join` gives [`WAIT`]). A test that holds `mail/lock` gives zero, so it waits for nothing." `holder`, `leave` and `no_unread` do not change.
+- [ ] 20. Run `cargo test -p zygo-workspace --locked --test enlist`. Result: 22 passed, 0 failed. The 6 tests that keep their name of today (`enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout`, `enlist_join_keeps_an_existing_state`, `enlist_join_refuses_a_state_that_cannot_be_read`, `enlist_sync_for_workspace_is_unconfirmed_for_an_enlisted_state`, `enlist_old_mail_of_a_stale_record_is_not_handed_over`, `enlist_up_refuses_a_pane_name_that_a_live_direct_member_holds`) pass with no change of their text.
 - [ ] 21. Run `cargo test -p zygo-workspace -p zygo-launch -p zygo --locked --no-fail-fast`. Result: 0 failed. The callers of `join`, `leave` and `enlist::WAIT` (`crates/zygo-launch/src/launcher.rs:597`, `crates/zygo/src/cmd/mail.rs:474`, `crates/zygo/tests/auto_enlist.rs`) compile and pass with no change.
 - [ ] 22. Commit (code, tests and the spec row of step 15): `feat(workspace): enlist::sweep as a function and the 5 s bound of lock (E§5.2, E§5.6)`.
 
@@ -511,7 +554,7 @@ pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, boun
   For each `literals` line that the check printed, the entry is `- `, then the printed line, then ` — the new tests of E§11 steps 1 and 3; no literal of a test of today is removed`. Each delta must have only `+` parts; a `-` part is a fault of the work. If the check prints a rename in another form, use the printed form.
 - [ ] 25. Run the command of step 23 again. Result: exit 0, no line. Commit: `docs(phase-5): test logic edits of node EN-1`.
 - [ ] 26. Run `cargo fmt --all --check`. Result: exit 0, no output. (When it fails: run `cargo fmt --all`, commit `style: cargo fmt`, run the check again.)
-- [ ] 27. Run `cargo test -p zygo-workspace -p zygo-core --locked enlist_`. Result: 0 failed and nothing ignored. `zygo-core` runs 3 tests (`enlist_marker_…`). `zygo-workspace` runs 25: 4 in `tests/state.rs` (the names of E§11 step 1) and 21 in `tests/enlist.rs` (the 15 names of E§11 step 3 and the 6 names of step 20). Find each of the 22 names of E§11 steps 1, 2 and 3 in the output with ` ... ok`.
+- [ ] 27. Run `cargo test -p zygo-workspace -p zygo-core --locked enlist_`. Result: 0 failed and nothing ignored. `zygo-core` runs 3 tests (`enlist_marker_…`). `zygo-workspace` runs 26: 4 in `tests/state.rs` (the names of E§11 step 1) and 22 in `tests/enlist.rs` (the 15 names of E§11 step 3, the 6 names of step 20 and the guard test of step 17). Find each of the 22 names of E§11 steps 1, 2 and 3 in the output with ` ... ok`.
 - [ ] 28. Run `cargo test -p zygo-scan --test forbidden_content`. Result: 0 failed.
 
 ### Requirement to step
@@ -522,10 +565,11 @@ pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, boun
 | E§11 step 2, E§6 `view.json`: `Member.direct`; 3 tests | 1, 2 |
 | E§11 step 3, E§5.3: slug table, name choice; 9 tests | 11 to 13 |
 | E§5.2: the new state; the 5 s bound of `lock` by a constant that a test reads | 11 (row 1), 16, 19 |
-| E§5.6: the sweep as a function; 5 tests; `join` calls it | 11 (rows 4, 5), 17 to 20 |
+| E§5.6: the sweep as a function; 5 tests; `join` calls the same core | 11 (rows 4, 5), 17 to 20 |
+| Lead decision: the guard of `join` stays; its test | 17 (`enlist_join_does_not_take_a_stale_key_while_mail_lock_is_held`), 19 |
 | E§13 item 3 (a linked worktree and the main checkout: one workspace, two names) | 20: `enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout`, not changed |
 | E§13 item 8 (exit with and with no unread mail; the next session reads the mail) | 20: the same test (`leave`); step 12: `enlist_choose_takes_the_key_of_a_stale_record` |
 | E§13 item 12 (no pane member test changes its text) | 21; 23 (no `-` literal) |
 | Premise; the change-log line | 15 |
-| No wall-clock test; no real `claude`, `opencode`, `tmux` | 17 (`now` and the message time are given; the bound of the held-lock test is zero); the tests of `join` use `no-such-tmux` and a held file lock as the live session |
+| No wall-clock test; no real `claude`, `opencode`, `tmux` | 17 (`now` and the message time are given; the bound of each held-lock test is zero); the tests of `join` use `no-such-tmux` and a held file lock as the live session |
 | Review focus | No "Review focus" line of `graph.md` names EN-1 (lines 159 and 160 name EN-3, EN-4, EN-6, EN-7) |
