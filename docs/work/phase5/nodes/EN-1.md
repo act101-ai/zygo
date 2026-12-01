@@ -200,7 +200,7 @@ fn enlist_live_direct_lists_live_direct_records() {
 
 File: `crates/zygo-workspace/tests/enlist.rs`. No production change in this task.
 
-- [ ] 11. Rename these 6 tests. Keep each body, except as the table says.
+- [x] 11. Rename these 6 tests. Keep each body, except as the table says.
 
 | Name today | Name of E§11 | Body change |
 |---|---|---|
@@ -222,7 +222,7 @@ The 5 rows of `enlist_slug_table`:
     assert_eq!(member_slug(&format!("{}-{}", "a".repeat(31), "b".repeat(8))), "a".repeat(31));
 ```
 
-- [ ] 12. Add these 6 tests and their helper (the first test holds the 5 moved lines):
+- [x] 12. Add these 6 tests and their helper (the first test holds the 5 moved lines):
 
 ```rust
 #[test] // E§5.3, M§6: `zygo` is reserved, so the main checkout `zygo` gives `zygo-2`
@@ -332,8 +332,8 @@ fn enlist_choose_gives_no_name_after_99() {
 }
 ```
 
-- [ ] 13. Run `cargo test -p zygo-workspace --locked --test enlist`. Result: 18 passed, 0 failed, with no production change (the behavior is of pull request #324). A test that fails is a finding: stop and report it with the output; do not change an assertion and do not change `join` to make it pass.
-- [ ] 14. Commit: `test(workspace): the test names of E§11 step 3 for the name choice and the new state`.
+- [x] 13. Run `cargo test -p zygo-workspace --locked --test enlist`. Result: 18 passed, 0 failed, with no production change (the behavior is of pull request #324). A test that fails is a finding: stop and report it with the output; do not change an assertion and do not change `join` to make it pass.
+- [x] 14. Commit: `test(workspace): the test names of E§11 step 3 for the name choice and the new state`.
 - [ ] 15. In `docs/specs/2026-11-30-auto-enlistment-design.md`, add one row at the end of the "Change log" table. It goes into the commit of step 22, because it names `sweep`, which Task 4 makes.
 
 ```

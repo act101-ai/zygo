@@ -99,7 +99,7 @@ fn send(p: &Paths, store: &Store, from: Option<&str>, to: &str, subject: &str) {
 }
 
 #[test] // E AU3, E AU4: no state: the state is created with no tmux session, and the member has no pane
-fn enlist_join_creates_the_state_and_a_direct_member() {
+fn enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -113,6 +113,8 @@ fn enlist_join_creates_the_state_and_a_direct_member() {
     assert_eq!((ws.tmux_socket.clone(), ws.main_root.clone(), ws.common_dir.clone()), (None, root.clone(), root.join(".git")));
     assert!(ws.panes.is_empty() && ws.windows.is_empty());
     assert!(ws.auto_enlisted);
+    assert_eq!((ws.version, ws.id.as_str(), ws.loadout.as_str()), (zygo_workspace::state::VERSION, e.ws_id.as_str(), ""));
+    assert_ne!(ws.phase_since, 0);
     let m = &ws.members[&e.key];
     assert!(m.direct && m.name_derived);
     assert_eq!((m.state, m.zygo_session.as_deref(), m.name.as_deref(), m.launch.kind), (MemberState::Running, Some(SID), Some("app"), agent()));
@@ -180,7 +182,7 @@ fn enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout() {
 }
 
 #[test] // E§5.3: two sessions in one folder have two names: the second gets `-2`
-fn enlist_two_sessions_in_one_folder_have_different_names() {
+fn enlist_choose_passes_over_a_live_direct_name() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -194,7 +196,7 @@ fn enlist_two_sessions_in_one_folder_have_different_names() {
 }
 
 #[test] // E§5.6: the sweep at a join removes a stale record with no unread mail; a pane member stays
-fn enlist_a_stale_record_of_a_dead_session_goes_at_the_next_join() {
+fn enlist_sweep_removes_a_stale_record_with_no_unread_mail() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -232,7 +234,7 @@ fn enlist_a_stale_record_of_a_dead_session_goes_at_the_next_join() {
 }
 
 #[test] // E§5.6: a stale record with unread mail stays, `ended`, with its mailbox, also after a sweep
-fn enlist_a_stale_record_with_unread_mail_stays_ended() {
+fn enlist_sweep_keeps_a_stale_record_with_unread_mail_as_ended() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -248,7 +250,7 @@ fn enlist_a_stale_record_with_unread_mail_stays_ended() {
 }
 
 #[test] // E AU5, E§5.3: `--name` is the name; a name that a pane member or a running direct member holds stops the launch
-fn enlist_an_explicit_name_is_taken_or_refused() {
+fn enlist_choose_refuses_a_held_explicit_name() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -312,7 +314,13 @@ fn enlist_join_keeps_an_existing_state() {
 }
 
 #[test] // E§5.3, M§6: the member slug and the candidates; every name that a join takes is a valid member name
-fn enlist_derived_names_are_valid_member_names() {
+fn enlist_slug_table() {
+    assert_eq!(member_slug("Phase-5"), "phase-5");
+    assert_eq!(member_slug("my repo"), "my-repo");
+    assert_eq!(member_slug("2026-plan"), "w-2026-plan");
+    assert_eq!(member_slug("---"), "session");
+    // 40 characters; character 32 is `-`: cut to 32, then no `-` at the end
+    assert_eq!(member_slug(&format!("{}-{}", "a".repeat(31), "b".repeat(8))), "a".repeat(31));
     assert_eq!(member_slug("phase-5"), "phase-5");
     assert_eq!(member_slug("My Repo"), "my-repo");
     assert_eq!(member_slug("9lives"), "w-9lives");
@@ -330,12 +338,113 @@ fn enlist_derived_names_are_valid_member_names() {
         assert!(c.iter().all(|n| n.len() <= 32), "{folder}");
         assert!(c[1..].iter().all(|n| valid_member_name(n)), "{folder}: {c:?}");
     }
-    // The main checkout of a repository whose folder is `zygo`.
+}
+
+#[test] // E§5.3, M§6: `zygo` is reserved, so the main checkout `zygo` gives `zygo-2`
+fn enlist_choose_passes_over_a_reserved_name() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "zygo");
     let _live = live_session(&p, SID);
     assert_eq!(join(&p, &root, SID).name.as_deref(), Some("zygo-2"));
+}
+
+#[test] // E§5.3: a candidate that no record has: the name, with a new key
+fn enlist_choose_takes_the_free_base() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let _live = live_session(&p, SID);
+    let e = join(&p, &root, SID);
+    assert_eq!(e.name.as_deref(), Some("app"));
+    assert!(valid_pane_key(&e.key), "{}", e.key);
+    let ws = Store::open(&p, &e.ws_id).read().unwrap().unwrap();
+    assert_eq!(ws.members.len(), 1);
+    let m = &ws.members[&e.key];
+    assert_eq!((m.name.as_deref(), m.name_derived, m.direct), (Some("app"), true, true));
+}
+
+#[test] // E§5.3 "Held": the name of a pane, and the name of a pane member record whose launcher is not live
+fn enlist_choose_passes_over_a_pane_member_name() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let (_l1, _l2) = (live_session(&p, SID), live_session(&p, SID2));
+    let a = try_join(&p, &root, SID, Some("seed")).unwrap();
+    Store::open(&p, &a.ws_id)
+        .update(S5, &mut |ws| {
+            ws.panes.push(Pane { key: PANE.into(), kind: PaneKind::Agent(agent()), name: Some("app".into()), ..Pane::default() });
+            let mut m = MemberRecord::new(agent());
+            m.name = Some("app-2".into());
+            ws.members.insert("kaaaaaaab".into(), m);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(join(&p, &root, SID2).name.as_deref(), Some("app-3"));
+}
+
+/// A stale direct record with one unread message (so the sweep keeps it) and a field of its old session; then a new
+/// session with the same name. `name`: the `--name` of both launches.
+fn takes_a_stale_record(name: Option<&str>, expect: &str, derived: bool) {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let a = try_join(&p, &root, SID, name).unwrap(); // no session folder: the launcher is not live
+    let store = Store::open(&p, &a.ws_id);
+    send(&p, &store, None, expect, "kept");
+    store
+        .update(S5, &mut |ws| {
+            ws.members.get_mut(&a.key).unwrap().agent_session = Some("old".into());
+            Ok(())
+        })
+        .unwrap();
+    let _live = live_session(&p, SID2);
+    let b = try_join(&p, &root, SID2, name).unwrap();
+    assert_eq!((b.key.as_str(), b.name.as_deref()), (a.key.as_str(), Some(expect)));
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.len(), 1);
+    let m = &ws.members[&b.key];
+    // The record is new: no field of the old session stays.
+    assert_eq!((m.state, m.zygo_session.as_deref(), m.agent_session.as_deref()), (MemberState::Running, Some(SID2), None));
+    assert_eq!((m.direct, m.name_derived, m.name.as_deref()), (true, derived, Some(expect)));
+    // The mailbox goes with the key.
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 1);
+}
+
+#[test] // E§5.3: a candidate that a stale record has: the name and the key of that record
+fn enlist_choose_takes_the_key_of_a_stale_record() {
+    takes_a_stale_record(None, "app", true);
+}
+
+#[test] // E§5.3: `--name` with a name that a stale record has is not held
+fn enlist_choose_explicit_name_takes_a_stale_record() {
+    takes_a_stale_record(Some("elena"), "elena", false);
+}
+
+#[test] // E§5.3: the base and `-2` to `-99` are all held: the member has no name
+fn enlist_choose_gives_no_name_after_99() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let (_l1, _l2) = (live_session(&p, SID), live_session(&p, SID2));
+    let a = try_join(&p, &root, SID, Some("seed")).unwrap();
+    let store = Store::open(&p, &a.ws_id);
+    store
+        .update(S5, &mut |ws| {
+            for (i, n) in name_candidates("app").into_iter().enumerate() {
+                let mut m = MemberRecord::new(agent()); // a pane member record
+                m.name = Some(n);
+                ws.members.insert(format!("kaaaaaa{}{}", (b'a' + (i / 26) as u8) as char, (b'a' + (i % 26) as u8) as char), m);
+            }
+            Ok(())
+        })
+        .unwrap();
+    let b = join(&p, &root, SID2);
+    assert_eq!(b.name, None);
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.len(), 101);
+    let m = &ws.members[&b.key];
+    assert_eq!((m.name.as_deref(), m.name_derived, m.direct), (None, false, true));
 }
 
 #[test] // E§5.2, E AU11: a state that cannot be read is not changed, and the join gives the reason
