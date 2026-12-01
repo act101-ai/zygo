@@ -7,6 +7,11 @@
 **Acceptance:** `cargo test --locked --lib -p zygo-core -p zygo-launch -p zygo -- table two_rows names_no` → all pass: the unit tests of `registry.rs`, each named `table_faults_…` (one for each of the three texts of HC§6.7 rule 3, with words that are not the client words, and one for the order: the declared names first, in order, then the rows); the four adapter table tests of `crates/zygo-launch/src/client/mod.rs:63-94` with no change to an expected text; the shim table test `the_shim_table_has_one_row_per_client`, which calls `table_faults`; `crates/zygo-launch/src/client/mod.rs` holds no function `table_faults` of its own
 **Premises:** code outside the two table files calls `zygo_launch::client::table_faults` (found at planning: none): none → the function is removed from `zygo-launch`; a caller exists → the caller moves to `zygo_core::registry::table_faults` with the words `client`, `adapter` and `Agent::ALL`. The words `client`, `adapter` and `Agent::ALL` give a text that differs from a text that the adapter tests pin (`:79`, `:86`, `:93`): no → done; yes → the function is wrong, not the test: the node corrects the function and changes no expected text (item 14); the executor cannot run `cargo test` → the default is that the node is not done.
 
+## Test logic edits
+
+- literals crates/zygo-launch/src/client/mod.rs: +"Agent::ALL" x1, +"adapter" x1, +"client" x1 — the three words of the adapter table, which the four tests now give to `zygo_core::registry::table_faults` (HC§6.7 rule 3); no expected text changes
+- literals crates/zygo/src/cmd/client/mod.rs: +"Agent::ALL" x1, +"client" x1, +"shim" x1 — the three words of the shim table for the new call of `table_faults` in `the_shim_table_has_one_row_per_client`; no assertion of the parent is removed
+
 ## Plan
 
 Parent: 61bd260c333dfd2c6467de3136d7ba6d24e7f023
@@ -130,15 +135,15 @@ mod tests {
 
 This node changes test code that exists at the parent: the four calls of step 7 and the test of step 11.
 
-- [ ] **14. Run the check with a clean tree.** `git status --short` → no output. Then `sh scripts/check-test-edits.sh 61bd260c333dfd2c6467de3136d7ba6d24e7f023 docs/work/phase5/nodes/HC-5.md`. Exit 2 means that the tree is not clean or the helper did not build: correct that first. Expected: exit 1 and one line for each of the two client table files, of the form `literals <file>: +"Agent::ALL" x1, ...` (the new word literals).
+- [x] **14. Run the check with a clean tree.** `git status --short` → no output. Then `sh scripts/check-test-edits.sh 61bd260c333dfd2c6467de3136d7ba6d24e7f023 docs/work/phase5/nodes/HC-5.md`. Exit 2 means that the tree is not clean or the helper did not build: correct that first. Expected: exit 1 and one line for each of the two client table files, of the form `literals <file>: +"Agent::ALL" x1, ...` (the new word literals).
 
-- [ ] **15. Write the section.** Add `## Test logic edits` to this node file, between the **Premises:** line and `## Plan` (as in `docs/work/phase5/nodes/HC-1.md:10`). Each line of the output of step 14 becomes one entry: `- <the output line, copied exactly> — <reason>`. The true reasons:
+- [x] **15. Write the section.** Add `## Test logic edits` to this node file, between the **Premises:** line and `## Plan` (as in `docs/work/phase5/nodes/HC-1.md:10`). Each line of the output of step 14 becomes one entry: `- <the output line, copied exactly> — <reason>`. The true reasons:
   - `crates/zygo-launch/src/client/mod.rs`: the three words of the adapter table, which the four tests now give to `zygo_core::registry::table_faults` (HC§6.7 rule 3); no expected text changes.
   - `crates/zygo/src/cmd/client/mod.rs`: the three words of the shim table for the new call of `table_faults` in `the_shim_table_has_one_row_per_client`; no assertion of the parent is removed.
   - A line for another file, or a line that is not `literals` (a removed or renamed test, a changed attribute): this plan has no reason for it. Undo that change; do not list it.
   - Exit 0 at step 14 with no offence line: write the section with the one line `None.`.
 
-- [ ] **16. Commit and run the check again.** Commit the node file: `docs(phase-5): test logic edits of node HC-5`. Then run the command of step 14 → exit 0, no offence line.
+- [x] **16. Commit and run the check again.** Commit the node file: `docs(phase-5): test logic edits of node HC-5`. Then run the command of step 14 → exit 0, no offence line.
 
 ### Part 5 — verification
 
