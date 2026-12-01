@@ -39,7 +39,7 @@ The one caller of `decide` is `crates/zygo-hooks/src/role_guard.rs:62`.
 
 ### Task 1: the base file (`read_base`, `write_base`)
 
-- [ ] 1.1 In `crates/zygo-work/tests/lead_edit.rs`, change the import line 8 to `use zygo_work::lead_edit::{self, changed_lines, count, lines, Base, Count, Measured};` and add at the end of the file this helper and these tests:
+- [x] 1.1 In `crates/zygo-work/tests/lead_edit.rs`, change the import line 8 to `use zygo_work::lead_edit::{self, changed_lines, count, lines, Base, Count, Measured};` and add at the end of the file this helper and these tests:
 
 ```rust
 // ---- the lead edit base (L§6.11) ----
@@ -92,14 +92,14 @@ fn lead_base_write_replaces_text_that_is_not_the_object() {
 }
 ```
 
-- [ ] 1.2 Run `cargo test -p zygo-work --locked --test lead_edit lead_base_`. Pass of this step: the build fails with `E0432` (no `Base` in `lead_edit`).
-- [ ] 1.3 In `crates/zygo-work/src/lead_edit.rs` add `BASE_FILE`, `Base`, `read_base` and `write_base` with the signatures of "Produces". Fixed points:
+- [x] 1.2 Run `cargo test -p zygo-work --locked --test lead_edit lead_base_`. Pass of this step: the build fails with `E0432` (no `Base` in `lead_edit`).
+- [x] 1.3 In `crates/zygo-work/src/lead_edit.rs` add `BASE_FILE`, `Base`, `read_base` and `write_base` with the signatures of "Produces". Fixed points:
   - The file is `session_dir.join(BASE_FILE)`. Its text is a `std::collections::BTreeMap<String, Base>` of `serde_json`. The key is `top.to_str()`.
   - `read_base`: `None` when `std::fs::read` fails, when the bytes do not parse as that map, when `top` is not UTF-8, or when the map has no key for `top`. It writes nothing.
   - `write_base`: the start map is the map of the file, or an empty map when the file is absent or does not parse. Insert the entry. Write with `zygo_core::session_dir::write_atomic(&path, &bytes).map_err(std::io::Error::other)`. A `top` that is not UTF-8 gives `std::io::ErrorKind::InvalidInput` and writes nothing.
   - Add to the module comment (line 3) that `write_base` is the one function here that writes a file, and that the guard does not call it.
-- [ ] 1.4 Run the command of 1.2. Pass: `3 passed`.
-- [ ] 1.5 Commit: `feat(lead-edit): the file lead-edit-base.json (read, write)` with the trailers of your brief.
+- [x] 1.4 Run the command of 1.2. Pass: `3 passed`.
+- [x] 1.5 Commit: `feat(lead-edit): the file lead-edit-base.json (read, write)` with the trailers of your brief.
 
 ### Task 2: `checkout_count`
 

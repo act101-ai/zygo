@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use zygo_work::lead_edit::{changed_lines, count, lines, Count, Measured};
+use zygo_work::lead_edit::{self, changed_lines, count, lines, Base, Count, Measured};
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
@@ -314,4 +314,53 @@ fn count_binary_file_with_an_attribute_is_one_file_no_lines() {
     fs::write(w.join("text.dat"), [b'a', 0, b'\n', b'b', b'\n']).unwrap();
     fs::write(w.join("bin"), [0u8, 9, 9, 9, b'\n', 7, b'\n']).unwrap();
     assert_eq!(inside(&w.join("a")), c(0, 2));
+}
+
+// ---- the lead edit base (L§6.11) ----
+
+fn base(head: &str, lines: u64, files: u64) -> Base {
+    Base { head: head.into(), lines, files }
+}
+
+#[test]
+fn lead_base_read_gives_none_without_the_object() {
+    let t = TempDir::new().unwrap();
+    let (top, file) = (Path::new("/co/a"), t.path().join("lead-edit-base.json"));
+    assert_eq!(lead_edit::BASE_FILE, "lead-edit-base.json");
+    assert_eq!(lead_edit::read_base(t.path(), top), None, "no file");
+    for text in [
+        "not json",
+        "[]",
+        r#"{"/co/a":{"head":"h","lines":-1,"files":0}}"#,
+        r#"{"/co/a":{"head":"h","lines":1}}"#,
+        r#"{"/co/b":{"head":"h","lines":1,"files":1}}"#,
+    ] {
+        fs::write(&file, text).unwrap();
+        assert_eq!(lead_edit::read_base(t.path(), top), None, "{text}");
+    }
+    fs::write(&file, r#"{"/co/a":{"head":"h","lines":60,"files":6}}"#).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), top), Some(base("h", 60, 6)));
+}
+
+#[test]
+fn lead_base_write_keeps_the_entry_of_a_second_checkout() {
+    let t = TempDir::new().unwrap();
+    let (a, b) = (Path::new("/co/a"), Path::new("/co/b"));
+    lead_edit::write_base(t.path(), a, &base("h1", 60, 6)).unwrap();
+    lead_edit::write_base(t.path(), b, &base("h2", 3, 1)).unwrap();
+    lead_edit::write_base(t.path(), a, &base("h3", 7, 2)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), a), Some(base("h3", 7, 2)));
+    assert_eq!(lead_edit::read_base(t.path(), b), Some(base("h2", 3, 1)));
+    // The form of L§6.11, and no temporary file stays (a new file and a rename).
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(t.path().join("lead-edit-base.json")).unwrap()).unwrap();
+    assert_eq!(v, serde_json::json!({"/co/a": {"head": "h3", "lines": 7, "files": 2}, "/co/b": {"head": "h2", "lines": 3, "files": 1}}));
+    assert_eq!(fs::read_dir(t.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn lead_base_write_replaces_text_that_is_not_the_object() {
+    let t = TempDir::new().unwrap();
+    fs::write(t.path().join("lead-edit-base.json"), "not json").unwrap();
+    lead_edit::write_base(t.path(), Path::new("/co/a"), &base("h", 1, 1)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), Path::new("/co/a")), Some(base("h", 1, 1)));
 }

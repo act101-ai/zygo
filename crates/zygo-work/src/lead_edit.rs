@@ -1,7 +1,9 @@
 //! Lead quick edit (`docs/specs/2026-11-30-lead-quick-edit-design.md`, `L§n`): the line measure, the count of a
 //! checkout against its `HEAD` (L§6.2), the size of one edit call (L§6.3) and the decision (L§6.4 steps 2 to 13).
-//! Nothing here changes a file, the index or a git object (L-C2).
+//! Nothing here changes a file of a checkout, the index or a git object (L-C2). [`write_base`] is the one function here
+//! that writes a file (`lead-edit-base.json` in the session directory, L§6.11); the guard does not call it.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -37,6 +39,40 @@ pub const TIMED_OUT: &str = "timed out";
 const NOT_A_REPOSITORY: &str = "not a git repository (or any";
 /// The scan of an `Edit` for its `old_string` checks the deadline each time it has read this many bytes of the file.
 const SCAN_STEP: usize = 64 * 1024;
+
+/// L§6.11: the name of the file in the session directory that holds the base of each checkout.
+pub const BASE_FILE: &str = "lead-edit-base.json";
+
+/// L§6.11: the base of one checkout: the count at the reset, and the `HEAD` commit id that the count was against.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Base {
+    pub head: String,
+    pub lines: u64,
+    pub files: u64,
+}
+
+/// The entries of [`BASE_FILE`]: the canonical top directory of each checkout and its base. None for no file, a file
+/// that cannot be read, or text that is not the object of L§6.11.
+fn base_map(file: &Path) -> Option<BTreeMap<String, Base>> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
+/// L§6.11: the base entry of the checkout `top` in the session directory. None for no file, a file that cannot be
+/// read, text that is not the object of L§6.11, or no entry for `top`. It writes nothing.
+pub fn read_base(session_dir: &Path, top: &Path) -> Option<Base> {
+    base_map(&session_dir.join(BASE_FILE))?.remove(top.to_str()?)
+}
+
+/// L§6.11 "What a reset does" item 3: replaces the entry of `top` and keeps the other entries; a file that is absent
+/// or is not the object starts as no entries. The write is a new file and a rename. The guard does not call this.
+pub fn write_base(session_dir: &Path, top: &Path, base: &Base) -> std::io::Result<()> {
+    let key = top.to_str().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "the top directory is not UTF-8"))?;
+    let file = session_dir.join(BASE_FILE);
+    let mut map = base_map(&file).unwrap_or_default();
+    map.insert(key.to_string(), base.clone());
+    let bytes = serde_json::to_vec(&map).map_err(std::io::Error::other)?;
+    zygo_core::session_dir::write_atomic(&file, &bytes).map_err(std::io::Error::other)
+}
 
 /// L§6.7: `limits.lead_edit_lines` and `limits.lead_edit_files`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
