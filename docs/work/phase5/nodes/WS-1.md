@@ -4,7 +4,7 @@
 **Files:** `crates/zygo/src/cmd/ws.rs`, `crates/zygo/src/cmd/member.rs`, `crates/zygo/tests/workspace_run.rs`, `crates/zygo/tests/workspace_member.rs`, `docs/specs/2026-11-20-workspaces-design.md`
 **Consumes:** —
 **Produces:** —
-**Acceptance:** `cargo test -p zygo --locked pane_line_` → at least 4 tests named `pane_line_…` run (0 tests is a fail) and all pass: one or more for each of the items 1, 2, 3 and 4 of WS§13; and `cargo test -p zygo --test workspace_run --locked` has zero failures with `au59_a_settings_argument_keeps_membership` changed as WS§9 row 3 says
+**Acceptance:** `cargo test -p zygo --locked` → zero failures in the crate; at least 4 tests named `pane_line_…` run (0 tests is a fail) and all pass: one or more for each of the items 1, 2, 3 and 4 of WS§13; the target `workspace_run` is in the same run and has zero failures with `au59_a_settings_argument_keeps_membership` changed as WS§9 row 3 says
 **Premises:** —
 
 ## Plan

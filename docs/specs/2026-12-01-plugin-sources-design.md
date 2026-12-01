@@ -1,6 +1,6 @@
 # zygo: external plugin sources and plugin output styles — design
 
-**Status:** proposed 2026-12-01
+**Status:** proposed 2026-12-01; approved by the operator 2026-12-01 (pull request #336)
 **Date:** 2026-12-01
 **Release:** roadmap row P5-45 (`docs/roadmap/phase-5.md`), release 0.5.1. The row goes to the rendezvous branch `phase-5` (roadmap, "Plan of work" item 4).
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`; §8.5, §11.1, §15.1 to §15.9, A18, A20, acceptance items 38 to 40). `PS§n` is a section of this document. Decisions are `PS-Dn`. Premises are `PPn` (the id `PS1` is in use in `docs/premises.md`).

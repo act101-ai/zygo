@@ -1,6 +1,6 @@
 # zygo: navigation plugin choice — design
 
-**Status:** proposed 2026-12-01
+**Status:** proposed 2026-12-01; approved by the operator 2026-12-01 (pull request #336)
 **Date:** 2026-12-01
 **Release:** roadmap row P5-44 (`docs/roadmap/phase-5.md`), in release 0.5.1. The row goes to the rendezvous branch `phase-5` (roadmap, "Plan of work" item 4).
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`; §8.6 item 7, §10.5, §11.1, §13.4, §15.2, §15.3, §15.4, §15.7, §15.9, O11, O12, acceptance items 19 and 40a). `NP§n` is a section of this document. Decisions are `NP-Dn`.
