@@ -266,14 +266,14 @@ fn pane_line_is_not_printed_for_a_hand_start() {
 
 **D. The base spec (`docs/specs/2026-11-20-workspaces-design.md`, WS§12 row "W§8.2 step 8, AU15, AU17")**
 
-- [ ] 18. W§8.2 step 8 (line 395): replace the step text with:
+- [x] 18. W§8.2 step 8 (line 395): replace the step text with:
 
   `8. For an agent that was spawned (each exit of step 7 but \`spawned = false\`), print the pane line to stderr, after the lines of step 7: \`zygo: <kind> ended; this pane is now a shell in workspace <name> (tmux session <session>); tmux commands here go to that server\` (workspace slice design WS§6.1; the name is escaped, C6). A shell pane and a path that comes to this step with no launch print no pane line. Then set \`ZYGO_WORKSPACE=<id>\` (AU93). Set the default handling of SIGHUP, SIGTERM, SIGINT and SIGQUIT (AU88); \`exec $SHELL\` (else \`/bin/sh\`) in the cwd.`
 
-- [ ] 19. Row AU15 (line 156): after the sentence that ends `in the pane's cwd.`, add: `Before that \`exec\`, for an agent that was spawned, \`ws run\` prints the pane line (W§8.2 step 8; workspace slice design WS§6.1).`
-- [ ] 20. Row AU17 (line 158): after the sentence that ends `and the pane is a shell from then on.`, add: `For each exit after a spawn (\`ended\` and \`resumable\`), \`ws run\` prints the pane line of W§8.2 step 8 before the shell.`
-- [ ] 21. Change log (the table at the end of the file): add the last row `| 2026-12-01 | W§8.2 step 8, AU15, AU17 | operator (WS-D1), author's call (WS-D2); node WS-1 | Workspace slice design WS§12: \`ws run\` prints the pane line before the shell, so a person sees that the pane is a shell of a workspace and that \`tmux\` commands there go to the workspace's server (issue #28). |`
-- [ ] 22. Run `git diff --stat -- docs/specs/2026-11-20-workspaces-design.md`. Pass means: `1 file changed, 4 insertions(+), 3 deletions(-)`. Commit: `docs(specs): the pane line in W§8.2 step 8, AU15 and AU17 (WS-1)`, with the two trailers.
+- [x] 19. Row AU15 (line 156): after the sentence that ends `in the pane's cwd.`, add: `Before that \`exec\`, for an agent that was spawned, \`ws run\` prints the pane line (W§8.2 step 8; workspace slice design WS§6.1).`
+- [x] 20. Row AU17 (line 158): after the sentence that ends `and the pane is a shell from then on.`, add: `For each exit after a spawn (\`ended\` and \`resumable\`), \`ws run\` prints the pane line of W§8.2 step 8 before the shell.`
+- [x] 21. Change log (the table at the end of the file): add the last row `| 2026-12-01 | W§8.2 step 8, AU15, AU17 | operator (WS-D1), author's call (WS-D2); node WS-1 | Workspace slice design WS§12: \`ws run\` prints the pane line before the shell, so a person sees that the pane is a shell of a workspace and that \`tmux\` commands there go to the workspace's server (issue #28). |`
+- [x] 22. Run `git diff --stat -- docs/specs/2026-11-20-workspaces-design.md`. Pass means: `1 file changed, 4 insertions(+), 3 deletions(-)`. Commit: `docs(specs): the pane line in W§8.2 step 8, AU15 and AU17 (WS-1)`, with the two trailers.
 
 **E. Last checks**
 
