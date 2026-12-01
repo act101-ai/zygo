@@ -508,7 +508,8 @@ fn au59_a_settings_argument_keeps_membership() {
     let e = stub_env(&out);
     assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(KEY)));
     assert_eq!(member(&h).launch.args, ["--settings", s.to_str().unwrap()]); // AU30
-                                                                             // WS§9 row 3: the merge line of the user `--settings` (base spec §8.5), then the pane line, and no other line.
+
+    // WS§9 row 3: the merge line of the user `--settings` (base spec §8.5), then the pane line, and no other line.
     let merge = "zygo: your --settings is merged into zygo's settings file; zygo's attribution keys and hooks stay in force\n";
     assert_eq!(text(&o.stderr), format!("{merge}{}", pane_line_of("claude")));
 }
