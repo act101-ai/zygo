@@ -248,9 +248,73 @@ const OC2_EVIDENCE_FILE: [(&str, &str); 11] = [
     ("probe-inline-paths", "probe-inline-paths.json"),
 ];
 
-/// OC-1 review round 1 (M3): the more keys of an entry that ran agree with its own evidence file `text`.
-fn oc2_check_against_evidence(id: &str, e: &Value, text: &str, f: &mut Vec<String>) {
+/// The marker line of `pv7-paths.txt` after which only the summary lines of the rule follow (the strings lines are above it).
+const OC2_PV7_MARKER: &str = "documentation: not read (the run makes no call to an outside host)";
+
+/// OC-1 review rounds 1 and 2 (M3, R2-M1): an entry that ran agrees with its own evidence file `text`: the more keys, and
+/// the `result` that the rule of `v2_probe.py v-analyze` gives from the evidence.
+fn oc2_check_against_evidence(id: &str, e: &Value, result: &str, text: &str, f: &mut Vec<String>) {
     let line_after = |prefix: &str| text.lines().find_map(|l| l.strip_prefix(prefix)).map(str::trim);
+    let ev: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let rule = |holds: bool, f: &mut Vec<String>| {
+        let want = if holds { "holds" } else { "fails" };
+        if result != want {
+            f.push(format!("{id}: result {result}, the rule gives {want} from the evidence"));
+        }
+    };
+    match id {
+        "PV1" => rule(ev["inline"]["named in the main request"] == true, f),
+        "PV4" => {
+            // A line of the child before its first tool call is session.prompt or event:session.created.
+            let lines: Vec<&str> = text.lines().collect();
+            let holds = lines.iter().position(|l| l.ends_with("<- the first tool call of the child")).is_some_and(|i| {
+                lines[..i].iter().any(|l| {
+                    let mut w = l.split_whitespace();
+                    w.next() == Some("child") && matches!(w.next(), Some("session.prompt" | "event:session.created"))
+                })
+            });
+            rule(holds, f);
+        }
+        "PV6" => rule(
+            line_after("server is the acp process or below it: ") == Some("yes")
+                && line_after("mark in the server environment: ") == Some("yes")
+                && line_after("--service in a command line: ") == Some("no")
+                && line_after("processes left after the end of acp: ") == Some("0"),
+            f,
+        ),
+        "probe-config-dir" => {
+            let a = &ev["run A (OPENCODE_CONFIG_DIR set to an empty folder)"];
+            let b = &ev["run B (no OPENCODE_CONFIG_DIR)"];
+            // A status that is not 0 makes the rule give not run (R2-M2): such an entry has no result.
+            if [a, b].iter().any(|r| r["debug agents status"] != "0" || r["run status"] != "0") {
+                return f.push(format!("probe-config-dir: result {result}, but a status in the evidence is not 0 (the rule gives not run)"));
+            }
+            rule(
+                a["user agent listed"] == false && a["user plugin ran"] == false && b["user agent listed"] == true && b["user plugin ran"] == true,
+                f,
+            );
+        }
+        "probe-server-socket" => {
+            let listen: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("listen ")).collect();
+            let codes: Vec<&str> = text.lines().filter(|l| l.starts_with("GET ")).filter_map(|l| l.rsplit(": ").next()).collect();
+            rule(
+                !listen.is_empty()
+                    && listen.iter().all(|a| a.starts_with("127.0.0.1:"))
+                    && line_after("OPENCODE_PASSWORD in the server environment: ") == Some("yes")
+                    && codes.len() == 3
+                    && codes.iter().all(|c| *c == "401"),
+                f,
+            );
+        }
+        "probe-inline-paths" => {
+            rule(ev["inline plugin ran"] == true && ev["user plugin ran"] == true && ev["skill folder in debug config"] == true, f);
+            let seen = ev["skill.updated event after a new file in the skill folder"] == "seen";
+            if seen == e.get("unconfirmed").is_some() {
+                f.push(format!("probe-inline-paths: the key unconfirmed must be there exactly when skill.updated was not seen (seen: {seen})"));
+            }
+        }
+        _ => {}
+    }
     match id {
         "PV2" => {
             let ev: Value = serde_json::from_str(text).unwrap_or(Value::Null);
@@ -266,10 +330,25 @@ fn oc2_check_against_evidence(id: &str, e: &Value, text: &str, f: &mut Vec<Strin
             }
         }
         "PV3" => {
-            let ev: Value = serde_json::from_str(text).unwrap_or(Value::Null);
             if ev["tools"] != e["tools"] {
                 f.push(format!("PV3: tools {} differ from the evidence {}", e["tools"], ev["tools"]));
             }
+            // The rule: the tools are exactly edit and write, with filePath (and newString for edit), and the plugin hook
+            // saw an input with these keys for each.
+            let has = |list: &Value, name_key: &str, keys_key: &str, n: &str, ks: &[&str]| {
+                list.as_array().is_some_and(|a| {
+                    a.iter().any(|t| t[name_key] == n && ks.iter().all(|k| t[keys_key].as_array().is_some_and(|x| x.iter().any(|v| v == k))))
+                })
+            };
+            let mut names: Vec<&str> = ev["tools"].as_array().into_iter().flatten().filter_map(|t| t["name"].as_str()).collect();
+            names.sort_unstable();
+            let hooks = &ev["tool.execute.before of the edit run"];
+            let holds = names == ["edit", "write"]
+                && has(&ev["tools"], "name", "keys", "edit", &["filePath", "newString"])
+                && has(&ev["tools"], "name", "keys", "write", &["filePath"])
+                && has(hooks, "tool", "input keys", "edit", &["filePath", "newString"])
+                && has(hooks, "tool", "input keys", "write", &["filePath"]);
+            rule(holds, f);
         }
         "PV5" => {
             for case in ["interrupted", "failed"] {
@@ -281,8 +360,11 @@ fn oc2_check_against_evidence(id: &str, e: &Value, text: &str, f: &mut Vec<Strin
             }
         }
         "PV7" => {
+            // Only the summary lines after the last marker line: a strings line may start with "linux: " too.
+            let summary: Vec<&str> = text.rsplit_once(OC2_PV7_MARKER).map_or(vec![], |(_, s)| s.lines().collect());
             for p in ["linux", "macos", "windows"] {
-                let want: Option<Value> = line_after(&format!("{p}: ")).and_then(|j| serde_json::from_str(j).ok());
+                let want: Option<Value> =
+                    summary.iter().find_map(|l| l.strip_prefix(&format!("{p}: "))).and_then(|j| serde_json::from_str(j.trim()).ok());
                 if want.as_ref() != Some(&e["paths"][p]) {
                     f.push(format!("PV7: paths of {p} are {}, the evidence gives {want:?}", e["paths"][p]));
                 }
@@ -370,11 +452,38 @@ fn oc2_check(record: &Value, read: &dyn Fn(&str) -> Option<String>) -> Vec<Strin
                 }
             }
             let own = OC2_EVIDENCE_FILE.iter().find(|(i, _)| *i == id).map(|(_, n)| format!("{OC2_EVIDENCE_DIR}{n}")).unwrap();
-            if !evidence.contains(&own.as_str()) {
-                f.push(format!("{id}: the evidence does not name its own file {own:?}"));
+            if evidence != [own.as_str()] {
+                f.push(format!("{id}: the evidence is {evidence:?}, not exactly its own file {own:?}"));
             } else if let Some(text) = read(&own) {
-                oc2_check_against_evidence(id, e, &text, &mut f);
+                oc2_check_against_evidence(id, e, result, &text, &mut f);
             }
+        }
+        // The keys of the entry: the four, `reason` for an entry that did not run, the more keys of the id, and the note
+        // keys of v2_probe.py v-notes (PV7 `notes`, probe-inline-paths `unconfirmed`), which are lists of texts.
+        let more: &[&str] = match id {
+            "PV2" => &["cases"],
+            "PV3" => &["tools"],
+            "PV5" => &["events"],
+            "PV7" => &["paths", "notes"],
+            "PV8" => &["setup_at"],
+            "probe-inline-paths" => &["unconfirmed"],
+            _ => &[],
+        };
+        for k in e.as_object().into_iter().flat_map(|m| m.keys()) {
+            let known = ["result", "branch", "version", "evidence"].contains(&k.as_str())
+                || (k == "reason" && result == "not-run")
+                || more.contains(&k.as_str());
+            if !known {
+                f.push(format!("{id}: unknown key {k:?}"));
+            }
+        }
+        for k in ["notes", "unconfirmed"] {
+            if e.get(k).is_some_and(|v| oc2_texts(v).is_none_or(|t| t.is_empty())) {
+                f.push(format!("{id}: {k} is not a list of texts"));
+            }
+        }
+        if id == "PV7" && result != "not-run" && e.get("notes").is_none() {
+            f.push("PV7: the key notes (v2_probe.py v-notes) is absent".into());
         }
         match id {
             "PV2" => oc2_check_pv2(e, result, &mut f),
@@ -418,13 +527,12 @@ fn oc2_check_pv3(e: &Value, result: &str, f: &mut Vec<String>) {
     let Some(tools) = tools else {
         return f.push("PV3: tools is not a list of {name, keys}".into());
     };
-    if result == "fails" {
-        return;
-    }
     let mut names: Vec<&str> = tools.iter().map(|(n, _)| *n).collect();
     names.sort_unstable();
     let has = |n: &str, k: &str| tools.iter().any(|(tn, keys)| *tn == n && keys.contains(&k));
-    if names != ["edit", "write"] || !has("edit", "filePath") || !has("edit", "newString") || !has("write", "filePath") {
+    let form = names == ["edit", "write"] && has("edit", "filePath") && has("edit", "newString") && has("write", "filePath");
+    // holds and not-run need the form; for fails the rule applied to the evidence decides (oc2_check_against_evidence).
+    if result != "fails" && !form {
         f.push(format!("PV3: {result} with the tools {tools:?}"));
     }
 }
@@ -506,8 +614,17 @@ fn oc2_premise_check_refuses_a_record_that_is_false_to_its_evidence() {
     // The evidence files of a record where each entry holds, in memory: the name of each entry's own file and a content
     // that agrees with the values of the record.
     let dir = "fixtures/opencode-v2/v-premises/";
+    let hooks = serde_json::json!([{"tool": "write", "input keys": ["content", "filePath"]},
+        {"tool": "edit", "input keys": ["filePath", "newString", "oldString"]}]);
+    let run = serde_json::json!({"debug agents status": "0", "run status": "0"});
+    let mut run_a = run.clone();
+    run_a["user agent listed"] = false.into();
+    run_a["user plugin ran"] = false.into();
+    let mut run_b = run.clone();
+    run_b["user agent listed"] = true.into();
+    run_b["user plugin ran"] = true.into();
     let files: Vec<(&str, &str, String)> = vec![
-        ("PV1", "pv1-skill.json", "{}".to_string()),
+        ("PV1", "pv1-skill.json", serde_json::json!({"inline": {"named in the main request": true}}).to_string()),
         (
             "PV2",
             "pv2-cases.json",
@@ -519,9 +636,11 @@ fn oc2_premise_check_refuses_a_record_that_is_false_to_its_evidence() {
         (
             "PV3",
             "pv3-tools.json",
-            serde_json::json!({"tools": [{"name": "edit", "keys": ["filePath", "newString"]}, {"name": "write", "keys": ["filePath"]}]}).to_string(),
+            serde_json::json!({"tools": [{"name": "edit", "keys": ["filePath", "newString"]}, {"name": "write", "keys": ["filePath"]}],
+                "tool.execute.before of the edit run": hooks})
+            .to_string(),
         ),
-        ("PV4", "pv4-order.txt", "child  session.prompt\n".to_string()),
+        ("PV4", "pv4-order.txt", "child  session.prompt\nchild  tool.execute.before shell   <- the first tool call of the child\n".to_string()),
         (
             "PV5",
             "pv5-events.txt",
@@ -529,12 +648,43 @@ fn oc2_premise_check_refuses_a_record_that_is_false_to_its_evidence() {
              case failed: session.execution.started session.execution.failed\n"
                 .to_string(),
         ),
-        ("PV6", "pv6-acp.txt", "processes left after the end of acp: 0\n".to_string()),
-        ("PV7", "pv7-paths.txt", "linux: [\"/a/opencode.json\"]\nmacos: [\"/b/opencode.json\"]\nwindows: [\"c\\\\opencode.json\"]\n".to_string()),
+        (
+            "PV6",
+            "pv6-acp.txt",
+            "server is the acp process or below it: yes\nmark in the server environment: yes\n\
+             --service in a command line: no\nprocesses left after the end of acp: 0\n"
+                .to_string(),
+        ),
+        (
+            // A strings line that starts like a summary line ("linux: ") must not count: only the lines after the marker do.
+            "PV7",
+            "pv7-paths.txt",
+            "strings of the executable (lines that hold ...):\nlinux: [\"/z/opencode.json\"]\n\
+             count of lines with opencode.json: 1\ncount of lines with opencode.jsonc: 0\n\
+             documentation: not read (the run makes no call to an outside host)\n\
+             linux: [\"/a/opencode.json\"]\nmacos: [\"/b/opencode.json\"]\nwindows: [\"c\\\\opencode.json\"]\n"
+                .to_string(),
+        ),
         ("PV8", "pv8-setup.txt", "setup.start before the first prompt: yes\n".to_string()),
-        ("probe-config-dir", "probe-config-dir.json", "{}".to_string()),
-        ("probe-server-socket", "probe-server-socket.txt", "listen 127.0.0.1:PORT\n".to_string()),
-        ("probe-inline-paths", "probe-inline-paths.json", "{}".to_string()),
+        (
+            "probe-config-dir",
+            "probe-config-dir.json",
+            serde_json::json!({"run A (OPENCODE_CONFIG_DIR set to an empty folder)": run_a, "run B (no OPENCODE_CONFIG_DIR)": run_b}).to_string(),
+        ),
+        (
+            "probe-server-socket",
+            "probe-server-socket.txt",
+            "listen 127.0.0.1:PORT\nOPENCODE_PASSWORD in the server environment: yes\nGET /api/config without the password: 401\n\
+             GET /api/provider without the password: 401\nGET /api/session without the password: 401\n"
+                .to_string(),
+        ),
+        (
+            "probe-inline-paths",
+            "probe-inline-paths.json",
+            serde_json::json!({"inline plugin ran": true, "user plugin ran": true, "skill folder in debug config": true,
+                "skill.updated event after a new file in the skill folder": "not seen"})
+            .to_string(),
+        ),
     ];
     let store: BTreeMap<String, String> = files.iter().map(|(_, name, text)| (format!("{dir}{name}"), text.clone())).collect();
     let own: BTreeMap<&str, String> = files.iter().map(|(id, name, _)| (*id, format!("{dir}{name}"))).collect();
@@ -615,6 +765,34 @@ fn oc2_premise_check_refuses_a_record_that_is_false_to_its_evidence() {
             r["PV8"]["setup_at"] = "first-prompt".into();
         },
         "PV8 setup_at against pv8-setup.txt",
+    );
+    // Review round 2 (R2-M1): the result of each entry is the rule of v2_probe.py applied to its evidence.
+    let to_fails = |r: &mut Value, id: &str| {
+        r[id]["result"] = "fails".into();
+        r[id]["branch"] = "fails".into();
+    };
+    refused(&holds, &|r| to_fails(r, "PV1"), "PV1 fails with the evidence: named in the main request true");
+    for id in ["PV4", "PV6", "probe-config-dir", "probe-server-socket", "probe-inline-paths"] {
+        refused(&holds, &|r| to_fails(r, id), &format!("{id} fails with evidence that gives holds"));
+    }
+    refused(&holds, &|r| to_fails(r, "PV3"), "PV3 fails with filePath tools in the record and in the evidence");
+    let mut store_t = store.clone();
+    let mut run_t = run_a.clone();
+    run_t["run status"] = "timeout".into();
+    store_t.insert(
+        format!("{dir}probe-config-dir.json"),
+        serde_json::json!({"run A (OPENCODE_CONFIG_DIR set to an empty folder)": run_t, "run B (no OPENCODE_CONFIG_DIR)": run_b}).to_string(),
+    );
+    let read_t = |p: &str| store_t.get(p).cloned();
+    refused_with(&holds, &read_t, &|r| to_fails(r, "probe-config-dir"), "probe-config-dir fails after a timeout (the rule gives not run)");
+    // Review round 2 (R2-L1): the note keys are required, an unknown key is refused, the evidence is the own file only.
+    refused(&holds, &|r| drop(r["PV7"].as_object_mut().unwrap().remove("notes")), "PV7 without notes");
+    refused(&holds, &|r| drop(r["probe-inline-paths"].as_object_mut().unwrap().remove("unconfirmed")), "probe-inline-paths without unconfirmed");
+    refused(&holds, &|r| r["PV1"]["extra"] = "x".into(), "PV1 with an unknown key");
+    refused(
+        &holds,
+        &|r| r["PV1"]["evidence"] = serde_json::json!([format!("{dir}pv1-skill.json"), format!("{dir}pv2-cases.json")]),
+        "PV1 evidence with one more file",
     );
     refused(&defaults, &|r| drop(r.as_object_mut().unwrap().remove("PV4")), "PV4 removed");
     refused(&defaults, &|r| r["PV9"] = r["PV1"].clone(), "PV9 added");
