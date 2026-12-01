@@ -106,3 +106,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - (low, EN-2 plan) `live-mail.sh --en1` has no offline self-test: `scripts/live-selftest.sh` is outside the Files line of EN-2.
 - (low, EN-7 plan Q8) Audit doubt F15: `/zygo:down` from a direct member has no test and no decided behavior.
 - (low, NP-1 review L4) Base-spec item 19a has no single full-launch test (only `act101:act101` selected, a stub `act` on `PATH`, session text names act101); each step has its own test, and the launcher test uses a substitute adapter.
+- (low, EN-7 run) Three ignored `up_all` tests (`up_all_selects_and_skips`, `up_all_skip_lines`, `up_all_two_states_one_name`) fail on the lead machine with "skipped: not a git repository", also at the EN-7 parent and with the default TMPDIR; CI does not run them.
