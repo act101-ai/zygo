@@ -3253,3 +3253,191 @@ fn mail_new_that_is_a_file_changes_no_decision() {
     assert_eq!(prompt_bt, (true, 0));
     assert_eq!((start.0, start.1.len()), (base(&f), 1), "{:?}", start.1);
 }
+
+// ---- automatic enlistment E§11 step 6: a direct member in the hooks (node EN-4) ----
+
+/// The item 8 tail of a direct Claude Code member (E§5.7, EN1 verified).
+const DIRECT_CC_TAIL: &str = "zygo tells you when mail arrives before your turn ends and at your next prompt. This session has no workspace pane, so zygo cannot wake you while you are idle. To get mail while you are idle, start zygo mail watch --timeout 12h as a background command before you end your turn; it ends when mail arrives.";
+/// The item 8 tail of a direct OpenCode member (E§5.7).
+const DIRECT_OC_TAIL: &str =
+    "zygo tells you about new mail at your next prompt only. This session has no workspace pane, so zygo cannot wake you. Before you end a long turn, look with mail_list.";
+
+/// The index of the turn end `t` (K§6.1.2 concern 8): an exhaustive match, so a new variant stops the build.
+fn turn_end_index(t: zygo_core::client::TurnEnd) -> usize {
+    match t {
+        zygo_core::client::TurnEnd::StopBlock => 0,
+        zygo_core::client::TurnEnd::Wake => 1,
+    }
+}
+
+/// A direct member record (automatic enlistment E AU1) of the live session `SID` of `agent`.
+fn direct_rec(agent: Agent) -> MemberRecord {
+    MemberRecord { direct: true, ..rec_live(agent) }
+}
+
+/// A fixture of `agent` with mail on whose view marker is that of a direct member (E§6: `workspace.member.direct`).
+fn fx_direct(agent: Agent) -> Fx {
+    let m = Member { ws_id: ID.into(), pane: KEY.into(), direct: true, ..Default::default() };
+    let f = fx_with(agent, Some(ViewWorkspace { member: m, ..Default::default() }));
+    mail_on(&f);
+    f
+}
+
+#[test] // E§5.7: the Stop block reads `new/` only; a direct member of a state that is down (no tmux session) gets it
+fn enlist_stop_blocks_for_unread_mail_with_no_tmux_session() {
+    let _s = serial();
+    let cc = "claude-code".parse::<Agent>().unwrap();
+    let f = fx_direct(cc);
+    ws_state(&f, Phase::Down, direct_rec(cc));
+    put_new(&f, 2);
+    set_act(&f, true, 1);
+    assert_eq!(parsed(ws(&f, "stop", fixture("Stop-main"))), json!({"decision": "block", "reason": L2}));
+    assert_eq!(bt(&f), (true, 1)); // blocking: activity.json not changed
+    assert_eq!(ws(&f, "stop", with(fixture("Stop-main"), "stop_hook_active", json!(true))).unwrap(), None);
+    assert_eq!(bt(&f), (false, 0));
+    assert!(errors(&f).is_empty(), "{:?}", errors(&f));
+}
+
+#[test] // E§5.7, E AU7: `down` does not wait for a direct member, so it gets the Stop block in each phase
+fn enlist_stop_blocks_for_a_direct_member_in_phase_draining() {
+    let _s = serial();
+    let cc = "claude-code".parse::<Agent>().unwrap();
+    for phase in [Phase::Draining, Phase::Stopping] {
+        let f = fx_direct(cc);
+        ws_state(&f, phase, direct_rec(cc));
+        put_new(&f, 2);
+        set_act(&f, true, 1);
+        assert_eq!(parsed(ws(&f, "stop", fixture("Stop-main"))), json!({"decision": "block", "reason": L2}), "{phase:?}");
+        assert_eq!(bt(&f), (true, 1), "{phase:?}");
+        // Control: a pane member in the same phase gets no block (M§9).
+        stop_in_phase_clears(phase);
+    }
+}
+
+#[test] // E§5.7, M§7.2: the prompt line and the SessionStart line of a direct member
+fn enlist_prompt_and_session_start_give_the_unread_line() {
+    let _s = serial();
+    let cc = "claude-code".parse::<Agent>().unwrap();
+    let want = json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": L2}});
+    let f = fx_direct(cc);
+    ws_state(&f, Phase::Down, direct_rec(cc));
+    put_new(&f, 2);
+    assert_eq!(parsed(ws(&f, "prompt", ups("hello"))), want);
+    let missing = f.t.path().join("missing");
+    let text = ss_text(&f, &ss(AS1), &missing);
+    assert!(text.ends_with(&format!("\n\n{L2}")), "{text}");
+    // Control: a pane member gets the same line.
+    let g = fx(cc);
+    mail_on(&g);
+    ws_state(&g, Phase::Up, rec_live(cc));
+    put_new(&g, 2);
+    assert_eq!(parsed(ws(&g, "prompt", ups("hello"))), want);
+}
+
+#[test] // E§5.8 row `down`, W§9.2: no dispatch block for a direct member while `down` holds `op.lock`
+fn enlist_direct_member_gets_no_dispatch_block_in_draining() {
+    let _s = serial();
+    let cc = "claude-code".parse::<Agent>().unwrap();
+    let agent = fixture("PreToolUse-Agent-main");
+    for (phase, reason) in [(Phase::Draining, workspace::DRAINING), (Phase::Stopping, workspace::STOPPING)] {
+        let f = fx_direct(cc);
+        let store = ws_state(&f, phase, direct_rec(cc));
+        let _op = store.op_lock().unwrap();
+        assert_eq!(ws(&f, "pre-tool", agent.clone()).unwrap(), None, "{phase:?}");
+        // Control: a pane member in the same phase is denied.
+        let g = fx(cc);
+        let pane = ws_state(&g, phase, MemberRecord::new(cc));
+        let _pane_op = pane.op_lock().unwrap();
+        assert_eq!(parsed(ws(&g, "pre-tool", agent.clone())), deny(reason), "{phase:?}");
+    }
+}
+
+#[test] // E§5.8 row `down`, AU86: no prompt block for a direct member while `down` holds `op.lock` in `stopping`
+fn enlist_direct_member_gets_no_prompt_block_in_stopping() {
+    let _s = serial();
+    let cc = "claude-code".parse::<Agent>().unwrap();
+    let f = fx_direct(cc);
+    let store = ws_state(&f, Phase::Stopping, direct_rec(cc));
+    let _op = store.op_lock().unwrap();
+    set_act(&f, false, 0);
+    assert_eq!(ws(&f, "prompt", ups("hello")).unwrap(), None);
+    // The turn started.
+    assert_eq!(bt(&f), (true, 0));
+    // Control: a pane member is blocked.
+    let g = fx(cc);
+    let pane = ws_state(&g, Phase::Stopping, MemberRecord::new(cc));
+    let _pane_op = pane.op_lock().unwrap();
+    set_act(&g, false, 0);
+    assert_eq!(parsed(ws(&g, "prompt", ups("hello"))), json!({"decision": "block", "reason": "zygo: workspace is stopping"}));
+    assert_eq!(bt(&g), (false, 0));
+}
+
+#[test] // E§5.4, E§5.8 row "Snapshot": the session commit of a direct member starts no snapshot child
+fn enlist_session_commit_of_a_direct_member_starts_no_snapshot() {
+    let _s = serial();
+    let oc_agent = "opencode".parse::<Agent>().unwrap();
+    // A zygo program that cannot start: a spawn attempt writes one `errors.log` line, so no test waits for a child.
+    let f = fx_direct(oc_agent);
+    let store = ws_state(&f, Phase::Up, MemberRecord { direct: true, ..rec_pending() });
+    let missing = f.t.path().join("missing");
+    snapshot::queue_pending(&f.paths, ID, true).unwrap();
+    assert_eq!(ws_with(&f, &missing, "session", oc("ses_A")).unwrap(), None);
+    // The commit wrote the id; the mark was not taken; no spawn was tried.
+    assert_eq!(member(&f).agent_session.as_deref(), Some("ses_A"));
+    assert_eq!(fs::read(store.dir().join("snapshot.pending")).unwrap(), b"force");
+    assert!(errors(&f).is_empty(), "{:?}", errors(&f));
+    // Control: a pane member takes the mark and tries the child.
+    let g = fx(oc_agent);
+    ws_state(&g, Phase::Up, rec_pending());
+    let missing = g.t.path().join("missing");
+    snapshot::queue_pending(&g.paths, ID, true).unwrap();
+    assert_eq!(ws_with(&g, &missing, "session", oc("ses_A")).unwrap(), None);
+    let e = errors(&g);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(e[0].starts_with("workspace hook session: cannot start the snapshot: "), "{e:?}");
+}
+
+#[test] // E§5.7, E§9 row 25: the `mail-wake` event does nothing for a direct member of each client
+fn enlist_mail_wake_event_does_nothing_for_a_direct_member() {
+    let _s = serial();
+    let mut seen = [false; 2];
+    for agent in Agent::ALL {
+        seen[turn_end_index(agent.spec().turn_end)] = true;
+        let w = Wakes::default();
+        let f = fx_direct(agent);
+        let _pid = live(&f);
+        ws_state(&f, Phase::Up, direct_rec(agent));
+        put_new(&f, 2);
+        assert_eq!(ws_wake(&f, &w, "mail-wake", json!({"try": 1})).unwrap(), None, "{agent:?}");
+        assert!(w.taken().is_empty(), "{agent:?}");
+        assert_eq!(mail_seen(&f), None, "{agent:?}");
+        assert!(errors(&f).is_empty(), "{agent:?}: {:?}", errors(&f));
+        // Control: a pane member of the same client is woken.
+        let g = fx(agent);
+        mail_on(&g);
+        let _pane_pid = live(&g);
+        ws_state(&g, Phase::Up, rec_live(agent));
+        put_new(&g, 2);
+        assert_eq!(ws_wake(&g, &w, "mail-wake", json!({"try": 1})).unwrap(), None, "{agent:?}");
+        assert_eq!(w.taken(), vec![vec![KEY.to_string()]], "{agent:?}");
+    }
+    assert_eq!(seen, [true; 2]);
+}
+
+#[test] // E§5.7, M§8a item 8: the session start of a direct member gives the item 8 tail of its client
+fn enlist_session_start_item_8_has_the_tail_of_the_client() {
+    let _s = serial();
+    let mut seen = [false; 2];
+    for agent in Agent::ALL {
+        let i = turn_end_index(agent.spec().turn_end);
+        seen[i] = true;
+        let f = fx_direct(agent);
+        ws_state(&f, Phase::Up, direct_rec(agent));
+        let missing = f.t.path().join("missing");
+        let input = if i == 0 { ss(AS1) } else { oc_start_id("ses_A") };
+        let text = ss_text(&f, &input, &missing);
+        let (want, other) = if i == 0 { (DIRECT_CC_TAIL, DIRECT_OC_TAIL) } else { (DIRECT_OC_TAIL, DIRECT_CC_TAIL) };
+        assert!(text.contains(want) && !text.contains(other), "{agent:?}: {text}");
+    }
+    assert_eq!(seen, [true; 2]);
+}

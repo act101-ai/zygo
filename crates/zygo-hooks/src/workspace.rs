@@ -390,7 +390,8 @@ fn wake_after_turn(c: &Ctx, sync: &Env, turn_wake: &dyn TurnWake, try_no: u8) {
 /// to `MAX_TRIES`) with tmux. The payload's `try` must be 1 to `MAX_TRIES`, else one session-log line and nothing.
 /// Nothing in phase `draining`, `stopping` or `down`, with no `workspace.json` (`zygo down` cannot cancel a queued job,
 /// and `zygo ws forget` removes the state), or when the session folder of the job is not the member's live one: the
-/// member started again, and that start's M§7.2 line delivers the mail (FX-35 F3). A member whose client has no Stop
+/// member started again, and that start's M§7.2 line delivers the mail (FX-35 F3). Nothing for a direct member: it has
+/// no pane (automatic enlistment E§5.7). A member whose client has no Stop
 /// block (`TurnEnd::Wake`): the wake of `wake_after_turn` with that try; one with a Stop block: a wake of that try only
 /// when `new/` is not empty.
 fn mail_wake_event(c: &Ctx, payload: &Value, sync: &Env, turn_wake: &dyn TurnWake) {
@@ -408,6 +409,10 @@ fn mail_wake_event(c: &Ctx, payload: &Value, sync: &Env, turn_wake: &dyn TurnWak
     let Ok(Some(ws)) = c.store.read() else { return };
     let live = ws.members.get(&c.pane).and_then(|m| c.store.live_session(m));
     if live.as_deref() != Some(c.dir.root.as_path()) {
+        return;
+    }
+    // Automatic enlistment E§5.7, E§9: a direct member has no pane, so there is no wake for it.
+    if ws.members.get(&c.pane).is_some_and(|m| m.direct) {
         return;
     }
     // K§6.1.2 concern 8: the client's turn end decides the wake. A client with no Stop block gets the turn-end wake; a
@@ -614,10 +619,12 @@ pub fn run_with_wake(
             // M§7.1, ML-10 D1, D2: a Claude Code `Stop` that is not already a forced continuation blocks once while
             // `new/` holds mail, and changes nothing in `activity.json`; every other main-loop stop clears. M§9, ML-10
             // review R3: no block while the phase is `draining` or `stopping`, so `down` does not wait for the mail.
+            // Automatic enlistment E§5.7: `down` does not wait for a direct member (E AU7), so it gets the block in
+            // each phase.
             if payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop") && payload.get("stop_hook_active") == Some(&Value::Bool(false))
             {
                 let n = unread_mail(&c);
-                if n > 0 && !matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) {
+                if n > 0 && (!matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) || direct(&c)) {
                     return Ok(Some(crate::mail::stop_block_for(c.view.agent.spec(), n)));
                 }
             }
@@ -750,8 +757,9 @@ fn deny_reason(c: &Ctx) -> Option<&'static str> {
 }
 
 /// True for a member with no pane (automatic enlistment): `down` does not stop it, so the drain and the stop of the
-/// workspace's tmux session block none of its prompts and none of its `Agent` calls. Read only in phase `draining`
-/// or `stopping`, after the lock check.
+/// workspace's tmux session block none of its prompts and none of its `Agent` calls, and it gets the Stop block in
+/// each phase (E§5.7). Read only in phase `draining` or `stopping`: by the dispatch and prompt blocks after the
+/// `op.lock` check, and by the Stop block after the phase check with no lock check, only while `new/` holds mail.
 fn direct(c: &Ctx) -> bool {
     matches!(c.store.read(), Ok(Some(ws)) if ws.members.get(&c.pane).is_some_and(|m| m.direct))
 }
@@ -1077,7 +1085,7 @@ pub fn session_start_with_sync(
             .read()
             .ok()
             .flatten()
-            .and_then(|ws| crate::mail::session_item_with(&ws, &c.pane, &crate::mail::remote_addresses(c.paths, &c.ws_id, &ws)))
+            .and_then(|ws| crate::mail::session_item_for(&ws, &c.pane, view.agent, &crate::mail::remote_addresses(c.paths, &c.ws_id, &ws)))
     };
     // FX-9: OpenCode calls this per model request; the main-loop SessionStart of M§8a item 1 is the first request of
     // an OpenCode session id, and later requests of that id reuse its stored item 8.

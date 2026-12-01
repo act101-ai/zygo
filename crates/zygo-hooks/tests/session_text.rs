@@ -1383,16 +1383,63 @@ fn lead_and_read_texts_are_the_texts_of_the_design() {
     assert!(!d.role["lead"].writes && !d.role["read"].writes);
 }
 
-#[test] // E§5.7: a direct member has no pane, so item 8 promises no wake; a pane member keeps its text
-fn enlist_item_8_of_a_direct_member_promises_no_wake() {
-    const NO_WAKE: &str = "zygo cannot wake you; you get mail before your turn ends and at your next prompt.";
+/// The tool sentence of item 8 (M§8a), the head of each mail tail.
+const MAIL_TOOLS: &str = "Send with mail_send (to a name, or `all`); read with mail_read; mail_list shows unread mail and the current members.";
+
+/// The index of the turn end `t` (K§6.1.2 concern 8): an exhaustive match, so a new variant stops the build.
+fn turn_end_index(t: zygo_core::client::TurnEnd) -> usize {
+    match t {
+        zygo_core::client::TurnEnd::StopBlock => 0,
+        zygo_core::client::TurnEnd::Wake => 1,
+    }
+}
+
+/// The client of the turn end of index `i` (`turn_end_index`).
+fn client_of(i: usize) -> Agent {
+    Agent::ALL.into_iter().find(|a| turn_end_index(a.spec().turn_end) == i).unwrap()
+}
+
+#[test] // E§5.7 (EN1 verified): a direct Claude Code member has no pane, so item 8 promises no wake and names the watch
+fn enlist_item_8_for_a_direct_claude_code_member() {
+    const CC: &str = "zygo tells you when mail arrives before your turn ends and at your next prompt. This session has no workspace pane, so zygo cannot wake you while you are idle. To get mail while you are idle, start zygo mail watch --timeout 12h as a background command before you end your turn; it ends when mail arrives.";
     let pane = mail::session_item(&team(), LATE).unwrap();
     assert!(pane.ends_with(MAIL_TAIL) && pane.contains("you will be woken"), "{pane}");
     let mut ws = team();
     ws.members.get_mut(LATE).unwrap().direct = true;
-    let direct = mail::session_item(&ws, LATE).unwrap();
-    assert!(direct.ends_with(&format!("mail_list shows unread mail and the current members. {NO_WAKE}")), "{direct}");
+    let direct = mail::session_item_for(&ws, LATE, client_of(0), &[]).unwrap();
+    assert!(direct.ends_with(&format!("{MAIL_TOOLS} {CC}")), "{direct}");
     assert!(!direct.contains("woken") && !direct.contains("wake line"), "{direct}");
     // The text of another member of that workspace, a pane member, does not change.
-    assert_eq!(mail::session_item(&ws, PEER), mail::session_item(&team(), PEER));
+    assert_eq!(mail::session_item_for(&ws, PEER, client_of(0), &[]), mail::session_item(&team(), PEER));
+}
+
+#[test] // E§5.7: a direct OpenCode member gets mail at its next prompt only
+fn enlist_item_8_for_a_direct_opencode_member() {
+    const OC: &str =
+        "zygo tells you about new mail at your next prompt only. This session has no workspace pane, so zygo cannot wake you. Before you end a long turn, look with mail_list.";
+    let mut ws = team();
+    ws.members.get_mut(LATE).unwrap().direct = true;
+    let direct = mail::session_item_for(&ws, LATE, client_of(1), &[]).unwrap();
+    assert!(direct.ends_with(&format!("{MAIL_TOOLS} {OC}")), "{direct}");
+    assert!(!direct.contains("woken") && !direct.contains("wake line") && !direct.contains("mail watch"), "{direct}");
+    // The S§10.4 clause keeps its place before the tail.
+    let remote = mail::session_item_for(&ws, LATE, client_of(1), &["bob@b".to_string()]).unwrap();
+    assert!(remote.ends_with(&format!("Other machines: bob@b; mail them by the full address. {MAIL_TOOLS} {OC}")), "{remote}");
+    assert_eq!(mail::session_item_for(&ws, PEER, client_of(1), &[]), mail::session_item(&team(), PEER));
+}
+
+#[test] // E§5.7: the item 8 text of a pane member is the same for each client
+fn enlist_item_8_for_a_pane_member_is_as_before() {
+    let mut seen = [false; 2];
+    for agent in Agent::ALL {
+        seen[turn_end_index(agent.spec().turn_end)] = true;
+        for key in [OWN, PEER, LATE] {
+            assert_eq!(mail::session_item_for(&team(), key, agent, &[]), mail::session_item(&team(), key), "{agent:?} {key}");
+        }
+        let item = mail::session_item_for(&team(), LATE, agent, &[]).unwrap();
+        assert!(item.ends_with(MAIL_TAIL), "{agent:?}: {item}");
+        let remote = ["bob@b".to_string()];
+        assert_eq!(mail::session_item_for(&team(), PEER, agent, &remote), mail::session_item_with(&team(), PEER, &remote), "{agent:?}");
+    }
+    assert_eq!(seen, [true; 2]);
 }
