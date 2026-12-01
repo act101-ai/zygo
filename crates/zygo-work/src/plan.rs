@@ -6,7 +6,9 @@
 //! of `WG:422-511` (SL§8). Each defect of SL§6.6 gives `None`. The module writes
 //! nothing to the terminal.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// The time for one status line read of the plan (SL§6.6 "Bounds").
@@ -85,9 +87,199 @@ pub fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The plan of `<root>/docs/work/<program>/` (SL§6.6). Stub.
-pub fn read(_root: &Path, _program: &str, _until: Instant) -> Option<Plan> {
-    None
+/// The marker that a `graph.md` must hold (as the `work-graph` source, `sources.rs`).
+const MARKER: &str = "<!-- work-graph -->";
+
+/// The header of the node table (`WG:39`) and its older alias with `Tier` (`WG:42`).
+const NODE_HEADER: [&str; 6] = ["ID", "Node", "Depends", "State", "Capability", "Refs"];
+const TIER_HEADER: [&str; 6] = ["ID", "Node", "Depends", "State", "Tier", "Refs"];
+
+/// `ID_RE` of `WG:34`.
+fn id_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"^[A-Z]+-?\d+$").expect("valid regex"))
+}
+
+/// `STATE_RE` of `WG:36`.
+fn state_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"^(TODO|PLANNED|IN-PROGRESS|DONE|BLOCKED\(.+\)|DROPPED\(.+\))$").expect("valid regex")
+    })
+}
+
+/// The cells of a table row, as `split_cells` of `WG:113-145`: a `|` inside a code span
+/// (a backtick run, closed by a run of the same length) or escaped as `\|` is text.
+fn split_cells(line: &str) -> Vec<String> {
+    let mut body = line.trim();
+    if let Some(rest) = body.strip_prefix('|') {
+        body = rest;
+    }
+    if body.ends_with('|') && !body.ends_with("\\|") {
+        body = &body[..body.len() - 1];
+    }
+    let chars: Vec<char> = body.chars().collect();
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut fence = 0usize;
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\\' && chars.get(i + 1) == Some(&'|') {
+            current.push_str("\\|");
+            i += 2;
+            continue;
+        }
+        if ch == '`' {
+            let run = chars[i..].iter().take_while(|c| **c == '`').count();
+            if fence == 0 {
+                fence = run;
+            } else if run == fence {
+                fence = 0;
+            }
+            current.extend(std::iter::repeat_n('`', run));
+            i += run;
+            continue;
+        }
+        if ch == '|' && fence == 0 {
+            cells.push(current.trim().to_string());
+            current.clear();
+        } else {
+            current.push(ch);
+        }
+        i += 1;
+    }
+    cells.push(current.trim().to_string());
+    cells
+}
+
+/// `is_separator` of `WG:165-166`.
+fn is_separator(line: &str) -> bool {
+    line.replace('|', "").trim().chars().all(|c| matches!(c, '-' | ':' | ' '))
+}
+
+/// The cells of each data row of a node table under `## Nodes`, as `table_rows` of `WG:193-217`.
+fn table_rows(text: &str) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    let (mut in_section, mut in_table) = (false, false);
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        if let Some(rest) = line.strip_prefix("## ") {
+            in_section = rest.trim() == "Nodes";
+            in_table = false;
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if !line.starts_with('|') {
+            in_table = false;
+            continue;
+        }
+        let cells = split_cells(line);
+        if cells == NODE_HEADER || cells == TIER_HEADER {
+            in_table = true;
+            continue;
+        }
+        if in_table && !is_separator(line) {
+            out.push(cells);
+        }
+    }
+    out
+}
+
+/// One node row: id, dependencies, state.
+struct Row {
+    id: String,
+    depends: Vec<String>,
+    state: String,
+}
+
+/// The node rows of one file (`parse_rows`, `WG:220-229`, and the state rule of `WG:447`);
+/// `None` for a row that does not have six cells, an id that does not match `ID_RE`, or a
+/// state that does not match `STATE_RE` (SL§6.6 "A malformed graph shows nothing").
+fn parse_rows(text: &str) -> Option<Vec<Row>> {
+    table_rows(text)
+        .into_iter()
+        .map(|cells| {
+            if cells.len() != NODE_HEADER.len() || !id_re().is_match(&cells[0]) || !state_re().is_match(&cells[3]) {
+                return None;
+            }
+            let depends = if cells[2] == "—" || cells[2].is_empty() {
+                Vec::new()
+            } else {
+                cells[2].split(',').map(|d| d.trim().to_string()).collect()
+            };
+            Some(Row { id: cells[0].clone(), depends, state: cells[3].clone() })
+        })
+        .collect()
+}
+
+/// The text of the file at `path`: a regular file of at most `MAX_FILE` bytes, valid UTF-8.
+fn read_text(path: &Path) -> Option<String> {
+    String::from_utf8(read_capped(path, MAX_FILE)?).ok()
+}
+
+/// The node rows of `graph.md` and of `history.md` of `<root>/docs/work/<program>/`;
+/// `None` for each malformed case of SL§6.6, a bad program name, or `until` past.
+fn read_rows(root: &Path, program: &str, until: Instant) -> Option<(Vec<Row>, Vec<Row>)> {
+    if !program_name(program) || Instant::now() >= until {
+        return None;
+    }
+    let dir = root.join("docs/work").join(program);
+    let graph = read_text(&dir.join("graph.md"))?;
+    if !graph.contains(MARKER) {
+        return None;
+    }
+    let graph = parse_rows(&graph)?;
+    if graph.is_empty() || Instant::now() >= until {
+        return None;
+    }
+    let path = dir.join("history.md");
+    let history = match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        _ => parse_rows(&read_text(&path)?)?,
+    };
+    let mut seen = HashSet::new();
+    if !graph.iter().chain(&history).all(|r| seen.insert(r.id.as_str())) {
+        return None;
+    }
+    Some((graph, history))
+}
+
+/// True when a row of `graph.md` is open: `TODO`, `PLANNED`, `IN-PROGRESS` or `BLOCKED(…)`.
+fn is_open(r: &Row) -> bool {
+    matches!(r.state.as_str(), "TODO" | "PLANNED" | "IN-PROGRESS") || r.state.starts_with("BLOCKED(")
+}
+
+/// The derived values of SL§6.6 "What is derived" from the rows of both files.
+fn derive(program: &str, graph: &[Row], history: &[Row]) -> Plan {
+    let all = || graph.iter().chain(history);
+    let done: HashSet<&str> = all().filter(|r| r.state == "DONE").map(|r| r.id.as_str()).collect();
+    let ids = |f: &dyn Fn(&Row) -> bool| graph.iter().filter(|r| f(r)).map(|r| r.id.clone()).collect::<Vec<_>>();
+    let count = |f: &dyn Fn(&Row) -> bool| all().filter(|r| f(r)).fold(0u32, |n, _| n.saturating_add(1));
+    Plan {
+        program: program.to_string(),
+        total: count(&|r| !r.state.starts_with("DROPPED(")),
+        done: count(&|r| r.state == "DONE"),
+        running: ids(&|r| r.state == "IN-PROGRESS"),
+        blocked: ids(&|r| r.state.starts_with("BLOCKED(")),
+        ready: ids(&|r| {
+            matches!(r.state.as_str(), "TODO" | "PLANNED") && r.depends.iter().all(|d| done.contains(d.as_str()))
+        }),
+    }
+}
+
+/// The plan of `<root>/docs/work/<program>/` (SL§6.6): `graph.md` and, when it exists,
+/// `history.md`. `None` when `program` is not a program name (SL§6.7), when `until` is
+/// past, when `graph.md` is missing, not a regular file, above `MAX_FILE`, not UTF-8,
+/// or malformed (no marker, no node row, a row that does not have six cells, an id or
+/// a state that does not match `WG:34-36`, an id two times across the two files), and
+/// when `history.md` exists and is not read or is malformed. A dependency that names
+/// no row is not done (SL-D14). Writes nothing.
+pub fn read(root: &Path, program: &str, until: Instant) -> Option<Plan> {
+    let (graph, history) = read_rows(root, program, until)?;
+    Some(derive(program, &graph, &history))
 }
 
 /// The plan by rules 1 to 3 of SL-D10. Stub.

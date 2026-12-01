@@ -137,3 +137,246 @@ fn mkfifo(path: &Path) {
     // SAFETY: `c` is a valid NUL-terminated path.
     assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
 }
+
+// ---------------------------------------------------------------- group B
+
+/// The good fixture with `from` replaced by `to` in `graph.md`.
+fn graph_with(from: &str, to: &str) -> String {
+    let g = fixture_text("graph.md");
+    assert!(g.contains(from), "the fixture holds {from}");
+    g.replacen(from, to, 1)
+}
+
+/// Asserts that the good fixture gives the expected plan (the control of a `None` test).
+fn assert_control() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_fixture(tmp.path(), "fx");
+    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+}
+
+/// `read` of `graph` (and the good `history.md`) as program `fx`.
+fn read_graph(graph: &str) -> Option<Plan> {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path(), "fx", graph, Some(&fixture_text("history.md")));
+    plan::read(tmp.path(), "fx", far())
+}
+
+#[test]
+fn planread_fixture_holds_each_case() {
+    let g = fixture_text("graph.md");
+    let h = fixture_text("history.md");
+    for state in ["| TODO |", "| PLANNED |", "| IN-PROGRESS |", "| DONE |", "| BLOCKED(", "| DROPPED("] {
+        assert!(g.contains(state), "graph.md holds the state {state}");
+    }
+    assert!(g.contains("`a | b`"), "a | in a code span");
+    assert!(g.contains("| H-1 | TODO |") && h.contains("| H-1 |"), "a dependency on a history.md row");
+    assert!(g.contains("| Z-99 |"), "a dependency that names no row");
+    assert!(!g.lines().any(|l| l.starts_with("| Z-99 ")) && !h.contains("Z-99"), "Z-99 is no id");
+}
+
+#[test]
+fn planread_fixture_matches_work_graph_script() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_fixture(tmp.path(), "fx");
+    let e = expected();
+    assert_eq!((e.total, e.done), (10, 3));
+    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(e));
+}
+
+#[test]
+fn planread_history_absent() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path(), "fx", &fixture_text("graph.md"), None);
+    let p = plan::read(tmp.path(), "fx", far()).expect("graph.md alone is read");
+    assert_eq!(p.total, 8);
+    assert_eq!(p.done, 1);
+    assert_eq!(p.running, vec!["F-2"]);
+    assert_eq!(p.blocked, vec!["F-3"]);
+    assert!(p.ready.is_empty(), "F-5 and F-6 lose their history dependency: {:?}", p.ready);
+}
+
+#[test]
+fn planread_crlf_same_as_lf() {
+    let tmp = tempfile::tempdir().unwrap();
+    let crlf = |s: String| s.replace('\n', "\r\n");
+    setup(tmp.path(), "fx", &crlf(fixture_text("graph.md")), Some(&crlf(fixture_text("history.md"))));
+    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+}
+
+#[test]
+fn planread_tier_header() {
+    let g = graph_with("| State | Capability | Refs |", "| State | Tier | Refs |");
+    assert_eq!(read_graph(&g), Some(expected()));
+}
+
+#[test]
+fn planread_escaped_pipe() {
+    let g = graph_with("| Done in the graph |", "| Done in the graph \\| with an escaped pipe |");
+    assert_eq!(read_graph(&g), Some(expected()));
+}
+
+#[test]
+fn planread_malformed_no_marker() {
+    assert_control();
+    assert_eq!(read_graph(&fixture_text("no-marker.md")), None);
+    assert_eq!(read_graph(&graph_with("<!-- work-graph -->", "")), None);
+}
+
+#[test]
+fn planread_malformed_no_node_row() {
+    assert_control();
+    assert_eq!(read_graph(&fixture_text("no-row.md")), None);
+}
+
+#[test]
+fn planread_malformed_cell_count() {
+    assert_control();
+    assert_eq!(read_graph(&fixture_text("five-cells.md")), None);
+    let seven = format!("{}| F-10 | Seven | — | TODO | implementation | — | extra |\n", fixture_text("graph.md"));
+    assert_eq!(read_graph(&seven), None);
+}
+
+#[test]
+fn planread_malformed_id() {
+    assert_control();
+    assert_eq!(read_graph(&fixture_text("bad-id.md")), None);
+}
+
+#[test]
+fn planread_malformed_state() {
+    assert_control();
+    assert_eq!(read_graph(&fixture_text("bad-state.md")), None);
+    assert_eq!(read_graph(&graph_with("BLOCKED(the operator decides)", "BLOCKED()")), None);
+    assert_eq!(read_graph(&graph_with("| — | DONE |", "| — | done |")), None);
+}
+
+#[test]
+fn planread_malformed_duplicate_across_files() {
+    assert_control();
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path(), "fx", &fixture_text("graph.md"), Some(&fixture_text("dup-history.md")));
+    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+}
+
+#[test]
+fn planread_malformed_duplicate_in_graph() {
+    assert_control();
+    let dup = format!("{}| F-1 | Again | — | TODO | implementation | — |\n", fixture_text("graph.md"));
+    assert_eq!(read_graph(&dup), None);
+}
+
+/// `text` padded with a trailing run of blank lines to `len` bytes.
+fn padded(text: &str, len: u64) -> String {
+    let mut s = text.to_string();
+    s.push_str(&"\n".repeat(len as usize - text.len()));
+    assert_eq!(s.len() as u64, len);
+    s
+}
+
+#[test]
+fn planread_graph_above_one_mib() {
+    let g = fixture_text("graph.md");
+    assert_eq!(read_graph(&padded(&g, MAX_FILE)), Some(expected()));
+    assert_eq!(read_graph(&padded(&g, MAX_FILE + 1)), None);
+}
+
+#[test]
+fn planread_history_above_one_mib() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = fixture_text("history.md");
+    setup(tmp.path(), "fx", &fixture_text("graph.md"), Some(&padded(&h, MAX_FILE)));
+    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+    setup(tmp.path(), "fx", &fixture_text("graph.md"), Some(&padded(&h, MAX_FILE + 1)));
+    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+}
+
+#[test]
+fn planread_missing_graph() {
+    assert_control();
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    let dir = tmp.path().join("docs/work/fx");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("history.md"), fixture_text("history.md")).unwrap();
+    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+}
+
+/// `text` with a `0xFF` byte in place of the Refs cell of the row that starts with `row`.
+fn with_bad_byte(text: &str, row: &str) -> Vec<u8> {
+    let marked = text.replacen(&format!("{row} — |"), &format!("{row} @@ |"), 1);
+    let (a, b) = marked.split_once("@@").expect("the row is in the text");
+    [a.as_bytes(), &[0xFF], b.as_bytes()].concat()
+}
+
+#[test]
+fn planread_non_utf8() {
+    assert_control();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = setup_fixture(tmp.path(), "fx");
+    let row = "| F-1 | Done in the graph | — | DONE | implementation |";
+    std::fs::write(dir.join("graph.md"), with_bad_byte(&fixture_text("graph.md"), row)).unwrap();
+    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    let dir = setup_fixture(tmp.path(), "fx");
+    let row = "| H-1 | Done in the history | — | DONE | implementation |";
+    std::fs::write(dir.join("history.md"), with_bad_byte(&fixture_text("history.md"), row)).unwrap();
+    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+}
+
+#[test]
+fn planread_bad_program_not_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_fixture(tmp.path(), "fx");
+    setup_fixture(tmp.path(), "..x");
+    setup_fixture(tmp.path(), "a/b");
+    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+    assert_eq!(plan::read(tmp.path(), "..x", far()), None);
+    assert_eq!(plan::read(tmp.path(), "a/b", far()), None);
+    assert_eq!(plan::read(tmp.path(), "../work/fx", far()), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn planread_fifo_at_graph() {
+    assert_control();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = setup_fixture(tmp.path(), "fx");
+    std::fs::remove_file(dir.join("graph.md")).unwrap();
+    mkfifo(&dir.join("graph.md"));
+    // No writer: a read that waits hangs here.
+    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+}
+
+/// The good fixture as `fx`, with `name` replaced by a symbolic link to a copy in another folder.
+#[cfg(unix)]
+fn symlink_case(name: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join(name), fixture_text(name)).unwrap();
+    let dir = setup_fixture(tmp.path(), "fx");
+    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+    std::fs::remove_file(dir.join(name)).unwrap();
+    std::os::unix::fs::symlink(elsewhere.join(name), dir.join(name)).unwrap();
+    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn planread_symlink_at_graph() {
+    symlink_case("graph.md");
+}
+
+#[cfg(unix)]
+#[test]
+fn planread_symlink_at_history() {
+    symlink_case("history.md");
+}
+
+#[test]
+fn planread_until_past() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_fixture(tmp.path(), "fx");
+    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+    let past = Instant::now();
+    assert_eq!(plan::read(tmp.path(), "fx", past), None);
+}
