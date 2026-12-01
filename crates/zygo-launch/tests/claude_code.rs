@@ -22,6 +22,8 @@ use zygo_proxy::session::SessionConfig;
 use zygo_proxy::Url;
 use zygo_work::WorkItem;
 
+mod wiring_kinds;
+
 struct Fx {
     _t: TempDir,
     root: PathBuf,
@@ -1996,4 +1998,150 @@ fn for_zygo_takes_the_given_binary() {
     let a = ClaudeCode::for_zygo(z.clone());
     let d = ClaudeCode::default();
     assert_eq!((a.program.as_str(), &a.managed_settings, &a.zygo), (d.program.as_str(), &d.managed_settings, &z));
+}
+
+/// The launch of a kind of `wiring_kinds::KINDS`.
+fn kind_ctx(fx: &Fx, kind: &str) -> LaunchCtx {
+    let mut c = ctx(fx, "");
+    c.view = wiring_kinds::view(kind);
+    c.effective_role = c.view.effective_role.clone();
+    c
+}
+
+/// The settings file that the last `build` wrote, without `env`, as the text of a stored wiring file (HC§6.10):
+/// pretty-printed, one line feed at the end, each machine value as the placeholder of `fixture` (HC§10).
+fn wiring_text(fx: &Fx, c: &LaunchCtx, cc: &ClaudeCode) -> String {
+    let mut s = settings(fx);
+    s.as_object_mut().unwrap().retain(|key, _| key != "env");
+    let mut text = serde_json::to_string_pretty(&s).unwrap() + "\n";
+    for (value, mark) in [
+        (mechanics(&c.view), "@MECH@"),
+        (c.token.clone(), "@TOKEN@"),
+        (shell_quote(&cc.zygo), "<ZYGO>"),
+        (cc.zygo.to_string_lossy().into_owned(), "<ZYGO_PATH>"),
+    ] {
+        assert!(!value.is_empty(), "{mark}");
+        text = text.replace(&escaped(&value), mark);
+    }
+    text
+}
+
+/// Compares `text` with the file `p` byte for byte; with `bless`, writes the file and compares nothing.
+fn settle_wiring(p: &Path, text: &str, bless: bool) -> Result<(), String> {
+    if bless {
+        std::fs::write(p, text).unwrap();
+        return Ok(());
+    }
+    match std::fs::read(p) {
+        Err(_) => Err(format!("{}: missing; write it with ZYGO_BLESS=1 and the test wiring_goldens_match of this target", p.display())),
+        Ok(b) if b != text.as_bytes() => Err(format!("{}: differs from the settings of the launch", p.display())),
+        Ok(_) => Ok(()),
+    }
+}
+
+#[test] // HC§6.10, HC§11 item 2: the only test that reads ZYGO_BLESS
+fn wiring_goldens_match() {
+    let bless = std::env::var("ZYGO_BLESS").as_deref() == Ok("1");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_code");
+    assert_eq!(
+        wiring_kinds::KINDS.map(|k| (k.kind, k.file)),
+        [
+            ("lead", "settings.json"),
+            ("member", "settings-member.json"),
+            ("units-off", "settings-units-off.json"),
+            ("not-lead", "settings-not-lead.json")
+        ]
+    );
+    let mut problems = vec![];
+    for k in &wiring_kinds::KINDS {
+        let fx = fx();
+        let cc = cc(&fx);
+        let c = kind_ctx(&fx, k.kind);
+        cc.build(&c).unwrap();
+        if k.kind == "lead" {
+            assert_eq!(c.view, ctx(&fx, "").view);
+            let mut s = settings(&fx);
+            s.as_object_mut().unwrap().retain(|key, _| key != "env");
+            assert_eq!(s, fixture(k.file, &c, &cc));
+            continue;
+        }
+        let text = wiring_text(&fx, &c, &cc);
+        assert!(!text.contains(&escaped(&fx.root.to_string_lossy())), "{}: holds a path of this machine", k.file);
+        assert!(!text.contains(['/', '\\']), "{}: holds a path", k.file);
+        if k.kind == "not-lead" {
+            // `Need::Lead` (review focus 37): no effective role and another role give the same wiring.
+            let mut other = kind_ctx(&fx, k.kind);
+            other.effective_role = Some("code".into());
+            other.view.effective_role = Some("code".into());
+            cc.build(&other).unwrap();
+            assert_eq!(wiring_text(&fx, &other, &cc), text);
+        }
+        problems.extend(settle_wiring(&dir.join(k.file), &text, bless).err());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // No extra and no missing settings file.
+    let stored: BTreeSet<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("settings"))
+        .collect();
+    let named: BTreeSet<String> = wiring_kinds::KINDS.iter().map(|k| k.file).chain(["settings-passthrough.json"]).map(str::to_string).collect();
+    assert_eq!(stored, named);
+    // The gates of `ClaudeCode::hooks`; `trim` is in each kind (review focus 35).
+    let base = ["token", "statusline", "guard", "trim", "session-start", "prompt", "pre-compact"];
+    let gated: [(&str, &[&str]); 4] = [
+        ("lead", &["role-guard", "work"]),
+        ("member", &["role-guard", "work", "workspace"]),
+        ("units-off", &["role-guard"]),
+        ("not-lead", &["work"]),
+    ];
+    for (kind, more) in gated {
+        let file = wiring_kinds::KINDS.iter().find(|k| k.kind == kind).unwrap().file;
+        let want: BTreeSet<String> = base.iter().chain(more).map(|s| s.to_string()).collect();
+        assert_eq!(wiring_kinds::hook_names(file), want, "{kind}");
+    }
+}
+
+#[test] // HC§11 item 3: a missing file and each changed byte fail the compare
+fn a_changed_byte_fails_the_wiring_compare() {
+    let fx = fx();
+    let cc = cc(&fx);
+    let c = kind_ctx(&fx, "member");
+    cc.build(&c).unwrap();
+    let text = wiring_text(&fx, &c, &cc);
+    let p = fx.root.join("settings-member.json");
+    assert_eq!(
+        settle_wiring(&p, &text, false),
+        Err(format!("{}: missing; write it with ZYGO_BLESS=1 and the test wiring_goldens_match of this target", p.display()))
+    );
+    assert!(!p.exists());
+    std::fs::write(&p, &text).unwrap();
+    assert_eq!(settle_wiring(&p, &text, false), Ok(()));
+    let differs = Err(format!("{}: differs from the settings of the launch", p.display()));
+    for at in [0, text.len() / 2, text.len() - 1] {
+        let mut b = text.clone().into_bytes();
+        b[at] ^= 1;
+        std::fs::write(&p, &b).unwrap();
+        assert_eq!(settle_wiring(&p, &text, false), differs, "{at}");
+    }
+    std::fs::write(&p, format!("{text}\n")).unwrap();
+    assert_eq!(settle_wiring(&p, &text, false), differs);
+}
+
+#[test] // HC§11 item 3, HC§6.12: the bless mode writes the file again
+fn bless_writes_the_wiring_golden_again() {
+    let fx = fx();
+    let cc = cc(&fx);
+    let c = kind_ctx(&fx, "units-off");
+    cc.build(&c).unwrap();
+    let text = wiring_text(&fx, &c, &cc);
+    let p = fx.root.join("settings-units-off.json");
+    std::fs::write(&p, b"x").unwrap();
+    assert!(settle_wiring(&p, &text, false).is_err());
+    assert_eq!(settle_wiring(&p, &text, true), Ok(()));
+    assert_eq!(std::fs::read(&p).unwrap(), text.as_bytes());
+    assert_eq!(settle_wiring(&p, &text, false), Ok(()));
+    std::fs::remove_file(&p).unwrap();
+    assert_eq!(settle_wiring(&p, &text, true), Ok(()));
+    assert_eq!(std::fs::read(&p).unwrap(), text.as_bytes());
 }

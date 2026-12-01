@@ -28,7 +28,7 @@ All paths are relative to the checkout. `T` is `crates/zygo-launch/tests/claude_
 
 ### Steps
 
-- [ ] 1. Create `crates/zygo-launch/tests/wiring_kinds/mod.rs`. A later test target (`module_hooks.rs`, HC-7) includes it too, so it uses nothing of `T`. First line: `#![allow(dead_code)] // each test binary uses a part of this module`. Content:
+- [x] 1. Create `crates/zygo-launch/tests/wiring_kinds/mod.rs`. A later test target (`module_hooks.rs`, HC-7) includes it too, so it uses nothing of `T`. First line: `#![allow(dead_code)] // each test binary uses a part of this module`. Content:
 
   ```rust
   use std::collections::BTreeSet;
@@ -61,9 +61,9 @@ All paths are relative to the checkout. `T` is `crates/zygo-launch/tests/claude_
   `hook_names`: read `Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_code").join(file)` as text (panic with the path when it cannot be read); `text.split("<ZYGO> hook ").skip(1)`, and of each part the text before the first `' '` or `'"'`. The names of `apiKeyHelper` (`token`) and of `statusLine` (`statusline`) are in the set.
   Check: the file exists; step 6 compiles it.
 
-- [ ] 2. In `T`, after the `use` block (after `T:23`), add `mod wiring_kinds;`. Change no other line that exists. Add each new item of steps 3 to 5 at the end of the file.
+- [x] 2. In `T`, after the `use` block (after `T:23`), add `mod wiring_kinds;`. Change no other line that exists. Add each new item of steps 3 to 5 at the end of the file.
 
-- [ ] 3. In `T`, add three helpers.
+- [x] 3. In `T`, add three helpers.
 
   ```rust
   /// The launch of a kind of `wiring_kinds::KINDS`.
@@ -97,7 +97,7 @@ All paths are relative to the checkout. `T` is `crates/zygo-launch/tests/claude_
 
   `settle_wiring`: `bless` → `std::fs::write(p, text).unwrap()`, `Ok(())`. Else `std::fs::read(p)`: an error → `Err(format!("{}: missing; write it with ZYGO_BLESS=1 cargo test -p zygo-launch --test claude_code wiring_goldens_match", p.display()))`; bytes not equal to `text.as_bytes()` → `Err(format!("{}: differs from the settings of the launch", p.display()))`; equal → `Ok(())`. `<ZYGO>` comes before `<ZYGO_PATH>` in `wiring_text` because the quoted value holds the path.
 
-- [ ] 4. In `T`, add the test `wiring_goldens_match`. It is the only test that reads `ZYGO_BLESS`. It never writes `settings.json`.
+- [x] 4. In `T`, add the test `wiring_goldens_match`. It is the only test that reads `ZYGO_BLESS`. It never writes `settings.json`.
 
   ```rust
   #[test] // HC§6.10, HC§11 item 2: the only test that reads ZYGO_BLESS
@@ -152,7 +152,7 @@ All paths are relative to the checkout. `T` is `crates/zygo-launch/tests/claude_
   }
   ```
 
-- [ ] 5. In `T`, add the two tests of HC§11 item 3. They use a file in the temporary folder of `fx()`. They read no environment variable and change no stored file.
+- [x] 5. In `T`, add the two tests of HC§11 item 3. They use a file in the temporary folder of `fx()`. They read no environment variable and change no stored file.
 
   ```rust
   #[test] // HC§11 item 3: a missing file and each changed byte fail the compare
@@ -200,13 +200,13 @@ All paths are relative to the checkout. `T` is `crates/zygo-launch/tests/claude_
   }
   ```
 
-- [ ] 6. Red, a missing file. Run `cargo test --locked -p zygo-launch --test claude_code wiring`. Pass of this step: `a_changed_byte_fails_the_wiring_compare` and `bless_writes_the_wiring_golden_again` are `ok`; `wiring_goldens_match` is `FAILED`, and its message has three lines, one for each of `settings-member.json`, `settings-units-off.json`, `settings-not-lead.json`, each with `: missing; write it with ZYGO_BLESS=1`. A failure in an earlier `assert` of the test (the `lead` compare, the path asserts, the `not-lead` compare) is a defect of step 1, 3 or 4: correct the test code, not `SRC`.
+- [x] 6. Red, a missing file. Run `cargo test --locked -p zygo-launch --test claude_code wiring`. Pass of this step: `a_changed_byte_fails_the_wiring_compare` and `bless_writes_the_wiring_golden_again` are `ok`; `wiring_goldens_match` is `FAILED`, and its message has three lines, one for each of `settings-member.json`, `settings-units-off.json`, `settings-not-lead.json`, each with `: missing; write it with ZYGO_BLESS=1`. A failure in an earlier `assert` of the test (the `lead` compare, the path asserts, the `not-lead` compare) is a defect of step 1, 3 or 4: correct the test code, not `SRC`.
 
-- [ ] 7. Write the three stored files one time: `ZYGO_BLESS=1 cargo test --locked -p zygo-launch --test claude_code wiring_goldens_match`. Pass: `1 passed`; `git status --short` lists as new only `F/settings-member.json`, `F/settings-units-off.json`, `F/settings-not-lead.json` and `crates/zygo-launch/tests/wiring_kinds/`, and as changed only `T`.
+- [x] 7. Write the three stored files one time: `ZYGO_BLESS=1 cargo test --locked -p zygo-launch --test claude_code wiring_goldens_match`. Pass: `1 passed`; `git status --short` lists as new only `F/settings-member.json`, `F/settings-units-off.json`, `F/settings-not-lead.json` and `crates/zygo-launch/tests/wiring_kinds/`, and as changed only `T`.
 
-- [ ] 8. Premise 1 (a machine value). Check: `grep -n '[/\\]'` on the three new files gives no line, and `grep -c '<ZYGO> hook '` on each file gives a count above 0. Outcome "only the values that `fixture` has" (expected: the files hold `<ZYGO>` and no other placeholder, because `env` is not in them): go on. Outcome "a new machine value" (a path, a version, a user name, a temporary folder name in a file): add one row `(value, "<NAME>")` to the array of `wiring_text`, with a placeholder in the form of the four that exist, run step 7 again, and name the placeholder in the pull request. Do not edit a stored file by hand.
+- [x] 8. Premise 1 (a machine value). Check: `grep -n '[/\\]'` on the three new files gives no line, and `grep -c '<ZYGO> hook '` on each file gives a count above 0. Outcome "only the values that `fixture` has" (expected: the files hold `<ZYGO>` and no other placeholder, because `env` is not in them): go on. Outcome "a new machine value" (a path, a version, a user name, a temporary folder name in a file): add one row `(value, "<NAME>")` to the array of `wiring_text`, with a placeholder in the form of the four that exist, run step 7 again, and name the placeholder in the pull request. Do not edit a stored file by hand.
 
-- [ ] 9. Check each stored file against the gates of `SRC:504-568` before the commit. Read each file. Each of the three must have: `"apiKeyHelper": "<ZYGO> hook token"`; `"model": "lead"`; `availableModels` and `modelPicker` with the values of `F/settings.json`; `"disableAllHooks": false`; the `attribution`, `includeCoAuthoredBy`, `autoMemoryEnabled` and `permissions` values of `F/settings.json`; `statusLine` with `<ZYGO> hook statusline` and `"refreshInterval": 30`; no `env` key; `PostToolUse` first entry with matcher `Bash|Read|Grep|Glob|WebFetch` and command `<ZYGO> hook trim`; no `trim` under `PostToolUseFailure`; `PreCompact` with one entry `<ZYGO> hook pre-compact` and no matcher. Then by file. Each cell gives the entries in their order; each command has the prefix `<ZYGO> hook `; "no matcher" means the entry has no `matcher` key.
+- [x] 9. Check each stored file against the gates of `SRC:504-568` before the commit. Read each file. Each of the three must have: `"apiKeyHelper": "<ZYGO> hook token"`; `"model": "lead"`; `availableModels` and `modelPicker` with the values of `F/settings.json`; `"disableAllHooks": false`; the `attribution`, `includeCoAuthoredBy`, `autoMemoryEnabled` and `permissions` values of `F/settings.json`; `statusLine` with `<ZYGO> hook statusline` and `"refreshInterval": 30`; no `env` key; `PostToolUse` first entry with matcher `Bash|Read|Grep|Glob|WebFetch` and command `<ZYGO> hook trim`; no `trim` under `PostToolUseFailure`; `PreCompact` with one entry `<ZYGO> hook pre-compact` and no matcher. Then by file. Each cell gives the entries in their order; each command has the prefix `<ZYGO> hook `; "no matcher" means the entry has no `matcher` key.
 
   | Event | `settings-member.json` | `settings-units-off.json` | `settings-not-lead.json` |
   |---|---|---|---|
@@ -222,22 +222,22 @@ All paths are relative to the checkout. `T` is `crates/zygo-launch/tests/claude_
 
   Must not have: in `settings-units-off.json` the text `hook work`; in `settings-not-lead.json` the text `role-guard` and the text `hook workspace`; in `settings-member.json` a matcher `Agent`. `settings-not-lead.json` read as JSON equals `F/settings.json` read as JSON with the `role-guard` entry removed. A file that differs from this table: stop, do not commit it, and report the difference with the line of `SRC`. The code of today is the authority (HC-C1): the table or the launch of the kind is wrong, not `SRC`.
 
-- [ ] 10. Green, and premise 2 (stable text). Copy the three files to a scratch folder outside the checkout. Run the Acceptance command two times: `cargo test --locked -p zygo-launch --test claude_code`. Then run step 7 again and compare each file with its copy (`cmp`). Outcome "stable" (expected: both runs pass and `cmp` gives no output; the key order is the insertion order of `SRC`, with no hash map): go on. Outcome "not stable" (a run fails with `differs`, or `cmp` shows a difference in key order only): in `wiring_text`, pass `s` through a new helper `fn sorted_keys(v: Value) -> Value` (each object built again with its keys in byte order, at each depth; arrays keep their order) before `to_string_pretty`, run step 7 again, do steps 8 to 10 again, and say in the pull request that the stored form is the sorted form.
+- [x] 10. Green, and premise 2 (stable text). Copy the three files to a scratch folder outside the checkout. Run the Acceptance command two times: `cargo test --locked -p zygo-launch --test claude_code`. Then run step 7 again and compare each file with its copy (`cmp`). Outcome "stable" (expected: both runs pass and `cmp` gives no output; the key order is the insertion order of `SRC`, with no hash map): go on. Outcome "not stable" (a run fails with `differs`, or `cmp` shows a difference in key order only): in `wiring_text`, pass `s` through a new helper `fn sorted_keys(v: Value) -> Value` (each object built again with its keys in byte order, at each depth; arrays keep their order) before `to_string_pretty`, run step 7 again, do steps 8 to 10 again, and say in the pull request that the stored form is the sorted form.
 
-- [ ] 11. Red, one changed byte in a stored file. In `F/settings-not-lead.json` change `"refreshInterval": 30` to `"refreshInterval": 31`. Run `cargo test --locked -p zygo-launch --test claude_code wiring_goldens_match`. Pass of this step: `FAILED` with the one line that ends with `settings-not-lead.json: differs from the settings of the launch`. Then run step 7 again; `cmp` with the copy of step 10 gives no output. Next, move `F/settings-member.json` out of the folder and run the same command: `FAILED` with the `missing` line of that file; put the file back. Next, add an empty file `F/settings-extra.json` and run the same command: `FAILED` at `assert_eq!(stored, named)`; delete the file.
+- [x] 11. Red, one changed byte in a stored file. In `F/settings-not-lead.json` change `"refreshInterval": 30` to `"refreshInterval": 31`. Run `cargo test --locked -p zygo-launch --test claude_code wiring_goldens_match`. Pass of this step: `FAILED` with the one line that ends with `settings-not-lead.json: differs from the settings of the launch`. Then run step 7 again; `cmp` with the copy of step 10 gives no output. Next, move `F/settings-member.json` out of the folder and run the same command: `FAILED` with the `missing` line of that file; put the file back. Next, add an empty file `F/settings-extra.json` and run the same command: `FAILED` at `assert_eq!(stored, named)`; delete the file.
 
-- [ ] 12. Check the scope. `git diff --name-only da4261849b11874b3fc14eaff9f86e3e0564ae45` and `git status --short` together list only: `T`, `crates/zygo-launch/tests/wiring_kinds/mod.rs`, the three new files of `F`, `docs/work/phase5/nodes/HC-2.md`. No path under `crates/*/src` (HC§11 item 4). `git diff da4261849b11874b3fc14eaff9f86e3e0564ae45 -- crates/zygo-launch/tests/claude_code.rs` has no removed line. `git diff --stat da4261849b11874b3fc14eaff9f86e3e0564ae45` names no file of `F` that existed at the parent (`settings.json`, `settings-passthrough.json`, `env.json`, `env-passthrough.json`, `agents.json`, `agents-passthrough.json`, `mcp.json`).
+- [x] 12. Check the scope. `git diff --name-only da4261849b11874b3fc14eaff9f86e3e0564ae45` and `git status --short` together list only: `T`, `crates/zygo-launch/tests/wiring_kinds/mod.rs`, the three new files of `F`, `docs/work/phase5/nodes/HC-2.md`. No path under `crates/*/src` (HC§11 item 4). `git diff da4261849b11874b3fc14eaff9f86e3e0564ae45 -- crates/zygo-launch/tests/claude_code.rs` has no removed line. `git diff --stat da4261849b11874b3fc14eaff9f86e3e0564ae45` names no file of `F` that existed at the parent (`settings.json`, `settings-passthrough.json`, `env.json`, `env-passthrough.json`, `agents.json`, `agents-passthrough.json`, `mcp.json`).
 
-- [ ] 13. Premise 3 (the executor cannot run `cargo test`). Check: step 6 gave a test result. Outcome "it runs": go on. Outcome "it cannot run" (no toolchain, or the build fails for a cause outside the node): the node is not done; write no stored file by hand, commit nothing of steps 7 to 11, and report the cause.
+- [x] 13. Premise 3 (the executor cannot run `cargo test`). Check: step 6 gave a test result. Outcome "it runs": go on. Outcome "it cannot run" (no toolchain, or the build fails for a cause outside the node): the node is not done; write no stored file by hand, commit nothing of steps 7 to 11, and report the cause.
 
-- [ ] 14. `cargo fmt --all --check` → exit 0, no output.
+- [x] 14. `cargo fmt --all --check` → exit 0, no output.
 
-- [ ] 15. Acceptance: `cargo test --locked -p zygo-launch --test claude_code` → `test result: ok`, 0 failed; the output has the lines `test wiring_goldens_match ... ok`, `test a_changed_byte_fails_the_wiring_compare ... ok`, `test bless_writes_the_wiring_golden_again ... ok`. Guard against a filter that matches no test: `cargo test --locked -p zygo-launch --test claude_code -- --exact wiring_goldens_match a_changed_byte_fails_the_wiring_compare bless_writes_the_wiring_golden_again` → `3 passed`. `ZYGO_BLESS` is not set in these runs.
+- [x] 15. Acceptance: `cargo test --locked -p zygo-launch --test claude_code` → `test result: ok`, 0 failed; the output has the lines `test wiring_goldens_match ... ok`, `test a_changed_byte_fails_the_wiring_compare ... ok`, `test bless_writes_the_wiring_golden_again ... ok`. Guard against a filter that matches no test: `cargo test --locked -p zygo-launch --test claude_code -- --exact wiring_goldens_match a_changed_byte_fails_the_wiring_compare bless_writes_the_wiring_golden_again` → `3 passed`. `ZYGO_BLESS` is not set in these runs.
 
-- [ ] 16. `cargo test -p zygo-launch --locked` → 0 failed in each target.
+- [x] 16. `cargo test -p zygo-launch --locked` → 0 failed in each target.
 
-- [ ] 17. `cargo test -p zygo-scan --test forbidden_content` → 0 failed.
+- [x] 17. `cargo test -p zygo-scan --test forbidden_content` → 0 failed.
 
-- [ ] 18. `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`.
+- [x] 18. `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`.
 
-- [ ] 19. Commit the work (the check needs a clean tree). Then `sh scripts/check-test-edits.sh da4261849b11874b3fc14eaff9f86e3e0564ae45 docs/work/phase5/nodes/HC-2.md` → exit 0. On exit 1: add a section `## Test logic edits` at the end of this file, with one entry for each line of the output, copied from the output, each with its cause (a new stored file of HC§6.10, or the new module line of `T`); commit; run the check again → exit 0. An output line that names a test function or a stored file that existed at the parent is a defect of the node: undo that change, do not list it.
+- [x] 19. Commit the work (the check needs a clean tree). Then `sh scripts/check-test-edits.sh da4261849b11874b3fc14eaff9f86e3e0564ae45 docs/work/phase5/nodes/HC-2.md` → exit 0. On exit 1: add a section `## Test logic edits` at the end of this file, with one entry for each line of the output, copied from the output, each with its cause (a new stored file of HC§6.10, or the new module line of `T`); commit; run the check again → exit 0. An output line that names a test function or a stored file that existed at the parent is a defect of the node: undo that change, do not list it.
