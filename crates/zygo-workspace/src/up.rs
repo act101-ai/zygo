@@ -1159,6 +1159,17 @@ fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Re
     user(BUILTIN_LOADOUT)
 }
 
+/// The keys that a fresh pane key of the loadout plan must not take: each member and pane key of `ws`; with `reset`,
+/// the keys of the direct records only, which the step 8 write keeps (E§5.8), so no fresh record replaces one.
+#[doc(hidden)]
+pub fn taken_keys(ws: Option<&Workspace>, reset: bool) -> BTreeSet<String> {
+    match ws {
+        Some(w) if !reset => w.members.keys().chain(w.panes.iter().map(|p| &p.key)).cloned().collect(),
+        Some(w) => w.members.iter().filter(|(_, m)| m.direct).map(|(k, _)| k.clone()).collect(),
+        None => BTreeSet::new(),
+    }
+}
+
 /// The loadout plan (W§8.1 step 7, first case).
 fn loadout_plan(opts: &UpOpts, t: &Target, ws: Option<&Workspace>, repo_read: bool, report: &mut Report, err: &mut dyn Write) -> Result<Plan, Exit> {
     let mut plan = choose(opts, t, repo_read, err)?;
@@ -1166,10 +1177,7 @@ fn loadout_plan(opts: &UpOpts, t: &Target, ws: Option<&Workspace>, repo_read: bo
         say(err, &format!("zygo: {w}"));
     }
     let pool_line = apply_pool(opts, &mut plan)?;
-    let mut taken: BTreeSet<String> = match ws {
-        Some(w) if !opts.reset => w.members.keys().chain(w.panes.iter().map(|p| &p.key)).cloned().collect(),
-        _ => BTreeSet::new(),
-    };
+    let mut taken = taken_keys(ws, opts.reset);
     let mut out = Plan {
         windows: vec![],
         indexes: vec![],

@@ -3241,6 +3241,19 @@ fn enlist_up_refuses_a_loadout_name_that_a_direct_record_has() {
     }
 }
 
+#[test] // E§5.8 --reset: a fresh pane key never takes the key of a kept direct record
+fn enlist_up_reset_keeps_direct_keys_taken() {
+    let mut ws = Workspace::new("0123456789abcdef");
+    ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Shell, Path::new("/srv/app"))];
+    ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
+    ws.members.insert("kcccccccc".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-3")));
+    ws.members.insert("kbbbbbbbb".into(), direct(MemberState::Running, "01LIVE"));
+    let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<String>>();
+    assert_eq!(up::taken_keys(Some(&ws), true), set(&["kbbbbbbbb"]));
+    assert_eq!(up::taken_keys(Some(&ws), false), set(&["kaaaaaaaa", "kbbbbbbbb", "kcccccccc"]));
+    assert_eq!(up::taken_keys(None, true), set(&[]));
+}
+
 #[test] // E§5.6, W§8.1 step 5
 #[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
 fn enlist_up_repair_step_sweeps_stale_direct_records() {
@@ -3278,6 +3291,37 @@ fn enlist_up_repair_step_sweeps_stale_direct_records() {
     assert_eq!(ws.members["kbbbbbbbb"], before["kbbbbbbbb"]);
     assert_eq!(ws.members["keeeeeeee"], before["keeeeeeee"]);
     assert!(mail.join("keeeeeeee").is_dir());
+}
+
+#[test] // E§5.6: a held `mail/lock` skips the sweep of the repair step with no line
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds, and the fixed 2 s mail/lock wait of the sweep"]
+fn enlist_up_repair_step_skips_the_sweep_while_mail_lock_is_held() {
+    let _g = serial();
+    let mut errs = Vec::new();
+    for held in [true, false] {
+        let td = TempDir::new().unwrap();
+        let t = td.path();
+        let r = repo(t, "app");
+        let g = gone_tmux(t);
+        let o = opts(t, &r, &g, &t.join("zygo"));
+        let store = state_of(&o, &r);
+        enlisted(&store, &r, vec![("kcccccccc", direct(MemberState::Running, "01DEADC"))]); // stale, no mail
+        fs::create_dir_all(store.dir().join("mail")).unwrap();
+        let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(store.dir().join("mail/lock")).unwrap();
+        // FileLock unlocks before the close (zygo-core file_lock.rs).
+        let lock = held.then(|| zygo_core::file_lock::FileLock::try_lock(f, zygo_core::file_lock::Mode::Exclusive).unwrap());
+        let (code, out, err) = run(&o); // the build fails at new-session; the sweep step ran before it
+        drop(lock); // unlock, then close
+        assert_ne!(code, 0, "{err}");
+        assert_eq!(out, "");
+        assert_eq!(read(&store).members.contains_key("kcccccccc"), held, "held {held}");
+        errs.push(err);
+    }
+    // The skipped sweep adds no line. The held lock also stops the M§5 P1 prune of the undo, which reports it with its
+    // own line of today; that line is the only other difference.
+    let prune = "zygo: maildirs without a member record not removed: ";
+    assert_eq!(errs[0].lines().filter(|l| l.starts_with(prune)).count(), 1, "{}", errs[0]);
+    assert_eq!(errs[0].lines().filter(|l| !l.starts_with(prune)).collect::<Vec<_>>(), errs[1].lines().collect::<Vec<_>>());
 }
 
 #[test] // E AU8, AU87

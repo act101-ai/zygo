@@ -2805,6 +2805,36 @@ fn enlist_forget_refuses_while_a_direct_member_is_live() {
     assert!(!p.workspaces_dir().join(ID).exists());
 }
 
+#[test] // E§5.8 ws forget: a session that joins after the first check (a join takes no `op.lock`) still refuses
+fn enlist_forget_refuses_a_direct_member_that_joins_before_the_rename() {
+    let _s = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let p = paths(t);
+    let no_tmux = t.join("no-such-tmux");
+    let store = ws_state(&p, ID, "app", &t.join("r/app"), |_| {});
+    mail_to(&p, ID, "kaaaaaaaa", 1); // `mail/` exists, so `mail/lock` is held across the step below
+    let _live = live_session(&p, "01LIVE");
+    // The join, written under `lock` between the check under `op.lock` and the rename.
+    let mut join = |_: &Workspace| {
+        store
+            .update(S5, &mut |ws| {
+                ws.members.insert("kbbbbbbbb".into(), direct(MemberState::Running, "01LIVE"));
+                Ok(())
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(
+        forget_renaming(&p, &no_tmux, "app", &mut |_: &Workspace| Ok(true), &mut join),
+        (1, String::new(), "zygo: app has 1 running sessions outside tmux (kbbbbbbbb); end them first\n".to_string())
+    );
+    assert!(store.read().unwrap().unwrap().members.contains_key("kbbbbbbbb"));
+    assert_eq!(mail_store::unread(&mail_dir(&p, ID), "kaaaaaaaa").unwrap(), 1);
+    let tomb = fs::read_dir(p.workspaces_dir()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".forget-"));
+    assert!(!tomb);
+}
+
 #[test] // E§5.3, E§5.8 ws name
 fn enlist_ws_name_of_a_direct_record_clears_name_derived() {
     let _s = serial();

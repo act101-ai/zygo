@@ -815,6 +815,11 @@ fn no_tmux(tmux: &Path) -> bool {
     matches!(Tmux::new(tmux.to_path_buf(), None).version(), Err(MuxError::Spawn { .. }))
 }
 
+/// The E§5.8 refusal of `ws forget` for the live direct members `live` (keys in key order) of the workspace `name`.
+fn direct_line(name: &str, live: &[String]) -> String {
+    format!("zygo: {name} has {} running sessions outside tmux ({}); end them first", live.len(), live.join(", "))
+}
+
 /// D15: a live pane launcher, a live direct member (E§5.8), a socket that fails AU62, the workspace's own session, or a tmux error refuses; FIX-30: the
 /// socket of the session check (saved or from `$TMUX`) that fails AU54 refuses with exit 2, right before that call.
 fn check_readable(store: &Store, ws: &Workspace, tmux: &Path, tmux_env: Option<&OsStr>) -> Result<(), ForgetError> {
@@ -823,8 +828,7 @@ fn check_readable(store: &Store, ws: &Workspace, tmux: &Path, tmux_env: Option<&
     }
     let live = store.live_direct(ws);
     if !live.is_empty() {
-        let (n, keys) = (live.len(), live.join(", "));
-        return Err(ForgetError::Line(format!("zygo: {} has {n} running sessions outside tmux ({keys}); end them first", ws.name)));
+        return Err(ForgetError::Line(direct_line(&ws.name, &live)));
     }
     // Round 2 R5: the AU62 check runs also when no tmux can run, as in `check_invalid`.
     if let Some(sock) = &ws.tmux_socket {
@@ -915,6 +919,14 @@ fn remove(paths: &Paths, store: &Store, id: &str, label: &str, op: OpLock, mail:
         Ok(None) => return Err(format!("zygo: workspace {label} is busy; try again")),
         Err(e) => return Err(cannot(&e)),
     };
+    // E§5.8: a join takes no `op.lock`, so a session can join after `check_readable`; under `lock` no join writes, so
+    // this read is the state that the rename moves. A state that cannot be read now goes on as the checks decided.
+    if let Ok(Some(ws)) = read_capped(store) {
+        let live = store.live_direct(&ws);
+        if !live.is_empty() {
+            return Err(direct_line(&ws.name, &live));
+        }
+    }
     fire(store.dir(), "forget_before_state").map_err(|e| cannot(&e))?;
     let tomb = tombstone(paths, id);
     fs::rename(store.dir(), &tomb).map_err(|e| cannot(&e))?;
