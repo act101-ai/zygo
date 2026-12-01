@@ -46,8 +46,8 @@ Parent: 437371eeb3a1d68c7609678de8a8c6081eafbd59
 - [x] 18. Run `cargo test -p zygo-scan --test forbidden_content`. Expected: 0 failed.
 - [x] 19. With a clean tree (`git status --porcelain` gives no line), run `sh scripts/check-test-edits.sh 437371eeb3a1d68c7609678de8a8c6081eafbd59 docs/work/phase5/nodes/EN-5.md`. Expected: exit 1 with these edits: the rename `crates/zygo-mcp/tests/mail_tools.rs::enlist_mail_tool_text_of_a_direct_member_promises_no_wake -> enlist_mail_tool_text_for_a_direct_member_promises_no_wake`; a `literals` delta of that test (`-` the old `NO_WAKE` text, `+` `Do not poll in a loop.` and the added assertion texts); `literals` deltas with only `+` parts for the new tests of `mail_wake.rs` and `mail_cli.rs`, if the check prints them; the two `direct.json` files, if the check counts them as fixtures. Any other line (a removed test, an added `#[ignore]`, a `-` part in a test of today other than the old `NO_WAKE` text) is a fault of the work: correct the work, not the section.
 - [x] 20. Add at the end of this node file the section `## Test logic edits`, one entry for each line of step 19: `- ` + the printed line + ` — ` + the reason. Reasons: the rename: `the name of E§11 step 7 (decision F13, Acceptance)`; the `NO_WAKE` literal: `E§5.7 text "Do not poll in a loop." replaces the old tail (Acceptance)`; the `+`-only deltas: `the new tests of E§11 step 7; no literal of a test of today is removed`; the stored files: `written again with ZYGO_BLESS=1 for the E§5.7 text (Premise P1)`. Commit `docs(phase-5): test logic edits of node EN-5`.
-- [ ] 21. Run the command of step 19 again. Expected: exit 0, no line.
-- [ ] 22. Push the branch: `git push origin phase-5--EN-5`. Check: `git status -sb` shows no `ahead`.
+- [x] 21. Run the command of step 19 again. Expected: exit 0, no line.
+- [x] 22. Push the branch: `git push origin phase-5--EN-5`. Check: `git status -sb` shows no `ahead`.
 
 ### Requirement to step
 
