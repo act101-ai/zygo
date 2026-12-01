@@ -24,7 +24,9 @@ const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const SECRET: &str = "refused: secret redaction cannot be turned off in a session";
 const OP5: &str = "workspaces need tmux; run zygo in WSL";
 /// W§9.3 step 1, OP11: /zygo:down names the marker's workspace and zygo down the cwd's; down has no SAME row.
-const NOT_IN_SAME: &[&str] = &["down", "decision"];
+/// Lead quick-edit design L§6.11 "Who can reset": only /zygo:lead-edit resets; zygo lead-edit is refused (the one more
+/// exception to §17.1; `lead_edit_slash_form_only`).
+const NOT_IN_SAME: &[&str] = &["down", "decision", "lead-edit"];
 
 /// The `Paths` that `Paths::from_env` gives for `HOME=LOCALAPPDATA=APPDATA=home`, `ZYGO_CONFIG=home/config.toml`.
 fn paths(home: &Path) -> Paths {
@@ -358,6 +360,21 @@ fn every_verb_has_a_row_and_a_cli_command() {
         let o = c.args([*name, "--help"]).stdin(Stdio::null()).output().unwrap();
         assert!(o.status.success(), "zygo {name} --help exited {:?}", o.status.code());
     }
+}
+
+/// Lead quick-edit design L§6.11 "Who can reset", the exception to §17.1 for `lead-edit`: `zygo lead-edit reset`
+/// exits 2 with the refusal line, and `/zygo:lead-edit reset` is the reset (here off: the session has no lead view, so
+/// no git call). Neither form changes an effect. Not ignored: neither form waits on the hook bound.
+#[test]
+fn lead_edit_slash_form_only() {
+    let a = Arm::new(true, "", None);
+    let before = a.effect();
+    let (code, out, err) = a.cli("lead-edit reset");
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", "zygo lead-edit: type /zygo:lead-edit reset in the session\n"));
+    assert_eq!(a.effect(), before);
+    assert_eq!(a.slash("lead-edit reset"), "lead edit is off for this session; nothing to reset");
+    assert_eq!(a.effect(), before);
+    assert!(!a.live.as_ref().unwrap().2.join("lead-edit-base.json").exists());
 }
 
 #[test]

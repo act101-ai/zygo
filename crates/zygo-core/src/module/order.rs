@@ -36,4 +36,5 @@ pub const VERBS: &[&str] = &[
     "workspace",
     "decision",
     "mail",
+    "lead-edit",
 ];
