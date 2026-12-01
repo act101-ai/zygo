@@ -1,0 +1,262 @@
+{
+  "disableAllHooks": false,
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "includeCoAuthoredBy": false,
+  "autoMemoryEnabled": false,
+  "permissions": {
+    "denyInsteadOfPrompting": true
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "<ZYGO> hook statusline",
+    "refreshInterval": 30
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook workspace --event stop"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook workspace --event stop"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook workspace --event session-end"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook work"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook workspace --event tool-end"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook work"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook workspace --event subagent-stop"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook role-guard"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit|Read|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook guard"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__zygo__work_begin",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook work --event begin"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__zygo__work_verdict",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook work --event verdict"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook workspace --event pre-tool"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|Glob|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook trim"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook work"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook workspace --event tool-end"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook session-start --event member"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook prompt"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook workspace --event prompt"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook session-start"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook workspace --event subagent-start"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook pre-compact"
+          }
+        ]
+      }
+    ]
+  },
+  "apiKeyHelper": "<ZYGO> hook token",
+  "model": "lead",
+  "availableModels": [
+    "code",
+    "design",
+    "lead",
+    "read",
+    "probe"
+  ],
+  "modelPicker": {
+    "options": [
+      {
+        "model": "code",
+        "label": "code",
+        "description": "D-code"
+      },
+      {
+        "model": "design",
+        "label": "design",
+        "description": "D-design",
+        "behavesAs": "claude-fable-5"
+      },
+      {
+        "model": "lead",
+        "label": "lead",
+        "description": "D-lead",
+        "behavesAs": "claude-opus-5-5"
+      },
+      {
+        "model": "read",
+        "label": "read",
+        "description": "D-read",
+        "behavesAs": "claude-haiku-4-5"
+      },
+      {
+        "model": "probe",
+        "label": "probe",
+        "description": "D-probe",
+        "behavesAs": "claude-haiku-4-5"
+      }
+    ]
+  }
+}
