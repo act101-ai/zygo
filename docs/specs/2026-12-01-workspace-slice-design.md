@@ -198,7 +198,7 @@ slice = "capped.slice"
 |---|---|---|
 | `crates/zygo/src/cmd/ws.rs`, `member.rs` | P5-42 | the pane line; `launch_member` gives the exit class |
 | `crates/zygo-workspace/src/up.rs`, `loadout.rs` | P5-42 | the loadout line; the source in `Plan` |
-| `crates/zygo/tests/workspace_run.rs` | P5-42 | new tests; the test `au59_a_settings_argument_keeps_membership` (`:478-489`) compares its stderr with the pane line alone, in place of "no `workspace` word" |
+| `crates/zygo/tests/workspace_run.rs` | P5-42 | new tests; the test `au59_a_settings_argument_keeps_membership` (`:478-489`) compares its stderr with the merge line of the user `--settings` (base spec §8.5) and then the pane line, and no other line, in place of "no `workspace` word" |
 | `crates/zygo-workspace/tests/up.rs` and the other tests that compare the stderr of an `up` that makes a session (for example `a_gone_session_at_the_step_6_release_gives_no_line`, `attach_paths`) | P5-42 | the expected stderr gets the loadout line |
 | `crates/zygo-config/src/schema.rs`, `check.rs`; `crates/zygo-workspace/src/loadout.rs`; `crates/zygo-config/src/repo_def/loadout.rs`; `crates/zygo/src/cmd/loadout.rs` | P5-43 | the key, its check, `loadout show`; each struct literal of `Loadout` (nine at the commit of this document) |
 | `crates/zygo-workspace/src/state.rs` | P5-43 | the field `slice` |
@@ -278,3 +278,4 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 - 2026-12-01: first text.
 - 2026-12-01, after the one audit (10 findings, each confirmed against the code or the experiment record): the check also at each `up` on a live session (the repair path and an older zygo); premise PW18 is not confirmed by a record, and the row measures it first; the place of the new checks in the step order, and the socket rule (a saved socket is replaced only for a slice, never removed; the undo puts it back); `--expand-environment=no` and the error line of the start; the wrapper on the `Tmux` value in place of a field of `NewSession`; the first pane in the cgroup check; the source words of the loadout line; the value rule; the file list.
 - 2026-12-01: WS§11 row PW19 and acceptance item 16 follow the rule of the work graph for a premise that was not run (decision D11 of `docs/work/phase5/decisions.md`): no row in `docs/premises.md`, and one row in the Results table of `docs/live-checks.md`. The text said that the premise stays "not confirmed" in `docs/premises.md`, and that `docs/premises.md` holds the result in each case.
+- 2026-12-01, WS§9 row 3 (author's call, node WS-1): the stderr of `au59_a_settings_argument_keeps_membership` is the `--settings` merge line and then the pane line. The text said "the pane line alone", but the launcher prints the merge line first.

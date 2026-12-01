@@ -351,6 +351,29 @@ fn opencode_script(h: &Harness, body: &str) {
     write_exe(&h.bin.join("opencode"), &format!("#!/bin/sh\nPATH=/usr/bin:/bin\nif [ \"$1\" = --version ]; then echo '{v}'; exit 0; fi\n{body}\n"));
 }
 
+/// The words that only the pane line has (WS§6.1).
+const PANE_MARK: &str = "this pane is now a shell";
+/// The pane line of a member of kind `kind` in the workspace of `Harness::seed`.
+fn pane_line_of(kind: &str) -> String {
+    format!("zygo: {kind} ended; this pane is now a shell in workspace app (tmux session zygo-app); tmux commands here go to that server\n")
+}
+
+#[test]
+fn pane_line_is_not_printed_when_ws_run_starts_no_agent() {
+    // WS§13 item 3: a missing state, a `--shell` pane, a missing member record
+    let h = Harness::no_tmux();
+    let o = ws_run(&h, &[], false);
+    assert_eq!((o.status.code(), text(&o.stderr)), (Some(0), format!("zygo: no workspace with id {WS_ID}\n")));
+    one_pane(&h, &h.repo(), None);
+    let o = ws_run(&h, &[], true);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains(PANE_MARK), "{}", text(&o.stderr));
+    let o = ws_run(&h, &[], false);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).ends_with(&format!("zygo: pane {KEY} has no member record; started a shell\n")), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains(PANE_MARK), "{}", text(&o.stderr));
+}
+
 #[test]
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn w18_4_state_holds_no_secret_and_no_prompt_text() {
@@ -485,7 +508,10 @@ fn au59_a_settings_argument_keeps_membership() {
     let e = stub_env(&out);
     assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(KEY)));
     assert_eq!(member(&h).launch.args, ["--settings", s.to_str().unwrap()]); // AU30
-    assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));
+
+    // WS§9 row 3: the merge line of the user `--settings` (base spec §8.5), then the pane line, and no other line.
+    let merge = "zygo: your --settings is merged into zygo's settings file; zygo's attribution keys and hooks stay in force\n";
+    assert_eq!(text(&o.stderr), format!("{merge}{}", pane_line_of("claude")));
 }
 
 #[test]
@@ -730,6 +756,86 @@ fn au73_an_ended_member_with_a_non_zero_exit_prints_the_resume_command() {
         "{}",
         text(&o.stderr)
     );
+}
+
+#[test]
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn pane_line_ends_the_stderr_after_a_clean_exit() {
+    // WS§13 item 1
+    let h = Harness::no_tmux();
+    for (kind, verb) in [("claude-code", "claude"), ("opencode", "opencode")] {
+        let kind = kind.parse::<Agent>().unwrap();
+        one_pane(&h, &h.repo(), Some(fresh(kind, &[])));
+        let (out, env) = h.stub(kind, verb);
+        let o = ws_run(&h, &pairs(&env), false);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+        assert!(out.join("env.json").exists()); // the agent ran
+        assert!(text(&o.stderr).ends_with(&pane_line_of(verb)), "{}", text(&o.stderr));
+        assert_eq!(text(&o.stderr).matches(PANE_MARK).count(), 1);
+        assert_eq!(shell_file(&h, "cwd").trim_end(), h.repo().to_str().unwrap());
+        // the shell follows
+    }
+}
+
+#[test]
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn pane_line_follows_the_exit_line_and_is_alone_after_a_signal() {
+    // WS§13 item 2
+    let claude = "claude-code".parse::<Agent>().unwrap();
+    // exit 3 with a kept session id: the AU73 line, then the pane line
+    let h = Harness::no_tmux();
+    one_pane(&h, &h.repo(), Some(fresh(claude, &[])));
+    let (_, env) = h.stub(claude, "a");
+    let mut extra = pairs(&env);
+    extra.push(("ZYGO_STUB_EXIT", OsStr::new("3")));
+    let o = ws_run(&h, &extra, false);
+    let id = member(&h).agent_session.unwrap();
+    let au73 = format!(
+        "zygo: claude exited 3; agent session {id} is kept by the agent; to resume it: env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='{id}'\n"
+    );
+    assert!(text(&o.stderr).ends_with(&format!("{au73}{}", pane_line_of("claude"))), "{}", text(&o.stderr));
+    // a resume that failed fast: its line, then the pane line
+    let h = Harness::no_tmux();
+    one_pane(&h, &h.repo(), Some(resumable(claude, "abc")));
+    let (_, env) = h.stub(claude, "a");
+    let mut extra = pairs(&env);
+    extra.push(("ZYGO_STUB_EXIT", OsStr::new("1")));
+    let o = ws_run(&h, &extra, false);
+    let failed = "zygo: resume of claude session abc failed (exit 1); try: env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'\n";
+    assert!(text(&o.stderr).ends_with(&format!("{failed}{}", pane_line_of("claude"))), "{}", text(&o.stderr));
+    // a signal exit: the pane line and no exit line
+    let h = Harness::no_tmux();
+    let opencode = "opencode".parse::<Agent>().unwrap();
+    one_pane(&h, &h.repo(), Some(fresh(opencode, &[])));
+    let (_, mut env) = h.stub(opencode, "o");
+    let c = ctl(&h, "o");
+    env.push(("ZYGO_STUB_CONTROL", c.clone().into()));
+    let child = spawn_ws_run(&h, &pairs(&env));
+    assert!(started(&c));
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let o = child.output("ws run");
+    let err = text(&o.stderr);
+    assert_eq!(member(&h).state, MemberState::Resumable);
+    assert!(err.ends_with(&pane_line_of("opencode")), "{err}");
+    assert!(!err.contains("exited") && !err.contains("failed"), "{err}");
+}
+
+#[test]
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn pane_line_is_not_printed_when_the_agent_was_not_spawned() {
+    // WS§13 item 3: `Exit::NotStarted`
+    let h = Harness::no_tmux();
+    let claude = "claude-code".parse::<Agent>().unwrap();
+    one_pane(&h, &h.repo(), Some(fresh(claude, &[])));
+    let (out, env) = h.stub(claude, "a");
+    let empty = h.root().join("empty-path");
+    std::fs::create_dir(&empty).unwrap();
+    let mut extra = pairs(&env);
+    extra.push(("PATH", empty.as_os_str())); // exit 13: no agent program
+    let o = ws_run(&h, &extra, false);
+    assert!(text(&o.stderr).contains("zygo: the claude launch failed before the agent started (exit 13)\n"), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains(PANE_MARK), "{}", text(&o.stderr));
+    assert!(!out.join("argv.json").exists());
 }
 
 #[test]

@@ -89,8 +89,9 @@ pub(crate) enum HandErr {
 /// The member wrapper (W§8.2 steps 4, 5 and 7): marks the launch as a member (AU102), pre-assigns a Claude Code
 /// session id (W§8.3, D2), writes the member record from the session callback (AU92, D3), runs the launch, then
 /// writes the exit record (D5) and prints the exit lines (D7). It does not touch any signal handling (D13). The
-/// outcome is returned unchanged, so the agent's exit code stays.
-pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> LaunchOutcome {
+/// outcome is returned unchanged, so the agent's exit code stays. The exit class is the value of its one `classify`
+/// call (WS§6.1).
+pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> (LaunchOutcome, Exit) {
     let kind = adapter.agent();
     opts.member = Some(Member { ws_id: m.ws_id.clone(), pane: m.pane.clone(), name: m.name.clone(), ..Default::default() });
     // R§7.4 "The repository of a member launch" (FX-39 R1): every definition step of a member launch runs at the main
@@ -196,7 +197,12 @@ pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberC
             print_err(&format!("{l}\n"));
         }
     }
-    o
+    (o, exit)
+}
+
+/// [`run_classified`] with no exit class.
+pub fn run_wrapped(adapter: &dyn AgentAdapter, opts: LaunchOpts, m: &MemberCtx) -> LaunchOutcome {
+    run_classified(adapter, opts, m).0
 }
 
 /// What the session callback of one wrapped launch needs (D3).
@@ -700,6 +706,21 @@ pub(crate) fn exit_lines(
         },
         _ => vec![],
     }
+}
+
+/// The pane line (workspace slice design WS§6.1; W§8.2 step 8), with no newline, or `None` when there is none. It is
+/// the one decision "print the pane line or not"; each caller prints only what it returns. `hand` is the `hand` field
+/// of the `MemberCtx` of the launch: a hand start has no step 8 and gets no line. An agent that was not spawned
+/// (`Exit::NotStarted`) gets none. `name` is the workspace name, escaped here (C6); `session` is the tmux session.
+pub(crate) fn pane_line(kind: Agent, hand: Option<&HandJoin>, exit: Exit, name: &str, session: &str) -> Option<String> {
+    if hand.is_some() || exit == Exit::NotStarted {
+        return None;
+    }
+    Some(format!(
+        "zygo: {} ended; this pane is now a shell in workspace {} (tmux session {session}); tmux commands here go to that server",
+        verb(kind),
+        zygo_core::esc(name)
+    ))
 }
 
 /// The zygo binary that the hooks and the plugin of a member run (M5 round 3, the rule of `ws run`): `exe` is
@@ -1370,6 +1391,57 @@ mod tests {
             exit_lines(&MemberRecord::new("opencode".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, Some("s'\n1"), None),
             [r"zygo: opencode exited 3; agent session s'\n1 is kept by the agent; to resume it: zygo opencode -- --session=$'s\'\x0a1'"]
         );
+    }
+
+    #[test]
+    fn pane_line_names_the_kind_the_workspace_and_the_session() {
+        // WS§13 item 1
+        assert_eq!(
+            pane_line("claude-code".parse::<Agent>().unwrap(), None, Exit::Ended, "app", "zygo-app").as_deref(),
+            Some("zygo: claude ended; this pane is now a shell in workspace app (tmux session zygo-app); tmux commands here go to that server")
+        );
+        assert_eq!(
+            pane_line("opencode".parse::<Agent>().unwrap(), None, Exit::Ended, "my-repo", "zygo-my-repo").as_deref(),
+            Some("zygo: opencode ended; this pane is now a shell in workspace my-repo (tmux session zygo-my-repo); tmux commands here go to that server")
+        );
+    }
+
+    #[test]
+    fn pane_line_escapes_a_control_character_in_the_name() {
+        // WS§13 item 1, WS§6.5 hostile input 5
+        assert_eq!(
+            pane_line("claude-code".parse::<Agent>().unwrap(), None, Exit::Ended, "a\nb\u{1b}[2J", "zygo-app").as_deref(),
+            Some("zygo: claude ended; this pane is now a shell in workspace a\\nb\\u{1b}[2J (tmux session zygo-app); tmux commands here go to that server")
+        );
+    }
+
+    #[test]
+    fn pane_line_is_the_same_for_each_exit_of_a_spawned_agent() {
+        // WS§13 item 2, WS-D2: a clean or failed exit, a signal exit, a resume that failed fast
+        let k = "opencode".parse::<Agent>().unwrap();
+        let ended = pane_line(k, None, Exit::Ended, "app", "zygo-app");
+        assert!(ended.is_some());
+        assert_eq!(pane_line(k, None, Exit::Resumable { failed_fast: false }, "app", "zygo-app"), ended);
+        assert_eq!(pane_line(k, None, Exit::Resumable { failed_fast: true }, "app", "zygo-app"), ended);
+    }
+
+    #[test]
+    fn pane_line_is_none_for_an_agent_that_was_not_spawned() {
+        // WS§13 item 3
+        for kind in ["claude-code", "opencode"] {
+            assert_eq!(pane_line(kind.parse::<Agent>().unwrap(), None, Exit::NotStarted, "app", "zygo-app"), None);
+        }
+    }
+
+    #[test]
+    fn pane_line_is_none_for_a_hand_start() {
+        // WS§13 item 4: a hand-started member has no step 8 (W§8.2)
+        let hand = HandJoin { own_session: None, name: None, marker: None };
+        let k = "claude-code".parse::<Agent>().unwrap();
+        assert!(pane_line(k, None, Exit::Ended, "app", "zygo-app").is_some());
+        for exit in [Exit::Ended, Exit::Resumable { failed_fast: false }, Exit::Resumable { failed_fast: true }, Exit::NotStarted] {
+            assert_eq!(pane_line(k, Some(&hand), exit, "app", "zygo-app"), None);
+        }
     }
 
     #[cfg(unix)]
