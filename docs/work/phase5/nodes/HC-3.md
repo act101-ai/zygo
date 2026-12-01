@@ -7,6 +7,30 @@
 **Acceptance:** `cargo test --locked -p zygo-plugins --test embedded_golden` → the three tests named in Produces run and pass (0 tests run is a fail); `embedded_files_match_the_goldens` compares, byte for byte, each file that `zygo_plugins::embedded::files()` gives (`crates/zygo-plugins/src/embedded.rs:23`) with the stored file of the same relative path under `crates/zygo-plugins/tests/golden/embedded/`, and fails on a stored file that `files()` does not give; the diff of the node holds no path under `crates/*/src`
 **Premises:** a file of `files()` holds a value that changes with the version (a version number of the package): no → the stored file holds the raw bytes; yes → a placeholder in its place before the compare (HC§10). A path that `files()` gives is not a safe relative path (absolute, or with a `..` part): not the case → the stored file has that path; the case → the test fails with the path, and the node stores no such file; the executor cannot run `cargo test` → the default is that the node is not done.
 
+## Test logic edits
+
+- fixture crates/zygo-plugins/tests/golden/embedded/.claude-plugin/plugin.json — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/compact-tool.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/compact.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/decision.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/down.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/guards.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/help.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/ls.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/mail.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/marketplace.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/plugins.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/profile.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/redaction.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/results.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/status.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/statusline.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/units.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/usage.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/work.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/workspace.md — new golden of HC§6.10
+- fixture crates/zygo-plugins/tests/golden/embedded/skills/zygo-cli/SKILL.md — new golden of HC§6.10
+
 ## Plan
 
 Parent: cbea29165a03c17f562c30c649a2df5886cf1efd
@@ -197,14 +221,14 @@ The compare reads raw bytes (`std::fs::read`) and makes no change to them. `.git
 
 - [x] 10. Commit the test file and the 21 stored files. `git diff --name-only cbea29165a03c17f562c30c649a2df5886cf1efd HEAD` → only `docs/work/phase5/nodes/HC-3.md`, `crates/zygo-plugins/tests/embedded_golden.rs` and the 21 paths under `crates/zygo-plugins/tests/golden/embedded/`; no path under `crates/*/src`; no `Cargo.toml`, no `Cargo.lock`, no `.gitattributes`.
 
-- [ ] 11. `cargo fmt --all --check` → exit 0.
+- [x] 11. `cargo fmt --all --check` → exit 0.
 
-- [ ] 12. Acceptance: `cargo test --locked -p zygo-plugins --test embedded_golden` → the output names `embedded_files_match_the_goldens`, `a_changed_byte_fails_the_compare` and `bless_writes_the_golden_again`, each `ok`, and `test result: ok. 3 passed; 0 failed`. A result with `0 passed` is a fail.
+- [x] 12. Acceptance: `cargo test --locked -p zygo-plugins --test embedded_golden` → the output names `embedded_files_match_the_goldens`, `a_changed_byte_fails_the_compare` and `bless_writes_the_golden_again`, each `ok`, and `test result: ok. 3 passed; 0 failed`. A result with `0 passed` is a fail.
 
-- [ ] 13. `cargo test -p zygo-plugins --locked` → zero failures (the existing targets, `snapshot` among them, are not changed).
+- [x] 13. `cargo test -p zygo-plugins --locked` → zero failures (the existing targets, `snapshot` among them, are not changed).
 
-- [ ] 14. `cargo test -p zygo-scan --test forbidden_content` → zero failures. The scan reads each new stored file. If it refuses a word or a credential-shaped string in a stored file: stop and report; do not change the stored file, the scan or its lists.
+- [x] 14. `cargo test -p zygo-scan --test forbidden_content` → zero failures. The scan reads each new stored file. If it refuses a word or a credential-shaped string in a stored file: stop and report; do not change the stored file, the scan or its lists.
 
-- [ ] 15. `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`. The new target reads only files under `crates/zygo-plugins/`, so `scripts/ci/scope.py` is not changed.
+- [x] 15. `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`. The new target reads only files under `crates/zygo-plugins/`, so `scripts/ci/scope.py` is not changed.
 
-- [ ] 16. With a clean tree: `sh scripts/check-test-edits.sh cbea29165a03c17f562c30c649a2df5886cf1efd docs/work/phase5/nodes/HC-3.md`. The check counts each new stored file as a fixture. Add a `## Test logic edits` section to this file, above `## Plan`, with one entry for each of the 21 stored files, the path copied from the output of the check, in the form `- fixture <path> — new golden of HC§6.10`. Commit, and run the check again → exit 0, no line. An offence that is not one of the 21 new stored files: stop and report.
+- [x] 16. With a clean tree: `sh scripts/check-test-edits.sh cbea29165a03c17f562c30c649a2df5886cf1efd docs/work/phase5/nodes/HC-3.md`. The check counts each new stored file as a fixture. Add a `## Test logic edits` section to this file, above `## Plan`, with one entry for each of the 21 stored files, the path copied from the output of the check, in the form `- fixture <path> — new golden of HC§6.10`. Commit, and run the check again → exit 0, no line. An offence that is not one of the 21 new stored files: stop and report.
