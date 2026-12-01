@@ -14,7 +14,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     verb: "claude",
     config_dir: ".claude",
     install_hint: "zygo: claude not found on PATH; install Claude Code: https://code.claude.com/docs/en/setup",
-    min_version: "2.1.328",
+    min_version: "2.1.332",
     max_version: None,
     supported: true,
     status_line: true,

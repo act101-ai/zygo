@@ -2,7 +2,7 @@
 
 Checks on the real pinned agents, one dated result per check. A pinned agent version is a minimum (operator, 2026-11-21). Spec: `docs/specs/2026-11-18-zygo-design.md` §20 #16b, #21, #28, #40; §19 P1; §7.6; the N24, N25, N14, N15, N28, N33, N34, N35 notes; `docs/specs/2026-11-21-statusline-hud-design.md` H§12 (P-HUD-1, and the PRB-1 probe); `docs/specs/2026-11-20-workspaces-design.md` W§17 (node P2); `docs/specs/2026-11-24-session-text-design.md` T§12.2 (P3-15); `docs/specs/2026-11-24-decision-records-design.md` D§18 (PD2, PD3); `docs/specs/2026-11-22-workspace-mail-design.md` M§14 (PM1, PM2, PM3), M§13 #12 (M12); `docs/specs/2026-11-24-mail-sync-design.md` S§20 (SP1); `docs/specs/2026-11-24-workspace-definition-design.md` R§19 (PR1, PR2).
 
-Claude Code: 2.1.328 or later
+Claude Code: 2.1.332 or later
 OpenCode: 1.18.16 or later
 Codex: 0.172.0 or later
 
@@ -54,12 +54,12 @@ rm -rf "$N2_SCRATCH"
 
 For a Windows tester (x86_64 or arm64); N38 closes without them. Every command is PowerShell 7 (`pwsh`), run from the zygo checkout. The checks use `claude-haiku-5-5` for every role ($0.10 input, $0.50 output per million tokens); all three cost under $0.05.
 
-1. Install Rust (`rustup`), Node 20 or later, Git for Windows, SQLite (`winget install SQLite.SQLite`, gives `sqlite3`) and Claude Code 2.1.328 or later (the pinned version: `npm install -g @anthropic-ai/claude-code@2.1.328`) (this gives the `claude.cmd` shim). Open a new PowerShell after the installs.
+1. Install Rust (`rustup`), Node 20 or later, Git for Windows, SQLite (`winget install SQLite.SQLite`, gives `sqlite3`) and Claude Code 2.1.332 or later (the pinned version: `npm install -g @anthropic-ai/claude-code@2.1.332`) (this gives the `claude.cmd` shim). Open a new PowerShell after the installs.
 2. Build zygo as a release build and put it first on `PATH` for this session:
    ```powershell
    cargo build -p zygo --release
    $env:Path = "$PWD\target\release;" + $env:Path
-   zygo --version; claude --version   # claude prints 2.1.328 (Claude Code) or a later version
+   zygo --version; claude --version   # claude prints 2.1.332 (Claude Code) or a later version
    ```
 3. **W-SHELL, part 1** (no zygo, and no key in the session: a key in the environment outranks `apiKeyHelper`, spec §8.4, so the helper would not run): `Remove-Item Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue`. Write `probe.json`. Its two commands parse under bash, cmd, Windows PowerShell 5.1 and PowerShell 7 (no `&&`: the pipe `|` separates the two parts in all four) and print one marker per shell; the helper appends them to `zygo-probe-key.txt` in the current folder and prints `probe-key`:
    ```json
@@ -314,7 +314,7 @@ L1. Preflight:
 cd "$(git rev-parse --path-format=absolute --git-common-dir)/../.worktrees/phase3/DR-15-node" && test "$(git branch --show-current)" = phase3/DR-15--DR-15 && v=$(claude --version | awk '{print $1}') && echo "claude $v" && sh -c '. scripts/premises/ver.sh && ver_ge "$1" 2.1.328' sh "$v" && command -v python3 jq && test ! -e /private/tmp/dr15-live && test ! -e "/Library/Application Support/ClaudeCode/managed-settings.json" && echo "preflight ok"
 ```
 
-Check: the output prints `claude <version>` (2.1.328 or later; the pinned version is a minimum), two tool paths and `preflight ok`. The shell is now in the worktree, and L2-L4 use it as `W`.
+Check: the output prints `claude <version>` (2.1.332 or later; the pinned version is a minimum), two tool paths and `preflight ok`. The shell is now in the worktree, and L2-L4 use it as `W`.
 
 L2. Build the run folder (writes only `/private/tmp/dr15-live`):
 

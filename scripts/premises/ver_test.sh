@@ -99,7 +99,7 @@ mkdir -p "$N2_SCRATCH"
 printf '#!/bin/sh\ncat '"'"'%s/cc.txt'"'"'\n' "$T" >"$CLAUDE_BIN"
 printf '#!/bin/sh\ncat '"'"'%s/oc.txt'"'"'\n' "$T" >"$OPENCODE_BIN"
 chmod +x "$CLAUDE_BIN" "$OPENCODE_BIN"
-pdefaults() { printf '%s\n' '2.1.330 (Claude Code)' >"$T/cc.txt"; printf '%s\n' '1.18.16' >"$T/oc.txt"; }
+pdefaults() { printf '%s\n' '2.1.334 (Claude Code)' >"$T/cc.txt"; printf '%s\n' '1.18.16' >"$T/oc.txt"; }
 # prun: run pinned_agents with cc.txt and oc.txt as they are; sets rc, output in $T/p.out.
 prun() {
   ( . "$HERE/live.sh"; pinned_agents; echo "$LIVE_VER $LIVE_CC_VER $LIVE_OC_VER"
@@ -117,25 +117,25 @@ pcheck() {
   return 0
 }
 pdefaults; prun
-if pcheck "P1 at or above both pins, versions exported" 0 "=2.1.330 2.1.330 1.18.16"; then
-  if [ "$(cat "$T/p.out")" = "2.1.330 2.1.330 1.18.16${NL}2.1.330 1.18.16" ]; then ok "P1 at or above both pins, versions exported"
+if pcheck "P1 at or above both pins, versions exported" 0 "=2.1.334 2.1.334 1.18.16"; then
+  if [ "$(cat "$T/p.out")" = "2.1.334 2.1.334 1.18.16${NL}2.1.334 1.18.16" ]; then ok "P1 at or above both pins, versions exported"
   else no "P1 at or above both pins, versions exported" "output: $(tr '\n' '|' <"$T/p.out")"; fi
 fi
 
-pdefaults; printf '%s\n' '2.1.328 (Claude Code)' >"$T/cc.txt"; printf '%s\n' '1.18.20 (OpenCode)' >"$T/oc.txt"; prun
-pcheck "P2 the pin and a later opencode with a suffix word" 0 "=2.1.328 2.1.328 1.18.20" && ok "P2 the pin and a later opencode with a suffix word"
+pdefaults; printf '%s\n' '2.1.332 (Claude Code)' >"$T/cc.txt"; printf '%s\n' '1.18.20 (OpenCode)' >"$T/oc.txt"; prun
+pcheck "P2 the pin and a later opencode with a suffix word" 0 "=2.1.332 2.1.332 1.18.20" && ok "P2 the pin and a later opencode with a suffix word"
 
-pdefaults; printf '%s\n' '2.1.327 (Claude Code)' >"$T/cc.txt"; prun
-pcheck "P3 claude below the pin" 1 "live: claude is 2.1.327 (Claude Code); the minimum is 2.1.328" && ok "P3 claude below the pin"
+pdefaults; printf '%s\n' '2.1.331 (Claude Code)' >"$T/cc.txt"; prun
+pcheck "P3 claude below the pin" 1 "live: claude is 2.1.331 (Claude Code); the minimum is 2.1.332" && ok "P3 claude below the pin"
 
 pdefaults; printf '%s\n' '1.15.7' >"$T/oc.txt"; prun
 pcheck "P4 opencode below the pin" 1 "live: opencode is 1.15.7; the minimum is 1.18.16" && ok "P4 opencode below the pin"
 
 pdefaults; : >"$T/cc.txt"; prun
-pcheck "P5 empty claude output" 1 "the minimum is 2.1.328" && ok "P5 empty claude output"
+pcheck "P5 empty claude output" 1 "the minimum is 2.1.332" && ok "P5 empty claude output"
 
-pdefaults; printf '%s\n' '2.1.328 (Claude Code)' 'extra' >"$T/cc.txt"; prun
-if pcheck "P6 two-line claude output" 1 "live: claude is 2.1.328 (Claude Code); the minimum is 2.1.328"; then
+pdefaults; printf '%s\n' '2.1.332 (Claude Code)' 'extra' >"$T/cc.txt"; prun
+if pcheck "P6 two-line claude output" 1 "live: claude is 2.1.332 (Claude Code); the minimum is 2.1.332"; then
   if grep -qF extra "$T/p.out"; then no "P6 two-line claude output" "output shows the second line"
   else ok "P6 two-line claude output"; fi
 fi
@@ -143,30 +143,30 @@ fi
 pdefaults; printf '%s\n' 'unknown' >"$T/oc.txt"; prun
 pcheck "P7 non-numeric opencode output" 1 "the minimum is 1.18.16" && ok "P7 non-numeric opencode output"
 
-pdefaults; printf '\t 2.1.330 (Claude Code) \r\n' >"$T/cc.txt"; printf '1.18.16\r\n' >"$T/oc.txt"; prun
-pcheck "P8 leading blanks, trailing blank and CR removed" 0 "=2.1.330 2.1.330 1.18.16" && ok "P8 leading blanks, trailing blank and CR removed"
+pdefaults; printf '\t 2.1.334 (Claude Code) \r\n' >"$T/cc.txt"; printf '1.18.16\r\n' >"$T/oc.txt"; prun
+pcheck "P8 leading blanks, trailing blank and CR removed" 0 "=2.1.334 2.1.334 1.18.16" && ok "P8 leading blanks, trailing blank and CR removed"
 
 pdefaults; printf '%s\n' '1.19.0-beta' >"$T/oc.txt"; prun
-pcheck "P9 prerelease above the pin" 0 "=2.1.330 2.1.330 1.19.0-beta" && ok "P9 prerelease above the pin"
+pcheck "P9 prerelease above the pin" 0 "=2.1.334 2.1.334 1.19.0-beta" && ok "P9 prerelease above the pin"
 
 pdefaults; printf '%s\n' '1.18.16-beta' >"$T/oc.txt"; prun
 pcheck "P10 prerelease of the pin" 1 "live: opencode is 1.18.16-beta; the minimum is 1.18.16" && ok "P10 prerelease of the pin"
 
-pdefaults; printf '2.1.330\r\nextra\n' >"$T/cc.txt"; prun
-pcheck "P11 CR line then a second line" 1 "live: claude is 2.1.330; the minimum is 2.1.328" && ok "P11 CR line then a second line"
+pdefaults; printf '2.1.334\r\nextra\n' >"$T/cc.txt"; prun
+pcheck "P11 CR line then a second line" 1 "live: claude is 2.1.334; the minimum is 2.1.332" && ok "P11 CR line then a second line"
 
-pdefaults; printf '%s\n' '2.1.328+build.5 (Claude Code)' >"$T/cc.txt"; prun
-pcheck "P12 build suffix ignored" 0 "=2.1.328 2.1.328 1.18.16" && ok "P12 build suffix ignored"
+pdefaults; printf '%s\n' '2.1.332+build.5 (Claude Code)' >"$T/cc.txt"; prun
+pcheck "P12 build suffix ignored" 0 "=2.1.332 2.1.332 1.18.16" && ok "P12 build suffix ignored"
 
 pdefaults; printf '2.1.0\033[31mX\r\n' >"$T/cc.txt"; prun
-if pcheck "P13 control characters removed from the message" 1 "live: claude is 2.1.0[31mX; the minimum is 2.1.328"; then
+if pcheck "P13 control characters removed from the message" 1 "live: claude is 2.1.0[31mX; the minimum is 2.1.332"; then
   if [ "$(tr -d '\033\r' <"$T/p.out" | wc -c)" = "$(wc -c <"$T/p.out")" ]; then ok "P13 control characters removed from the message"
   else no "P13 control characters removed from the message" "output holds ESC or CR"; fi
 fi
 
 # P14 (round 2): a C1 control (U+009B, CSI, UTF-8 C2 9B) and DEL are removed from the message.
 pdefaults; printf '2.1.0\302\233X\177Y\n' >"$T/cc.txt"; prun
-if pcheck "P14 C1 controls and DEL removed from the message" 1 "live: claude is 2.1.0XY; the minimum is 2.1.328"; then
+if pcheck "P14 C1 controls and DEL removed from the message" 1 "live: claude is 2.1.0XY; the minimum is 2.1.332"; then
   if [ "$(LC_ALL=C tr -d '\177-\377' <"$T/p.out" | wc -c)" = "$(wc -c <"$T/p.out")" ]; then ok "P14 C1 controls and DEL removed from the message"
   else no "P14 C1 controls and DEL removed from the message" "output holds a byte 0x7F-0xFF"; fi
 fi
@@ -233,9 +233,9 @@ kcase() {
   grep -qF -- "$7" "$T/k.out" || { no "$name" "output lacks: $7; has: $(head -n 3 "$T/k.out" | tr '\n' '|')"; return; }
   ok "$name"
 }
-kcase K1 P1 'Claude Code' '2\.1\.328' 2.1.330 0 "check-premises: ok"
-kcase K2 P1 'Claude Code' '2\.1\.328' 2.1.327 1 "P1: version '2.1.327' is below the header's '2.1.328' for Claude Code"
-kcase K3 P1 'Claude Code' '2\.1\.328' 2.1.33a 1 "P1: version '2.1.33a' is below the header's '2.1.328'"
+kcase K1 P1 'Claude Code' '2\.1\.332' 2.1.334 0 "check-premises: ok"
+kcase K2 P1 'Claude Code' '2\.1\.332' 2.1.331 1 "P1: version '2.1.331' is below the header's '2.1.332' for Claude Code"
+kcase K3 P1 'Claude Code' '2\.1\.332' 2.1.33a 1 "P1: version '2.1.33a' is below the header's '2.1.332'"
 kcase K4 P4 OpenCode '1\.18\.16' 1.18.20 0 "check-premises: ok"
 kcase K5 P6b act-lite '1\.2\.3' 1.2.4 1 "P6b: version '1.2.4' differs from the header's '1.2.3' for act-lite"
 # kfresh <case>: an empty folder $T/<case> for a kcopy case; prints its path. A K case reads only it.
@@ -322,7 +322,7 @@ if [ "$(id -u)" -eq 0 ]; then kskip "$name"
 else
   KD=$(kfresh K14)
   chmod a-w "$KD"
-  out=$(kmiss=""; ksetup "$REPO" "$KD"; kcase K1 P1 'Claude Code' '2\.1\.328' 2.1.330 0 "check-premises: ok")
+  out=$(kmiss=""; ksetup "$REPO" "$KD"; kcase K1 P1 'Claude Code' '2\.1\.332' 2.1.334 0 "check-premises: ok")
   chmod u+w "$KD"
   case "$out" in
     "FAIL: K1 "*"(K setup: kcopy: cannot copy "*) ok "$name" ;;
@@ -390,7 +390,7 @@ kplant "K26 header lines with CRLF ends" "$K26SED" '' 1 \
   "check-premises: docs/premises.md has CRLF line endings"
 
 # --- K (node SX-10): ST rows and the ST arm (session text design T§12.1 item 4, T§17 check 13) -----------
-kcase K27 ST1 'Claude Code' '2\.1\.332' 2.1.327 1 "ST1: version '2.1.327' is below the header's '2.1.328' for Claude Code"
+kcase K27 ST1 'Claude Code' '2\.1\.332' 2.1.327 1 "ST1: version '2.1.327' is below the header's '2.1.332' for Claude Code"
 kcase K28 ST3 OpenCode '1\.18\.16' 1.18.20 0 "check-premises: ok"
 ksplant "K29 the ST rows as recorded" '' '' 0 "SP6 ST1 ST2 ST3 ST4)"
 ksplant "K30 ST2 row missing" '/^| ST2 |/d' '' 1 "check-premises: ST2: expected exactly one row, found 0"
@@ -419,8 +419,8 @@ ksplant "K39 failed ST4 with a T§12.1 note whose text holds )" "$ST4F" \
 ZS=docs/specs/2026-11-18-zygo-design.md
 # kzplant <case> <premises.md sed, or ''> <zygo spec sed, or ''> <want rc> <fixed text>
 kzplant() { kplant_in "$ZS" "$@"; }
-P2F='s/^\(| P2 | .*| 2026-11-18 | \)verified |/\1failed |/'
-Q3F='s/^\(| Q3 | .*| 2026-11-18 | \)verified |/\1failed |/'
+P2F='s/^\(| P2 | .*| 2026-11-30 | \)verified |/\1failed |/'
+Q3F='s/^\(| Q3 | .*| 2026-11-30 | \)verified |/\1failed |/'
 P2Q3F="$P2F;$Q3F"
 # znotes <P2 note> <Q3 note>: a sed that puts the P2 note on a line of its own in §19 (after the line that
 # names PW1-PW17) and the Q3 note on a line of its own in §19a (after the Q1 note).

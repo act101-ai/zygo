@@ -1,4 +1,4 @@
-Claude Code 2.1.330
+Claude Code 2.1.332
 7.1 ok a turn that ends by itself: Stop or StopFailure within 60 s: yes
 7.2 FAIL a turn ended by Esc: Stop or StopFailure within 15 s: no; hook inputs of the turn: UserPromptSubmit-main PreToolUse-Bash-main ; requests after the interrupted command (0 = the Esc ended the turn): 0
 7.3 FAIL main-loop turns (UserPromptSubmit inputs): 8; turns with no Stop or StopFailure before the next prompt: 1 (prompts: tracer-pw7-esc go)

@@ -1,6 +1,6 @@
 client = "claude-code"
 name = "Claude Code"
-version = "2.1.328"
+version = "2.1.332"
 
 [[cell]]
 capability = "A-1"

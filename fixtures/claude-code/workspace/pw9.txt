@@ -1,4 +1,4 @@
-Claude Code 2.1.330 + OpenCode 1.19.6
+Claude Code 2.1.332 + OpenCode 1.18.16
 9.1 ok Claude Code, idle, SIGTERM: process ended within 15 s: yes
 9.2 ok Claude Code: transcript file named by the session id holds the first prompt: yes
 9.3 ok Claude Code: the conversation saved at SIGTERM was resumed and continued: yes
