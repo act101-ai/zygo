@@ -18,7 +18,7 @@ Issue #28 reports an incident and gives causes that the reporter assumed. The tr
 |---|---|---|
 | A workspace pane looked like a bare terminal after the agent ended. | The pane becomes a shell by the spec (AU15, W§8.2 step 8). A clean exit and a signal exit print nothing (`exit_lines`, `crates/zygo/src/cmd/member.rs:673-703`). zygo sets no pane title. | code and spec |
 | A script's `tmux new-session` in that shell made its session on the workspace's tmux server. | tmux sets `TMUX` in each pane, and a tmux client with no `-S` and no `-L` uses the socket of `TMUX`. zygo keeps `TMUX` on purpose: a hand start reads it (`crates/zygo/src/cmd/member.rs:963`, AU93). | test: the same occurred on a private named socket |
-| The panes of the script ran outside the slice that `systemd-run --scope --slice=…` named. | tmux starts each pane from the **server**, in the slice of the server. `systemd-run` held only the tmux client, which ends immediately. | the triage run reported the cgroup paths, and a control in which a server that was started inside a slice kept each pane in that slice; the saved record of the run does not hold these paths (premise PW1) |
+| The panes of the script ran outside the slice that `systemd-run --scope --slice=…` named. | tmux starts each pane from the **server**, in the slice of the server. `systemd-run` held only the tmux client, which ends immediately. | the triage run reported the cgroup paths, and a control in which a server that was started inside a slice kept each pane in that slice; the saved record of the run does not hold these paths (premise PW18) |
 | `tmux attach` gave `sessions should be nested with care`. | The attach ran in a pane of the server that it contacted. | test: the exact message |
 
 What the triage refuted:
@@ -205,7 +205,7 @@ slice = "capped.slice"
 | `crates/zygo-workspace/src/up.rs`, `down.rs`, `mux/tmux.rs` | P5-43 | the own socket, the wrapper, the two checks, the shared read of the server process id |
 | `crates/zygo/src/cmd/mod.rs`, `up.rs`; each test that makes an `UpOpts` | P5-43 | the search for `systemd-run`; the two new fields of `UpOpts` |
 | `docs/specs/2026-11-20-workspaces-design.md` | both | the changes of WS§12 |
-| `docs/premises.md` | P5-43 | the record of premise PW1 |
+| `docs/premises.md` | P5-43 | the record of premise PW18 |
 
 ## 10. Left to the builder
 
@@ -219,8 +219,8 @@ slice = "capped.slice"
 
 | Id | Premise | Confirmed by | If it does not hold |
 |---|---|---|---|
-| PW1 | A tmux server that `systemd-run --user --scope --slice=<slice> -- tmux -S <socket> new-session -d …` starts is in the slice, and so is each pane of it, also a pane that a later client makes. The call gives tmux's stdout and returns inside the bound of a tmux call. | **Not confirmed by a record.** The triage run (tmux 3.8, systemd 262) reported the server and its panes in the slice for the form `systemd-run --user --scope --slice=… tmux -L <name> new-session -d …`, but its saved record holds only the unit name and the exit code. The options `--quiet` and `--expand-environment=no`, the `-S` form, the stdout of `new-session -P`, and the time of the call were not measured. The P5-43 row measures all of them first, as a test with `#[ignore]` on a machine with a user manager, and records the result in `docs/premises.md`. | When an option changes the output or is refused, the row uses the form that the measurement proves (for example with no `--quiet`, when the unit line goes to stderr only) and records it. When no form puts the server and the first pane in the slice, the check of WS§6.3 item 7 refuses each start; the row stops and reports. No workspace starts outside its slice. |
-| PW2 | With tmux 3.2 (the minimum of zygo), which has no systemd integration of its own, a pane is a child of the server and stays in the cgroup of the server. | The P5-43 row, by the same `#[ignore]` test on tmux 3.2 when a machine has it; else the premise stays "not confirmed" in `docs/premises.md`. | The check of item 7 reads the first pane too, so a pane outside the slice refuses the start on that tmux version. The premise record says for which tmux versions the panes were measured. |
+| PW18 | A tmux server that `systemd-run --user --scope --slice=<slice> -- tmux -S <socket> new-session -d …` starts is in the slice, and so is each pane of it, also a pane that a later client makes. The call gives tmux's stdout and returns inside the bound of a tmux call. | **Not confirmed by a record.** The triage run (tmux 3.8, systemd 262) reported the server and its panes in the slice for the form `systemd-run --user --scope --slice=… tmux -L <name> new-session -d …`, but its saved record holds only the unit name and the exit code. The options `--quiet` and `--expand-environment=no`, the `-S` form, the stdout of `new-session -P`, and the time of the call were not measured. The P5-43 row measures all of them first, as a test with `#[ignore]` on a machine with a user manager, and records the result in `docs/premises.md`. | When an option changes the output or is refused, the row uses the form that the measurement proves (for example with no `--quiet`, when the unit line goes to stderr only) and records it. When no form puts the server and the first pane in the slice, the check of WS§6.3 item 7 refuses each start; the row stops and reports. No workspace starts outside its slice. |
+| PW19 | With tmux 3.2 (the minimum of zygo), which has no systemd integration of its own, a pane is a child of the server and stays in the cgroup of the server. | The P5-43 row, by the same `#[ignore]` test on tmux 3.2 when a machine has it; else the premise stays "not confirmed" in `docs/premises.md`. | The check of item 7 reads the first pane too, so a pane outside the slice refuses the start on that tmux version. The premise record says for which tmux versions the panes were measured. |
 
 ## 12. Base-spec changes
 
@@ -258,7 +258,7 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 13. `--reset` from a slice loadout to a loadout with no slice: the state has no `slice`, `tmux_socket` is still the own socket, and the start has no wrapper. `--reset` from no slice, with a saved socket, to a slice: `tmux_socket` is the own socket; when the start then fails, the undo puts the saved socket back.
 14. A state file with a `slice` value that the check refuses: exit 2 with the line of WS§6.3; nothing is started.
 15. A workspace with no slice: the arguments of each tmux call equal those of today (the tests of `crates/zygo-workspace/tests/up.rs` pass with no change but the loadout line and the two new fields of `UpOpts`), and no cgroup is read.
-16. The `#[ignore]` test of PW1 exists, and `docs/premises.md` holds its result.
+16. The `#[ignore]` test of PW18 exists, and `docs/premises.md` holds its result.
 
 **Issue #28 (operator, 2026-12-01).**
 
@@ -269,11 +269,11 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 
 - **A slice with no unit file has no limit.** systemd makes a slice that does not exist, with default values. zygo cannot know which limits the user wants, so it does not check them. The loadout line names the slice, and `systemctl --user status <slice>` shows its limits.
 - **An `up` of an older zygo does not know the slice.** It keeps the field (WS-C5) and starts the server with no wrapper. The next `up` of a zygo with this design refuses the attach (item 8). Until then the workspace runs outside its slice.
-- **The CI cannot start a server in a slice.** The tests use a script in place of `systemd-run` and a replaced cgroup read (WS-C4). The live proof is the `#[ignore]` test of PW1.
+- **The CI cannot start a server in a slice.** The tests use a script in place of `systemd-run` and a replaced cgroup read (WS-C4). The live proof is the `#[ignore]` test of PW18.
 - **A workspace with a slice is always on another server than the user's tmux.** Inside tmux, `zygo up` then prints the attach line of AU100 and does not switch the client. This is the cost of a server inside the slice.
 - **The loadout line changes the stderr of each `up` that makes a session.** A script that compares stderr with an empty text changes. Stdout does not change.
 
 ## Change log
 
 - 2026-12-01: first text.
-- 2026-12-01, after the one audit (10 findings, each confirmed against the code or the experiment record): the check also at each `up` on a live session (the repair path and an older zygo); premise PW1 is not confirmed by a record, and the row measures it first; the place of the new checks in the step order, and the socket rule (a saved socket is replaced only for a slice, never removed; the undo puts it back); `--expand-environment=no` and the error line of the start; the wrapper on the `Tmux` value in place of a field of `NewSession`; the first pane in the cgroup check; the source words of the loadout line; the value rule; the file list.
+- 2026-12-01, after the one audit (10 findings, each confirmed against the code or the experiment record): the check also at each `up` on a live session (the repair path and an older zygo); premise PW18 is not confirmed by a record, and the row measures it first; the place of the new checks in the step order, and the socket rule (a saved socket is replaced only for a slice, never removed; the undo puts it back); `--expand-environment=no` and the error line of the start; the wrapper on the `Tmux` value in place of a field of `NewSession`; the first pane in the cgroup check; the source words of the loadout line; the value rule; the file list.
