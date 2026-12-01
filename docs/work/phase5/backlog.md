@@ -92,3 +92,9 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - low (WS-3): the Produces and Premises lines of `docs/work/phase5/nodes/WS-3.md` still give the old PW19 row form.
 - low (OC-1 plan): D11 puts the record of a premise that was not run in `docs/live-checks.md`; OC-1 records it in `fixtures/opencode-v2/result.json` only (Files line).
 - low (SL-9 plan): the `work-graph` source in `sources.rs` does not move to the new plan reader; `sources.rs` is not on the SL-9 Files line.
+- low (SL-9 review): `crates/zygo-work/src/plan.rs` reads a graph with merge conflict markers as a short table and gives wrong counts; SL§6.6 says the reader does not do the other checks of `work_graph.py`, so a change needs a spec row.
+- low (SL-9 review): `plan.rs` and `work_graph.py` disagree on a lone `\r`, U+0085, U+2028, `\x0b` line break and on a `\x1c`-`\x1f` trim.
+- low (OC-1 review): `probe-server-socket` with a password count above 1 gives `fails` in `v2_probe.py`, but `oc2_check` sees only yes/no.
+- low (OC-1 review): `oc2_check` does not apply the not-run conditions of PV1, PV2 and PV5.
+- low (OC-1 review): the PV7 marker is found by text in Rust and by whole line in Python; the per-path note text is checked only in Python.
+- low (OC-1 run): premise PV6 did not run, because an OpenCode service listens on port 49374 on the run machine and `acp` has no `--standalone` flag.
