@@ -134,12 +134,51 @@ impl Store {
         Ok(sum)
     }
 
+    /// The call figures of `tool_calls` for `f`, in one deferred read transaction (it works on a read-only store). A
+    /// store without the table gives no value.
+    pub fn tool_call_stats(&self, f: &Filter) -> Result<Vec<ToolCallStats>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let stats = tool_call_stats_in(&tx, f)?;
+        tx.finish()?;
+        Ok(stats)
+    }
+
     /// The session's trimmed bytes: one SUM on the `trims_session` index (H§7.4). Equal to
     /// `summary(&Filter { session: Some(session.to_string()), since: None })?.bytes_trimmed`.
     pub fn bytes_trimmed(&self, session: &str) -> Result<u64> {
         let mut q = self.conn.prepare_cached(BYTES_TRIMMED_SQL)?;
         Ok(q.query_row([session], |r| u64_at(r, 0))?)
     }
+}
+
+/// True when `tx` sees a table `name`.
+fn table_exists(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<bool> {
+    Ok(tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)", [name], |r| r.get(0))?)
+}
+
+/// The figures of each `(module, tool)` of `tool_calls`, sorted by `module`, then `tool`.
+const TOOL_CALL_STATS_SQL: &str = "WITH c AS (SELECT module, tool, ok, MIN(MAX(COALESCE(CAST(latency_ms AS INTEGER), 0), 0), ?3) AS ms FROM tool_calls WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)), r AS (SELECT module, tool, ms, ROW_NUMBER() OVER (PARTITION BY module, tool ORDER BY ms) AS rn, COUNT(*) OVER (PARTITION BY module, tool) AS n FROM c), g AS (SELECT module, tool, count(*) AS calls, SUM(ok = 0) AS failed, MAX(ms) AS max_ms FROM c GROUP BY module, tool) SELECT g.module, g.tool, g.calls, g.failed, r.ms, g.max_ms FROM g JOIN r ON r.module = g.module AND r.tool = g.tool AND r.rn = (r.n + 1) / 2 ORDER BY g.module, g.tool";
+
+/// The call figures of `tool_calls` for `f` (`session`, and `ts >= since`), read through `tx`: one value for each
+/// stored `(module, tool)`. Each `latency_ms` is cast to an integer (NULL, in a foreign table shape, is 0) and clamped
+/// to 0 to [`LATENCY_MS_CAP`] (HC§6.13 (1)); the median of an
+/// even count is the lower middle value. A missing table gives no value (HC§6.9).
+pub fn tool_call_stats_in(tx: &rusqlite::Transaction<'_>, f: &Filter) -> Result<Vec<ToolCallStats>> {
+    if !table_exists(tx, "tool_calls")? {
+        return Ok(vec![]);
+    }
+    let mut q = tx.prepare(TOOL_CALL_STATS_SQL)?;
+    let rows = q.query_map(rusqlite::params![f.session, f.since, LATENCY_MS_CAP], |r| {
+        Ok(ToolCallStats {
+            module: r.get(0)?,
+            tool: r.get(1)?,
+            calls: u64_at(r, 2)?,
+            failed: u64_at(r, 3)?,
+            median_ms: u64_at(r, 4)?,
+            max_ms: u64_at(r, 5)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The `Summary` of `f`, read through `tx` (one snapshot).
