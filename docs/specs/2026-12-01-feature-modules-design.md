@@ -1,6 +1,6 @@
 # zygo: feature modules — design
 
-**Status:** proposed 2026-12-01; corrected the same day after the one audit (change log)
+**Status:** proposed 2026-12-01; corrected the same day after the one audit (change log); approved by the operator 2026-12-01 (pull request merged)
 **Date:** 2026-12-01
 **Release:** roadmap rows P5-10 to P5-14, P5-16 to P5-24, P5-26, P5-28 and P5-30 (`docs/roadmap/phase-5.md`). The rows go to the rendezvous branch `phase-5` (roadmap, "Plan of work" item 4).
 **Base specs:** `docs/specs/2026-11-30-host-contract-design.md` (`HC§n`), `docs/specs/2026-11-30-status-line-design.md` (`SL§n`), `docs/specs/2026-11-30-opencode-2-design.md` (`V§n`), `docs/specs/2026-11-25-client-model-design.md` (`K§n`; K-D5, K§6.1.4, K§6.2), `docs/specs/2026-11-18-zygo-design.md` (`§n`; C3 to C5, §7.3, §13.2, §15.4, §17.1), `docs/specs/2026-11-24-output-shaping-design.md` (`O§n`; O§7.6), `docs/specs/2026-11-20-workspaces-design.md` (`W§n`; OP5). `FM§n` is a section of this document.

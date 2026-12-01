@@ -1,6 +1,6 @@
 # zygo: workspace pane line and loadout slice — design
 
-**Status:** proposed 2026-12-01
+**Status:** proposed 2026-12-01; approved by the operator 2026-12-01 (pull request merged)
 **Date:** 2026-12-01
 **Release:** roadmap rows P5-42 and P5-43 (`docs/roadmap/phase-5.md`). The rows go to the rendezvous branch `phase-5` (roadmap, "Plan of work" item 4).
 **Base specs:** `docs/specs/2026-11-20-workspaces-design.md` (`W§n`; W-C3, OP5, AU15, AU17, AU62, AU73, AU93, AU100, W§8.1, W§8.2, W§11). `WS§n` is a section of this document.
