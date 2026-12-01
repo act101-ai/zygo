@@ -282,10 +282,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | WS-1 | Pane line: `zygo ws run` says that the pane is now a shell of a workspace | — | DONE | implementation | P5-42; #338, dfb7e487; `cargo test -p zygo --locked` 0 failed, 6 `pane_line_` tests |
 | WS-3 | Premises PW18 and PW19: measurement of a tmux server started through `systemd-run`, and its record | — | DONE | implementation | P5-43; #341, bb25f50d; PW18 verified (`fixtures/tmux/pw18.txt`), PW19 not run; `sh scripts/accept/WS-3.sh` exit 0 |
 | HC-1 | `tools/list` golden files for each client and each session kind (18 files), with the session kind helper | — | DONE | judgment | P5-29; #340, a424e0f6; Acceptance 3 passed, 0 failed |
-| HC-2 | Claude Code hook wiring golden files: member, work units off, not lead, with the launch kind helper | — | IN-PROGRESS | judgment | P5-29; .worktrees/phase5/HC-2; phase-5--HC-2 |
+| HC-2 | Claude Code hook wiring golden files: member, work units off, not lead, with the launch kind helper | — | DONE | judgment | P5-29; #342, f74577ae; Acceptance 70 passed, 0 failed, 2 ignored |
 | HC-3 | Golden files of the embedded plugin files | — | IN-PROGRESS | judgment | P5-29; .worktrees/phase5/HC-3; phase-5--HC-3 |
 | HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | IN-PROGRESS | judgment | P5-29; .worktrees/phase5/HC-4; phase-5--HC-4 |
-| HC-5 | Shared table check `zygo_core::registry::table_faults`; the adapter table and the shim table call it | — | TODO | judgment | P5-25 |
+| HC-5 | Shared table check `zygo_core::registry::table_faults`; the adapter table and the shim table call it | — | IN-PROGRESS | judgment | P5-25; .worktrees/phase5/HC-5; phase-5--HC-5 |
 | OC-1 | OpenCode 2 premise run: PV1 to PV8 and the three probes of V§11, recorded in `fixtures/opencode-v2/result.json` | WS-3 | TODO | judgment | P5-34, P5-35, P5-37 |
 | SL-9 | Plan reader in `zygo-work`: bounded read of `graph.md` and `history.md`, the derived values, the plan selection | — | TODO | judgment | P5-6 |
 | EN-5 | Mail to a direct member: the tool text, the tests of the wake and the send report (E§11 step 7) | HC-1 | TODO | implementation | P5-40 |
