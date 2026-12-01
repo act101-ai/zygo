@@ -146,8 +146,9 @@ fn measured_problems(cells: &[String], fixture: Option<&str>, bad: &mut Vec<Stri
         )),
         None => bad.push(format!("{FIXTURE}: measured form: no `tmux <version>` line")),
     }
-    if !text.lines().any(|l| l == CLEAN) {
-        bad.push(format!("{FIXTURE}: measured form: no line `{CLEAN}`"));
+    let cleanup: Vec<&str> = text.lines().filter(|l| l.starts_with("cleanup:")).collect();
+    if cleanup != [CLEAN] {
+        bad.push(format!("{FIXTURE}: measured form: the lines that start with `cleanup:` are not the one line `{CLEAN}`"));
     }
     if result == "failed" {
         if form != "none" {
@@ -279,8 +280,16 @@ fn record_problems_refuses_a_verified_row_with_a_line_that_is_not_ok() {
 fn record_problems_refuses_a_run_that_left_a_server_or_a_slice() {
     for line in ["cleanup: servers stopped: no; slice active after the run: no", "cleanup: servers stopped: yes; slice active after the run: yes"] {
         let bad = with_fixture(&sample::fixture().replace(CLEAN, line));
-        assert!(bad.contains("no line `cleanup: servers stopped: yes; slice active after the run: no`"), "{line}: {bad}");
+        assert!(bad.contains("are not the one line `cleanup: servers stopped: yes; slice active after the run: no`"), "{line}: {bad}");
+        // The clean line and a second line: one of two runs left a server or a slice.
+        let bad = with_fixture(&format!("{}{line}\n", sample::fixture()));
+        assert!(bad.contains("the lines that start with `cleanup:` are not the one line"), "two lines, {line}: {bad}");
     }
+    // No line.
+    let none: String = sample::fixture().lines().filter(|l| !l.starts_with("cleanup:")).map(|l| format!("{l}\n")).collect();
+    assert!(with_fixture(&none).contains("the lines that start with `cleanup:` are not the one line"));
+    // The clean line two times is not one line.
+    assert!(with_fixture(&format!("{}{CLEAN}\n", sample::fixture())).contains("the lines that start with `cleanup:` are not the one line"));
 }
 
 #[test]
@@ -441,6 +450,39 @@ mod measure {
         dir: &'a Path,
         /// The scope units of the cgroup lines, in the order of their first line in the file.
         scopes: RefCell<Vec<String>>,
+        /// The private names of the machine and the word that replaces each one in a recorded error text.
+        private: Vec<(String, &'static str)>,
+    }
+
+    /// The home folder (`HOME`), the host name (`/proc/sys/kernel/hostname`, else `HOSTNAME`) and the user name
+    /// (`USER`), each when the test can read it. A home folder of one character and a name of less than three
+    /// characters are not in the list: such a text is a part of other words.
+    fn private_names() -> Vec<(String, &'static str)> {
+        let var = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_string());
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
+        let mut names = Vec::new();
+        names.extend(var("HOME").filter(|h| h.len() > 1).map(|h| (h, "HOME")));
+        names.extend(host.or_else(|| var("HOSTNAME")).filter(|h| h.len() > 2).map(|h| (h, "HOST")));
+        names.extend(var("USER").filter(|u| u.len() > 2).map(|u| (u, "USER")));
+        names
+    }
+
+    /// Each run of digits becomes one `N`.
+    fn digits_to_n(text: &str) -> String {
+        let mut out = String::new();
+        let mut in_digits = false;
+        for c in text.chars() {
+            if c.is_ascii_digit() {
+                if !in_digits {
+                    out.push('N');
+                }
+                in_digits = true;
+            } else {
+                in_digits = false;
+                out.push(c);
+            }
+        }
+        out
     }
 
     impl Run<'_> {
@@ -449,25 +491,19 @@ mod measure {
             text.replace(self.slice, "SLICE").replace(&self.dir.display().to_string(), "DIR")
         }
 
+        /// The scrub rule of a recorded output or error text of a program: also no home folder, no host name and
+        /// no user name of the machine.
+        fn scrub_err(&self, text: &str) -> String {
+            self.private.iter().fold(self.scrub(text), |out, (name, word)| out.replace(name.as_str(), word))
+        }
+
         /// The scrub rule of a cgroup line: also a last part `<name>.scope` becomes `SCOPE-<letter>(<kind>)` (one
         /// letter for each scope, in the order of the first line that names it; the kind is the name to its first
-        /// digit), each run of digits in the rest becomes `N`, and each `@` becomes `(at)`
-        /// (`scripts/check-premises.sh` reads `user@N.service` as an e-mail address).
+        /// digit), each run of digits in each other part becomes `N` (also in a last part that is not a scope), and
+        /// each `@` becomes `(at)` (`scripts/check-premises.sh` reads `user@N.service` as an e-mail address).
         fn scrub_cgroup(&self, line: &str) -> String {
-            let (head, unit) = line.rsplit_once('/').unwrap_or(("", line));
-            let mut out = String::new();
-            let mut in_digits = false;
-            for c in self.scrub(head).chars() {
-                if c.is_ascii_digit() {
-                    if !in_digits {
-                        out.push('N');
-                    }
-                    in_digits = true;
-                } else {
-                    in_digits = false;
-                    out.push(c);
-                }
-            }
+            let Some((head, unit)) = line.rsplit_once('/') else { return digits_to_n(&self.scrub(line)).replace('@', "(at)") };
+            let out = digits_to_n(&self.scrub(head));
             let unit = match unit.strip_suffix(".scope") {
                 Some(name) => {
                     let mut scopes = self.scopes.borrow_mut();
@@ -478,7 +514,7 @@ mod measure {
                     let kind = name.split(|c: char| c.is_ascii_digit()).next().unwrap_or("").trim_end_matches('-');
                     format!("SCOPE-{}({kind})", char::from(b'A' + u8::try_from(at % 26).unwrap_or(0)))
                 }
-                None => self.scrub(unit),
+                None => digits_to_n(&self.scrub(unit)),
             };
             format!("{out}/{unit}").replace('@', "(at)")
         }
@@ -502,7 +538,7 @@ mod measure {
                     let line = format!("{id} {} server in the slice: {}; {}", mark(g.in_slice), yes_no(g.in_slice), self.scrub_cgroup(&g.line));
                     (g.in_slice, Some(g), line)
                 }
-                Err(e) => (false, None, format!("{id} FAIL server in the slice: no; {}", self.scrub(&e))),
+                Err(e) => (false, None, format!("{id} FAIL server in the slice: no; {}", self.scrub_err(&e))),
             }
         }
 
@@ -533,7 +569,7 @@ mod measure {
                         format!("{id} {} {what} in the slice: {}; {}; {own}", mark(g.in_slice), yes_no(g.in_slice), self.scrub_cgroup(&g.line));
                     (g.in_slice, line)
                 }
-                Err(e) => (false, format!("{id} FAIL {what} in the slice: no; {}", self.scrub(&e))),
+                Err(e) => (false, format!("{id} FAIL {what} in the slice: no; {}", self.scrub_err(&e))),
             }
         }
 
@@ -588,17 +624,17 @@ mod measure {
                     let mut line = format!(
                         "18.{c}.1 {} {shown}: exit {exit}; stdout \"{}\"; stderr lines: {}",
                         mark(ok),
-                        stdout.escape_debug(),
+                        self.scrub_err(&stdout).escape_debug(),
                         stderr.lines().count()
                     );
                     if !ok && !stderr.is_empty() {
-                        line.push_str(&format!("; stderr \"{}\"", stderr.escape_debug()));
+                        line.push_str(&format!("; stderr \"{}\"", self.scrub_err(&stderr).escape_debug()));
                     }
                     lines.push(line);
                     ok
                 }
                 Err(e) => {
-                    lines.push(format!("18.{c}.1 FAIL {shown}: {e}"));
+                    lines.push(format!("18.{c}.1 FAIL {shown}: {}", self.scrub_err(&e.to_string())));
                     false
                 }
             };
@@ -636,10 +672,14 @@ mod measure {
             let (out, _) = self.call(&args, program, &self.tmux_args(socket, &argv_file));
             let exit = match &out {
                 Ok(o) => o.status.code().map_or_else(|| "exit signal".to_string(), |code| format!("exit {code}")),
-                Err(e) => e.to_string(),
+                Err(e) => self.scrub_err(&e.to_string()),
             };
             let text = Self::pane_text(&argv_file, |t| t.ends_with('\n'));
-            let got = if text.is_empty() { "the pane wrote no file".to_string() } else { format!("the pane got \"{}\"", text.escape_debug()) };
+            let got = if text.is_empty() {
+                "the pane wrote no file".to_string()
+            } else {
+                format!("the pane got \"{}\"", self.scrub_err(&text).escape_debug())
+            };
             let expanded = match text.as_str() {
                 t if t == format!("{EXPANDED}\n") => "yes (the variable had the value \"expanded\")",
                 t if t == format!("{PROBE}\n") => "no",
@@ -681,6 +721,36 @@ mod measure {
         }
     }
 
+    /// The scrub rules on sample text. It starts no process.
+    #[test]
+    fn scrub_removes_the_names_of_the_run_and_of_the_machine() {
+        let private = vec![("/srv/ann".to_string(), "HOME"), ("box7".to_string(), "HOST"), ("ann".to_string(), "USER")];
+        let run = Run {
+            systemd_run: Path::new("/bin/systemd-run"),
+            slice: "zygopw18t4242.slice",
+            dir: Path::new("/tmp/zygo-pw18-ab12"),
+            scopes: RefCell::new(Vec::new()),
+            private,
+        };
+        assert_eq!(run.scrub("-S /tmp/zygo-pw18-ab12/s1 --slice=zygopw18t4242.slice"), "-S DIR/s1 --slice=SLICE");
+        // A recorded error text: also the home folder, the host name and the user name.
+        let err = "Failed to start zygopw18t4242.slice for ann on box7: /srv/ann/.config/systemd, /tmp/zygo-pw18-ab12/s1";
+        assert_eq!(run.scrub_err(err), "Failed to start SLICE for USER on HOST: HOME/.config/systemd, DIR/s1");
+        assert_eq!(run.scrub(err), "Failed to start SLICE for ann on box7: /srv/ann/.config/systemd, DIR/s1");
+        // A cgroup line: one letter for each scope, and no digit in another part.
+        let base = "0::/user.slice/user-1000.slice/user@1000.service/zygopw18t4242.slice";
+        let scrubbed = "N::/user.slice/user-N.slice/user(at)N.service/SLICE";
+        assert_eq!(run.scrub_cgroup(&format!("{base}/run-p12-i34.scope")), format!("{scrubbed}/SCOPE-A(run-p)"));
+        assert_eq!(run.scrub_cgroup(&format!("{base}/tmux-spawn-0a1b-22.scope")), format!("{scrubbed}/SCOPE-B(tmux-spawn)"));
+        assert_eq!(run.scrub_cgroup(&format!("{base}/run-p12-i34.scope")), format!("{scrubbed}/SCOPE-A(run-p)"));
+        // A last part that is not a scope: the path of a process outside the slice.
+        assert_eq!(run.scrub_cgroup("0::/user.slice/user-1000.slice/user@1000.service"), "N::/user.slice/user-N.slice/user(at)N.service");
+        assert_eq!(run.scrub_cgroup("0::/user.slice/user-1000.slice/session-27.scope"), "N::/user.slice/user-N.slice/SCOPE-C(session)");
+        assert_eq!(run.scrub_cgroup("12:pids:"), "N:pids:");
+        assert_eq!(run.scrub_cgroup(""), "");
+        assert_eq!(digits_to_n("a1b22c333"), "aNbNcN");
+    }
+
     #[test]
     #[ignore = "measurement: needs a systemd user manager and tmux; run by hand"]
     fn pw18_a_server_started_through_systemd_run_is_in_the_slice() {
@@ -703,7 +773,7 @@ mod measure {
         let dir = folder.path().to_path_buf();
         let slice = format!("zygopw18t{}.slice", std::process::id());
         let mut guard = Guard { servers: Vec::new(), systemctl: systemctl.clone(), slice: slice.clone() };
-        let run = Run { systemd_run: &systemd_run, slice: &slice, dir: &dir, scopes: RefCell::new(Vec::new()) };
+        let run = Run { systemd_run: &systemd_run, slice: &slice, dir: &dir, scopes: RefCell::new(Vec::new()), private: private_names() };
 
         // 3. Candidates.
         let candidates: [&[&str]; 2] = [
