@@ -7,6 +7,11 @@
 **Acceptance:** `cargo test --locked -p zygo --test help_golden` → the four tests named in Produces run and pass (0 tests run is a fail); the output of `zygo help` equals `verb-help.txt` and the output of `zygo --help` equals `cli-help.txt`, byte for byte; the diff of the node holds no path under `crates/*/src`
 **Premises:** the output of `zygo help` or of `zygo --help` holds a value that changes with the machine, the config or the version (a `now:` value, a version number, a path): no → the stored file holds the raw bytes; yes → the test runs the binary with an empty home and a fixed environment, and puts a placeholder in the place of a value that still changes (HC§10). The output differs between the operating systems of the developers (a line end, the name of the binary): no → one stored file; yes → the test makes the output equal before the compare (line ends to `\n`, the binary name to `zygo`) and the stored file holds that form; the executor cannot run `cargo test` → the default is that the node is not done.
 
+## Test logic edits
+
+- fixture crates/zygo/tests/golden/help/cli-help.txt — new golden of HC§6.10: the stdout of `zygo --help`, written one time with `ZYGO_BLESS=1` by the new target `help_golden`
+- fixture crates/zygo/tests/golden/help/verb-help.txt — new golden of HC§6.10: the stdout of `zygo help`, written one time with `ZYGO_BLESS=1` by the new target `help_golden`
+
 ## Plan
 
 Parent: 0cfb9c465450b9e0eee7a0e316ef744045e93633
@@ -254,4 +259,4 @@ Parent: 0cfb9c465450b9e0eee7a0e316ef744045e93633
 
 - [x] 17. `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`. The new target reads only its own `tests/golden/help/` through `CARGO_MANIFEST_DIR` with no `../`, and no literal of it holds a cargo command, so `scripts/ci/scope.py` is not changed.
 
-- [ ] 18. Commit (the tree must be clean), then `sh scripts/check-test-edits.sh 0cfb9c465450b9e0eee7a0e316ef744045e93633 docs/work/phase5/nodes/HC-4.md` → exit 0. The check counts each new stored file as a fixture. If it prints an offence, add a section `## Test logic edits` to this file, directly before `## Plan`, with each entry copied from the output of the check; the expected entries are `- fixture crates/zygo/tests/golden/help/cli-help.txt — new golden of HC§6.10` and `- fixture crates/zygo/tests/golden/help/verb-help.txt — new golden of HC§6.10`. Commit and run the check again → exit 0.
+- [x] 18. Commit (the tree must be clean), then `sh scripts/check-test-edits.sh 0cfb9c465450b9e0eee7a0e316ef744045e93633 docs/work/phase5/nodes/HC-4.md` → exit 0. The check counts each new stored file as a fixture. If it prints an offence, add a section `## Test logic edits` to this file, directly before `## Plan`, with each entry copied from the output of the check; the expected entries are `- fixture crates/zygo/tests/golden/help/cli-help.txt — new golden of HC§6.10` and `- fixture crates/zygo/tests/golden/help/verb-help.txt — new golden of HC§6.10`. Commit and run the check again → exit 0.
