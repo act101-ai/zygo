@@ -146,6 +146,35 @@ fn mechanics_always_forbid_claude_attribution() {
     }
 }
 
+// ---- NP-1: the navigation sentence names the delivered navigation plugin (NP§6.3, §8.6 item 7; NP§13 item 2) ----
+
+#[test]
+fn np_nav_sentence_names_act101() {
+    let v = SessionView { navigation: true, navigation_plugin: Some("act101".into()), ..view() };
+    let sentence = "Use act101's skeleton, symbols or repo_outline before reading a whole source file.";
+    assert_eq!(mechanics(&v), [REDACT, ATTRIBUTION, STORE, sentence, TRAILER].join(" "));
+    assert!(build(&v).contains(sentence));
+    assert!(!build(&v).contains("act-lite"));
+}
+
+#[test]
+fn np_nav_sentence_for_act_lite_and_for_no_name_is_the_text_of_today() {
+    for name in [Some("act-lite"), None] {
+        let v = SessionView { navigation: true, navigation_plugin: name.map(String::from), ..view() };
+        assert_eq!(mechanics(&v), [REDACT, ATTRIBUTION, STORE, NAV, TRAILER].join(" "), "{name:?}");
+    }
+}
+
+#[test]
+fn np_nav_no_sentence_without_navigation() {
+    for name in [Some("act101"), None] {
+        let v = SessionView { navigation: false, navigation_plugin: name.map(String::from), ..view() };
+        let t = mechanics(&v);
+        assert_eq!(t, m(), "{name:?}");
+        assert!(!t.contains("act101's") && !t.contains("act-lite's"), "{name:?}");
+    }
+}
+
 #[test]
 fn session_text_default_roles() {
     let d = zygo_config::builtin::defaults();
