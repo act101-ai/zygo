@@ -3706,3 +3706,73 @@ fn loadout_line_once_for_each_workspace_of_up_all() {
     }
     assert!(!err.contains("(fallback)"), "{err}");
 }
+
+#[test] // WS§6.2: `up --reset` on a saved workspace applies the loadout: the loadout form, not the restore form
+fn loadout_line_reset_gives_the_loadout_form() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let mut o = build_fx(&t);
+    assert_eq!(run(&o).0, 0);
+    build_session_gone(&t, "app");
+    o.reset = true;
+    let (code, out, err) = run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, SOLO_FALLBACK), 1, "{err}");
+    assert!(!err.contains("restored the saved layout"), "{err}");
+}
+
+/// A saved workspace `app` of the build fixture with no pane and `down_all` set: `up --all` plans its loadout.
+fn no_pane_for_up_all(o: &UpOpts) {
+    let store = state_of(o, &o.cwd);
+    saved(&store, &o.cwd, vec![], vec![], vec![]);
+    set(&store, |ws| ws.down_all = true);
+}
+
+fn up_all_run(o: &UpOpts) -> (i32, String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = up::testing::run_all_with(o, &mut out, &mut err);
+    (code, text(out), text(err))
+}
+
+#[test] // WS§6.2, R§10 `up --all` row: no name and no read: `solo`, the source `fallback`
+fn loadout_line_up_all_with_no_pane_and_no_name_is_fallback() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let o = build_fx(&t);
+    no_pane_for_up_all(&o);
+    let (code, out, err) = up_all_run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, SOLO_FALLBACK), 1, "{err}");
+}
+
+#[test] // WS§6.2, R§10 `up --all` row: a user default `repository` with no user table: `solo` with one line, `fallback`
+fn loadout_line_up_all_default_repository_is_fallback() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let mut o = build_fx(&t);
+    o.config.workspace.default_loadout = "repository".into();
+    o.default_loadout_set = true;
+    no_pane_for_up_all(&o);
+    let (code, out, err) = up_all_run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, "zygo: up --all reads no repository workspace files; using solo\n"), 1, "{err}");
+    assert_eq!(count(&err, SOLO_FALLBACK), 1, "{err}");
+}
+
+#[test] // WS§6.2: `up --all` with a user default `pair`: the source `default_loadout`
+fn loadout_line_up_all_default_loadout() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let mut o = build_fx(&t);
+    o.config = with_loadout("pair", vec![lw(None, None, vec![lp("shell")])]);
+    o.config.workspace.default_loadout = "pair".into();
+    o.default_loadout_set = true;
+    no_pane_for_up_all(&o);
+    let (code, out, err) = up_all_run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, "zygo: app: loadout pair (default_loadout); zygo loadout show pair prints it\n"), 1, "{err}");
+}

@@ -1597,3 +1597,27 @@ fn loadout_line_workspace_files_for_a_user_repository_loadout() {
     assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
     assert_eq!(err.matches(REPOSITORY_FILES).count(), 1, "{err}");
 }
+
+#[test] // WS-2 D-c: a user `default_loadout = "repository"` with approved files: the source `default_loadout`
+fn loadout_line_default_repository_with_approved_files_is_default_loadout() {
+    let _g = serial();
+    let mut f = fx(&[(WS, b"version = 1\n")]);
+    f.approve();
+    use_build_tmux(&mut f);
+    f.o.config.workspace.default_loadout = "repository".into();
+    f.o.default_loadout_set = true;
+    let (code, out, err) = f.up();
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(err.matches("zygo: app: loadout repository (default_loadout); zygo loadout show repository prints it\n").count(), 1, "{err}");
+}
+
+#[test] // WS§6.2, R§10: no name and workspace files that are not approved: the line of R§10, then `solo` (`fallback`)
+fn loadout_line_fallback_after_files_that_are_not_approved() {
+    let _g = serial();
+    let mut f = fx(&[(WS, b"version = 1\n")]);
+    use_build_tmux(&mut f);
+    let (code, out, err) = f.up();
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(err.matches("are not approved on this machine").count(), 1, "{err}");
+    assert_eq!(err.matches("zygo: app: loadout solo (fallback); zygo loadout show solo prints it\n").count(), 1, "{err}");
+}

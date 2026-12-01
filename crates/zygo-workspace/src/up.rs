@@ -1145,10 +1145,8 @@ fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Re
             say(err, UP_ALL_NO_REPOSITORY);
             return user(BUILTIN_LOADOUT, PlanSource::Fallback);
         }
-        return match name {
-            Some(n) => user(n, named),
-            None => user(BUILTIN_LOADOUT, PlanSource::Fallback),
-        };
+        // `name` is `None` here: each other name returned above.
+        return user(BUILTIN_LOADOUT, PlanSource::Fallback);
     }
     let git: &dyn GitRunner = match &opts.git {
         Some(g) => g.as_ref(),
