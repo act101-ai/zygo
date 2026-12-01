@@ -1,0 +1,445 @@
+# zygo: OpenCode 2 — design
+
+**Status:** proposed 2026-11-30
+**Date:** 2026-11-30
+**Release:** roadmap rows P5-34, P5-35, P5-36, P5-37 and P5-38 (`docs/roadmap/phase-5.md`); row P5-33 gave the premise data (`docs/roadmap/phase-5-opencode-2-premises.md`, cited as `PR`)
+**Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`), `docs/specs/2026-11-20-workspaces-design.md` (`W§n`, `AUn`), `docs/specs/2026-11-22-workspace-mail-design.md` (`M§n`), `docs/specs/2026-11-24-session-text-design.md` (`T§n`), `docs/specs/2026-11-24-output-shaping-design.md` (`O§n`), `docs/specs/2026-11-25-client-model-design.md` (`K§n`), `docs/specs/2026-11-30-lead-quick-edit-design.md` (`L§n`). `V§n` is a section of this document. `V-Dn` are its decisions and `PVn` its premises.
+
+Each decision has a mark. **(operator)**: the operator made the decision. **(author)**: the author made it; the operator can change it. Code references are `file:line` at commit `7a67f5f1` (`main`, 2026-11-30). The pinned OpenCode version of this document is 2.4.3, the version of the premise run.
+
+This is the second of the four Phase 5 specs (roadmap, "Plan of work", item 1). It does not plan work nodes.
+
+---
+
+## 1. Intent
+
+zygo supports OpenCode 1.x only, and the launcher refuses OpenCode 2.0 and later (`crates/zygo-core/src/client/opencode.rs:14-17`). OpenCode 2 changed each surface that zygo uses: the config belongs to a server process, 1.x plugins do not load, the TUI lost `-m` and `--agent`, the tool and event names changed, and a subagent runs in the background (`PR` §3).
+
+The operator's decision (roadmap "Intent" item 4) **(operator, 2026-11-30)**: zygo supports OpenCode 2.x, the minimum OpenCode version goes up to 2.x, and zygo drops OpenCode 1.x. The OpenCode parts of P5-9 and P5-16 are built on the V2 plugin.
+
+This document decides how the OpenCode adapter works on OpenCode 2.
+
+## 2. Goals
+
+- **V-G1.** A `zygo opencode` session on OpenCode 2.4.3 or later has the per-session config, the zygo provider, the roles, the MCP server, the hooks and the delivered plugins that a 1.x session has today.
+- **V-G2.** Each approved rule that names an OpenCode 1.x mechanism has a stated OpenCode 2 mechanism (V§12).
+- **V-G3.** The lead quick-edit rule works on OpenCode (L§6.9) **(operator, 2026-11-30)**.
+- **V-G4.** The user's own OpenCode config folder stays in use in a zygo session, as on 1.x.
+- **V-G5.** zygo refuses OpenCode 1.x with a clear line.
+
+## 3. Non-goals
+
+- Support for OpenCode 1.x and 2.x at the same time **(operator)**.
+- A status line for OpenCode (P5-9) and the hook registry (P5-16). They build on the plugin of this document.
+- Client update announcements for OpenCode (P5-32).
+- A subagent identity in the proxy. OpenCode 2 sends `x-opencode-session-id` and `x-opencode-parent-session-id` on each model request (`PR` §2 B item 6). The proxy does not read them in these rows; the usage rows of an OpenCode session stay without an agent id (O§6.3).
+- The `compact` tool for OpenCode (A-17 stays `none`) and the window rewrite.
+- The exit code of a `shell` call in output shaping. OpenCode 2 gives it; O§7.12 stays as it is.
+- Code Mode for the tools that zygo delivers (V-D8).
+- A change to the §15 plugin system. Only the place and the form of the OpenCode plugin file change (V§6.4.9).
+
+## 4. Constraints
+
+- **V-C1.** No test runs a real `opencode` (K-C5). The premise script `scripts/premises/run-opencode-v2.sh` is the only place that runs it, and the script stays isolated (`PR` "Isolation").
+- **V-C2.** zygo writes no file of the user's own OpenCode config (A-5.2).
+- **V-C3.** The session token is in no argument and no environment row (A-1.2, §8.4).
+- **V-C4.** A client name literal stays inside the three client folders (K§6.1.4).
+- **V-C5.** zygo starts no process that outlives the launch (§7.1, "no background daemon").
+- **V-C6.** Each row is delivered into the rendezvous branch `phase-5` (roadmap "Plan of work", item 4). The refusal of OpenCode 2.0 and later stays until P5-38 **(operator)**.
+
+## 5. Terms
+
+- **Server**: the OpenCode 2 process that holds the config, the plugins and the MCP servers. A client (TUI, `run`) talks to it.
+- **Shared service**: the background server of OpenCode 2 (`opencode serve --service`), which each client uses by default.
+- **Private server**: the server that a client starts for itself with `--standalone` (`opencode serve --stdio --port 0`, a child of the client).
+- **Session folder**: `<zygo session dir>/opencode/`.
+- **Top session**, **child session**: an OpenCode session without, or with, a parent session.
+- **Main session**: the top session that zygo records for a workspace member (`member.agent_session`, AU104).
+- **Native shape**: the OpenCode 2 config keys (`providers`, `agents`, `policies`, `permissions`, `mcp.servers`, `commands`, `plugins`, `skills`). **V1 shape**: the keys zygo writes today.
+
+## 6. Decided approach
+
+```
+zygo opencode
+  └─ launcher: version check (V§6.5) → build (session folder, inline config) → preflight (V§6.2.3)
+       └─ opencode [--standalone] <user arguments>          environment: OPENCODE_CONFIG_CONTENT
+            └─ opencode serve --stdio --port 0              (private server; child of the client; same environment)
+                 ├─ plugin  <session folder>/plugins/zygo/index.js   → zygo hook <name> --agent opencode
+                 ├─ MCP     zygo mcp --agent opencode
+                 └─ model requests → zygo proxy (provider "zygo")
+```
+
+### 6.1 Launch with a private server (P5-34)
+
+**6.1.1 `--standalone` (author).** zygo starts each OpenCode client with `--standalone`. zygo does not start `opencode serve` itself.
+
+Reasons, from `PR` §2 A: the private server gets the client's environment, so `OPENCODE_CONFIG_CONTENT` applies; it ends with the client, also after SIGKILL of the client; there is no port and no password for zygo to hold. The session then never touches the shared service.
+
+**6.1.2 Where the flag goes.** The adapter holds a table `STANDALONE` of the command paths whose pinned help lists `--standalone`. For 2.4.3 (`PR` §2 E): the root (TUI), `run`, `mini`, `models`, `session`, `api`, `reload`, `stats`, `auth`, `machine`, `debug config`, `debug agents`, `mcp list`, `plugin list`. A test compares the table with the help files in `fixtures/opencode-v2/help/`.
+
+- No subcommand (TUI): `--standalone` is the first token.
+- A command path of the table: `--standalone` is the token directly after the last word of the path.
+- When the user's tokens before `--` already hold `--standalone`, zygo adds none.
+- Each other command path gets no flag and passes as the user typed it.
+
+**6.1.3 Refusals (author).** The launch stops with exit 2, before any session file, in these cases:
+
+| Case | Line |
+|---|---|
+| The user's tokens before `--` hold `--server` or `--server=<v>` | `zygo: --server is not supported; zygo starts OpenCode with its own server` |
+| The subcommand is `service` or `pair` | `zygo: opencode <sub> manages the shared OpenCode service; run it without zygo` |
+
+Reason: a client that talks to another server does not get the session's config, and a shared service that starts from a zygo session keeps the environment of that session (observed on 2026-11-30: a running `opencode serve --service` held `OPENCODE_CONFIG_CONTENT` in its environment). `opencode serve` passes as before: it is a foreground server of the session.
+
+**6.1.4 Config delivery without `OPENCODE_CONFIG_DIR` (author).** zygo sets `OPENCODE_CONFIG_CONTENT` only. zygo does not set `OPENCODE_CONFIG_DIR` and does not remove the user's own value. The descriptor's `env_set` becomes `["OPENCODE_CONFIG_CONTENT"]`.
+
+Reason: on 2.4.3, `OPENCODE_CONFIG_DIR` takes the place of the user's config folder. With the variable set, OpenCode does not read the user's `opencode.json` (`PR` §2 B item 5), does not list the user's agents and does not run the user's plugins (probe of 2026-11-30, V§11). On 1.x the user's global folder stayed in use; V-G4 keeps that.
+
+The session folder stays, and the inline config names its content by absolute path:
+
+| Content | Path in the session folder | Inline key |
+|---|---|---|
+| The zygo plugin | `plugins/zygo/index.js` | `plugins` |
+| The plugin file of a delivered §15 plugin | `plugins/plugin-<plugin>/index.js` | `plugins` |
+| A delivered skill | `skills/<plugin>-<skill>/` | `skills` |
+| `bin/` and `scripts/` of a delivered plugin | `plugin-root/<plugin>/` | none (as today) |
+
+Observed on 2.4.3: a plugin folder named in `plugins` loads and runs next to the user's own plugin (`PR` §2 C; probe of 2026-11-30). A skill folder named in `skills` is accepted, is shown in `opencode debug config`, and OpenCode watches the folder; that the model gets the skill is premise PV1.
+
+**6.1.5 The server socket and the session key.** The private server listens on `127.0.0.1` with a port that the system gives. The client makes a password and gives it to the server in `OPENCODE_PASSWORD`; a request without the password gets HTTP 401 (probe of 2026-11-30, V§11). The server API gives the provider key in clear to a client that has the password (`PR` §3 item 5). zygo does not read, write or log the password. Accepted limit, the same as §8.4: a tool that runs as the same user can read the token file, and can also read the password from the environment of the server process.
+
+**6.1.6 Signals.** No change: the launcher forwards SIGTERM and SIGHUP to the client (§8.2 step 5), and the private server ends with the client (`PR` §2 A item 4).
+
+### 6.2 Config shape (P5-37)
+
+**6.2.1 The native shape (author).** zygo writes the native shape. Reason: zygo drops 1.x, so the V1 shape protects nothing; the published schema marks 8 of the V1 keys deprecated (`PR` Q7 row); `codemode`, `protocol`, `plugins` and `skills` were tested in the native shape (`fixtures/opencode-v2/inline-config-native.json`).
+
+The inline config, key by key. "Today" is `inline_config` (`crates/zygo-launch/src/client/opencode/mod.rs:141-213`); a value that is not named here does not change.
+
+| Native key | Value | Today (V1) |
+|---|---|---|
+| `$schema` | no change | `$schema` |
+| `model` | `zygo/<role>`; the role is `main_role`, or the pick of V§6.3.2 | `model` |
+| `default_agent` | no change in rule; also the pick of V§6.3.2 | `default_agent` |
+| `providers.zygo` | `{ "package": "aisdk:@ai-sdk/anthropic", "name": "zygo", "settings": { "baseURL", "apiKey": "{file:<token path>}" }, "headers": {…}, "models": { "<role>": { "name": "<role>", "limit": { "context", "output" } } } }` | `provider.zygo` with `npm`, `options` |
+| `policies` | `[ { "action": "provider.use", "resource": "*", "effect": "deny" }, { "action": "provider.use", "resource": "zygo", "effect": "allow" } ]` | `enabled_providers`, `disabled_providers` |
+| `agents.<built-in>` | `{ "model": "zygo/<role>" }` for `build`, `plan`, `general`, `explore`, each only when its role exists | `agent.<built-in>` |
+| `agents.title` | `{ "model": "zygo/read" }`, or `zygo/<main_role>` when the role `read` does not exist | `small_model` |
+| `agents.zygo-<role>` | `{ "mode": "subagent", "description", "system": <role prompt>, "model": "zygo/<role>" }` | `agent.zygo-<role>` with `prompt` |
+| `agents.<plugin>-<name>` | `{ "mode": "subagent", "description"?, "system": <body> }` | `agent.<plugin>-<name>` |
+| edit deny of an agent | `"permissions": [ { "action": "edit", "resource": "*", "effect": "deny" } ]` in the agent (V§6.2.2) | `permission: { "edit": "deny" }` |
+| `mcp.servers.zygo` | `{ "type": "local", "command": [<zygo>, "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy" }` | `mcp.zygo` |
+| `mcp.servers.<plugin>-<name>` | today's entry plus `"codemode": false` | `mcp.<plugin>-<name>` |
+| `commands.<plugin>-<name>` | no change in value | `command.<plugin>-<name>` |
+| `plugins` | the absolute folder paths of V§6.1.4, the zygo plugin first | not written (config folder) |
+| `skills` | the absolute path of each delivered skill folder | not written (config folder) |
+
+The user's own disabled providers are no longer copied: the two `policies` rules refuse each provider that is not `zygo`.
+
+**6.2.2 The edit deny.**
+
+- An agent `zygo-<role>` whose role has `writes = false` gets the deny rule, as today.
+- The built-in agent of `main_role`, when the effective role is `main_role`: it gets the deny rule only when lead quick edit is off for the session (the lead edit limit is 0). When quick edit is on, zygo writes no `edit` rule for it, and no `allow` rule (L§6.9 input 1) **(operator)**.
+- The descriptor field `lead_quick_edit` becomes `true` for OpenCode (L§6.9 input 4).
+
+**6.2.3 Preflight.** The preflight keeps its place (after `build`) and its line (`zygo: <file>: sets <key>; zygo cannot launch with it`, exit 2).
+
+Files read, as JSONC; a file that cannot be read or parsed is skipped, as today:
+
+1. The user's config folder: the folder that the user's `OPENCODE_CONFIG_DIR` names, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`. Files `opencode.json`, `opencode.jsonc`.
+2. The file that `OPENCODE_CONFIG` names.
+3. In each directory from the working directory up to the first one with a `.git` entry: `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json`, `.opencode/opencode.jsonc`.
+
+No longer read: `config.json` of the global folder, the legacy TOML `config`, and `~/.opencode/` (they were read for 1.x layers and for the copy of `disabled_providers`).
+
+A file conflicts when it has one of these keys. Each rule is checked in both shapes:
+
+| Rule | V1 key | Native key |
+|---|---|---|
+| Defines the provider `zygo` | `provider.zygo` | `providers.zygo` |
+| Sets the main model | `model` | `model` |
+| Sets the small model | `small_model` | `agents.title.model` |
+| Sets the model of an agent that zygo writes | `agent.<n>.model` | `agents.<n>.model` |
+| Sets an edit rule of an agent that has zygo's edit deny | `agent.<n>.permission.edit` | a rule with `"action": "edit"` in `agents.<n>.permissions` |
+| Disables the provider `zygo` (new; POC2 fails on 2.4.3, `PR` POC2 row) | `disabled_providers` holds `zygo` | a `policies` rule with `"action": "provider.use"`, `"effect": "deny"` and `"resource"` `zygo` or `*` |
+
+The key named in the line is the key as the file has it. A user file with `enabled_providers` that does not hold `zygo`: premise PV2.
+
+The system config and the managed config are not read. They rank above the inline config (inferred, `PR` §2 B); §8.7 already says that zygo does not override the later layers.
+
+### 6.3 Command line (P5-36)
+
+**6.3.1 The flag tables.** `ARG_FLAGS`, `GLOBAL_BOOLEANS` and `COMMAND_BOOLEANS` (`crates/zygo-core/src/client/opencode.rs:70-142`) are written again from `fixtures/opencode-v2/help/`. A test compares them with the help files, as `session_args_follow_w4_and_the_pinned_help` does today. The class of each flag (AU30):
+
+| Class | Flags of 2.4.3 |
+|---|---|
+| Session | `-c`/`--continue`, `-s`/`--session` (value), `--fork` |
+| Remove | `--prompt`, `-f`/`--file`, `--title`, `-w`/`--worktree`, `--archived`, `--standalone`, `--server`, `--wizard`, `--completions` |
+| Keep | `-m`/`--model`, `--agent`, `--format`, `--thinking`, `--auto`, `--log-level`, `--print-logs` |
+
+A flag of the help files that is not in this table gets the class Keep.
+
+**6.3.2 Model and agent for the TUI (author).** The OpenCode 2 TUI refuses `-m` and `--agent` (`PR` §2 E). `picked_model` (`crates/zygo-launch/src/client/opencode/mod.rs:464-486`) reads the tokens as today. When the launch has no subcommand:
+
+- zygo removes `-m <v>`, `--model <v>`, `--model=<v>`, `--agent <v>` and `--agent=<v>` from the tokens before `--`;
+- a model pick sets the inline `model` to the value as typed;
+- an agent pick sets the inline `default_agent` to the value as typed.
+
+With the subcommand `run` or `mini` the tokens stay, because these commands take them. The rule of the effective role (§8.3) does not change.
+
+**6.3.3 `--yolo`.** `--auto` goes first for the TUI and directly after `run`. Each other subcommand gets none, with today's line and log entry (`crates/zygo-launch/src/client/opencode/mod.rs:510-519`). `NO_AUTO` becomes: `upgrade`, `update`, `uninstall`, `acp`, `api`, `debug`, `auth`, `mcp`, `plugin`, `models`, `stats`, `mini`, `session`, `service`, `reload`, `machine`, `pair`, `serve`. When zygo adds both flags, the order is `--standalone --auto`.
+
+**6.3.4 Session id and resume.** `ResumeKind::Capture` stays: the plugin sends the main session (V§6.4.4). A resume adds `--session=<id>` at today's place (first, or directly after `run`). zygo does not make a session id itself.
+
+Known limit (replaces AU27 limit 2): OpenCode 2 makes a new session for a `--session` id that does not exist (`PR` §3 item 6). A resume of a deleted session thus starts an empty session with the old id, and the failed-fast rule (W§8.2 step 7) does not see it.
+
+**6.3.5 `events_off`.** It returns `false` for each argument list: `--pure` and `attach` are gone, and `--server` is refused (V§6.1.3). AU27 limit 8 ends.
+
+### 6.4 The V2 plugin (P5-35)
+
+**6.4.1 Form.** The source stays one file, `crates/zygo-launch/src/client/opencode/opencode-plugin.js`, written again. The launcher writes it to `<session folder>/plugins/zygo/index.js`. It has `import { Plugin } from "@opencode/plugin"` and `export default Plugin.define({ id: "zygo", async setup(ctx) { … } })` (`PR` §2 C). zygo writes no `plugins/zygo.js`.
+
+`setup` registers the hooks, starts the event loop without a wait, and returns. It does not wait for a `zygo` call.
+
+**6.4.2 The call to zygo.** No change: `zygo hook <name> --agent opencode [extra]`, the JSON on stdin with `cwd`, stderr ignored, a 10 s timer, stdout on exit 0 and else an empty string (§8.7, C6). Member calls stay on one ordered chain.
+
+The plugin keeps the payload form `{ input, output }` that `normalize` reads (`crates/zygo-core/src/client/opencode.rs:281-305`), so that the hook commands do not change:
+
+| Hook | `input` | `output` |
+|---|---|---|
+| `execute.before` | `tool`, `sessionID`, `callID` (= `event.id`), `agent` | `args` (= `event.input`) |
+| `execute.after` | the same, plus `args` and `status` | `output` (the text; for `shell`, `event.result.output.output`) |
+| `context` | `sessionID`, `agent`, `model: { providerID, id }` | `{}` |
+| `compaction` | `sessionID` | `{}` |
+
+`normalize` gets the 2.x names: `shell` → `Bash`, and `read`, `edit`, `write`, `grep`, `glob` as today. `tool_response` stays for `Bash` only (O§12 item 1). The edit tool names and their argument keys: premise PV3.
+
+**6.4.3 Session kind.** The plugin keeps the kind of each session for each launch (not only for a workspace member), because the lead rule needs it.
+
+- **K1.** A `session.created` event with `data.parentID` makes `data.sessionID` a child. Without `data.parentID` it makes it a top session. The kind from K1 is final.
+- **K2.** `pending` is the number of `subagent` calls that the plugin let pass in the last 10 s and whose child has no `session.created` event yet. Each child `session.created` takes one from `pending`; it does not go below 0.
+- **K3.** A session that the plugin sees first in a hook, with no `session.created` event: it is a child when `pending` is above 0, else a top session. K1 replaces this kind when the event comes.
+
+Reason for K2 and K3: the prompt hook of a child runs before its `session.created` event, and the first session of a server can have no `session.created` event at all (`PR` §2 C "Load order", "Subagent order"). A session that the user opens again in the TUI has no event either, and it is a top session.
+
+**6.4.4 Main session and turn signals (replaces the rules of AU27).** Only for a workspace member (`ZYGO_WORKSPACE` set).
+
+- **Load.** As today: `--event session` with `{}` commits the pending start.
+- **Activation.** A top session is activated by its `session.created` event, by its `session.execution.started` event, and by its prompt hook. A child is never activated.
+- **Deleted.** `session.deleted` marks a session deleted; it is then never the main session.
+- **Main session.** The top session that is not deleted and was activated last. A change sends `--event session` with `{ sessionID }`. A child is never sent.
+- **Turn set.** `session.execution.started` adds `data.sessionID`, for a top session and for a child. `session.execution.succeeded`, `session.execution.failed` and `session.execution.interrupted` remove it; `session.deleted` removes it.
+- **Hold.** When a child leaves the set and its parent is not in the set, the plugin keeps the child in the set until the parent's next `session.execution.started`, for at most 10 s. Reason: a child runs in the background, and its result starts the parent again (`PR` §3 item 10); without the hold, the member looks idle for a moment and gets a wake prompt.
+- **Signals.** The set becomes non-empty: `--event prompt` with the `sessionID` of the main session. The set becomes empty: `--event stop` with the same id. The replies are not read.
+
+A member is thus busy while a top session or a child session of it runs. AU26 rule 2 and rule 3 do not change.
+
+**6.4.5 Tool hooks.**
+
+`execute.before`, in this order:
+
+1. Member, tool `subagent`, in each session: send `--event pre-tool` with `{ sessionID, tool_name: "Agent" }` and wait. A `deny` reply throws `Error(<reason>)`. Else the call is counted by `sessionID` plus `event.id`, and it adds one to `pending` (K2). For a launch that is not a member, a `subagent` call only adds one to `pending`.
+2. Member, each other tool, in a session that is not a child: queue `--event pre-tool` with `{ sessionID, tool_name }` with no wait, and count the call.
+3. Lead rule: when `ZYGO_MAIN_ROLE` is not empty, the session is a top session, and the tool is a file-edit tool (a name that `normalize` maps to `Edit` or `Write`, and each name of PV3): run `zygo hook role-guard`. A `deny` reply throws `Error(<reason>)`.
+4. Always: `zygo hook guard`. A `deny` reply throws `Error(<reason>)`.
+
+A throw stops the tool; the model gets the reason in an error result, and `execute.after` is not called (`PR` §2 C). The 5 s bound of L§6.5 is below the 10 s timer.
+
+`execute.after`:
+
+1. Member and a counted call: queue `--event tool-end`.
+2. `zygo hook trim`: when the reply has `hookSpecificOutput.updatedToolOutput.stdout` as a string, the plugin sets `event.result = { ...event.result, content: <that string> }` (`PR` §2 C).
+3. `zygo hook work`; the reply is ignored.
+
+**6.4.6 Session text.** `ctx.session.hook("context")`, only when `event.model.providerID` is `zygo`. The receiver rule of T§7.2 does not change: `event.model.id` equal to `ZYGO_MAIN_ROLE` runs `session-start`; each other case runs `session-start --event subagent`. A non-empty reply is pushed as `event.system.push({ type: "text", text })`.
+
+OpenCode 2 does not call this hook for a title request or a compaction request (`PR` §3 item 8). The plugin registers no `title` hook: a title request gets no zygo text.
+
+**6.4.7 Compaction.** `ctx.session.hook("compaction")` runs `zygo hook pre-compact`; a non-empty reply is pushed to `event.system` as a text block.
+
+**6.4.8 The mail line (author).** `ctx.session.hook("prompt")`, only for a member and a session that is a top session: send `--event message` with `{ sessionID }` and wait. For a non-empty reply line the plugin calls `ctx.session.synthetic({ sessionID, text: <line>, description: "zygo mail" })` and then queues `--event message-seen`.
+
+Reason: of the three ways of `PR` §2 C, only the synthetic message is saved in the conversation, is not the user's own text, and is outside the system blocks. Those are the three properties that M§7.2 gives the line. The hook command keeps its check that the session is the member's main session.
+
+**6.4.9 The plugin file of a delivered §15 plugin.** The store part keeps its name, `opencode/plugin.js` (`crates/zygo-plugins/src/check.rs:192-193`). The launcher copies it byte for byte to `<session folder>/plugins/plugin-<plugin>/index.js` and names the folder in `plugins`. The file must be an OpenCode V2 plugin. A V1 file does not load; OpenCode shows "Plugin failed" and the other plugins run (`PR` §2 C). zygo does not convert and does not check the file.
+
+### 6.5 Minimum version (P5-38)
+
+- `min_version` becomes `2.4.3`; `max_version` becomes `None`. The refusal of 2.0 and later ends.
+- **Refusal of 1.x (author).** The descriptor gets a field `refuse_below: Option<&str>`, `Some("2.0.0")` for OpenCode and `None` for each other client. A detected version below it stops the launch with exit 1 before any session file, with the line `zygo: OpenCode <v> is not supported; zygo supports OpenCode 2.4.3 or later`. Reason: a 1.x client does not load the V2 plugin, so a session would run with no guard.
+- A version from 2.0.0 up to 2.4.3, and an unknown version, start as before (the minimum rule of `docs/premises.md:3`).
+- `zygo doctor` (`crates/zygo/src/cmd/doctor.rs:202-221`): a version below `refuse_below` prints `agent opencode: <v> (minimum 2.4.3; not supported)`. The other lines do not change in form.
+- `docs/conformance/opencode.toml` gets `version = "2.4.3"` and each grade again, from the tests of P5-34 to P5-37. A-15.3 becomes `met`. A grade that falls gets its reason in the file.
+- `docs/premises.md`: the header gets the new minimum, and each row of `PR` §4 "For P5-38" item 2 is recorded again from `fixtures/opencode-v2/`. POC2 is recorded as failed, with a note in §8.7 that the preflight covers it (V§6.2.3).
+- Fixtures and scripts: `fixtures/opencode/` (1.x) is deleted and `fixtures/opencode-v2/` is renamed to `fixtures/opencode/`. `scripts/premises/run-opencode-v2.sh` becomes `scripts/premises/run-opencode.sh`; the 1.x scripts `run-opencode.sh` and `run-opencode-oc1.sh` and the 1.x probe files are deleted; `run-all.sh` calls the new script; `live-opencode.sh` is changed for 2.x.
+
+### 6.6 Order of the rows
+
+The roadmap gives P5-34 to P5-37 the one dependency P5-33. This document adds one: P5-37 is before P5-34, because the delivery of V§6.1.4 uses the native keys `plugins` and `skills` **(author)**.
+
+Between the first of these rows and P5-38, OpenCode works with neither version on the branch `phase-5`: the adapter is for 2.x and the launcher still refuses 2.x (V-C6). Thus `phase-5` does not go to `main` between the first of these rows and P5-38 **(author)**.
+
+## 7. Decisions
+
+| Id | Decision | By |
+|---|---|---|
+| V-D1 | zygo supports OpenCode 2.x and drops 1.x; the 2.x refusal stays until P5-38 | operator, 2026-11-30 |
+| V-D2 | The lead quick-edit rule comes to OpenCode with the V2 plugin; no `edit` rule for the lead when quick edit is on | operator, 2026-11-30 |
+| V-D3 | Each client starts with `--standalone`; zygo starts no `serve` | author |
+| V-D4 | `--server`, `service` and `pair` are refused | author |
+| V-D5 | No `OPENCODE_CONFIG_DIR`; plugins and skills by path in the inline config; the user's config folder stays in use | author |
+| V-D6 | The native config shape | author |
+| V-D7 | The preflight refuses a file that disables the provider `zygo` | author |
+| V-D8 | `codemode: false` on each MCP entry that zygo writes; `protocol: "legacy"` on `mcp.servers.zygo` | author |
+| V-D9 | A model or agent pick for the TUI goes into the inline config | author |
+| V-D10 | Capture stays; zygo makes no session id | author |
+| V-D11 | Session kind by K1 to K3; the lead rule and the mail line use it | author |
+| V-D12 | The turn set holds top and child sessions, with the hold | author |
+| V-D13 | The mail line is a synthetic message | author |
+| V-D14 | The receiver rule of the session text stays the model rule; no `title` hook | author |
+| V-D15 | Minimum 2.4.3; a version below 2.0.0 is refused | author |
+| V-D16 | P5-37 before P5-34; `phase-5` waits for P5-38 | author |
+
+Reason for V-D8: the approved texts name the tools as the model sees them (`mail_read` in M§7.2 and M§7.3; `zygo_compact` in §8.1 note N2), and the proxy matches a tool by its name in the request. With Code Mode on, the tools are not in the request tool list (`PR` §3 item 2). `protocol: "legacy"` removes the `server/discover` probe that `zygo mcp` does not answer.
+
+## 8. Alternatives considered and rejected
+
+| Alternative | Reason for rejection |
+|---|---|
+| A private `opencode serve` that zygo starts, and clients with `--server` | zygo must hold a password and stop the server; the agent and MCP lists are not complete before the first prompt (`PR` §2 A item 3). `--standalone` gives the same config with no state |
+| The shared service | It does not get the session's config (`PR` §2 A, inferred), and one service cannot hold the config of two sessions |
+| `OPENCODE_CONFIG_DIR` as today, with a copy or links of the user's folder in the session folder | One more mechanism (links, name collisions, a copy on Windows) for a result that the path keys give with none |
+| `OPENCODE_CONFIG_DIR` as today, and the user's folder not in use | A zygo session would lose the user's agents, skills, plugins and config without a word; 1.x did not do this |
+| The V1 config shape | It works on 2.4.3 with no change, but 8 of its keys are deprecated, and `codemode` and `protocol` were tested in the native shape only. The tests of the inline config are written again in each case |
+| Code Mode on for the zygo tools | The model would not see `mail_read` and the other names as tools; each text that names a tool, and the proxy's tool match, would need a second form |
+| zygo makes the session id (`--session=ses_…`) | The user can start a new session in the TUI, so the plugin must send the main session in each case. Two mechanisms for one fact |
+| Session kind from the `agent` key of the hook event | zygo does not know the mode of a user's own agent; a lead that uses such an agent would have no limit |
+| The mail line in the prompt text | It becomes the user's own saved text |
+| The mail line in the `context` hook | It is in one request only and is not saved; M§7.2 makes it part of the saved turn |
+| The session text receiver from `agent` and `sessionID` | It can remove the known result N33, but it changes T§7.2. Not needed for 2.x; a later row can do it |
+| Keep 1.x support behind a version switch | The operator dropped 1.x |
+| No refusal of 1.x (start as before below the minimum) | A 1.x session would run with no plugin, thus with no guard and no lead limit |
+
+## 9. Files to create or change
+
+| File | Change | Row |
+|---|---|---|
+| `crates/zygo-launch/src/client/opencode/mod.rs` | `inline_config` in the native shape; session folder paths; no `OPENCODE_CONFIG_DIR`; `--standalone`; the refusals; the TUI pick; `NO_AUTO`; the preflight | P5-34, P5-36, P5-37 |
+| `crates/zygo-launch/src/client/opencode/opencode-plugin.js` | Written again as the V2 plugin | P5-35 |
+| `crates/zygo-core/src/client/opencode.rs` | Flag tables; `events_off`; `normalize` names; `env_set`; `lead_quick_edit`; `min_version`, `max_version`, `refuse_below` | P5-35, P5-36, P5-38 |
+| `crates/zygo-core/src/client/mod.rs` and each other descriptor | The field `refuse_below` | P5-38 |
+| `crates/zygo-launch/src/launcher.rs` | `version_refusal` reads `refuse_below`; the two launch refusals of V§6.1.3 come from the adapter's `refusal` | P5-34, P5-38 |
+| `crates/zygo/src/cmd/doctor.rs` | The line for a version below `refuse_below` | P5-38 |
+| `crates/zygo-launch/tests/opencode.rs`, `stub_launch.rs`, `premise.rs`, `plugin_delivery*.rs`; `crates/zygo-core/tests/client*.rs`, `conformance.rs`; `crates/zygo-workspace/tests/args*.rs`; `crates/zygo-hooks/tests/workspace.rs`, `session_text.rs`, `subagent_text.rs`, `shaping_*.rs`; `crates/zygo/tests/usage_doctor.rs` | The tests that pin 1.x, changed with their row | each |
+| `scripts/premises/run-opencode-v2.sh`, `scripts/premises/opencode/` | The premises PV1 to PV5 and the probes of V§11 | P5-34, P5-35 |
+| `fixtures/opencode-v2/`, `fixtures/opencode/` | New fixtures of the premises; the rename of V§6.5 | P5-34, P5-35, P5-38 |
+| `docs/conformance/opencode.toml`, `docs/conformance.md`, `docs/conformance.json`, `docs/premises.md` | V§6.5 | P5-38 |
+| The base specs of V§12 | The text changes, each with its row | each |
+| `CLAUDE.md` | The fixtures line, when the scripts change | P5-38 |
+
+## 10. Left to the builder
+
+- The names and the order of the functions in the plugin and the adapter.
+- How the plugin keeps `pending`, the hold and the turn set.
+- The test names and the fixture file names.
+- How the flag tables are compared with the help files.
+- The order of the rows other than V§6.6.
+
+## 11. Premises
+
+Observed on 2026-11-30 with OpenCode 2.4.3 on Linux, by a probe that is not yet in the premise script (isolated home, `--standalone`). The build adds each to `scripts/premises/run-opencode-v2.sh`, so that a fixture holds it:
+
+- With `OPENCODE_CONFIG_DIR` set, an agent file of the user's `~/.config/opencode/agents/` is not listed and a plugin of the user's `plugins/` folder does not run. Without the variable, the two are in use.
+- The server of `--standalone` listens on `127.0.0.1`; its process has `OPENCODE_PASSWORD`; `GET /api/config`, `/api/provider` and `/api/session` without the password give HTTP 401.
+- A plugin folder in the inline `plugins` list runs, next to the user's own plugin. A skill folder in the inline `skills` list is in `opencode debug config`, and the server watches the folder.
+
+Premises that the build verifies. Each has the action for the two results, so that no row has to ask.
+
+| Id | Premise | Row | When it holds | When it fails |
+|---|---|---|---|---|
+| PV1 | A skill folder named in the inline `skills` list is listed to the model, as a skill of the config folder is (`PR` §2 G) | P5-34 | V§6.1.4 as written | zygo sets `OPENCODE_CONFIG_DIR` to the session folder, as on 1.x, and delivers skills in its `skills/` folder. The user's config folder is then not in use; the preflight does not read it; §8.7 states the limit; V-G4 is recorded as not met |
+| PV2 | A project config with `enabled_providers` that does not hold `zygo` does not disable the provider `zygo` | P5-37 | No more rule | The preflight also refuses such a file (key `enabled_providers`) |
+| PV3 | With the edit permission not denied, the file-edit tools are `edit` and `write`, with the argument keys `filePath` and `newString` that `normalize` maps | P5-35 | No more change | `normalize` maps each observed key. Each observed edit tool that is not `edit` or `write` is a file-edit tool for V§6.4.5 step 3 and a tool with no measure for `role-guard` (L§6.9 input 3) |
+| PV4 | A child's `session.created` event, or its prompt hook, reaches the plugin before the child's first `execute.before` (LQ2) | P5-35 | K1 to K3 as written | The window of K2 goes from 10 s to the time until the child's `session.created` event comes (no time limit), and the note of the result goes into L§12 |
+| PV5 | An interrupted turn and a failed turn send `session.execution.interrupted` and `session.execution.failed` | P5-35 | V§6.4.4 as written | The plugin uses the event names that the run shows. When no event comes for one of the two cases, W§9.1 records the limit: the member stays busy until its next turn ends |
+
+Not verified and not a condition of the build: macOS and Windows (the premise run is Linux only; the tests use the stub agent, A-21.1); the system config and the managed config; a signal in the middle of a turn (PW9 limit); tool output above OpenCode's cut limit (PO4 limit).
+
+LQ2 and LQ3 of L§12 are PV4 and PV3.
+
+## 12. Base-spec changes
+
+Each change is made in the pull request of the row that builds it.
+
+| Place | Change |
+|---|---|
+| §8.2 step 1 and step 5 | `--standalone`; the two refusals |
+| §8.3 | The TUI pick goes into the inline config (V§6.3.2) |
+| §8.7 bullet 1 | `OPENCODE_CONFIG_CONTENT` only; the session folder by path; the preflight files and rules of V§6.2.3 |
+| §8.7 bullet 2 | The native provider keys; `policies` in place of the two provider lists; POC2 fails and the preflight covers it |
+| §8.7 bullets 3 and 4, N33 | `agents`, `agents.title`, `system`, `permissions`; `mcp.servers` with `codemode` and `protocol` |
+| §8.7 bullet 5 | The plugin path `plugins/zygo/index.js` and the V2 hook names |
+| §8.1 note N2 | MCP tools are in the request as `<server>_<tool>` because zygo writes `codemode: false` |
+| §15.3 | The plugin file goes to `plugins/plugin-<plugin>/index.js` and must be a V2 plugin |
+| §17 N65 | The new `NO_AUTO` list |
+| AU27, W§9.1 | The rules of V§6.4.3 and V§6.4.4; limits 2, 4 and 8 change |
+| AU3, AU30 | The flag classes of V§6.3.1 |
+| W§8.2 step 7 | The limit of V§6.3.4 |
+| M§7.2 | The synthetic message (V§6.4.8) |
+| T§7.1, T§10 | The hook name; the title request gets no text |
+| O§7.2, O§7.8, O§7.12 | The tool `shell`; the text and the replace form of V§6.4.5 |
+| K§6.1.2 | The descriptor values: `env_set`, `lead_quick_edit`, `refuse_below` |
+| L§6.8, L§6.9, L§12 | `lead_quick_edit` is true for OpenCode; LQ2 and LQ3 results |
+| `docs/premises.md:3` | The minimum 2.4.3 and the refusal below 2.0.0 |
+
+## 13. Acceptance
+
+Each item is a test or a command. `cargo test --workspace --locked --no-fail-fast`, `cargo fmt --all --check` and `sh scripts/check-premises.sh` have zero failures after each row. No test runs a real `opencode`.
+
+P5-37:
+
+1. A test parses the inline config and finds each key of the table in V§6.2.1 with its value, and none of the V1 keys `provider`, `agent`, `command`, `permission`, `plugin`, `small_model`, `enabled_providers`, `disabled_providers`.
+2. A test: with quick edit on, the built-in agent of `main_role` has no `permissions` key; with the limit 0 it has the deny rule; an agent of a role with `writes = false` has the deny rule in the two cases.
+3. Preflight tests: one test for each rule of V§6.2.3 in each of the two shapes gives exit 2 and the line with the file and the key; a file with none of the keys passes.
+
+P5-34:
+
+4. Stub launch tests: the TUI launch has `--standalone` as its first token; `run x` has it directly after `run`; `debug config` has it after `config`; `upgrade` has none; a user's own `--standalone` is not doubled.
+5. Stub launch tests: `--server http://x` and the subcommands `service` and `pair` give exit 2 with the lines of V§6.1.3, and no session folder exists after.
+6. A test: the child environment has `OPENCODE_CONFIG_CONTENT` and no `OPENCODE_CONFIG_DIR` from zygo; a user's own `OPENCODE_CONFIG_DIR` reaches the child without change.
+7. A test: after `build`, `plugins/zygo/index.js` exists in the session folder, no `plugins/zygo.js` exists, and the inline `plugins` and `skills` lists hold the absolute paths of each delivered plugin folder and skill folder.
+8. `sh scripts/premises/run-opencode-v2.sh` records PV1 and the three probes of V§11 in `fixtures/opencode-v2/result.json`.
+
+P5-36:
+
+9. A test compares `ARG_FLAGS`, the boolean tables and `STANDALONE` with `fixtures/opencode-v2/help/`.
+10. Tests: a TUI launch with `-m zygo/code` has no `-m` token and the inline `model` `zygo/code`; with `--agent plan` it has no `--agent` token and `default_agent` `plan`; `run -m zygo/code` keeps the tokens.
+11. Tests: `--yolo` gives `--standalone --auto` first for the TUI and `run --standalone --auto` for `run`; `mini` gets no `--auto` and the line.
+12. A test: `events_off` is `false` for each case that was `true` on 1.x.
+
+P5-35:
+
+13. The plugin runs under node in the tests with a stub `ctx`, as the 1.x plugin does today (`crates/zygo-launch/tests/opencode.rs`). Tests for each rule: K1, K2 and K3; the main session; the turn set with a child that ends after its parent; the hold and its 10 s end; the four steps of `execute.before` in order; a `deny` of `role-guard` and of `guard` throws with the reason; `role-guard` is not run for a child session or with an empty `ZYGO_MAIN_ROLE`; the replace form of `execute.after`; the `context` receiver rule; the compaction push; the mail line as one `ctx.session.synthetic` call followed by `message-seen`, and no call for a child session.
+14. A test: `normalize` maps a `shell` payload of `fixtures/opencode-v2/plugin-hooks.json` to `Bash` with `tool_response.stdout`.
+15. A test: the descriptor has `lead_quick_edit` true for OpenCode, and the session text has the sentence of L§6.8 for quick edit on.
+16. `sh scripts/premises/run-opencode-v2.sh` records PV3, PV4 and PV5.
+
+P5-38:
+
+17. Tests: OpenCode `1.19.6` gives exit 1 with the line of V§6.5 and no session file; `2.0.0` and `2.4.3` start; the test `opencode_2_is_refused_before_any_session_file` is gone.
+18. A test: `zygo doctor` prints the lines of V§6.5 for `1.19.6`, `2.1.0` and `2.4.3`.
+19. `cargo test -p zygo-core --test conformance` passes with `version = "2.4.3"` in the grade file, the descriptor and the `docs/premises.md` header (K§6.2.5 item 7); A-15.3 is `met`.
+20. `sh scripts/check-premises.sh` passes; no file is left in a folder `fixtures/opencode-v2/`.
+21. A live run by hand with OpenCode 2.4.3 or later, recorded in the pull request: `zygo opencode` starts the TUI; one prompt gets a reply through the proxy; a lead edit above the limit is refused with the reason; a subagent call runs; `zygo down` ends the member with the conversation saved.
+
+## 14. Risks
+
+- **A later 2.x release changes a surface again.** The plugin API and the native keys are new. The minimum rule lets a later version start; the premise script shows a change when it is run again.
+- **The synthetic mail message in the TUI.** The premise run does not say how the TUI shows it. M§7.2 has no rule for it. The live run of acceptance item 21 shows it.
+- **`serve` and `acp` pass with the session's environment.** They do not take `--standalone`. If one of them starts or uses the shared service, that service keeps the session's config until it stops. The token file path in that config is of an ended session, and the token is not valid after the session ends.
+- **Linux only.** macOS and Windows have no premise run for 2.x.
+- **The branch `phase-5` between the rows** (V§6.6).
+
+## Change log
+
+- 2026-11-30: first version.
