@@ -5,6 +5,8 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { Plugin } from "@opencode/plugin";
 
+// The plugin id; run-opencode-v2.sh makes copies with other ids (a `sed` of this line). Each log line names it.
+const id = "zygo-probe";
 const dir = process.env.N2_OC_LOG;
 const copy = (v) => {
   try {
@@ -17,7 +19,7 @@ function log(hook, data) {
   if (!dir) return;
   try {
     mkdirSync(dir, { recursive: true });
-    appendFileSync(`${dir}/calls.jsonl`, JSON.stringify({ t: Date.now(), hook, data }) + "\n");
+    appendFileSync(`${dir}/calls.jsonl`, JSON.stringify({ t: Date.now(), plugin: id, hook, data }) + "\n");
   } catch {}
 }
 const child = (word) => {
@@ -31,7 +33,7 @@ const child = (word) => {
 const text = (v) => JSON.stringify(v ?? null);
 
 export default Plugin.define({
-  id: "zygo-probe",
+  id,
   async setup(ctx) {
     const delay = Number(process.env.N2_OC_SETUP_DELAY_MS || 0);
     log("setup.start", {
@@ -44,6 +46,8 @@ export default Plugin.define({
       child: child("tracer-v2-child-setup"),
       env: { N2_OC_MARK: process.env.N2_OC_MARK ?? null },
       argv: process.argv.slice(1, 6),
+      pid: process.pid,
+      ppid: process.ppid,
     });
     if (delay > 0) await new Promise((r) => setTimeout(r, delay));
 
