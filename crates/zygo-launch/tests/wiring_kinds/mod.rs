@@ -20,6 +20,8 @@ pub const KINDS: [Launch; 4] = [
 ];
 
 /// The view of the launch of `kind`; `effective_role` is also the `LaunchCtx.effective_role` of that launch.
+/// The caller must use a `SessionConfig` whose `main_role` is `lead`: the `role-guard` gate of the launch compares the
+/// effective role with the main role of the config, not with `main_role` of this view.
 pub fn view(kind: &str) -> SessionView {
     let mut v = SessionView {
         session: "s-n32".into(),
@@ -59,6 +61,9 @@ pub fn view(kind: &str) -> SessionView {
 }
 
 /// The hook names of the `<ZYGO> hook <name>` commands of the stored file `file` of `tests/fixtures/claude_code`.
+/// The set also holds `token` (from `apiKeyHelper`) and `statusline` (from `statusLine`), which are commands of the
+/// settings and not hook declarations. A name is the first word after `hook`: `session-start --event member` gives
+/// `session-start`.
 pub fn hook_names(file: &str) -> BTreeSet<String> {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_code").join(file);
     let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));

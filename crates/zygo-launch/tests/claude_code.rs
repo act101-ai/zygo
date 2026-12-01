@@ -2065,11 +2065,15 @@ fn wiring_goldens_match() {
             assert_eq!(s, fixture(k.file, &c, &cc));
             continue;
         }
+        if k.kind == "member" {
+            assert_eq!(c.view, member_ctx(&fx, true).view);
+        }
         let text = wiring_text(&fx, &c, &cc);
         assert!(!text.contains(&escaped(&fx.root.to_string_lossy())), "{}: holds a path of this machine", k.file);
         assert!(!text.contains(['/', '\\']), "{}: holds a path", k.file);
         if k.kind == "not-lead" {
-            // `Need::Lead` (review focus 37): no effective role and another role give the same wiring.
+            // HC§6.3, `Need::Lead`: the effective role is the main role. No effective role and another role both
+            // fail that need, so they give the same wiring.
             let mut other = kind_ctx(&fx, k.kind);
             other.effective_role = Some("code".into());
             other.view.effective_role = Some("code".into());
@@ -2087,7 +2091,8 @@ fn wiring_goldens_match() {
         .collect();
     let named: BTreeSet<String> = wiring_kinds::KINDS.iter().map(|k| k.file).chain(["settings-passthrough.json"]).map(str::to_string).collect();
     assert_eq!(stored, named);
-    // The gates of `ClaudeCode::hooks`; `trim` is in each kind (review focus 35).
+    // The gates of `ClaudeCode::hooks`. HC§6.3, `Listed::WhenSupported`: a launch writes `trim` into the wiring in
+    // each kind, and the handler decides at each call.
     let base = ["token", "statusline", "guard", "trim", "session-start", "prompt", "pre-compact"];
     let gated: [(&str, &[&str]); 4] = [
         ("lead", &["role-guard", "work"]),
@@ -2102,7 +2107,9 @@ fn wiring_goldens_match() {
     }
 }
 
-#[test] // HC§11 item 3: a missing file and each changed byte fail the compare
+// HC§11 item 3: the compare fails for a missing file, for one changed byte (at the start, in the middle and at the
+// end of the file), for a file with one more line feed and for a file that is cut short.
+#[test]
 fn a_changed_byte_fails_the_wiring_compare() {
     let fx = fx();
     let cc = cc(&fx);
@@ -2126,6 +2133,10 @@ fn a_changed_byte_fails_the_wiring_compare() {
     }
     std::fs::write(&p, format!("{text}\n")).unwrap();
     assert_eq!(settle_wiring(&p, &text, false), differs);
+    for len in [text.len() - 1, text.len() / 2, 0] {
+        std::fs::write(&p, &text.as_bytes()[..len]).unwrap();
+        assert_eq!(settle_wiring(&p, &text, false), differs, "cut to {len}");
+    }
 }
 
 #[test] // HC§11 item 3, HC§6.12: the bless mode writes the file again
@@ -2144,4 +2155,48 @@ fn bless_writes_the_wiring_golden_again() {
     std::fs::remove_file(&p).unwrap();
     assert_eq!(settle_wiring(&p, &text, true), Ok(()));
     assert_eq!(std::fs::read(&p).unwrap(), text.as_bytes());
+}
+
+// HC§6.3, `Listed::WhenSupported`: a session override can turn `results` on later, so the launch writes `trim` also
+// with `results` off. The settings of the `member` launch with `results` off are the stored file of `member`.
+#[test]
+fn results_off_keeps_trim_and_the_member_wiring_bytes() {
+    let fx = fx();
+    let cc = cc(&fx);
+    let mut c = kind_ctx(&fx, "member");
+    c.view.results = false;
+    cc.build(&c).unwrap();
+    let trim = (Some("Bash|Read|Grep|Glob|WebFetch".to_string()), format!("{} hook trim", shell_quote(&cc.zygo)));
+    assert_eq!(hook_commands(&settings(&fx), "PostToolUse")[0], trim);
+    let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_code/settings-member.json");
+    assert_eq!(settle_wiring(&stored, &wiring_text(&fx, &c, &cc), false), Ok(()));
+}
+
+// The gate of `role-guard` (`ClaudeCode::hooks`): `LaunchCtx.effective_role` equals `SessionConfig.main_role`. The
+// main role of each launch kind is `lead`; here it is `plan`. The gate does not read `SessionView.main_role`.
+#[test]
+fn role_guard_is_wired_when_the_effective_role_is_the_main_role_of_the_config() {
+    let fx = fx();
+    let cc = cc(&fx);
+    let role_guard = |config_main: &str, view_main: &str, effective: Option<&str>| {
+        let mut c = ctx(&fx, "");
+        c.config.main_role = config_main.into();
+        c.view.main_role = view_main.into();
+        c.effective_role = effective.map(str::to_string);
+        c.view.effective_role = c.effective_role.clone();
+        cc.build(&c).unwrap();
+        let pre = hook_commands(&settings(&fx), "PreToolUse");
+        let found: Vec<_> = pre.iter().filter(|(_, command)| command.ends_with(" hook role-guard")).collect();
+        assert!(found.len() <= 1, "{pre:?}");
+        assert!(found.iter().all(|(matcher, _)| matcher.as_deref() == Some("Edit|Write|NotebookEdit")), "{pre:?}");
+        !found.is_empty()
+    };
+    assert!(role_guard("plan", "plan", Some("plan")));
+    assert!(!role_guard("plan", "plan", Some("lead")));
+    // No effective role is not the main role: no `role-guard`.
+    assert!(!role_guard("plan", "plan", None));
+    // The view names another main role than the config: the config value decides.
+    assert!(role_guard("plan", "lead", Some("plan")));
+    assert!(!role_guard("lead", "plan", Some("plan")));
+    assert!(!role_guard("plan", "lead", Some("lead")));
 }
