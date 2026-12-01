@@ -40,13 +40,14 @@
 #   default tmux server is never called. The server, every agent and helper process and the private
 #   folder are removed on every exit.
 # - --en1: the script starts itself again in a namespace of its own (unshare -rnm, then unshare -U back to the
-#   caller's uid and gid): a network with the loopback device only, and empty tmpfs folders over
-#   /run/systemd/resolve and /run/nscd, so no request and no name lookup leaves the machine. It refuses to run when
-#   it finds a route or a resolver socket there. Claude Code and zygo run under env -i with a temporary HOME,
+#   caller's uid and gid): a network with the loopback device only, empty tmpfs folders over /run/systemd/resolve
+#   and /run/nscd, and /dev/null over the avahi and D-Bus system sockets (EN1_SOCKS). It refuses to run when it
+#   finds a route, a network device other than lo or one of those sockets there. The tmux server, the pane
+#   (zygo claude, Claude Code) and every zygo call of the checks run under env -i with a temporary HOME, TMPDIR,
 #   CLAUDE_CONFIG_DIR and XDG folders in the scratch folder, the dummy key and the mock upstream of lib.sh: no login
-#   is read, and nothing under the real HOME is written. The git repository, its linked worktree, the workspace
-#   state, the mail and the session folders are in the scratch folder. Every process whose working folder is in
-#   the run folder is ended on every exit.
+#   is read. The version checks, git, the mock and the helpers run in the caller's environment. The git
+#   repository, its linked worktree, the workspace state, the mail and the session folders are in the scratch
+#   folder. Every process whose working folder is the run folder or under it is ended on every exit.
 case "$#:${1:-}" in
   1:--pm) MODE=pm ;;
   1:--m12) MODE=m12 ;;
@@ -125,20 +126,27 @@ fi
 # --en1 isolation gate (before lib.sh and before any program): the run needs a namespace with the loopback
 # device only. EN1_NS=1 marks the second start, inside it; the check below runs then, and also when a caller
 # sets EN1_NS=1 by hand. It reads files only and makes no lookup.
-# en1_open: 0 when a route of the outside network or a resolver socket is seen (or the route table is unreadable)
+# EN1_SOCKS: the local sockets that can make a name lookup or reach a service outside the namespace: the
+# systemd-resolved socket, the nscd socket, the avahi socket, the D-Bus system bus. The second start hides each
+# (a tmpfs over the folders of the first two, /dev/null bound over the other two, when present).
+EN1_SOCKS="/run/systemd/resolve/io.systemd.Resolve /run/nscd/socket /run/avahi-daemon/socket /run/dbus/system_bus_socket"
+# en1_open: 0 when a route, a network device other than lo or a socket of EN1_SOCKS is seen (or a table of the
+# network is unreadable)
 en1_open() {
-  [ -r /proc/net/route ] || return 0
+  [ -r /proc/net/route ] && [ -r /proc/net/dev ] || return 0
   [ "$(sed 1d /proc/net/route | grep -c .)" -eq 0 ] || return 0
   [ ! -r /proc/net/ipv6_route ] || ! awk '$10 != "lo"' /proc/net/ipv6_route | grep -q . || return 0
-  [ -e /run/systemd/resolve/io.systemd.Resolve ] || [ -e /run/nscd/socket ]
+  [ "$(sed 1,2d /proc/net/dev | sed 's/:.*//; s/^ *//' | grep -vxc lo)" -eq 0 ] || return 0
+  for _s in $EN1_SOCKS; do [ ! -S "$_s" ] || return 0; done
+  return 1
 }
 if [ "$MODE" = en1 ]; then
   if [ "${EN1_NS:-}" != 1 ]; then
     { [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null; } || { echo "live: --en1 needs Linux and unshare (a loopback-only network)"; exit 1; }
     _self="$(cd "$(dirname "$0")" && pwd)/live-mail.sh"
-    exec unshare -rnm sh -c 'ip link set lo up && mount -t tmpfs none /run/systemd/resolve; [ ! -d /run/nscd ] || mount -t tmpfs none /run/nscd; exec unshare -U --map-user="$1" --map-group="$2" env EN1_NS=1 sh "$3" --en1' en1 "$(id -u)" "$(id -g)" "$_self"
+    exec unshare -rnm sh -c 'ip link set lo up && mount -t tmpfs none /run/systemd/resolve; [ ! -d /run/nscd ] || mount -t tmpfs none /run/nscd; for _s in /run/avahi-daemon/socket /run/dbus/system_bus_socket; do [ ! -e "$_s" ] || mount --bind /dev/null "$_s"; done; exec unshare -U --map-user="$1" --map-group="$2" env EN1_NS=1 sh "$3" --en1' en1 "$(id -u)" "$(id -g)" "$_self"
   fi
-  if en1_open; then echo "live: --en1 found an outside network or a resolver socket; it runs only in its own namespace"; exit 1; fi
+  if en1_open; then echo "live: --en1 found an outside network, a network device other than lo or a socket of $EN1_SOCKS; it runs only in its own namespace"; exit 1; fi
   N2_AGENTS=claude   # lib.sh: this run needs Claude Code only
 fi
 . "$(dirname "$0")/lib.sh"
@@ -148,9 +156,10 @@ live_traps
 set +e   # a failed command is a result here; every wait and every test handles its own status
 ZP_PRIV="" SOCK="" TMUX_BIN="" BASE="" STARTED=0 C="" SP="" name="" CCD="" U=""
 tm() { LC_ALL=C "$TMUX_BIN" -S "$SOCK" -f /dev/null "$@"; }
-# run_procs <folder> [<argv words>]: the ids of the processes (not this shell) whose working folder is in <folder>
-# or whose arguments name it; with <argv words>, only those whose arguments after the program are these words and
-# whose program is named zygo (Linux /proc; read only).
+# run_procs <folder> [<argv words>]: the ids of the processes (not this shell) whose working folder is <folder> or
+# a folder under it (a path boundary: <folder>-x is not under <folder>); the arguments of a process alone never
+# select it. With <argv words>, only those whose program is named zygo and whose arguments after the program are
+# these words (Linux /proc; read only).
 run_procs() {
   python3 -I - "$$" "$@" <<'PY'
 import os, sys
@@ -164,11 +173,9 @@ for p in os.listdir("/proc"):
         cwd = os.path.realpath(os.readlink("/proc/%s/cwd" % p))
     except OSError:
         continue
-    inside = cwd == top or cwd.startswith(top + "/")
-    if want:
-        if inside and argv and os.path.basename(argv[0]) == "zygo" and argv[1:] == want:
-            print(p)
-    elif inside or any(top in a for a in argv):
+    if not (cwd == top or cwd.startswith(top + "/")):
+        continue
+    if not want or (argv and os.path.basename(argv[0]) == "zygo" and argv[1:] == want):
         print(p)
 PY
 }
@@ -207,6 +214,7 @@ if [ "$MODE" = en1 ]; then
   agent_ok "$LIVE_CC_VER" "$PIN_CC" || {
     echo "live: claude is $(agent_show "$_v"); the minimum is $PIN_CC (docs/premises.md); put a version at or above it first on PATH"; exit 1; }
   LIVE_VER=$LIVE_CC_VER LIVE_OC_VER="not used"
+  case "$ZYGO_BIN" in /*) ;; *) echo "live: ZYGO_BIN is not an absolute path; set ZYGO_BIN=<absolute path of the zygo program>"; exit 1 ;; esac
   { [ -f "$ZYGO_BIN" ] && [ -x "$ZYGO_BIN" ]; } || { echo "live: ZYGO_BIN is not an executable file; build zygo or set ZYGO_BIN"; exit 1; }
   command -v git >/dev/null || { echo "live: git is not on PATH"; exit 1; }
 else
@@ -489,11 +497,11 @@ T
 }
 
 # --- EN1 and LC_EN: a direct member (E§11 step 10) and the background watch of an idle agent (E§12) ----------
-# en_words: the NAME=value words of the environment of every program of the run: the run's HOME, config and XDG
-# folders, the run's zygo first on PATH, the dummy key of the mock; no TMUX, no ZYGO_* of a member. No value holds a
-# space or a quote (checked before the run), so the words split on blanks.
+# en_words: the NAME=value words of the environment of the tmux server, the pane and every zygo call of the run: the
+# run's HOME, config, XDG and temporary folders, the run's zygo first on PATH, the dummy key of the mock; no TMUX, no
+# ZYGO_* of a member. No value holds a space or a quote (checked before the run), so the words split on blanks.
 en_words() {
-  echo PATH="$RUN/zbin:$TOOL_PATH" HOME="$H" CLAUDE_CONFIG_DIR="$H/.claude" XDG_CONFIG_HOME="$H/.config" \
+  echo PATH="$RUN/zbin:$TOOL_PATH" HOME="$H" TMPDIR="$H/tmp" CLAUDE_CONFIG_DIR="$H/.claude" XDG_CONFIG_HOME="$H/.config" \
     XDG_DATA_HOME="$H/.local/share" XDG_CACHE_HOME="$H/.cache" XDG_STATE_HOME="$H/.local/state" TERM=xterm-256color \
     LANG=C.UTF-8 USER="$U" LOGNAME="$U" DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_CONFIG="$RUN/zygo.toml" \
@@ -517,13 +525,31 @@ for f in glob.glob(os.path.join(sys.argv[1], "[0-9]*.json")):
 print(n)
 PY
 }
-# first_main_after <count>: yes when the last message of the first main-loop request after <count> of them holds
-# tracer-en1-mail or zygo mail watch, else no
-first_main_after() {
-  python3 -I - "$RUN/rec" "$1" <<'PY'
-import glob, json, os, sys
-k, mark = 0, int(sys.argv[2])
-for f in sorted(glob.glob(os.path.join(sys.argv[1], "[0-9]*.json"))):
+EN1_TOOL=toolu_en1_00_bash   # the tool-use id of the watch call (steps.py: toolu_<prefix>_<step>_<tool>)
+hooks_n() { ls "$HK" 2>/dev/null | grep -Ec '^[0-9]+-.*\.json$'; }   # the count of saved hook inputs
+# en1_cause <hook inputs at the mark> <main-loop requests at the mark>: JSON {hook, req, last}, each yes or no: a
+# UserPromptSubmit input of the main loop saved after the mark, the first main-loop request after the mark (any
+# message), and that request's last message hold Claude Code's task notification of the watch call: the words
+# <task-notification>, <tool-use-id>EN1_TOOL</tool-use-id> and <status>completed</status>.
+en1_cause() {
+  python3 -I - "$HK" "$RUN/rec" "$1" "$2" "$EN1_TOOL" <<'PY'
+import glob, json, os, re, sys
+hk, rec, hmark, mmark, tool = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
+words = ["<task-notification>", "<tool-use-id>%s</tool-use-id>" % tool, "<status>completed</status>"]
+holds = lambda s: all(w in s for w in words)
+out = {"hook": "no", "req": "no", "last": "no"}
+for f in sorted(os.listdir(hk)):
+    m = re.match(r"^([0-9]+)-UserPromptSubmit-main\.json$", f)
+    if not m or int(m.group(1)) <= hmark:
+        continue
+    try:
+        p = json.load(open(os.path.join(hk, f))).get("prompt")
+    except (OSError, ValueError, AttributeError):
+        continue
+    if isinstance(p, str) and holds(p):
+        out["hook"] = "yes"
+k = 0
+for f in sorted(glob.glob(os.path.join(rec, "[0-9]*.json"))):
     try:
         r = json.load(open(f))
     except (OSError, ValueError):
@@ -532,11 +558,15 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "[0-9]*.json"))):
     if not (isinstance(b, dict) and b.get("tools") and "x-claude-code-agent-id" not in h and "x-claude-code-compaction" not in h):
         continue
     k += 1
-    if k > mark:
-        last = json.dumps((b.get("messages") or [None])[-1], ensure_ascii=False)
-        print("yes" if "tracer-en1-mail" in last or "zygo mail watch" in last else "no")
-        sys.exit()
-print("no")
+    if k > mmark:
+        msgs = b.get("messages") or [None]
+        # the JSON escapes of quotes and new lines undone, so the words match the text of a message
+        texts = json.dumps(msgs, ensure_ascii=False).replace("\\\"", "\"").replace("\\n", "\n")
+        out["req"] = "yes" if holds(texts) else "no"
+        last = json.dumps(msgs[-1], ensure_ascii=False).replace("\\\"", "\"").replace("\\n", "\n")
+        out["last"] = "yes" if holds(last) else "no"
+        break
+print(json.dumps(out))
 PY
 }
 mains_gt() { [ "$(main_reqs)" -gt "$1" ]; }
@@ -554,6 +584,7 @@ part_en() {
   ALL_1="EN1:1.1 EN1:1.2 EN1:1.3"
   U=$(id -un)
   live_run en1
+  mkdir -p "$H/tmp"   # TMPDIR of the run (en_words)
   W="$RUN/wt-en"
   _g() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git "$@"; }
   _g -C "$R" rev-parse -q --verify HEAD >/dev/null || _g -C "$R" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
@@ -584,7 +615,8 @@ PY
   # The pane command: the words of en_env, each single-quoted (no value holds a quote or a space: checked above).
   _w=""; for _x in $(en_words); do _w="$_w '$_x'"; done
   echo "cd '$W' && exec env -i$_w zygo claude" >"$RUN/pane-zen.sh"
-  if ! tm new-session -d -s zen -x 200 -y 50 -c "$W" -- /bin/sh "$RUN/pane-zen.sh"; then
+  # The private tmux server starts in the environment of en_words too (not the caller's).
+  if ! en_env "$TMUX_BIN" -S "$SOCK" -f /dev/null new-session -d -s zen -x 200 -y 50 -c "$W" -- /bin/sh "$RUN/pane-zen.sh"; then
     rest "tmux did not start the pane" $ALL_L $ALL_1; return
   fi
   CCPID=$(tm display-message -p -t "=zen:" '#{pane_pid}'); CCS=zen
@@ -653,15 +685,19 @@ PY
     rest "1.2 failed: the agent did not start the background watch and go idle" EN1:1.3
     pane_end zen "$CCPID"; return
   fi
-  mk=$(main_reqs); sk=$(nhook "$HK" Stop-main); uk=$(nhook "$HK" UserPromptSubmit-main)
+  mk=$(main_reqs); sk=$(nhook "$HK" Stop-main); uk=$(nhook "$HK" UserPromptSubmit-main); hk=$(hooks_n)
   o=$(printf 'tracer-en1 body\n' | en_main mail send "$NM" --subject tracer-en1-mail - 2>&1); rc=$?
   g=1; wait_for 120 watch_gone && g=0
   m=1; wait_for 120 mains_gt "$mk" && m=0
   s=1; [ "$m" -eq 0 ] && wait_for 120 stops_gt "$sk" && s=0
-  t=1; [ "$g" -eq 0 ] && [ "$m" -eq 0 ] && [ "$s" -eq 0 ] && t=0
-  sub EN1 1.3 $t "after the send, within 120 s, with no key typed after tracer-en1 go: the watch process ended: $(yn $g); a new main-loop request: $(yn $m); then a new Stop input: $(yn $s)"
-  note EN1 1.4 "the last message of the first new main-loop request holds tracer-en1-mail or zygo mail watch: $(first_main_after "$mk"); UserPromptSubmit inputs after the mark: $(($(nhook "$HK" UserPromptSubmit-main) - uk))"
-  note EN1 1.5 "send: exit $rc; $(printf '%s' "$o" | sed -n 1p | sed "s#$KM#KEY#g")"
+  # The cause: Claude Code's task notification of the watch call (its tool-use id), status completed
+  cz=$(en1_cause "$hk" "$mk")
+  ch=$(jv "$cz" .hook no); cr=$(jv "$cz" .req no); cl=$(jv "$cz" .last no)
+  c=1; { [ "$ch" = yes ] || [ "$cr" = yes ]; } && c=0
+  t=1; [ "$g" -eq 0 ] && [ "$m" -eq 0 ] && [ "$s" -eq 0 ] && [ "$c" -eq 0 ] && t=0
+  sub EN1 1.3 $t "after the send, within 120 s, with no key typed after tracer-en1 go: the watch process ended: $(yn $g); a new main-loop request: $(yn $m); then a new Stop input: $(yn $s); the cause, a task-notification of the watch call ($EN1_TOOL) with status completed: in a UserPromptSubmit prompt after the send: $ch; in the first new main-loop request: $cr"
+  note EN1 1.4 "the last message of the first new main-loop request holds that task-notification: $cl; UserPromptSubmit inputs after the send: $(($(nhook "$HK" UserPromptSubmit-main) - uk))"
+  note EN1 1.5 "send: exit $rc; $(printf '%s' "$o" | sed -n 1p | sed "s#$KM#KEY#g; s#^sent [0-9A-HJKMNP-TV-Z]\{26\} #sent MSGID #")"
   pane_end zen "$CCPID"
 }
 
