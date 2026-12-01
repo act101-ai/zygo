@@ -292,10 +292,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | EN-6 | The mail sync guard of an enlisted state: the remote-send line, the tests of E§11 step 9 | — | DONE | implementation | P5-40; #350, b79dbdc7; Acceptance 19 passed, 0 failed |
 | HC-10 | Usage store table `tool_calls`: schema, insert, prune, read of the call figures | — | DONE | judgment | P5-27; #351, 8b96bdaa; Acceptance 22 passed, 0 failed |
 | FM-18 | Work-item source registry `SOURCES` | — | DONE | mechanical | P5-22; #349, 490d11e3; Acceptance 5 + 30 passed, 0 failed |
-| FM-19 | Shaper names and runner registry: `SHAPERS`, `Shaper::ALL`, `RUNNERS` | — | IN-PROGRESS | implementation | P5-23; .worktrees/phase5/FM-19; phase-5--FM-19 |
+| FM-19 | Shaper names and runner registry: `SHAPERS`, `Shaper::ALL`, `RUNNERS` | — | DONE | implementation | P5-23; #353, c493c2b9; Acceptance 830 passed, 0 failed |
 | FM-20 | Proxy stage registry `STAGES`, with the stage order test | — | IN-PROGRESS | judgment | P5-24; .worktrees/phase5/FM-20; phase-5--FM-20 |
 | FM-21 | Dialect translator registry `TRANSLATORS` | — | IN-PROGRESS | implementation | P5-24; .worktrees/phase5/FM-21; phase-5--FM-21 |
-| NP-1 | Navigation follows the delivered navigation plugin: `NAV_PLUGINS`, `navigation_plugin` in the delivery and in the view, the sentence with the plugin name, the navigation call of an `act101` server; base-spec §8.6, §10.5, §15.4, O12, item 19a | EN-1 | TODO | implementation | P5-44 |
+| NP-1 | Navigation follows the delivered navigation plugin: `NAV_PLUGINS`, `navigation_plugin` in the delivery and in the view, the sentence with the plugin name, the navigation call of an `act101` server; base-spec §8.6, §10.5, §15.4, O12, item 19a | EN-1 | IN-PROGRESS | implementation | P5-44; .worktrees/phase5/NP-1; phase-5--NP-1 |
 | EN-2 | Premise EN1 and the live check of enlistment: measurement and records | WS-3 | TODO | implementation | P5-40 |
 | EN-7 | The verbs with direct members: `up`, `down`, repair sweep, `ls`, `workspace`, `forget`, `ws name` (E§11 step 8) | EN-1 | TODO | judgment | P5-40 |
 | HC-6 | Module data registry: `Module`, `ModuleSpec`, six descriptors, `order::TOOLS`, `order::VERBS`, `module::tools`, uniqueness, `compile_fail` blocks | HC-5 | TODO | judgment | P5-15 |
