@@ -96,6 +96,72 @@ mod unix {
         assert_eq!((m[0].body.as_str(), m[0].subject.as_str()), ("from stdin", ""));
     }
 
+    /// Writes `bin/tmux` again as a stub that records each call in `<root>/tmux-calls` and fails; returns that path.
+    fn rec_tmux(h: &Harness) -> PathBuf {
+        let calls = h.root().join("tmux-calls");
+        let t = h.bin.join("tmux");
+        std::fs::write(&t, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 1\n", calls.display())).unwrap();
+        std::fs::set_permissions(&t, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        crate::common::workspace::ready_exe(&t);
+        // The `--version` call of `ready_exe` wrote one line.
+        let _ = std::fs::remove_file(&calls);
+        calls
+    }
+
+    /// The workspace `WS_ID` with `elena` (`KEY`, a direct member, session `s1`) and `bob` (`KEY2`, a pane member).
+    fn ws_direct(h: &Harness) -> Workspace {
+        h.seed(WS_ID, &mut |w| {
+            for (k, n, direct) in [(KEY, "elena", true), (KEY2, "bob", false)] {
+                w.members.insert(
+                    k.to_string(),
+                    MemberRecord { name: Some(n.to_string()), direct, ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) },
+                );
+            }
+            w.members.get_mut(KEY).unwrap().zygo_session = Some("s1".into());
+        })
+    }
+
+    /// Makes the session `s1` live and idle: `token`, a held `pid` lock (it lasts as long as the returned file), an
+    /// `activity.json` that is not busy, and a proxy status with no request state (AU26 rule 3 skipped). A wake of a
+    /// member of `s1` without the direct check would then go to tmux.
+    fn live_idle_s1(h: &Harness) -> std::fs::File {
+        let d = h.paths.sessions_dir.join("s1");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("token"), "t").unwrap();
+        std::fs::write(d.join("activity.json"), r#"{"version":1,"busy":false}"#).unwrap();
+        std::fs::write(d.join("url"), format!("http://127.0.0.1:{}/", crate::e2e::old_status_server("s1"))).unwrap();
+        let pid = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.join("pid")).unwrap();
+        fs4::FileExt::try_lock(&pid).unwrap();
+        pid
+    }
+
+    #[test] // E§5.7, E§11 step 7
+    fn enlist_cli_send_line_says_no_wake_for_a_direct_member() {
+        let h = Harness::no_tmux();
+        ws_direct(&h);
+        let _live = live_idle_s1(&h);
+        let calls = rec_tmux(&h);
+        let o = run_in(&h, &["mail", "send", "elena", "--subject", "s", "-"], &[], b"b");
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+        let m = store::read(&dir(&h), KEY, 10).unwrap();
+        assert_eq!(m.len(), 1);
+        assert_eq!(out(&o), format!("sent {} to elena (no pane: zygo cannot wake it; it reads at its turn end or its next prompt)\n", m[0].id));
+        // E§13 item 5: no tmux call.
+        assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
+    }
+
+    #[test] // E§5.7, E§11 step 7
+    fn enlist_cli_send_line_for_a_pane_member_is_as_before() {
+        let h = Harness::no_tmux();
+        ws_direct(&h);
+        rec_tmux(&h);
+        let o = run_in(&h, &["mail", "send", "bob", "--subject", "s", "-"], &[], b"b");
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+        let m = store::read(&dir(&h), KEY2, 10).unwrap();
+        assert_eq!(m.len(), 1);
+        assert_eq!(out(&o), format!("sent {} to bob\n", m[0].id));
+    }
+
     #[test]
     fn send_as_member_when_zygo_pane_is_set() {
         let h = Harness::no_tmux();

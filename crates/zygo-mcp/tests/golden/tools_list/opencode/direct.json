@@ -180,7 +180,7 @@
     },
     {
       "name": "mail_send",
-      "description": "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. zygo cannot wake you; you get mail before your turn ends and at your next prompt.",
+      "description": "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. Do not poll in a loop.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -204,7 +204,7 @@
     },
     {
       "name": "mail_read",
-      "description": "Read your new mail, oldest first: at most max messages (default 10). The messages returned are marked read. zygo cannot wake you; you get mail before your turn ends and at your next prompt.",
+      "description": "Read your new mail, oldest first: at most max messages (default 10). The messages returned are marked read. Do not poll in a loop.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -218,7 +218,7 @@
     },
     {
       "name": "mail_list",
-      "description": "Show the count and the subjects of your unread mail, and the current members of this workspace, without marking anything read. zygo cannot wake you; you get mail before your turn ends and at your next prompt.",
+      "description": "Show the count and the subjects of your unread mail, and the current members of this workspace, without marking anything read. Do not poll in a loop.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false
