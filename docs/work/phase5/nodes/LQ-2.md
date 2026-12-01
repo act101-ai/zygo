@@ -7,6 +7,18 @@
 **Acceptance:** `cargo test -p zygo -p zygo-plugins --locked` → zero failures in the two crates (the target `slash_parity` and the `zygo-plugins` suite among them), and the target `lead_edit_reset` runs 5 tests or more (0 tests is a fail) and all pass, through the binary with the prompt hook and the guard hook: item 1 (60 lines in 6 files, the limits 40 and 5: refused, then the reset, then permitted, 40 new lines permitted, 41 refused with T1 and the number 41); item 3 (two worktrees of one session); item 5 (`zygo lead-edit reset` with and without `ZYGO_SESSION_DIR`: exit 2, the line of L§6.11, no file); item 6 (each row of the reply table; no file for the two "nothing to reset" cases and the failure case); item 7 (the command file has `disable-model-invocation: true`, and the prompt hook blocks the typed line); `slash_parity` passes with the row of the verb and its exception; the snapshot test of the embedded plugin passes with the one line of the `zygo-cli` skill; `embedded_files_match_the_goldens`, `verb_help_matches_the_golden` and `cli_help_matches_the_golden` pass with the files written again
 **Premises:** a stored golden of HC-3 or HC-4 changes by the new verb (the entry `lead-edit` of `VERB_SPECS` makes a command file at `crates/zygo-plugins/src/embedded.rs:33` and a line of `zygo help` at `crates/zygo/src/cmd/help.rs:86`; its `Cmd` variant makes a line of `zygo --help`): written again with `ZYGO_BLESS=1`. A stored file that the new verb does not touch differs → the node corrects the code and does not write that file again. The executor cannot run `cargo test` → the default is that the node is not done.
 
+## Test logic edits
+
+- literals crates/zygo-hooks/src/prompt.rs: +"/repo" x2, +"/zygo:lead-edit reset" x1, +"/zygo:status" x2, +"cwd" x2, +"late" x1, +"lead-edit did not finish within the hook bound; type it again" x1, +"none" x2, +"zygo lead-edit" x1, +"{out}" x1, +0 x2, +1 x2, +100 x1 — two new tests: the timeout reply of `lead-edit` (L§6.11) and the `cwd` of the hook input on the verb thread (plan D-a)
+- literals crates/zygo-plugins/tests/snapshot.rs: +"/zygo:lead-edit reset" x1, +"do not run `zygo lead-edit`" x1, +"only the user types it" x1, +"{reset:?}" x1, +"{}" x1, +0 x3, +1 x1, +20 x2, +22 x1, -19 x2, -21 x1 — the new verb: 20 verbs and 20 command files, 22 embedded files (20 commands, the manifest, the skill); the one skill line of L§6.11
+- literals crates/zygo/tests/cli_surface.rs: +"lead-edit" x2, +"reset" x1, +20 x1, -19 x1 — the new verb entry `lead-edit reset` at index 19
+- literals crates/zygo/tests/definition_hooks.rs: +20 x2, -19 x2 — the verb count 19 → 20 (D26)
+- literals crates/zygo/tests/slash_parity.rs: +"" x2, +"lead edit is off for this session; nothing to reset" x1, +"lead-edit reset" x2, +"lead-edit" x1, +"lead-edit-base.json" x1, +"zygo lead-edit: type /zygo:lead-edit reset in the session\n" x1, +2 x2 — `lead-edit` in `NOT_IN_SAME` and the new test `lead_edit_slash_form_only` (the exception to §17.1, L§6.11 "Who can reset")
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/lead-edit.md — a new stored file for the new verb, written with `ZYGO_BLESS=1`
+- fixture crates/zygo-plugins/tests/golden/embedded/skills/zygo-cli/SKILL.md — the one skill line of L§6.11, written with `ZYGO_BLESS=1`
+- fixture crates/zygo/tests/golden/help/cli-help.txt — the `lead-edit` line of `zygo --help`, written with `ZYGO_BLESS=1`
+- fixture crates/zygo/tests/golden/help/verb-help.txt — the `lead-edit reset` line of `zygo help`, written with `ZYGO_BLESS=1`
+
 ## Plan
 
 Parent: 079cffc47a13764ed96df53d5b88a78a48850c03. The lead accepted the plan decisions D-a to D-n as recommended (D-k is D26 of `decisions.md`).
