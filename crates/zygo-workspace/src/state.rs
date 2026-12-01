@@ -747,16 +747,26 @@ impl Store {
         self.live_key(ws, true)
     }
 
+    /// The keys of the direct records (members with no pane) whose launcher is live, in key order (E§11 step 1). The
+    /// live rule is the one of [`Store::live_launcher`].
+    pub fn live_direct(&self, ws: &Workspace) -> Vec<String> {
+        ws.members.iter().filter(|(_, m)| m.direct && self.launcher_live(m)).map(|(key, _)| key.clone()).collect()
+    }
+
     fn live_key(&self, ws: &Workspace, direct: bool) -> Option<String> {
+        ws.members.iter().filter(|(_, m)| direct || !m.direct).find(|(_, m)| self.launcher_live(m)).map(|(key, _)| key.clone())
+    }
+
+    /// The live rule of one record: its `zygo_session` or its `pending.zygo_session` passes `valid_session_id` and
+    /// names a live session directory. A store whose id is not valid looks up nothing.
+    fn launcher_live(&self, m: &MemberRecord) -> bool {
         if !valid_ws_id(&self.id) {
-            return None;
+            return false;
         }
         let live = |id: &str| valid_session_id(id) && session_dir::live(&self.sessions_dir.join(id));
-        ws.members.iter().filter(|(_, m)| direct || !m.direct).find_map(|(key, m)| {
-            let committed = m.zygo_session.as_deref();
-            let pending = m.pending.as_ref().map(|p| p.zygo_session.as_str());
-            committed.into_iter().chain(pending).any(live).then(|| key.clone())
-        })
+        let committed = m.zygo_session.as_deref();
+        let pending = m.pending.as_ref().map(|p| p.zygo_session.as_str());
+        committed.into_iter().chain(pending).any(live)
     }
 
     /// The live session folder of a member (D14): `sessions/<pending.zygo_session>` when live, else
