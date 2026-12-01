@@ -1070,6 +1070,49 @@ pub(crate) fn hand_start(
     }))
 }
 
+/// What the direct start (E§5.1 step 3) gives a launch that is not a pane member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Direct {
+    /// No git repository (E AU15): a plain launch, with no line.
+    Plain,
+    /// A plain launch after this line (E§8).
+    PlainSaid(String),
+    /// A direct member of the workspace of this checkout.
+    Enlist(zygo_workspace::enlist::Found),
+    /// Print this line, exit 1, start nothing (`--name`, E§8).
+    Stop(String),
+}
+
+/// E§8: the outcome of a failed checkout lookup. Code 2 (no git repository): a plain launch with no line, or with
+/// `--name` the line `NAME_NEEDS_REPO`. Each other failure (git not found, a git call that fails or passes its bound):
+/// `zygo: this session is not in the workspace: <reason>` (escaped, C6) and a plain launch, or with `--name` the same
+/// line with `; nothing started`.
+pub(crate) fn direct_failure(e: &up::Exit, named: bool) -> Direct {
+    if e.code == 2 {
+        return if named { Direct::Stop(zygo_workspace::enlist::NAME_NEEDS_REPO.to_string()) } else { Direct::Plain };
+    }
+    let line = format!("zygo: this session is not in the workspace: {}", zygo_core::esc(&e.message));
+    if named {
+        Direct::Stop(format!("{line}; nothing started"))
+    } else {
+        Direct::PlainSaid(line)
+    }
+}
+
+/// The direct start (E§5.1 step 3, E§5.2): one `find_checkout` at `cwd` with the 5 s bound (E AU2), `git` as the
+/// program of `git worktree list` (the seam of `find_checkout_with`). A checkout gives `Enlist` with `state_seen` when a
+/// state of its workspace exists or cannot be read; a failure gives [`direct_failure`].
+pub(crate) fn direct_start(cwd: &Path, git: &OsStr, paths: &Paths, named: bool) -> Direct {
+    match up::find_checkout_with(cwd, up::GIT_BOUND, git, &paths.workspace_cache_dir()) {
+        Ok((co, _, main_root)) => {
+            let id = zygo_workspace::identity::workspace_id(&co.common_dir);
+            let state_seen = !matches!(Store::open(paths, &id).read(), Ok(None));
+            Direct::Enlist(zygo_workspace::enlist::Found { top: co.top, common_dir: co.common_dir, main_root, state_seen })
+        }
+        Err(e) => direct_failure(&e, named),
+    }
+}
+
 /// `zygo claude` and `zygo opencode` (W§8.4): the hand-start checks, then a v1 launch, the member wrapper, or the
 /// refusal (exit 1). `adapter` makes the adapter for a zygo binary path: a member gets the path by the rule of `ws run`
 /// ([`zygo_binary`], M3 A1); a v1 launch gets `current_exe()` as before. The update check of these verbs runs before
@@ -1095,18 +1138,26 @@ pub(crate) fn launch_hand(
             print_err(&format!("{NAME_NEEDS_PANE}\n"));
             1
         }
-        HandStart::V1Said if named => 1,
-        // Automatic enlistment (E AU1): a launch that is not a pane member is a direct member of the workspace of its
-        // repository; the launcher enlists it (`LaunchOpts.enlist`). Outside a repository it is a plain launch, and a
-        // `--name` there stops the launch (E§8).
+        // Automatic enlistment (E AU1, E§5.1 step 3): a launch that is not a pane member, also after a not-saved line
+        // and with `--name`, is a direct member of the workspace of its repository; the launcher enlists it at the
+        // checkout that the direct start found (`LaunchOpts.enlist_at`). Outside a repository it is a plain launch, and
+        // each other failure prints the line of E§8; with `--name` both stop the launch (E§8).
         HandStart::V1 | HandStart::V1Said => {
-            // E§8: `--name` outside a git repository stops before the launcher starts anything.
-            if named && zygo_workspace::up::find_checkout(&opts.cwd, zygo_workspace::up::GIT_BOUND, &paths.workspace_cache_dir()).is_err() {
-                print_err(&format!("{}\n", zygo_workspace::enlist::NAME_NEEDS_REPO));
-                return 1;
+            if cfg!(unix) {
+                match direct_start(&opts.cwd, OsStr::new("git"), &paths, named) {
+                    Direct::Plain => {}
+                    Direct::PlainSaid(line) => print_err(&format!("{line}\n")),
+                    Direct::Stop(line) => {
+                        print_err(&format!("{line}\n"));
+                        return 1;
+                    }
+                    Direct::Enlist(found) => {
+                        opts.enlist = true;
+                        opts.enlist_name = name;
+                        opts.enlist_at = Some(found);
+                    }
+                }
             }
-            opts.enlist = true;
-            opts.enlist_name = name;
             Launcher::run(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
         }
         HandStart::Member(m) => {
@@ -2185,5 +2236,81 @@ mod tests {
         record_start(&mut r, &saved, &start());
         assert_eq!((r.launch.job.as_deref(), r.launch.definition.as_ref()), (Some("worker"), Some(&p)));
         assert!(r.dropped_flags.is_empty());
+    }
+
+    /// The `Paths` of a scratch home `t`.
+    fn scratch_paths(t: &Path) -> Paths {
+        Paths {
+            config_file: t.join("config.toml"),
+            cache_dir: t.join("cache"),
+            data_dir: t.join("data"),
+            sessions_dir: t.join("cache/sessions"),
+            marketplaces_dir: t.join("cache/marketplaces"),
+            plugin_store: t.join("data/plugins"),
+            approvals_file: t.join("data/approvals.toml"),
+            usage_db: t.join("data/usage.db"),
+        }
+    }
+
+    const NOT_IN: &str = "zygo: this session is not in the workspace: ";
+
+    #[cfg(unix)]
+    #[test] // E§5.1 step 3, E AU15: no repository is a plain launch with no line; a checkout is a direct member
+    fn enlist_direct_start_outside_git_is_plain_with_no_line() {
+        let t = tempfile::tempdir().unwrap();
+        let p = scratch_paths(t.path());
+        let plain = t.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        assert_eq!(direct_start(&plain, OsStr::new("git"), &p, false), Direct::Plain);
+        // E§8: with `--name`, the launch stops.
+        assert_eq!(direct_start(&plain, OsStr::new("git"), &p, true), Direct::Stop(zygo_workspace::enlist::NAME_NEEDS_REPO.to_string()));
+        // A checkout: the found checkout, and no state seen.
+        let repo = t.path().join("app");
+        std::fs::create_dir(&repo).unwrap();
+        let o = std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+        assert!(o.status.success());
+        let repo = repo.canonicalize().unwrap();
+        let Direct::Enlist(f) = direct_start(&repo, OsStr::new("git"), &p, false) else { panic!("not a direct member") };
+        assert_eq!((f.top.clone(), f.main_root.clone(), f.common_dir.clone(), f.state_seen), (repo.clone(), repo.clone(), repo.join(".git"), false));
+    }
+
+    #[cfg(unix)]
+    #[test] // E§8: git that is not found gives the line, and a plain launch
+    fn enlist_direct_start_git_not_found_gives_the_line() {
+        let t = tempfile::tempdir().unwrap();
+        let p = scratch_paths(t.path());
+        let git = t.path().join("no-such-git");
+        assert_eq!(direct_start(t.path(), git.as_os_str(), &p, false), Direct::PlainSaid(format!("{NOT_IN}git not found")));
+    }
+
+    #[cfg(unix)]
+    #[test] // E§8: a git call that fails gives the line with the reason of `find_checkout`
+    fn enlist_direct_start_git_failure_gives_the_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let p = scratch_paths(t.path());
+        let git = t.path().join("git");
+        std::fs::write(&git, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let Direct::PlainSaid(line) = direct_start(t.path(), git.as_os_str(), &p, false) else { panic!("no line") };
+        assert!(line.starts_with(&format!("{NOT_IN}git worktree list failed")), "{line}");
+    }
+
+    #[test] // E§8, D-e: a git call that passes 5 s gives the line (the text of `find_checkout`; no clock in the test)
+    fn enlist_direct_start_timeout_text_gives_the_line() {
+        let e = up::Exit { code: 1, message: "git worktree list timed out".into() };
+        assert_eq!(direct_failure(&e, false), Direct::PlainSaid(format!("{NOT_IN}git worktree list timed out")));
+        // A control character of the reason is escaped (C6).
+        let e = up::Exit { code: 1, message: "git worktree list failed: a\u{1b}b".into() };
+        assert_eq!(direct_failure(&e, false), Direct::PlainSaid(format!("{NOT_IN}git worktree list failed: {}", zygo_core::esc("a\u{1b}b"))));
+    }
+
+    #[test] // E§8: with `--name` each failure stops the launch, with `; nothing started`
+    fn enlist_direct_start_named_failure_stops_with_nothing_started() {
+        let e = up::Exit { code: 1, message: "git not found".into() };
+        assert_eq!(direct_failure(&e, true), Direct::Stop(format!("{NOT_IN}git not found; nothing started")));
+        let e = up::Exit { code: 2, message: "not a git repository".into() };
+        assert_eq!(direct_failure(&e, true), Direct::Stop(zygo_workspace::enlist::NAME_NEEDS_REPO.to_string()));
+        assert_eq!(direct_failure(&e, false), Direct::Plain);
     }
 }

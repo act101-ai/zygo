@@ -254,6 +254,191 @@ fn enlist_outside_a_repository_there_is_no_marker_and_a_stale_record_goes() {
     assert_eq!(b.wait("zygo claude").code(), Some(0));
 }
 
+// ---- E§11 step 5 through the CLI: the direct start of `launch_hand` ----
+
+const NOT_IN: &str = "zygo: this session is not in the workspace: ";
+const NOT_SAVED: &str = "zygo: this agent is not saved by the workspace: ";
+
+/// A capture-mode stub launch `zygo <args>` (Claude Code) in `cwd` with the stub environment and `extra`: the output
+/// and the stub output folder. The stub ends after its capture.
+fn run(h: &Harness, name: &str, cwd: &Path, args: &[&str], extra: &[(&str, &OsStr)]) -> (std::process::Output, PathBuf) {
+    let (out, env) = h.stub("claude-code".parse().unwrap(), name);
+    let mut all: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    all.extend_from_slice(extra);
+    let mut cmd = h.zygo(args, &all);
+    cmd.current_dir(cwd);
+    (Guarded::spawn(cmd).output("zygo claude"), out)
+}
+
+/// The launch was a direct member of the workspace `id`: the environment and the view marker; gives the key.
+fn assert_direct(out: &Path, id: &str, name: &str) -> String {
+    let e = json_file(&out.join("env.json"));
+    let key = e["ZYGO_PANE"].as_str().unwrap_or_default().to_string();
+    assert!(valid_pane_key(&key), "{e}");
+    assert_eq!(e["ZYGO_WORKSPACE"].as_str(), Some(id));
+    let m = &view(out)["workspace"]["member"];
+    assert_eq!((m["pane"].as_str(), m["name"].as_str(), &m["direct"]), (Some(key.as_str()), Some(name), &Value::Bool(true)), "{m}");
+    key
+}
+
+#[test] // E§5.1: outside tmux, in a repository: a direct member, with no line
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_start_outside_tmux_in_a_repository_is_a_direct_member() {
+    let h = Harness::no_tmux();
+    let (root, _) = repo(&h);
+    let id = workspace_id(&root.join(".git"));
+    let (o, out) = run(&h, "a", &root, &["claude"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));
+    assert_direct(&out, &id, "repo");
+    let ws = h.store(&id).read().unwrap().unwrap();
+    assert!(ws.auto_enlisted && ws.members.is_empty());
+}
+
+#[test] // E§5.1: `hand_start` gives V1 in a pane of a tmux session that is not a workspace's: a direct member
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_start_in_a_pane_of_another_tmux_session_is_a_direct_member() {
+    let h = Harness::no_tmux();
+    let (root, _) = repo(&h);
+    let id = workspace_id(&root.join(".git"));
+    let tmux = format!("{},1,0", h.root().join("tmux/other").display());
+    let (o, out) = run(&h, "a", &root, &["claude"], &[("TMUX", OsStr::new(&tmux)), ("TMUX_PANE", OsStr::new("%3"))]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));
+    assert_direct(&out, &id, "repo");
+}
+
+#[test] // E§5.1: `hand_start` gives V1 when ZYGO_SESSION is set (a launch from an agent): a direct member
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_start_with_zygo_session_set_is_a_direct_member() {
+    let h = Harness::no_tmux();
+    let (root, _) = repo(&h);
+    let id = workspace_id(&root.join(".git"));
+    let (o, out) = run(&h, "a", &root, &["claude"], &[("ZYGO_SESSION", OsStr::new("01JPARENTSESSIONAAAAAAAAAA"))]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert_direct(&out, &id, "repo");
+}
+
+#[test] // W§5, E§5.3: a linked worktree is a member of the workspace of the main checkout, named by its own folder
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_linked_worktree_joins_the_workspace_of_the_main_checkout() {
+    let h = Harness::no_tmux();
+    let (root, side) = repo(&h);
+    let id = workspace_id(&root.join(".git"));
+    let (o, out) = run(&h, "a", &side, &["claude"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert_direct(&out, &id, "phase-5");
+    let ws = h.store(&id).read().unwrap().unwrap();
+    assert_eq!((ws.name.as_str(), ws.main_root.clone()), ("repo", root.clone()));
+}
+
+#[test] // E AU15: outside a git repository (git found): a plain launch, no line, no state
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_start_outside_git_is_a_plain_launch_with_no_state() {
+    let h = Harness::no_tmux();
+    link_git(&h);
+    let plain = h.root().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    let (o, out) = run(&h, "a", &plain, &["claude"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));
+    let e = json_file(&out.join("env.json"));
+    assert!(e.get("ZYGO_WORKSPACE").is_none() && e.get("ZYGO_PANE").is_none(), "{e}");
+    assert!(view(&out)["workspace"].is_null());
+    assert!(!h.paths.workspaces_dir().exists() || std::fs::read_dir(h.paths.workspaces_dir()).unwrap().next().is_none());
+}
+
+#[test] // E§8: `--name` outside a git repository stops the launch with one line
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_name_outside_git_is_refused() {
+    let h = Harness::no_tmux();
+    link_git(&h);
+    let plain = h.root().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    let (o, out) = run(&h, "a", &plain, &["claude", "--name", "elena"], &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stderr), format!("{}\n", zygo_workspace::enlist::NAME_NEEDS_REPO));
+    assert!(!out.join("argv.json").exists());
+}
+
+#[test] // E§5.3: two sessions in one folder at the same time get two names and two keys
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_two_starts_in_one_folder_get_two_names_and_two_keys() {
+    let h = Harness::no_tmux();
+    let (root, _) = repo(&h);
+    let id = workspace_id(&root.join(".git"));
+    let agent: Agent = "claude-code".parse().unwrap();
+    let (mut a, out_a, ctl_a) = start(&h, agent, "claude", "a", &root);
+    let (mut b, out_b, ctl_b) = start(&h, agent, "claude", "b", &root);
+    let key_a = assert_direct(&out_a, &id, "repo");
+    let key_b = assert_direct(&out_b, &id, "repo-2");
+    assert_ne!(key_a, key_b);
+    let ws = h.store(&id).read().unwrap().unwrap();
+    assert_eq!((ws.members[&key_a].name.as_deref(), ws.members[&key_b].name.as_deref()), (Some("repo"), Some("repo-2")));
+    for (c, g) in [(&ctl_a, &mut a), (&ctl_b, &mut b)] {
+        common::stub_control(c, "exit 0").unwrap();
+        assert_eq!(g.wait("zygo claude").code(), Some(0));
+    }
+    assert!(h.store(&id).read().unwrap().unwrap().members.is_empty());
+}
+
+#[test] // E§5.1 (D-a): `--name` after a not-saved line of the hand start is a direct start; the line stays the one line
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_name_after_a_not_saved_line_is_a_direct_start() {
+    let h = Harness::no_tmux();
+    let (root, _) = repo(&h);
+    let id = workspace_id(&root.join(".git"));
+    // The state names the tmux server `root/tmux/s`; `$TMUX` names another one: the not-saved line, before any tmux call.
+    h.seed(&id, &mut |w| {
+        w.common_dir = root.join(".git");
+        w.main_root = root.clone();
+    });
+    let tmux = format!("{},1,0", h.root().join("tmux/other").display());
+    let extra = [("TMUX", OsStr::new(&tmux)), ("TMUX_PANE", OsStr::new("%1")), ("ZYGO_WORKSPACE", OsStr::new(&id))];
+    let (o, out) = run(&h, "a", &root, &["claude", "--name", "elena"], &extra);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let err = text(&o.stderr);
+    assert_eq!(err.lines().filter(|l| l.starts_with("zygo: ")).count(), 1, "{err}");
+    assert!(err.starts_with(NOT_SAVED) && err.contains("tmux server"), "{err}");
+    let key = assert_direct(&out, &id, "elena");
+    let ws = h.store(&id).read().unwrap().unwrap();
+    assert!(!ws.members.contains_key(&key) && ws.phase == Phase::Up);
+}
+
+#[test] // E§8: a git call that fails gives the line also when the state exists; the launch is a plain launch
+#[ignore = "timing: the agent launch has 2 s launcher probes"]
+fn enlist_git_failure_gives_the_line_also_when_the_state_exists() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Harness::no_tmux();
+    let (root, _) = repo(&h);
+    let id = workspace_id(&root.join(".git"));
+    h.seed(&id, &mut |w| {
+        w.common_dir = root.join(".git");
+        w.main_root = root.clone();
+    });
+    let before = std::fs::read(h.store(&id).dir().join("workspace.json")).unwrap();
+    // `bin/git`: `git worktree list` fails; each other call runs the git of the test process.
+    let real = std::fs::read_link(h.bin.join("git")).unwrap();
+    std::fs::remove_file(h.bin.join("git")).unwrap();
+    let script = format!("#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = worktree ] && exit 1; done\nexec '{}' \"$@\"\n", real.display());
+    std::fs::write(h.bin.join("git"), script).unwrap();
+    std::fs::set_permissions(h.bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::workspace::ready_exe(&h.bin.join("git"));
+    let (o, out) = run(&h, "a", &root, &["claude"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let err = text(&o.stderr);
+    assert!(err.contains(&format!("{NOT_IN}git worktree list failed")), "{err}");
+    let e = json_file(&out.join("env.json"));
+    assert!(e.get("ZYGO_PANE").is_none(), "{e}");
+    assert_eq!(std::fs::read(h.store(&id).dir().join("workspace.json")).unwrap(), before);
+    // With `--name`: the same line, `; nothing started`, exit 1.
+    let (o, out) = run(&h, "b", &root, &["claude", "--name", "elena"], &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    let err = text(&o.stderr);
+    assert!(err.starts_with(&format!("{NOT_IN}git worktree list failed")) && err.ends_with("; nothing started\n"), "{err}");
+    assert!(!out.join("argv.json").exists());
+}
+
 /// E AU5: `--name` in a repository, outside tmux, names the direct member; a name that a running session holds stops
 /// the second launch with one line, and no agent starts.
 #[test]

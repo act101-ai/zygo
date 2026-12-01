@@ -308,6 +308,14 @@ impl Harness {
             std::fs::copy(super::stub_agent(), &p).unwrap();
             ready_exe(&p);
         }
+        // D28 (EN-3): `git-bin/git` is a link to the `git` of the test process, after `bin` on the harness `PATH`, so a
+        // launch finds the checkout as on an operator's `PATH` (E§8). It is not in `bin`: a test that makes its own
+        // `bin/git` (a link or a script) still does, and its `bin/git` comes first.
+        let git_bin = root.join("git-bin");
+        std::fs::create_dir(&git_bin).unwrap();
+        if let Some(git) = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("git")).find(|g| g.is_file())) {
+            std::os::unix::fs::symlink(git, git_bin.join("git")).unwrap();
+        }
         std::fs::create_dir(root.join("repo")).unwrap();
         let shell = root.join("shell.sh");
         write_mode(&shell, SHELL, 0o755);
@@ -376,7 +384,7 @@ impl Harness {
             ("APPDATA".into(), r.clone()),
             ("LOCALAPPDATA".into(), r),
             ("ZYGO_CONFIG".into(), self.root.join("config.toml").into()),
-            ("PATH".into(), self.bin.clone().into()),
+            ("PATH".into(), std::env::join_paths([self.bin.clone(), self.root.join("git-bin")]).unwrap()),
             ("TMUX_TMPDIR".into(), tmp.into()),
             ("SHELL".into(), self.root.join("shell.sh").into()),
             ("ZYGO_NO_UPDATE_CHECK".into(), "1".into()),

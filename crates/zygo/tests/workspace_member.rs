@@ -1935,9 +1935,49 @@ fn member_name_after_a_not_saved_line_prints_only_that_line() {
     let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--name", "elena"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
-    assert_eq!(text(&o.stderr), format!("{NOT_SAVED}no workspace state for {WS_ID}\n"));
+    // E§5.1 (D-a): then the direct start; the folder is in no git repository, so `--name` stops it (E§8).
+    assert_eq!(text(&o.stderr), format!("{NOT_SAVED}no workspace state for {WS_ID}\n{NAME_NEEDS_REPO}"));
     assert!(!out.join("argv.json").exists());
     assert!(!h.store(WS_ID).dir().exists());
+}
+
+#[test] // E§11 step 5: a hand start in a pane of the workspace is a pane member as before: no direct start, no line
+#[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
+fn enlist_pane_member_start_is_as_before() {
+    let Some(h) = Harness::new() else { return };
+    let first = workspace_session(&h, Some(KEY), Some(WS_ID));
+    up_state(&h, &[], &mut |_| {});
+    let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
+    let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));
+    let e = stub_env(&out);
+    assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(KEY)));
+    let m = &view(&out)["workspace"]["member"];
+    assert_eq!((m["pane"].as_str(), m.get("direct")), (Some(KEY), None), "{m}");
+    // The pre-assigned session id of a pane member (W§8.3).
+    assert!(json_file(&out.join("session-arg.json"))["id"].is_string());
+    let ws = h.store(WS_ID).read().unwrap().unwrap();
+    assert_eq!(ws.members.keys().collect::<Vec<_>>(), [KEY]);
+    assert!(!ws.members[KEY].direct);
+}
+
+#[test] // E§11 step 5: a refused hand start is refused as before: exit 1, its line only, no direct start
+#[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
+fn enlist_refused_hand_start_is_as_before() {
+    let Some(h) = Harness::new() else { return };
+    let first = workspace_session(&h, Some(KEY), Some(WS_ID));
+    up_state(&h, &[(KEY, record("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("abc"), Some(OLD_ZS)))], &mut |_| {});
+    let before = state_bytes(&h);
+    let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
+    let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        text(&o.stderr),
+        format!("zygo: pane {KEY} holds resumable session abc; to resume it: env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'; or run zygo ws forget-pane {KEY}\n")
+    );
+    assert!(!out.join("argv.json").exists());
+    assert_eq!(state_bytes(&h), before);
 }
 
 #[test] // M§6, E§8: `--name` outside a pane of a workspace and outside a git repository exits 1 with one line and starts nothing
