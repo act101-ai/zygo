@@ -39,10 +39,7 @@ pub struct Plan {
 
 /// True when `s` is a program name (SL§6.7): 1 to 48 of `[A-Za-z0-9._-]`, the first not `.`.
 pub fn program_name(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 48
-        && !s.starts_with('.')
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    !s.is_empty() && s.len() <= 48 && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// The main worktree root for a git common folder (SL§6.6 "Where"): the parent when
@@ -103,9 +100,7 @@ fn id_re() -> &'static regex::Regex {
 /// `STATE_RE` of `WG:36`.
 fn state_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(r"^(TODO|PLANNED|IN-PROGRESS|DONE|BLOCKED\(.+\)|DROPPED\(.+\))$").expect("valid regex")
-    })
+    RE.get_or_init(|| regex::Regex::new(r"^(TODO|PLANNED|IN-PROGRESS|DONE|BLOCKED\(.+\)|DROPPED\(.+\))$").expect("valid regex"))
 }
 
 /// The cells of a table row, as `split_cells` of `WG:113-145`: a `|` inside a code span
@@ -205,11 +200,8 @@ fn parse_rows(text: &str) -> Option<Vec<Row>> {
             if cells.len() != NODE_HEADER.len() || !id_re().is_match(&cells[0]) || !state_re().is_match(&cells[3]) {
                 return None;
             }
-            let depends = if cells[2] == "—" || cells[2].is_empty() {
-                Vec::new()
-            } else {
-                cells[2].split(',').map(|d| d.trim().to_string()).collect()
-            };
+            let depends =
+                if cells[2] == "—" || cells[2].is_empty() { Vec::new() } else { cells[2].split(',').map(|d| d.trim().to_string()).collect() };
             Some(Row { id: cells[0].clone(), depends, state: cells[3].clone() })
         })
         .collect()
@@ -264,9 +256,7 @@ fn derive(program: &str, graph: &[Row], history: &[Row]) -> Plan {
         done: count(&|r| r.state == "DONE"),
         running: ids(&|r| r.state == "IN-PROGRESS"),
         blocked: ids(&|r| r.state.starts_with("BLOCKED(")),
-        ready: ids(&|r| {
-            matches!(r.state.as_str(), "TODO" | "PLANNED") && r.depends.iter().all(|d| done.contains(d.as_str()))
-        }),
+        ready: ids(&|r| matches!(r.state.as_str(), "TODO" | "PLANNED") && r.depends.iter().all(|d| done.contains(d.as_str()))),
     }
 }
 
@@ -282,7 +272,64 @@ pub fn read(root: &Path, program: &str, until: Instant) -> Option<Plan> {
     Some(derive(program, &graph, &history))
 }
 
-/// The plan by rules 1 to 3 of SL-D10. Stub.
-pub fn select(_root: &Path, _reported: Option<&str>, _work: Option<&str>, _until: Instant) -> Option<Plan> {
-    None
+/// The program of a `ZYGO_WORK` value of the form `work-graph:<program>/<node>`
+/// (SL-D10 rule 2): a program name and a non-empty node part; else `None`.
+fn work_program(work: &str) -> Option<&str> {
+    let (program, node) = work.strip_prefix("work-graph:")?.split_once('/')?;
+    (program_name(program) && !node.is_empty()).then_some(program)
+}
+
+/// The plan of the one open program of `<root>/docs/work` (SL-D10 rule 3): at most
+/// `MAX_PROGRAMS` folder entries in name order (a symbolic link is not a folder here),
+/// a name that is not a program name or a graph that `read` refuses is skipped; two
+/// open programs give `None`.
+fn only_open(root: &Path, until: Instant) -> Option<Plan> {
+    let mut names: Vec<std::ffi::OsString> = Vec::new();
+    for entry in std::fs::read_dir(root.join("docs/work")).ok()? {
+        if Instant::now() >= until {
+            return None;
+        }
+        let Ok(entry) = entry else { continue };
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            names.push(entry.file_name());
+        }
+    }
+    names.sort_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
+    let mut found = None;
+    for name in names.iter().take(MAX_PROGRAMS) {
+        let Some(program) = name.to_str().filter(|p| program_name(p)) else { continue };
+        let Some((graph, history)) = read_rows(root, program, until) else {
+            if Instant::now() >= until {
+                return None;
+            }
+            continue;
+        };
+        if graph.iter().any(is_open) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(derive(program, &graph, &history));
+        }
+    }
+    found.filter(|_| Instant::now() < until)
+}
+
+/// The plan for the status line by rules 1 to 3 of SL-D10, in order; rule 4 is `None`.
+/// Rule 1: the program that the agent reported (`reported`), when `read` gives a plan.
+/// Rule 2: the program of `work`, the value of `ZYGO_WORK`, used only in the form
+/// `work-graph:<program>/<node>`, when `read` gives a plan. Rule 3: the one program
+/// of `<root>/docs/work` whose `graph.md` has an open row (`TODO`, `PLANNED`,
+/// `IN-PROGRESS`, `BLOCKED(…)`), of the first `MAX_PROGRAMS` folders in name order.
+/// `None` when `until` is past at any check. Writes nothing.
+pub fn select(root: &Path, reported: Option<&str>, work: Option<&str>, until: Instant) -> Option<Plan> {
+    if let Some(plan) = reported.and_then(|p| read(root, p, until)) {
+        return Some(plan);
+    }
+    if let Some(plan) = work.and_then(work_program).and_then(|p| read(root, p, until)) {
+        return Some(plan);
+    }
+    if Instant::now() >= until {
+        return None;
+    }
+    only_open(root, until)
 }

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use zygo_work::plan::{self, BUDGET, MAX_FILE, MAX_PROGRAMS, Plan};
+use zygo_work::plan::{self, Plan, BUDGET, MAX_FILE, MAX_PROGRAMS};
 
 /// An `until` that does not pass during a test.
 fn far() -> Instant {
@@ -40,7 +40,11 @@ fn setup_fixture(root: &Path, program: &str) -> PathBuf {
 fn expected() -> Plan {
     let mut p = Plan { program: "fx".into(), ..Plan::default() };
     let list = |v: &str| -> Vec<String> {
-        if v == "—" { Vec::new() } else { v.split(',').map(|s| s.trim().to_string()).collect() }
+        if v == "—" {
+            Vec::new()
+        } else {
+            v.split(',').map(|s| s.trim().to_string()).collect()
+        }
     };
     for line in fixture_text("expected.txt").lines() {
         if line.starts_with('#') || line.trim().is_empty() {
@@ -379,4 +383,154 @@ fn planread_until_past() {
     assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
     let past = Instant::now();
     assert_eq!(plan::read(tmp.path(), "fx", past), None);
+    // select: rule 1, rule 2 and rule 3 each give a plan with `far()`, none with a past `until`.
+    let g = setup(tmp.path(), "gx", &one_row("G-1", "DONE"), None);
+    assert!(g.is_dir());
+    assert_eq!(plan::select(tmp.path(), Some("gx"), None, far()).unwrap().program, "gx");
+    assert_eq!(plan::select(tmp.path(), None, Some("work-graph:gx/G-1"), far()).unwrap().program, "gx");
+    assert_eq!(plan::select(tmp.path(), None, None, far()), Some(expected()));
+    let past = Instant::now();
+    assert_eq!(plan::select(tmp.path(), Some("gx"), None, past), None);
+    assert_eq!(plan::select(tmp.path(), None, Some("work-graph:gx/G-1"), past), None);
+    assert_eq!(plan::select(tmp.path(), None, None, past), None);
+}
+
+// ---------------------------------------------------------------- group C
+
+/// A graph with one row `id` in state `state`.
+fn one_row(id: &str, state: &str) -> String {
+    format!(
+        "# Work Graph\n\n<!-- work-graph -->\n\n## Nodes\n\n\
+         | ID | Node | Depends | State | Capability | Refs |\n\
+         |----|------|---------|-------|------------|------|\n\
+         | {id} | One row | — | {state} | implementation | — |\n"
+    )
+}
+
+/// The program that `select` gives, or `None`.
+fn selected(root: &Path, reported: Option<&str>, work: Option<&str>) -> Option<String> {
+    plan::select(root, reported, work, far()).map(|p| p.program)
+}
+
+/// A root with two open graphs: the fixture as `fx` and one `TODO` row as `gx`.
+fn two_open() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_fixture(tmp.path(), "fx");
+    setup(tmp.path(), "gx", &one_row("G-1", "TODO"), None);
+    tmp
+}
+
+#[test]
+fn planread_select_rule1_reported() {
+    let tmp = two_open();
+    assert_eq!(selected(tmp.path(), Some("gx"), None).as_deref(), Some("gx"));
+    assert_eq!(plan::select(tmp.path(), Some("fx"), Some("work-graph:gx/G-1"), far()), Some(expected()));
+}
+
+#[test]
+fn planread_select_rule2_work_item() {
+    let tmp = two_open();
+    assert_eq!(selected(tmp.path(), None, Some("work-graph:gx/G-1")).as_deref(), Some("gx"));
+    assert_eq!(selected(tmp.path(), None, Some("work-graph:fx/F-2")).as_deref(), Some("fx"));
+}
+
+#[test]
+fn planread_select_rule3_one_open_graph() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_fixture(tmp.path(), "fx");
+    setup(tmp.path(), "cx", &one_row("C-1", "DONE"), None);
+    assert_eq!(plan::select(tmp.path(), None, None, far()), Some(expected()));
+}
+
+#[test]
+fn planread_select_rule4_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(selected(tmp.path(), None, None), None);
+    setup(tmp.path(), "cx", &one_row("C-1", "DONE"), None);
+    assert_eq!(selected(tmp.path(), None, None), None);
+    // control: an open row makes the graph open.
+    setup(tmp.path(), "cx", &one_row("C-1", "BLOCKED(why)"), None);
+    assert_eq!(selected(tmp.path(), None, None).as_deref(), Some("cx"));
+}
+
+#[test]
+fn planread_select_two_open_graphs_none() {
+    let tmp = two_open();
+    assert_eq!(selected(tmp.path(), None, None), None);
+    // control: with `gx` closed, rule 3 gives `fx`.
+    setup(tmp.path(), "gx", &one_row("G-1", "DONE"), None);
+    assert_eq!(selected(tmp.path(), None, None).as_deref(), Some("fx"));
+}
+
+#[test]
+fn planread_select_reported_without_graph_goes_to_rule2() {
+    let tmp = two_open();
+    assert_eq!(selected(tmp.path(), Some("nx"), Some("work-graph:gx/G-1")).as_deref(), Some("gx"));
+    setup(tmp.path(), "fx", &fixture_text("no-marker.md"), None);
+    assert_eq!(selected(tmp.path(), Some("fx"), Some("work-graph:gx/G-1")).as_deref(), Some("gx"));
+}
+
+#[test]
+fn planread_select_other_work_source_goes_to_rule3() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_fixture(tmp.path(), "fx");
+    setup(tmp.path(), "gx", &one_row("G-1", "DONE"), None);
+    // control: the form `work-graph:<program>/<node>` selects the closed graph `gx`.
+    assert_eq!(selected(tmp.path(), None, Some("work-graph:gx/G-1")).as_deref(), Some("gx"));
+    for work in ["beads:bd-1", "github:o/r#3", "work-graph:", "work-graph:gx", "work-graph:gx/", "work-graph:../x/N"] {
+        assert_eq!(selected(tmp.path(), None, Some(work)).as_deref(), Some("fx"), "work {work}");
+    }
+}
+
+#[test]
+fn planread_select_bad_reported_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_fixture(tmp.path(), "fx");
+    setup(tmp.path(), ".fx", &one_row("D-1", "DONE"), None);
+    setup(tmp.path(), "a/b", &one_row("A-1", "DONE"), None);
+    for reported in ["../fx", "a/b", ".fx"] {
+        assert_eq!(selected(tmp.path(), Some(reported), None).as_deref(), Some("fx"), "reported {reported}");
+    }
+}
+
+#[test]
+fn planread_select_rule3_skips_malformed() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path(), "mx", &fixture_text("no-marker.md"), None);
+    setup_fixture(tmp.path(), "fx");
+    assert_eq!(selected(tmp.path(), None, None).as_deref(), Some("fx"));
+}
+
+#[test]
+fn planread_rule3_takes_64_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    for i in 0..=64 {
+        let state = if i == 64 { "TODO" } else { "DONE" };
+        setup(tmp.path(), &format!("p{i:02}"), &one_row(&format!("P-{i}"), state), None);
+    }
+    assert_eq!(selected(tmp.path(), None, None), None);
+    std::fs::remove_dir_all(tmp.path().join("docs/work/p00")).unwrap();
+    assert_eq!(selected(tmp.path(), None, None).as_deref(), Some("p64"));
+}
+
+#[test]
+fn planread_dotdot_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_fixture(tmp.path(), "..x");
+    assert_eq!(selected(tmp.path(), None, None), None);
+    setup_fixture(tmp.path(), "fx");
+    assert_eq!(selected(tmp.path(), None, None).as_deref(), Some("fx"));
+}
+
+#[cfg(unix)]
+#[test]
+fn planread_rule3_skips_linked_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = setup_fixture(&tmp.path().join("outside"), "lx");
+    std::fs::create_dir_all(tmp.path().join("docs/work")).unwrap();
+    std::os::unix::fs::symlink(&outside, tmp.path().join("docs/work/lx")).unwrap();
+    assert_eq!(selected(tmp.path(), None, None), None);
+    std::fs::remove_file(tmp.path().join("docs/work/lx")).unwrap();
+    setup_fixture(tmp.path(), "lx");
+    assert_eq!(selected(tmp.path(), None, None).as_deref(), Some("lx"));
 }
