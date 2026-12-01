@@ -2,6 +2,7 @@
 
 use zygo_core::client::AliasRole;
 use zygo_core::session_view::SessionView;
+use zygo_work::hooks::NAV_SERVERS;
 
 const REDACT: &str = "`[REDACTED:<id>]` marks a secret zygo removed; never write it into a file.";
 /// §8.6 item 7: the attribution sentence, always in (operator, 2026-11-22).
@@ -16,17 +17,29 @@ const TEXT_ROLES: [&str; 3] = ["plan", "triage", "review"];
 
 /// §8.6 item 7: reads only the view; the attribution sentence is always in.
 pub fn mechanics(v: &SessionView) -> String {
-    let mut parts = vec![REDACT, ATTRIBUTION];
+    let mut parts: Vec<String> = vec![REDACT.into(), ATTRIBUTION.into()];
     if v.results {
-        parts.push(STORE);
+        parts.push(STORE.into());
     }
-    if v.navigation {
-        parts.push(NAV);
+    if let Some(nav) = nav_sentence(v) {
+        parts.push(nav);
     }
     if v.work_units {
-        parts.push(TRAILER);
+        parts.push(TRAILER.into());
     }
     parts.join(" ")
+}
+
+/// §8.6 item 7 (navigation plugin choice design NP§6.3): the navigation sentence names the delivered navigation
+/// plugin; a view with navigation and no name reads as act-lite (NP-C3), which gives the text `NAV`. Only a known
+/// navigation plugin name (`zygo_work::hooks::NAV_SERVERS`) goes into the text; any other value of `view.json` (hand
+/// edited or corrupt) also gives `NAV`, so the file cannot put its own text into the session.
+fn nav_sentence(v: &SessionView) -> Option<String> {
+    if !v.navigation {
+        return None;
+    }
+    let name = v.navigation_plugin.as_deref().filter(|n| NAV_SERVERS.contains(n)).unwrap_or("act-lite");
+    Some(NAV.replace("act-lite", name))
 }
 
 /// §8.6 item 6a (lead quick-edit design L§6.8): the lead edit sentence, in the text when the effective role is the

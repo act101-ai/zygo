@@ -642,3 +642,44 @@ fn view_shape_absent_from_view_json_reads_true_and_false_round_trips() {
     assert_eq!(raw["shape"], false);
     assert!(!SessionView::load(&d).unwrap().shape);
 }
+
+// ---- NP-1: the navigation plugin of the view (navigation plugin choice design NP§6.3, NP-C3; NP§13 item 3) ----
+
+#[test]
+fn np_nav_view_without_the_field_loads() {
+    use zygo_core::session_view::SessionView;
+    // a view.json written before the field existed, with navigation on: it reads as act-lite (NP-C3)
+    let v: SessionView = serde_json::from_str(
+        r#"{"session":"","agent":"claude-code","main_role":"","effective_role":null,"role_prompt":null,"user_prompt":null,"profile":null,"profile_prompt":null,"work_item":null,"legend":[],"disabled_roles":[],"work_units":false,"results":false,"navigation":true}"#,
+    )
+    .unwrap();
+    assert!(v.navigation);
+    assert_eq!(v.navigation_plugin, None);
+    assert_eq!(v.extra, Default::default());
+    assert_eq!(SessionView::default().navigation_plugin, None);
+}
+
+#[test]
+fn np_nav_view_navigation_plugin_round_trips() {
+    use zygo_core::session_view::SessionView;
+    let t = tempfile::tempdir().unwrap();
+    let d = SessionDir::new(t.path().to_path_buf());
+    let v = SessionView { session: "s".into(), navigation: true, navigation_plugin: Some("act101".into()), ..Default::default() };
+    v.save(&d).unwrap();
+    let text = std::fs::read_to_string(d.view_json()).unwrap();
+    assert!(text.contains(r#""navigation_plugin":"act101""#), "{text}");
+    assert_eq!(SessionView::load(&d).unwrap(), v);
+}
+
+#[test]
+fn np_nav_view_without_a_name_writes_no_key() {
+    use zygo_core::session_view::SessionView;
+    let t = tempfile::tempdir().unwrap();
+    let d = SessionDir::new(t.path().to_path_buf());
+    for navigation in [false, true] {
+        SessionView { session: "s".into(), navigation, navigation_plugin: None, ..Default::default() }.save(&d).unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(d.view_json()).unwrap()).unwrap();
+        assert!(!raw.as_object().unwrap().contains_key("navigation_plugin"), "{raw}");
+        assert_eq!(raw["navigation"], navigation);
+    }
+}

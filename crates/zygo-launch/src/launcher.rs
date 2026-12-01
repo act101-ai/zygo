@@ -689,7 +689,10 @@ impl Session<'_> {
             out.line(l);
         }
         let navigation = delivery.navigation;
-        if navigation && let Ok(p) = which::which_in("act-lite", self.search.as_ref(), &opts.cwd) {
+        // The act-lite version check runs only when act-lite is the navigation plugin (navigation plugin choice design NP-D9).
+        if delivery.navigation_plugin == Some("act-lite")
+            && let Ok(p) = which::which_in("act-lite", self.search.as_ref(), &opts.cwd)
+        {
             let env = adapter.env_rows(&opts.env, &self.cfg, &[]).0;
             let compiled = compiled_act_lite();
             if let Some(v) = version_within_bound(&p, &env, &opts.cwd)
@@ -739,6 +742,7 @@ impl Session<'_> {
             compact_tool: c.features.compact_tool,
             mail: c.features.mail,
             navigation,
+            navigation_plugin: delivery.navigation_plugin.map(String::from),
             trim_threshold_bytes: c.results.trim_threshold_bytes,
             head_lines: c.results.head_lines,
             tail_lines: c.results.tail_lines,
