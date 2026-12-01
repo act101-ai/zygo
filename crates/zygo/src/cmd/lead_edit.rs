@@ -38,8 +38,14 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     let on = |dir: &&zygo_core::session_dir::SessionDir| SessionView::load(dir).is_ok_and(|v| v.lead_quick_edit());
     let Some(dir) = ctx.session_dir.as_ref().filter(on) else { return Ok(OFF.to_string()) };
     let Some(cwd) = zygo_hooks::prompt::verb_cwd().filter(|c| c.is_absolute()) else { return Ok(not_reset(NO_CWD)) };
-    let left = zygo_hooks::prompt::verb_time_left().map_or(lead_edit::BOUND, |t| t.saturating_sub(MARGIN).min(lead_edit::BOUND));
-    Ok(reset(&dir.root, &cwd, Instant::now() + left, lead_edit::checkout_count))
+    Ok(reset_at(&dir.root, &cwd, Instant::now(), zygo_hooks::prompt::verb_time_left(), lead_edit::checkout_count))
+}
+
+/// `reset` with the deadline `now` + `left` − `MARGIN`, at most `now` + `lead_edit::BOUND`; `left` is the time left of
+/// the hook bound (`verb_time_left`), and None (not a verb thread) gives `now` + `lead_edit::BOUND`.
+fn reset_at(session_dir: &Path, cwd: &Path, now: Instant, left: Option<Duration>, count: CountFn) -> String {
+    let left = left.map_or(lead_edit::BOUND, |t| t.saturating_sub(MARGIN).min(lead_edit::BOUND));
+    reset(session_dir, cwd, now + left, count)
 }
 
 fn not_reset(why: &str) -> String {
@@ -149,6 +155,23 @@ mod tests {
         let reply = reset(&sd.root, &cwd(), later(), counted);
         assert_eq!(reply, "lead edit count reset: 60 changed lines in 6 files are not counted until the next commit");
         assert_eq!(lead_edit::read_base(&sd.root, &cwd()), Some(base()));
+    }
+
+    /// Plan D-c: the count gets the deadline `now` + the time left of the hook minus `MARGIN`, at most
+    /// `lead_edit::BOUND`; with no hook deadline (not a verb thread), `now` + `lead_edit::BOUND`.
+    #[test]
+    fn count_gets_the_hook_bound_minus_the_margin() {
+        static GOT: std::sync::Mutex<Vec<Instant>> = std::sync::Mutex::new(Vec::new());
+        fn recorded(_: &Path, deadline: Instant) -> Result<Option<(PathBuf, Base)>, String> {
+            GOT.lock().unwrap().push(deadline);
+            Ok(None)
+        }
+        let (_d, sd) = session(true);
+        let now = Instant::now();
+        let left = zygo_hooks::prompt::HOOK_DEADLINE;
+        assert_eq!(reset_at(&sd.root, &cwd(), now, Some(left), recorded), OUTSIDE);
+        assert_eq!(reset_at(&sd.root, &cwd(), now, None, recorded), OUTSIDE);
+        assert_eq!(*GOT.lock().unwrap(), [now + left - MARGIN, now + lead_edit::BOUND]);
     }
 
     /// Plan D-c: when the deadline passed after the count, the reply is the timeout and no file is written.
