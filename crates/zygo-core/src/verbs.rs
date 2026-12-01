@@ -16,7 +16,7 @@ pub struct VerbSpec {
     pub scope: Scope,
 }
 
-static SPECS: [VerbSpec; 19] = [
+static SPECS: [VerbSpec; 20] = [
     VerbSpec { name: "help", args: "[<verb>]", summary: "Every verb with its arguments and current value; with a verb, its details", scope: Scope::None },
     VerbSpec { name: "status", args: "", summary: "As `zygo status`", scope: Scope::None },
     VerbSpec { name: "usage", args: "", summary: "The session's savings", scope: Scope::None },
@@ -46,6 +46,8 @@ static SPECS: [VerbSpec; 19] = [
     },
     VerbSpec { name: "decision", args: "ls|show|deps|check …", summary: "Decision records; /zygo:decision replies with the shell command", scope: Scope::None },
     VerbSpec { name: "mail", args: "send|read|ls …", summary: "Unread mail of this workspace's members; /zygo:mail lists only", scope: Scope::None },
+    // Lead quick-edit design L§6.11: only the slash form resets; `zygo lead-edit` is refused.
+    VerbSpec { name: "lead-edit", args: "reset", summary: "Start the lead edit count again from the present change", scope: Scope::None },
 ];
 
 pub static VERB_SPECS: &[VerbSpec] = &SPECS;

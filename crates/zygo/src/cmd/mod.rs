@@ -21,6 +21,7 @@ pub mod guards;
 pub mod help;
 pub mod hook;
 pub mod keys;
+pub mod lead_edit;
 pub mod loadout;
 pub mod ls;
 pub mod mail;
@@ -363,6 +364,11 @@ enum Cmd {
     Ws(ws::WsArgs),
     /// Workspace mail: send, read, ls, watch, sync
     Mail(mail::MailArgs),
+    /// The lead edit count: type /zygo:lead-edit reset in the session
+    LeadEdit {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Internal: MCP server started by the agents
     Mcp {
         #[arg(long)]
@@ -575,6 +581,12 @@ pub fn run() -> i32 {
     if let Some(code) = verb_gate(&cli.command) {
         return code;
     }
+    // Lead quick-edit design L§6.11: the shell form is refused in each place, before any sweep and any other step;
+    // only `/zygo:lead-edit reset` resets.
+    if let Cmd::LeadEdit { .. } = cli.command {
+        print_err(&format!("{}\n", lead_edit::SHELL_REFUSED));
+        return ExitCode::Usage as i32;
+    }
     // §10.1 and its N71 note: results of ended sessions are swept at the next `zygo` command, except hooks,
     // `zygo mcp` (time-bounded; C6), `zygo ws` and `zygo mail sync --background` (AU71; mail sync design S§17).
     // I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
@@ -610,6 +622,7 @@ pub fn run() -> i32 {
         Cmd::Decision { args } => return decision::run(args),
         Cmd::Ws(_) => unreachable!("taken above"),
         Cmd::Mail(_) => unreachable!("taken above"),
+        Cmd::LeadEdit { .. } => unreachable!("taken above"),
         Cmd::Workspace(_) => "workspace",
         Cmd::Status => "status",
         Cmd::Compact { .. } => "compact",

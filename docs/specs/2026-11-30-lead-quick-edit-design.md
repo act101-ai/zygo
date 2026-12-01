@@ -1,6 +1,6 @@
 # zygo: lead quick edit — design
 
-**Status:** approved 2026-11-30 (operator; pull requests #315 and #316). Built for Claude Code in pull request #318; amended 2026-11-30 after the review of that pull request (change log). The rule, its scope (L-D12) and the rule for files outside a repository (L-D4) are the operator's decisions of 2026-11-30; the items marked **(author)** are the author's, and the operator can change them. Amended 2026-11-30: the reset by the operator (L§6.11, L-D14; roadmap row P5-41) is proposed and not built.
+**Status:** approved 2026-11-30 (operator; pull requests #315 and #316). Built for Claude Code in pull request #318; amended 2026-11-30 after the review of that pull request (change log). The rule, its scope (L-D12) and the rule for files outside a repository (L-D4) are the operator's decisions of 2026-11-30; the items marked **(author)** are the author's, and the operator can change them. Amended 2026-11-30: the reset by the operator (L§6.11, L-D14; roadmap row P5-41). Built for Claude Code in the phase 5 work graph: the base in node LQ-1, the slash command in node LQ-2.
 **Date:** 2026-11-30
 **Release:** roadmap row P5-39 (`docs/roadmap/phase-5.md`, track L). The row goes to `main` when it is done and ships in a 0.4.x patch release **(operator)**.
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`; C6, §6.1, §6.4, §6.5, §8.3, §8.6, §8.7, §13.5). Also cited: `docs/specs/2026-11-25-client-model-design.md` (`K§n`). `L§n` is a section of this document.
@@ -218,7 +218,7 @@ What P5-35 must carry (inputs for P5-35, not for this row):
 - **Commits.** A lead that commits often keeps its count low. This is accepted **(operator)**: each commit is in the history with its `Zygo-Session` trailer, and a reviewer sees it.
 - **Files outside a repository** have no limit **(operator)**, except zygo's own data, which is refused (L§6.4 step 3b). The lead edit sentence of L§6.8 does not name this exception. **Ignored files** in a repository are refused, not measured.
 
-### 6.11 Reset by the operator (P5-41; proposed 2026-11-30)
+### 6.11 Reset by the operator (P5-41; built)
 
 **Decision (operator, 2026-11-30).** zygo has a slash command that resets the lead edit limit. The design below is the author's.
 
@@ -466,3 +466,4 @@ This row has no premise that is not confirmed: Claude Code gives `agent_id`, `cw
 - 2026-11-30: after the second review of pull request #318 (author). The scan of an `Edit` is one pass on bytes with a deadline check at each 64 KiB, found or not (L§6.5). A target path with white space at an end, a `~` at its start, a final separator or a last component `.` is "not complete" (L§6.4 step 2). A folder of the path that is a link to nothing is refused (step 3). A `.git` entry at or above the target's folder makes the "outside" answer of G1 a failure, and the calls of the guard drop each `GIT_TRACE*` variable (L§6.2). The sentence about a new file that cannot be read moved from step 8 to step 12, where the code does the read.
 - 2026-11-30: the operator's decision of the same day: a slash command resets the lead edit limit. New section L§6.11 and decision L-D14 (author's design; proposed, roadmap row P5-41).
 - 2026-12-01: the author's decision in node LQ-1 of the phase 5 work graph (L§6.11). A path that is not a regular file, or a file above 64 KiB, at `lead-edit-base.json` is no base. Reason: a FIFO or a very large file at that path must not block or load the hook.
+- 2026-12-01: node LQ-2 of the phase 5 work graph builds the slash command `/zygo:lead-edit reset` and the refusal of `zygo lead-edit` (L§6.11). Status line and heading of L§6.11: built. The author's details: the verb reads the `cwd` of the hook input; no absolute `cwd` gives `lead edit count not reset: the hook input has no cwd`; the count stops 500 ms before the end of the hook bound, and when that deadline passed after the count, the reply is `lead edit count not reset: timed out` and no file is written; a failed write gives `lead edit count not reset: <error>`.

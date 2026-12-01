@@ -16,5 +16,6 @@ Run these in the shell. Each prints a short result; report it as it is.
 - `zygo work [<id>|clear]` shows, sets or clears the current work item of the repository.
 - `zygo marketplace [list|add|update|remove ...]` manages plugin marketplaces. `add` and `update` can ask the user to approve plugin code; leave that to the user.
 - `zygo plugins [list|enable|disable|approve <marketplace>:<plugin>]` lists plugins or changes which are selected. `zygo plugins approve` asks the user to approve code. Never run it with `--yes` for the user. Changes apply at the next launch.
+- `/zygo:lead-edit reset` starts the lead edit count again from the present change. Only the user types it in the session; do not run `zygo lead-edit`, which zygo refuses.
 
 If a command fails, show its message to the user.

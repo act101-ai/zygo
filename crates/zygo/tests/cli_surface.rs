@@ -142,7 +142,7 @@ fn flags() {
 
 #[test]
 fn verbs_match_spec() {
-    let want: [(&str, &str); 19] = [
+    let want: [(&str, &str); 20] = [
         ("help", "[<verb>]"),
         ("status", ""),
         ("usage", ""),
@@ -162,6 +162,7 @@ fn verbs_match_spec() {
         ("workspace", "[approve [--yes] [--digest <hex>]]"),
         ("decision", "ls|show|deps|check …"),
         ("mail", "send|read|ls …"),
+        ("lead-edit", "reset"),
     ];
     let specs = zygo_core::verbs::VERB_SPECS;
     assert_eq!(specs.len(), want.len());
@@ -190,7 +191,8 @@ fn verbs_match_spec() {
             "ls",
             "workspace",
             "decision",
-            "mail"
+            "mail",
+            "lead-edit"
         ]
     );
     let verbs = zygo::cmd::verbs::VERBS;
