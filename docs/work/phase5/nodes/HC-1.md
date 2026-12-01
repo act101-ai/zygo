@@ -7,6 +7,27 @@
 **Acceptance:** `cargo test --locked -p zygo-mcp --test tools_list_golden` → the three tests named in Produces run and pass (0 tests run is a fail); `tools_list_matches_the_goldens` compares, byte for byte, the pretty-printed full `tools/list` result of each client of `Agent::ALL` and each of the 9 kinds with its stored file, and fails on a missing file and on a file under `golden/tools_list/` that no client and kind names; the diff of the node holds no path under `crates/*/src`
 **Premises:** a value of a `tools/list` result changes with the machine or the version (a path, a version number): no → the stored file holds the raw bytes; yes → the test puts a placeholder in its place before the compare, in the form of `crates/zygo-launch/tests/claude_code.rs:204-214` (HC§10). A tool reads its config or its paths from the process environment and not from the `McpCtx` (the mail tools, `crates/zygo-mcp/src/tools/mail.rs:52-54`; the read-back writer, `crates/zygo-mcp/src/tools/results.rs:53`): no → each kind passes its own values; yes → the test target sets the environment in one place and builds the kinds one after the other in one test function, so that no two kinds share a process environment at one time. A kind cannot be made without a change under `crates/*/src`: not the case → done; the case → the node makes the kind through the public entries that exist (`McpCtx::resolve_with`, `tools::build`, `server::serve`) and changes no source file (item 4); the executor cannot run `cargo test` → the default is that the node is not done.
 
+## Test logic edits
+
+- fixture crates/zygo-mcp/tests/golden/tools_list/claude-code/direct.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/claude-code/member-no-compact_tool.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/claude-code/member-no-mail.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/claude-code/member-no-results.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/claude-code/member-no-work_units.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/claude-code/member-no-workspace_tool.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/claude-code/member.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/claude-code/no-session.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/claude-code/plain.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/opencode/direct.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/opencode/member-no-compact_tool.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/opencode/member-no-mail.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/opencode/member-no-results.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/opencode/member-no-work_units.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/opencode/member-no-workspace_tool.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/opencode/member.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/opencode/no-session.json — new golden of HC§6.10
+- fixture crates/zygo-mcp/tests/golden/tools_list/opencode/plain.json — new golden of HC§6.10
+
 ## Plan
 
 Parent: c3b32a4a15b0eb990e62d6f0c04c7317b4be3507
