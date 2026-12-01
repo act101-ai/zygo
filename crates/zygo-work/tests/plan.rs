@@ -269,6 +269,46 @@ fn planread_malformed_duplicate_in_graph() {
     assert_eq!(read_graph(&dup), None);
 }
 
+/// `read` of the good `graph.md` with `history` as `history.md`, as program `fx`.
+fn read_history(history: &str) -> Option<Plan> {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path(), "fx", &fixture_text("graph.md"), Some(history));
+    plan::read(tmp.path(), "fx", far())
+}
+
+/// The good fixture `history.md` with `from` replaced by `to`.
+fn history_with(from: &str, to: &str) -> String {
+    let h = fixture_text("history.md");
+    assert!(h.contains(from), "the history fixture holds {from}");
+    h.replacen(from, to, 1)
+}
+
+#[test]
+fn planread_malformed_history() {
+    // control: the good history.md (it has no `<!-- work-graph -->` marker, as WG writes it; D3).
+    assert!(!fixture_text("history.md").contains("<!-- work-graph -->"));
+    assert_eq!(read_history(&fixture_text("history.md")), Some(expected()));
+    let row = "| H-1 | Done in the history | — | DONE | implementation | — |";
+    let cases = [
+        ("bad id", history_with("| H-1 |", "| h-1 |")),
+        ("bad state", history_with("| — | DONE |", "| — | WAITING |")),
+        ("five cells", history_with(row, "| H-1 | Done in the history | — | DONE | implementation |")),
+        ("seven cells", history_with(row, &format!("{row} extra |"))),
+    ];
+    for (name, history) in cases {
+        assert_eq!(read_history(&history), None, "history.md case {name}");
+    }
+}
+
+#[test]
+fn planread_history_dropped_row_not_in_total() {
+    // SL§6.6: total is the rows of both files whose state is not DROPPED(…).
+    let history = format!("{}| H-3 | Dropped in the history | — | DROPPED(merged into H-2) | — | — |\n", fixture_text("history.md"));
+    let p = read_history(&history).expect("a DROPPED history row is valid");
+    assert_eq!(p, expected());
+    assert_eq!((p.total, p.done), (10, 3));
+}
+
 /// `text` padded with a trailing run of blank lines to `len` bytes.
 fn padded(text: &str, len: u64) -> String {
     let mut s = text.to_string();
