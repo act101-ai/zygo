@@ -89,8 +89,9 @@ pub(crate) enum HandErr {
 /// The member wrapper (W§8.2 steps 4, 5 and 7): marks the launch as a member (AU102), pre-assigns a Claude Code
 /// session id (W§8.3, D2), writes the member record from the session callback (AU92, D3), runs the launch, then
 /// writes the exit record (D5) and prints the exit lines (D7). It does not touch any signal handling (D13). The
-/// outcome is returned unchanged, so the agent's exit code stays.
-pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> LaunchOutcome {
+/// outcome is returned unchanged, so the agent's exit code stays. The exit class is the value of its one `classify`
+/// call (WS§6.1).
+pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> (LaunchOutcome, Exit) {
     let kind = adapter.agent();
     opts.member = Some(Member { ws_id: m.ws_id.clone(), pane: m.pane.clone(), name: m.name.clone(), ..Default::default() });
     // R§7.4 "The repository of a member launch" (FX-39 R1): every definition step of a member launch runs at the main
@@ -196,7 +197,12 @@ pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberC
             print_err(&format!("{l}\n"));
         }
     }
-    o
+    (o, exit)
+}
+
+/// [`run_classified`] with no exit class.
+pub fn run_wrapped(adapter: &dyn AgentAdapter, opts: LaunchOpts, m: &MemberCtx) -> LaunchOutcome {
+    run_classified(adapter, opts, m).0
 }
 
 /// What the session callback of one wrapped launch needs (D3).

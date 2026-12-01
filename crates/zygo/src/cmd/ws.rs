@@ -304,7 +304,8 @@ fn shown(p: &Path) -> String {
 /// then decides only whether the update check runs: a pane whose saved client fails the release gate runs none
 /// (K§6.2.7, W§8.2 step 1a). Then the update check (on an installed update `ws run` relaunches itself, D4), the
 /// environment cleaning, and the read of step 1, whose record the release gate checks before step 2. Every other path
-/// ends in the shell of step 8.
+/// ends in the shell of step 8. For an agent that was spawned, the pane line (WS§6.1) is printed directly before that
+/// shell; no other path to the shell prints it.
 fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
     if !valid_ws_id(ws_id) {
         print_err(&format!("zygo: invalid workspace id {}\n", zygo_core::esc(ws_id)));
@@ -396,7 +397,10 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
         print_err(&refused_text(&rec, &line));
         return exec_shell(env, ws_id, &cwd);
     }
-    launch_member(paths, store, ws_id, pane, &rec, &env, &cwd, &zygo);
+    // WS§6.1, W§8.2 step 8: the pane line, after the exit lines of step 7 and directly before the shell.
+    if let Some(line) = launch_member(paths, store, ws_id, pane, &rec, &env, &cwd, &zygo, &ws) {
+        print_err(&format!("{line}\n"));
+    }
     exec_shell(env, ws_id, &cwd)
 }
 
@@ -418,8 +422,19 @@ fn refused_text(rec: &MemberRecord, line: &str) -> String {
 
 /// W§8.2 steps 2-7: the saved launch of `rec` (AU45, AU32), the resume of its agent session (W§8.3, AU3, AU61, D8),
 /// the resume note inputs (W§9.4), then the member wrapper. `zygo` is the binary that the hooks and the plugin run.
+/// `ws` is the state that `run_cmd` read. The result is the pane line of WS§6.1, or `None` when there is none.
 #[allow(clippy::too_many_arguments)]
-fn launch_member(paths: &Paths, store: Store, ws_id: &str, pane: &str, rec: &MemberRecord, env: &[(OsString, OsString)], cwd: &Path, zygo: &Path) {
+fn launch_member(
+    paths: &Paths,
+    store: Store,
+    ws_id: &str,
+    pane: &str,
+    rec: &MemberRecord,
+    env: &[(OsString, OsString)],
+    cwd: &Path,
+    zygo: &Path,
+    ws: &Workspace,
+) -> Option<String> {
     let kind = rec.launch.kind;
     let resumed = if zygo_workspace::args::has_session_arg(kind, &rec.launch.args) { None } else { rec.agent_session.clone() };
     let built = member_launch_opts(rec, resumed.is_some(), Env(env.to_vec()), cwd.to_path_buf(), paths.clone());
@@ -427,7 +442,7 @@ fn launch_member(paths: &Paths, store: Store, ws_id: &str, pane: &str, rec: &Mem
         Ok(o) => o,
         Err(text) => {
             print_err(&format!("{text}\n"));
-            return;
+            return None;
         }
     };
     let mut adapter = adapter_for(kind, zygo.to_path_buf());
@@ -447,7 +462,7 @@ fn launch_member(paths: &Paths, store: Store, ws_id: &str, pane: &str, rec: &Mem
                         if let Some((line, state_gone)) = forgotten(&store, ws_id, pane) {
                             remove_program_folder(paths, ws_id, pane, kind.spec().program, state_gone);
                             print_err(&line);
-                            return;
+                            return None;
                         }
                     }
                     Err(e) => print_err(&format!("zygo: {}\n", zygo_core::esc(&e.to_string()))),
@@ -461,7 +476,8 @@ fn launch_member(paths: &Paths, store: Store, ws_id: &str, pane: &str, rec: &Mem
     // M§9a, AU84: the record's member name when it passes the grammar.
     let name = rec.valid_name().map(String::from);
     let ctx = MemberCtx { ws_id: ws_id.to_string(), pane: pane.to_string(), store, launch: rec.launch.clone(), hand: None, name };
-    member::run_wrapped(adapter.as_ref(), opts, &ctx);
+    let (_, exit) = member::run_classified(adapter.as_ref(), opts, &ctx);
+    member::pane_line(kind, ctx.hand.as_ref(), exit, &ws.name, &ws.tmux_session)
 }
 
 /// W§12: the line of step 1 when the state of `ws_id` is gone (with `true`) or has no record for `pane`; `None` when

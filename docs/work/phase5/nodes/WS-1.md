@@ -113,7 +113,7 @@ fn pane_line_is_none_for_a_hand_start() {
 
 **B. `ws run` prints the line (`member.rs`, `ws.rs`, `workspace_run.rs`)**
 
-- [ ] 6. In `crates/zygo/tests/workspace_run.rs`, after `opencode_script`, add the two constants and the test that starts no agent:
+- [x] 6. In `crates/zygo/tests/workspace_run.rs`, after `opencode_script`, add the two constants and the test that starts no agent:
 
 ```rust
 /// The words that only the pane line has (WS§6.1).
@@ -140,7 +140,7 @@ fn pane_line_is_not_printed_when_ws_run_starts_no_agent() {
 }
 ```
 
-- [ ] 7. In the same file, add the three tests that start an agent. Put them after `au73_an_ended_member_with_a_non_zero_exit_prints_the_resume_command`:
+- [x] 7. In the same file, add the three tests that start an agent. Put them after `au73_an_ended_member_with_a_non_zero_exit_prints_the_resume_command`:
 
 ```rust
 #[test]
@@ -221,11 +221,11 @@ fn pane_line_is_not_printed_when_the_agent_was_not_spawned() {
 }
 ```
 
-- [ ] 8. In the same file, in `au59_a_settings_argument_keeps_membership`, replace the last line `assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));` with `assert_eq!(text(&o.stderr), pane_line_of("claude"));` (WS§9 row 3). Change no other line of that test.
-- [ ] 9. Run `cargo test -p zygo --locked --test workspace_run -- --include-ignored pane_line au59_a_settings`. Pass means: `pane_line_is_not_printed_when_ws_run_starts_no_agent` and `pane_line_is_not_printed_when_the_agent_was_not_spawned` pass (they assert only that the line is absent), and `pane_line_ends_the_stderr_after_a_clean_exit`, `pane_line_follows_the_exit_line_and_is_alone_after_a_signal` and `au59_a_settings_argument_keeps_membership` fail on the pane line assert.
-- [ ] 10. In `member.rs`: rename the function body of `run_wrapped` to `pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> (LaunchOutcome, Exit)`. Its last expression changes from `o` to `(o, exit)`, where `exit` is the value of the one `classify` call (`member.rs:141`). Add `pub fn run_wrapped(adapter: &dyn AgentAdapter, opts: LaunchOpts, m: &MemberCtx) -> LaunchOutcome` again, with the body `run_classified(adapter, opts, m).0`. The doc comment of the member wrapper goes to `run_classified`; `run_wrapped` gets one line that says it is `run_classified` with no exit class. `launch_hand` (`member.rs:1094`) keeps its `run_wrapped` call. No text of `exit_lines` changes.
-- [ ] 11. In `ws.rs`: change `launch_member` to return `Option<String>`, the pane line of this launch, and give it one more parameter at the end, `ws: &Workspace` (the state that `run_cmd` read). Its two returns that start no agent give `None`: the `Err(text)` arm of `member_launch_opts` (`ws.rs:428-431`) and the `forgotten` return (`ws.rs:447-451`). Its last lines become `let (_, exit) = member::run_classified(adapter.as_ref(), opts, &ctx);` and `member::pane_line(kind, ctx.hand.as_ref(), exit, &ws.name, &ws.tmux_session)`. So the decision reads the `hand` field of the real `MemberCtx` (which `launch_member` sets to `None`) and the exit class of the wrapper. Add to its doc comment: the result is the pane line of WS§6.1, or `None` when there is none.
-- [ ] 12. In `ws.rs`, in `run_cmd`, replace the two last lines (`ws.rs:399-400`) with:
+- [x] 8. In the same file, in `au59_a_settings_argument_keeps_membership`, replace the last line `assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));` with `assert_eq!(text(&o.stderr), pane_line_of("claude"));` (WS§9 row 3). Change no other line of that test.
+- [x] 9. Run `cargo test -p zygo --locked --test workspace_run -- --include-ignored pane_line au59_a_settings`. Pass means: `pane_line_is_not_printed_when_ws_run_starts_no_agent` and `pane_line_is_not_printed_when_the_agent_was_not_spawned` pass (they assert only that the line is absent), and `pane_line_ends_the_stderr_after_a_clean_exit`, `pane_line_follows_the_exit_line_and_is_alone_after_a_signal` and `au59_a_settings_argument_keeps_membership` fail on the pane line assert.
+- [x] 10. In `member.rs`: rename the function body of `run_wrapped` to `pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> (LaunchOutcome, Exit)`. Its last expression changes from `o` to `(o, exit)`, where `exit` is the value of the one `classify` call (`member.rs:141`). Add `pub fn run_wrapped(adapter: &dyn AgentAdapter, opts: LaunchOpts, m: &MemberCtx) -> LaunchOutcome` again, with the body `run_classified(adapter, opts, m).0`. The doc comment of the member wrapper goes to `run_classified`; `run_wrapped` gets one line that says it is `run_classified` with no exit class. `launch_hand` (`member.rs:1094`) keeps its `run_wrapped` call. No text of `exit_lines` changes.
+- [x] 11. In `ws.rs`: change `launch_member` to return `Option<String>`, the pane line of this launch, and give it one more parameter at the end, `ws: &Workspace` (the state that `run_cmd` read). Its two returns that start no agent give `None`: the `Err(text)` arm of `member_launch_opts` (`ws.rs:428-431`) and the `forgotten` return (`ws.rs:447-451`). Its last lines become `let (_, exit) = member::run_classified(adapter.as_ref(), opts, &ctx);` and `member::pane_line(kind, ctx.hand.as_ref(), exit, &ws.name, &ws.tmux_session)`. So the decision reads the `hand` field of the real `MemberCtx` (which `launch_member` sets to `None`) and the exit class of the wrapper. Add to its doc comment: the result is the pane line of WS§6.1, or `None` when there is none.
+- [x] 12. In `ws.rs`, in `run_cmd`, replace the two last lines (`ws.rs:399-400`) with:
 
 ```rust
 // WS§6.1, W§8.2 step 8: the pane line, after the exit lines of step 7 and directly before the shell.
@@ -236,8 +236,8 @@ exec_shell(env, ws_id, &cwd)
 ```
 
   No other `exec_shell` call of `run_cmd` gets a line. Add one sentence about the pane line to the doc comment of `run_cmd`.
-- [ ] 13. Run `cargo test -p zygo --locked --test workspace_run -- --include-ignored pane_line au59_a_settings au73 pw16_au12 w18_27 au17`. Pass means: `0 failed`. This step runs tests that have `#[ignore]`; it is a local run and is not a CI step.
-- [ ] 14. Commit: `feat(ws): ws run prints the pane line before the shell (WS-1)`, with the two trailers.
+- [x] 13. Run `cargo test -p zygo --locked --test workspace_run -- --include-ignored pane_line au59_a_settings au73 pw16_au12 w18_27 au17`. Pass means: `0 failed`. This step runs tests that have `#[ignore]`; it is a local run and is not a CI step.
+- [x] 14. Commit: `feat(ws): ws run prints the pane line before the shell (WS-1)`, with the two trailers.
 
 **C. A hand start prints no pane line (`workspace_member.rs`)**
 
