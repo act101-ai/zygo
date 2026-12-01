@@ -1,0 +1,20 @@
+zygo verbs: /zygo:<verb> in Claude Code, zygo <verb> in a shell
+help [<verb>] — Every verb with its arguments and current value; with a verb, its details
+status — As `zygo status`
+usage — The session's savings
+compact <tokens|on|off> — Set the compaction window for the session
+results on|off|threshold <bytes> — Result trimming (now: on, threshold 16384)
+redaction [content on|off] — Shows both passes; switches the content pass; the secret pass is status only (now: secrets on, content on)
+guards [<guard> <level>] — Levels with their sources; sets one guard's level, never below its floor (now: claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce)
+units on|off — Work units (now: on)
+work [<id>|clear] — Current work item
+plugins [list|enable|disable|approve <m>:<p>] — Plugins, act-lite navigation included
+marketplace [list|add|update|remove …] — Plugin marketplaces
+profile [<name>|none] — Default profile (now: none)
+compact-tool on|off — The `compact` MCP tool (now: on)
+statusline [compact|verbose] — Status line style (now: compact)
+down [--now] [--timeout <dur>] [--wait] [--all] [--] [<name>] — zygo down: stop the workspace of this folder or of <name>, in the foreground (detached from an agent or from a pane of that workspace). /zygo:down takes only --now and stops the workspace of this session, detached
+ls — One line per workspace with its state
+workspace [approve [--yes] [--digest <hex>]] — Status of this session's or this folder's workspace; approve: approve this repository's workspace files on this machine
+decision ls|show|deps|check … — Decision records; /zygo:decision replies with the shell command
+mail send|read|ls … — Unread mail of this workspace's members; /zygo:mail lists only

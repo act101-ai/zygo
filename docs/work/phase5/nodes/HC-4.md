@@ -44,7 +44,7 @@ Parent: 0cfb9c465450b9e0eee7a0e316ef744045e93633
 
 ### Steps
 
-- [ ] 1. Create `crates/zygo/tests/help_golden.rs` with the compare helpers as stubs and the two tests of the compare logic. At this step the body of `problem` is `None` and the body of `extra` is `Vec::new()` (give the unused parameters a `_` prefix for this step only).
+- [x] 1. Create `crates/zygo/tests/help_golden.rs` with the compare helpers as stubs and the two tests of the compare logic. At this step the body of `problem` is `None` and the body of `extra` is `Vec::new()` (give the unused parameters a `_` prefix for this step only).
 
       //! The output of `zygo help` and of `zygo --help` against its stored file (host contract design HC§6.10).
       //! `ZYGO_BLESS=1` writes the stored files again.
@@ -123,9 +123,9 @@ Parent: 0cfb9c465450b9e0eee7a0e316ef744045e93633
 
   `PathBuf`, `Command`, `Stdio`, `VERB_SPECS` and `NAMES` are for step 5; add them at step 5 if the compiler warns.
 
-- [ ] 2. Red step for the compare logic: `cargo test --locked -p zygo --test help_golden`. Pass means: the target compiles; `a_changed_byte_fails_the_compare` fails at its first `assert_eq!` (left `None`); `bless_writes_the_golden_again` fails at the first `read(&f).unwrap()` (the file is not found).
+- [x] 2. Red step for the compare logic: `cargo test --locked -p zygo --test help_golden`. Pass means: the target compiles; `a_changed_byte_fails_the_compare` fails at its first `assert_eq!` (left `None`); `bless_writes_the_golden_again` fails at the first `read(&f).unwrap()` (the file is not found).
 
-- [ ] 3. Write the two bodies in `crates/zygo/tests/help_golden.rs`:
+- [x] 3. Write the two bodies in `crates/zygo/tests/help_golden.rs`:
 
       fn problem(root: &Path, name: &str, got: &str, bless: bool) -> Option<String> {
           let file = root.join(name);
@@ -149,9 +149,9 @@ Parent: 0cfb9c465450b9e0eee7a0e316ef744045e93633
           found
       }
 
-- [ ] 4. `cargo test --locked -p zygo --test help_golden` → `test result: ok. 2 passed; 0 failed`.
+- [x] 4. `cargo test --locked -p zygo --test help_golden` → `test result: ok. 2 passed; 0 failed`.
 
-- [ ] 5. Add the child run and the two golden tests to `crates/zygo/tests/help_golden.rs`:
+- [x] 5. Add the child run and the two golden tests to `crates/zygo/tests/help_golden.rs`:
 
       /// HC§6.12: the one read of `ZYGO_BLESS` in this target.
       fn bless() -> bool {
@@ -221,37 +221,37 @@ Parent: 0cfb9c465450b9e0eee7a0e316ef744045e93633
 
   Then `cargo fmt --all`.
 
-- [ ] 6. Red step for the stored files: `cargo test --locked -p zygo --test help_golden`. Pass means: `2 passed; 2 failed`; `verb_help_matches_the_golden` fails with left `Some("verb-help.txt: missing; ...")`, `cli_help_matches_the_golden` fails with left `Some("cli-help.txt: missing; ...")`; the folder `crates/zygo/tests/golden` does not exist after the run.
+- [x] 6. Red step for the stored files: `cargo test --locked -p zygo --test help_golden`. Pass means: `2 passed; 2 failed`; `verb_help_matches_the_golden` fails with left `Some("verb-help.txt: missing; ...")`, `cli_help_matches_the_golden` fails with left `Some("cli-help.txt: missing; ...")`; the folder `crates/zygo/tests/golden` does not exist after the run.
 
-- [ ] 7. Write the two stored files one time, from the binary as it is: `ZYGO_BLESS=1 cargo test --locked -p zygo --test help_golden` → `4 passed; 0 failed`. `find crates/zygo/tests/golden -type f | sort` prints `crates/zygo/tests/golden/help/cli-help.txt` and `crates/zygo/tests/golden/help/verb-help.txt` and no other path.
+- [x] 7. Write the two stored files one time, from the binary as it is: `ZYGO_BLESS=1 cargo test --locked -p zygo --test help_golden` → `4 passed; 0 failed`. `find crates/zygo/tests/golden -type f | sort` prints `crates/zygo/tests/golden/help/cli-help.txt` and `crates/zygo/tests/golden/help/verb-help.txt` and no other path.
 
-- [ ] 8. Check the stored files before the commit (premise 1).
+- [x] 8. Check the stored files before the commit (premise 1).
   - `wc -lc crates/zygo/tests/golden/help/verb-help.txt` → 20 lines, 1825 bytes. `wc -lc crates/zygo/tests/golden/help/cli-help.txt` → 42 lines, 1893 bytes. On another number, read the file and find the cause before the next step.
   - Read `verb-help.txt`. Line 1 is `zygo verbs: /zygo:<verb> in Claude Code, zygo <verb> in a shell`. Lines 2 to 20 start, in this order, with `help`, `status`, `usage`, `compact`, `results`, `redaction`, `guards`, `units`, `work`, `plugins`, `marketplace`, `profile`, `compact-tool`, `statusline`, `down`, `ls`, `workspace`, `decision`, `mail` (the names of `SPECS` in `crates/zygo-core/src/verbs.rs`; compare with that table). The `compact` line has no `now:` value. The 7 `now:` values are: `on, threshold 16384`; `secrets on, content on`; the 7 guard levels; `on` (units); `none` (profile); `on` (compact-tool); `compact` (statusline).
   - Read `cli-help.txt`. Line 1 is `Wraps Claude Code and OpenCode`, line 3 is `Usage: zygo <COMMAND>`, the last line is `  -V, --version  Print version`. The file has no escape byte: `grep -c "$(printf '\033')" crates/zygo/tests/golden/help/cli-help.txt` → `0`.
   - No machine value: `grep -nE "/home/|/tmp/|/Users/|/var/|[0-9]+\.[0-9]+\.[0-9]+|20[0-9][0-9]-|$(id -un)" crates/zygo/tests/golden/help/verb-help.txt crates/zygo/tests/golden/help/cli-help.txt` → no line, exit 1. `grep -c "$(printf '\r')"` on each file → `0`.
   - The stream and the exit code, by hand, without the test code: `d=$(mktemp -d)`; `cd "$d"`; `env -i HOME="$d" ZYGO_CONFIG="$d/config.toml" PATH="$d" <checkout>/target/debug/zygo help > "$d.out" 2> "$d.err"`; `echo $?` → `0`; `"$d.err"` has 0 bytes; `cmp "$d.out" <checkout>/crates/zygo/tests/golden/help/verb-help.txt` → no output. The same with `--help` and `cli-help.txt`. Delete the three temporary paths.
 
-- [ ] 9. Check the name of the binary (premise 2): copy `target/debug/zygo` to a temporary folder with the name `other.exe`; run it with `--help` and the environment of step 8 → line 3 is `Usage: other.exe <COMMAND>`. This shows that the usage line follows the file name, and that `plain` is necessary for Windows. Delete the copy. The test of `plain` in `cli_help_matches_the_golden` covers the Windows form on each operating system.
+- [x] 9. Check the name of the binary (premise 2): copy `target/debug/zygo` to a temporary folder with the name `other.exe`; run it with `--help` and the environment of step 8 → line 3 is `Usage: other.exe <COMMAND>`. This shows that the usage line follows the file name, and that `plain` is necessary for Windows. Delete the copy. The test of `plain` in `cli_help_matches_the_golden` covers the Windows form on each operating system.
 
-- [ ] 10. Compare without bless, two times (each run has a new home): `cargo test --locked -p zygo --test help_golden` → `4 passed; 0 failed` each time. `git status --short crates/zygo/tests` shows the test file and the two stored files (or the folder `golden/`) as new, with no change between the runs.
+- [x] 10. Compare without bless, two times (each run has a new home): `cargo test --locked -p zygo --test help_golden` → `4 passed; 0 failed` each time. `git status --short crates/zygo/tests` shows the test file and the two stored files (or the folder `golden/`) as new, with no change between the runs.
 
-- [ ] 11. Red step on the real stored files. First `git add crates/zygo/tests`. Run the command of step 10 after each change:
+- [x] 11. Red step on the real stored files. First `git add crates/zygo/tests`. Run the command of step 10 after each change:
   - Change one byte of `crates/zygo/tests/golden/help/verb-help.txt` in an editor → only `verb_help_matches_the_golden` fails, with left `Some("verb-help.txt: differs from the output; ...")`. Then `git restore crates/zygo/tests/golden/help/verb-help.txt`.
   - Delete `crates/zygo/tests/golden/help/cli-help.txt` → only `cli_help_matches_the_golden` fails, with left `Some("cli-help.txt: missing; ...")`. Then `git restore crates/zygo/tests/golden/help/cli-help.txt`.
   - Create `crates/zygo/tests/golden/help/x.txt` with one byte → the two golden tests fail, with left `["x.txt"]`. Then delete `x.txt`.
   - After the three: the command of step 10 → `4 passed; 0 failed`, and `git diff --stat` prints nothing for `crates/zygo/tests/golden`.
 
-- [ ] 12. `git diff --name-only 0cfb9c465450b9e0eee7a0e316ef744045e93633` (after the commit: add `HEAD`) → only `docs/work/phase5/nodes/HC-4.md`, `crates/zygo/tests/help_golden.rs`, `crates/zygo/tests/golden/help/verb-help.txt`, `crates/zygo/tests/golden/help/cli-help.txt`. No path under `crates/*/src`; no `Cargo.toml`, no `Cargo.lock`.
+- [x] 12. `git diff --name-only 0cfb9c465450b9e0eee7a0e316ef744045e93633` (after the commit: add `HEAD`) → only `docs/work/phase5/nodes/HC-4.md`, `crates/zygo/tests/help_golden.rs`, `crates/zygo/tests/golden/help/verb-help.txt`, `crates/zygo/tests/golden/help/cli-help.txt`. No path under `crates/*/src`; no `Cargo.toml`, no `Cargo.lock`.
 
-- [ ] 13. `cargo fmt --all --check` → exit 0.
+- [x] 13. `cargo fmt --all --check` → exit 0.
 
-- [ ] 14. Acceptance: `cargo test --locked -p zygo --test help_golden` → the output names `verb_help_matches_the_golden`, `cli_help_matches_the_golden`, `a_changed_byte_fails_the_compare` and `bless_writes_the_golden_again`, each `ok`, and `test result: ok. 4 passed; 0 failed`. A line `running 0 tests` or a number other than 4 is a fail.
+- [x] 14. Acceptance: `cargo test --locked -p zygo --test help_golden` → the output names `verb_help_matches_the_golden`, `cli_help_matches_the_golden`, `a_changed_byte_fails_the_compare` and `bless_writes_the_golden_again`, each `ok`, and `test result: ok. 4 passed; 0 failed`. A line `running 0 tests` or a number other than 4 is a fail.
 
-- [ ] 15. `cargo test -p zygo --locked` → zero failures (no other target of the crate is changed).
+- [x] 15. `cargo test -p zygo --locked` → zero failures (no other target of the crate is changed).
 
-- [ ] 16. `cargo test -p zygo-scan --test forbidden_content` → zero failures.
+- [x] 16. `cargo test -p zygo-scan --test forbidden_content` → zero failures.
 
-- [ ] 17. `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`. The new target reads only its own `tests/golden/help/` through `CARGO_MANIFEST_DIR` with no `../`, and no literal of it holds a cargo command, so `scripts/ci/scope.py` is not changed.
+- [x] 17. `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`. The new target reads only its own `tests/golden/help/` through `CARGO_MANIFEST_DIR` with no `../`, and no literal of it holds a cargo command, so `scripts/ci/scope.py` is not changed.
 
 - [ ] 18. Commit (the tree must be clean), then `sh scripts/check-test-edits.sh 0cfb9c465450b9e0eee7a0e316ef744045e93633 docs/work/phase5/nodes/HC-4.md` → exit 0. The check counts each new stored file as a fixture. If it prints an offence, add a section `## Test logic edits` to this file, directly before `## Plan`, with each entry copied from the output of the check; the expected entries are `- fixture crates/zygo/tests/golden/help/cli-help.txt — new golden of HC§6.10` and `- fixture crates/zygo/tests/golden/help/verb-help.txt — new golden of HC§6.10`. Commit and run the check again → exit 0.
