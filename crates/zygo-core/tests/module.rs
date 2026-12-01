@@ -127,6 +127,7 @@ fn module_declarations_match_rule_4() {
                 "ls",
                 "workspace",
                 "decision",
+                "lead-edit",
             ],
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),

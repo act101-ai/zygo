@@ -50,6 +50,8 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         verb("ls"),
         verb("workspace"),
         verb("decision"),
+        // Lead quick-edit design L§6.11: in no other row of HC§6.2 rule 4.
+        verb("lead-edit"),
     ],
     segments: &[],
     sentences: &[],

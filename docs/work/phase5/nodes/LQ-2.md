@@ -14,6 +14,7 @@
 - literals crates/zygo/tests/cli_surface.rs: +"lead-edit" x2, +"reset" x1, +20 x1, -19 x1 — the new verb entry `lead-edit reset` at index 19
 - literals crates/zygo/tests/definition_hooks.rs: +20 x2, -19 x2 — the verb count 19 → 20 (D26)
 - literals crates/zygo/tests/slash_parity.rs: +"" x2, +"lead edit is off for this session; nothing to reset" x1, +"lead-edit reset" x2, +"lead-edit" x1, +"lead-edit-base.json" x1, +"zygo lead-edit: type /zygo:lead-edit reset in the session\n" x1, +2 x2 — `lead-edit` in `NOT_IN_SAME` and the new test `lead_edit_slash_form_only` (the exception to §17.1, L§6.11 "Who can reset")
+- literals crates/zygo-core/tests/module.rs: +"lead-edit" x1 — the new verb in the verbs of the module `base` (HC§6.2 rule 4: `base` owns each verb that is in no other row; D29)
 - fixture crates/zygo-plugins/tests/golden/embedded/commands/lead-edit.md — a new stored file for the new verb, written with `ZYGO_BLESS=1`
 - fixture crates/zygo-plugins/tests/golden/embedded/skills/zygo-cli/SKILL.md — the one skill line of L§6.11, written with `ZYGO_BLESS=1`
 - fixture crates/zygo/tests/golden/help/cli-help.txt — the `lead-edit` line of `zygo --help`, written with `ZYGO_BLESS=1`
@@ -21,4 +22,4 @@
 
 ## Plan
 
-Parent: 079cffc47a13764ed96df53d5b88a78a48850c03. The lead accepted the plan decisions D-a to D-n as recommended (D-k is D26 of `decisions.md`).
+Parent: 079cffc47a13764ed96df53d5b88a78a48850c03; after the merge of `origin/phase-5` (HC-6), 649f783472ab4e92ffbe0c40d60eb0e8001f8d07. The lead accepted the plan decisions D-a to D-n as recommended (D-k is D26 of `decisions.md`).
