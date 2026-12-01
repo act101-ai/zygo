@@ -5,7 +5,9 @@ v2_probe.py summary                          -> a compaction summary in OpenCode
 v2_probe.py config <kind> <mock url> <run> <premises dir> <dummy key>
                                              -> one config as JSON; kinds: user, global, project,
                                                 project-disable, inline, client, tui (V1 shape),
-                                                native (V2 shape)
+                                                native (V2 shape), native-skill (native with the
+                                                inline skill folder of OC-1), native-edit (native
+                                                without the edit deny rules)
 v2_probe.py first-session <session list json> -> the id of the first (newest) session
 v2_probe.py child-session <calls.jsonl>      -> the id of the first session with a parentID
 v2_probe.py tui-session <calls.jsonl>        -> the id of the first session the plugin saw
@@ -13,11 +15,27 @@ v2_probe.py analyze <run> <fixture dir> <version> <schema url> <date> <session k
                                              -> writes the fixture files; ids, times, ports and
                                                 hashes are replaced, so two runs differ only in
                                                 timing.txt and in the order of concurrent events
+v2_probe.py v-default <fixture dir>          -> OC-1: sets the key v_premises of <fixture dir>/result.json
+                                                to the 11 not-run entries (V_DEFAULTS) and removes
+                                                <fixture dir>/v-premises/
+v2_probe.py v-analyze <run> <out dir> <version>
+                                             -> OC-1: applies the rule of each premise and probe that
+                                                ran (<run>/v/<id>.ran), writes the evidence files to
+                                                <out dir>/v-premises/ and all entries to
+                                                <out dir>/v_premises.json
+v2_probe.py v-merge <fixture dir> <v_premises.json>
+                                             -> OC-1: sets the key v_premises (the last key) of
+                                                <fixture dir>/result.json; the other keys stay
+                                                byte for byte
+v2_probe.py v-notes <fixture dir>            -> OC-1: sets the note keys (unconfirmed, notes) of each entry
+                                                of v_premises that ran, from the stored evidence of
+                                                <fixture dir>/v-premises/; v-analyze sets the same keys
 """
 import collections
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 
@@ -84,6 +102,17 @@ def config(kind, url, run, prem, dummy):
              "mcp": {"zygo": {"type": "local", "command": mcp}}}
         if kind == "tui":
             c["default_agent"] = "plan"
+        return c
+    if kind == "native-skill":
+        # OC-1 (PV1, probe-inline-paths): the form of V§6.1.4, each entry one skill folder.
+        c = config("native", url, run, prem, dummy)
+        c["skills"] = [run + "/v/skills/zygo-inline-skill"]
+        return c
+    if kind == "native-edit":
+        # OC-1 (PV3): the native shape without the edit deny rules.
+        c = config("native", url, run, prem, dummy)
+        del c["permissions"]
+        del c["agents"]["zygo-code"]["permissions"]
         return c
     if kind == "native":
         return {"$schema": "https://opencode.ai/config.json", "model": "zygo/lead",
@@ -740,6 +769,361 @@ def analyze(run, fx, version, schema_url, date, key, server_pw, dummy):
     put("inline-config-native.json", load(run + "/inline-native.json"), cut=2000)
 
 
+# ---- OC-1: the V premises (V§11 of the OpenCode 2 design spec) ---------------------------------------------
+# The entry of each id that did not run: the default branch and the more keys of the contract line **Premises**.
+V_DEFAULTS = {
+    "PV1": {"branch": "holds"},
+    "PV2": {"branch": "fails", "cases": {"v1-project": "not-run", "v1-user": "not-run", "native-project": "not-run", "native-user": "not-run"}},
+    "PV3": {"branch": "holds", "tools": [{"name": "edit", "keys": ["filePath", "newString"]}, {"name": "write", "keys": ["filePath"]}]},
+    "PV4": {"branch": "holds"},
+    "PV5": {"branch": "holds", "events": {"interrupted": "session.execution.interrupted", "failed": "session.execution.failed"}},
+    "PV6": {"branch": "fails"},
+    "PV7": {"branch": "fails", "paths": {"linux": ["/etc/opencode/opencode.json", "/etc/opencode/opencode.jsonc"], "macos": [], "windows": []}},
+    "PV8": {"branch": "holds", "setup_at": "not-run"},
+    "probe-config-dir": {"branch": "holds"},
+    "probe-server-socket": {"branch": "holds"},
+    "probe-inline-paths": {"branch": "holds"},
+}
+V_EVIDENCE = "fixtures/opencode-v2/v-premises/"
+# PV7: the folder text of each platform; a platform is confirmed when a line of the strings capture holds its text.
+PV7_CANDIDATES = {"linux": (["/etc/opencode"], "/etc/opencode"),
+                  "macos": (["/Library/Application Support/opencode"], "/Library/Application Support/opencode"),
+                  "windows": (["ProgramData", "opencode"], "%ProgramData%\\opencode")}
+# The line of pv7-paths.txt after which only the summary lines of the rule ("<platform>: <list>") follow.
+PV7_MARKER = "documentation: not read (the run makes no call to an outside host)"
+
+
+def v_not_run(vid, reason=None):
+    e = {"result": "not-run", "branch": V_DEFAULTS[vid]["branch"], "version": "", "evidence": []}
+    e.update(json.loads(json.dumps({k: v for k, v in V_DEFAULTS[vid].items() if k != "branch"})))
+    if reason:
+        e["reason"] = reason
+    return e
+
+
+def v_default(fx):
+    v_merge(fx, {vid: v_not_run(vid) for vid in V_DEFAULTS})
+    shutil.rmtree(os.path.join(fx, "v-premises"), ignore_errors=True)
+
+
+def v_merge(fx, record):
+    if not isinstance(record, dict) or set(record) != set(V_DEFAULTS):
+        raise SystemExit("v-merge: the record does not have the 11 keys")
+    path = os.path.join(fx, "result.json")
+    d = json.load(open(path))
+    d.pop("v_premises", None)
+    d["v_premises"] = record
+    # The form that scrub.py gives the file (indent 2): the keys that exist stay byte for byte.
+    with open(path, "w") as f:
+        json.dump(d, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+
+
+class NotRun(Exception):
+    pass
+
+
+def v_notes(vid, evd):
+    """Note keys of an entry that ran, from its evidence file in <evd> (also the stored fixture folder: v-notes).
+
+    probe-inline-paths: `unconfirmed`, when the record value of skill.updated is not "seen" (that the server watches
+    the skill folder is not confirmed). PV7: `notes`, the managed config is not measured, and each path of a list that
+    is not in the strings capture as a whole path (the rule adds the file name to the observed folder text).
+    """
+    if vid == "probe-inline-paths":
+        d = load(os.path.join(evd, "probe-inline-paths.json"), {}) or {}
+        seen = d.get("skill.updated event after a new file in the skill folder")
+        if seen == "not run" or seen is None:
+            return {"unconfirmed": ["the server watches the skill folder: the folder watch was not measured"]}
+        if seen != "seen":
+            return {"unconfirmed": ["the server watches the skill folder: skill.updated %s after a new file in the skill folder "
+                                    "(notes.md, not SKILL.md)" % seen]}
+    if vid == "PV7":
+        lines = text_of(os.path.join(evd, "pv7-paths.txt")).splitlines()
+        # The summary lines of the rule follow the last marker line; the strings lines are between the header line and
+        # the last "count of lines with opencode.json: " line before the marker (a strings line can look like either).
+        mark = max((i for i, l in enumerate(lines) if l == PV7_MARKER), default=len(lines))
+        count = max((i for i, l in enumerate(lines[:mark]) if l.startswith("count of lines with opencode.json: ")), default=mark)
+        cap, summary = lines[1:count], lines[mark + 1:]
+        notes = ["the managed config is not measured: the run reads only the strings of the executable (no managed or "
+                 "MDM config source, no documentation)",
+                 "strings lines longer than 200 characters were not searched"]
+        for l in summary:
+            for plat in PV7_CANDIDATES:
+                if l.startswith(plat + ": "):
+                    for p in json.loads(l[len(plat) + 2:]):
+                        # A whole path is a whole token: ".json" does not match inside ".jsonc".
+                        token = re.compile(r"(?<![A-Za-z0-9_./\\-])" + re.escape(p) + r"(?![A-Za-z0-9_.-])")
+                        if not any(token.search(c) for c in cap):
+                            notes.append("%s: %s is not in the strings as a whole path; the rule adds the file name to the "
+                                         "observed folder text" % (plat, p))
+        return {"notes": notes}
+    return {}
+
+
+def v_notes_fixture(fx):
+    """v-notes: the note keys of each entry that ran, from the stored evidence of <fx>/v-premises/ (no run folder)."""
+    d = json.load(open(os.path.join(fx, "result.json")))
+    record = d["v_premises"]
+    for vid, e in record.items():
+        if e.get("result") in ("holds", "fails"):
+            for k in ("unconfirmed", "notes"):
+                e.pop(k, None)
+            e.update(v_notes(vid, os.path.join(fx, "v-premises")))
+    v_merge(fx, record)
+
+
+def v_analyze(run, out, version):
+    N = Norm(run)
+    vdir = run + "/v/"
+    evd = os.path.join(out, "v-premises")
+    os.makedirs(evd, exist_ok=True)
+    m = re.search(r"\d+\.\d+\.\d+", version or "")
+    ver = m.group(0) if m else ""
+    js = lambda v: json.dumps(v, ensure_ascii=False)
+    recs = []
+    if os.path.isdir(run + "/rec"):
+        for f in sorted(os.listdir(run + "/rec")):
+            if f[:1].isdigit() and f.endswith(".json"):
+                r = load(run + "/rec/" + f)
+                if r:
+                    recs.append(r)
+    posts = [r for r in recs if r.get("method") == "POST" and isinstance(r.get("body"), dict) and "messages" in r["body"]]
+    is_title = lambda r: "You name conversations" in js(r["body"].get("system"))[:400]
+
+    def main_req(marker):
+        """The first recorded POST whose body holds the marker and that is not a title request."""
+        return next((r for r in posts if marker in js(r["body"]) and not is_title(r)), None)
+
+    reached = lambda marker: any(marker in js(r.get("body")) for r in recs)
+    rc = lambda name: text_of(vdir + name + ".rc").strip()
+    last_line = lambda name: (ANSI.sub("", text_of(vdir + name)).strip().splitlines() or [""])[-1]
+    plog = lambda name: calls(run + "/plog-" + name + "/calls.jsonl")
+    ran_plugin = lambda log, pid: any(c.get("plugin") == pid and c.get("hook") == "setup.start" for c in log)
+
+    def put(name, value):
+        with open(os.path.join(evd, name), "w") as f:
+            if isinstance(value, str):
+                f.write(N.s(ANSI.sub("", value)))
+                if not value.endswith("\n"):
+                    f.write("\n")
+            else:
+                json.dump(N.o(value, cut=2000), f, indent=1, ensure_ascii=False)
+                f.write("\n")
+        return V_EVIDENCE + name
+
+    def probe_config_dir():
+        if rc("pcd-b-agents.txt") != "0":
+            raise NotRun("debug agents of run B (no OPENCODE_CONFIG_DIR) ended with status " + (rc("pcd-b-agents.txt") or "none"))
+        runs = {}
+        for x in ("a", "b"):
+            runs[x] = {"OPENCODE_CONFIG_DIR set": x == "a",
+                       "user agent listed": "zygo-user-agent" in text_of(vdir + "pcd-%s-agents.txt" % x),
+                       "user plugin ran": ran_plugin(plog("probe-config-dir-" + x), "zygo-user-probe"),
+                       "debug agents status": rc("pcd-%s-agents.txt" % x), "run status": rc("pcd-%s-run.out" % x)}
+        a, b = runs["a"], runs["b"]
+        # A crash or a timeout (a status that is not 0) of any of the four commands: the measure is not valid.
+        for x, r in (("A", a), ("B", b)):
+            for k in ("debug agents status", "run status"):
+                if r[k] != "0":
+                    raise NotRun("run %s: %s is %s" % (x, k, r[k] or "none"))
+        ok = not a["user agent listed"] and not a["user plugin ran"] and b["user agent listed"] and b["user plugin ran"]
+        return ok, [put("probe-config-dir.json", {"run A (OPENCODE_CONFIG_DIR set to an empty folder)": a, "run B (no OPENCODE_CONFIG_DIR)": b})], {}
+
+    def probe_server_socket():
+        pid = text_of(vdir + "pss-pid.txt").strip()
+        if not pid:
+            raise NotRun("no `serve --stdio` process of the run was found")
+        listen = [l.split() for l in text_of(vdir + "pss-listen.txt").splitlines() if l.strip()]
+        addrs = [f[3].rsplit(":", 1)[0] for f in listen if len(f) > 3]
+        count = text_of(vdir + "pss-pwcount.txt").strip()
+        codes = [l.split() for l in text_of(vdir + "pss-codes.txt").splitlines() if l.strip()]
+        ok = bool(addrs) and all(a == "127.0.0.1" for a in addrs) and count == "1" and len(codes) == 3 and all(c[-1] == "401" for c in codes)
+        lines = ["listen %s:PORT" % a for a in addrs] or ["listen: none"]
+        lines.append("OPENCODE_PASSWORD in the server environment: %s" % ("yes" if count not in ("", "0") else "no"))
+        lines += ["GET %s without the password: %s" % (c[0], c[-1]) for c in codes]
+        return ok, [put("probe-server-socket.txt", "\n".join(lines))], {}
+
+    def probe_inline_paths():
+        if rc("pip-config.json") != "0":
+            raise NotRun("debug config ended with status " + (rc("pip-config.json") or "none"))
+        log = plog("probe-inline-paths")
+        skill_dir = run + "/v/skills/zygo-inline-skill"
+        dbg = text_of(vdir + "pip-config.json")
+        wlog = plog("probe-inline-paths-watch")
+        t_write = text_of(vdir + "pip-write-time.txt").strip()
+        seen = None
+        if t_write:
+            seen = any(c.get("hook") == "event" and (c.get("data") or {}).get("type") == "skill.updated" and c.get("t", 0) >= int(t_write) for c in wlog)
+        d = {"inline plugin ran": ran_plugin(log, "zygo-probe-by-key"), "user plugin ran": ran_plugin(log, "zygo-user-probe"),
+             "skill folder in debug config": skill_dir in dbg or os.path.realpath(skill_dir) in dbg,
+             "skill.updated event after a new file in the skill folder": "not run" if seen is None else "seen" if seen else "not seen"}
+        ok = d["inline plugin ran"] and d["user plugin ran"] and d["skill folder in debug config"]
+        return ok, [put("probe-inline-paths.json", d)], {}
+
+    def pv1():
+        inline, control = main_req("tracer-v2-pv1-inline"), main_req("tracer-v2-pv1-configdir")
+        if not inline or not control:
+            raise NotRun("a main request is absent (inline: %s, configdir: %s)" % (bool(inline), bool(control)))
+        c_named = "zygo-probe-skill" in js(control["body"])
+        if not c_named:
+            raise NotRun("the control (skill in the config folder) is not named in its main request; the measure is not valid")
+        named = "zygo-inline-skill" in js(inline["body"])
+        d = {"inline": {"skill": "zygo-inline-skill", "named in the main request": named,
+                        "listed by GET /api/skill": "zygo-inline-skill" in text_of(vdir + "pv1-skill-api.json")},
+             "configdir": {"skill": "zygo-probe-skill", "named in the main request": c_named}}
+        return named, [put("pv1-skill.json", d)], {}
+
+    def pv2():
+        if not reached("tracer-v2-pv2-base"):
+            raise NotRun("the base case (no project file, no user file) has no mock record with its marker")
+        cases, d = {}, {"base": {"models lists zygo/lead": "zygo/lead" in text_of(vdir + "pv2-base-models.txt"),
+                                 "request reached the mock": True, "run output, last line": last_line("pv2-base-run.out")}}
+        for case in ("v1-project", "v1-user", "native-project", "native-user"):
+            path = text_of(vdir + "pv2-%s-path.txt" % case).strip()
+            dbg = text_of(vdir + "pv2-%s-config.json" % case)
+            src = bool(path) and (path in dbg or os.path.realpath(path) in dbg)
+            hit = reached("tracer-v2-pv2-" + case)
+            d[case] = {"file": path, "file content": load(vdir + "pv2-%s-file.json" % case), "file is a source of debug config": src,
+                       "models lists zygo/lead": "zygo/lead" in text_of(vdir + "pv2-%s-models.txt" % case),
+                       "request reached the mock": hit, "run output, last line": last_line("pv2-%s-run.out" % case)}
+            if not src:
+                raise NotRun("debug config of the case %s does not name its file as a source" % case)
+            cases[case] = "zygo-enabled" if hit else "zygo-disabled"
+        ok = all(v == "zygo-enabled" for v in cases.values())
+        return ok, [put("pv2-cases.json", d)], {"cases": cases}
+
+    def pv6():
+        log = plog("PV6")
+        st = next((c for c in log if c.get("hook") == "setup.start"), None)
+        if not st:
+            raise NotRun("no setup.start line came from `opencode acp`")
+        acp = text_of(vdir + "pv6-acp-pid.txt").strip()
+        procs1 = [l.split(None, 2) for l in text_of(vdir + "pv6-procs1.txt").splitlines() if l.strip()]
+        parent = {p[0]: p[1] for p in procs1 if len(p) >= 2}
+        pid = str((st.get("data") or {}).get("pid", ""))
+        below, seen = False, set()
+        while pid and pid not in seen:
+            if pid == acp:
+                below = True
+                break
+            seen.add(pid)
+            pid = parent.get(pid, "")
+        mark = ((st.get("data") or {}).get("env") or {}).get("N2_OC_MARK") == "pv6-acp-env"
+        service = any("--service" in (p[2] if len(p) > 2 else "") for p in procs1)
+        left = len([l for l in text_of(vdir + "pv6-procs2.txt").splitlines() if l.strip()])
+        prem = os.path.dirname(os.path.realpath(sys.argv[0]))
+        cmd = lambda f: [re.sub(r"^\s*\d+\s+\d+\s+", "PID PID ", l).replace(prem, "<premises>/opencode") for l in text_of(vdir + f).splitlines() if l.strip()]
+        lines = ["first capture:"] + cmd("pv6-procs1.txt") + ["second capture (after the end of acp):"] + cmd("pv6-procs2.txt") + [
+            "server is the acp process or below it: " + ("yes" if below else "no"),
+            "mark in the server environment: " + ("yes" if mark else "no"),
+            "--service in a command line: " + ("yes" if service else "no"),
+            "processes left after the end of acp: %d" % left]
+        return below and mark and not service and left == 0, [put("pv6-acp.txt", "\n".join(lines))], {}
+
+    def pv7():
+        lines = text_of(vdir + "pv7-strings.txt").splitlines()
+        n_json, n_jsonc = text_of(vdir + "pv7-count-json.txt").strip() or "0", text_of(vdir + "pv7-count-jsonc.txt").strip() or "0"
+        paths = {}
+        for plat, (texts, folder) in PV7_CANDIDATES.items():
+            confirmed = any(all(t in l for t in texts) for l in lines)
+            sep = "\\" if plat == "windows" else "/"
+            paths[plat] = ([folder + sep + "opencode.json"] if confirmed and n_json != "0" else []) + \
+                          ([folder + sep + "opencode.jsonc"] if confirmed and n_jsonc != "0" else [])
+        ev = ["strings of the executable (lines that hold /etc/opencode, Application Support/opencode, ProgramData or managed):"] + lines + [
+            "count of lines with opencode.json: " + n_json, "count of lines with opencode.jsonc: " + n_jsonc,
+            PV7_MARKER] + ["%s: %s" % (p, js(v)) for p, v in paths.items()]
+        return all(paths.values()), [put("pv7-paths.txt", "\n".join(ev))], {"paths": paths}
+
+    def pv3():
+        denied, edit = main_req("tracer-v2-pv3-denied"), main_req("tracer-v2-pv3-edit")
+        if not denied or not edit:
+            raise NotRun("a main request is absent (denied: %s, edit: %s)" % (bool(denied), bool(edit)))
+        names = lambda r: [t.get("name") for t in r["body"].get("tools") or []]
+        dn = set(names(denied))
+        tools = sorted(({"name": t.get("name"), "keys": sorted(((t.get("input_schema") or {}).get("properties") or {}).keys())}
+                        for t in edit["body"].get("tools") or [] if t.get("name") not in dn), key=lambda t: t["name"])
+        log = plog("PV3-edit")
+        before = [((c.get("data") or {}).get("event") or {}) for c in log if c.get("hook") == "tool.execute.before"]
+        hooked = [{"tool": e.get("tool"), "input keys": sorted((e.get("input") or {}).keys()) if isinstance(e.get("input"), dict) else []} for e in before]
+        hk = lambda n, ks: any(h["tool"] == n and all(k in h["input keys"] for k in ks) for h in hooked)
+        has = lambda n, k: any(t["name"] == n and k in t["keys"] for t in tools)
+        ok = (sorted(t["name"] for t in tools) == ["edit", "write"] and has("edit", "filePath") and has("edit", "newString")
+              and has("write", "filePath") and hk("edit", ["filePath", "newString"]) and hk("write", ["filePath"]))
+        f = vdir + "pv3-file.txt"
+        d = {"tools": tools, "tool names of the main request (edit denied)": sorted(dn), "tool names of the main request (edit allowed)": sorted(names(edit)),
+             "tool.execute.before of the edit run": hooked, "pv3.txt after the run": text_of(f) if os.path.exists(f) else "absent"}
+        return ok, [put("pv3-tools.json", d)], {"tools": tools}
+
+    def pv4():
+        log = plog("PV4")
+        idx = next((i for i, c in enumerate(log) if c.get("hook") == "tool.execute.before" and "tracer-v2-pv4-kid-tool" in js(((c.get("data") or {}).get("event") or {}).get("input"))), None)
+        if idx is None:
+            raise NotRun("no tool.execute.before line with the tool call of the child")
+        child = session_of(log[idx]) or (((log[idx].get("data") or {}).get("event") or {}).get("sessionID"))
+        ok = any(session_of(c) == child and (c.get("hook") == "session.prompt" or kind_of(c) == "event:session.created") for c in log[:idx])
+        parent = next((session_of(c) for c in log if c.get("hook") == "session.prompt" and "tracer-v2-pv4-parent" in js(c.get("data"))), None)
+        skip = ("step.", "text.", "usage", "tool.input", "inbox", "instructions", "tool.progress", "reasoning")
+        order = []
+        for i, c in enumerate(log):
+            k, sid = kind_of(c), session_of(c)
+            if sid in (parent, child) and sid and not any(x in k for x in skip):
+                tool = (((c.get("data") or {}).get("event") or {}).get("tool")) or ""
+                order.append("%-6s %s%s%s" % ("parent" if sid == parent else "child", k, " " + tool if tool and k.startswith(("tool.", "permission")) else "",
+                                              "   <- the first tool call of the child" if i == idx else ""))
+        return ok, [put("pv4-order.txt", "\n".join(order))], {}
+
+    def pv5():
+        log = plog("PV5")
+        if rc("pv5-interrupt.txt") != "0":
+            raise NotRun("the session.interrupt call ended with status " + (rc("pv5-interrupt.txt") or "none"))
+        fail_sid = next((session_of(c) for c in log if c.get("hook") == "session.prompt" and "tracer-v2-pv5-fail" in js(c.get("data"))), None)
+        int_sid = next((session_of(c) for c in log if c.get("hook") == "tool.execute.before" and "sleep 60" in js(((c.get("data") or {}).get("event") or {}).get("input"))), None)
+        types = lambda sid: [(c.get("data") or {}).get("type") for c in log if sid and c.get("hook") == "event" and session_of(c) == sid
+                             and str((c.get("data") or {}).get("type", "")).startswith("session.execution.")]
+        events, lines = {}, []
+        for case, sid, out in (("interrupted", int_sid, "pv5-int-run.out"), ("failed", fail_sid, "pv5-fail-run.out")):
+            t = types(sid)
+            if "session.execution.started" not in t:
+                raise NotRun("the session of the case %s has no session.execution.started event" % case)
+            ends = [x for x in t if x != "session.execution.started"]
+            events[case] = ends[-1] if ends else None
+            lines += ["case %s: %s" % (case, " ".join(t)), "case %s, last line of the run output: %s" % (case, last_line(out))]
+        ok = events == {"interrupted": "session.execution.interrupted", "failed": "session.execution.failed"}
+        return ok, [put("pv5-events.txt", "\n".join(lines))], {"events": events}
+
+    def pv8():
+        if not reached("tracer-v2-pv8-first"):
+            raise NotRun("no mock record holds the marker of the first prompt")
+        before, after = calls(vdir + "pv8-before.jsonl"), calls(vdir + "pv8-after.jsonl")
+        if not any(c.get("hook") == "setup.start" for c in after):
+            raise NotRun("pv8-after.jsonl has no setup.start line")
+        early = any(c.get("hook") == "setup.start" for c in before)
+        lines = ["setup.start before the first prompt: " + ("yes" if early else "no"),
+                 "setup.start after the first prompt: yes", "hook kinds after the first prompt, in order:"] + [kind_of(c) for c in after]
+        return early, [put("pv8-setup.txt", "\n".join(lines))], {"setup_at": "start" if early else "first-prompt"}
+
+    rules = {"probe-config-dir": probe_config_dir, "probe-server-socket": probe_server_socket, "probe-inline-paths": probe_inline_paths,
+             "PV1": pv1, "PV2": pv2, "PV3": pv3, "PV4": pv4, "PV5": pv5, "PV6": pv6, "PV7": pv7, "PV8": pv8}
+    record = {}
+    for vid in V_DEFAULTS:
+        if not os.path.exists(vdir + vid + ".ran"):
+            record[vid] = v_not_run(vid, text_of(vdir + vid + ".skip").strip() or "the run did not reach this premise")
+            continue
+        try:
+            ok, evidence, more = rules[vid]()
+        except NotRun as e:
+            record[vid] = v_not_run(vid, str(e))
+            continue
+        res = "holds" if ok else "fails"
+        record[vid] = {"result": res, "branch": res, "version": ver, "evidence": evidence}
+        record[vid].update(more)
+        record[vid].update(v_notes(vid, evd))
+    with open(os.path.join(out, "v_premises.json"), "w") as f:
+        json.dump(record, f, indent=1, ensure_ascii=False)
+        f.write("\n")
+
+
 def main():
     cmd = sys.argv[1]
     if cmd == "summary":
@@ -763,6 +1147,14 @@ def main():
                 break
     elif cmd == "analyze":
         analyze(*sys.argv[2:10])
+    elif cmd == "v-default":
+        v_default(sys.argv[2])
+    elif cmd == "v-analyze":
+        v_analyze(*sys.argv[2:5])
+    elif cmd == "v-merge":
+        v_merge(sys.argv[2], load(sys.argv[3]))
+    elif cmd == "v-notes":
+        v_notes_fixture(sys.argv[2])
     else:
         raise SystemExit("unknown command " + cmd)
 

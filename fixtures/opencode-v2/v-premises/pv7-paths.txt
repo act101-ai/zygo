@@ -1,0 +1,91 @@
+strings of the executable (lines that hold /etc/opencode, Application Support/opencode, ProgramData or managed):
+${VAR} references are not expanded in managed settings; use a literal value (a managed settings document must not read the user's environment)
+Alias for strictKnownMarketplaces (managed settings only): this key is read exactly as if it 
+, and managed, --settings or user settings set true, false from '
+" an earlier managed-settings document of this folder wrote, until this document is fixed.
+ are ignored. With network.allowManagedDomainsOnly, only managed settings may set it.
+Attempted to read beyond the bounds of the managed data.9
+Attempted to read beyond the bounds of the managed internal data.
+Attempted to write beyond the bounds of the managed data.
+Cannot destructure property 'managedMcpServers' from null or undefined value
+Cannot destructure property 'managedSourcesBehavior' from null or undefined value
+CLAUDE.md-style instructions injected as organization-managed memory. Only honored from managed/policy settings.M
+contains control or invisible format characters (in a key or a value); a managed settings document must not be able to print escape sequences
+Controls whether the SDK parent tier (Options.managedSettings / --managed-settings) layers under this admin tier. "first-wins" (the default, except in a gateway session Claude Desktop's Code 
+C:\ProgramData
+Disable agent view (`claude agents`, `--bg`, /background, the on-demand daemon). Typically set in managed settings. Equivalent to CLAUDE_CODE_DISABLE_AGENT_VIEW=1.
+Disable Remote Control (claude.ai/code, `claude remote-control`, `--remote-control`/`--rc`, auto-start, and the in-session toggle). Typically set in managed settings.
+"enabledPlugins" entries that enable a plugin, or name a built-in, are only honored from administrator-controlled managed settings and were ignored in 
+/etc/opencode
+Executable that computes managed settings at startup. Honored only from admin-controlled policy sources.
+failed to convert managed preferences
+ from managed settings are honored. The P
+ here), even with managedSourcesBehavior "merge". Configure the helper in that source instead.
+ ignored: policy helper configuration is read from the highest managed settings source only (
+In managed settings an unrecognized value is treated as "refuse" (the most restrictive): cross-session messages to this session are turned away until an administrator fixes it.
+In managed settings this is treated as "off" (the most restrictive): Remote Control environments report nothing about this machine until an administrator fixes it.
+" is not allowed in managed settings: only http/sse URL servers can be delivered this way, and a managed settings document must not name a program to run
+ is not the managed settings source that applies for 
+" is only honored from administrator-controlled managed settings and was ignored in #
+" is only honored from managed settings and was ignored here.
+" is only honored from the organization's managed settings sources (server-managed, MDM, managed-settings.json), not from settings a host passes in, and was ignored here.
+ Its "onFailure" requires the helper, so when delivered from an OS-admin policy source (MDM or the managed settings file), Claude Code will not start until this is fixed.
+" keeps the value an earlier managed-settings document of this folder wrote.*
+Leave the default to use gitlab.com, or enter your self-managed GitLab URL.
+/Library/Application Support/opencode
+Linux/WSL only: Absolute path to the bwrap (bubblewrap) binary. Overrides auto-detection via PATH. Only honored from admin-controlled managed settings.
+Linux/WSL only: Absolute path to the socat binary used for the sandbox network proxy. Overrides auto-detection via PATH. Only honored from admin-controlled managed settings.
+List API-managed instruction entries attached to the session.
+managed
+managedDocumentLinks
+managedFilePath
+managedFileProtections
+managedFileReads
+managedMcp
+managedMcpServers
+managedMcpServers.
+managed service registration check failed; shutting down	
+managed service registration replaced; shutting down
+--managed-settings
+managed-settings
+managedSettings
+managed settings can only deliver "http" or "sse" servers
+managed-settings.d
+managed-settings.d read failed: 
+managed-settings.json
+managed settings servers must use a valid https:// url
+managed settingst
+managedSlot
+managedSourcesBehavior
+  marketwho is ("DOMComanagedone fortypeof Kingdomprofitsproposeto showcenter;made itdressedwere inmixtureprecisearisingsrc = 'make a securedBaptistvoting 
+Minimum Claude Code version required to start. If the running version is older, Claude Code exits at startup with instructions to update. Only enforced from managed (policy) settings.
+OpenCode is managed by 
+or when managed, --settings or user settings set network.strictAllowlist: true
+Override mapping from Anthropic model ID (e.g. "claude-opus-4-6") to provider-specific model ID (e.g. a Bedrock inference profile ARN). Typically set in managed settings by enterprise administrators.
+parent managed settings
+ProgramData
+remote managed settings
+server-managed settings
+settings gets command sources disabled too. Only honored from managed settings.
+SSH connection configurations for remote environments. Typically set in managed settings by enterprise administrators to pre-configure SSH connections for team members.
+"strictPluginOnlyCustomization" was present but invalid; treating it as true (skills, agents, hooks and MCP servers load from managed settings and plugins only) until it is fixed.
+ supplies the managed settings while that fail-closed reading still binds beside it (the most restrictive value of each such key applies), until it is fixed.
+tengu_managed_settings_os_read
+the managed preferences plist
+This file is partially managed by @npmcli/template-oss. Edits may be overwritten.
+Turn the Artifact tool on or off. Off in any of managed, --settings, or user settings wins; project and local settings can only turn it off. Unset defaults to on once the feature is available.m
+Use a more targeted tool when one is available. This tool is read-only. Large text results may be replaced with a preview while the complete output is retained in managed storage.
+). When delivered from an OS-admin policy source (MDM or the managed settings file), Claude Code will not start until this is fixed.+
+. When delivered from an OS-admin policy source (MDM or the managed settings file), Claude Code will not start until this is fixed.
+When managed settings or a --settings file set allowUnsandboxedCommands: false, filesystem.denyRead, 
+When managed settings or a --settings file set allowUnsandboxedCommands: false, network.deniedDomains 
+When managed settings or a --settings file set allowUnsandboxedCommands: false, or managed settings set network.allowManagedDomainsOnly: true
+When set in managed settings, the CLI blocks startup until remote managed settings are freshly fetched, and exits if the fetch fails3
+When true (set in managed settings), only allowRead paths from policySettings are used.
+ With network.allowManagedDomainsOnly, only managed settings supply it.
+count of lines with opencode.json: 12
+count of lines with opencode.jsonc: 4
+documentation: not read (the run makes no call to an outside host)
+linux: ["/etc/opencode/opencode.json", "/etc/opencode/opencode.jsonc"]
+macos: ["/Library/Application Support/opencode/opencode.json", "/Library/Application Support/opencode/opencode.jsonc"]
+windows: []

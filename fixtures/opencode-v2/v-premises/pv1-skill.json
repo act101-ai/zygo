@@ -1,0 +1,11 @@
+{
+  "inline": {
+    "skill": "zygo-inline-skill",
+    "named in the main request": true,
+    "listed by GET /api/skill": false
+  },
+  "configdir": {
+    "skill": "zygo-probe-skill",
+    "named in the main request": true
+  }
+}
