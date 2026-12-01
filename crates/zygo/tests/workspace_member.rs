@@ -466,6 +466,22 @@ fn au9_an_opencode_hand_start_gets_the_member_plugin() {
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
+fn pane_line_is_not_printed_for_a_hand_start() {
+    // WS§13 item 4: a hand-started member has no step 8 (W§8.2)
+    let Some(h) = Harness::new() else { return };
+    let pane = split_in_workspace(&h, &mut |_| {});
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
+    let o = Guarded::spawn(hand(&h, &pane, &["opencode"], &pairs(&env))).output("hand start");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let key = pane_key(&h, &pane);
+    let e = stub_env(&out);
+    assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(key.as_str()))); // a member
+    assert_eq!(member(&h, &key).unwrap().state, MemberState::Ended);
+    assert!(!text(&o.stderr).contains("this pane is now a shell"), "{}", text(&o.stderr));
+}
+
+#[test]
+#[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
 fn au30_an_own_session_argument_is_not_preassigned_or_saved() {
     // W§8.3, AU30
     let Some(h) = Harness::new() else { return };

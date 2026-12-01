@@ -241,7 +241,7 @@ exec_shell(env, ws_id, &cwd)
 
 **C. A hand start prints no pane line (`workspace_member.rs`)**
 
-- [ ] 15. In `crates/zygo/tests/workspace_member.rs`, after `au9_an_opencode_hand_start_gets_the_member_plugin`, add:
+- [x] 15. In `crates/zygo/tests/workspace_member.rs`, after `au9_an_opencode_hand_start_gets_the_member_plugin`, add:
 
 ```rust
 #[test]
@@ -261,8 +261,8 @@ fn pane_line_is_not_printed_for_a_hand_start() {
 }
 ```
 
-- [ ] 16. Run `cargo test -p zygo --locked --test workspace_member -- --include-ignored pane_line`. Pass means: `1 passed; 0 failed` on a machine with `tmux` (with no `tmux` the test returns at its first line). The test passes before and after part B: it keeps a later change from giving a hand start the line. It is a local run and is not a CI step.
-- [ ] 17. Commit: `test(ws): a hand start prints no pane line (WS-1)`, with the two trailers.
+- [x] 16. Run `cargo test -p zygo --locked --test workspace_member -- --include-ignored pane_line`. Pass means: `1 passed; 0 failed` on a machine with `tmux` (with no `tmux` the test returns at its first line). The test passes before and after part B: it keeps a later change from giving a hand start the line. It is a local run and is not a CI step.
+- [x] 17. Commit: `test(ws): a hand start prints no pane line (WS-1)`, with the two trailers.
 
 **D. The base spec (`docs/specs/2026-11-20-workspaces-design.md`, WS§12 row "W§8.2 step 8, AU15, AU17")**
 
