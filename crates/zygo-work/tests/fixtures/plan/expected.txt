@@ -1,0 +1,31 @@
+# Expected plan of the fixture graph.md and history.md (SL-9, acceptance item 20).
+#
+# Source: fixtures/act101-marketplace/tree/plugin-act-lite/skills/work-graph/scripts/work_graph.py (WG).
+# WG check refuses the whole fixture: row F-9 depends on Z-99, which names no row (WG:453-455).
+# Thus the script ran on a copy without row F-9 (and without nodes/F-9.md):
+#   python3 -I WG check <copy>/graph.md   -> ok
+#   python3 -I WG status <copy>/graph.md
+#   python3 -I WG ready <copy>/graph.md
+# Then one hand rule adds F-9: it is TODO (+1 total, WG status counts it), and its
+# dependency Z-99 is not DONE (WG:545-547), so F-9 is in no list.
+#
+# WG status output, verbatim:
+# graph: TODO 2 · PLANNED 2 · IN-PROGRESS 1 · BLOCKED 1 · DONE 1 · DROPPED 1
+# ready: F-5, F-6
+# schedule: F-2, F-5, F-6
+# stuck: F-3 (BLOCKED), F-8 (depends on BLOCKED F-3)
+# history: 2
+#
+# WG ready output, verbatim:
+# F-2 IN-PROGRESS
+# F-5 ready
+# F-6 ready
+#
+# total = 2 + 2 + 1 + 1 + 1 (graph, not DROPPED) + 2 (history, both DONE) + 1 (F-9) = 10
+# done = 1 (graph) + 2 (history) = 3
+# Lists are comma-separated; an empty list is —.
+total: 10
+done: 3
+running: F-2
+blocked: F-3
+ready: F-5, F-6
