@@ -5,6 +5,7 @@ pub mod hook;
 pub mod ids;
 pub mod overrides;
 pub mod paths;
+pub mod registry;
 pub mod session_dir;
 pub mod session_view;
 pub mod text;
