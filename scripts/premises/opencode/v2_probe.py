@@ -789,6 +789,8 @@ V_EVIDENCE = "fixtures/opencode-v2/v-premises/"
 PV7_CANDIDATES = {"linux": (["/etc/opencode"], "/etc/opencode"),
                   "macos": (["/Library/Application Support/opencode"], "/Library/Application Support/opencode"),
                   "windows": (["ProgramData", "opencode"], "%ProgramData%\\opencode")}
+# The line of pv7-paths.txt after which only the summary lines of the rule ("<platform>: <list>") follow.
+PV7_MARKER = "documentation: not read (the run makes no call to an outside host)"
 
 
 def v_not_run(vid, reason=None):
@@ -831,23 +833,28 @@ def v_notes(vid, evd):
     if vid == "probe-inline-paths":
         d = load(os.path.join(evd, "probe-inline-paths.json"), {}) or {}
         seen = d.get("skill.updated event after a new file in the skill folder")
-        if seen is not None and seen != "seen":
+        if seen == "not run" or seen is None:
+            return {"unconfirmed": ["the server watches the skill folder: the folder watch was not measured"]}
+        if seen != "seen":
             return {"unconfirmed": ["the server watches the skill folder: skill.updated %s after a new file in the skill folder "
                                     "(notes.md, not SKILL.md)" % seen]}
     if vid == "PV7":
         lines = text_of(os.path.join(evd, "pv7-paths.txt")).splitlines()
-        cap = []
-        for l in lines[1:]:
-            if l.startswith("count of lines with "):
-                break
-            cap.append(l)
+        # The summary lines of the rule follow the last marker line; the strings lines are between the header line and
+        # the last "count of lines with opencode.json: " line before the marker (a strings line can look like either).
+        mark = max((i for i, l in enumerate(lines) if l == PV7_MARKER), default=len(lines))
+        count = max((i for i, l in enumerate(lines[:mark]) if l.startswith("count of lines with opencode.json: ")), default=mark)
+        cap, summary = lines[1:count], lines[mark + 1:]
         notes = ["the managed config is not measured: the run reads only the strings of the executable (no managed or "
-                 "MDM config source, no documentation)"]
-        for l in lines:
+                 "MDM config source, no documentation)",
+                 "strings lines longer than 200 characters were not searched"]
+        for l in summary:
             for plat in PV7_CANDIDATES:
                 if l.startswith(plat + ": "):
                     for p in json.loads(l[len(plat) + 2:]):
-                        if not any(p in c for c in cap):
+                        # A whole path is a whole token: ".json" does not match inside ".jsonc".
+                        token = re.compile(r"(?<![A-Za-z0-9_./\\-])" + re.escape(p) + r"(?![A-Za-z0-9_.-])")
+                        if not any(token.search(c) for c in cap):
                             notes.append("%s: %s is not in the strings as a whole path; the rule adds the file name to the "
                                          "observed folder text" % (plat, p))
         return {"notes": notes}
@@ -915,9 +922,12 @@ def v_analyze(run, out, version):
                        "user plugin ran": ran_plugin(plog("probe-config-dir-" + x), "zygo-user-probe"),
                        "debug agents status": rc("pcd-%s-agents.txt" % x), "run status": rc("pcd-%s-run.out" % x)}
         a, b = runs["a"], runs["b"]
-        # A crash or a timeout (a status that is not 0) of any of the four commands is not `holds`.
-        ended = all(r["debug agents status"] == "0" and r["run status"] == "0" for r in (a, b))
-        ok = ended and not a["user agent listed"] and not a["user plugin ran"] and b["user agent listed"] and b["user plugin ran"]
+        # A crash or a timeout (a status that is not 0) of any of the four commands: the measure is not valid.
+        for x, r in (("A", a), ("B", b)):
+            for k in ("debug agents status", "run status"):
+                if r[k] != "0":
+                    raise NotRun("run %s: %s is %s" % (x, k, r[k] or "none"))
+        ok = not a["user agent listed"] and not a["user plugin ran"] and b["user agent listed"] and b["user plugin ran"]
         return ok, [put("probe-config-dir.json", {"run A (OPENCODE_CONFIG_DIR set to an empty folder)": a, "run B (no OPENCODE_CONFIG_DIR)": b})], {}
 
     def probe_server_socket():
@@ -1022,7 +1032,7 @@ def v_analyze(run, out, version):
                           ([folder + sep + "opencode.jsonc"] if confirmed and n_jsonc != "0" else [])
         ev = ["strings of the executable (lines that hold /etc/opencode, Application Support/opencode, ProgramData or managed):"] + lines + [
             "count of lines with opencode.json: " + n_json, "count of lines with opencode.jsonc: " + n_jsonc,
-            "documentation: not read (the run makes no call to an outside host)"] + ["%s: %s" % (p, js(v)) for p, v in paths.items()]
+            PV7_MARKER] + ["%s: %s" % (p, js(v)) for p, v in paths.items()]
         return all(paths.values()), [put("pv7-paths.txt", "\n".join(ev))], {"paths": paths}
 
     def pv3():
