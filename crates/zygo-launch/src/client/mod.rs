@@ -24,26 +24,6 @@ pub fn adapter_for(agent: Agent, zygo: PathBuf) -> Box<dyn AgentAdapter> {
     }
 }
 
-/// The faults of an adapter table with the row ids `rows` (K§6.1.1): for each client of `Agent::ALL`, in that order,
-/// no row or more than one row; then, in row order, each row whose id is not the id of a client of `Agent::ALL`.
-pub fn table_faults(rows: &[&str]) -> Vec<String> {
-    let mut faults = Vec::new();
-    for a in Agent::ALL {
-        let id = a.spec().id;
-        match rows.iter().filter(|r| **r == id).count() {
-            0 => faults.push(format!("client {id}: no row in the adapter table")),
-            1 => {}
-            n => faults.push(format!("client {id}: {n} rows in the adapter table")),
-        }
-    }
-    for row in rows {
-        if !Agent::ALL.iter().any(|a| a.spec().id == *row) {
-            faults.push(format!("adapter row {row}: no client of Agent::ALL has this id"));
-        }
-    }
-    faults
-}
-
 /// AU61 (D8, at a resume): `None` when the launch `PATH` has `program`; else `saved` when it is an existing file.
 pub fn saved_program(env: &Env, program: &str, saved: Option<&Path>, cwd: &Path) -> Option<PathBuf> {
     if which::which_in(program, env.get("PATH"), cwd).is_ok() {
@@ -55,6 +35,9 @@ pub fn saved_program(env: &Env, program: &str, saved: Option<&Path>, cwd: &Path)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zygo_core::registry::{table_faults, Words};
+
+    const WORDS: Words = Words { entry: "client", table: "adapter", set: "Agent::ALL" };
 
     fn ids() -> Vec<&'static str> {
         Agent::ALL.iter().map(|a| a.spec().id).collect()
@@ -63,7 +46,7 @@ mod tests {
     #[test] // K§6.1.1: one row per client of Agent::ALL
     fn the_adapter_table_has_one_row_per_client() {
         let rows: Vec<&str> = ADAPTERS.iter().map(|(id, _)| *id).collect();
-        assert_eq!(table_faults(&rows), Vec::<String>::new());
+        assert_eq!(table_faults(&WORDS, &ids(), &rows), Vec::<String>::new());
         for a in Agent::ALL {
             let adapter = adapter_for(a, PathBuf::new());
             assert_eq!(adapter.agent(), a);
@@ -76,20 +59,20 @@ mod tests {
     fn a_table_with_a_client_missing_fails() {
         let ids = ids();
         let (last, head) = ids.split_last().unwrap();
-        assert_eq!(table_faults(head), [format!("client {last}: no row in the adapter table")]);
+        assert_eq!(table_faults(&WORDS, &ids, head), [format!("client {last}: no row in the adapter table")]);
     }
 
     #[test] // K§6.1.1: the table check fails on a client with two rows
     fn a_client_with_two_rows_fails() {
         let mut rows = ids();
         rows.push(rows[0]);
-        assert_eq!(table_faults(&rows), [format!("client {}: 2 rows in the adapter table", rows[0])]);
+        assert_eq!(table_faults(&WORDS, &ids(), &rows), [format!("client {}: 2 rows in the adapter table", rows[0])]);
     }
 
     #[test]
     fn a_row_that_names_no_client_fails() {
         let mut rows = ids();
         rows.push("no-such-client");
-        assert_eq!(table_faults(&rows), ["adapter row no-such-client: no client of Agent::ALL has this id".to_string()]);
+        assert_eq!(table_faults(&WORDS, &ids(), &rows), ["adapter row no-such-client: no client of Agent::ALL has this id".to_string()]);
     }
 }

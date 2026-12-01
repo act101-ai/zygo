@@ -32,7 +32,7 @@ Rules for all steps:
 
 ### Part 1 — `zygo_core::registry`
 
-- [ ] **1. Write the failing tests.** Create `crates/zygo-core/src/registry.rs` with only this test module. Add `pub mod registry;` to `crates/zygo-core/src/lib.rs`, between `pub mod paths;` and `pub mod session_dir;`. The words are not the client words.
+- [x] **1. Write the failing tests.** Create `crates/zygo-core/src/registry.rs` with only this test module. Add `pub mod registry;` to `crates/zygo-core/src/lib.rs`, between `pub mod paths;` and `pub mod session_dir;`. The words are not the client words.
 
 ```rust
 #[cfg(test)]
@@ -73,22 +73,22 @@ mod tests {
 }
 ```
 
-- [ ] **2. See them fail.** `cargo test --locked --lib -p zygo-core -- table_faults` → the build fails: `Words` and `table_faults` are not found in this scope.
+- [x] **2. See them fail.** `cargo test --locked --lib -p zygo-core -- table_faults` → the build fails: `Words` and `table_faults` are not found in this scope.
 
-- [ ] **3. Implement.** In `crates/zygo-core/src/registry.rs`, above the test module, add the two items of "Produces" with exactly that signature, each with a doc comment that names HC§6.7 rule 3. Use `std` only. The behavior:
+- [x] **3. Implement.** In `crates/zygo-core/src/registry.rs`, above the test module, add the two items of "Produces" with exactly that signature, each with a doc comment that names HC§6.7 rule 3. Use `std` only. The behavior:
   - For each name of `declared`, in order: count the rows equal to the name. Count 0 gives `format!("{entry} {name}: no row in the {table} table")`. Count 1 gives nothing. Count `n` > 1 gives `format!("{entry} {name}: {n} rows in the {table} table")`.
   - Then, for each row of `rows`, in order: a row that is equal to no name of `declared` gives `format!("{table} row {row}: no {entry} of {set} has this id")`.
   - `entry`, `table` and `set` are the fields of `words`. The function writes no other text.
 
-- [ ] **4. See them pass.** `cargo test --locked --lib -p zygo-core -- table_faults` → `4 passed; 0 failed`.
+- [x] **4. See them pass.** `cargo test --locked --lib -p zygo-core -- table_faults` → `4 passed; 0 failed`.
 
-- [ ] **5. Commit.** `cargo fmt --all`, then commit `registry.rs` and `lib.rs`: `feat(core): table_faults, the shared check of a behavior table (HC-5)`.
+- [x] **5. Commit.** `cargo fmt --all`, then commit `registry.rs` and `lib.rs`: `feat(core): table_faults, the shared check of a behavior table (HC-5)`.
 
 ### Part 2 — the adapter table (`crates/zygo-launch/src/client/mod.rs`)
 
-- [ ] **6. Premise 1: find the callers.** `grep -rn "table_faults" --include='*.rs' crates tools tests`. Expected (found at planning): lines of `crates/zygo-core/src/registry.rs` and `crates/zygo-launch/src/client/mod.rs` only. Outcome "none outside": do step 9 as written. Outcome "a caller exists in another file": stop and report if that file is not in the **Files:** line; else, in step 9, change that caller to `zygo_core::registry::table_faults` with the words `client`, `adapter` and `Agent::ALL`, the ids of `Agent::ALL` as `declared`, and its rows.
+- [x] **6. Premise 1: find the callers.** `grep -rn "table_faults" --include='*.rs' crates tools tests`. Expected (found at planning): lines of `crates/zygo-core/src/registry.rs` and `crates/zygo-launch/src/client/mod.rs` only. Outcome "none outside": do step 9 as written. Outcome "a caller exists in another file": stop and report if that file is not in the **Files:** line; else, in step 9, change that caller to `zygo_core::registry::table_faults` with the words `client`, `adapter` and `Agent::ALL`, the ids of `Agent::ALL` as `declared`, and its rows.
 
-- [ ] **7. Change the calls in the four tests.** In the module `tests` of `crates/zygo-launch/src/client/mod.rs`, add after `use super::*;`:
+- [x] **7. Change the calls in the four tests.** In the module `tests` of `crates/zygo-launch/src/client/mod.rs`, add after `use super::*;`:
 
 ```rust
     use zygo_core::registry::{table_faults, Words};
@@ -104,17 +104,17 @@ mod tests {
 
   Do not remove the old function yet. The named import in the test module takes the place of the old function there.
 
-- [ ] **8. Premise 2: do the words give the pinned texts?** `cargo test --locked --lib -p zygo-launch -- table two_rows names_no` → `4 passed; 0 failed` (`the_adapter_table_has_one_row_per_client`, `a_table_with_a_client_missing_fails`, `a_client_with_two_rows_fails`, `a_row_that_names_no_client_fails`). This is the check that decides the premise.
+- [x] **8. Premise 2: do the words give the pinned texts?** `cargo test --locked --lib -p zygo-launch -- table two_rows names_no` → `4 passed; 0 failed` (`the_adapter_table_has_one_row_per_client`, `a_table_with_a_client_missing_fails`, `a_client_with_two_rows_fails`, `a_row_that_names_no_client_fails`). This is the check that decides the premise.
   - Pass (expected: the three formats of step 3 with these words are the three texts of the old function): continue.
   - A test fails on a text: the function of step 3 is wrong, not the test. Correct `registry.rs` and its tests of step 1 to the texts of HC§6.7 rule 3. Change no expected text in this file. Run steps 4 and 8 again.
 
-- [ ] **9. Remove the old function.** Delete `pub fn table_faults(rows: &[&str]) -> Vec<String>` with its doc comment (parent lines `:27-45`) from `crates/zygo-launch/src/client/mod.rs`. Add nothing in its place. Check: `grep -c "fn table_faults" crates/zygo-launch/src/client/mod.rs` → `0`.
+- [x] **9. Remove the old function.** Delete `pub fn table_faults(rows: &[&str]) -> Vec<String>` with its doc comment (parent lines `:27-45`) from `crates/zygo-launch/src/client/mod.rs`. Add nothing in its place. Check: `grep -c "fn table_faults" crates/zygo-launch/src/client/mod.rs` → `0`.
 
-- [ ] **10. See the tests pass.** `cargo test --locked --lib -p zygo-launch -- table two_rows names_no` → `4 passed; 0 failed`, and the build gives no warning for this file.
+- [x] **10. See the tests pass.** `cargo test --locked --lib -p zygo-launch -- table two_rows names_no` → `4 passed; 0 failed`, and the build gives no warning for this file.
 
 ### Part 3 — the shim table (`crates/zygo/src/cmd/client/mod.rs`)
 
-- [ ] **11. The shim test calls the shared check.** In the module `tests`, add `use zygo_core::registry::{table_faults, Words};` after `use super::*;`. In `the_shim_table_has_one_row_per_client`, add these lines directly after the line `let rows: Vec<&str> = ...;`. Change no other line of the test. The words follow the panic text of `shim_for` (`client {id}: no row in the shim table`).
+- [x] **11. The shim test calls the shared check.** In the module `tests`, add `use zygo_core::registry::{table_faults, Words};` after `use super::*;`. In `the_shim_table_has_one_row_per_client`, add these lines directly after the line `let rows: Vec<&str> = ...;`. Change no other line of the test. The words follow the panic text of `shim_for` (`client {id}: no row in the shim table`).
 
 ```rust
         let declared: Vec<&str> = Agent::ALL.iter().map(|a| a.spec().id).collect();
@@ -122,9 +122,9 @@ mod tests {
         assert_eq!(table_faults(&words, &declared, &rows), Vec::<String>::new());
 ```
 
-- [ ] **12. See it pass, and see that it can fail.** `cargo test --locked --lib -p zygo -- the_shim_table_has_one_row_per_client` → `1 passed; 0 failed`. Then, for one run only, change `&rows` to `&rows[1..]` in the new assertion: the test fails with one fault of the form `client <id>: no row in the shim table`. Restore the line; the test passes again.
+- [x] **12. See it pass, and see that it can fail.** `cargo test --locked --lib -p zygo -- the_shim_table_has_one_row_per_client` → `1 passed; 0 failed`. Then, for one run only, change `&rows` to `&rows[1..]` in the new assertion: the test fails with one fault of the form `client <id>: no row in the shim table`. Restore the line; the test passes again.
 
-- [ ] **13. Commit.** `cargo fmt --all`, then commit the two client table files: `refactor(client): the adapter table and the shim table call zygo_core::registry::table_faults (HC-5)`.
+- [x] **13. Commit.** `cargo fmt --all`, then commit the two client table files: `refactor(client): the adapter table and the shim table call zygo_core::registry::table_faults (HC-5)`.
 
 ### Part 4 — test logic edits
 
