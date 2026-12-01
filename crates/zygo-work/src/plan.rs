@@ -355,15 +355,19 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    /// A root with the good fixture as program `fx`.
+    /// The header and separator of a node table (`WG:39`).
+    const TABLE: &str = "| ID | Node | Depends | State | Capability | Refs |\n|----|------|---------|-------|------------|------|\n";
+
+    /// A root with a minimal valid program `fx`: in `graph.md` one open row `F-1` that
+    /// depends on `H-1`; in `history.md` the `DONE` row `H-1`.
     fn fixture_root() -> tempfile::TempDir {
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plan");
         let tmp = tempfile::tempdir().expect("temp folder");
         let dir = tmp.path().join("docs/work/fx");
         std::fs::create_dir_all(&dir).expect("program folder");
-        for name in ["graph.md", "history.md"] {
-            std::fs::copy(src.join(name), dir.join(name)).expect("fixture copy");
-        }
+        let graph = format!("# fx\n\n{MARKER}\n\n## Nodes\n\n{TABLE}| F-1 | Open | H-1 | TODO | implementation | — |\n");
+        let history = format!("# fx — History\n\n## Nodes\n\n{TABLE}| H-1 | Done | — | DONE | implementation | — |\n");
+        std::fs::write(dir.join("graph.md"), graph).expect("graph.md");
+        std::fs::write(dir.join("history.md"), history).expect("history.md");
         tmp
     }
 
@@ -393,7 +397,8 @@ mod tests {
         let root = fixture_root();
         let read = |until: Instant, now: Clock| read_with(root.path(), "fx", until, now);
         let (plan, calls) = with_clock(usize::MAX, read);
-        assert_eq!(plan.map(|p| p.total), Some(10));
+        // total 2 and ready F-1: history.md was read (F-1 depends on the history row H-1).
+        assert_eq!(plan.map(|p| (p.total, p.ready)), Some((2, vec!["F-1".to_string()])));
         assert_eq!(calls, 3, "checks: entry, after graph.md, after history.md");
         for k in 0..calls {
             assert_eq!(with_clock(k, read).0, None, "until passes at check {k}");
@@ -404,7 +409,7 @@ mod tests {
     #[test]
     fn planread_until_passes_during_select() {
         let root = fixture_root();
-        for (reported, work) in [(Some("fx"), None), (None, Some("work-graph:fx/F-2")), (None, None)] {
+        for (reported, work) in [(Some("fx"), None), (None, Some("work-graph:fx/F-1")), (None, None)] {
             let select = |until: Instant, now: Clock| select_with(root.path(), reported, work, until, now);
             let (plan, calls) = with_clock(usize::MAX, select);
             assert_eq!(plan.map(|p| p.program), Some("fx".to_string()));
