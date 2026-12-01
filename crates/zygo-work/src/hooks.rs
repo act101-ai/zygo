@@ -369,9 +369,7 @@ pub(crate) fn normalize(p: &Path) -> PathBuf {
 /// `name` is one of the navigation tools of act101 or act-lite (a server whose name ends with one of [`NAV_SERVERS`])
 /// in the client's MCP tool-name form (`ClientSpec::mcp_server`, §10.5, NP§6.3).
 fn nav_tool(name: &str, agent: Agent) -> bool {
-    NAV_TOOLS
-        .iter()
-        .any(|t| (agent.spec().mcp_server)(name, t).is_some_and(|s| NAV_SERVERS.iter().any(|n| s.ends_with(n))))
+    NAV_TOOLS.iter().any(|t| (agent.spec().mcp_server)(name, t).is_some_and(|s| NAV_SERVERS.iter().any(|n| s.ends_with(n))))
 }
 
 fn nav_paths(input: &Value, cwd: &Path) -> Vec<String> {

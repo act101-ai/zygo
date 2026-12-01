@@ -70,7 +70,10 @@ fn fixture_with(act101: bool, default_on: &str) -> Fx {
         ),
     );
     if act101 {
-        write(&m.join("plugins/act101/.claude-plugin/plugin.json"), r#"{"name":"act101","version":"2.0.0","description":"Demo plugin","license":"MIT"}"#);
+        write(
+            &m.join("plugins/act101/.claude-plugin/plugin.json"),
+            r#"{"name":"act101","version":"2.0.0","description":"Demo plugin","license":"MIT"}"#,
+        );
         write(&m.join("plugins/act101/.mcp.json"), r#"{"mcpServers":{"act101":{"command":"act","args":["mcp","serve"]}}}"#);
         write(&m.join("plugins/act101/skills/explore/SKILL.md"), "---\nname: explore\ndescription: Explores\n---\nExplore.\n");
     }
@@ -100,10 +103,7 @@ fn fixture_with(act101: bool, default_on: &str) -> Fx {
         usage_db: h.join("data/usage.db"),
     };
     let src = toml::Value::String(m.display().to_string());
-    write(
-        &paths.config_file,
-        &format!("[[marketplace]]\nname = \"act101\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [{default_on}]\n"),
-    );
+    write(&paths.config_file, &format!("[[marketplace]]\nname = \"act101\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [{default_on}]\n"));
     let cfg: Merged = load_with_builtin(&LoadContext { paths: paths.clone(), repo: None, team: None }, toml::Table::new()).unwrap();
     let empty_cfg = root.join("empty-gitconfig");
     write(&empty_cfg, "");

@@ -167,10 +167,7 @@ pub fn converted_delivery(req: &PluginRequest<'_>) -> PluginDelivery {
     let d = delivered_in(req.paths, req.selection, req.deadline).ok();
     let navigation_plugin = navigation_plugin(|m, n| {
         d.iter().flat_map(|d| &d.plugins).any(|p| {
-            p.id.marketplace == m
-                && p.id.plugin == n
-                && p.entry.files.contains_key(".mcp.json")
-                && missing_commands(&p.dir, req.search).is_empty()
+            p.id.marketplace == m && p.id.plugin == n && p.entry.files.contains_key(".mcp.json") && missing_commands(&p.dir, req.search).is_empty()
         })
     });
     PluginDelivery {
