@@ -103,7 +103,7 @@ fn lead_base_write_replaces_text_that_is_not_the_object() {
 
 ### Task 2: `checkout_count`
 
-- [ ] 2.1 In `crates/zygo-work/tests/lead_edit.rs` add:
+- [x] 2.1 In `crates/zygo-work/tests/lead_edit.rs` add:
 
 ```rust
 /// The commit id of `HEAD` in `dir`.
@@ -138,13 +138,13 @@ fn lead_base_checkout_count_outside_and_failures() {
 }
 ```
 
-- [ ] 2.2 Run `cargo test -p zygo-work --locked --test lead_edit lead_base_checkout`. Pass of this step: the build fails with `E0425` (no `checkout_count`).
-- [ ] 2.3 In `crates/zygo-work/src/lead_edit.rs`:
+- [x] 2.2 Run `cargo test -p zygo-work --locked --test lead_edit lead_base_checkout`. Pass of this step: the build fails with `E0425` (no `checkout_count`).
+- [x] 2.3 In `crates/zygo-work/src/lead_edit.rs`:
   - Move the G1 part of `locate` (lines 209 to 216: the run of `g1`, the test of "outside", the first line made canonical) into `fn top_of(dir: &Path, deadline: Instant) -> Result<Option<PathBuf>, String>`. `dir` is canonical. `Ok(None)` is "outside a repository". The errors and their texts do not change. `locate` calls it; the behaviour of `locate` does not change.
   - Add `fn head(top: &Path, deadline: Instant) -> Result<String, String>`: `run(top, "rev-parse", &["rev-parse", "HEAD"], deadline)?`; when `ok` is false, when stdout is not UTF-8, or when its first line is empty after `trim`: `Err(git_reason("rev-parse", RunError::Failed))`; else the first line after `trim`.
   - Add `pub fn checkout_count` (signature in "Produces"), in this order: `zygo_core::paths::canonical(cwd)`, on error `Err("git rev-parse: failed")`; `top_of`, `None` gives `Ok(None)`; `tree(&top, deadline)?` (G3, G4; no G2); `tree.lines(&top, deadline)?` and `tree.files()`; `head(&top, deadline)?`. Result: `Ok(Some((top, Base { head, lines, files })))`. The count is the full count: no base is taken from it.
-- [ ] 2.4 Run `cargo test -p zygo-work --locked --test lead_edit`. Pass: 0 failed (the tests that exist now and the 5 `lead_base_` tests).
-- [ ] 2.5 Commit: `feat(lead-edit): checkout_count gives the top, HEAD and count of a checkout`.
+- [x] 2.4 Run `cargo test -p zygo-work --locked --test lead_edit`. Pass: 0 failed (the tests that exist now and the 5 `lead_base_` tests).
+- [x] 2.5 Commit: `feat(lead-edit): checkout_count gives the top, HEAD and count of a checkout`.
 
 ### Task 3: the guard takes the base from the count
 

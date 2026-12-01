@@ -230,6 +230,21 @@ fn outside(stderr: &[u8]) -> bool {
     !text.contains('\n') && text.contains(NOT_A_REPOSITORY)
 }
 
+/// The call G1 (L§6.2) for the canonical directory `dir`: the canonical top directory of the checkout that holds it.
+/// None is "outside a repository", which is only the result of [`outside`] with no `.git` entry above `dir`; each
+/// other result that is not a top directory is an error with the reason of T3.
+fn top_of(dir: &Path, deadline: Instant) -> Result<Option<PathBuf>, String> {
+    let failed = || git_reason("rev-parse", RunError::Failed);
+    let out = match run_bounded_err(g1(dir), deadline) {
+        Ok(out) => String::from_utf8(out).map_err(|_| failed())?,
+        Err((RunError::Failed, err)) if outside(&err) && !git_entry_above(dir) => return Ok(None),
+        Err((RunError::Failed, _)) => return Err(failed()),
+        Err((e, _)) => return Err(git_reason("rev-parse", e)),
+    };
+    let top = out.lines().next().filter(|l| !l.is_empty()).ok_or_else(failed)?;
+    zygo_core::paths::canonical(Path::new(top)).map(Some).map_err(|_| failed())
+}
+
 /// G1 (L§6.2). A target with a `..` component is a failure before any git call: the nearest ancestor that exists
 /// could be outside the repository that the path names. `dir` is the nearest ancestor directory of `target` that
 /// exists. `Outside` is only the result of [`outside`]; each other result that is not a top directory holding the
@@ -242,14 +257,7 @@ fn locate(target: &Path, deadline: Instant) -> Result<Found, String> {
     let dir = target.ancestors().skip(1).find(|d| d.is_dir()).ok_or(INCOMPLETE)?;
     let rest = target.strip_prefix(dir).map_err(|_| failed())?;
     let dir = zygo_core::paths::canonical(dir).map_err(|_| failed())?;
-    let out = match run_bounded_err(g1(&dir), deadline) {
-        Ok(out) => String::from_utf8(out).map_err(|_| failed())?,
-        Err((RunError::Failed, err)) if outside(&err) && !git_entry_above(&dir) => return Ok(Found::Outside),
-        Err((RunError::Failed, _)) => return Err(failed()),
-        Err((e, _)) => return Err(git_reason("rev-parse", e)),
-    };
-    let top = out.lines().next().filter(|l| !l.is_empty()).ok_or_else(failed)?;
-    let top = zygo_core::paths::canonical(Path::new(top)).map_err(|_| failed())?;
+    let Some(top) = top_of(&dir, deadline)? else { return Ok(Found::Outside) };
     let mut parts: Vec<&str> = Vec::new();
     let below = dir.strip_prefix(&top).map_err(|_| failed())?;
     for part in below.components().chain(rest.components()) {
@@ -268,6 +276,18 @@ fn locate(target: &Path, deadline: Instant) -> Result<Found, String> {
 /// One git call of G2 to G4 through the pinned runner (L-C2): the whole stdout and the exit status.
 fn run(top: &Path, call: &str, args: &[&str], deadline: Instant) -> Result<Ran, String> {
     run_bounded_out(guard_git(top, args), deadline, None).map_err(|e| git_reason(call, e))
+}
+
+/// L§6.11: the commit id of `HEAD` in the checkout `top`. A call that does not exit with 0, or that gives no id, is
+/// `git rev-parse: failed`.
+fn head(top: &Path, deadline: Instant) -> Result<String, String> {
+    let failed = || git_reason("rev-parse", RunError::Failed);
+    let ran = run(top, "rev-parse", &["rev-parse", "HEAD"], deadline)?;
+    if !ran.ok {
+        return Err(failed());
+    }
+    let out = String::from_utf8(ran.out).map_err(|_| failed())?;
+    out.lines().next().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).ok_or_else(failed)
 }
 
 /// G2 (L§6.2): true when git ignores `rel`. Exit 0 is "ignored", exit 1 is "not ignored"; each other exit is a failure.
@@ -421,6 +441,18 @@ pub fn count(target: &Path, deadline: Instant) -> Result<Measured, String> {
     };
     let tree = tree(&place.top, deadline)?;
     Ok(Measured::Inside(Count { lines: tree.lines(&place.top, deadline)?, files: tree.files() }))
+}
+
+/// L§6.11 "What a reset does" items 1 and 2: the checkout that holds the directory `cwd`: its canonical top directory,
+/// the commit id of its `HEAD` and its count as the guard measures it (G1, G3, G4; no base is taken from it). None
+/// when `cwd` is in no git work tree. The error is the reason of T3 (L§6.6).
+pub fn checkout_count(cwd: &Path, deadline: Instant) -> Result<Option<(PathBuf, Base)>, String> {
+    let dir = zygo_core::paths::canonical(cwd).map_err(|_| git_reason("rev-parse", RunError::Failed))?;
+    let Some(top) = top_of(&dir, deadline)? else { return Ok(None) };
+    let tree = tree(&top, deadline)?;
+    let (lines, files) = (tree.lines(&top, deadline)?, tree.files());
+    let head = head(&top, deadline)?;
+    Ok(Some((top, Base { head, lines, files })))
 }
 
 /// A search for the occurrences of `needle` (not empty) in `hay` that do not overlap, in order (Knuth-Morris-Pratt:

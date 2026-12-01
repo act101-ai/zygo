@@ -364,3 +364,34 @@ fn lead_base_write_replaces_text_that_is_not_the_object() {
     lead_edit::write_base(t.path(), Path::new("/co/a"), &base("h", 1, 1)).unwrap();
     assert_eq!(lead_edit::read_base(t.path(), Path::new("/co/a")), Some(base("h", 1, 1)));
 }
+
+/// The commit id of `HEAD` in `dir`.
+fn head(dir: &Path) -> String {
+    let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", "HEAD"]).output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn lead_base_checkout_count_gives_top_head_and_count() {
+    let (_t, w) = repo();
+    fs::write(w.join("a"), body(12)).unwrap(); // 2 lines, 1 file
+    fs::write(w.join("new"), body(3)).unwrap(); // 3 lines, 1 file
+    fs::create_dir(w.join("sub")).unwrap();
+    let want = Some((zygo_core::paths::canonical(&w).unwrap(), base(&head(&w), 5, 2)));
+    assert_eq!(lead_edit::checkout_count(&w, far()), Ok(want.clone()));
+    assert_eq!(lead_edit::checkout_count(&w.join("sub"), far()), Ok(want), "the top, not the cwd");
+    // The same count as the guard measures (L§6.2).
+    assert_eq!(inside(&w.join("a")), c(5, 2));
+}
+
+#[test]
+fn lead_base_checkout_count_outside_and_failures() {
+    let t = TempDir::new().unwrap();
+    assert_eq!(lead_edit::checkout_count(t.path(), far()), Ok(None), "in no git work tree");
+    assert_eq!(lead_edit::checkout_count(&t.path().join("missing"), far()), Err("git rev-parse: failed".to_string()));
+    git(t.path(), &["init", "-q", "-b", "main", "w"]);
+    assert_eq!(lead_edit::checkout_count(&t.path().join("w"), far()), Err("git diff: failed".to_string()), "no commit");
+    let (_t2, w) = repo();
+    assert_eq!(lead_edit::checkout_count(&w, Instant::now()), Err("git rev-parse: timed out".to_string()));
+}
