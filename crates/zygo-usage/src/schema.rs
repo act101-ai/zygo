@@ -88,6 +88,16 @@ CREATE TABLE IF NOT EXISTS readbacks (
 );
 CREATE INDEX IF NOT EXISTS readbacks_session ON readbacks(session);
 CREATE INDEX IF NOT EXISTS readbacks_ts ON readbacks(ts);
+CREATE TABLE IF NOT EXISTS tool_calls (
+    ts INTEGER NOT NULL,
+    session TEXT NOT NULL,
+    module TEXT NOT NULL,      -- the module id
+    tool TEXT NOT NULL,        -- the declared tool name
+    ok INTEGER NOT NULL,       -- 0: an error reply or a tool failure
+    latency_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tool_calls_session ON tool_calls(session);
+CREATE INDEX IF NOT EXISTS tool_calls_ts ON tool_calls(ts);
 ";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

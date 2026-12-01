@@ -191,7 +191,7 @@ fn schema_creates_three_tables_in_wal_mode() {
         .map(|r| r.unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["readbacks", "requests", "sync_pending", "trims", "upstream_errors", "work_units"]); // N37 S4: sync_pending; FIX-10: upstream_errors; O§6.5: readbacks
+    assert_eq!(names, ["readbacks", "requests", "sync_pending", "tool_calls", "trims", "upstream_errors", "work_units"]); // N37 S4: sync_pending; FIX-10: upstream_errors; O§6.5: readbacks; HC-10: tool_calls
     let mode: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!(mode, "wal");
 }
@@ -790,7 +790,7 @@ fn upstream_errors_table_is_created_on_an_existing_database() {
     let t = Tmp::new();
     Store::open(&t.db()).unwrap().insert_request(&req("S1", 1)).unwrap();
     Connection::open(t.db()).unwrap().execute_batch("DROP TABLE upstream_errors").unwrap();
-    assert_eq!(tables(&t.db()), ["readbacks", "requests", "sync_pending", "trims", "work_units"]);
+    assert_eq!(tables(&t.db()), ["readbacks", "requests", "sync_pending", "tool_calls", "trims", "work_units"]);
     let s = Store::open(&t.db()).unwrap();
     s.insert_upstream_error(&uerr("S1", 2)).unwrap();
     assert_eq!(s.upstream_errors("S1").unwrap(), vec![uerr("S1", 2)]);
