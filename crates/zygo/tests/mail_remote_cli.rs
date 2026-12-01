@@ -41,6 +41,7 @@ const BODY: &str = "body-mark-8r";
 const SYNC_ON: &str = "[mail]\nhost = \"a\"\n[mail.workspace.app]\nsync = \"zygo/mail\"\n";
 const NO_NAME: &str = "zygo: remote mail needs a sender name; give this member a name in the loadout or with --name";
 const SYNC_OFF: &str = "zygo: mail sync is off for this workspace";
+const WAIT: &str = "zygo: mail sync of app waits for the operator; run zygo mail sync or zygo up in a terminal";
 const PUBLIC: &str = "zygo: the remote can be read without a login; mail sync refused";
 const RESERVED: &str = "zygo: all, cli and zygo have no address; send to <name> or <name>@<host>";
 const BAD_FORM: &str = "zygo: not an address; send to a member name, a pane key, all, or <name>@<host>";
@@ -302,6 +303,22 @@ fn the_other_s7_2_refusals_write_nothing() {
     nothing_sent(&x);
     let (code, o, _) = send(&x, Some(ALICE), "elena", BODY);
     assert_eq!((code, o.ends_with(" to elena\n")), (0, true));
+}
+
+#[test] // E§7.2, E AU13, E§11 step 9
+fn enlist_remote_send_is_refused_for_an_enlisted_state() {
+    let mut x = setup();
+    x.w =
+        x.h.store(WS_ID)
+            .update(Duration::from_secs(5), &mut |w| {
+                w.auto_enlisted = true;
+                w.members.get_mut(ALICE).unwrap().direct = true;
+                Ok(())
+            })
+            .unwrap();
+    refused(send(&x, Some(ALICE), "bob@b", BODY), WAIT);
+    refused(send(&x, Some(ALICE), "alice@a", BODY), WAIT);
+    nothing_sent(&x);
 }
 
 #[test] // C9: S§8.1 row 1, S§7.6 step 4 (FX-28): mail/lock held exclusive for the whole wait

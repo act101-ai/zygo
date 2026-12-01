@@ -25,6 +25,8 @@ const TMP_MAX_AGE: Duration = Duration::from_secs(3600);
 pub enum SendError {
     NoSenderName,
     SyncOff,
+    /// Sync is on, but a launch made the state and no person confirmed it (automatic enlistment E AU13); holds the workspace name.
+    Unconfirmed(String),
     Public,
     UnknownAddress(Vec<String>),
     Secret(Vec<String>),
@@ -38,6 +40,9 @@ impl SendError {
         match self {
             SendError::NoSenderName => "zygo: remote mail needs a sender name; give this member a name in the loadout or with --name".into(),
             SendError::SyncOff => "zygo: mail sync is off for this workspace".into(),
+            SendError::Unconfirmed(name) => {
+                format!("zygo: mail sync of {} waits for the operator; run zygo mail sync or zygo up in a terminal", zygo_core::esc(name))
+            }
             SendError::Public => "zygo: the remote can be read without a login; mail sync refused".into(),
             SendError::UnknownAddress(k) if k.is_empty() => "zygo: unknown address; known addresses: none".into(),
             SendError::UnknownAddress(k) => format!("zygo: unknown address; known addresses: {}", k.join(", ")),
@@ -75,6 +80,7 @@ pub fn send_remote(
 /// `send_remote` with the deadline policy of the secret pass given. The rules run in the S§7.2 order (sender
 /// name, sync off, public, unknown address), then the M§5 limits, then the secret pass; a refusal writes nothing.
 /// The file is written in `outbox/tmp/` and linked into `outbox/` (M§5, M-C3).
+/// With `SyncOff::Unconfirmed` the refusal is the E§7.2 line with the workspace name of the state.
 ///
 /// `mail/lock` is held shared ([`Delivery::begin`]) from before the first outbox folder is made until after the link
 /// (S§7.6 step 4, FX-28). Each refusal of `Delivery::begin` is `SendError::Io` with the `MailError` line (S§8.1 row 1):
@@ -117,7 +123,15 @@ pub fn send_remote_with(
     policy: &DeadlinePolicy,
 ) -> Result<Ulid, SendError> {
     let name = from.filter(|n| valid_member_name(n)).ok_or(SendError::NoSenderName)?;
-    let s = settings.map_err(|_| SendError::SyncOff)?;
+    let s = match settings {
+        Ok(s) => s,
+        // The name of the E§7.2 line is in the state; a state that cannot be read gives the sync-off line (fail closed).
+        Err(SyncOff::Unconfirmed) => match sp.store().read() {
+            Ok(Some(ws)) => return Err(SendError::Unconfirmed(ws.name)),
+            _ => return Err(SendError::SyncOff),
+        },
+        Err(_) => return Err(SendError::SyncOff),
+    };
     // A state file that cannot be read leaves the public rule unknown: the send is refused (fail closed).
     let st = state::load(sp).map_err(io_err)?;
     if st.public.as_ref().is_some_and(|p| p.verdict == "public") {

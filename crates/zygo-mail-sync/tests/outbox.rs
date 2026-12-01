@@ -335,6 +335,25 @@ fn sync_off_is_refused() {
     assert!(!f.sp.outbox.exists());
 }
 
+#[test] // E§7.2, E AU13, E§11 step 9
+fn enlist_remote_send_is_refused_for_an_enlisted_state() {
+    let f = fx();
+    let e = send_remote(&f.sp, Err(&SyncOff::Unconfirmed), Some("alice"), &addr("bob", "b"), "status", "hi", &builtin(), &f.root, now()).unwrap_err();
+    assert_eq!(e.line(), "zygo: mail sync of app waits for the operator; run zygo mail sync or zygo up in a terminal");
+    assert!(!f.sp.outbox.exists());
+    // The name comes from the state, not from a constant.
+    Store::open(&paths(f._t.path()), ID)
+        .update(Duration::from_secs(10), &mut |w| {
+            w.name = "web".into();
+            w.tmux_session = "zygo-web".into();
+            Ok(())
+        })
+        .unwrap();
+    let e = send_remote(&f.sp, Err(&SyncOff::Unconfirmed), Some("alice"), &addr("bob", "b"), "status", "hi", &builtin(), &f.root, now()).unwrap_err();
+    assert_eq!(e.line(), "zygo: mail sync of web waits for the operator; run zygo mail sync or zygo up in a terminal");
+    assert!(!f.sp.outbox.exists());
+}
+
 fn verdict(f: &Fx, v: &str) {
     save(&f.sp, &State { public: Some(PublicCache { url_sha256: vec!["0".repeat(64)], verdict: v.into(), at: 0 }), ..Default::default() }).unwrap();
 }
