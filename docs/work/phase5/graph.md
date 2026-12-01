@@ -302,8 +302,8 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | SL-11 | Plan report store: `plan-status.json`, write rules, secret result, read rules, the 4 h end, the age | SL-9 | DONE | judgment | P5-7; #359, ce412fac; Acceptance 33 passed |
 | LQ-2 | The slash command `/zygo:lead-edit reset`, and the refusal of its shell form | LQ-1, NP-1, HC-3, HC-4 | IN-PROGRESS | judgment | P5-41; .worktrees/phase5/LQ-2; phase-5--LQ-2 |
 | EN-3 | The direct start: the missing rules and lines of E§5.1, E§5.4, E§5.5, E§7.2, E§8; the tests of E§11 steps 4 and 5 | NP-1, WS-1 | IN-PROGRESS | judgment | P5-40; .worktrees/phase5/EN-3; phase-5--EN-3 |
-| EN-4 | A direct member in the hooks: Stop block in each phase, item 8 tails for each client, HUD phase | NP-1, EN-2 | IN-PROGRESS | implementation | P5-40; .worktrees/phase5/EN-4; phase-5--EN-4 |
-| WS-2 | Loadout line: `zygo up` names the loadout and its source on stderr | WS-1, EN-7 | TODO | implementation | P5-42 |
+| EN-4 | A direct member in the hooks: Stop block in each phase, item 8 tails for each client, HUD phase | NP-1, EN-2 | DONE | implementation | P5-40; #361, 280d08e8; Acceptance 15 passed |
+| WS-2 | Loadout line: `zygo up` names the loadout and its source on stderr | WS-1, EN-7 | IN-PROGRESS | implementation | P5-42; .worktrees/phase5/WS-2; phase-5--WS-2 |
 | HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | TODO | judgment | P5-15 |
 | UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | TODO | judgment | P5-31 |
 | UP-5 | Premise PU1: Claude Code under a zygo launch announces its own updates; its release source | EN-2 | TODO | implementation | P5-32 |
