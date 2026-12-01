@@ -7,29 +7,38 @@
 # OC2_PARTS (environment; default v):
 # - v: the guards, then only the V part. It writes only the key v_premises of
 #   fixtures/opencode-v2/result.json and the folder fixtures/opencode-v2/v-premises/; the other keys
-#   and files stay. It makes no call to an outside host (no curl; model traffic goes to the mock).
-# - all: the P5-33 parts as before (they write fixtures/opencode-v2/ again, and get the published
-#   config schema from https://opencode.ai/config.json with curl), then the V part.
+#   and files stay. It starts no curl call to an outside host, and model traffic goes to the mock.
+#   That OpenCode made no outside call is proved only by an empty rec/connect.txt of the mock (each
+#   refused tunnel is printed as a "premises: note:" line); a direct connection that ignores the
+#   proxy variables is not seen.
+# - all: the P5-33 parts, then the V part. The P5-33 parts write fixtures/opencode-v2/ again and get
+#   the published config schema from https://opencode.ai/config.json with curl. They do not run as in
+#   P5-33: the executable is the copy in the run folder, `oc` and the TUI pane add
+#   OPENCODE_DISABLE_MODELS_FETCH=1, and the private `opencode serve` of the P5-33 part does not have
+#   it. The results can thus differ from the P5-33 fixtures.
 # Each other value: exit 1.
 #
 # Isolation (every OpenCode process of this script):
 # - The executable is a copy in the run folder ($RUN/bin/opencode); the binary on PATH is not run.
+# - Before the first OpenCode process, exit 1 when /etc/opencode exists, an OpenCode folder of the
+#   owner is a prefix of the run folder, or the executable is not the copy in the run folder.
 # - env -i with HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME, XDG_STATE_HOME and TMPDIR in
 #   the run folder; `opencode debug paths` must name only paths in the run folder (with and without
-#   OPENCODE_CONFIG_DIR), else exit 1. Also exit 1: /etc/opencode exists, an OpenCode folder of the
-#   owner is a prefix of the run folder, or the executable is not the copy in the run folder.
-# - OPENCODE_DISABLE_AUTOUPDATE=1 and OPENCODE_DISABLE_MODELS_FETCH=1. In the V part also HTTPS_PROXY,
-#   HTTP_PROXY and ALL_PROXY = the mock (it refuses a tunnel and records it in rec/connect.txt) and
+#   OPENCODE_CONFIG_DIR), else exit 1.
+# - OPENCODE_DISABLE_AUTOUPDATE=1 for each process; OPENCODE_DISABLE_MODELS_FETCH=1 for `oc`, `oc_in`,
+#   the TUI pane and the private server of PV5. In the V part also HTTPS_PROXY, HTTP_PROXY and
+#   ALL_PROXY = the mock (it refuses a tunnel and records it in rec/connect.txt) and
 #   NO_PROXY=127.0.0.1,localhost.
 # - Every command that can reach a server has --standalone (a private server, child of the client)
 #   or --server <url of the private `opencode serve --port 0` that this script starts>. No command
 #   reaches the shared background service of the user (127.0.0.1:49374 on the "latest" channel);
 #   the script never calls upgrade, service, reload or uninstall.
 # - Model traffic goes to the mock upstream (mock_upstream.py); the session key is made at run time.
-# - The TUI runs in a tmux server of its own (-S <socket in the run folder>, -f /dev/null).
+# - The TUI runs in a tmux server of its own (-S <socket in a mktemp folder of its own>, -f /dev/null).
 # - At the end the script stops its servers and exits 1 if a process with its run folder as working
-#   directory or HOME=<run home> in its environment still runs (Linux: /proc; elsewhere: ps command
-#   lines only). The V part checks this after each premise too.
+#   directory or HOME=<run home> in its environment still runs. The V part checks this after each
+#   premise too. `own_procs` reads /proc only: where there is no /proc (macOS) it lists nothing, and
+#   the process check proves nothing.
 case "${OC2_PARTS:-v}" in
   v | all) ;;
   *) echo "premises: OC2_PARTS must be v or all"; exit 1 ;;
@@ -105,6 +114,13 @@ kill_tree() {
   for _kt in $(pgrep -P "$1" 2>/dev/null || true); do kill_tree "$_kt"; done
   kill "$1" 2>/dev/null || true
 }
+# bg_waited <pid>: after `wait <pid>`, the id is no longer one of this run (it may be given to another
+# process), so oc2_end must not signal it: remove it from V_BG.
+bg_waited() {
+  _n=""
+  for _x in $V_BG; do [ "$_x" = "$1" ] || _n="$_n $_x"; done
+  V_BG=$_n
+}
 oc2_end() {
   [ -z "$SERVE_PID" ] || kill "$SERVE_PID" 2>/dev/null || true
   for _bg in $V_BG; do kill_tree "$_bg"; done
@@ -116,6 +132,16 @@ n2_trap_chain oc2_end
 # --- Guards: version and paths -------------------------------------------------------------------
 RUNP=$(cd "$RUN" && pwd -P)
 HP=$(cd "$H" && pwd -P)
+# The file-only guards, before the first OpenCode process.
+if [ -e /etc/opencode ]; then
+  echo "premises: /etc/opencode exists on this machine; a system config changes the results"; exit 1
+fi
+for _d in "$OWNER_HOME/.config/opencode" "$OWNER_HOME/.local/share/opencode" "$OWNER_HOME/.local/state/opencode" \
+  "$OWNER_HOME/.cache/opencode" "$OWNER_HOME/.opencode"; do
+  case "$RUNP/" in "$_d"/*) echo "premises: the run folder $RUNP is below the OpenCode folder $_d of the owner"; exit 1 ;; esac
+done
+_b=$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$OPENCODE_BIN")
+case "$_b" in "$RUNP"/*) ;; *) echo "premises: the executable $_b is not the copy in the run folder"; exit 1 ;; esac
 VER=$(oc --version)
 case "$VER" in *v2.*|2.*) ;; *) echo "premises: run-opencode-v2.sh needs OpenCode 2.x on PATH, found: $VER"; exit 1 ;; esac
 # paths_guard <label>: `opencode debug paths` with the OCDIR of the call; each path must be in the run folder.
@@ -135,15 +161,6 @@ if ! awk '$1 == "config" {print $2}' "$RUN/cap/paths-no-configdir.txt" | grep -q
   echo "premises: a path of opencode debug paths is outside the run folder:"; cat "$RUN/cap/paths-no-configdir.txt"; exit 1
 fi
 cp "$RUN/cap/paths-configdir.txt" "$RUN/cap/paths.txt"
-if [ -e /etc/opencode ]; then
-  echo "premises: /etc/opencode exists on this machine; a system config changes the results"; exit 1
-fi
-for _d in "$OWNER_HOME/.config/opencode" "$OWNER_HOME/.local/share/opencode" "$OWNER_HOME/.local/state/opencode" \
-  "$OWNER_HOME/.cache/opencode" "$OWNER_HOME/.opencode"; do
-  case "$RUNP/" in "$_d"/*) echo "premises: the run folder $RUNP is below the OpenCode folder $_d of the owner"; exit 1 ;; esac
-done
-_b=$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$OPENCODE_BIN")
-case "$_b" in "$RUNP"/*) ;; *) echo "premises: the executable $_b is not the copy in the run folder"; exit 1 ;; esac
 
 # --- Helpers of the parts --------------------------------------------------------------------------
 # step <prefix> <steps json>: scripted model replies; rules go to $RULES (read when the mock starts).
@@ -619,6 +636,7 @@ v_probe_server_socket() {
     fi
   fi
   wait "$_bg" 2>/dev/null || true
+  bg_waited "$_bg"
 }
 
 v_probe_inline_paths() {
@@ -636,6 +654,7 @@ v_probe_inline_paths() {
     printf 'tracer-v2-inline-skill second file\n' >"$RUN/v/skills/zygo-inline-skill/notes.md"
   fi
   wait "$_bg" 2>/dev/null || true
+  bg_waited "$_bg"
   rm -rf "$H/.config/opencode/plugins/zygo-user-probe"
 }
 
@@ -696,6 +715,7 @@ v_pv6() {
   _i=0
   while kill -0 "$_acp" 2>/dev/null && [ $_i -lt 25 ]; do sleep 0.2; _i=$((_i + 1)); done
   wait "$_acp" 2>/dev/null || true
+  bg_waited "$_acp"
   sleep 1
   for _p in $(own_procs | awk '{print $1}'); do ps -o pid=,ppid=,args= -p "$_p" 2>/dev/null || true; done >"$RUN/v/pv6-procs2.txt"
   for _p in $(awk '{print $1}' "$RUN/v/pv6-procs2.txt"); do
@@ -784,6 +804,7 @@ sys.exit(1)' "$PLOG/calls.jsonl" "$_sid"; do
   fi
   kill_tree "$_bg"
   wait "$_bg" 2>/dev/null || true
+  bg_waited "$_bg"
   kill "$SERVE_PID" 2>/dev/null || true
   _i=0
   while kill -0 "$SERVE_PID" 2>/dev/null && [ $_i -lt 100 ]; do sleep 0.1; _i=$((_i + 1)); done

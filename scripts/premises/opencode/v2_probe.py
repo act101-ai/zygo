@@ -27,6 +27,9 @@ v2_probe.py v-merge <fixture dir> <v_premises.json>
                                              -> OC-1: sets the key v_premises (the last key) of
                                                 <fixture dir>/result.json; the other keys stay
                                                 byte for byte
+v2_probe.py v-notes <fixture dir>            -> OC-1: sets the note keys (unconfirmed, notes) of each entry
+                                                of v_premises that ran, from the stored evidence of
+                                                <fixture dir>/v-premises/; v-analyze sets the same keys
 """
 import collections
 import json
@@ -818,6 +821,51 @@ class NotRun(Exception):
     pass
 
 
+def v_notes(vid, evd):
+    """Note keys of an entry that ran, from its evidence file in <evd> (also the stored fixture folder: v-notes).
+
+    probe-inline-paths: `unconfirmed`, when the record value of skill.updated is not "seen" (that the server watches
+    the skill folder is not confirmed). PV7: `notes`, the managed config is not measured, and each path of a list that
+    is not in the strings capture as a whole path (the rule adds the file name to the observed folder text).
+    """
+    if vid == "probe-inline-paths":
+        d = load(os.path.join(evd, "probe-inline-paths.json"), {}) or {}
+        seen = d.get("skill.updated event after a new file in the skill folder")
+        if seen is not None and seen != "seen":
+            return {"unconfirmed": ["the server watches the skill folder: skill.updated %s after a new file in the skill folder "
+                                    "(notes.md, not SKILL.md)" % seen]}
+    if vid == "PV7":
+        lines = text_of(os.path.join(evd, "pv7-paths.txt")).splitlines()
+        cap = []
+        for l in lines[1:]:
+            if l.startswith("count of lines with "):
+                break
+            cap.append(l)
+        notes = ["the managed config is not measured: the run reads only the strings of the executable (no managed or "
+                 "MDM config source, no documentation)"]
+        for l in lines:
+            for plat in PV7_CANDIDATES:
+                if l.startswith(plat + ": "):
+                    for p in json.loads(l[len(plat) + 2:]):
+                        if not any(p in c for c in cap):
+                            notes.append("%s: %s is not in the strings as a whole path; the rule adds the file name to the "
+                                         "observed folder text" % (plat, p))
+        return {"notes": notes}
+    return {}
+
+
+def v_notes_fixture(fx):
+    """v-notes: the note keys of each entry that ran, from the stored evidence of <fx>/v-premises/ (no run folder)."""
+    d = json.load(open(os.path.join(fx, "result.json")))
+    record = d["v_premises"]
+    for vid, e in record.items():
+        if e.get("result") in ("holds", "fails"):
+            for k in ("unconfirmed", "notes"):
+                e.pop(k, None)
+            e.update(v_notes(vid, os.path.join(fx, "v-premises")))
+    v_merge(fx, record)
+
+
 def v_analyze(run, out, version):
     N = Norm(run)
     vdir = run + "/v/"
@@ -867,7 +915,9 @@ def v_analyze(run, out, version):
                        "user plugin ran": ran_plugin(plog("probe-config-dir-" + x), "zygo-user-probe"),
                        "debug agents status": rc("pcd-%s-agents.txt" % x), "run status": rc("pcd-%s-run.out" % x)}
         a, b = runs["a"], runs["b"]
-        ok = not a["user agent listed"] and not a["user plugin ran"] and b["user agent listed"] and b["user plugin ran"]
+        # A crash or a timeout (a status that is not 0) of any of the four commands is not `holds`.
+        ended = all(r["debug agents status"] == "0" and r["run status"] == "0" for r in (a, b))
+        ok = ended and not a["user agent listed"] and not a["user plugin ran"] and b["user agent listed"] and b["user plugin ran"]
         return ok, [put("probe-config-dir.json", {"run A (OPENCODE_CONFIG_DIR set to an empty folder)": a, "run B (no OPENCODE_CONFIG_DIR)": b})], {}
 
     def probe_server_socket():
@@ -1058,6 +1108,7 @@ def v_analyze(run, out, version):
         res = "holds" if ok else "fails"
         record[vid] = {"result": res, "branch": res, "version": ver, "evidence": evidence}
         record[vid].update(more)
+        record[vid].update(v_notes(vid, evd))
     with open(os.path.join(out, "v_premises.json"), "w") as f:
         json.dump(record, f, indent=1, ensure_ascii=False)
         f.write("\n")
@@ -1092,6 +1143,8 @@ def main():
         v_analyze(*sys.argv[2:5])
     elif cmd == "v-merge":
         v_merge(sys.argv[2], load(sys.argv[3]))
+    elif cmd == "v-notes":
+        v_notes_fixture(sys.argv[2])
     else:
         raise SystemExit("unknown command " + cmd)
 
