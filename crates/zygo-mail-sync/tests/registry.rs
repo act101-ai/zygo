@@ -1,6 +1,9 @@
 //! MS-6: registry and ack files, member cache (mail sync design S§6.1, S§7.3, S§7.4, S-C5, S-C8; S§19 #12).
 //! No test uses wall-clock time; mode and link tests are cfg(unix).
 
+#[cfg(unix)]
+mod common;
+
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -338,4 +341,87 @@ fn read_cache_of_a_fifo_is_empty_without_a_wait() {
     let c = std::ffi::CString::new(sp.members.as_os_str().as_encoded_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
     assert_eq!(read_cache(&sp), MemberCache::default());
+}
+
+// E AU14, E§11 step 9: the own registry of a pass leaves out a name that zygo derived for a direct member. One machine
+// on a local bare repository; the clock, the probe, the spawner and the wake are stubs.
+
+#[cfg(unix)]
+struct At(std::time::SystemTime);
+#[cfg(unix)]
+impl zygo_mail_sync::env::Clock for At {
+    fn now(&self) -> std::time::SystemTime {
+        self.0
+    }
+}
+#[cfg(unix)]
+struct Local;
+#[cfg(unix)]
+impl zygo_mail_sync::env::Probe for Local {
+    fn probe(&self, _: &str) -> zygo_mail_sync::env::Verdict {
+        zygo_mail_sync::env::Verdict::Local
+    }
+}
+#[cfg(unix)]
+struct NoChild;
+#[cfg(unix)]
+impl zygo_mail_sync::env::Spawner for NoChild {
+    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+#[cfg(unix)]
+struct NoWake;
+#[cfg(unix)]
+impl zygo_mail_sync::env::Wake for NoWake {
+    fn wake(&self, _: &Paths, _: &zygo_workspace::state::Workspace, _: &[String], _: &zygo_config::MailConfig, _: std::time::SystemTime) {}
+}
+
+/// The pane key of the direct member.
+#[cfg(unix)]
+const DIRECT: &str = "kdirec222";
+
+#[cfg(unix)]
+fn sync_env(m: &common::Machine) -> zygo_mail_sync::env::Env {
+    zygo_mail_sync::env::Env {
+        paths: m.paths.clone(),
+        clock: Box::new(At(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))),
+        probe: Box::new(Local),
+        seam: Box::new(zygo_mail_sync::env::NoSeam),
+        spawner: Box::new(NoChild),
+        wake: Box::new(NoWake),
+        secret_policy: zygo_redact::DeadlinePolicy { base: std::time::Duration::from_secs(3600), ..Default::default() },
+    }
+}
+
+/// One pass of machine `a` (host `a`) with members `alice` and the direct member DIRECT named `direct_name`
+/// (`name_derived` = `derived`); the registry file `registry/a.json` at the tip, parsed.
+#[cfg(unix)]
+fn own_registry(direct_name: &str, derived: bool) -> serde_json::Value {
+    let r = common::Remote::new();
+    let a = common::Machine::new(&r);
+    a.config(Some("a"), "");
+    a.workspace(&[(common::ALICE, "alice"), (DIRECT, direct_name)]);
+    zygo_workspace::state::Store::open(&a.paths, common::WS_ID)
+        .update(std::time::Duration::from_secs(10), &mut |w| {
+            let m = w.members.get_mut(DIRECT).unwrap();
+            m.direct = true;
+            m.name_derived = derived;
+            Ok(())
+        })
+        .unwrap();
+    zygo_mail_sync::sync::run(&sync_env(&a), common::WS_ID, zygo_mail_sync::sync::Mode::Cli).unwrap();
+    serde_json::from_slice(&common::tip_file(&r, "zygo/mail", "registry/a.json").unwrap()).unwrap()
+}
+
+#[cfg(unix)]
+#[test] // E AU14, E§11 step 9
+fn enlist_registry_leaves_out_a_derived_name() {
+    assert_eq!(own_registry("app-2", true)["members"], json!(["alice"]));
+}
+
+#[cfg(unix)]
+#[test] // E AU14, E§11 step 9
+fn enlist_registry_keeps_an_explicit_name_of_a_direct_member() {
+    assert_eq!(own_registry("phase-5", false)["members"], json!(["alice", "phase-5"]));
 }
