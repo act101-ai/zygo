@@ -138,20 +138,28 @@ pub enum Shaper {
 }
 
 impl Shaper {
+    /// Every shaper, in declaration order.
+    pub const ALL: [Shaper; 9] =
+        [Shaper::Libtest, Shaper::Pytest, Shaper::Gotest, Shaper::Diff, Shaper::Json, Shaper::Log, Shaper::Dedup, Shaper::Clean, Shaper::Size];
+
+    /// The name of the shaper in `SHAPERS` (O§7.9).
     pub fn as_str(&self) -> &'static str {
-        match self {
-            Shaper::Libtest => "libtest",
-            Shaper::Pytest => "pytest",
-            Shaper::Gotest => "gotest",
-            Shaper::Diff => "diff",
-            Shaper::Json => "json",
-            Shaper::Log => "log",
-            Shaper::Dedup => "dedup",
-            Shaper::Clean => "clean",
-            Shaper::Size => "size",
-        }
+        SHAPERS.iter().find(|(s, _)| s == self).map(|&(_, n)| n).expect("each Shaper has one name in SHAPERS")
     }
 }
+
+/// The name of each shaper, as the `trims.shaper` column records it (O§7.9): one row per `Shaper`.
+pub const SHAPERS: &[(Shaper, &str)] = &[
+    (Shaper::Libtest, "libtest"),
+    (Shaper::Pytest, "pytest"),
+    (Shaper::Gotest, "gotest"),
+    (Shaper::Diff, "diff"),
+    (Shaper::Json, "json"),
+    (Shaper::Log, "log"),
+    (Shaper::Dedup, "dedup"),
+    (Shaper::Clean, "clean"),
+    (Shaper::Size, "size"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -212,6 +220,71 @@ mod tests {
         for (s, want) in all {
             assert_eq!(s.as_str(), want, "{s:?}");
         }
+    }
+
+    #[test]
+    fn registry_shaper_all_has_every_shaper() {
+        // No wildcard arm: a new variant does not compile until it has an arm here, and then the length check fails
+        // until `ALL` has it. Each index of `ALL` holds the variant of that index, so a duplicate fails.
+        let at = |s: Shaper| match s {
+            Shaper::Libtest => 0,
+            Shaper::Pytest => 1,
+            Shaper::Gotest => 2,
+            Shaper::Diff => 3,
+            Shaper::Json => 4,
+            Shaper::Log => 5,
+            Shaper::Dedup => 6,
+            Shaper::Clean => 7,
+            Shaper::Size => 8,
+        };
+        assert_eq!(Shaper::ALL.len(), 9);
+        for (i, s) in Shaper::ALL.into_iter().enumerate() {
+            assert_eq!(at(s), i, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn registry_each_shaper_has_one_name_in_shapers() {
+        assert_eq!(SHAPERS.len(), Shaper::ALL.len());
+        for s in Shaper::ALL {
+            assert_eq!(SHAPERS.iter().filter(|(t, _)| *t == s).count(), 1, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn registry_shaper_names_are_unique() {
+        let names: std::collections::HashSet<&str> = SHAPERS.iter().map(|&(_, n)| n).collect();
+        assert_eq!(names.len(), SHAPERS.len());
+    }
+
+    #[test]
+    fn registry_shapers_are_the_names_of_today() {
+        // O§7.9 `shaper` values, in `Shaper::ALL` order
+        let want = [
+            (Shaper::Libtest, "libtest"),
+            (Shaper::Pytest, "pytest"),
+            (Shaper::Gotest, "gotest"),
+            (Shaper::Diff, "diff"),
+            (Shaper::Json, "json"),
+            (Shaper::Log, "log"),
+            (Shaper::Dedup, "dedup"),
+            (Shaper::Clean, "clean"),
+            (Shaper::Size, "size"),
+        ];
+        assert_eq!(SHAPERS, &want[..]);
+        assert_eq!(Shaper::ALL, want.map(|(s, _)| s));
+    }
+
+    #[test]
+    fn registry_shaper_as_str_has_no_match_on_a_variant() {
+        // FM§6.11.2, item 27: the name comes from `SHAPERS`, not from a `match` on a variant.
+        let src = include_str!("mod.rs");
+        let code = &src[..src.find("#[cfg(test)]").expect("a test module")];
+        let imp = &code[code.find("impl Shaper {").expect("impl Shaper")..];
+        let body = &imp[imp.find("pub fn as_str(").expect("as_str")..];
+        let body = &body[..body.find("\n    }\n").expect("the end of as_str")];
+        let word = regex::Regex::new(r"\bmatch(es!)?\b").expect("regex");
+        assert!(!body.contains("Shaper::") && !word.is_match(body), "{body}");
     }
 
     #[test]

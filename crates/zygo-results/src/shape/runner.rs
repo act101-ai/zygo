@@ -87,20 +87,136 @@ pub fn hidden_by(r: Runner, line: &str) -> bool {
     if line.ends_with('\r') || COUNTED.is_match(line) {
         return false;
     }
-    match r {
-        Runner::Libtest => TEST_HIDDEN.is_match(line) || PROGRESS.is_match(line),
-        Runner::Pytest => PY_PROGRESS.is_match(line) || PY_VERBOSE.is_match(line),
-        Runner::Gotest => GO_NO_TESTS.is_match(line),
-    }
+    (row(r).hidden_by)(line)
+}
+
+/// The row of `r` in `RUNNERS`.
+fn row(r: Runner) -> &'static RunnerRow {
+    RUNNERS.iter().find(|row| row.id == r).expect("each Runner has one row in RUNNERS")
+}
+
+/// The type of the view function of a runner row: the view of `text` where no line with `keep` set is hidden.
+pub type ViewFn = fn(&str, &[bool]) -> Option<(String, Vec<Step>)>;
+
+/// One row of the runner table (O§7.6, FM§6.11.2).
+pub struct RunnerRow {
+    /// The runner of the row.
+    pub id: Runner,
+    /// The shaper that `view` records when the view of the row is used.
+    pub shaper: Shaper,
+    /// Whether one line matches a whole-line hidden form of the row (without the `\r` and counted-form guard).
+    pub hidden_by: fn(&str) -> bool,
+    /// Whether a text has the summary that confirms the runner.
+    pub has_summary: fn(&str) -> bool,
+    /// One flag per `split_inclusive('\n')` line: whether the line is inside a failure section of the runner.
+    pub section: fn(&str) -> Vec<bool>,
+    /// Whether a text can have a line in a failure section: false only when `section` is all false.
+    pub may_have_section: fn(&str) -> bool,
+    /// The view of the runner.
+    pub view: ViewFn,
+}
+
+/// The runner table, in the order in which the runners of a wrapper command are tried (O§7.6).
+pub const RUNNERS: &[RunnerRow] = &[
+    RunnerRow {
+        id: Runner::Libtest,
+        shaper: Shaper::Libtest,
+        hidden_by: libtest_hidden_by,
+        has_summary: libtest_has_summary,
+        section: libtest_section,
+        may_have_section: libtest_may_have_section,
+        view: libtest_kept,
+    },
+    RunnerRow {
+        id: Runner::Pytest,
+        shaper: Shaper::Pytest,
+        hidden_by: pytest_hidden_by,
+        has_summary: pytest_has_summary,
+        section: pytest_section,
+        may_have_section: pytest_may_have_section,
+        view: pytest_kept,
+    },
+    RunnerRow {
+        id: Runner::Gotest,
+        shaper: Shaper::Gotest,
+        hidden_by: gotest_hidden_by,
+        has_summary: gotest_has_summary,
+        section: gotest_section,
+        may_have_section: gotest_may_have_section,
+        view: gotest_kept,
+    },
+];
+
+fn libtest_hidden_by(line: &str) -> bool {
+    TEST_HIDDEN.is_match(line) || PROGRESS.is_match(line)
+}
+
+fn pytest_hidden_by(line: &str) -> bool {
+    PY_PROGRESS.is_match(line) || PY_VERBOSE.is_match(line)
+}
+
+fn gotest_hidden_by(line: &str) -> bool {
+    GO_NO_TESTS.is_match(line)
+}
+
+fn libtest_has_summary(text: &str) -> bool {
+    SUMMARY.is_match(text)
+}
+
+fn pytest_has_summary(text: &str) -> bool {
+    PY_SUMMARY.is_match(last_line(text))
+}
+
+fn gotest_has_summary(text: &str) -> bool {
+    GO_SUMMARY.is_match(text)
+}
+
+fn libtest_section(text: &str) -> Vec<bool> {
+    let (mut block, mut list) = (false, false);
+    text.split_inclusive('\n')
+        .map(|line| {
+            let bare = line.strip_suffix('\n').unwrap_or(line);
+            let name = bare.strip_prefix("    ").is_some_and(|n| !n.is_empty() && !n.contains(char::is_whitespace));
+            list = bare == "failures:" || (list && name);
+            if bare.starts_with("---- ") {
+                block = true;
+            } else if bare == "failures:" {
+                block = false;
+            }
+            block || list || TEST_FAILED.is_match(bare)
+        })
+        .collect()
+}
+
+fn pytest_section(text: &str) -> Vec<bool> {
+    let mut on = false;
+    text.split_inclusive('\n')
+        .map(|line| {
+            on |= PY_FAILURE.is_match(line.strip_suffix('\n').unwrap_or(line));
+            on
+        })
+        .collect()
+}
+
+fn gotest_section(text: &str) -> Vec<bool> {
+    go_lines(text).into_iter().map(|g| g == GoLine::Kept).collect()
+}
+
+fn libtest_may_have_section(text: &str) -> bool {
+    text.contains("failures:") || text.contains("---- ") || TEST_FAILED_ANY.is_match(text)
+}
+
+fn pytest_may_have_section(text: &str) -> bool {
+    PY_FAILURE_ANY.is_match(text)
+}
+
+fn gotest_may_have_section(text: &str) -> bool {
+    GO_OWNER_ANY.is_match(text)
 }
 
 /// Whether `text` has the summary that confirms the runner `r` (O§7.6).
 fn has_summary(r: Runner, text: &str) -> bool {
-    match r {
-        Runner::Libtest => SUMMARY.is_match(text),
-        Runner::Pytest => PY_SUMMARY.is_match(last_line(text)),
-        Runner::Gotest => GO_SUMMARY.is_match(text),
-    }
+    (row(r).has_summary)(text)
 }
 
 /// One flag per `split_inclusive('\n')` line of `text`: whether the line is inside a failure section of the
@@ -109,34 +225,7 @@ fn has_summary(r: Runner, text: &str) -> bool {
 /// Pytest: from the first failure header to the end. Go test: a line of a failing test or of a test with no
 /// result line.
 fn section(r: Runner, text: &str) -> Vec<bool> {
-    match r {
-        Runner::Libtest => {
-            let (mut block, mut list) = (false, false);
-            text.split_inclusive('\n')
-                .map(|line| {
-                    let bare = line.strip_suffix('\n').unwrap_or(line);
-                    let name = bare.strip_prefix("    ").is_some_and(|n| !n.is_empty() && !n.contains(char::is_whitespace));
-                    list = bare == "failures:" || (list && name);
-                    if bare.starts_with("---- ") {
-                        block = true;
-                    } else if bare == "failures:" {
-                        block = false;
-                    }
-                    block || list || TEST_FAILED.is_match(bare)
-                })
-                .collect()
-        }
-        Runner::Pytest => {
-            let mut on = false;
-            text.split_inclusive('\n')
-                .map(|line| {
-                    on |= PY_FAILURE.is_match(line.strip_suffix('\n').unwrap_or(line));
-                    on
-                })
-                .collect()
-        }
-        Runner::Gotest => go_lines(text).into_iter().map(|g| g == GoLine::Kept).collect(),
-    }
+    (row(r).section)(text)
 }
 
 /// The runner view of `text` (O§7.6): the first runner in `runners` whose summary is in `text` decides;
@@ -146,27 +235,20 @@ fn section(r: Runner, text: &str) -> Vec<bool> {
 pub fn view(text: &str, runners: &[Runner]) -> Option<(String, Vec<Step>, Shaper)> {
     let r = runners.iter().copied().find(|&r| has_summary(r, text))?;
     let keep = other_sections(r, text);
-    match r {
-        Runner::Libtest => libtest_kept(text, &keep).map(|(v, s)| (v, s, Shaper::Libtest)),
-        Runner::Pytest => pytest_kept(text, &keep).map(|(v, s)| (v, s, Shaper::Pytest)),
-        Runner::Gotest => gotest_kept(text, &keep).map(|(v, s)| (v, s, Shaper::Gotest)),
-    }
+    let row = row(r);
+    (row.view)(text, &keep).map(|(v, s)| (v, s, row.shaper))
 }
 
 /// Whether `text` can have a line in a failure section of `r`: false only when `section(r, text)` is all false.
 fn may_have_section(r: Runner, text: &str) -> bool {
-    match r {
-        Runner::Libtest => text.contains("failures:") || text.contains("---- ") || TEST_FAILED_ANY.is_match(text),
-        Runner::Pytest => PY_FAILURE_ANY.is_match(text),
-        Runner::Gotest => GO_OWNER_ANY.is_match(text),
-    }
+    (row(r).may_have_section)(text)
 }
 
 /// One flag per `split_inclusive('\n')` line: the union of the failure sections of the runners other than `r`;
 /// empty when `may_have_section` is false for each of them.
 fn other_sections(r: Runner, text: &str) -> Vec<bool> {
     let mut keep = Vec::new();
-    for o in [Runner::Libtest, Runner::Pytest, Runner::Gotest].into_iter().filter(|&o| o != r && may_have_section(o, text)) {
+    for o in RUNNERS.iter().map(|row| row.id).filter(|&o| o != r && may_have_section(o, text)) {
         if keep.is_empty() {
             keep = vec![false; text.split_inclusive('\n').count()];
         }
@@ -702,6 +784,56 @@ mod tests {
         for o in all {
             assert!(!may_have_section(o, "test a ... ok\n"), "{o:?}");
         }
+    }
+
+    #[test]
+    fn registry_each_runner_has_one_row() {
+        // No wildcard arm: a new `Runner` does not compile until it has an arm here, and then the length check
+        // fails until `RUNNERS` has its row.
+        let at = |r: Runner| match r {
+            Runner::Libtest => 0,
+            Runner::Pytest => 1,
+            Runner::Gotest => 2,
+        };
+        assert_eq!(RUNNERS.len(), 3);
+        for (i, row) in RUNNERS.iter().enumerate() {
+            assert_eq!(at(row.id), i, "{:?}", row.id);
+        }
+    }
+
+    #[test]
+    fn registry_runner_rows_give_the_shaper_of_today() {
+        let want = |r: Runner| match r {
+            Runner::Libtest => Shaper::Libtest,
+            Runner::Pytest => Shaper::Pytest,
+            Runner::Gotest => Shaper::Gotest,
+        };
+        for row in RUNNERS {
+            assert_eq!(row.shaper, want(row.id), "{:?}", row.id);
+        }
+    }
+
+    #[test]
+    fn registry_runner_functions_have_no_match_on_a_variant() {
+        // FM§6.11.2, item 27: the five runner functions and `other_sections` read `RUNNERS`, not a `match` on a
+        // variant.
+        let src = include_str!("runner.rs");
+        let code = &src[..src.find("#[cfg(test)]").expect("a test module")];
+        let word = Regex::new(r"\bmatch(es!)?\b").expect("regex");
+        for head in ["pub fn hidden_by(", "fn has_summary(", "fn section(", "pub fn view(", "fn may_have_section(", "fn other_sections(", "fn row("] {
+            let at = code.find(&format!("\n{head}")).unwrap_or_else(|| panic!("{head}"));
+            let body = &code[at + 1..];
+            let body = &body[..body.find("\n}\n").unwrap_or_else(|| panic!("the end of {head}"))];
+            assert!(!body.contains("Runner::") && !word.is_match(body), "{body}");
+            if head == "fn other_sections(" {
+                assert!(body.contains("RUNNERS"), "{body}");
+            }
+        }
+    }
+
+    #[test]
+    fn registry_all_runners_are_the_ids_of_runners() {
+        assert_eq!(super::super::command::ALL_RUNNERS, RUNNERS.iter().map(|r| r.id).collect::<Vec<_>>());
     }
 
     #[test]
