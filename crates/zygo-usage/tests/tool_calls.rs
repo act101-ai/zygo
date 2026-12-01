@@ -297,3 +297,130 @@ fn tool_calls_prune_is_all_or_nothing() {
     assert_eq!(count(&t.db(), "requests"), 1);
     assert_eq!(count(&t.db(), "trims"), 1);
 }
+
+const T1: i64 = 100;
+const T2: i64 = 200;
+
+/// Rows in two sessions and two `ts` ranges, for three `(module, tool)` pairs.
+fn fixture(s: &Store) {
+    for r in [
+        call("S1", "results", "result_view", true, 10, T1),
+        call("S1", "results", "result_view", true, 30, T2),
+        call("S2", "results", "result_view", false, 20, T1),
+        call("S2", "results", "result_view", true, 50, T2),
+        call("S1", "results", "result_search", false, 5, T1),
+        call("S2", "work_units", "work_begin", true, 8, T2),
+        call("S2", "work_units", "work_begin", false, 4, T2),
+    ] {
+        s.insert_tool_call(&r).unwrap();
+    }
+}
+
+fn stats(module: &str, tool: &str, calls: u64, failed: u64, median_ms: u64, max_ms: u64) -> ToolCallStats {
+    ToolCallStats { module: module.into(), tool: tool.into(), calls, failed, median_ms, max_ms }
+}
+
+fn all_stats() -> Vec<ToolCallStats> {
+    vec![stats("results", "result_search", 1, 1, 5, 5), stats("results", "result_view", 4, 1, 20, 50), stats("work_units", "work_begin", 2, 1, 4, 8)]
+}
+
+#[test]
+fn tool_calls_stats_with_no_filter() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    fixture(&s);
+    assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), all_stats());
+}
+
+#[test]
+fn tool_calls_stats_with_a_session_filter() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    fixture(&s);
+    let f = Filter { session: Some("S1".into()), since: None };
+    assert_eq!(s.tool_call_stats(&f).unwrap(), [stats("results", "result_search", 1, 1, 5, 5), stats("results", "result_view", 2, 0, 10, 30)]);
+    let f = Filter { session: Some("S9".into()), since: None };
+    assert_eq!(s.tool_call_stats(&f).unwrap(), []);
+}
+
+#[test] // `ts >= since`, the rule of `summary_in`
+fn tool_calls_stats_with_a_since_filter() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    fixture(&s);
+    let f = Filter { session: None, since: Some(T2) };
+    assert_eq!(s.tool_call_stats(&f).unwrap(), [stats("results", "result_view", 2, 0, 30, 50), stats("work_units", "work_begin", 2, 1, 4, 8)]);
+    let f = Filter { session: Some("S2".into()), since: Some(T2) };
+    assert_eq!(s.tool_call_stats(&f).unwrap(), [stats("results", "result_view", 1, 0, 50, 50), stats("work_units", "work_begin", 2, 1, 4, 8)]);
+    let f = Filter { session: None, since: Some(T2 + 1) };
+    assert_eq!(s.tool_call_stats(&f).unwrap(), []);
+}
+
+#[test] // Premise P1: the median of an even count is the lower middle value
+fn tool_calls_median_of_an_even_count_is_the_lower_middle() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    for ms in [10, 40, 20, 30] {
+        s.insert_tool_call(&call("S1", "a", "even", true, ms, T1)).unwrap();
+    }
+    for ms in [5, 1, 9] {
+        s.insert_tool_call(&call("S1", "a", "odd", true, ms, T1)).unwrap();
+    }
+    s.insert_tool_call(&call("S1", "a", "one", true, 17, T1)).unwrap();
+    assert_eq!(
+        s.tool_call_stats(&Filter::default()).unwrap(),
+        [stats("a", "even", 4, 0, 20, 40), stats("a", "odd", 3, 0, 5, 9), stats("a", "one", 1, 0, 17, 17)]
+    );
+} // mutation: `(r.n + 1) / 2` to `r.n / 2 + 1`
+
+#[test] // HC§6.13 (1): each `latency_ms` is clamped to 0 to 86 400 000; a foreign text value does not break the read
+fn tool_calls_latency_is_clamped() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    for ms in [-5, i64::MAX, 100] {
+        s.insert_tool_call(&call("S1", "a", "mixed", true, ms, T1)).unwrap();
+    }
+    s.insert_tool_call(&call("S1", "a", "negative", true, -5, T1)).unwrap();
+    Connection::open(t.db())
+        .unwrap()
+        .execute_batch("INSERT INTO tool_calls (ts, session, module, tool, ok, latency_ms) VALUES (100, 'S1', 'a', 'text', 1, '7')")
+        .unwrap();
+    assert_eq!(LATENCY_MS_CAP, 86_400_000);
+    assert_eq!(
+        s.tool_call_stats(&Filter::default()).unwrap(),
+        [stats("a", "mixed", 3, 0, 100, 86_400_000), stats("a", "negative", 1, 0, 0, 0), stats("a", "text", 1, 0, 7, 7)]
+    );
+} // mutation: no clamp
+
+#[test] // item 19: a reader takes a missing table as no rows, and the read makes no table
+fn tool_calls_stats_on_an_old_database_read_only_is_empty() {
+    let t = Tmp::new();
+    old_db(&t.db());
+    let s = Store::open_read_only(&t.db()).unwrap();
+    assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), []);
+    drop(s);
+    assert!(!has_table(&t.db(), "tool_calls"));
+} // mutation: the table check removed
+
+#[test] // item 19
+fn tool_calls_stats_read_only_with_the_table() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    fixture(&s);
+    drop(s);
+    let s = Store::open_read_only(&t.db()).unwrap();
+    assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), all_stats());
+}
+
+#[test]
+fn tool_calls_stats_in_reads_through_the_given_transaction() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    fixture(&s);
+    let mut c = Connection::open(t.db()).unwrap();
+    let tx = c.transaction().unwrap();
+    for f in [Filter::default(), Filter { session: Some("S1".into()), since: None }, Filter { session: None, since: Some(T2) }] {
+        assert_eq!(zygo_usage::query::tool_call_stats_in(&tx, &f).unwrap(), s.tool_call_stats(&f).unwrap());
+    }
+    tx.finish().unwrap();
+}
