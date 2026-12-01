@@ -43,10 +43,14 @@ pub fn listed(spec: &ClientSpec) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zygo_core::registry::{table_faults, Words};
 
     #[test] // K§6.1.1: one shim row per client of Agent::ALL, as the adapter table has
     fn the_shim_table_has_one_row_per_client() {
         let rows: Vec<&str> = SHIMS.iter().map(|s| s.id).collect();
+        let declared: Vec<&str> = Agent::ALL.iter().map(|a| a.spec().id).collect();
+        let words = Words { entry: "client", table: "shim", set: "Agent::ALL" };
+        assert_eq!(table_faults(&words, &declared, &rows), Vec::<String>::new());
         for a in Agent::ALL {
             assert_eq!(rows.iter().filter(|r| **r == a.spec().id).count(), 1, "{a}");
             assert_eq!(shim_for(a).id, a.spec().id, "{a}");
