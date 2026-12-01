@@ -916,6 +916,8 @@ fn lead_base_git_calls_child() {
     let entry = |top: &Path, head: &str| lead_edit::write_base(&dir.root, top, &Base { head: head.into(), lines: 0, files: 0 }).unwrap();
     // Item 8: no file, and no entry for the checkout: no added git process.
     assert_eq!(calls(""), today, "no file");
+    fs::write(dir.root.join("lead-edit-base.json"), "not json").unwrap();
+    assert_eq!(calls(""), today, "text that is not JSON");
     entry(Path::new("/elsewhere"), &head);
     assert_eq!(calls(""), today, "no entry for the checkout");
     // An entry: one `rev-parse HEAD` after G4.

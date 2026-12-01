@@ -395,3 +395,31 @@ fn lead_base_checkout_count_outside_and_failures() {
     let (_t2, w) = repo();
     assert_eq!(lead_edit::checkout_count(&w, Instant::now()), Err("git rev-parse: timed out".to_string()));
 }
+
+/// The text of one entry for `top`, with spaces after it up to `len` bytes: JSON of each length.
+fn padded(top: &str, len: usize) -> String {
+    let entry = format!(r#"{{"{top}":{{"head":"h","lines":1,"files":1}}}}"#);
+    format!("{entry}{}", " ".repeat(len - entry.len()))
+}
+
+#[test]
+fn lead_base_file_above_the_bound_is_no_base() {
+    // 64 KiB is the largest file that is read.
+    let t = TempDir::new().unwrap();
+    let (a, b, file) = (Path::new("/co/a"), Path::new("/co/b"), t.path().join("lead-edit-base.json"));
+    fs::write(&file, padded("/co/b", 64 * 1024)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), b), Some(base("h", 1, 1)), "at the bound");
+    fs::write(&file, padded("/co/b", 64 * 1024 + 1)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), b), None, "above the bound");
+    // A write starts from no entries, as for text that is not the object.
+    lead_edit::write_base(t.path(), a, &base("h2", 2, 2)).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), a), Some(base("h2", 2, 2)));
+    assert_eq!(lead_edit::read_base(t.path(), b), None);
+}
+
+#[test]
+fn lead_base_path_that_is_not_a_regular_file_is_no_base() {
+    let t = TempDir::new().unwrap();
+    fs::create_dir(t.path().join("lead-edit-base.json")).unwrap();
+    assert_eq!(lead_edit::read_base(t.path(), Path::new("/co/a")), None);
+}

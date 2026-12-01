@@ -51,10 +51,22 @@ pub struct Base {
     pub files: u64,
 }
 
-/// The entries of [`BASE_FILE`]: the canonical top directory of each checkout and its base. None for no file, a file
-/// that cannot be read, or text that is not the object of L§6.11.
+/// The most bytes of [`BASE_FILE`] that are read. A larger file is no base.
+const BASE_MAX: u64 = 64 * 1024;
+
+/// The entries of [`BASE_FILE`]: the canonical top directory of each checkout and its base. None (no base, the
+/// stricter result) for no file, a path that is not a regular file, a file above [`BASE_MAX`], a file that cannot be
+/// read, or text that is not the object of L§6.11. The type is read from the metadata before the open, with no link
+/// followed, so a FIFO is not opened and cannot block the hook. At most [`BASE_MAX`] bytes are read, also when the
+/// file grows after the test of its size.
 fn base_map(file: &Path) -> Option<BTreeMap<String, Base>> {
-    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+    let meta = std::fs::symlink_metadata(file).ok()?;
+    if !meta.is_file() || meta.len() > BASE_MAX {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(file).ok()?.take(BASE_MAX).read_to_end(&mut bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// L§6.11: the base entry of the checkout `top` in the session directory. None for no file, a file that cannot be
@@ -64,7 +76,8 @@ pub fn read_base(session_dir: &Path, top: &Path) -> Option<Base> {
 }
 
 /// L§6.11 "What a reset does" item 3: replaces the entry of `top` and keeps the other entries; a file that is absent
-/// or is not the object starts as no entries. The write is a new file and a rename. The guard does not call this.
+/// or is not a base for [`read_base`] (not the object, not a regular file, above the size bound) starts as no
+/// entries. The write is a new file and a rename. The guard does not call this.
 pub fn write_base(session_dir: &Path, top: &Path, base: &Base) -> std::io::Result<()> {
     let key = top.to_str().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "the top directory is not UTF-8"))?;
     let file = session_dir.join(BASE_FILE);
