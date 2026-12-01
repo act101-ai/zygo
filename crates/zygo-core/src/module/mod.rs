@@ -1,6 +1,7 @@
 //! The data registry of the feature modules (host contract design HC§6.1, lower layer; HC§6.2): the module kind
 //! `Module`, `Module::ALL` and `Module::spec()`, which gives each module's descriptor (`ModuleSpec`), the declaration
-//! types, the order lists (`order`), and `declared`, `owner` and `spec_faults`. `FromStr`, `as_str` and `Display` are
+//! types, the order lists (`order`), `declared`, `owner` and `spec_faults`, and the gate (HC§6.3): `Toggles` and
+//! `HostCtx`. `FromStr`, `as_str` and `Display` are
 //! built from the descriptors. Only this folder matches on the kind (HC§6.7 rule 4). The per-module files are private:
 //! their descriptors are reached through `Module::spec()`.
 
@@ -12,12 +13,15 @@ use crate::client::ClientSpec;
 
 mod base;
 mod compact_tool;
+mod gate;
 mod mail;
 mod results;
 mod work_units;
 mod workspace_tool;
 
 pub mod order;
+
+pub use gate::{HostCtx, Toggles};
 
 /// A feature module (HC§6.2). The field and its type `Kind` are private to this module, and `PartialEq` and `Eq` are
 /// written by hand, not derived, so `Module` is not structural-match.
