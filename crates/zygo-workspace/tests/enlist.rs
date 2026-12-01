@@ -660,11 +660,13 @@ fn enlist_sweep_does_nothing_while_mail_lock_is_held() {
     let store = state(&p, &[("kaaaaaaab", direct(SID, "app"))]); // not live, no mail
     let before = store.read().unwrap().unwrap();
     fs::create_dir_all(store.dir().join("mail")).unwrap();
-    let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(store.dir().join("mail/lock")).unwrap();
-    fs4::FileExt::try_lock(&lock).unwrap();
+    let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(store.dir().join("mail/lock")).unwrap();
+    // FileLock unlocks before the close: a child of a parallel test can hold a copy of the
+    // descriptor, and a close alone then leaves the flock held (zygo-core file_lock.rs).
+    let lock = zygo_core::file_lock::FileLock::try_lock(f, zygo_core::file_lock::Mode::Exclusive).unwrap();
     assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, Duration::ZERO).is_empty());
     assert_eq!(store.read().unwrap().unwrap(), before);
-    drop(lock);
+    drop(lock); // unlock, then close
     assert_eq!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, Duration::ZERO), ["kaaaaaaab"]);
     assert!(store.read().unwrap().unwrap().members.is_empty());
 }
