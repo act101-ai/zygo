@@ -102,3 +102,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - low (FM-18 review): `crates/zygo-hooks/src/statusline/render.rs` matches on the source names `"github"` and `"work-graph"` outside `SOURCES`; no test links the two.
 - low (EN-6 review): no test of the `zygo mail watch` guard for an enlisted state (`cmd/mail.rs` `watch_sync_step`).
 - (low, fix PR #352 triage) Tests that hold a lock through a plain `File` with `fs4` `try_lock` and then `drop` it (`crates/zygo-workspace/tests/`: `enlist.rs:558-575`, `activity.rs`, `mail_lifecycle.rs`, `admin.rs`, `up.rs`, `state.rs`, `snapshot.rs`) can leave the `flock` held while a parallel test child holds a copy of the descriptor; safe today only because the next lock attempt has a bound that is not zero. Use `zygo_core::file_lock::FileLock`.
+- (low, EN-2 plan) Run the live check LC_EN again after EN-7, so that the member name in `zygo workspace` is measured and not only a note.
+- (low, EN-2 plan) `live-mail.sh --en1` has no offline self-test: `scripts/live-selftest.sh` is outside the Files line of EN-2.
