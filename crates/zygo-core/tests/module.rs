@@ -10,6 +10,7 @@ use zygo_core::module::{
 };
 use zygo_core::overrides::Overrides;
 use zygo_core::registry::{table_faults, Words};
+use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 
 fn m(id: &str) -> Module {
@@ -75,6 +76,16 @@ fn module_session_flag_is_an_overrides_field() {
         let json = format!("{{\"{}\":false}}", k.key);
         let read = Overrides::parse(Some(json.as_bytes())) != Overrides::default();
         assert_eq!(read, k.session, "session flag of {}", k.key);
+    }
+}
+
+#[test]
+fn module_view_use_matches_a_session_view_field() {
+    let view = serde_json::to_value(SessionView::default()).unwrap();
+    for module in Module::ALL {
+        let Toggle::Key(k) = module.spec().toggle else { continue };
+        let field = view.get(k.key).is_some_and(serde_json::Value::is_boolean);
+        assert_eq!(field, k.view != ViewUse::No, "view use of {} against the SessionView field", k.key);
     }
 }
 

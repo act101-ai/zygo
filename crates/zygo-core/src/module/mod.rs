@@ -426,32 +426,22 @@ pub mod tools {
     pub const WORK_VERDICT: &str = "work_verdict";
 }
 
-/// A kind of contribution that a module declares (HC§6.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Contribution {
-    Tool,
-    Hook,
-    Verb,
-    Segment,
-    Sentence,
-    DoctorCheck,
-    ConfigCheck,
-    Guard,
-    Metric,
+/// Declares `enum Contribution` and the private `KINDS` from one list, so `KINDS` holds each kind once and a kind
+/// cannot exist outside `KINDS`.
+macro_rules! contributions {
+    ($($v:ident),+ $(,)?) => {
+        /// A kind of contribution that a module declares (HC§6.2).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Contribution {
+            $($v,)+
+        }
+
+        /// Each kind of contribution, in declaration order of `Contribution`.
+        const KINDS: [Contribution; [$(stringify!($v)),+].len()] = [$(Contribution::$v),+];
+    };
 }
 
-/// Each kind of contribution, in declaration order of `Contribution`.
-const KINDS: [Contribution; 9] = [
-    Contribution::Tool,
-    Contribution::Hook,
-    Contribution::Verb,
-    Contribution::Segment,
-    Contribution::Sentence,
-    Contribution::DoctorCheck,
-    Contribution::ConfigCheck,
-    Contribution::Guard,
-    Contribution::Metric,
-];
+contributions! { Tool, Hook, Verb, Segment, Sentence, DoctorCheck, ConfigCheck, Guard, Metric }
 
 impl Contribution {
     /// The position of this kind in `KINDS`; the exhaustive match makes a new variant name its place.
