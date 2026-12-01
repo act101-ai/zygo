@@ -135,3 +135,23 @@ Expected values (hand derivation, to be confirmed by step 2): `total: 10`, `done
 - **D7.** Rule 3 skips a program folder that is a symbolic link (`file_type()` with no follow). Rules 1 and 2 open `<root>/docs/work/<program>/graph.md` directly, so a linked program folder or a linked `docs/work` is followed there; `O_NOFOLLOW` covers the last name only.
 - **D8.** Item 21 "no stderr line" is checked by a scan of the source text of `plan.rs` (`planread_prints_nothing`), not by a capture of stderr.
 - **D9.** The premise says the fixture has `parallel` above its ready count; `WG ready` counts the `IN-PROGRESS` rows too, so the fixture sets `parallel=9`, above running + ready (3).
+
+## Test logic edits
+
+- fixture crates/zygo-work/src/plan.rs — new module; `planread_prints_nothing` reads its text by `include_str!` (D8)
+- fixture crates/zygo-work/tests/fixtures/plan/bad-id.md — new fixture of the malformed case "an id that does not match" (item 21)
+- fixture crates/zygo-work/tests/fixtures/plan/bad-state.md — new fixture of the malformed case "a state that does not match" (item 21)
+- fixture crates/zygo-work/tests/fixtures/plan/dup-history.md — new fixture of the malformed case "an id two times across the two files" (item 21, D5)
+- fixture crates/zygo-work/tests/fixtures/plan/expected.txt — new expected values from work_graph.py status and ready on the copy without F-9, plus the hand rule for F-9 (item 20, D1)
+- fixture crates/zygo-work/tests/fixtures/plan/five-cells.md — new fixture of the malformed case "a row that does not have six cells" (item 21)
+- fixture crates/zygo-work/tests/fixtures/plan/graph.md — new fixture graph of item 20
+- fixture crates/zygo-work/tests/fixtures/plan/history.md — new fixture history of item 20
+- fixture crates/zygo-work/tests/fixtures/plan/no-marker.md — new fixture of the malformed case "no marker" (item 21)
+- fixture crates/zygo-work/tests/fixtures/plan/no-row.md — new fixture of the malformed case "no node row" (item 21, D3)
+- fixture crates/zygo-work/tests/fixtures/plan/nodes/F-2.md — new contract file that the work_graph.py check needs (premise, C2)
+- fixture crates/zygo-work/tests/fixtures/plan/nodes/F-3.md — new contract file that the work_graph.py check needs (premise, C2)
+- fixture crates/zygo-work/tests/fixtures/plan/nodes/F-5.md — new contract file that the work_graph.py check needs (premise, C2)
+- fixture crates/zygo-work/tests/fixtures/plan/nodes/F-6.md — new contract file that the work_graph.py check needs (premise, C2)
+- fixture crates/zygo-work/tests/fixtures/plan/nodes/F-7.md — new contract file that the work_graph.py check needs (premise, C2)
+- fixture crates/zygo-work/tests/fixtures/plan/nodes/F-8.md — new contract file that the work_graph.py check needs (premise, C2)
+- fixture crates/zygo-work/tests/fixtures/plan/nodes/F-9.md — new contract file that the work_graph.py check needs (premise, C2)
