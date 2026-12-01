@@ -36,24 +36,43 @@ impl Target {
     }
 }
 
+/// A Messages request body as a body of the upstream dialect; what it removes is counted in the `Drops`.
+pub type RequestFn = fn(&Value, &Target, &mut Drops) -> Result<Value, ZygoError>;
+
+/// A response body of the upstream dialect as a Messages body.
+pub type ResponseFn = fn(&Value, &Target) -> Value;
+
+/// The two translate functions of one upstream dialect (FM§6.11.4).
+pub struct Translator {
+    pub upstream: Dialect,
+    pub request: RequestFn,
+    pub response: ResponseFn,
+}
+
+/// One row for each upstream dialect that an `anthropic` client can use through a translation. `Anthropic` has no row.
+pub const TRANSLATORS: &[Translator] = &[
+    Translator { upstream: Dialect::Openai, request: responses::request, response: responses::response },
+    Translator { upstream: Dialect::OpenaiChat, request: chat::request, response: chat::response },
+];
+
+/// The row of `d` in `TRANSLATORS`.
+fn row(d: Dialect) -> Option<&'static Translator> {
+    TRANSLATORS.iter().find(|t| t.upstream == d)
+}
+
 /// `to` = Openai | OpenaiChat; `model` = `target.upstream_model`. `to = Anthropic`, or `messages` not an array →
 /// `400 zygo_bad_request`.
 pub fn translate_request(req: &Value, to: Dialect, target: &Target) -> Result<(Value, Vec<Adjustment>), ZygoError> {
+    let t = row(to).ok_or_else(|| ZygoError::bad_request("no translation to this dialect"))?;
     let mut d = Drops::default();
-    let out = match to {
-        Dialect::Openai => responses::request(req, target, &mut d)?,
-        Dialect::OpenaiChat => chat::request(req, target, &mut d)?,
-        Dialect::Anthropic => return Err(ZygoError::bad_request("no translation to this dialect")),
-    };
+    let out = (t.request)(req, target, &mut d)?;
     Ok((out, d.codes()))
 }
 
-/// A Responses (`from = Openai`) or chat (`OpenaiChat`) body as a Messages body.
+/// A Responses (`from = Openai`) or chat (`OpenaiChat`) body as a Messages body; a dialect with no row → Responses.
 pub fn translate_response(resp: &Value, from: Dialect, target: &Target) -> Value {
-    match from {
-        Dialect::OpenaiChat => chat::response(resp, target),
-        _ => responses::response(resp, target),
-    }
+    let t = row(from).or_else(|| row(Dialect::Openai)).expect("the row of openai");
+    (t.response)(resp, target)
 }
 
 /// `resp` has the shape of a `from` response body: an `output` array (Responses) or a `choices` array (chat).
@@ -185,9 +204,10 @@ pub(crate) fn input_of(args: Option<&str>) -> Value {
     args.and_then(|a| serde_json::from_str::<Value>(a).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
 }
 
-/// What a translation removed (§7.6), for the adjustment codes.
+/// What a translation removed (§7.6), for the adjustment codes. Public because `RequestFn` names it (D25); its fields
+/// and methods are of the crate only.
 #[derive(Debug, Default)]
-pub(crate) struct Drops {
+pub struct Drops {
     thinking: u32,
     server_tools: u32,
     documents: u32,
@@ -354,5 +374,114 @@ pub(crate) fn messages(req: &Value) -> Result<&Vec<Value>, ZygoError> {
 pub(crate) fn copy(req: &Value, out: &mut serde_json::Map<String, Value>, from: &str, to: &str) {
     if let Some(v) = req.get(from) {
         out.insert(to.into(), v.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each `Dialect`, by an exhaustive `match`: a new variant does not compile here until it is in `ALL`.
+    const ALL: [Dialect; 3] = [Dialect::Anthropic, Dialect::Openai, Dialect::OpenaiChat];
+
+    fn index(d: Dialect) -> usize {
+        match d {
+            Dialect::Anthropic => 0,
+            Dialect::Openai => 1,
+            Dialect::OpenaiChat => 2,
+        }
+    }
+
+    fn tgt() -> Target {
+        Target { provider: "p".into(), upstream_model: "m".into() }
+    }
+
+    fn rows_of(d: Dialect) -> Vec<&'static Translator> {
+        TRANSLATORS.iter().filter(|t| t.upstream == d).collect()
+    }
+
+    #[test]
+    fn translators_each_dialect_but_anthropic_has_one_row() {
+        for (i, d) in ALL.iter().enumerate() {
+            assert_eq!(index(*d), i, "{d:?}");
+        }
+        for d in ALL {
+            let want = usize::from(d != Dialect::Anthropic);
+            assert_eq!(rows_of(d).len(), want, "{d:?}");
+        }
+        assert_eq!(TRANSLATORS.len(), ALL.len() - 1);
+    }
+
+    #[test]
+    fn translators_rows_hold_the_functions_of_their_dialect() {
+        let want: [(Dialect, RequestFn, ResponseFn); 2] =
+            [(Dialect::Openai, responses::request, responses::response), (Dialect::OpenaiChat, chat::request, chat::response)];
+        for (d, req, resp) in want {
+            let r = rows_of(d)[0];
+            assert!(std::ptr::fn_addr_eq(r.request, req), "{d:?} request");
+            assert!(std::ptr::fn_addr_eq(r.response, resp), "{d:?} response");
+        }
+    }
+
+    #[test]
+    fn translators_request_with_no_row_is_the_error_of_today() {
+        let req = json!({"model":"x","max_tokens":1,"messages":[{"role":"user","content":"hi"}]});
+        let e = translate_request(&req, Dialect::Anthropic, &tgt()).unwrap_err();
+        assert_eq!(e, ZygoError::bad_request("no translation to this dialect"));
+    }
+
+    #[test]
+    fn translators_response_with_no_row_uses_the_openai_row() {
+        let bodies = [
+            json!({"id":"r1","model":"up","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"hi"}]}],
+                "usage":{"input_tokens":5,"output_tokens":2}}),
+            json!({"id":"c1","model":"up","choices":[{"message":{"content":"hi"},"finish_reason":"stop"}],
+                "usage":{"prompt_tokens":5,"completion_tokens":2}}),
+        ];
+        for b in &bodies {
+            assert_eq!(translate_response(b, Dialect::Anthropic, &tgt()), responses::response(b, &tgt()), "{b}");
+            assert_eq!(translate_response(b, Dialect::Anthropic, &tgt()), translate_response(b, Dialect::Openai, &tgt()), "{b}");
+        }
+        assert_ne!(responses::response(&bodies[1], &tgt()), chat::response(&bodies[1], &tgt()));
+    }
+
+    /// The body of the `fn` named `name` in `src`, from its first `{` to the `}` that closes it.
+    fn body_of<'a>(src: &'a str, name: &str) -> &'a str {
+        let start = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("fn {name}"));
+        let open = start + src[start..].find('{').expect("body");
+        let mut depth = 0usize;
+        for (i, c) in src[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &src[open..=open + i];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("no end of fn {name}")
+    }
+
+    /// Item 28: the two translate functions, and the lookup `row` that they go through, find the row in `TRANSLATORS`
+    /// and do not branch on a dialect.
+    #[test]
+    fn translators_translate_fns_have_no_dialect_match() {
+        let src = include_str!("mod.rs");
+        let code = &src[..src.find("\n#[cfg(test)]\nmod tests").expect("test module")];
+        for name in ["translate_request", "translate_response", "row"] {
+            let body = body_of(code, name);
+            for word in ["match", "if ", "Dialect::Anthropic", "Dialect::OpenaiChat", "responses::", "chat::"] {
+                assert!(!body.contains(word), "{word:?} in `{name}`: {body}");
+            }
+        }
+        assert!(body_of(code, "row").contains("TRANSLATORS"), "`row` does not read TRANSLATORS");
+        for name in ["translate_request", "translate_response"] {
+            assert!(body_of(code, name).contains("row("), "`{name}` does not call `row`");
+        }
+        assert_eq!(body_of(code, "translate_request").matches("Dialect::").count(), 0);
+        assert_eq!(body_of(code, "translate_response").matches("Dialect::").count(), 1, "only the fallback `Dialect::Openai`");
     }
 }
