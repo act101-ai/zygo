@@ -1801,3 +1801,30 @@ fn empty_pane_path_keeps_the_stored_cwd() {
     // Kept, replaced, and a new pane with no stored entry stays empty.
     assert_eq!(ws.panes.iter().map(|x| x.cwd.clone()).collect::<Vec<_>>(), [PathBuf::from("/srv/app"), PathBuf::from("/b"), PathBuf::new()]);
 }
+
+#[test] // E§5.8 snapshot, E AU4
+fn enlist_snapshot_keeps_direct_records_and_gives_no_pane_their_key() {
+    let (_d, p, store) = up(&["kaaaaaaaa"]);
+    store
+        .update(S5, &mut |ws| {
+            ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Running));
+            let mut d = member("claude-code".parse::<Agent>().unwrap(), MemberState::Running);
+            d.direct = true;
+            d.zygo_session = Some("01JTESTSESSIONDDDDDDDDDDDD".into());
+            ws.members.insert("kdddddddd".into(), d);
+            Ok(())
+        })
+        .unwrap();
+    let before = store.read().unwrap().unwrap().members["kdddddddd"].clone();
+    let fake = Fake::new(Some(ID), vec![Ok(two("kaaaaaaaa"))]);
+    fake.opt("%1", "");
+    assert_eq!(run(&p, &fake, ID, None, false, HOOK_WAIT).unwrap(), SnapshotOutcome::Written);
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members["kdddddddd"], before);
+    assert_eq!(ws.panes.len(), 2);
+    assert_eq!(ws.panes[0].key, "kaaaaaaaa");
+    let new = ws.panes[1].key.as_str();
+    assert!(valid_pane_key(new) && new != "kdddddddd", "{new}");
+    assert!(fake.pane_opts.lock().unwrap().values().all(|v| v != "kdddddddd"));
+    assert!(fake.calls.lock().unwrap().iter().all(|c| !c.contains("kdddddddd")));
+}
