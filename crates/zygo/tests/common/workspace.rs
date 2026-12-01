@@ -388,6 +388,10 @@ impl Harness {
             ("TMUX_TMPDIR".into(), tmp.into()),
             ("SHELL".into(), self.root.join("shell.sh").into()),
             ("ZYGO_NO_UPDATE_CHECK".into(), "1".into()),
+            // D28: git stops its search for a repository at the parent of `root`, so a folder of the harness that is
+            // not a repository is never a checkout of a folder above it. The list is the whole environment (`zygo`
+            // clears the rest, `script` runs `env -i`), so no `GIT_DIR` or `GIT_WORK_TREE` of the test process gets in.
+            ("GIT_CEILING_DIRECTORIES".into(), self.root.parent().unwrap_or(&self.root).into()),
         ]
     }
 

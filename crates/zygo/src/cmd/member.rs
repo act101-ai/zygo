@@ -2261,13 +2261,25 @@ mod tests {
         let p = scratch_paths(t.path());
         let plain = t.path().join("plain");
         std::fs::create_dir(&plain).unwrap();
+        // `direct_start` runs git with the environment of the test process, which the test does not change: a scratch
+        // folder inside a checkout (a TMPDIR in a repository, or GIT_DIR set) makes no "outside git" case, so say so.
+        let above = std::process::Command::new("git").args(["rev-parse", "--show-toplevel"]).current_dir(&plain).output().unwrap();
+        assert!(!above.status.success(), "the scratch folder {} is inside a git checkout; set TMPDIR outside one", plain.display());
         assert_eq!(direct_start(&plain, OsStr::new("git"), &p, false), Direct::Plain);
         // E§8: with `--name`, the launch stops.
         assert_eq!(direct_start(&plain, OsStr::new("git"), &p, true), Direct::Stop(zygo_workspace::enlist::NAME_NEEDS_REPO.to_string()));
         // A checkout: the found checkout, and no state seen.
         let repo = t.path().join("app");
         std::fs::create_dir(&repo).unwrap();
-        let o = std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+        let o = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CEILING_DIRECTORIES", t.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
         assert!(o.status.success());
         let repo = repo.canonicalize().unwrap();
         let Direct::Enlist(f) = direct_start(&repo, OsStr::new("git"), &p, false) else { panic!("not a direct member") };

@@ -841,6 +841,58 @@ mod enlisted {
         assert_eq!(state_bytes(&rig), b"not json");
     }
 
+    /// A team server on 127.0.0.1:0 with one token (as `team_server` of `repo_profile.rs`): the handle and the token.
+    fn team_server(root: &Path) -> (zygo_proxy::serve::ServeHandle, String) {
+        let (token, hash) = zygo_proxy::team::new_token();
+        let dir = root.join("server");
+        let config_file = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&config_file, format!("[serve]\ntokens = [{{ label = \"t\", sha256 = \"{hash}\" }}]\n")).unwrap();
+        let paths = zygo_core::paths::Paths {
+            config_file: config_file.clone(),
+            cache_dir: dir.join("cache"),
+            data_dir: dir.join("data"),
+            sessions_dir: dir.join("cache/sessions"),
+            marketplaces_dir: dir.join("cache/marketplaces"),
+            plugin_store: dir.join("data/plugins"),
+            approvals_file: dir.join("data/approvals.toml"),
+            usage_db: dir.join("data/usage.db"),
+        };
+        let ctx = zygo_config::LoadContext { paths, repo: None, team: None };
+        let h = zygo_proxy::serve::start(zygo_proxy::serve::ServeOpts {
+            listen: "127.0.0.1:0".into(),
+            tls: None,
+            config_file,
+            load: std::sync::Arc::new(move || Ok(zygo_config::load_with_builtin(&ctx, harness::builtin())?)),
+            report: std::sync::Arc::new(|_: &str| {}),
+            pid_file: None,
+            signals: false,
+            start: zygo_proxy::server::StartOpts { usage_db: Some(dir.join("data/usage.db")), ..Default::default() },
+        })
+        .unwrap();
+        (h, token)
+    }
+
+    #[test] // D-h: the team write comes before the enlistment, so a launch that stops at it leaves no `running` record
+    fn enlist_a_failed_team_write_leaves_no_running_direct_record() {
+        let rig = harness::rig();
+        let (h, token) = team_server(&rig.root);
+        // `[server] token` names the variable of the token (§6.2).
+        std::fs::write(&rig.paths.config_file, "[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n").unwrap();
+        let r = launch(&rig, |o| {
+            o.server = Some(h.url().to_string());
+            o.env.0.push(("ZYGO_TEAM_TOKEN".into(), token.clone().into()));
+            // The callback runs before the team write: a folder in the place of the team file makes that write fail.
+            o.on_session = Some(Box::new(|sd, _, _, _, _| Ok(std::fs::create_dir(sd.root.join(zygo_launch::serve_client::TEAM_FILE))?)));
+        });
+        h.shutdown();
+        assert_eq!(r.code, 1, "{}", r.stderr);
+        assert!(r.stderr.contains("zygo: cannot write the team config: "), "{}", r.stderr);
+        assert!(!r.outcome.spawned);
+        let running = store(&rig).read().unwrap().map_or(0, |ws| ws.members.values().filter(|m| m.state == MemberState::Running).count());
+        assert_eq!(running, 0);
+    }
+
     #[test] // E§7.2: a launch that makes a state whose name has a `sync` key prints the notice; one that finds it does not
     fn enlist_new_state_with_a_sync_key_prints_the_sync_notice() {
         let rig = harness::rig();

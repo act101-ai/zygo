@@ -348,8 +348,7 @@ fn enlist_start_outside_git_is_a_plain_launch_with_no_state() {
     assert!(!h.paths.workspaces_dir().exists() || std::fs::read_dir(h.paths.workspaces_dir()).unwrap().next().is_none());
 }
 
-#[test] // E§8: `--name` outside a git repository stops the launch with one line
-#[ignore = "timing: the agent launch has 2 s launcher probes"]
+#[test] // E§8: `--name` outside a git repository stops the launch with one line, before any agent starts
 fn enlist_name_outside_git_is_refused() {
     let h = Harness::no_tmux();
     link_git(&h);
