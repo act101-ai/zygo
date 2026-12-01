@@ -120,3 +120,22 @@ fn a_stop_with_no_stop_block_schedules_one_wake_of_the_live_session() {
     assert_eq!(stop(&paths, &dir, json!({"sessionID": "ses_A", "cwd": "/repo"}), &w), None);
     assert_eq!(*w.0.lock().unwrap(), vec![dir.root.clone()]);
 }
+
+#[test] // automatic enlistment E§5.7: a direct member has no pane, so its turn end schedules no wake
+fn enlist_opencode_turn_end_schedules_no_wake_for_a_direct_member() {
+    let (_t, paths, dir) = member_with_mail("opencode");
+    // The member of `member_with_mail` made direct: the record and the view marker (E§6).
+    Store::open(&paths, ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.members.get_mut(KEY).unwrap().direct = true;
+            Ok(())
+        })
+        .unwrap();
+    let sd = SessionDir::new(dir.root.clone());
+    let mut view = SessionView::load(&sd).unwrap();
+    view.workspace.as_mut().unwrap().member.direct = true;
+    view.save(&sd).unwrap();
+    let w = Scheduled::default();
+    assert_eq!(stop(&paths, &dir, json!({"sessionID": "ses_A", "cwd": "/repo"}), &w), None);
+    assert!(w.0.lock().unwrap().is_empty());
+}

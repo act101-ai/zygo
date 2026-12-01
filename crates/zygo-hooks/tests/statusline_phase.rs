@@ -534,3 +534,46 @@ fn read_keeps_the_phase_when_members_does_not_parse() {
         assert_eq!(fx.read(), Some("draining".into()), "{name}");
     }
 }
+
+#[test] // automatic enlistment E§5.8 row "HUD": no phase segment for a direct member; the name and the mail show
+fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
+    let fx = Fx::new();
+    let sd = SessionDir::new(fx.dir.clone());
+    fx.state(
+        ID,
+        &serde_json::json!({ "version": 1, "phase": "draining", "members": { PANE: { "zygo_session": SID, "first_started_at": 1_700_000_000u64 } } })
+            .to_string()
+            .into_bytes(),
+    );
+    let new = fx.paths().workspaces_dir().join(ID).join("mail").join(PANE).join("new");
+    std::fs::create_dir_all(&new).unwrap();
+    std::fs::write(new.join(format!("{OTHER}.json")), "{}").unwrap();
+    let view = |direct: bool| {
+        let member = Member { ws_id: ID.into(), pane: PANE.into(), name: Some("wt-en".into()), direct, ..Default::default() };
+        SessionView { session: SID.into(), workspace: Some(ViewWorkspace { member, ..Default::default() }), ..Default::default() }
+    };
+    let env = |key: &str| (key == "ZYGO_TEST_NOW").then(|| OsString::from("1700000100"));
+    let hud_of = |v: &SessionView| {
+        v.save(&sd).unwrap();
+        collect(Box::new(Cursor::new(Vec::new())), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10))
+    };
+
+    let direct = view(true);
+    assert_eq!(member_read(&fx.paths(), &direct), MemberRead { phase: None, start: Some(1_700_000_000) });
+    let d = hud_of(&direct);
+    assert_eq!(fx.read(), None);
+    assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (None, Some("wt-en"), Some(1)));
+    let line = strip(&ansi(&d, Style::Compact, 200));
+    assert!(!line.contains("ws ") && line.contains("wt-en"), "{line}");
+    // The mail segment shows: the line with no unread count is another line.
+    assert_ne!(line, strip(&ansi(&HudData { unread: None, ..d.clone() }, Style::Compact, 200)), "{line}");
+
+    // Control: the same member on a pane shows the phase.
+    let pane = view(false);
+    assert_eq!(member_read(&fx.paths(), &pane), MemberRead { phase: Some("draining".into()), start: Some(1_700_000_000) });
+    let d = hud_of(&pane);
+    assert_eq!(fx.read().as_deref(), Some("draining"));
+    assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (Some("draining"), Some("wt-en"), Some(1)));
+    let line = strip(&ansi(&d, Style::Compact, 200));
+    assert!(line.contains("ws draining") && line.contains("wt-en"), "{line}");
+}
