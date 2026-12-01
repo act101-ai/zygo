@@ -233,13 +233,83 @@ const OC2_DEFAULT_BRANCH: [(&str, &str); 11] = [
 
 const OC2_EVIDENCE_DIR: &str = "fixtures/opencode-v2/v-premises/";
 
+/// OC-1: the evidence file of each entry that ran (`v2_probe.py v-analyze`).
+const OC2_EVIDENCE_FILE: [(&str, &str); 11] = [
+    ("PV1", "pv1-skill.json"),
+    ("PV2", "pv2-cases.json"),
+    ("PV3", "pv3-tools.json"),
+    ("PV4", "pv4-order.txt"),
+    ("PV5", "pv5-events.txt"),
+    ("PV6", "pv6-acp.txt"),
+    ("PV7", "pv7-paths.txt"),
+    ("PV8", "pv8-setup.txt"),
+    ("probe-config-dir", "probe-config-dir.json"),
+    ("probe-server-socket", "probe-server-socket.txt"),
+    ("probe-inline-paths", "probe-inline-paths.json"),
+];
+
+/// OC-1 review round 1 (M3): the more keys of an entry that ran agree with its own evidence file `text`.
+fn oc2_check_against_evidence(id: &str, e: &Value, text: &str, f: &mut Vec<String>) {
+    let line_after = |prefix: &str| text.lines().find_map(|l| l.strip_prefix(prefix)).map(str::trim);
+    match id {
+        "PV2" => {
+            let ev: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+            for c in ["v1-project", "v1-user", "native-project", "native-user"] {
+                let want = match ev[c]["request reached the mock"].as_bool() {
+                    Some(true) => "zygo-enabled",
+                    Some(false) => "zygo-disabled",
+                    None => "absent from the evidence",
+                };
+                if e["cases"][c].as_str() != Some(want) {
+                    f.push(format!("PV2: case {c} is {}, the evidence gives {want}", e["cases"][c]));
+                }
+            }
+        }
+        "PV3" => {
+            let ev: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+            if ev["tools"] != e["tools"] {
+                f.push(format!("PV3: tools {} differ from the evidence {}", e["tools"], ev["tools"]));
+            }
+        }
+        "PV5" => {
+            for case in ["interrupted", "failed"] {
+                let want = line_after(&format!("case {case}: "))
+                    .map(|types| types.split_whitespace().filter(|t| *t != "session.execution.started").last().map_or(Value::Null, Value::from));
+                if want.as_ref() != Some(&e["events"][case]) {
+                    f.push(format!("PV5: event {case} is {}, the evidence gives {want:?}", e["events"][case]));
+                }
+            }
+        }
+        "PV7" => {
+            for p in ["linux", "macos", "windows"] {
+                let want: Option<Value> = line_after(&format!("{p}: ")).and_then(|j| serde_json::from_str(j).ok());
+                if want.as_ref() != Some(&e["paths"][p]) {
+                    f.push(format!("PV7: paths of {p} are {}, the evidence gives {want:?}", e["paths"][p]));
+                }
+            }
+        }
+        "PV8" => {
+            let want = match line_after("setup.start before the first prompt: ") {
+                Some("yes") => "start",
+                Some("no") => "first-prompt",
+                _ => "absent from the evidence",
+            };
+            if e["setup_at"].as_str() != Some(want) {
+                f.push(format!("PV8: setup_at is {}, the evidence gives {want}", e["setup_at"]));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn oc2_texts(v: &Value) -> Option<Vec<&str>> {
     v.as_array()?.iter().map(Value::as_str).collect()
 }
 
 /// OC-1: the faults of the record `v_premises` of `fixtures/opencode-v2/result.json`; an empty list for a good record.
-/// `nonempty(path)` says if an evidence path names a file that exists and is not empty. Reads no file.
-fn oc2_check(record: &Value, nonempty: &dyn Fn(&str) -> bool) -> Vec<String> {
+/// `read(path)` gives the text of an evidence file (a path from the repository root), or None. Reads no file itself.
+fn oc2_check(record: &Value, read: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    let nonempty = |p: &str| read(p).is_some_and(|t| !t.is_empty());
     let mut f = Vec::new();
     let Some(map) = record.as_object() else {
         return vec!["v_premises is not an object".into()];
@@ -298,6 +368,12 @@ fn oc2_check(record: &Value, nonempty: &dyn Fn(&str) -> bool) -> Vec<String> {
                 } else if !nonempty(p) {
                     f.push(format!("{id}: evidence file {p:?} is missing or empty"));
                 }
+            }
+            let own = OC2_EVIDENCE_FILE.iter().find(|(i, _)| *i == id).map(|(_, n)| format!("{OC2_EVIDENCE_DIR}{n}")).unwrap();
+            if !evidence.contains(&own.as_str()) {
+                f.push(format!("{id}: the evidence does not name its own file {own:?}"));
+            } else if let Some(text) = read(&own) {
+                oc2_check_against_evidence(id, e, &text, &mut f);
             }
         }
         match id {
@@ -403,8 +479,8 @@ fn oc2_check_pv8(e: &Value, result: &str, f: &mut Vec<String>) {
 fn oc2_premise_record_has_the_11_entries_and_agrees_with_its_evidence() {
     let result: Value = serde_json::from_str(&fx("opencode-v2/result.json")).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let nonempty = |p: &str| std::fs::metadata(root.join(p)).is_ok_and(|m| m.is_file() && m.len() > 0);
-    let faults = oc2_check(&result["v_premises"], &nonempty);
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).ok();
+    let faults = oc2_check(&result["v_premises"], &read);
     assert!(faults.is_empty(), "faults of v_premises: {faults:#?}");
 }
 
@@ -427,28 +503,119 @@ fn oc2_premise_check_refuses_a_record_that_is_false_to_its_evidence() {
         "probe-server-socket": {"result": "not-run", "branch": "holds", "version": "", "evidence": []},
         "probe-inline-paths": {"result": "not-run", "branch": "holds", "version": "", "evidence": []},
     });
-    let good = "fixtures/opencode-v2/v-premises/good.txt";
-    let nonempty = |p: &str| p == good;
+    // The evidence files of a record where each entry holds, in memory: the name of each entry's own file and a content
+    // that agrees with the values of the record.
+    let dir = "fixtures/opencode-v2/v-premises/";
+    let files: Vec<(&str, &str, String)> = vec![
+        ("PV1", "pv1-skill.json", "{}".to_string()),
+        (
+            "PV2",
+            "pv2-cases.json",
+            serde_json::json!({"base": {"request reached the mock": true},
+                "v1-project": {"request reached the mock": true}, "v1-user": {"request reached the mock": true},
+                "native-project": {"request reached the mock": true}, "native-user": {"request reached the mock": true}})
+            .to_string(),
+        ),
+        (
+            "PV3",
+            "pv3-tools.json",
+            serde_json::json!({"tools": [{"name": "edit", "keys": ["filePath", "newString"]}, {"name": "write", "keys": ["filePath"]}]}).to_string(),
+        ),
+        ("PV4", "pv4-order.txt", "child  session.prompt\n".to_string()),
+        (
+            "PV5",
+            "pv5-events.txt",
+            "case interrupted: session.execution.started session.execution.interrupted\n\
+             case failed: session.execution.started session.execution.failed\n"
+                .to_string(),
+        ),
+        ("PV6", "pv6-acp.txt", "processes left after the end of acp: 0\n".to_string()),
+        ("PV7", "pv7-paths.txt", "linux: [\"/a/opencode.json\"]\nmacos: [\"/b/opencode.json\"]\nwindows: [\"c\\\\opencode.json\"]\n".to_string()),
+        ("PV8", "pv8-setup.txt", "setup.start before the first prompt: yes\n".to_string()),
+        ("probe-config-dir", "probe-config-dir.json", "{}".to_string()),
+        ("probe-server-socket", "probe-server-socket.txt", "listen 127.0.0.1:PORT\n".to_string()),
+        ("probe-inline-paths", "probe-inline-paths.json", "{}".to_string()),
+    ];
+    let store: BTreeMap<String, String> = files.iter().map(|(_, name, text)| (format!("{dir}{name}"), text.clone())).collect();
+    let own: BTreeMap<&str, String> = files.iter().map(|(id, name, _)| (*id, format!("{dir}{name}"))).collect();
+    let read = |p: &str| store.get(p).cloned();
     let mut holds = defaults.clone();
-    for (_, e) in holds.as_object_mut().unwrap() {
+    for (id, e) in holds.as_object_mut().unwrap() {
         e["result"] = "holds".into();
         e["branch"] = "holds".into();
         e["version"] = "2.4.3".into();
-        e["evidence"] = serde_json::json!([good]);
+        e["evidence"] = serde_json::json!([own[id.as_str()]]);
     }
     for c in ["v1-project", "v1-user", "native-project", "native-user"] {
         holds["PV2"]["cases"][c] = "zygo-enabled".into();
     }
     holds["PV7"]["paths"] = serde_json::json!({"linux": ["/a/opencode.json"], "macos": ["/b/opencode.json"], "windows": ["c\\opencode.json"]});
     holds["PV8"]["setup_at"] = "start".into();
-    assert_eq!(oc2_check(&defaults, &nonempty), Vec::<String>::new());
-    assert_eq!(oc2_check(&holds, &nonempty), Vec::<String>::new());
+    // Note keys of the record (OC-1 review round 1, M2 and M5) are accepted.
+    holds["probe-inline-paths"]["unconfirmed"] = serde_json::json!(["skill.updated not seen after a new file in the skill folder"]);
+    holds["PV7"]["notes"] = serde_json::json!(["the managed config is not measured"]);
+    assert_eq!(oc2_check(&defaults, &read), Vec::<String>::new());
+    assert_eq!(oc2_check(&holds, &read), Vec::<String>::new());
 
-    let refused = |base: &Value, change: &dyn Fn(&mut Value), what: &str| {
+    let refused_with = |base: &Value, read: &dyn Fn(&str) -> Option<String>, change: &dyn Fn(&mut Value), what: &str| {
         let mut r = base.clone();
         change(&mut r);
-        assert!(!oc2_check(&r, &nonempty).is_empty(), "not refused: {what}");
+        assert!(!oc2_check(&r, read).is_empty(), "not refused: {what}");
     };
+    let refused = |base: &Value, change: &dyn Fn(&mut Value), what: &str| refused_with(base, &read, change, what);
+
+    // The record of the run: PV3 fails with the key `path`, and its evidence says so. The same evidence with PV3 changed
+    // to holds and the keys `filePath` is false to the evidence.
+    let path_tools =
+        serde_json::json!([{"name": "edit", "keys": ["newString", "oldString", "path"]}, {"name": "write", "keys": ["content", "path"]}]);
+    let mut store3 = store.clone();
+    store3.insert(format!("{dir}pv3-tools.json"), serde_json::json!({"tools": path_tools}).to_string());
+    let read3 = |p: &str| store3.get(p).cloned();
+    let mut fails3 = holds.clone();
+    fails3["PV3"]["result"] = "fails".into();
+    fails3["PV3"]["branch"] = "fails".into();
+    fails3["PV3"]["tools"] = path_tools.clone();
+    assert_eq!(oc2_check(&fails3, &read3), Vec::<String>::new());
+    refused_with(
+        &fails3,
+        &read3,
+        &|r| {
+            r["PV3"]["result"] = "holds".into();
+            r["PV3"]["branch"] = "holds".into();
+            r["PV3"]["tools"] = serde_json::json!([{"name": "edit", "keys": ["filePath", "newString"]}, {"name": "write", "keys": ["filePath"]}]);
+        },
+        "PV3 holds with filePath keys against evidence with path keys",
+    );
+    // Each value against its evidence file, and each entry names its own file.
+    refused(&holds, &|r| r["PV1"]["evidence"] = serde_json::json!([format!("{dir}pv2-cases.json")]), "PV1 names the file of PV2");
+    refused(
+        &holds,
+        &|r| {
+            r["PV2"]["result"] = "fails".into();
+            r["PV2"]["branch"] = "fails".into();
+            r["PV2"]["cases"]["v1-user"] = "zygo-disabled".into();
+        },
+        "PV2 cases against pv2-cases.json",
+    );
+    refused(
+        &holds,
+        &|r| {
+            r["PV5"]["result"] = "fails".into();
+            r["PV5"]["branch"] = "fails".into();
+            r["PV5"]["events"]["failed"] = Value::Null;
+        },
+        "PV5 events against pv5-events.txt",
+    );
+    refused(&holds, &|r| r["PV7"]["paths"]["linux"] = serde_json::json!(["/z/opencode.json"]), "PV7 paths against pv7-paths.txt");
+    refused(
+        &holds,
+        &|r| {
+            r["PV8"]["result"] = "fails".into();
+            r["PV8"]["branch"] = "fails".into();
+            r["PV8"]["setup_at"] = "first-prompt".into();
+        },
+        "PV8 setup_at against pv8-setup.txt",
+    );
     refused(&defaults, &|r| drop(r.as_object_mut().unwrap().remove("PV4")), "PV4 removed");
     refused(&defaults, &|r| r["PV9"] = r["PV1"].clone(), "PV9 added");
     refused(&holds, &|r| r["PV1"]["evidence"] = serde_json::json!(["fixtures/opencode-v2/v-premises/missing.txt"]), "missing evidence");
