@@ -416,6 +416,23 @@ fn ls_ends_with_the_sync_line() {
     assert_eq!(ls(&x), format!("{MEMBERS}mail sync: last sync -, 2 in the outbox, 1 refused\n"));
 }
 
+#[test] // E§7.2, E§11 step 9
+fn enlist_mail_ls_shows_the_waiting_sync_line() {
+    let x = setup();
+    let enlisted = |on: bool| {
+        x.h.store(WS_ID)
+            .update(Duration::from_secs(5), &mut |w| {
+                w.auto_enlisted = on;
+                Ok(())
+            })
+            .unwrap();
+    };
+    enlisted(true);
+    assert_eq!(ls(&x), format!("{MEMBERS}mail sync: off until the operator runs zygo mail sync or zygo up for this workspace\n"));
+    enlisted(false);
+    assert_eq!(ls(&x), format!("{MEMBERS}mail sync: last sync never, 0 in the outbox, 0 refused\n"));
+}
+
 #[test] // L2: S§7.1, S§10.3 (rewritten): the off cases
 fn ls_sync_line_off_cases() {
     let x = setup();

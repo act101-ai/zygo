@@ -26,6 +26,7 @@ use e2e::set_mtime;
 const ALICE: &str = "kaaaaaaaa";
 const BOB: &str = "kbbbbbbbb";
 const CI_NOTE: &str = "zygo: each mail sync push can start CI and webhooks on the forge. The commits hold [skip ci]; webhooks, other workflow events and CI systems that do not read [skip ci] still run. Exclude zygo/** in such CI configs.";
+const WAIT: &str = "zygo: mail sync of app waits for the operator; run zygo mail sync or zygo up in a terminal";
 const COLLISION: &str = "zygo: the mail host name is taken on the side branch by another identity. If that is another machine, set another [mail] host. If it is this workspace from before (a moved repository, a ws forget, a restored backup), run zygo mail sync --take-host.";
 
 /// `git` with no global or system config and no template folder (MS-18 review F4), so the hooks, signing, templates
@@ -145,6 +146,16 @@ fn commits(r: &Remote) -> String {
 }
 fn errors(h: &Harness) -> String {
     std::fs::read_to_string(h.store(WS_ID).dir().join("errors.log")).unwrap_or_default()
+}
+
+/// Marks the state of `h` as made by a launch and not confirmed by a person (`auto_enlisted`, E AU13).
+fn enlisted(h: &Harness) {
+    h.store(WS_ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.auto_enlisted = true;
+            Ok(())
+        })
+        .unwrap();
 }
 
 /// A dead session folder `<sessions_dir>/<name>` with `token`, `pid` and `results/f0`, each entry 25 h old (no lock on
@@ -456,4 +467,26 @@ fn cli_waits_for_a_held_lock_then_exits_1() {
     assert!(t.elapsed() >= Duration::from_secs(30));
     assert_eq!((o.status.code(), err(&o)), (Some(1), "zygo: another mail sync of this workspace holds the lock; try again\n".to_string()));
     drop(f);
+}
+
+#[test] // E§7.2, E AU13, E§11 step 9
+fn enlist_mail_sync_from_an_agent_is_refused_for_an_enlisted_state() {
+    let r = remote();
+    let a = machine(&r, "a", &[(ALICE, "alice")]);
+    enlisted(&a);
+    let o = zygo(&a, &["mail", "sync"], &[("ZYGO_SESSION", OsStr::new("01JTESTSESSIONAAAAAAAAAAAA"))], None);
+    assert_eq!((o.status.code(), err(&o), out(&o)), (Some(1), format!("{WAIT}\n"), String::new()));
+    assert!(a.store(WS_ID).read().unwrap().unwrap().auto_enlisted);
+    assert!(!sp(&a).sync.exists());
+    assert!(tip_paths(&r).is_empty());
+}
+
+#[test] // E§7.2, E AU13, E§13 item 10, E§11 step 9
+fn enlist_mail_sync_from_a_terminal_confirms_and_runs() {
+    let r = remote();
+    let a = machine(&r, "a", &[(ALICE, "alice")]);
+    enlisted(&a);
+    sync(&a);
+    assert!(!a.store(WS_ID).read().unwrap().unwrap().auto_enlisted);
+    assert!(tip_paths(&r).contains(&"registry/a.json".to_string()));
 }
