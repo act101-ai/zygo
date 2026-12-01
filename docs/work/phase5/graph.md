@@ -296,10 +296,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-20 | Proxy stage registry `STAGES`, with the stage order test | — | DONE | judgment | P5-24; #354, c70766c4; Acceptance 678 passed, 0 failed |
 | FM-21 | Dialect translator registry `TRANSLATORS` | — | DONE | implementation | P5-24; #355, 90d79486; Acceptance 678 passed, 0 failed |
 | NP-1 | Navigation follows the delivered navigation plugin: `NAV_PLUGINS`, `navigation_plugin` in the delivery and in the view, the sentence with the plugin name, the navigation call of an `act101` server; base-spec §8.6, §10.5, §15.4, O12, item 19a | EN-1 | DONE | implementation | P5-44; #356, af0a8bec; Acceptance scripts/accept/NP-1.sh exit 0 |
-| EN-2 | Premise EN1 and the live check of enlistment: measurement and records | WS-3 | IN-PROGRESS | implementation | P5-40; .worktrees/phase5/EN-2; phase-5--EN-2 |
+| EN-2 | Premise EN1 and the live check of enlistment: measurement and records | WS-3 | DONE | implementation | P5-40; #357, af5fc4ff; Acceptance scripts/accept/EN-2.sh ok |
 | EN-7 | The verbs with direct members: `up`, `down`, repair sweep, `ls`, `workspace`, `forget`, `ws name` (E§11 step 8) | EN-1 | IN-PROGRESS | judgment | P5-40; .worktrees/phase5/EN-7; phase-5--EN-7 |
 | HC-6 | Module data registry: `Module`, `ModuleSpec`, six descriptors, `order::TOOLS`, `order::VERBS`, `module::tools`, uniqueness, `compile_fail` blocks | HC-5 | IN-PROGRESS | judgment | P5-15; .worktrees/phase5/HC-6; phase-5--HC-6 |
-| SL-11 | Plan report store: `plan-status.json`, write rules, secret result, read rules, the 4 h end, the age | SL-9 | TODO | judgment | P5-7 |
+| SL-11 | Plan report store: `plan-status.json`, write rules, secret result, read rules, the 4 h end, the age | SL-9 | IN-PROGRESS | judgment | P5-7; .worktrees/phase5/SL-11; phase-5--SL-11 |
 | LQ-2 | The slash command `/zygo:lead-edit reset`, and the refusal of its shell form | LQ-1, NP-1, HC-3, HC-4 | TODO | judgment | P5-41 |
 | EN-3 | The direct start: the missing rules and lines of E§5.1, E§5.4, E§5.5, E§7.2, E§8; the tests of E§11 steps 4 and 5 | NP-1, WS-1 | TODO | judgment | P5-40 |
 
