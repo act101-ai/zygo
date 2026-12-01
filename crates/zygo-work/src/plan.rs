@@ -84,6 +84,9 @@ pub fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// The clock of the `until` checks: `Instant::now`, or a test clock.
+type Clock<'a> = &'a dyn Fn() -> Instant;
+
 /// The marker that a `graph.md` must hold (as the `work-graph` source, `sources.rs`).
 const MARKER: &str = "<!-- work-graph -->";
 
@@ -214,8 +217,8 @@ fn read_text(path: &Path) -> Option<String> {
 
 /// The node rows of `graph.md` and of `history.md` of `<root>/docs/work/<program>/`;
 /// `None` for each malformed case of SL§6.6, a bad program name, or `until` past.
-fn read_rows(root: &Path, program: &str, until: Instant) -> Option<(Vec<Row>, Vec<Row>)> {
-    if !program_name(program) || Instant::now() >= until {
+fn read_rows(root: &Path, program: &str, until: Instant, now: Clock) -> Option<(Vec<Row>, Vec<Row>)> {
+    if !program_name(program) || now() >= until {
         return None;
     }
     let dir = root.join("docs/work").join(program);
@@ -224,7 +227,7 @@ fn read_rows(root: &Path, program: &str, until: Instant) -> Option<(Vec<Row>, Ve
         return None;
     }
     let graph = parse_rows(&graph)?;
-    if graph.is_empty() || Instant::now() >= until {
+    if graph.is_empty() || now() >= until {
         return None;
     }
     let path = dir.join("history.md");
@@ -232,6 +235,9 @@ fn read_rows(root: &Path, program: &str, until: Instant) -> Option<(Vec<Row>, Ve
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         _ => parse_rows(&read_text(&path)?)?,
     };
+    if now() >= until {
+        return None;
+    }
     let mut seen = HashSet::new();
     if !graph.iter().chain(&history).all(|r| seen.insert(r.id.as_str())) {
         return None;
@@ -268,7 +274,12 @@ fn derive(program: &str, graph: &[Row], history: &[Row]) -> Plan {
 /// when `history.md` exists and is not read or is malformed. A dependency that names
 /// no row is not done (SL-D14). Writes nothing.
 pub fn read(root: &Path, program: &str, until: Instant) -> Option<Plan> {
-    let (graph, history) = read_rows(root, program, until)?;
+    read_with(root, program, until, &Instant::now)
+}
+
+/// `read` with the clock `now` (the test seam of the `until` checks).
+fn read_with(root: &Path, program: &str, until: Instant, now: Clock) -> Option<Plan> {
+    let (graph, history) = read_rows(root, program, until, now)?;
     Some(derive(program, &graph, &history))
 }
 
@@ -283,10 +294,10 @@ fn work_program(work: &str) -> Option<&str> {
 /// `MAX_PROGRAMS` folder entries in name order (a symbolic link is not a folder here),
 /// a name that is not a program name or a graph that `read` refuses is skipped; two
 /// open programs give `None`.
-fn only_open(root: &Path, until: Instant) -> Option<Plan> {
+fn only_open(root: &Path, until: Instant, now: Clock) -> Option<Plan> {
     let mut names: Vec<std::ffi::OsString> = Vec::new();
     for entry in std::fs::read_dir(root.join("docs/work")).ok()? {
-        if Instant::now() >= until {
+        if now() >= until {
             return None;
         }
         let Ok(entry) = entry else { continue };
@@ -298,8 +309,8 @@ fn only_open(root: &Path, until: Instant) -> Option<Plan> {
     let mut found = None;
     for name in names.iter().take(MAX_PROGRAMS) {
         let Some(program) = name.to_str().filter(|p| program_name(p)) else { continue };
-        let Some((graph, history)) = read_rows(root, program, until) else {
-            if Instant::now() >= until {
+        let Some((graph, history)) = read_rows(root, program, until, now) else {
+            if now() >= until {
                 return None;
             }
             continue;
@@ -311,7 +322,7 @@ fn only_open(root: &Path, until: Instant) -> Option<Plan> {
             found = Some(derive(program, &graph, &history));
         }
     }
-    found.filter(|_| Instant::now() < until)
+    found.filter(|_| now() < until)
 }
 
 /// The plan for the status line by rules 1 to 3 of SL-D10, in order; rule 4 is `None`.
@@ -322,14 +333,84 @@ fn only_open(root: &Path, until: Instant) -> Option<Plan> {
 /// `IN-PROGRESS`, `BLOCKED(…)`), of the first `MAX_PROGRAMS` folders in name order.
 /// `None` when `until` is past at any check. Writes nothing.
 pub fn select(root: &Path, reported: Option<&str>, work: Option<&str>, until: Instant) -> Option<Plan> {
-    if let Some(plan) = reported.and_then(|p| read(root, p, until)) {
+    select_with(root, reported, work, until, &Instant::now)
+}
+
+/// `select` with the clock `now` (the test seam of the `until` checks).
+fn select_with(root: &Path, reported: Option<&str>, work: Option<&str>, until: Instant, now: Clock) -> Option<Plan> {
+    if let Some(plan) = reported.and_then(|p| read_with(root, p, until, now)) {
         return Some(plan);
     }
-    if let Some(plan) = work.and_then(work_program).and_then(|p| read(root, p, until)) {
+    if let Some(plan) = work.and_then(work_program).and_then(|p| read_with(root, p, until, now)) {
         return Some(plan);
     }
-    if Instant::now() >= until {
+    if now() >= until {
         return None;
     }
-    only_open(root, until)
+    only_open(root, until, now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A root with the good fixture as program `fx`.
+    fn fixture_root() -> tempfile::TempDir {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plan");
+        let tmp = tempfile::tempdir().expect("temp folder");
+        let dir = tmp.path().join("docs/work/fx");
+        std::fs::create_dir_all(&dir).expect("program folder");
+        for name in ["graph.md", "history.md"] {
+            std::fs::copy(src.join(name), dir.join(name)).expect("fixture copy");
+        }
+        tmp
+    }
+
+    /// Runs `f` with a clock that is before `until` for its first `k` calls and at `until`
+    /// from then on; gives the result and the number of clock calls. No sleep, no timing.
+    fn with_clock(k: usize, f: impl Fn(Instant, Clock) -> Option<Plan>) -> (Option<Plan>, usize) {
+        let start = Instant::now();
+        let until = start + Duration::from_secs(3600);
+        let calls = Cell::new(0usize);
+        let clock = || {
+            let n = calls.get();
+            calls.set(n + 1);
+            if n < k {
+                start
+            } else {
+                until
+            }
+        };
+        let out = f(until, &clock);
+        (out, calls.get())
+    }
+
+    /// L4 (review round 1): `until` is checked at entry, after `graph.md` and after
+    /// `history.md`; an `until` that passes at any one of these checks gives no plan (SL§6.6).
+    #[test]
+    fn planread_until_passes_during_read() {
+        let root = fixture_root();
+        let read = |until: Instant, now: Clock| read_with(root.path(), "fx", until, now);
+        let (plan, calls) = with_clock(usize::MAX, read);
+        assert_eq!(plan.map(|p| p.total), Some(10));
+        assert_eq!(calls, 3, "checks: entry, after graph.md, after history.md");
+        for k in 0..calls {
+            assert_eq!(with_clock(k, read).0, None, "until passes at check {k}");
+        }
+    }
+
+    /// L4: an `until` that passes at any check of `select` (rules 1, 2 and 3) gives no plan.
+    #[test]
+    fn planread_until_passes_during_select() {
+        let root = fixture_root();
+        for (reported, work) in [(Some("fx"), None), (None, Some("work-graph:fx/F-2")), (None, None)] {
+            let select = |until: Instant, now: Clock| select_with(root.path(), reported, work, until, now);
+            let (plan, calls) = with_clock(usize::MAX, select);
+            assert_eq!(plan.map(|p| p.program), Some("fx".to_string()));
+            for k in 0..calls {
+                assert_eq!(with_clock(k, select).0, None, "{reported:?} {work:?}: until passes at check {k}");
+            }
+        }
+    }
 }
