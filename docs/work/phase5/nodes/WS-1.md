@@ -7,7 +7,15 @@
 **Acceptance:** `cargo test -p zygo --locked` → zero failures in the crate; at least 4 tests named `pane_line_…` run (0 tests is a fail) and all pass: one or more for each of the items 1, 2, 3 and 4 of WS§13; the target `workspace_run` is in the same run and has zero failures with `au59_a_settings_argument_keeps_membership` changed as WS§9 row 3 says
 **Premises:** —
 
+## Test logic edits
+
+- literals crates/zygo/src/cmd/member.rs: +"a\nb\u{1b}[2J" x1, +"app" x7, +"claude-code" x4, +"my-repo" x1, +"opencode" x3, +"zygo-app" x8, +"zygo-my-repo" x1, +"zygo: claude ended; this pane is now a shell in workspace a\\nb\\u{1b}[2J (tmux session zygo-app); tmux commands here go to that server" x1, +"zygo: claude ended; this pane is now a shell in workspace app (tmux session zygo-app); tmux commands here go to that server" x1, +"zygo: opencode ended; this pane is now a shell in workspace my-repo (tmux session zygo-my-repo); tmux commands here go to that server" x1 — the five new unit tests `pane_line_…` of `member::pane_line` (WS§13 items 1 to 4); no existing test changes
+- literals crates/zygo/tests/workspace_member.rs: +"ZYGO_PANE" x1, +"ZYGO_WORKSPACE" x1, +"hand start" x1, +"o" x1, +"opencode" x2, +"this pane is now a shell" x1, +"timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits" x1, +"{}" x2, +0 x1 — the new test `pane_line_is_not_printed_for_a_hand_start` (WS§13 item 4); no existing test changes
+- literals crates/zygo/tests/workspace_run.rs: +"1" x1, +"3" x1, +"PATH" x1, +"ZYGO_STUB_CONTROL" x1, +"ZYGO_STUB_EXIT" x2, +"a" x3, +"abc" x1, +"argv.json" x1, +"claude" x4, +"claude-code" x3, +"cwd" x1, +"empty-path" x1, +"env.json" x1, +"exited" x1, +"failed" x1, +"o" x2, +"opencode" x4, +"this pane is now a shell" x1, +"timing: the agent launch has 2 s launcher probes" x3, +"ws run" x1, +"zygo: claude exited 3; agent session {id} is kept by the agent; to resume it: env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='{id}'\n" x1, +"zygo: no workspace with id {WS_ID}\n" x1, +"zygo: pane {KEY} has no member record; started a shell\n" x1, +"zygo: resume of claude session abc failed (exit 1); try: env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'\n" x1, +"zygo: the claude launch failed before the agent started (exit 13)\n" x1, +"zygo: your --settings is merged into zygo's settings file; zygo's attribution keys and hooks stay in force\n" x1, +"zygo: {kind} ended; this pane is now a shell in workspace app (tmux session zygo-app); tmux commands here go to that server\n" x1, +"{au73}{}" x1, +"{err}" x2, +"{failed}{}" x1, +"{merge}{}" x1, +"{}" x10, +0 x4, +1 x1, -"workspace" x1 — the four new tests `pane_line_…` and their two helpers (WS§13 items 1 to 3); the one changed existing test is `au59_a_settings_argument_keeps_membership`, which compares its stderr with the merge line of `--settings` and the pane line in place of "no `workspace` word" (WS§9 row 3)
+
 ## Plan
+
+Parent: 59b99282c20ec6d2ab457857c8e75733660d433f
 
 ### What the node builds
 
@@ -277,10 +285,10 @@ fn pane_line_is_not_printed_for_a_hand_start() {
 
 **E. Last checks**
 
-- [ ] 23. Run `git diff --name-only origin/phase-5...HEAD`. Pass means: only the five files of the **Files:** line, and this node file.
-- [ ] 24. Run `cargo fmt --all --check`. Pass means: exit 0 and no output.
-- [ ] 25. Run `cargo test -p zygo --locked`. Pass means: zero failures in each target; the lib target shows the five `cmd::member::tests::pane_line_…` tests as `ok` (one or more for each of the items 1 to 4); the target `workspace_run` shows `pane_line_is_not_printed_when_ws_run_starts_no_agent ... ok` and `0 failed`.
-- [ ] 26. Run `cargo test -p zygo-scan --test forbidden_content`. Pass means: `0 failed`.
+- [x] 23. Run `git diff --name-only origin/phase-5...HEAD`. Pass means: only the five files of the **Files:** line, and this node file.
+- [x] 24. Run `cargo fmt --all --check`. Pass means: exit 0 and no output.
+- [x] 25. Run `cargo test -p zygo --locked`. Pass means: zero failures in each target; the lib target shows the five `cmd::member::tests::pane_line_…` tests as `ok` (one or more for each of the items 1 to 4); the target `workspace_run` shows `pane_line_is_not_printed_when_ws_run_starts_no_agent ... ok` and `0 failed`.
+- [x] 26. Run `cargo test -p zygo-scan --test forbidden_content`. Pass means: `0 failed`.
 - [ ] 27. The pull request body holds `Refs #28` and no closing keyword (`Closes`, `Fixes`, `Resolves`) (WS§13 item 17).
 
 ### Map of the requirements
