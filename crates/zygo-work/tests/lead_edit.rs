@@ -423,3 +423,40 @@ fn lead_base_path_that_is_not_a_regular_file_is_no_base() {
     fs::create_dir(t.path().join("lead-edit-base.json")).unwrap();
     assert_eq!(lead_edit::read_base(t.path(), Path::new("/co/a")), None);
 }
+
+#[test]
+fn lead_base_write_with_a_directory_at_the_path_is_an_error() {
+    // The present result: the rename onto a directory fails, the error goes to the caller, nothing is deleted.
+    let t = TempDir::new().unwrap();
+    let dir = t.path().join("lead-edit-base.json");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("kept"), "x").unwrap();
+    assert!(lead_edit::write_base(t.path(), Path::new("/co/a"), &base("h", 1, 1)).is_err());
+    assert_eq!(fs::read_to_string(dir.join("kept")).unwrap(), "x");
+    assert_eq!(fs::read_dir(t.path()).unwrap().count(), 1, "no temporary file stays");
+}
+
+/// A FIFO at the path is not a base. The open does not wait for a writer, so the read cannot block.
+#[cfg(unix)]
+#[test]
+fn lead_base_fifo_at_the_path_is_no_base() {
+    use std::os::unix::ffi::OsStrExt;
+    let t = TempDir::new().unwrap();
+    let path = std::ffi::CString::new(t.path().join("lead-edit-base.json").as_os_str().as_bytes()).unwrap();
+    // SAFETY: `path` is a NUL-terminated string that lives for the call.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    assert_eq!(lead_edit::read_base(t.path(), Path::new("/co/a")), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn lead_base_symbolic_link_to_a_base_file_is_no_base() {
+    let t = TempDir::new().unwrap();
+    let (real, session) = (t.path().join("real"), t.path().join("s"));
+    fs::create_dir_all(&real).unwrap();
+    fs::create_dir_all(&session).unwrap();
+    lead_edit::write_base(&real, Path::new("/co/a"), &base("h", 1, 1)).unwrap();
+    assert_eq!(lead_edit::read_base(&real, Path::new("/co/a")), Some(base("h", 1, 1)));
+    std::os::unix::fs::symlink(real.join("lead-edit-base.json"), session.join("lead-edit-base.json")).unwrap();
+    assert_eq!(lead_edit::read_base(&session, Path::new("/co/a")), None);
+}

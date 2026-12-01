@@ -56,28 +56,44 @@ const BASE_MAX: u64 = 64 * 1024;
 
 /// The entries of [`BASE_FILE`]: the canonical top directory of each checkout and its base. None (no base, the
 /// stricter result) for no file, a path that is not a regular file, a file above [`BASE_MAX`], a file that cannot be
-/// read, or text that is not the object of L§6.11. The type is read from the metadata before the open, with no link
-/// followed, so a FIFO is not opened and cannot block the hook. At most [`BASE_MAX`] bytes are read, also when the
-/// file grows after the test of its size.
+/// read, or text that is not the object of L§6.11.
+///
+/// The path is opened one time and each test is on the open handle, so a change of the path after the open has no
+/// effect. On Unix the open does not follow a link at the path and does not wait: a FIFO there opens at once, is not a
+/// regular file and is not read. At most [`BASE_MAX`] bytes and one more are read; a file that grew above the bound
+/// after the test of its size is no base.
 fn base_map(file: &Path) -> Option<BTreeMap<String, Base>> {
-    let meta = std::fs::symlink_metadata(file).ok()?;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = open.open(file).ok()?;
+    let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > BASE_MAX {
         return None;
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(file).ok()?.take(BASE_MAX).read_to_end(&mut bytes).ok()?;
+    file.take(BASE_MAX + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > BASE_MAX {
+        return None;
+    }
     serde_json::from_slice(&bytes).ok()
 }
 
-/// L§6.11: the base entry of the checkout `top` in the session directory. None for no file, a file that cannot be
-/// read, text that is not the object of L§6.11, or no entry for `top`. It writes nothing.
+/// L§6.11: the base entry of the checkout `top` in the session directory. None for no file, a path that is not a
+/// regular file, a file above 64 KiB, a file that cannot be read, text that is not the object of L§6.11, or no entry
+/// for `top`. It writes nothing.
 pub fn read_base(session_dir: &Path, top: &Path) -> Option<Base> {
     base_map(&session_dir.join(BASE_FILE))?.remove(top.to_str()?)
 }
 
-/// L§6.11 "What a reset does" item 3: replaces the entry of `top` and keeps the other entries; a file that is absent
-/// or is not a base for [`read_base`] (not the object, not a regular file, above the size bound) starts as no
-/// entries. The write is a new file and a rename. The guard does not call this.
+/// L§6.11 "What a reset does" item 3: replaces the entry of `top` and keeps the other entries. A file that is absent,
+/// is above the size bound or holds text that is not the object starts as no entries. The write is a new file and a
+/// rename; a path that is not a regular file (a directory) can make the rename fail, and the error goes to the caller.
+/// The guard does not call this.
 pub fn write_base(session_dir: &Path, top: &Path, base: &Base) -> std::io::Result<()> {
     let key = top.to_str().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "the top directory is not UTF-8"))?;
     let file = session_dir.join(BASE_FILE);
