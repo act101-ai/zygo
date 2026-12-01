@@ -436,8 +436,8 @@ fn build_lists_mail_tools_and_refuses_duplicates() {
     assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
 }
 
-#[test] // E§5.7: the mail tools of a direct member promise no wake; those of a pane member keep `NO_POLL`
-fn enlist_mail_tool_text_of_a_direct_member_promises_no_wake() {
+#[test] // E§5.7, E§11 step 7: the mail tools of a direct member end with "Do not poll in a loop."; those of a pane member keep NO_POLL
+fn enlist_mail_tool_text_for_a_direct_member_promises_no_wake() {
     let x = setup();
     for d in tools(&x, MailConfig::default()).iter().map(|t| t.def()) {
         assert!(d.description.ends_with(mail::NO_POLL), "{}", d.name);
@@ -447,9 +447,44 @@ fn enlist_mail_tool_text_of_a_direct_member_promises_no_wake() {
     v.save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());
     assert_eq!(names(&t), ["mail_send", "mail_read", "mail_list"]);
-    for d in t.iter().map(|t| t.def()) {
-        assert!(d.description.ends_with(mail::NO_WAKE), "{}: {}", d.name, d.description);
-        assert!(!d.description.contains("wakes you"), "{}", d.name);
+    let texts = [
+        ("mail_send", "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. "),
+        ("mail_read", "Read your new mail, oldest first: at most max messages (default 10). The messages returned are marked read. "),
+        ("mail_list", "Show the count and the subjects of your unread mail, and the current members of this workspace, without marking anything read. "),
+    ];
+    for (name, text) in texts {
+        let d: ToolDef = tool(&t, name).def();
+        assert!(d.description.ends_with("Do not poll in a loop."), "{name}: {}", d.description);
+        assert_eq!(d.description, format!("{text}{}", mail::NO_WAKE));
+        assert!(!d.description.contains("wakes you"), "{name}");
+        assert!(!d.description.contains("cannot wake"), "{name}");
     }
-    assert_eq!(mail::NO_WAKE, "zygo cannot wake you; you get mail before your turn ends and at your next prompt.");
+    assert_eq!(mail::NO_WAKE, "Do not poll in a loop.");
+}
+
+#[test] // E§5.7, E§11 step 7
+fn enlist_mail_send_tool_gives_wake_none_for_a_direct_member() {
+    let x = setup();
+    state(&x.p, |w| w.members.get_mut(ELENA).unwrap().direct = true);
+    let t = tools(&x, MailConfig::default());
+    let v = tool(&t, "mail_send").call(send_args("all")).unwrap();
+    let (a, e) = (new_ids(&x.p, ANON), new_ids(&x.p, ELENA));
+    // The entry of the pane member ANON has no `wake` field.
+    assert_eq!(v, json!({"sent":[{"id":a[0],"to":ANON},{"id":e[0],"to":"elena","wake":"none"}],"refused":[]}));
+    let v = tool(&t, "mail_send").call(send_args("elena")).unwrap();
+    assert_eq!(v["sent"][0]["wake"], "none", "{v}");
+}
+
+#[test] // E§5.7, E§11 step 7
+fn enlist_mail_tools_are_listed_for_a_direct_member() {
+    let x = setup();
+    let pane = tools(&x, MailConfig::default());
+    let mut v = member_view(true, LEAD);
+    v.workspace.as_mut().unwrap().member.direct = true;
+    v.save(&x.sd).unwrap();
+    let t = tools(&x, MailConfig::default());
+    assert_eq!(names(&t), ["mail_send", "mail_read", "mail_list"]);
+    for d in t.iter().map(|t| t.def()) {
+        assert_eq!(d.input_schema, tool(&pane, &d.name).def().input_schema, "{}", d.name);
+    }
 }

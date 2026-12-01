@@ -24,9 +24,9 @@ use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
 
 /// The last sentence of each mail tool description (M§8a item 2).
 pub const NO_POLL: &str = "Do not poll; zygo wakes you when mail arrives.";
-/// The end of each tool description for a direct member (automatic enlistment E§5.7), in place of [`NO_POLL`]: it has
-/// no pane, so zygo cannot wake it.
-pub const NO_WAKE: &str = "zygo cannot wake you; you get mail before your turn ends and at your next prompt.";
+/// The last sentence of each mail tool description for a direct member (automatic enlistment E§5.7), in place of
+/// [`NO_POLL`]: it has no pane, so zygo cannot wake it.
+pub const NO_WAKE: &str = "Do not poll in a loop.";
 
 /// The `max` of `mail_read` when the call gives none.
 const READ_DEFAULT: usize = 10;
