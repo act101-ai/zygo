@@ -114,7 +114,8 @@ TEST_FOLDERS = ("tests", "benches", "examples")
 # helper, and scope_test.py resolves those calls. An entry for `fixtures` would change the hash of its crates for a
 # capture that no crate reads. A folder without an entry
 # (fixtures/tmux and fixtures/mail-sync: the sources name them in comments only) is an input of the scan and of
-# `premises` only.
+# `premises` only. One file of fixtures/tmux has an entry of its own, fixtures/tmux/pw18.txt: a test of zygo-workspace
+# (tests/slice_premise.rs) reads that file and no other file of the folder.
 # Add a crate to `fixtures/<folder>` when it starts to read that folder (in ALONE_READS when only its tests read it);
 # do not add an entry for `fixtures`.
 OUTSIDE_READS = (
@@ -159,9 +160,9 @@ ALONE_READS = (
     ("docs/conformance.json", ("zygo-core",)),
     ("docs/conformance.md", ("zygo-core",)),
     ("docs/decisions/README.md", ("zygo-work",)),
-    ("docs/live-checks.md", ("zygo-core",)),
+    ("docs/live-checks.md", ("zygo-core", "zygo-workspace")),
     ("docs/passthrough.md", ("zygo-proxy",)),
-    ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks")),
+    ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks", "zygo-workspace")),
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
     ("fixtures/act-lite", ("zygo-plugins",)),
@@ -174,6 +175,7 @@ ALONE_READS = (
     ("fixtures/codex", ("zygo-proxy",)),
     ("fixtures/opencode", ("zygo-hooks", "zygo-launch", "zygo-workspace")),
     ("fixtures/shaping", ("zygo-hooks",)),
+    ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
 )

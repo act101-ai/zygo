@@ -1,0 +1,14 @@
+pw18: crates/zygo-workspace/tests/slice_premise.rs pw18_a_server_started_through_systemd_run_is_in_the_slice
+systemd: 262
+form: <systemd-run> --user --scope --quiet --expand-environment=no --slice=<slice> --
+differences from the call of zygo (crates/zygo-workspace/src/mux/tmux.rs, new_session): -f /dev/null is added; no -u; no -c <dir>; no -e ZYGO_WORKSPACE=<id>; no chained set-option commands after the pane command; the environment is that of the test with ZYGO_PW18_PROBE, not a cleared one
+tmux 3.8
+18.1.0 call: <systemd-run> --user --scope --quiet --expand-environment=no --slice=<slice> -- <tmux> -S DIR/s1 -f /dev/null new-session -d -P -F #{window_index} -s zp18 -x 80 -y 24 -- sh -c 'echo "$1" >"$2"; exec sleep 600' sh ${ZYGO_PW18_PROBE} DIR/argv1
+18.1.1 ok --user --scope --quiet --expand-environment=no --slice=<slice> --: exit 0; stdout "0\n"; stderr lines: 0
+18.1.2 ok server in the slice: yes; N::/user.slice/user-N.slice/user(at)N.service/SLICE/SCOPE-A(run-p)
+18.1.3 ok first pane in the slice: yes; N::/user.slice/user-N.slice/user(at)N.service/SLICE/SCOPE-B(tmux-spawn); not in the scope of the server at read 2
+18.1.4 ok pane of a later client in the slice: yes; N::/user.slice/user-N.slice/user(at)N.service/SLICE/SCOPE-C(tmux-spawn-ba); not in the scope of the server at read 2
+18.1.5 ok the argument ${ZYGO_PW18_PROBE} reached the pane unchanged: yes
+18.1.6 ok the call took 24 ms; bound 2000 ms; this is the time of the call of line 18.1.0, which is smaller than the call of zygo
+18.1.7 info control call with no --expand-environment=no (--user --scope --quiet --slice=<slice> --): exit 0; the pane got "expanded\n"; systemd-run expanded the argument ${ZYGO_PW18_PROBE}: yes (the variable had the value "expanded")
+cleanup: servers stopped: yes; slice active after the run: no
