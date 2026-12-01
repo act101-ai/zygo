@@ -12,6 +12,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_hooks::role_guard;
+use zygo_work::lead_edit::{self, Base};
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const TAIL: &str = "Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
@@ -801,4 +802,155 @@ fn absent_text_in_a_large_file_that_is_not_utf8_is_one_pass() {
     assert_eq!(got, "");
     assert_eq!(all, t3("the edit cannot be computed"));
     assert!(took < Duration::from_secs(60), "{took:?}");
+}
+
+// ---- the lead edit base (L§6.11) ----
+
+/// The commit id of `HEAD` in `dir`.
+fn head(dir: &Path) -> String {
+    let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", "HEAD"]).output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// `n` files `<prefix>0`… that are not tracked, 10 lines each.
+fn files(w: &Path, prefix: &str, n: usize) {
+    for i in 0..n {
+        fs::write(w.join(format!("{prefix}{i}")), body(10)).unwrap();
+    }
+}
+
+/// Writes the base entry of the checkout `fx.w` in the session directory, as a reset does.
+fn set_base(fx: &Fx, head: &str, lines: u64, files: u64) {
+    let top = zygo_core::paths::canonical(&fx.w).unwrap();
+    lead_edit::write_base(&fx.dir.root, &top, &Base { head: head.into(), lines, files }).unwrap();
+}
+
+#[test]
+fn lead_base_is_taken_from_the_count() {
+    // L§6.11 acceptance item 1, with the base written directly: 60 lines in 6 files, limits 40 and 5.
+    let fx = fx();
+    files(&fx.w, "n", 6);
+    let one = write(&fx.w.join("new.txt"), "x\n");
+    assert_eq!(out(&fx, &one), t2(7, 5));
+    set_base(&fx, &head(&fx.w), 60, 6);
+    assert_eq!(out(&fx, &one), "");
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(40))), "");
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(41))), t1(41, 40));
+    // T2 keeps its text: 11 files in the count, 6 in the base, and the target.
+    files(&fx.w, "m", 5);
+    assert_eq!(out(&fx, &one), t2(6, 5));
+    // max(0, count − base): a base above the count gives 0 lines and 0 files.
+    set_base(&fx, &head(&fx.w), 1000, 100);
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(40))), "");
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(41))), t1(41, 40));
+}
+
+#[test]
+fn lead_base_is_not_used_after_a_commit() {
+    // Item 2: the entry has the old `head`. The guard does not use it and does not delete it (L-C2).
+    let fx = fx();
+    files(&fx.w, "n", 6);
+    set_base(&fx, &head(&fx.w), 60, 6);
+    let one = write(&fx.w.join("new.txt"), "x\n");
+    assert_eq!(out(&fx, &one), "");
+    git(&fx.w, &["add", "-A"]);
+    git(&fx.w, &["commit", "-q", "-m", "b"]);
+    files(&fx.w, "p", 6);
+    let file = fx.dir.root.join("lead-edit-base.json");
+    let before = fs::read(&file).unwrap();
+    assert_eq!(out(&fx, &one), t2(7, 5));
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn lead_base_bad_file_or_other_head_is_no_base() {
+    // Item 4: each case decides as with no file, and the guard leaves the file as it is.
+    let fx = fx();
+    files(&fx.w, "n", 6);
+    let one = write(&fx.w.join("new.txt"), "x\n");
+    let file = fx.dir.root.join("lead-edit-base.json");
+    for text in ["not json", "[]"] {
+        fs::write(&file, text).unwrap();
+        assert_eq!(out(&fx, &one), t2(7, 5), "{text}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+    fs::remove_file(&file).unwrap();
+    set_base(&fx, "other", 60, 6);
+    let before = fs::read(&file).unwrap();
+    assert_eq!(out(&fx, &one), t2(7, 5), "a different head");
+    assert_eq!(fs::read(&file).unwrap(), before);
+    // An entry of a different checkout only.
+    fs::remove_file(&file).unwrap();
+    lead_edit::write_base(&fx.dir.root, &fx.out, &Base { head: head(&fx.w), lines: 60, files: 6 }).unwrap();
+    assert_eq!(out(&fx, &one), t2(7, 5), "no entry for the checkout");
+}
+
+/// The child of `lead_base_git_calls_are_counted`: the one `git` of its `PATH` writes each call to a file and then
+/// runs the real git. The parent made the repository, so each line of the file is a call of the guard.
+#[cfg(unix)]
+#[test]
+#[ignore = "run by lead_base_git_calls_are_counted with a PATH that holds a recording git"]
+fn lead_base_git_calls_child() {
+    let w = PathBuf::from(std::env::var_os("ZYGO_TEST_LEAD_REPO").unwrap());
+    let head = std::env::var("ZYGO_TEST_LEAD_HEAD").unwrap();
+    let log = PathBuf::from(std::env::var_os("ZYGO_TEST_GIT_LOG").unwrap());
+    let top = fs::canonicalize(&w).unwrap();
+    let t = TempDir::new().unwrap();
+    let dir = session(t.path(), "s", &view(40, 5));
+    let one = write(&w.join("new.txt"), "x\n");
+    let g = |rest: &str| format!("-c core.fsmonitor=false -C {} {rest}", top.display());
+    // G1 to G4 of L§6.2: the calls before this node.
+    let today = vec![
+        g("rev-parse --path-format=absolute --show-toplevel"),
+        g("check-ignore -q -- new.txt"),
+        g("diff HEAD --numstat -z --no-renames --no-ext-diff --no-textconv --ignore-submodules=all"),
+        g("ls-files --others --exclude-standard -z"),
+    ];
+    let with_head: Vec<String> = today.iter().cloned().chain([g("rev-parse HEAD")]).collect();
+    let calls = |want: &str| -> Vec<String> {
+        let _ = fs::remove_file(&log);
+        assert_eq!(out_in(Some(&dir), &one), want);
+        fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect()
+    };
+    let entry = |top: &Path, head: &str| lead_edit::write_base(&dir.root, top, &Base { head: head.into(), lines: 0, files: 0 }).unwrap();
+    // Item 8: no file, and no entry for the checkout: no added git process.
+    assert_eq!(calls(""), today, "no file");
+    entry(Path::new("/elsewhere"), &head);
+    assert_eq!(calls(""), today, "no entry for the checkout");
+    // An entry: one `rev-parse HEAD` after G4.
+    entry(&top, "other");
+    assert_eq!(calls(""), with_head, "a different head");
+    entry(&top, &head);
+    assert_eq!(calls(""), with_head, "the head of the entry");
+    // The recording git exits 1 for `rev-parse HEAD` while this file is there.
+    fs::write(format!("{}.fail", log.display()), "").unwrap();
+    assert_eq!(calls(&t3("git rev-parse: failed")), with_head);
+}
+
+#[cfg(unix)]
+#[test]
+fn lead_base_git_calls_are_counted() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fx();
+    let bin = fx.t.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let script = r#"#!/bin/sh
+printf '%s\n' "$*" >> "$ZYGO_TEST_GIT_LOG"
+case "$*" in *"rev-parse HEAD") [ -e "$ZYGO_TEST_GIT_LOG.fail" ] && exit 1 ;; esac
+PATH="$ZYGO_TEST_REAL_PATH" exec git "$@"
+"#;
+    fs::write(bin.join("git"), script).unwrap();
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let got = Command::new(std::env::current_exe().unwrap())
+        .args(["lead_base_git_calls_child", "--exact", "--ignored", "--test-threads=1", "--nocapture"])
+        .env("PATH", &bin)
+        .env("ZYGO_TEST_REAL_PATH", std::env::var_os("PATH").unwrap())
+        .env("ZYGO_TEST_GIT_LOG", fx.t.path().join("git.log"))
+        .env("ZYGO_TEST_LEAD_REPO", &fx.w)
+        .env("ZYGO_TEST_LEAD_HEAD", head(&fx.w))
+        .output()
+        .unwrap();
+    let (so, se) = (String::from_utf8_lossy(&got.stdout), String::from_utf8_lossy(&got.stderr));
+    assert!(got.status.success() && so.contains("1 passed"), "stdout:\n{so}\nstderr:\n{se}");
 }

@@ -148,7 +148,7 @@ fn lead_base_checkout_count_outside_and_failures() {
 
 ### Task 3: the guard takes the base from the count
 
-- [ ] 3.1 In `crates/zygo-hooks/tests/lead_edit.rs` add `use zygo_work::lead_edit::{self, Base};` and, at the end of the file, these helpers and tests:
+- [x] 3.1 In `crates/zygo-hooks/tests/lead_edit.rs` add `use zygo_work::lead_edit::{self, Base};` and, at the end of the file, these helpers and tests:
 
 ```rust
 // ---- the lead edit base (L§6.11) ----
@@ -304,8 +304,8 @@ PATH="$ZYGO_TEST_REAL_PATH" exec git "$@"
 ```
 
   The parent and child pattern is the one of `zero_limit_refuses_with_todays_text` (:380) and `zero_limit_child` (:362). No test waits on a clock: each call gets the deadline `far()`, and the parent waits for the exit of the child with no bound.
-- [ ] 3.2 Run `cargo test -p zygo-hooks --locked --test lead_edit lead_base_`. Pass of this step: three tests fail. `lead_base_is_taken_from_the_count` and `lead_base_is_not_used_after_a_commit` fail at `assert_eq!(out(&fx, &one), "")` (left: the T2 text with 7). `lead_base_git_calls_are_counted` fails (the child, "a different head": 4 calls, not 5). `lead_base_bad_file_or_other_head_is_no_base` passes now: it fixes behaviour that must stay.
-- [ ] 3.3 In `crates/zygo-work/src/lead_edit.rs`: add the parameter `session_dir: Option<&Path>` before `deadline` to `decide` (signature in "Produces") and to `decide_in`; `decide` passes it on. In `decide_in`, directly after the line `let tree = tree(&place.top, deadline)?;` (step 10) and before step 11:
+- [x] 3.2 Run `cargo test -p zygo-hooks --locked --test lead_edit lead_base_`. Pass of this step: three tests fail. `lead_base_is_taken_from_the_count` and `lead_base_is_not_used_after_a_commit` fail at `assert_eq!(out(&fx, &one), "")` (left: the T2 text with 7). `lead_base_git_calls_are_counted` fails (the child, "a different head": 4 calls, not 5). `lead_base_bad_file_or_other_head_is_no_base` passes now: it fixes behaviour that must stay.
+- [x] 3.3 In `crates/zygo-work/src/lead_edit.rs`: add the parameter `session_dir: Option<&Path>` before `deadline` to `decide` (signature in "Produces") and to `decide_in`; `decide` passes it on. In `decide_in`, directly after the line `let tree = tree(&place.top, deadline)?;` (step 10) and before step 11:
 
 ```rust
 // L§6.11: the base of the checkout, when its entry has the `HEAD` of now. No entry: no git call.
@@ -316,17 +316,17 @@ let base = match session_dir.and_then(|d| read_base(d, &place.top)) {
 ```
 
   Step 11 becomes `tree.files().saturating_sub(base.files) + u64::from(changes && !tree.holds(&place.rel))`. Step 12 becomes `tree.lines(&place.top, deadline)?.saturating_sub(base.lines) + size`. Nothing else in `decide_in` changes. Add to the doc comment of `decide`: `session_dir` is the session directory, which can hold `lead-edit-base.json` (L§6.11); `None` is "no base".
-- [ ] 3.4 In `crates/zygo-hooks/src/role_guard.rs` line 62, pass the session directory: `lead_edit::decide(tool, input.tool_input.as_ref(), cwd, limit, &own, dir.map(|d| d.root.as_path()), deadline)`. No refusal text and no other line changes.
-- [ ] 3.5 Run `cargo test -p zygo-hooks --locked --test lead_edit`. Pass: 0 failed (the tests that exist now and the 4 `lead_base_` tests that are not ignored); the ignored list has one more test, `lead_base_git_calls_child`.
-- [ ] 3.6 Commit: `feat(lead-edit): the guard takes the base of lead-edit-base.json from the count`.
+- [x] 3.4 In `crates/zygo-hooks/src/role_guard.rs` line 62, pass the session directory: `lead_edit::decide(tool, input.tool_input.as_ref(), cwd, limit, &own, dir.map(|d| d.root.as_path()), deadline)`. No refusal text and no other line changes.
+- [x] 3.5 Run `cargo test -p zygo-hooks --locked --test lead_edit`. Pass: 0 failed (the tests that exist now and the 4 `lead_base_` tests that are not ignored); the ignored list has one more test, `lead_base_git_calls_child`.
+- [x] 3.6 Commit: `feat(lead-edit): the guard takes the base of lead-edit-base.json from the count`.
 
 ### Task 4: final checks
 
-- [ ] 4.1 `git diff --name-only origin/phase-5...HEAD` → only the four files of **Files:** and this node file.
-- [ ] 4.2 `cargo fmt --all --check` → exit 0, no output.
-- [ ] 4.3 `cargo test -p zygo-work -p zygo-hooks --locked --test lead_edit lead_base_` → two `lead_edit` targets run; `zygo-work`: `5 passed`; `zygo-hooks`: `4 passed; 0 failed; 1 ignored`. 0 tests in one of the two crates is a fail.
-- [ ] 4.4 `cargo test -p zygo-work -p zygo-hooks --locked --test lead_edit` → 0 failed in each of the two targets (the tests that exist now pass).
-- [ ] 4.5 `cargo test -p zygo-scan --test forbidden_content` → pass.
+- [x] 4.1 `git diff --name-only origin/phase-5...HEAD` → only the four files of **Files:** and this node file.
+- [x] 4.2 `cargo fmt --all --check` → exit 0, no output.
+- [x] 4.3 `cargo test -p zygo-work -p zygo-hooks --locked --test lead_edit lead_base_` → two `lead_edit` targets run; `zygo-work`: `5 passed`; `zygo-hooks`: `4 passed; 0 failed; 1 ignored`. 0 tests in one of the two crates is a fail.
+- [x] 4.4 `cargo test -p zygo-work -p zygo-hooks --locked --test lead_edit` → 0 failed in each of the two targets (the tests that exist now pass).
+- [x] 4.5 `cargo test -p zygo-scan --test forbidden_content` → pass.
 
 ### Map: requirement → test
 

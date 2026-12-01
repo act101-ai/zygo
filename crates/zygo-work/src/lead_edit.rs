@@ -578,12 +578,29 @@ fn plain_path(path: &str) -> bool {
 
 /// L§6.4 steps 2 to 13 for one lead call. `tool` is `Edit`, `Write` or `NotebookEdit` (compared without case);
 /// `input` is the tool input; `cwd` is the `cwd` of the hook input, for a relative target; `limit` has no 0 (step 1
-/// is the caller's); `own` holds the folders and files of zygo's own data (step 3b). The call is not applied.
-pub fn decide(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit, own: &[PathBuf], deadline: Instant) -> Decision {
-    decide_in(tool, input, cwd, limit, own, deadline).unwrap_or_else(Decision::NoCount)
+/// is the caller's); `own` holds the folders and files of zygo's own data (step 3b); `session_dir` is the session
+/// directory, which can hold `lead-edit-base.json` (L§6.11), and None is "no base". The call is not applied.
+pub fn decide(
+    tool: &str,
+    input: Option<&Value>,
+    cwd: Option<&str>,
+    limit: Limit,
+    own: &[PathBuf],
+    session_dir: Option<&Path>,
+    deadline: Instant,
+) -> Decision {
+    decide_in(tool, input, cwd, limit, own, session_dir, deadline).unwrap_or_else(Decision::NoCount)
 }
 
-fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit, own: &[PathBuf], deadline: Instant) -> Result<Decision, String> {
+fn decide_in(
+    tool: &str,
+    input: Option<&Value>,
+    cwd: Option<&str>,
+    limit: Limit,
+    own: &[PathBuf],
+    session_dir: Option<&Path>,
+    deadline: Instant,
+) -> Result<Decision, String> {
     let notebook = tool.eq_ignore_ascii_case("NotebookEdit");
     let write = tool.eq_ignore_ascii_case("Write");
     let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
@@ -652,13 +669,18 @@ fn decide_in(tool: &str, input: Option<&Value>, cwd: Option<&str>, limit: Limit,
     }
     // Step 10.
     let tree = tree(&place.top, deadline)?;
+    // L§6.11: the base of the checkout, when its entry has the `HEAD` of now. No entry: no git call.
+    let base = match session_dir.and_then(|d| read_base(d, &place.top)) {
+        Some(base) if head(&place.top, deadline)? == base.head => base,
+        _ => Base { head: String::new(), lines: 0, files: 0 },
+    };
     // Step 11: no read of a new file for this result.
-    let files = tree.files() + u64::from(changes && !tree.holds(&place.rel));
+    let files = tree.files().saturating_sub(base.files) + u64::from(changes && !tree.holds(&place.rel));
     if files > u64::from(limit.files) {
         return Ok(Decision::OverFiles { files, limit: limit.files });
     }
     // Step 12.
-    let lines = tree.lines(&place.top, deadline)? + size;
+    let lines = tree.lines(&place.top, deadline)?.saturating_sub(base.lines) + size;
     if lines > u64::from(limit.lines) {
         return Ok(Decision::OverLines { lines, limit: limit.lines });
     }
