@@ -114,7 +114,8 @@ TEST_FOLDERS = ("tests", "benches", "examples")
 # helper, and scope_test.py resolves those calls. An entry for `fixtures` would change the hash of its crates for a
 # capture that no crate reads. A folder without an entry
 # (fixtures/tmux and fixtures/mail-sync: the sources name them in comments only) is an input of the scan and of
-# `premises` only.
+# `premises` only. One file of fixtures/tmux has an entry of its own, fixtures/tmux/pw18.txt: a test of zygo-workspace
+# (tests/slice_premise.rs) reads that file and no other file of the folder.
 # Add a crate to `fixtures/<folder>` when it starts to read that folder (in ALONE_READS when only its tests read it);
 # do not add an entry for `fixtures`.
 OUTSIDE_READS = (

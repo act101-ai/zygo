@@ -9,7 +9,7 @@
 
 ## Test logic edits
 
-- fixture fixtures/tmux/pw18.txt — the new evidence file of premise PW18. The test `pw18_a_server_started_through_systemd_run_is_in_the_slice` wrote it in its one run (plan step 5); after the run, `user@N.service` became `user(at)N.service` in three cgroup lines by hand, with the same rule in the test, because `scripts/check-premises.sh` reads that text as an e-mail address (the rule of plan step 14). No existing fixture changes
+- fixture fixtures/tmux/pw18.txt — the new evidence file of premise PW18. The test `pw18_a_server_started_through_systemd_run_is_in_the_slice` wrote it; the file is that of the second run (round 2, permitted by the lead), with no edit by hand. No existing fixture changes
 
 ## Plan
 

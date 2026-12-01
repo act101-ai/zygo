@@ -1,12 +1,18 @@
 //! Premises PW18 and PW19 of the workspace slice design (WS§11; node WS-3). The test with `#[ignore]` measures a tmux
-//! server that `systemd-run` starts in a slice, one time by hand, and writes `fixtures/tmux/pw18.txt`. The other test
-//! reads files only: the record of the measurement is in `docs/premises.md`, or `docs/live-checks.md` says that it
-//! was not run.
+//! server that `systemd-run` starts in a slice, by hand, and writes `fixtures/tmux/pw18.txt`. The other tests read
+//! files or sample text only: the record of the measurement is in `docs/premises.md` and agrees with the evidence
+//! file, or `docs/live-checks.md` says that it was not run.
 
 use std::path::PathBuf;
 
 /// The evidence file of the measurement, from the repository root.
 const FIXTURE: &str = "fixtures/tmux/pw18.txt";
+const P: &str = "docs/premises.md";
+const L: &str = "docs/live-checks.md";
+/// The `cleanup:` line of a run that left nothing behind.
+const CLEAN: &str = "cleanup: servers stopped: yes; slice active after the run: no";
+/// The text of the Evidence cell of row PW18 that comes before the tmux versions of the panes.
+const PW19_MARK: &str = "PW19: panes measured on tmux ";
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -35,77 +41,316 @@ fn form_line(text: &str) -> Option<&str> {
     text.lines().find_map(|l| l.strip_prefix("form: "))
 }
 
-fn cell<'a>(cells: &'a [String], n: usize, file: &str, id: &str) -> &'a str {
-    cells.get(n).unwrap_or_else(|| panic!("{file}: the row {id} has no cell {n}")).as_str()
+fn cell<'a>(cells: &'a [String], n: usize) -> &'a str {
+    cells.get(n).map_or("", String::as_str)
+}
+
+/// tmux 3.2, also with one letter at its end (3.2a). Not 3.20 to 3.29.
+fn is_tmux_3_2(version: &str) -> bool {
+    version.strip_suffix(|c: char| c.is_ascii_lowercase()).unwrap_or(version) == "3.2"
+}
+
+/// The tmux versions that the Evidence cell of row PW18 names after [`PW19_MARK`]: the text to the first `;` or to the
+/// end, split at `, `.
+fn pw19_versions(evidence: &str) -> Vec<&str> {
+    let Some((_, rest)) = evidence.split_once(PW19_MARK) else { return Vec::new() };
+    let rest = rest.split(';').next().unwrap_or("").trim();
+    rest.trim_end_matches('.').split(", ").map(str::trim).filter(|v| !v.is_empty()).collect()
+}
+
+/// The lines of the first `tmux <version>` block of the evidence file, with the version: from the first line that
+/// starts with `tmux ` to the line before the next such line or before the `cleanup:` line.
+fn first_block(fixture: &str) -> Option<(&str, Vec<&str>)> {
+    let mut lines = fixture.lines().skip_while(|l| !l.starts_with("tmux "));
+    let version = lines.next()?.split_whitespace().nth(1)?;
+    Some((version, lines.take_while(|l| !l.starts_with("tmux ") && !l.starts_with("cleanup:")).collect()))
+}
+
+/// Each defect of the record of PW18 and PW19. `premises` is `docs/premises.md`, `live` is `docs/live-checks.md`,
+/// `fixture` is the text of the evidence file, or `None` when there is no such file. An empty list: the record is in
+/// one of the forms of node WS-3, and a `verified` row agrees with the evidence file.
+fn record_problems(premises: &str, live: &str, fixture: Option<&str>) -> Vec<String> {
+    let mut bad = Vec::new();
+    let p18 = row(premises, "PW18");
+    let l18 = row(live, "PW18");
+    match (&p18, &l18) {
+        (Some(cells), None) => measured_problems(cells, fixture, &mut bad),
+        (None, Some(cells)) => {
+            let result = cell(cells, 5);
+            if result.strip_prefix("not run: ").is_none_or(|reason| reason.trim().is_empty()) {
+                bad.push(format!("{L}: not run form: the Result of row PW18 is `{result}`, not `not run: <reason>`"));
+            }
+            if !cell(cells, 6).contains("default applied") {
+                bad.push(format!("{L}: not run form: the Evidence of row PW18 does not hold `default applied`"));
+            }
+            if fixture.is_some() {
+                bad.push(format!("{FIXTURE}: not run form: the file exists, but {P} has no row PW18"));
+            }
+        }
+        (None, None) => bad.push(format!("PW18 has no record: {P} has no Results row PW18 (measured form) and {L} has no row PW18 (not run form)")),
+        (Some(_), Some(_)) => bad.push(format!("PW18 has two records: a row in {P} (measured form) and a row in {L} (not run form)")),
+    }
+
+    let on_3_2 = p18.as_ref().is_some_and(|cells| pw19_versions(cell(cells, 6)).iter().any(|v| is_tmux_3_2(v)));
+    match (on_3_2, row(live, "PW19")) {
+        (true, None) => {}
+        (false, Some(cells)) => {
+            let result = cell(&cells, 5);
+            if result.strip_prefix("not run: ").is_none_or(|reason| reason.trim().is_empty()) {
+                bad.push(format!("{L}: not run form: the Result of row PW19 is `{result}`, not `not run: <reason>`"));
+            }
+            if !cell(&cells, 6).contains("default applied") {
+                bad.push(format!("{L}: not run form: the Evidence of row PW19 does not hold `default applied`"));
+            }
+            if row(premises, "PW19").is_some() {
+                bad.push(format!("{P}: not run form: a row PW19 is there, but {L} has the row PW19"));
+            }
+        }
+        (false, None) => {
+            bad.push(format!("PW19 has no record: the Evidence of row PW18 of {P} has no `{PW19_MARK}3.2` and {L} has no row PW19 (not run form)"));
+        }
+        (true, Some(_)) => bad.push(format!("PW19 has two records: the Evidence of row PW18 of {P} names tmux 3.2 and {L} has a row PW19")),
+    }
+    bad
+}
+
+/// The defects of a Results row PW18 of `docs/premises.md` against the evidence file.
+fn measured_problems(cells: &[String], fixture: Option<&str>, bad: &mut Vec<String>) {
+    if cell(cells, 2) != "tmux" {
+        bad.push(format!("{P}: measured form: the Agent of row PW18 is not tmux"));
+    }
+    let result = cell(cells, 5);
+    if result != "verified" && result != "failed" {
+        bad.push(format!("{P}: measured form: the Result of row PW18 is `{result}`, not verified or failed"));
+    }
+    let evidence = cell(cells, 6);
+    if !evidence.contains(&format!("`{FIXTURE}`")) {
+        bad.push(format!("{P}: measured form: the Evidence of row PW18 does not name `{FIXTURE}`"));
+    }
+    if !evidence.match_indices("systemd ").any(|(i, m)| evidence[i + m.len()..].starts_with(|c: char| c.is_ascii_digit())) {
+        bad.push(format!("{P}: measured form: the Evidence of row PW18 has no systemd version (`systemd <digit>`)"));
+    }
+    let Some(text) = fixture else {
+        bad.push(format!("{FIXTURE}: measured form: the file of row PW18 of {P} is missing"));
+        return;
+    };
+    let Some(form) = form_line(text).filter(|f| !f.is_empty()) else {
+        bad.push(format!("{FIXTURE}: measured form: no `form: ` line with text"));
+        return;
+    };
+    match first_block(text) {
+        Some((version, _)) if version == cell(cells, 3) => {}
+        Some((version, _)) => bad.push(format!(
+            "{P}: measured form: the Version of row PW18 is `{}`, but the first tmux line of {FIXTURE} is `tmux {version}`",
+            cell(cells, 3)
+        )),
+        None => bad.push(format!("{FIXTURE}: measured form: no `tmux <version>` line")),
+    }
+    if !text.lines().any(|l| l == CLEAN) {
+        bad.push(format!("{FIXTURE}: measured form: no line `{CLEAN}`"));
+    }
+    if result == "failed" {
+        if form != "none" {
+            bad.push(format!("{FIXTURE}: measured form: row PW18 of {P} is failed, but the form line is not `none`"));
+        }
+        return;
+    }
+    let args = form.strip_prefix("<systemd-run> ").unwrap_or("");
+    if !(args.starts_with("--user --scope ") && args.contains(" --slice=") && args.ends_with(" --")) {
+        bad.push(format!("{FIXTURE}: measured form: row PW18 of {P} is verified, but the form line is `{form}`"));
+        return;
+    }
+    if !evidence.contains(&format!("Form: {form}. ")) {
+        bad.push(format!("{P}: measured form: the Evidence of row PW18 does not hold `Form: ` with the form line of {FIXTURE} (`{form}`)"));
+    }
+    // The sub-check lines of the candidate that has the form, in the block of the first tmux. A second block is the
+    // record of PW19; a FAIL line there is data that the Evidence text names.
+    let block = first_block(text).map(|(_, lines)| lines).unwrap_or_default();
+    let candidate = block.iter().find_map(|l| {
+        let (id, rest) = l.split_once(' ')?;
+        let c = id.strip_prefix("18.")?.strip_suffix(".1")?;
+        let rest = rest.strip_prefix("ok ").or_else(|| rest.strip_prefix("FAIL "))?;
+        rest.starts_with(&format!("{args}: ")).then_some(c)
+    });
+    let Some(c) = candidate else {
+        bad.push(format!("{FIXTURE}: measured form: no line `18.<c>.1` has the arguments of the form line"));
+        return;
+    };
+    for n in 1..=6 {
+        if !block.iter().any(|l| l.starts_with(&format!("18.{c}.{n} ok "))) {
+            bad.push(format!("{FIXTURE}: measured form: row PW18 of {P} is verified, but the line `18.{c}.{n}` is not `ok`"));
+        }
+    }
+    for l in block.iter().filter(|l| l.starts_with(&format!("18.{c}.")) && l.split(' ').nth(1) == Some("FAIL")) {
+        bad.push(format!("{FIXTURE}: measured form: row PW18 of {P} is verified, but the file has the line `{l}`"));
+    }
 }
 
 #[test]
 fn pw18_record_is_in_the_premises_document() {
-    const P: &str = "docs/premises.md";
-    const L: &str = "docs/live-checks.md";
     let premises = std::fs::read_to_string(repo().join("docs/premises.md")).expect("docs/premises.md");
     let live = std::fs::read_to_string(repo().join("docs/live-checks.md")).expect("docs/live-checks.md");
-    let fixture = repo().join("fixtures/tmux/pw18.txt");
+    let fixture = std::fs::read_to_string(repo().join("fixtures/tmux/pw18.txt")).ok();
+    let bad = record_problems(&premises, &live, fixture.as_deref());
+    assert!(bad.is_empty(), "the record of PW18 and PW19:\n{}", bad.join("\n"));
+}
 
-    let p18 = row(&premises, "PW18");
-    let l18 = row(&live, "PW18");
-    match (&p18, &l18) {
-        (Some(cells), None) => {
-            assert_eq!(cell(cells, 2, P, "PW18"), "tmux", "{P}: measured form: the Agent of row PW18 is not tmux");
-            let result = cell(cells, 5, P, "PW18");
-            assert!(result == "verified" || result == "failed", "{P}: measured form: the Result of row PW18 is `{result}`, not verified or failed");
-            let evidence = cell(cells, 6, P, "PW18");
-            assert!(evidence.contains(&format!("`{FIXTURE}`")), "{P}: measured form: the Evidence of row PW18 does not name `{FIXTURE}`");
-            let systemd = evidence.match_indices("systemd ").any(|(i, m)| evidence[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()));
-            assert!(systemd, "{P}: measured form: the Evidence of row PW18 has no systemd version (`systemd <digit>`)");
-            let text =
-                std::fs::read_to_string(&fixture).unwrap_or_else(|e| panic!("{FIXTURE}: measured form: the file of row PW18 of {P} is missing: {e}"));
-            let form = form_line(&text).unwrap_or_else(|| panic!("{FIXTURE}: measured form: no `form: ` line"));
-            assert!(!form.is_empty(), "{FIXTURE}: measured form: the `form: ` line is empty");
-            if result == "failed" {
-                assert_eq!(form, "none", "{FIXTURE}: measured form: row PW18 of {P} is failed, but the form line is not `none`");
-            } else {
-                assert!(
-                    form.starts_with("<systemd-run> --user --scope ") && form.ends_with(" --"),
-                    "{FIXTURE}: measured form: row PW18 of {P} is verified, but the form line is `{form}`"
-                );
-            }
-        }
-        (None, Some(cells)) => {
-            let result = cell(cells, 5, L, "PW18");
-            let reason = result.strip_prefix("not run: ").unwrap_or_else(|| panic!("{L}: not run form: the Result of row PW18 is `{result}`"));
-            assert!(!reason.trim().is_empty(), "{L}: not run form: the Result of row PW18 gives no reason");
-            assert!(
-                cell(cells, 6, L, "PW18").contains("default applied"),
-                "{L}: not run form: the Evidence of row PW18 does not hold `default applied`"
-            );
-            assert!(!fixture.exists(), "{FIXTURE}: not run form: the file exists, but {P} has no row PW18");
-        }
-        (None, None) => panic!("PW18 has no record: {P} has no Results row PW18 (measured form) and {L} has no row PW18 (not run form)"),
-        (Some(_), Some(_)) => panic!("PW18 has two records: a row in {P} (measured form) and a row in {L} (not run form)"),
+/// Sample text for the tests of [`record_problems`]: a record that is true.
+mod sample {
+    pub const FORM: &str = "<systemd-run> --user --scope --quiet --expand-environment=no --slice=<slice> --";
+
+    pub fn fixture() -> String {
+        [
+            "pw18: the test",
+            "systemd: 262",
+            "form: <systemd-run> --user --scope --quiet --expand-environment=no --slice=<slice> --",
+            "tmux 3.8",
+            "18.1.1 ok --user --scope --quiet --expand-environment=no --slice=<slice> --: exit 0; stdout \"0\\n\"; stderr lines: 0",
+            "18.1.2 ok server in the slice: yes; N::/SLICE/SCOPE-A(run)",
+            "18.1.3 ok first pane in the slice: yes; N::/SLICE/SCOPE-B(tmux-spawn)",
+            "18.1.4 ok pane of a later client in the slice: yes; N::/SLICE/SCOPE-C(tmux-spawn)",
+            "18.1.5 ok the argument reached the pane unchanged: yes",
+            "18.1.6 ok the call took 28 ms; bound 2000 ms",
+            "18.1.7 info control call",
+            "cleanup: servers stopped: yes; slice active after the run: no",
+            "",
+        ]
+        .join("\n")
     }
 
-    let in_evidence = p18.as_ref().is_some_and(|cells| cells.get(6).is_some_and(|e| e.contains("PW19: panes measured on tmux 3.2")));
-    let l19 = row(&live, "PW19");
-    match (in_evidence, &l19) {
-        (true, None) => {}
-        (false, Some(cells)) => {
-            let result = cell(cells, 5, L, "PW19");
-            let versions = result
-                .strip_prefix("not run: panes measured on tmux ")
-                .unwrap_or_else(|| panic!("{L}: not run form: the Result of row PW19 is `{result}`"));
-            assert!(!versions.trim().is_empty(), "{L}: not run form: the Result of row PW19 names no version (or `none`)");
-            assert!(row(&premises, "PW19").is_none(), "{P}: not run form: a row PW19 is there, but {L} has the row PW19");
-        }
-        (false, None) => {
-            panic!("PW19 has no record: the Evidence of row PW18 of {P} has no `PW19: panes measured on tmux 3.2` and {L} has no row PW19 (not run form)")
-        }
-        (true, Some(_)) => panic!("PW19 has two records: the Evidence of row PW18 of {P} names tmux 3.2 and {L} has a row PW19"),
+    pub fn premises(version: &str, result: &str, form: &str, panes: &str) -> String {
+        format!(
+            "| Id | Item | Agent | Version | Date | Result | Evidence |\n|---|---|---|---|---|---|---|\n| PW18 | item | tmux | {version} | 2026-12-01 | {result} | `fixtures/tmux/pw18.txt`: Linux, systemd 262. Form: {form}. Server: yes. PW19: panes measured on tmux {panes} |\n"
+        )
     }
+
+    pub fn good_premises() -> String {
+        premises("3.8", "verified", FORM, "3.8")
+    }
+
+    pub fn live() -> String {
+        "| PW19 | check | tmux | — | — | not run: no tmux 3.2 program | default applied: text |\n".to_string()
+    }
+}
+
+/// The problems of the true sample with another evidence file.
+fn with_fixture(fixture: &str) -> String {
+    record_problems(&sample::good_premises(), &sample::live(), Some(fixture)).join("\n")
+}
+
+#[test]
+fn record_problems_accepts_a_true_record() {
+    assert_eq!(record_problems(&sample::good_premises(), &sample::live(), Some(&sample::fixture())), Vec::<String>::new());
+    // The not run form of the two premises.
+    let live = format!("| PW18 | check | tmux | — | — | not run: no systemd user manager | default applied: text |\n{}", sample::live());
+    assert_eq!(record_problems("", &live, None), Vec::<String>::new());
+    // A failed row with `form: none`; the FAIL lines are its evidence.
+    let failed = sample::fixture().replace(&format!("form: {}", sample::FORM), "form: none").replace("18.1.2 ok", "18.1.2 FAIL");
+    assert_eq!(record_problems(&sample::premises("3.8", "failed", "none", "3.8"), &sample::live(), Some(&failed)), Vec::<String>::new());
+}
+
+#[test]
+fn record_problems_names_a_missing_record() {
+    assert!(record_problems("", "", None).join("\n").contains("PW18 has no record"));
+    assert!(record_problems("", "", None).join("\n").contains("PW19 has no record"));
+    assert!(record_problems(&sample::good_premises(), &sample::live(), None).join("\n").contains("is missing"));
+    let live = format!("| PW18 | check | tmux | — | — | not run: reason | default applied |\n{}", sample::live());
+    assert!(record_problems(&sample::good_premises(), &live, Some(&sample::fixture())).join("\n").contains("PW18 has two records"));
+    assert!(record_problems("", &live, Some(&sample::fixture())).join("\n").contains("the file exists"));
+}
+
+#[test]
+fn record_problems_refuses_a_verified_row_with_a_line_that_is_not_ok() {
+    for n in 1..=6 {
+        let fixture = sample::fixture().replace(&format!("18.1.{n} ok"), &format!("18.1.{n} FAIL"));
+        let bad = with_fixture(&fixture);
+        assert!(bad.contains(&format!("the line `18.1.{n}` is not `ok`")), "{n}: {bad}");
+        assert!(bad.contains(&format!("the file has the line `18.1.{n} FAIL")), "{n}: {bad}");
+    }
+    // A line that is absent is not `ok`.
+    let fixture: String = sample::fixture().lines().filter(|l| !l.starts_with("18.1.4 ")).map(|l| format!("{l}\n")).collect();
+    assert!(with_fixture(&fixture).contains("the line `18.1.4` is not `ok`"));
+    // The lines of another candidate do not stand in for the lines of the form.
+    let fixture = sample::fixture().replace("18.1.", "18.2.").replace("18.2.1 ok --user --scope --quiet", "18.2.1 ok --user --scope");
+    assert!(with_fixture(&fixture).contains("no line `18.<c>.1` has the arguments of the form line"));
+}
+
+#[test]
+fn record_problems_refuses_a_run_that_left_a_server_or_a_slice() {
+    for line in ["cleanup: servers stopped: no; slice active after the run: no", "cleanup: servers stopped: yes; slice active after the run: yes"] {
+        let bad = with_fixture(&sample::fixture().replace(CLEAN, line));
+        assert!(bad.contains("no line `cleanup: servers stopped: yes; slice active after the run: no`"), "{line}: {bad}");
+    }
+}
+
+#[test]
+fn record_problems_refuses_a_form_that_is_not_the_wrapper() {
+    // The start and the end of the wrapper overlap: no `--slice=`.
+    for form in ["<systemd-run> --user --scope --", "<systemd-run> --user --scope --quiet --", "--user --scope --slice=<slice> --", "none"] {
+        let fixture = sample::fixture().replace(&format!("form: {}", sample::FORM), &format!("form: {form}"));
+        let bad = record_problems(&sample::premises("3.8", "verified", form, "3.8"), &sample::live(), Some(&fixture)).join("\n");
+        assert!(bad.contains("is verified, but the form line is"), "{form}: {bad}");
+    }
+    let fixture = sample::fixture().replace(&format!("form: {}", sample::FORM), "form: ");
+    assert!(with_fixture(&fixture).contains("no `form: ` line with text"));
+    // A failed row needs `form: none`.
+    let bad = record_problems(&sample::premises("3.8", "failed", "none", "3.8"), &sample::live(), Some(&sample::fixture())).join("\n");
+    assert!(bad.contains("is failed, but the form line is not `none`"), "{bad}");
+}
+
+#[test]
+fn record_problems_refuses_a_row_that_differs_from_the_file() {
+    // The form of the Evidence cell is not the form line.
+    let other = "<systemd-run> --user --scope --expand-environment=no --slice=<slice> --";
+    let bad = record_problems(&sample::premises("3.8", "verified", other, "3.8"), &sample::live(), Some(&sample::fixture())).join("\n");
+    assert!(bad.contains("does not hold `Form: ` with the form line"), "{bad}");
+    // The Version cell is not the tmux line.
+    let bad = record_problems(&sample::premises("3.7c", "verified", sample::FORM, "3.8"), &sample::live(), Some(&sample::fixture())).join("\n");
+    assert!(bad.contains("the Version of row PW18 is `3.7c`, but the first tmux line of fixtures/tmux/pw18.txt is `tmux 3.8`"), "{bad}");
+    let fixture = sample::fixture().replace("tmux 3.8\n", "");
+    assert!(with_fixture(&fixture).contains("no `tmux <version>` line"));
+    // The other cells.
+    let premises = sample::good_premises().replace("| tmux |", "| Claude Code |");
+    assert!(record_problems(&premises, &sample::live(), Some(&sample::fixture())).join("\n").contains("the Agent of row PW18 is not tmux"));
+    let premises = sample::good_premises().replace("| verified |", "| pass |");
+    assert!(record_problems(&premises, &sample::live(), Some(&sample::fixture())).join("\n").contains("not verified or failed"));
+    let premises = sample::good_premises().replace("`fixtures/tmux/pw18.txt`", "the file");
+    assert!(record_problems(&premises, &sample::live(), Some(&sample::fixture())).join("\n").contains("does not name `fixtures/tmux/pw18.txt`"));
+    let premises = sample::good_premises().replace("systemd 262", "systemd");
+    assert!(record_problems(&premises, &sample::live(), Some(&sample::fixture())).join("\n").contains("has no systemd version"));
+}
+
+#[test]
+fn record_problems_reads_the_tmux_3_2_marker_exactly() {
+    for (version, yes) in [("3.2", true), ("3.2a", true), ("3.20", false), ("3.29", false), ("3.2ab", false), ("3.8", false), ("13.2", false)] {
+        assert_eq!(is_tmux_3_2(version), yes, "{version}");
+    }
+    assert_eq!(pw19_versions("text. PW19: panes measured on tmux 3.2a, 3.8; on tmux 3.2a the pane was outside"), ["3.2a", "3.8"]);
+    assert_eq!(pw19_versions("text. PW19: panes measured on tmux 3.8."), ["3.8"]);
+    assert_eq!(pw19_versions("text"), Vec::<&str>::new());
+    let fixture = sample::fixture();
+    // Panes measured on tmux 3.2: no row PW19 in the live checks.
+    let on_3_2 = sample::premises("3.8", "verified", sample::FORM, "3.2a, 3.8");
+    assert_eq!(record_problems(&on_3_2, "", Some(&fixture)), Vec::<String>::new());
+    assert!(record_problems(&on_3_2, &sample::live(), Some(&fixture)).join("\n").contains("PW19 has two records"));
+    // tmux 3.20 is not tmux 3.2: the row PW19 is necessary.
+    let on_3_20 = sample::premises("3.8", "verified", sample::FORM, "3.20, 3.8");
+    assert!(record_problems(&on_3_20, "", Some(&fixture)).join("\n").contains("PW19 has no record"));
+    assert_eq!(record_problems(&on_3_20, &sample::live(), Some(&fixture)), Vec::<String>::new());
+    // The row PW19 of the live checks.
+    let live = sample::live().replace("not run: no tmux 3.2 program", "not run:");
+    assert!(record_problems(&sample::good_premises(), &live, Some(&fixture)).join("\n").contains("the Result of row PW19 is"));
+    let live = sample::live().replace("default applied", "text");
+    assert!(record_problems(&sample::good_premises(), &live, Some(&fixture))
+        .join("\n")
+        .contains("the Evidence of row PW19 does not hold `default applied`"));
+    let premises = format!("{}| PW19 | item | tmux | 3.8 | 2026-12-01 | verified | text |\n", sample::good_premises());
+    assert!(record_problems(&premises, &sample::live(), Some(&fixture)).join("\n").contains("a row PW19 is there"));
 }
 
 #[cfg(target_os = "linux")]
 mod measure {
+    use std::cell::RefCell;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Output};
     use std::time::{Duration, Instant};
@@ -115,6 +360,15 @@ mod measure {
 
     const SESSION: &str = "zp18";
     const PROBE: &str = "${ZYGO_PW18_PROBE}";
+    /// The value of the variable `ZYGO_PW18_PROBE` in the environment of each measured call.
+    const EXPANDED: &str = "expanded";
+    /// The reads of the cgroup of a pane: tmux with systemd support moves a pane to a scope of its own after the fork.
+    const READS: usize = 40;
+    const READ_PAUSE: Duration = Duration::from_millis(50);
+    /// How the measured tmux call differs from the call of `Tmux::new_session`.
+    const DIFFERENCES: &str = "differences from the call of zygo (crates/zygo-workspace/src/mux/tmux.rs, new_session): -f /dev/null is added; no -u; \
+                               no -c <dir>; no -e ZYGO_WORKSPACE=<id>; no chained set-option commands after the pane command; the environment is that of \
+                               the test with ZYGO_PW18_PROBE, not a cleared one";
 
     /// The first runnable file `name` in the absolute entries of `PATH`.
     fn on_path(name: &str) -> Option<PathBuf> {
@@ -167,10 +421,26 @@ mod measure {
         }
     }
 
+    /// One read of the cgroup of a process.
+    struct Cgroup {
+        in_slice: bool,
+        /// The line with the slice part; with no such line, the first line.
+        line: String,
+    }
+
+    impl Cgroup {
+        /// The last part of the path: the unit that holds the process.
+        fn unit(&self) -> &str {
+            self.line.rsplit('/').next().unwrap_or("")
+        }
+    }
+
     struct Run<'a> {
         systemd_run: &'a Path,
         slice: &'a str,
         dir: &'a Path,
+        /// The scope units of the cgroup lines, in the order of their first line in the file.
+        scopes: RefCell<Vec<String>>,
     }
 
     impl Run<'_> {
@@ -179,12 +449,15 @@ mod measure {
             text.replace(self.slice, "SLICE").replace(&self.dir.display().to_string(), "DIR")
         }
 
-        /// The scrub rule of a cgroup line: also each run of digits becomes `N`, and each `@` becomes `(at)`
+        /// The scrub rule of a cgroup line: also a last part `<name>.scope` becomes `SCOPE-<letter>(<kind>)` (one
+        /// letter for each scope, in the order of the first line that names it; the kind is the name to its first
+        /// digit), each run of digits in the rest becomes `N`, and each `@` becomes `(at)`
         /// (`scripts/check-premises.sh` reads `user@N.service` as an e-mail address).
         fn scrub_cgroup(&self, line: &str) -> String {
+            let (head, unit) = line.rsplit_once('/').unwrap_or(("", line));
             let mut out = String::new();
             let mut in_digits = false;
-            for c in self.scrub(line).chars() {
+            for c in self.scrub(head).chars() {
                 if c.is_ascii_digit() {
                     if !in_digits {
                         out.push('N');
@@ -195,51 +468,116 @@ mod measure {
                     out.push(c);
                 }
             }
-            out.replace('@', "(at)")
+            let unit = match unit.strip_suffix(".scope") {
+                Some(name) => {
+                    let mut scopes = self.scopes.borrow_mut();
+                    let at = scopes.iter().position(|s| s == unit).unwrap_or_else(|| {
+                        scopes.push(unit.to_string());
+                        scopes.len() - 1
+                    });
+                    let kind = name.split(|c: char| c.is_ascii_digit()).next().unwrap_or("").trim_end_matches('-');
+                    format!("SCOPE-{}({kind})", char::from(b'A' + u8::try_from(at % 26).unwrap_or(0)))
+                }
+                None => self.scrub(unit),
+            };
+            format!("{out}/{unit}").replace('@', "(at)")
         }
 
-        /// `(in the slice, the cgroup line)` of a process (WS§6.3 item 7): a line `<n>:<controllers>:<path>` whose
-        /// path has a part that equals the slice name. With no such line, the first line.
-        fn in_slice(&self, pid: &str) -> Result<(bool, String), String> {
+        /// The cgroup of a process (WS§6.3 item 7): it is in the slice when a line `<n>:<controllers>:<path>` has a
+        /// path with a part that equals the slice name.
+        fn cgroup(&self, pid: &str) -> Result<Cgroup, String> {
             let pid: u32 = pid.trim().parse().map_err(|_| format!("not a process id: {pid:?}"))?;
             let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).map_err(|e| format!("the cgroup file of the process: {e}"))?;
             let hit = text.lines().find(|l| l.splitn(3, ':').nth(2).is_some_and(|p| p.split('/').any(|part| part == self.slice)));
-            match hit {
-                Some(l) => Ok((true, l.to_string())),
-                None => Ok((false, text.lines().next().unwrap_or("").to_string())),
+            Ok(match hit {
+                Some(l) => Cgroup { in_slice: true, line: l.to_string() },
+                None => Cgroup { in_slice: false, line: text.lines().next().unwrap_or("").to_string() },
+            })
+        }
+
+        /// The line of the server: one read.
+        fn server_line(&self, id: &str, pid: Result<String, String>) -> (bool, Option<Cgroup>, String) {
+            match pid.and_then(|p| self.cgroup(&p)) {
+                Ok(g) => {
+                    let line = format!("{id} {} server in the slice: {}; {}", mark(g.in_slice), yes_no(g.in_slice), self.scrub_cgroup(&g.line));
+                    (g.in_slice, Some(g), line)
+                }
+                Err(e) => (false, None, format!("{id} FAIL server in the slice: no; {}", self.scrub(&e))),
             }
         }
 
-        fn slice_line(&self, id: &str, what: &str, pid: Result<String, String>) -> (bool, String) {
-            match pid.and_then(|p| self.in_slice(&p)) {
-                Ok((yes, line)) => {
-                    let line = format!("{id} {} {what} in the slice: {}; {}", mark(yes), yes_no(yes), self.scrub_cgroup(&line));
-                    (yes, line)
+        /// The line of a pane: reads of its cgroup until its unit is not the unit of the server, [`READS`] at most.
+        /// The last read decides `ok` or `FAIL` by the slice alone; the line also gives the number of reads and
+        /// says if the pane left the scope of the server.
+        fn pane_line(&self, id: &str, what: &str, pid: Result<String, String>, server: Option<&Cgroup>) -> (bool, String) {
+            let read = pid.and_then(|p| {
+                let mut reads = 1;
+                let mut g = self.cgroup(&p)?;
+                while server.is_some_and(|s| s.unit() == g.unit()) && reads < READS {
+                    std::thread::sleep(READ_PAUSE);
+                    g = self.cgroup(&p)?;
+                    reads += 1;
+                }
+                Ok((g, reads))
+            });
+            match read {
+                Ok((g, reads)) => {
+                    let own = match server {
+                        Some(s) if s.unit() == g.unit() => {
+                            format!("in the scope of the server after {reads} reads, {} ms apart", READ_PAUSE.as_millis())
+                        }
+                        Some(_) => format!("not in the scope of the server at read {reads}"),
+                        None => "the scope of the server is not known".to_string(),
+                    };
+                    let line =
+                        format!("{id} {} {what} in the slice: {}; {}; {own}", mark(g.in_slice), yes_no(g.in_slice), self.scrub_cgroup(&g.line));
+                    (g.in_slice, line)
                 }
                 Err(e) => (false, format!("{id} FAIL {what} in the slice: no; {}", self.scrub(&e))),
+            }
+        }
+
+        /// The tmux arguments of the measured call: the first pane writes its argument `$1` to the file `$2`.
+        fn tmux_args(&self, socket: &Path, argv_file: &Path) -> Vec<String> {
+            let mut args: Vec<String> = vec!["-S".into(), socket.display().to_string()];
+            args.extend(
+                ["-f", "/dev/null", "new-session", "-d", "-P", "-F", "#{window_index}", "-s", SESSION, "-x", "80", "-y", "24", "--"]
+                    .map(String::from),
+            );
+            args.extend(["sh", "-c", "echo \"$1\" >\"$2\"; exec sleep 600", "sh", PROBE].map(String::from));
+            args.push(argv_file.display().to_string());
+            args
+        }
+
+        /// The measured call: `systemd-run`, the wrapper arguments, the tmux program and its arguments. No shell
+        /// joins them.
+        fn call(&self, wrapper: &[String], program: &Path, tmux_args: &[String]) -> (std::io::Result<Output>, Duration) {
+            let mut call = Command::new(self.systemd_run);
+            call.args(wrapper).arg(program).args(tmux_args);
+            call.env_remove("TMUX").env_remove("TMUX_PANE").env("ZYGO_PW18_PROBE", EXPANDED);
+            let start = Instant::now();
+            let out = call.output();
+            (out, start.elapsed())
+        }
+
+        /// The text that the first pane wrote to its file: polls each 50 ms, 5 s at most, until `done` accepts it.
+        fn pane_text(argv_file: &Path, done: impl Fn(&str) -> bool) -> String {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let text = std::fs::read_to_string(argv_file).unwrap_or_default();
+                if done(&text) || Instant::now() >= deadline {
+                    return text;
+                }
+                std::thread::sleep(Duration::from_millis(50));
             }
         }
 
         /// The call and the six sub-checks of one candidate with one tmux. It gives "the candidate holds".
         fn candidate(&self, program: &Path, socket: &Path, c: usize, n: usize, shown: &str, args: &[String], lines: &mut Vec<String>) -> bool {
             let argv_file = self.dir.join(format!("argv{n}"));
-            let mut call = Command::new(self.systemd_run);
-            call.args(args).arg(program).arg("-S").arg(socket).args([
-                "-f",
-                "/dev/null",
-                "new-session",
-                "-d",
-                "-P",
-                "-F",
-                "#{window_index}",
-                "-s",
-                SESSION,
-            ]);
-            call.args(["-x", "80", "-y", "24", "--", "sh", "-c", "echo \"$1\" >\"$2\"; exec sleep 600", "sh", PROBE]).arg(&argv_file);
-            call.env_remove("TMUX").env_remove("TMUX_PANE").env("ZYGO_PW18_PROBE", "expanded");
-            let start = Instant::now();
-            let out = call.output();
-            let took = start.elapsed();
+            let tmux_args = self.tmux_args(socket, &argv_file);
+            lines.push(format!("18.{c}.0 call: <systemd-run> {shown} <tmux> {}", shown_args(&tmux_args)));
+            let (out, took) = self.call(args, program, &tmux_args);
 
             let one = match &out {
                 Ok(o) => {
@@ -250,52 +588,71 @@ mod measure {
                     let mut line = format!(
                         "18.{c}.1 {} {shown}: exit {exit}; stdout \"{}\"; stderr lines: {}",
                         mark(ok),
-                        self.scrub(&stdout).escape_debug(),
+                        stdout.escape_debug(),
                         stderr.lines().count()
                     );
                     if !ok && !stderr.is_empty() {
-                        line.push_str(&format!("; stderr \"{}\"", self.scrub(&stderr).escape_debug()));
+                        line.push_str(&format!("; stderr \"{}\"", stderr.escape_debug()));
                     }
                     lines.push(line);
                     ok
                 }
                 Err(e) => {
-                    lines.push(format!("18.{c}.1 FAIL {shown}: {}", self.scrub(&e.to_string())));
+                    lines.push(format!("18.{c}.1 FAIL {shown}: {e}"));
                     false
                 }
             };
 
             let server =
                 stdout_of(tmux(program, socket).args(["list-sessions", "-F", "#{pid}"]).output()).map(|s| s.lines().next().unwrap_or("").to_string());
-            let (two, line) = self.slice_line(&format!("18.{c}.2"), "server", server);
+            let (two, server, line) = self.server_line(&format!("18.{c}.2"), server);
             lines.push(line);
 
             let pane = stdout_of(tmux(program, socket).args(["display-message", "-p", "-t", "=zp18:0.0", "#{pane_pid}"]).output());
-            let (three, line) = self.slice_line(&format!("18.{c}.3"), "first pane", pane);
+            let (three, line) = self.pane_line(&format!("18.{c}.3"), "first pane", pane, server.as_ref());
             lines.push(line);
 
             let later = tmux(program, socket)
                 .args(["-f", "/dev/null", "new-window", "-d", "-P", "-F", "#{pane_pid}", "-t", "=zp18:", "--", "sleep", "600"])
                 .output();
-            let (_, line) = self.slice_line(&format!("18.{c}.4"), "pane of a later client", stdout_of(later));
+            let (_, line) = self.pane_line(&format!("18.{c}.4"), "pane of a later client", stdout_of(later), server.as_ref());
             lines.push(line);
 
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let unchanged = loop {
-                let text = std::fs::read_to_string(&argv_file).unwrap_or_default();
-                if text == format!("{PROBE}\n") {
-                    break true;
-                }
-                if Instant::now() >= deadline {
-                    break false;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            };
+            let unchanged = Self::pane_text(&argv_file, |t| t == format!("{PROBE}\n")) == format!("{PROBE}\n");
             lines.push(format!("18.{c}.5 {} the argument {PROBE} reached the pane unchanged: {}", mark(unchanged), yes_no(unchanged)));
 
-            lines.push(format!("18.{c}.6 {} the call took {} ms; bound {} ms", mark(took < BOUND), took.as_millis(), BOUND.as_millis()));
+            let (ms, bound) = (took.as_millis(), BOUND.as_millis());
+            lines.push(format!("18.{c}.6 {} the call took {ms} ms; bound {bound} ms; this is the time of the call of line 18.{c}.0, which is smaller than the call of zygo", mark(took < BOUND)));
             one && two && three
         }
+
+        /// The control call: the candidate with no `--expand-environment=no`. Its line is a record and has no part
+        /// in "the candidate holds".
+        fn control(&self, program: &Path, socket: &Path, c: usize, n: usize, candidate: &[&str], lines: &mut Vec<String>) {
+            let kept: Vec<&str> = candidate.iter().copied().filter(|a| *a != "--expand-environment=no").collect();
+            let shown = kept.join(" ");
+            let args: Vec<String> = kept.iter().map(|a| a.replace("<slice>", self.slice)).collect();
+            let argv_file = self.dir.join(format!("argv{n}"));
+            let (out, _) = self.call(&args, program, &self.tmux_args(socket, &argv_file));
+            let exit = match &out {
+                Ok(o) => o.status.code().map_or_else(|| "exit signal".to_string(), |code| format!("exit {code}")),
+                Err(e) => e.to_string(),
+            };
+            let text = Self::pane_text(&argv_file, |t| t.ends_with('\n'));
+            let got = if text.is_empty() { "the pane wrote no file".to_string() } else { format!("the pane got \"{}\"", text.escape_debug()) };
+            let expanded = match text.as_str() {
+                t if t == format!("{EXPANDED}\n") => "yes (the variable had the value \"expanded\")",
+                t if t == format!("{PROBE}\n") => "no",
+                _ => "not known",
+            };
+            lines.push(format!("18.{c}.7 info control call with no --expand-environment=no ({shown}): {exit}; {got}; systemd-run expanded the argument {PROBE}: {expanded}"));
+        }
+    }
+
+    /// An argument list as one line: an argument with a space or with no character is in single quotes.
+    fn shown_args(args: &[String]) -> String {
+        let quoted: Vec<String> = args.iter().map(|a| if a.is_empty() || a.contains(' ') { format!("'{a}'") } else { a.clone() }).collect();
+        quoted.join(" ")
     }
 
     fn mark(ok: bool) -> &'static str {
@@ -325,7 +682,7 @@ mod measure {
     }
 
     #[test]
-    #[ignore = "measurement: needs a systemd user manager and tmux; run one time by hand"]
+    #[ignore = "measurement: needs a systemd user manager and tmux; run by hand"]
     fn pw18_a_server_started_through_systemd_run_is_in_the_slice() {
         // 1. Probes.
         let Some(tmux_program) = require_tmux() else { cannot_run("no tmux 3.2 or later on PATH") };
@@ -346,7 +703,7 @@ mod measure {
         let dir = folder.path().to_path_buf();
         let slice = format!("zygopw18t{}.slice", std::process::id());
         let mut guard = Guard { servers: Vec::new(), systemctl: systemctl.clone(), slice: slice.clone() };
-        let run = Run { systemd_run: &systemd_run, slice: &slice, dir: &dir };
+        let run = Run { systemd_run: &systemd_run, slice: &slice, dir: &dir, scopes: RefCell::new(Vec::new()) };
 
         // 3. Candidates.
         let candidates: [&[&str]; 2] = [
@@ -366,6 +723,11 @@ mod measure {
             let holds = run.candidate(&tmux_program, &socket, c, c, &shown, &args, &mut lines);
             guard.kill_servers();
             if holds {
+                // The control call, with the first tmux only.
+                let socket = dir.join("s4");
+                guard.servers.push((tmux_program.clone(), socket.clone()));
+                run.control(&tmux_program, &socket, c, 4, candidate, &mut lines);
+                guard.kill_servers();
                 chosen = Some((c, shown, args));
                 break;
             }
@@ -393,6 +755,7 @@ mod measure {
         text.push_str("pw18: crates/zygo-workspace/tests/slice_premise.rs pw18_a_server_started_through_systemd_run_is_in_the_slice\n");
         text.push_str(&format!("systemd: {systemd_version}\n"));
         text.push_str(&format!("form: {form}\n"));
+        text.push_str(&format!("{DIFFERENCES}\n"));
         for line in &lines {
             text.push_str(&run.scrub(line));
             text.push('\n');
