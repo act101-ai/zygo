@@ -85,3 +85,9 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 | FM-32 | Base-spec text follows the code: each change of FM§12 | FM-18, FM-22, FM-31, HC-13 | TODO | mechanical | P5-10 to P5-14, P5-16 to P5-24, P5-26, P5-28, P5-30 |
 | PS-4 | Approval at a launch and the source approval: an interactive launch asks and writes the record of `zygo plugins approve`; the field `source` of the approval row for `act101:structured-dialog` (its later versions from the same source need no new answer); the gate, `zygo plugins list`, `zygo doctor`; base-spec §15.3, §15.7, item 40c; `docs/install.md` (D22) | FM-32 | TODO | judgment | P5-45 |
 | REL-1 | Release 0.5.1: version, tag, release notes that name issue #28, the comment and the close of the issue; then the roadmap rows marked done and the graph files deleted | EN-6, OC-11, FM-6, FM-8, FM-19, FM-20, FM-21, PS-4 | TODO | judgment | P5-42, P5-43; roadmap "Plan of work" items 9, 10 |
+
+## Findings
+
+- low (HC-4 review): `crates/zygo/tests/help_golden.rs` checks the version with a substring test on the whole text; a line-anchored check finds the version only where clap prints it.
+- low (WS-3): the Produces and Premises lines of `docs/work/phase5/nodes/WS-3.md` still give the old PW19 row form.
+- low (OC-1 plan): D11 puts the record of a premise that was not run in `docs/live-checks.md`; OC-1 records it in `fixtures/opencode-v2/result.json` only (Files line).
