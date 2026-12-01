@@ -286,7 +286,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | HC-3 | Golden files of the embedded plugin files | — | TODO | judgment | P5-29 |
 | HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | TODO | judgment | P5-29 |
 | HC-5 | Shared table check `zygo_core::registry::table_faults`; the adapter table and the shim table call it | — | TODO | judgment | P5-25 |
-| OC-1 | OpenCode 2 premise run: PV1 to PV8 and the three probes of V§11, recorded in `fixtures/opencode-v2/result.json` | — | TODO | judgment | P5-34, P5-35, P5-37 |
+| OC-1 | OpenCode 2 premise run: PV1 to PV8 and the three probes of V§11, recorded in `fixtures/opencode-v2/result.json` | WS-3 | TODO | judgment | P5-34, P5-35, P5-37 |
 | SL-9 | Plan reader in `zygo-work`: bounded read of `graph.md` and `history.md`, the derived values, the plan selection | — | TODO | judgment | P5-6 |
 | EN-5 | Mail to a direct member: the tool text, the tests of the wake and the send report (E§11 step 7) | HC-1 | TODO | implementation | P5-40 |
 | EN-6 | The mail sync guard of an enlisted state: the remote-send line, the tests of E§11 step 9 | — | TODO | implementation | P5-40 |

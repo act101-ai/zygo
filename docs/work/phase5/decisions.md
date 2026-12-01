@@ -49,6 +49,7 @@ D1 to D18: lead, 2026-12-01. D19, D20, D21 and D22: operator, 2026-12-01; in D21
   9. (lead) Neither zygo nor an installer writes that record; only the answer of a person does. `--yes` in a script stays outside.
   10. (lead) `zygo plugins list` and `zygo doctor` show the state of call 3 with the smallest change: one word or one line.
   11. (lead) The smallest mechanism: when the approval store of today can hold the record with one more field, that is the mechanism; no new file and no new verb.
+- **D23 (lead, 2026-12-01, in execution).** WS-3 also changes `scripts/ci/scope.py`: its test `pw18_record_is_in_the_premises_document` reads `docs/premises.md`, `docs/live-checks.md` and `fixtures/tmux/pw18.txt` from `zygo-workspace`, and `test_table_covers_every_outside_read` (`scripts/ci/scope_test.py`) fails for a read that `ALONE_READS` does not give to the crate. The file is added to the Files line of WS-3. OC-1 changes the same file, so OC-1 now depends on WS-3 (an edge for a shared file, D17).
 
 ## 2. How the integrator applied the decisions
 
