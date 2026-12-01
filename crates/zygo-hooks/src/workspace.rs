@@ -757,8 +757,9 @@ fn deny_reason(c: &Ctx) -> Option<&'static str> {
 }
 
 /// True for a member with no pane (automatic enlistment): `down` does not stop it, so the drain and the stop of the
-/// workspace's tmux session block none of its prompts and none of its `Agent` calls. Read only in phase `draining`
-/// or `stopping`, after the lock check.
+/// workspace's tmux session block none of its prompts and none of its `Agent` calls, and it gets the Stop block in
+/// each phase (E§5.7). Read only in phase `draining` or `stopping`: by the dispatch and prompt blocks after the
+/// `op.lock` check, and by the Stop block after the phase check with no lock check, only while `new/` holds mail.
 fn direct(c: &Ctx) -> bool {
     matches!(c.store.read(), Ok(Some(ws)) if ws.members.get(&c.pane).is_some_and(|m| m.direct))
 }
