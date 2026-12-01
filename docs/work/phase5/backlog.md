@@ -99,3 +99,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - low (OC-1 review): the PV7 marker is found by text in Rust and by whole line in Python; the per-path note text is checked only in Python.
 - low (OC-1 run): premise PV6 did not run, because an OpenCode service listens on port 49374 on the run machine and `acp` has no `--standalone` flag.
 - low (HC-10 plan): a `tool_calls` table of another shape, made by another program, makes the index creation and each later `Store::open` fail; `readbacks` has the same risk.
+- low (FM-18 review): `crates/zygo-hooks/src/statusline/render.rs` matches on the source names `"github"` and `"work-graph"` outside `SOURCES`; no test links the two.
+- low (EN-6 review): no test of the `zygo mail watch` guard for an enlisted state (`cmd/mail.rs` `watch_sync_step`).
