@@ -1,0 +1,10 @@
+# EN-6 — The mail sync guard of an enlisted state: the line of a refused remote send, and the tests of E§11 step 9
+
+**Spec:** docs/specs/2026-11-30-auto-enlistment-design.md E§11 step 9, E§7.2 (the opt-in of the mail sync; the lines of `SyncOff::Unconfirmed`), E AU13, E AU14; acceptance item 10 of E§13; roadmap row P5-40 (the part that pull request #324 did not build)
+**Files:** `crates/zygo-mail-sync/src/outbox.rs`, `crates/zygo-mail-sync/tests/outbox.rs`, `crates/zygo-mail-sync/tests/registry.rs`, `crates/zygo-mail-sync/tests/sync_pass.rs`, `crates/zygo-hooks/tests/mail_sync_trigger.rs`, `crates/zygo-mcp/tests/mail_remote.rs`, `crates/zygo/tests/mail_remote_cli.rs`, `crates/zygo/tests/mail_sync_cli.rs`
+**Consumes:** —
+**Produces:** —
+**Acceptance:** `cargo test -p zygo-mail-sync --locked enlist_ && cargo test -p zygo-hooks --test mail_sync_trigger --locked enlist_ && cargo test -p zygo-mcp --test mail_remote --locked enlist_ && cargo test -p zygo --locked -- enlist_mail_ls_ enlist_mail_sync_` → each command runs one test or more (0 tests is a fail) and all pass; each test name of E§11 step 9 exists (10 names; `enlist_sync_for_workspace_is_unconfirmed_for_an_enlisted_state` exists on `main` and stays). The tests show: a remote send for an enlisted state is refused with the line of E§7.2 (`main` gives the line of a sync that is off); the hook starts no sync child, and the pass does not run, for an enlisted state; `zygo mail ls` shows the waiting line; `zygo mail sync` with no `ZYGO_SESSION` removes `auto_enlisted` and runs, and with `ZYGO_SESSION` it is refused; after the confirmation the hook of a direct member starts the sync child; the registry leaves out a derived name and keeps an explicit name of a direct member
+**Premises:** a test of a `zygo` binary command that needs a wait on a separate process (project rule on wall-clock tests): the test can use an injected clock or a stub with no wait → it runs with no `--ignored`; it cannot → it has `#[ignore = "timing: …"]`, and this node runs it once with `--include-ignored` and records the result in the plan of the node
+
+## Plan
