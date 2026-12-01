@@ -19,6 +19,11 @@ fn differs(name: &str) -> String {
     format!("{name}: differs from the output; ZYGO_BLESS=1 with the test target help_golden writes it again")
 }
 
+/// The fault line of the entry `name` of the golden folder that no stored file name holds.
+fn stray(name: &str) -> String {
+    format!("{name}: not a golden file of the test target help_golden; delete it (ZYGO_BLESS=1 deletes no file)")
+}
+
 /// The fault of the stored file `root/name` against `got`. `bless` writes the file and deletes no file.
 fn problem(root: &Path, name: &str, got: &str, bless: bool) -> Option<String> {
     let file = root.join(name);
@@ -28,19 +33,27 @@ fn problem(root: &Path, name: &str, got: &str, bless: bool) -> Option<String> {
         return None;
     }
     match std::fs::read(&file) {
-        Err(_) => Some(missing(name)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(missing(name)),
+        Err(e) => Some(format!("{name}: cannot read: {e}")),
         Ok(bytes) if bytes != got.as_bytes() => Some(differs(name)),
         Ok(_) => None,
     }
 }
 
-/// The entries of `root` that `names` does not hold, sorted. A folder that does not exist has no entry.
+/// One fault line (`stray`) for each entry of `root` that `names` does not hold, sorted. A folder that does not exist
+/// has no entry.
 fn extra(root: &Path, names: &[&str]) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     let mut found: Vec<String> =
         entries.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| !names.contains(&n.as_str())).collect();
     found.sort();
-    found
+    found.iter().map(|n| stray(n)).collect()
+}
+
+/// Fails with one line for each entry of the golden folder that is not a stored file of this target.
+fn no_extra() {
+    let lines = extra(&root(), &NAMES);
+    assert!(lines.is_empty(), "{}", lines.join("\n"));
 }
 
 #[test]
@@ -66,11 +79,17 @@ fn a_changed_byte_fails_the_compare() {
     }
     std::fs::remove_file(&f).unwrap();
     assert_eq!(problem(&root, "a.txt", TEXT, false), Some(missing("a.txt")));
+    // a read error that is not "not found" is not "missing": the name is a folder
+    std::fs::create_dir(&f).unwrap();
+    let fault = problem(&root, "a.txt", TEXT, false).unwrap();
+    assert!(fault.starts_with("a.txt: cannot read: "), "{fault}");
+    assert!(fault.len() > "a.txt: cannot read: ".len(), "{fault}");
+    std::fs::remove_dir(&f).unwrap();
     std::fs::write(&f, &good).unwrap();
     assert_eq!(extra(&root, &["a.txt"]), NONE);
     std::fs::write(root.join("b.txt"), b"x").unwrap();
     std::fs::create_dir(root.join("sub")).unwrap();
-    assert_eq!(extra(&root, &["a.txt"]), ["b.txt", "sub"]);
+    assert_eq!(extra(&root, &["a.txt"]), [stray("b.txt"), stray("sub")]);
     assert_eq!(extra(&d.path().join("absent"), &["a.txt"]), NONE);
 }
 
@@ -88,7 +107,7 @@ fn bless_writes_the_golden_again() {
     std::fs::write(root.join("b.txt"), b"x").unwrap();
     assert_eq!(problem(&root, "a.txt", TEXT, true), None);
     assert_eq!(std::fs::read(root.join("b.txt")).unwrap(), b"x");
-    assert_eq!(extra(&root, &["a.txt"]), ["b.txt"]);
+    assert_eq!(extra(&root, &["a.txt"]), [stray("b.txt")]);
 }
 
 /// HC§6.12: the one read of `ZYGO_BLESS` in this target.
@@ -110,6 +129,8 @@ fn plain(text: &str, exe: &str) -> String {
 fn output_of(args: &[&str]) -> String {
     let d = tempfile::tempdir().unwrap();
     let home = d.path();
+    // the home as the child can see it through a link (macOS: /var is a link) or in the long form (Windows)
+    let real = std::fs::canonicalize(home).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     cmd.args(args)
         .env_clear()
@@ -130,6 +151,7 @@ fn output_of(args: &[&str]) -> String {
     let text = String::from_utf8(out.stdout).unwrap();
     // no machine value (HC§10): the home of this run and the version
     assert!(!text.contains(&*home.to_string_lossy()), "{args:?} holds the home path");
+    assert!(!text.contains(&*real.to_string_lossy()), "{args:?} holds the canonical home path");
     assert!(!text.contains(env!("CARGO_PKG_VERSION")), "{args:?} holds the version");
     let exe = Path::new(env!("CARGO_BIN_EXE_zygo")).file_name().unwrap().to_str().unwrap();
     plain(&text, exe)
@@ -145,7 +167,7 @@ fn verb_help_matches_the_golden() {
         assert!(lines[i + 1].starts_with(&format!("{} ", s.name)), "{}", lines[i + 1]);
     }
     assert_eq!(problem(&root(), "verb-help.txt", &text, bless()), None);
-    assert_eq!(extra(&root(), &NAMES), NONE);
+    no_extra();
 }
 
 #[test]
@@ -154,5 +176,5 @@ fn cli_help_matches_the_golden() {
     let text = output_of(&["--help"]);
     assert!(text.lines().any(|l| l == "Usage: zygo <COMMAND>"), "{text}");
     assert_eq!(problem(&root(), "cli-help.txt", &text, bless()), None);
-    assert_eq!(extra(&root(), &NAMES), NONE);
+    no_extra();
 }
