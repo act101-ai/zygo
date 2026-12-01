@@ -454,7 +454,7 @@ fn enlist_mail_tool_text_for_a_direct_member_promises_no_wake() {
     ];
     for (name, text) in texts {
         let d: ToolDef = tool(&t, name).def();
-        assert!(d.description.ends_with("Do not poll in a loop."), "{name}: {}", d.description);
+        assert!(d.description.ends_with("Do not poll in a loop."), "{}: {}", name, d.description);
         assert_eq!(d.description, format!("{text}{}", mail::NO_WAKE));
         assert!(!d.description.contains("wakes you"), "{name}");
         assert!(!d.description.contains("cannot wake"), "{name}");
