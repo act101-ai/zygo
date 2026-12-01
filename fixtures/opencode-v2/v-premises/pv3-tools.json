@@ -1,0 +1,68 @@
+{
+  "tools": [
+    {
+      "name": "edit",
+      "keys": [
+        "newString",
+        "oldString",
+        "path",
+        "replaceAll"
+      ]
+    },
+    {
+      "name": "write",
+      "keys": [
+        "content",
+        "path"
+      ]
+    }
+  ],
+  "tool names of the main request (edit denied)": [
+    "execute",
+    "glob",
+    "grep",
+    "question",
+    "read",
+    "shell",
+    "skill",
+    "subagent",
+    "webfetch",
+    "websearch",
+    "zygo_probe_tool",
+    "zygo_result_view"
+  ],
+  "tool names of the main request (edit allowed)": [
+    "edit",
+    "execute",
+    "glob",
+    "grep",
+    "question",
+    "read",
+    "shell",
+    "skill",
+    "subagent",
+    "webfetch",
+    "websearch",
+    "write",
+    "zygo_probe_tool",
+    "zygo_result_view"
+  ],
+  "tool.execute.before of the edit run": [
+    {
+      "tool": "write",
+      "input keys": [
+        "content",
+        "filePath"
+      ]
+    },
+    {
+      "tool": "edit",
+      "input keys": [
+        "filePath",
+        "newString",
+        "oldString"
+      ]
+    }
+  ],
+  "pv3.txt after the run": "absent"
+}

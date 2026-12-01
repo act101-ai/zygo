@@ -1408,5 +1408,134 @@
       "OPENCODE_DISABLE_PROJECT_CONFIG": "2"
     },
     "SP1 (a detached sync child with the user's SSH agent and credential helper)": "not run: it needs private GitHub repositories and the user's SSH and gh credentials (scripts/premises/live-sp1.sh)"
+  },
+  "v_premises": {
+    "PV1": {
+      "result": "holds",
+      "branch": "holds",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/pv1-skill.json"
+      ]
+    },
+    "PV2": {
+      "result": "fails",
+      "branch": "fails",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/pv2-cases.json"
+      ],
+      "cases": {
+        "v1-project": "zygo-disabled",
+        "v1-user": "zygo-disabled",
+        "native-project": "zygo-disabled",
+        "native-user": "zygo-disabled"
+      }
+    },
+    "PV3": {
+      "result": "fails",
+      "branch": "fails",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/pv3-tools.json"
+      ],
+      "tools": [
+        {
+          "name": "edit",
+          "keys": [
+            "newString",
+            "oldString",
+            "path",
+            "replaceAll"
+          ]
+        },
+        {
+          "name": "write",
+          "keys": [
+            "content",
+            "path"
+          ]
+        }
+      ]
+    },
+    "PV4": {
+      "result": "holds",
+      "branch": "holds",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/pv4-order.txt"
+      ]
+    },
+    "PV5": {
+      "result": "holds",
+      "branch": "holds",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/pv5-events.txt"
+      ],
+      "events": {
+        "interrupted": "session.execution.interrupted",
+        "failed": "session.execution.failed"
+      }
+    },
+    "PV6": {
+      "result": "not-run",
+      "branch": "fails",
+      "version": "",
+      "evidence": [],
+      "reason": "a listener on port 49374 (the background service of the user) exists; opencode acp has no --standalone flag and could reach it"
+    },
+    "PV7": {
+      "result": "fails",
+      "branch": "fails",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/pv7-paths.txt"
+      ],
+      "paths": {
+        "linux": [
+          "/etc/opencode/opencode.json",
+          "/etc/opencode/opencode.jsonc"
+        ],
+        "macos": [
+          "/Library/Application Support/opencode/opencode.json",
+          "/Library/Application Support/opencode/opencode.jsonc"
+        ],
+        "windows": []
+      }
+    },
+    "PV8": {
+      "result": "holds",
+      "branch": "holds",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/pv8-setup.txt"
+      ],
+      "setup_at": "start"
+    },
+    "probe-config-dir": {
+      "result": "holds",
+      "branch": "holds",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/probe-config-dir.json"
+      ]
+    },
+    "probe-server-socket": {
+      "result": "holds",
+      "branch": "holds",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/probe-server-socket.txt"
+      ]
+    },
+    "probe-inline-paths": {
+      "result": "holds",
+      "branch": "holds",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode-v2/v-premises/probe-inline-paths.json"
+      ]
+    }
   }
 }

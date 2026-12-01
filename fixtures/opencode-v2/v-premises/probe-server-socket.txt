@@ -1,0 +1,5 @@
+listen 127.0.0.1:PORT
+OPENCODE_PASSWORD in the server environment: yes
+GET /api/config without the password: 401
+GET /api/provider without the password: 401
+GET /api/session without the password: 401
