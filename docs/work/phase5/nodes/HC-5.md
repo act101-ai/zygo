@@ -147,10 +147,10 @@ This node changes test code that exists at the parent: the four calls of step 7 
 
 ### Part 5 — verification
 
-- [ ] **17.** `cargo fmt --all --check` → exit 0, no output.
-- [ ] **18. Acceptance, exactly:** `cargo test --locked --lib -p zygo-core -p zygo-launch -p zygo -- table two_rows names_no` → each of the three test binaries has `0 failed`, with these counts: `zygo-core` 4 passed (the `registry::tests::table_faults_…` tests); `zygo-launch` 4 passed (the adapter table tests); `zygo` 2 passed (`cmd::client::tests::the_shim_table_has_one_row_per_client`, and `cmd::work::tests::parse_table`, which the word `table` also matches). A lower count means that a test was renamed or lost: correct it.
-- [ ] **19.** `grep -c "fn table_faults" crates/zygo-launch/src/client/mod.rs` → `0`. `git diff --stat 61bd260c333dfd2c6467de3136d7ba6d24e7f023 -- '*.toml' Cargo.lock` → no output. `git diff --name-only 61bd260c333dfd2c6467de3136d7ba6d24e7f023` → the four files of the **Files:** line and this node file only.
-- [ ] **20.** `cargo test --locked -p zygo-core -p zygo-launch -p zygo` → `0 failed` in each test binary. If `cargo test` cannot run, the node is not done (Premises): report it.
-- [ ] **21.** `cargo test -p zygo-scan --test forbidden_content` → `0 failed`.
-- [ ] **22.** `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`.
-- [ ] **23.** `git status --short` → no output; then the command of step 14 → exit 0.
+- [x] **17.** `cargo fmt --all --check` → exit 0, no output.
+- [x] **18. Acceptance, exactly:** `cargo test --locked --lib -p zygo-core -p zygo-launch -p zygo -- table two_rows names_no` → each of the three test binaries has `0 failed`, with these counts: `zygo-core` 4 passed (the `registry::tests::table_faults_…` tests); `zygo-launch` 4 passed (the adapter table tests); `zygo` 2 passed (`cmd::client::tests::the_shim_table_has_one_row_per_client`, and `cmd::work::tests::parse_table`, which the word `table` also matches). A lower count means that a test was renamed or lost: correct it.
+- [x] **19.** `grep -c "fn table_faults" crates/zygo-launch/src/client/mod.rs` → `0`. `git diff --stat 61bd260c333dfd2c6467de3136d7ba6d24e7f023 -- '*.toml' Cargo.lock` → no output. `git diff --name-only 61bd260c333dfd2c6467de3136d7ba6d24e7f023` → the four files of the **Files:** line and this node file only.
+- [x] **20.** `cargo test --locked -p zygo-core -p zygo-launch -p zygo` → `0 failed` in each test binary. If `cargo test` cannot run, the node is not done (Premises): report it.
+- [x] **21.** `cargo test -p zygo-scan --test forbidden_content` → `0 failed`.
+- [x] **22.** `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`.
+- [x] **23.** `git status --short` → no output; then the command of step 14 → exit 0.
