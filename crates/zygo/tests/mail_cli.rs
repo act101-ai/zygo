@@ -108,7 +108,7 @@ mod unix {
         calls
     }
 
-    /// The workspace `WS_ID` with `elena` (`KEY`, a direct member) and `bob` (`KEY2`, a pane member).
+    /// The workspace `WS_ID` with `elena` (`KEY`, a direct member, session `s1`) and `bob` (`KEY2`, a pane member).
     fn ws_direct(h: &Harness) -> Workspace {
         h.seed(WS_ID, &mut |w| {
             for (k, n, direct) in [(KEY, "elena", true), (KEY2, "bob", false)] {
@@ -117,13 +117,29 @@ mod unix {
                     MemberRecord { name: Some(n.to_string()), direct, ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) },
                 );
             }
+            w.members.get_mut(KEY).unwrap().zygo_session = Some("s1".into());
         })
+    }
+
+    /// Makes the session `s1` live and idle: `token`, a held `pid` lock (it lasts as long as the returned file), an
+    /// `activity.json` that is not busy, and a proxy status with no request state (AU26 rule 3 skipped). A wake of a
+    /// member of `s1` without the direct check would then go to tmux.
+    fn live_idle_s1(h: &Harness) -> std::fs::File {
+        let d = h.paths.sessions_dir.join("s1");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("token"), "t").unwrap();
+        std::fs::write(d.join("activity.json"), r#"{"version":1,"busy":false}"#).unwrap();
+        std::fs::write(d.join("url"), format!("http://127.0.0.1:{}/", crate::e2e::old_status_server("s1"))).unwrap();
+        let pid = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.join("pid")).unwrap();
+        fs4::FileExt::try_lock(&pid).unwrap();
+        pid
     }
 
     #[test] // E§5.7, E§11 step 7
     fn enlist_cli_send_line_says_no_wake_for_a_direct_member() {
         let h = Harness::no_tmux();
         ws_direct(&h);
+        let _live = live_idle_s1(&h);
         let calls = rec_tmux(&h);
         let o = run_in(&h, &["mail", "send", "elena", "--subject", "s", "-"], &[], b"b");
         assert_eq!(o.status.code(), Some(0), "{}", err(&o));
