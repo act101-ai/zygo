@@ -139,17 +139,8 @@ pub enum Shaper {
 
 impl Shaper {
     /// Every shaper, in declaration order.
-    pub const ALL: [Shaper; 9] = [
-        Shaper::Libtest,
-        Shaper::Pytest,
-        Shaper::Gotest,
-        Shaper::Diff,
-        Shaper::Json,
-        Shaper::Log,
-        Shaper::Dedup,
-        Shaper::Clean,
-        Shaper::Size,
-    ];
+    pub const ALL: [Shaper; 9] =
+        [Shaper::Libtest, Shaper::Pytest, Shaper::Gotest, Shaper::Diff, Shaper::Json, Shaper::Log, Shaper::Dedup, Shaper::Clean, Shaper::Size];
 
     /// The name of the shaper in `SHAPERS` (O§7.9).
     pub fn as_str(&self) -> &'static str {
