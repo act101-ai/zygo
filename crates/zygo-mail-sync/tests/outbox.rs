@@ -354,6 +354,30 @@ fn enlist_remote_send_is_refused_for_an_enlisted_state() {
     assert!(!f.sp.outbox.exists());
 }
 
+#[test] // E§7.2, E AU13, EN-6 D1: the name read of an enlisted state finds no state, or a state it refuses
+fn enlist_remote_send_with_no_readable_state_gives_the_sync_off_line() {
+    let f = fx();
+    let state = Store::open(&paths(f._t.path()), ID).dir().join("workspace.json");
+    let good: serde_json::Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    let mut bad_name = good.clone();
+    // A control character in the name: the read refuses the state (AU84), so no raw name reaches the line.
+    bad_name["name"] = "a\u{1b}[31mb".into();
+    bad_name["tmux_session"] = "zygo-a\u{1b}[31mb".into();
+    for (case, bytes) in [("no state", None), ("not JSON", Some(b"{".to_vec())), ("bad name", Some(serde_json::to_vec(&bad_name).unwrap()))] {
+        match bytes {
+            None => fs::remove_file(&state).unwrap(),
+            Some(b) => fs::write(&state, b).unwrap(),
+        }
+        let e =
+            send_remote(&f.sp, Err(&SyncOff::Unconfirmed), Some("alice"), &addr("bob", "b"), "status", "hi", &builtin(), &f.root, now()).unwrap_err();
+        assert_eq!(e, SendError::SyncOff, "{case}");
+        assert_eq!(e.line(), "zygo: mail sync is off for this workspace", "{case}");
+        assert!(!f.sp.outbox.exists() && !f.sp.outbox_tmp.exists(), "{case}");
+    }
+    // A refusal writes nothing: the state stays as the test left it.
+    assert_eq!(fs::read(&state).unwrap(), serde_json::to_vec(&bad_name).unwrap());
+}
+
 fn verdict(f: &Fx, v: &str) {
     save(&f.sp, &State { public: Some(PublicCache { url_sha256: vec!["0".repeat(64)], verdict: v.into(), at: 0 }), ..Default::default() }).unwrap();
 }
