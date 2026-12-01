@@ -1,0 +1,236 @@
+{
+  "tools": [
+    {
+      "name": "compact",
+      "description": "Compact this conversation now. Call it at a boundary of your work, when what came before is no longer needed, for example before starting the next unit of a plan.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "result_view",
+      "description": "Read lines of a stored tool output. `lines` is a range such as \"61-120\" (at most 400 lines per call; default \"1-400\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "result_search",
+      "description": "Search a stored tool output with a Rust regex. Returns at most 50 matches, each with its line number and one line of context.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "pattern"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "result_tree",
+      "description": "Outline of a stored tool output: JSON keys to depth 3 with array lengths, the files of a diff, the directories of a tree, the headings of text; nothing for a log.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "work_begin",
+      "description": "Record the unit of work you are starting: its id, its round, the one command that proves it done and the files it may change. Call it once, first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "type": "string"
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "check": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64
+          }
+        },
+        "required": [
+          "unit",
+          "round"
+        ]
+      }
+    },
+    {
+      "name": "work_verdict",
+      "description": "Lead only. Record your verdict on a unit of work and round after its subagent has stopped: keep, discard or rework, with your findings. On keep, give `head` (the commit you judged) and `dispositions` (an empty list when the review had no findings): one entry for each review finding, fixed with its commit, rejected with its reason, or recorded with its DDR id; in one checkout, also give `base`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "type": "string"
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "discard",
+              "rework"
+            ]
+          },
+          "findings": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{7,64}$"
+          },
+          "base": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{7,64}$"
+          },
+          "dispositions": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "properties": {
+                "finding": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "class": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "acceptance",
+                    "security",
+                    "irreversible",
+                    "contract",
+                    "spec",
+                    "rule"
+                  ]
+                },
+                "disposition": {
+                  "type": "string",
+                  "enum": [
+                    "fixed",
+                    "rejected",
+                    "recorded"
+                  ]
+                },
+                "commit": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{7,64}$"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "record": {
+                  "type": "string",
+                  "pattern": "^DDR-[0-9A-HJKMNP-TV-Z]{26}$"
+                }
+              },
+              "required": [
+                "finding",
+                "class",
+                "disposition"
+              ]
+            }
+          }
+        },
+        "required": [
+          "unit",
+          "round",
+          "verdict"
+        ]
+      }
+    },
+    {
+      "name": "mail_send",
+      "description": "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. zygo cannot wake you; you get mail before your turn ends and at your next prompt.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mail_read",
+      "description": "Read your new mail, oldest first: at most max messages (default 10). The messages returned are marked read. zygo cannot wake you; you get mail before your turn ends and at your next prompt.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "max": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mail_list",
+      "description": "Show the count and the subjects of your unread mail, and the current members of this workspace, without marking anything read. zygo cannot wake you; you get mail before your turn ends and at your next prompt.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  ]
+}

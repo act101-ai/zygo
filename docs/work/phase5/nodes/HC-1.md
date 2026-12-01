@@ -39,7 +39,7 @@ Parent: c3b32a4a15b0eb990e62d6f0c04c7317b4be3507
 
 ### Steps
 
-- [ ] 1. Create `crates/zygo-mcp/tests/session_kinds/mod.rs`. First line: `#![allow(dead_code)]` (a later test target uses a part of the module). Imports: `std::path::{Path, PathBuf}`, `zygo_config::Features`, `zygo_core::paths::Paths`, `zygo_core::session_dir::SessionDir`, `zygo_core::session_view::{Member, SessionView, ViewWorkspace}`, `zygo_core::Agent`. Items:
+- [x] 1. Create `crates/zygo-mcp/tests/session_kinds/mod.rs`. First line: `#![allow(dead_code)]` (a later test target uses a part of the module). Imports: `std::path::{Path, PathBuf}`, `zygo_config::Features`, `zygo_core::paths::Paths`, `zygo_core::session_dir::SessionDir`, `zygo_core::session_view::{Member, SessionView, ViewWorkspace}`, `zygo_core::Agent`. Items:
 
   ```rust
   pub const KINDS: [&str; 9] = [
@@ -88,7 +88,7 @@ Parent: c3b32a4a15b0eb990e62d6f0c04c7317b4be3507
 
   Result: the file exists. It compiles in step 3.
 
-- [ ] 2. Create `crates/zygo-mcp/tests/tools_list_golden.rs` with `mod session_kinds;` and the two tests of the compare logic. `problems` is a stub at this step: its body is `Vec::new()`.
+- [x] 2. Create `crates/zygo-mcp/tests/tools_list_golden.rs` with `mod session_kinds;` and the two tests of the compare logic. `problems` is a stub at this step: its body is `Vec::new()`.
 
   ```rust
   /// The faults of the stored files under `root` against `got`, one line for each fault. `bless` writes each named
@@ -150,9 +150,9 @@ Parent: c3b32a4a15b0eb990e62d6f0c04c7317b4be3507
 
   These two tests read no environment variable and no file of the repository.
 
-- [ ] 3. Red step for the compare logic. Run `cargo test --locked -p zygo-mcp --test tools_list_golden`. Pass means: the target compiles, and `a_changed_byte_fails_the_compare` fails at its first `assert_eq!` (left `0`, right `18`). `bless_writes_the_golden_again` fails too (no file).
+- [x] 3. Red step for the compare logic. Run `cargo test --locked -p zygo-mcp --test tools_list_golden`. Pass means: the target compiles, and `a_changed_byte_fails_the_compare` fails at its first `assert_eq!` (left `0`, right `18`). `bless_writes_the_golden_again` fails too (no file).
 
-- [ ] 4. Write the body of `problems` and the helpers, in `tools_list_golden.rs`:
+- [x] 4. Write the body of `problems` and the helpers, in `tools_list_golden.rs`:
   - `problems`: for each `(agent, kind, text)` of `got`, in order, the file is `root.join(agent.as_str()).join(format!("{kind}.json"))` and its name in a line is `format!("{agent}/{kind}.json")`. With `bless`: create the parent directory and write `text` (no line for this file). Without `bless`: the file cannot be read → `"<name>: missing"`; `std::fs::read` bytes differ from `text.as_bytes()` → `"<name>: differs from the tools/list result"`. Then walk `root` to each depth (a `root` that does not exist has no entry). For each file whose path below `root`, with the parts joined by `/`, is not a name of `got`: `"<path>: no client and kind names this file"`. These lines come after the others, sorted.
   - The one place that sets the environment:
 
@@ -189,7 +189,7 @@ Parent: c3b32a4a15b0eb990e62d6f0c04c7317b4be3507
 
   Run `cargo test --locked -p zygo-mcp --test tools_list_golden`. Pass means: `2 passed; 0 failed`.
 
-- [ ] 5. Add the third test and its name table to `tools_list_golden.rs`. The table is the hand check of the gates (see "Facts"); `compact` is removed for a client whose `lists_compact_tool` is false.
+- [x] 5. Add the third test and its name table to `tools_list_golden.rs`. The table is the hand check of the gates (see "Facts"); `compact` is removed for a client whose `lists_compact_tool` is false.
 
   ```rust
   const NAMES: [(&str, &[&str]); 9] = [
@@ -237,11 +237,11 @@ Parent: c3b32a4a15b0eb990e62d6f0c04c7317b4be3507
   }
   ```
 
-- [ ] 6. Red step for the stored files. Run `cargo test --locked -p zygo-mcp --test tools_list_golden`. Pass means: `tools_list_matches_the_goldens` fails with 18 lines that end in `: missing`, from `claude-code/no-session.json` to `opencode/member-no-mail.json`; the two other tests pass; `crates/zygo-mcp/tests/golden` does not exist.
+- [x] 6. Red step for the stored files. Run `cargo test --locked -p zygo-mcp --test tools_list_golden`. Pass means: `tools_list_matches_the_goldens` fails with 18 lines that end in `: missing`, from `claude-code/no-session.json` to `opencode/member-no-mail.json`; the two other tests pass; `crates/zygo-mcp/tests/golden` does not exist.
 
-- [ ] 7. Write the stored files one time: `ZYGO_BLESS=1 cargo test --locked -p zygo-mcp --test tools_list_golden`. Pass means: `3 passed`, and `find crates/zygo-mcp/tests/golden/tools_list -type f | sort` prints the 18 paths of the contract's **Files:** line and no other path.
+- [x] 7. Write the stored files one time: `ZYGO_BLESS=1 cargo test --locked -p zygo-mcp --test tools_list_golden`. Pass means: `3 passed`, and `find crates/zygo-mcp/tests/golden/tools_list -type f | sort` prints the 18 paths of the contract's **Files:** line and no other path.
 
-- [ ] 8. Check each stored file against the gates before the commit (premise 3). The name table of step 5 already passed in step 7. Then read the files:
+- [x] 8. Check each stored file against the gates before the commit (premise 3). The name table of step 5 already passed in step 7. Then read the files:
   - `claude-code/member.json`: 10 tools in the order of `build_with`; each tool has the keys `name`, `description`, `inputSchema` in that order; each description equals its constant in `crates/zygo-mcp/src/tools/`.
   - `opencode/no-session.json` is exactly `{` newline `  "tools": []` newline `}` newline.
   - `cmp crates/zygo-mcp/tests/golden/tools_list/opencode/member.json crates/zygo-mcp/tests/golden/tools_list/opencode/member-no-compact_tool.json` → exit 0 (OpenCode lists no `compact`).
@@ -250,22 +250,22 @@ Parent: c3b32a4a15b0eb990e62d6f0c04c7317b4be3507
 
   A file that does not agree: stop and report (premise 3); do not change a source file and do not edit a golden by hand.
 
-- [ ] 9. Check for a machine value (premise 1). `grep -rnE '/home/|/tmp/|/Users/|/var/|[0-9]+\.[0-9]+\.[0-9]+' crates/zygo-mcp/tests/golden/tools_list` → no line, exit 1.
+- [x] 9. Check for a machine value (premise 1). `grep -rnE '/home/|/tmp/|/Users/|/var/|[0-9]+\.[0-9]+\.[0-9]+' crates/zygo-mcp/tests/golden/tools_list` → no line, exit 1.
 
-- [ ] 10. Compare without bless, two times (each run has a new temp root): `cargo test --locked -p zygo-mcp --test tools_list_golden` → `3 passed; 0 failed` each time, and `git status --short crates/zygo-mcp/tests/golden` shows the same 18 files with no change between the runs.
+- [x] 10. Compare without bless, two times (each run has a new temp root): `cargo test --locked -p zygo-mcp --test tools_list_golden` → `3 passed; 0 failed` each time, and `git status --short crates/zygo-mcp/tests/golden` shows the same 18 files with no change between the runs.
 
-- [ ] 11. Red step on a real file. `git add crates/zygo-mcp/tests`. Change one byte of `crates/zygo-mcp/tests/golden/tools_list/claude-code/direct.json` in an editor. Run the command of step 10 → `tools_list_matches_the_goldens` fails with the one line `claude-code/direct.json: differs from the tools/list result`. Copy `plain.json` to `crates/zygo-mcp/tests/golden/tools_list/opencode/extra.json` and run again → a second line `opencode/extra.json: no client and kind names this file`. Then `rm` the extra file and `git restore crates/zygo-mcp/tests/golden`; `git status --short` shows only added files and no unstaged change; the command of step 10 passes.
+- [x] 11. Red step on a real file. `git add crates/zygo-mcp/tests`. Change one byte of `crates/zygo-mcp/tests/golden/tools_list/claude-code/direct.json` in an editor. Run the command of step 10 → `tools_list_matches_the_goldens` fails with the one line `claude-code/direct.json: differs from the tools/list result`. Copy `plain.json` to `crates/zygo-mcp/tests/golden/tools_list/opencode/extra.json` and run again → a second line `opencode/extra.json: no client and kind names this file`. Then `rm` the extra file and `git restore crates/zygo-mcp/tests/golden`; `git status --short` shows only added files and no unstaged change; the command of step 10 passes.
 
-- [ ] 12. `git diff --name-only c3b32a4a15b0eb990e62d6f0c04c7317b4be3507` (after the commit: `git diff --name-only c3b32a4a15b0eb990e62d6f0c04c7317b4be3507 HEAD`) → only `docs/work/phase5/nodes/HC-1.md` and the 20 paths of the contract's **Files:** line; no path under `crates/*/src`; no `Cargo.toml`, no `Cargo.lock`.
+- [x] 12. `git diff --name-only c3b32a4a15b0eb990e62d6f0c04c7317b4be3507` (after the commit: `git diff --name-only c3b32a4a15b0eb990e62d6f0c04c7317b4be3507 HEAD`) → only `docs/work/phase5/nodes/HC-1.md` and the 20 paths of the contract's **Files:** line; no path under `crates/*/src`; no `Cargo.toml`, no `Cargo.lock`.
 
-- [ ] 13. `cargo fmt --all --check` → exit 0.
+- [x] 13. `cargo fmt --all --check` → exit 0.
 
-- [ ] 14. Acceptance: `cargo test --locked -p zygo-mcp --test tools_list_golden` → the output names `tools_list_matches_the_goldens`, `a_changed_byte_fails_the_compare` and `bless_writes_the_golden_again`, each `ok`, and `test result: ok. 3 passed; 0 failed`. A result with `0 passed` is a fail.
+- [x] 14. Acceptance: `cargo test --locked -p zygo-mcp --test tools_list_golden` → the output names `tools_list_matches_the_goldens`, `a_changed_byte_fails_the_compare` and `bless_writes_the_golden_again`, each `ok`, and `test result: ok. 3 passed; 0 failed`. A result with `0 passed` is a fail.
 
-- [ ] 15. `cargo test -p zygo-mcp --locked` → zero failures (the existing targets `mcp_server`, `mail_tools`, `mail_remote`, `readbacks`, `work_verdict`, `client_tools` are not changed).
+- [x] 15. `cargo test -p zygo-mcp --locked` → zero failures (the existing targets `mcp_server`, `mail_tools`, `mail_remote`, `readbacks`, `work_verdict`, `client_tools` are not changed).
 
-- [ ] 16. `cargo test -p zygo-scan --test forbidden_content` → zero failures.
+- [x] 16. `cargo test -p zygo-scan --test forbidden_content` → zero failures.
 
-- [ ] 17. `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`. The new target reads only files under `crates/zygo-mcp/` (its own `tests/golden/tools_list/`, through `CARGO_MANIFEST_DIR` with no `../`), so `scripts/ci/scope.py` gets no entry and is not changed.
+- [x] 17. `python3 -m unittest discover -s scripts/ci -p '*_test.py'` → `OK`. The new target reads only files under `crates/zygo-mcp/` (its own `tests/golden/tools_list/`, through `CARGO_MANIFEST_DIR` with no `../`), so `scripts/ci/scope.py` gets no entry and is not changed.
 
-- [ ] 18. Commit, then `sh scripts/check-test-edits.sh c3b32a4a15b0eb990e62d6f0c04c7317b4be3507 docs/work/phase5/nodes/HC-1.md` → exit 0 (each test file and each golden of the node is new; the parent has none of them). If the check prints an offence, add a `## Test logic edits` section to this file with each entry copied from the output of the check, commit, and run the check again.
+- [x] 18. Commit, then `sh scripts/check-test-edits.sh c3b32a4a15b0eb990e62d6f0c04c7317b4be3507 docs/work/phase5/nodes/HC-1.md` → exit 0 (each test file and each golden of the node is new; the parent has none of them). If the check prints an offence, add a `## Test logic edits` section to this file with each entry copied from the output of the check, commit, and run the check again.
