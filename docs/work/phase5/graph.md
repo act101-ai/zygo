@@ -277,11 +277,11 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| LQ-1 | Lead edit base: `lead-edit-base.json`, and the guard takes the base from the count | — | IN-PROGRESS | judgment | P5-41; .worktrees/phase5/LQ-1; phase-5--LQ-1 |
+| LQ-1 | Lead edit base: `lead-edit-base.json`, and the guard takes the base from the count | — | DONE | judgment | P5-41; #337, 1dc64877; Acceptance 4 and 10 `lead_base_` tests passed, 0 failed |
 | EN-1 | Enlistment base: `Store::live_direct`, the sweep as a function, the tests of E§11 steps 1 to 3 | — | IN-PROGRESS | implementation | P5-40; .worktrees/phase5/EN-1; phase-5--EN-1 |
 | WS-1 | Pane line: `zygo ws run` says that the pane is now a shell of a workspace | — | DONE | implementation | P5-42; #338, dfb7e487; `cargo test -p zygo --locked` 0 failed, 6 `pane_line_` tests |
 | WS-3 | Premises PW18 and PW19: measurement of a tmux server started through `systemd-run`, and its record | — | IN-PROGRESS | implementation | P5-43; .worktrees/phase5/WS-3; phase-5--WS-3 |
-| HC-1 | `tools/list` golden files for each client and each session kind (18 files), with the session kind helper | — | TODO | judgment | P5-29 |
+| HC-1 | `tools/list` golden files for each client and each session kind (18 files), with the session kind helper | — | IN-PROGRESS | judgment | P5-29; .worktrees/phase5/HC-1; phase-5--HC-1 |
 | HC-2 | Claude Code hook wiring golden files: member, work units off, not lead, with the launch kind helper | — | TODO | judgment | P5-29 |
 | HC-3 | Golden files of the embedded plugin files | — | TODO | judgment | P5-29 |
 | HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | TODO | judgment | P5-29 |
