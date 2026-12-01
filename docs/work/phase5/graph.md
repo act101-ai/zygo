@@ -285,10 +285,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | HC-2 | Claude Code hook wiring golden files: member, work units off, not lead, with the launch kind helper | — | DONE | judgment | P5-29; #342, f74577ae; Acceptance 70 passed, 0 failed, 2 ignored |
 | HC-3 | Golden files of the embedded plugin files | — | DONE | judgment | P5-29; #343, f2061e51; Acceptance 3 passed, 0 failed |
 | HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | DONE | judgment | P5-29; #344, a55c53fa; Acceptance 4 passed, 0 failed |
-| HC-5 | Shared table check `zygo_core::registry::table_faults`; the adapter table and the shim table call it | — | IN-PROGRESS | judgment | P5-25; .worktrees/phase5/HC-5; phase-5--HC-5 |
+| HC-5 | Shared table check `zygo_core::registry::table_faults`; the adapter table and the shim table call it | — | DONE | judgment | P5-25; #345, 6d15c58b; Acceptance 4+4+2 passed, 0 failed |
 | OC-1 | OpenCode 2 premise run: PV1 to PV8 and the three probes of V§11, recorded in `fixtures/opencode-v2/result.json` | WS-3 | IN-PROGRESS | judgment | P5-34, P5-35, P5-37; .worktrees/phase5/OC-1; phase-5--OC-1 |
 | SL-9 | Plan reader in `zygo-work`: bounded read of `graph.md` and `history.md`, the derived values, the plan selection | — | IN-PROGRESS | judgment | P5-6; .worktrees/phase5/SL-9; phase-5--SL-9 |
-| EN-5 | Mail to a direct member: the tool text, the tests of the wake and the send report (E§11 step 7) | HC-1 | TODO | implementation | P5-40 |
+| EN-5 | Mail to a direct member: the tool text, the tests of the wake and the send report (E§11 step 7) | HC-1 | IN-PROGRESS | implementation | P5-40; .worktrees/phase5/EN-5; phase-5--EN-5 |
 | EN-6 | The mail sync guard of an enlisted state: the remote-send line, the tests of E§11 step 9 | — | TODO | implementation | P5-40 |
 | HC-10 | Usage store table `tool_calls`: schema, insert, prune, read of the call figures | — | TODO | judgment | P5-27 |
 | FM-18 | Work-item source registry `SOURCES` | — | TODO | mechanical | P5-22 |

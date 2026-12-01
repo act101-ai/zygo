@@ -91,3 +91,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - low (HC-4 review): `crates/zygo/tests/help_golden.rs` checks the version with a substring test on the whole text; a line-anchored check finds the version only where clap prints it.
 - low (WS-3): the Produces and Premises lines of `docs/work/phase5/nodes/WS-3.md` still give the old PW19 row form.
 - low (OC-1 plan): D11 puts the record of a premise that was not run in `docs/live-checks.md`; OC-1 records it in `fixtures/opencode-v2/result.json` only (Files line).
+- low (SL-9 plan): the `work-graph` source in `sources.rs` does not move to the new plan reader; `sources.rs` is not on the SL-9 Files line.
