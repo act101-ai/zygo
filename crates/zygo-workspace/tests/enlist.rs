@@ -100,6 +100,7 @@ fn send(p: &Paths, store: &Store, from: Option<&str>, to: &str, subject: &str) {
 
 #[test] // E AU3, E AU4: no state: the state is created with no tmux session, and the member has no pane
 fn enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check() {
+    assert_eq!((enlist::LOCK_WAIT, enlist::WAIT), (Duration::from_secs(5), Duration::from_secs(2)));
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -543,4 +544,127 @@ fn enlist_up_refuses_a_pane_name_that_a_live_direct_member_holds() {
     let mut ws2 = ws.clone();
     ws2.members.get_mut(&a.key).unwrap().direct = false;
     assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws2, &names(&["lead"])), None);
+}
+
+#[test] // the guard of `join`: with `mail/lock` not taken there is no sweep, and no stale record gives its key
+fn enlist_join_does_not_take_a_stale_key_while_mail_lock_is_held() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let a = join(&p, &root, SID); // no session folder: the launcher is not live
+    let store = Store::open(&p, &a.ws_id);
+    send(&p, &store, None, "app", "kept");
+    let before = store.read().unwrap().unwrap().members[&a.key].clone();
+    let lock = fs::OpenOptions::new().read(true).write(true).open(store.dir().join("mail/lock")).unwrap();
+    fs4::FileExt::try_lock(&lock).unwrap();
+    let (_l2, _l3) = (live_session(&p, SID2), live_session(&p, SID3));
+    let co = checkout(&root, std::time::Instant::now() + S5).unwrap();
+    // The bound of `mail/lock` is zero, so the join does not wait for the held lock.
+    let b = enlist::join_within(&p, &co.top, &co.common_dir, SID2, agent(), None, S5, KEEP, Duration::ZERO).unwrap();
+    assert_ne!(b.key, a.key);
+    assert_eq!(b.name.as_deref(), Some("app-2"));
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.len(), 2);
+    // No sweep: the stale record is as it was.
+    assert_eq!(ws.members[&a.key], before);
+    // `--name` with the name of the stale record is refused, as today.
+    assert!(matches!(
+        enlist::join_within(&p, &co.top, &co.common_dir, SID3, agent(), Some("app"), S5, KEEP, Duration::ZERO),
+        Err(JoinError::NameHeld(_))
+    ));
+    drop(lock);
+    // With `mail/lock` free, the next join takes the key and the name of the stale record.
+    let c = join(&p, &root, SID3);
+    assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some("app")));
+}
+
+const WS: &str = "0123456789abcdef";
+/// Unix seconds: the time of the oldest message of the sweep tests.
+const T0: u64 = 1_700_000_000;
+
+/// A state `app` (phase `down`, no pane) with these member records.
+fn state(p: &Paths, members: &[(&str, MemberRecord)]) -> Store {
+    let store = Store::open(p, WS);
+    store
+        .update(S5, &mut |ws| {
+            ws.name = "app".into();
+            ws.tmux_session = "zygo-app".into();
+            ws.members = members.iter().map(|(k, m)| (k.to_string(), m.clone())).collect();
+            Ok(())
+        })
+        .unwrap();
+    store
+}
+
+/// The record of a direct member `name` of the zygo session `session`, state `running`.
+fn direct(session: &str, name: &str) -> MemberRecord {
+    let mut m = MemberRecord::new(agent());
+    m.direct = true;
+    m.state = MemberState::Running;
+    m.zygo_session = Some(session.into());
+    m.name = Some(name.into());
+    m
+}
+
+/// One message to `to`, sent at the unix second `at`.
+fn post(p: &Paths, store: &Store, to: &str, at: u64) {
+    let ws = store.read().unwrap().unwrap();
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
+    let r = mail::send(p, &ws, None, to, "s", "the body", &zygo_config::MailConfig::default(), at).unwrap();
+    assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
+}
+
+#[test] // E§5.6: "older than keep" is by the time of the file name; a record with no maildir has no unread mail
+fn enlist_sweep_removes_a_stale_record_whose_unread_mail_is_older_than_keep() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    // No session folder: each launcher is not live.
+    let store = state(&p, &[("kaaaaaaab", direct(SID, "old")), ("kaaaaaaac", direct(SID2, "edge")), ("kaaaaaaad", direct(SID3, "none"))]);
+    post(&p, &store, "old", T0); // age at the sweep: keep + 1 s
+    post(&p, &store, "edge", T0 + 1); // age at the sweep: keep, which is not older
+    let md = mail_dir(&p, WS);
+    let now = T0 + KEEP.as_secs() + 1;
+    assert_eq!(enlist::sweep(&store, &p.sessions_dir, KEEP, now, S5), ["kaaaaaaab", "kaaaaaaad"]);
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.keys().map(String::as_str).collect::<Vec<_>>(), ["kaaaaaaac"]);
+    assert_eq!(ws.members["kaaaaaaac"].state, MemberState::Ended);
+    assert!(!md.join("kaaaaaaab").exists());
+    assert_eq!(mail_store::unread(&md, "kaaaaaaac").unwrap(), 1);
+    // A second sweep at the same time removes nothing.
+    assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, now, S5).is_empty());
+    assert_eq!(store.read().unwrap().unwrap(), ws);
+}
+
+#[test] // E§5.6: never a pane member record, never a record whose launcher is live; no state: nothing is made
+fn enlist_sweep_does_not_change_pane_members_or_live_direct_members() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let _live = live_session(&p, SID);
+    let mut pane = MemberRecord::new(agent()); // a pane member record, launcher not live, no mail
+    pane.state = MemberState::Resumable;
+    pane.zygo_session = Some(SID2.into());
+    pane.name = Some("lead".into());
+    let store = state(&p, &[(PANE, pane), ("kaaaaaaab", direct(SID, "app"))]);
+    let before = store.read().unwrap().unwrap();
+    assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, S5).is_empty());
+    assert_eq!(store.read().unwrap().unwrap(), before);
+    let none = Store::open(&p, "fedcba9876543210");
+    assert!(enlist::sweep(&none, &p.sessions_dir, KEEP, T0, S5).is_empty());
+    assert!(!none.dir().exists());
+}
+
+#[test] // E§5.6: a `mail/lock` that is not taken skips the sweep. The bound is zero, so the test waits for nothing.
+fn enlist_sweep_does_nothing_while_mail_lock_is_held() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let store = state(&p, &[("kaaaaaaab", direct(SID, "app"))]); // not live, no mail
+    let before = store.read().unwrap().unwrap();
+    fs::create_dir_all(store.dir().join("mail")).unwrap();
+    let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(store.dir().join("mail/lock")).unwrap();
+    fs4::FileExt::try_lock(&lock).unwrap();
+    assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, Duration::ZERO).is_empty());
+    assert_eq!(store.read().unwrap().unwrap(), before);
+    drop(lock);
+    assert_eq!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, Duration::ZERO), ["kaaaaaaab"]);
+    assert!(store.read().unwrap().unwrap().members.is_empty());
 }

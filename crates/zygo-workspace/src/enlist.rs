@@ -29,8 +29,11 @@ use crate::up::find_checkout;
 /// The longest member name (M§6).
 const NAME_MAX: usize = 32;
 
-/// The wait for `lock` of the join and leave writes, and for `mail/lock` held exclusive (E§5.5, E§5.6).
+/// The wait for `mail/lock` held exclusive (E§5.5, E§5.6), and for `lock` of the leave write.
 pub const WAIT: Duration = Duration::from_secs(2);
+
+/// The wait for `lock` of the join write (E§5.2: 5 s, as for launchers).
+pub const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// The line of a `--name` launch outside a git repository (E§8).
 pub const NAME_NEEDS_REPO: &str = "zygo: --name needs a git repository; nothing started";
@@ -111,9 +114,59 @@ fn no_unread(paths: &Paths, ws_id: &str, key: &str) -> bool {
     matches!(mail_store::unread(&mail_dir(paths, ws_id), key), Ok(0))
 }
 
+/// The sweep rule (E§5.6) on `ws`, for a caller that holds `mail/lock` exclusive and `lock`. A stale record is the
+/// record of a direct member whose launcher is not live. The unread messages of a stale record that are older than
+/// `keep` at `at` (the ULID time of the file name, no file is opened) are deleted; then a stale record with no unread
+/// mail is removed from `ws`, and each other stale record is set to `ended`. A pane member record and a record whose
+/// launcher is live do not change. Returns the removed keys, in key order: the caller removes their maildirs
+/// (`remove_maildir_held`) after its write.
+fn sweep_held(store: &Store, ws: &mut Workspace, keep: Duration, at: SystemTime) -> Vec<String> {
+    let mail = store.dir().join("mail");
+    let live = store.live_direct(ws);
+    let stale: Vec<String> = ws.members.iter().filter(|(k, m)| m.direct && !live.contains(*k)).map(|(k, _)| k.clone()).collect();
+    let mut gone = Vec::new();
+    for k in stale {
+        // Mail older than `[mail] keep` is not handed to a later session: it goes first.
+        let _ = mail_store::drop_unread_older(&mail, &k, keep, at);
+        // An error of the read counts as mail, so nothing is removed.
+        if matches!(mail_store::unread(&mail, &k), Ok(0)) {
+            ws.members.remove(&k);
+            gone.push(k);
+        } else if let Some(m) = ws.members.get_mut(&k) {
+            m.state = MemberState::Ended;
+        }
+    }
+    gone
+}
+
+/// The sweep of stale records (E§5.6; the rule: `sweep_held`), under `mail/lock` held exclusive and then `lock` (each
+/// at most `bound`), at `now` (unix seconds). Returns the removed keys, in key order; their maildirs are removed after
+/// the write. With `mail/lock` not taken, with `lock` not taken, or with no state, it changes nothing and returns none.
+/// `Store` holds the sessions directory of its `Paths`, so `sessions_dir` is not read (the signature is of E§11).
+pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, bound: Duration) -> Vec<String> {
+    with_exclusive(store, bound, |mail_held| {
+        if !mail_held {
+            return Vec::new();
+        }
+        let at = UNIX_EPOCH + Duration::from_secs(now);
+        let mut gone: Vec<String> = Vec::new();
+        let written = store.update_existing(bound, &mut |ws| {
+            gone = sweep_held(store, ws, keep, at);
+            Ok(())
+        });
+        if !matches!(written, Ok(Some(_))) {
+            return Vec::new();
+        }
+        for k in &gone {
+            let _ = remove_maildir_held(store, k);
+        }
+        gone
+    })
+}
+
 /// Makes the zygo session `session` (client `kind`) a direct member of the workspace of `common_dir`, the canonical
 /// git common dir of the checkout whose top level is `top` (E§5). `name` is the `--name` of the launch. Under
-/// `mail/lock` held exclusive and then `lock` (each at most [`WAIT`]), in one write:
+/// `mail/lock` held exclusive (at most [`WAIT`]) and then `lock` (at most [`LOCK_WAIT`]), in one write:
 ///
 /// - no state: the state is created (see the module text); the name and the main worktree come from one `git worktree
 ///   list` at `top`, bounded by `git_bound`;
@@ -139,6 +192,22 @@ pub fn join(
     git_bound: Duration,
     keep: Duration,
 ) -> Result<Enlisted, JoinError> {
+    join_within(paths, top, common_dir, session, kind, name, git_bound, keep, WAIT)
+}
+
+/// [`join`] with the bound of `mail/lock` given (`join` gives [`WAIT`]). A test that holds `mail/lock` gives zero, so
+/// it waits for nothing.
+pub fn join_within(
+    paths: &Paths,
+    top: &Path,
+    common_dir: &Path,
+    session: &str,
+    kind: Agent,
+    name: Option<&str>,
+    git_bound: Duration,
+    keep: Duration,
+    mail_wait: Duration,
+) -> Result<Enlisted, JoinError> {
     let failed = |t: String| JoinError::Failed(t);
     if !valid_session_id(session) {
         return Err(failed("invalid session id".into()));
@@ -156,11 +225,11 @@ pub fn join(
         }
     };
     let folder = top.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-    with_exclusive(&store, WAIT, |mail_held| {
+    with_exclusive(&store, mail_wait, |mail_held| {
         let mut out = None;
         let mut held_line = None;
         let mut gone: Vec<String> = Vec::new();
-        let written = store.update(WAIT, &mut |ws: &mut Workspace| {
+        let written = store.update(LOCK_WAIT, &mut |ws: &mut Workspace| {
             gone.clear();
             if ws.name.is_empty() {
                 let Some((name, common_dir, main_root)) = &fresh else { bail!("no workspace state for {id}") };
@@ -172,18 +241,7 @@ pub fn join(
                 ws.auto_enlisted = true;
             }
             if mail_held {
-                let stale: Vec<String> =
-                    ws.members.iter().filter(|(_, m)| m.direct && store.live_session(m).is_none()).map(|(k, _)| k.clone()).collect();
-                for k in stale {
-                    // Mail older than `[mail] keep` is not handed to a later session: it goes first.
-                    let _ = mail_store::drop_unread_older(&mail_dir(paths, &id), &k, keep, SystemTime::now());
-                    if no_unread(paths, &id, &k) {
-                        ws.members.remove(&k);
-                        gone.push(k);
-                    } else if let Some(m) = ws.members.get_mut(&k) {
-                        m.state = MemberState::Ended;
-                    }
-                }
+                gone = sweep_held(&store, ws, keep, SystemTime::now());
             }
             // The key of the stale record whose name this session takes, or none for a new key.
             let (taken_key, member_name) = match name {

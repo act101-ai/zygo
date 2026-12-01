@@ -334,7 +334,7 @@ fn enlist_choose_gives_no_name_after_99() {
 
 - [x] 13. Run `cargo test -p zygo-workspace --locked --test enlist`. Result: 18 passed, 0 failed, with no production change (the behavior is of pull request #324). A test that fails is a finding: stop and report it with the output; do not change an assertion and do not change `join` to make it pass.
 - [x] 14. Commit: `test(workspace): the test names of E§11 step 3 for the name choice and the new state`.
-- [ ] 15. In `docs/specs/2026-11-30-auto-enlistment-design.md`, add one row at the end of the "Change log" table. It goes into the commit of step 22, because it names `sweep`, which Task 4 makes.
+- [x] 15. In `docs/specs/2026-11-30-auto-enlistment-design.md`, add one row at the end of the "Change log" table. It goes into the commit of step 22, because it names `sweep`, which Task 4 makes.
 
 ```
 | 2026-12-01 | 11 step 3 | lead (work graph phase5, node EN-1) | The code has `member_slug`, `name_candidates` and `sweep`. It has no `choose` and no `new_state`: the name choice and the new state are inside `enlist::join` (pull request #324). The 15 tests of step 3 keep their names and state their behavior through `join` and `sweep`. |
@@ -342,13 +342,13 @@ fn enlist_choose_gives_no_name_after_99() {
 
 ### Task 4: the 5 s bound of `lock`, and the sweep as a function (E§5.2, E§5.6)
 
-- [ ] 16. In `enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check`, add as the first line of the body (E§5.2: the bound of `lock`; E§5.6: the bound of `mail/lock`):
+- [x] 16. In `enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check`, add as the first line of the body (E§5.2: the bound of `lock`; E§5.6: the bound of `mail/lock`):
 
 ```rust
     assert_eq!((enlist::LOCK_WAIT, enlist::WAIT), (Duration::from_secs(5), Duration::from_secs(2)));
 ```
 
-- [ ] 17. Add to `crates/zygo-workspace/tests/enlist.rs` the helpers, the 3 tests of `sweep` and the guard test of `join`. No wall clock: the time of each message and `now` are given, and each call that meets a held `mail/lock` has a zero bound. The guard test is an added test, not one of the 22 names:
+- [x] 17. Add to `crates/zygo-workspace/tests/enlist.rs` the helpers, the 3 tests of `sweep` and the guard test of `join`. No wall clock: the time of each message and `now` are given, and each call that meets a held `mail/lock` has a zero bound. The guard test is an added test, not one of the 22 names:
 
 ```rust
 #[test] // the guard of `join`: with `mail/lock` not taken there is no sweep, and no stale record gives its key
@@ -475,8 +475,8 @@ fn enlist_sweep_does_nothing_while_mail_lock_is_held() {
 }
 ```
 
-- [ ] 18. Run `cargo test -p zygo-workspace --locked --test enlist enlist_`. Result: it does not compile: no `LOCK_WAIT`, no `sweep` and no `join_within` in `enlist`.
-- [ ] 19. In `crates/zygo-workspace/src/enlist.rs`:
+- [x] 18. Run `cargo test -p zygo-workspace --locked --test enlist enlist_`. Result: it does not compile: no `LOCK_WAIT`, no `sweep` and no `join_within` in `enlist`.
+- [x] 19. In `crates/zygo-workspace/src/enlist.rs`:
   - Add `pub const LOCK_WAIT: Duration = Duration::from_secs(5);` with the doc line "The wait for `lock` of the join write (E§5.2: 5 s, as for launchers)." Change the doc line of `WAIT` to: "The wait for `mail/lock` held exclusive (E§5.5, E§5.6), and for `lock` of the leave write." `WAIT` stays 2 s.
   - Add the private core and `sweep`. The core is the block of `join` at lines 174-187; it takes no lock:
 
@@ -533,9 +533,9 @@ pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, boun
 
   - Add `pub fn join_within` with the signature of "Produces": it is the body of `join` of today with three changes: (a) `with_exclusive(&store, mail_wait, …)` in place of `with_exclusive(&store, WAIT, …)`; (b) the write is `store.update(LOCK_WAIT, …)`; (c) the `if mail_held { … }` block (lines 174-187) is `if mail_held { gone = sweep_held(&store, ws, keep, SystemTime::now()); }`. All the rest stays: `gone.clear()`, `holder` with `swept = mail_held`, the name choice, the record, the two error lines, and the `remove_maildir_held` loop after the write.
   - `join` keeps its signature and its doc text, and its body is `join_within(paths, top, common_dir, session, kind, name, git_bound, keep, WAIT)`. In the doc text, change only the bounds: `mail/lock` at most `WAIT`, `lock` at most `LOCK_WAIT`. The doc of `join_within`: "[`join`] with the bound of `mail/lock` given (`join` gives [`WAIT`]). A test that holds `mail/lock` gives zero, so it waits for nothing." `holder`, `leave` and `no_unread` do not change.
-- [ ] 20. Run `cargo test -p zygo-workspace --locked --test enlist`. Result: 22 passed, 0 failed. The 6 tests that keep their name of today (`enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout`, `enlist_join_keeps_an_existing_state`, `enlist_join_refuses_a_state_that_cannot_be_read`, `enlist_sync_for_workspace_is_unconfirmed_for_an_enlisted_state`, `enlist_old_mail_of_a_stale_record_is_not_handed_over`, `enlist_up_refuses_a_pane_name_that_a_live_direct_member_holds`) pass with no change of their text.
-- [ ] 21. Run `cargo test -p zygo-workspace -p zygo-launch -p zygo --locked --no-fail-fast`. Result: 0 failed. The callers of `join`, `leave` and `enlist::WAIT` (`crates/zygo-launch/src/launcher.rs:597`, `crates/zygo/src/cmd/mail.rs:474`, `crates/zygo/tests/auto_enlist.rs`) compile and pass with no change.
-- [ ] 22. Commit (code, tests and the spec row of step 15): `feat(workspace): enlist::sweep as a function and the 5 s bound of lock (E§5.2, E§5.6)`.
+- [x] 20. Run `cargo test -p zygo-workspace --locked --test enlist`. Result: 22 passed, 0 failed. The 6 tests that keep their name of today (`enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout`, `enlist_join_keeps_an_existing_state`, `enlist_join_refuses_a_state_that_cannot_be_read`, `enlist_sync_for_workspace_is_unconfirmed_for_an_enlisted_state`, `enlist_old_mail_of_a_stale_record_is_not_handed_over`, `enlist_up_refuses_a_pane_name_that_a_live_direct_member_holds`) pass with no change of their text.
+- [x] 21. Run `cargo test -p zygo-workspace -p zygo-launch -p zygo --locked --no-fail-fast`. Result: 0 failed. The callers of `join`, `leave` and `enlist::WAIT` (`crates/zygo-launch/src/launcher.rs:597`, `crates/zygo/src/cmd/mail.rs:474`, `crates/zygo/tests/auto_enlist.rs`) compile and pass with no change.
+- [x] 22. Commit (code, tests and the spec row of step 15): `feat(workspace): enlist::sweep as a function and the 5 s bound of lock (E§5.2, E§5.6)`.
 
 ### Task 5: the test-edit check and the last checks
 
