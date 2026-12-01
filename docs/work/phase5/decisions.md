@@ -6,7 +6,7 @@ Seven planners wrote the 103 node contracts, one planner for each fragment: HC (
 
 ## 1. Decisions of the lead and of the operator
 
-D1 to D18: lead, 2026-12-01. D19: operator, 2026-12-01.
+D1 to D18: lead, 2026-12-01. D19, D20 and D21: operator, 2026-12-01; in D21 the calls 2 to 8 are the lead's.
 
 - **D1 (lead, 2026-12-01).** The program directory is `docs/work/phase5/`. The goal: build all open Phase 5 rows for release 0.5.1. The authority: the specs that the fragments name (host contract, OpenCode 2, status line, feature modules, workspace slice, client model K§6.5, auto-enlistment, lead quick edit L§6.11, navigation plugin choice, plugin sources) and the roadmap.
 - **D2 (lead, 2026-12-01).** Run line: `parallel=3 · worktrees=.worktrees/phase5/ · disk-per-node=—`. `.worktrees/` is ignored at `.gitignore:2`.
@@ -27,6 +27,16 @@ D1 to D18: lead, 2026-12-01. D19: operator, 2026-12-01.
 - **D17 (lead, 2026-12-01).** An edge stays only for a consumed name or a shared file. FM-18 to FM-21 have no edge to HC-5. Where a planner left a shared file with no direction, the direction that blocks the fewest nodes and that respects the consumed names is chosen; short chains for each file, not one global chain.
 - **D18 (lead, 2026-12-01).** Capability comes from the fragments. A node that changes an interface that three or more other nodes consume, or that carries a security or data-loss risk, is `judgment`.
 - **D19 (operator, 2026-12-01).** The rename of the marketplace `act101-marketplace` to `act101` in the repositories `act101-ai/act101` and `act101-admin/act` is rolled back. The "Note to PS-D10" of the plugin sources spec is removed, and one line is in its place. PS-3 does not change `scripts/premises/live-doctor.sh` and has no premise about the new name. PS-D10 (the short style name `act101:structured-dialog` in the zygo config) stays.
+- **D20 (operator, 2026-12-01).** Navigation: act101 and act-lite are the two special plugins of one navigation slot and are equivalent inside zygo. By default zygo configures act101 when it is found, else it delivers act-lite and configures that. A profile can name one of them or neither. act101 only has more tools. The navigation plugin choice spec (NP§6.1) already states this; no node changes.
+- **D21 (operator, 2026-12-01).** "structured-dialog is critical to all of this." zygo delivers the output style structured-dialog and selects it by default in a Claude Code session; a profile can still set `output_style = "none"`; the plugin still needs one approval before its first delivery. The calls that give the decision its limits (call 1 is the operator's decision in the lead's words; calls 2 to 8 are the lead's, 2026-12-01):
+  1. (operator) With no `output_style` key in any layer, a Claude Code launch selects `act101:structured-dialog`, when that plugin is delivered. The plugin `act101:structured-dialog` is on by default. PS-D9 is the operator's decision for the default; its other parts stay.
+  2. (lead) The approval does not change: the files of the plugin are delivered only after `zygo plugins approve`. zygo never approves for the user. Before the approval: no style, and the launch prints the approval line of today for that plugin.
+  3. (lead) `"none"` is valid in a profile as before, and now also at `[plugins] output_style`. `zygo plugins disable act101:structured-dialog` also turns the default off: the plugin is not delivered, the default selects nothing, and no line is printed for it.
+  4. (lead) An explicit key that names another style wins over the default.
+  5. (lead) A failure on the default path never stops the launch: no style, and the plugin line of today. A line about the style itself is printed only when a key names the style; the default path adds no style line.
+  6. (lead) OpenCode: no change for an explicit key (one line, not applied). On the default path OpenCode prints no line about the style.
+  7. (lead) The mechanism is as small as possible: one special case for this plugin, no general feature for an external plugin in `default_on`. The author of the spec chose the mechanism (PS-D14).
+  8. (lead) The first launch on a machine where no sync ran follows the path of a default plugin of the built-in marketplace of today.
 
 ## 2. How the integrator applied the decisions
 
@@ -40,6 +50,10 @@ D1 to D18: lead, 2026-12-01. D19: operator, 2026-12-01.
 - **D17, D8.** The method: the nodes are put in graph order (dependency depth first, then the prefix order LQ, EN, NP, WS, HC, OC, UP, PS, SL, FM); for each shared file, each node that changes it depends on the node before it in that order, when no path exists. The table of section 3 gives each such edge. Generated files (`docs/conformance.md`, `docs/conformance.json`) stay in the Files lines, because a node that changes a registry or grade file must write them again.
 - **D18.** Raised to `judgment` for three or more consumers of the produced interface: HC-1, HC-2, HC-3, HC-4, HC-5, HC-8, HC-10, OC-1, OC-2, OC-9, UP-3, SL-5, SL-13, SL-14, FM-1, FM-4, FM-7. Raised for a security risk: LQ-1 and LQ-2 (the lead guard and its reset), WS-4 (a config value that becomes an argument of `systemd-run`), UP-7 (an answer from the network that is not trusted).
 - **D19.** The spec change is made. PS-3: the file `scripts/premises/live-doctor.sh`, the Spec clause and the premise about the marketplace name are removed. The coverage line and the doubt of the PS fragment on this point are not in this file.
+
+- **D20.** No change of a node or of a spec: NP§6.1 and NP-D1 to NP-D3 state the decision, and NP-1 and NP-2 build it.
+
+- **D21.** The plugin sources spec is changed (its change-log line of 2026-12-01 names the decision): PS-D9 is the operator's decision for the default; PS-D14 (author) is the mechanism; PS-D15 holds the lead's calls 2 to 6 and 8; PS-D16 (author) holds what `zygo doctor`, `zygo plugins list` and the installers do. PS-3 owns all of it: its Spec, Files, Produces, Acceptance and Premises lines are changed, and the acceptance items 28 to 35 of the spec are new. PS-1 and PS-2 build nothing new; the Spec line of PS-1 names the two normal paths of PS§6.10. The non-goal of the built-in `default_on` (PS§3) moved from PS-1 to PS-3 in the coverage table. New files in the Files line of PS-3: `crates/zygo-plugins/tests/builtin.rs` (shared with NP-2), `crates/zygo-plugins/tests/sync.rs` and `crates/zygo-plugins/tests/marketplace.rs` (shared with PS-1 and with nodes before it), `crates/zygo/tests/slash_parity.rs` (shared with LQ-2, SL-2, SL-7, SL-13, SL-16, FM-11, FM-13 and FM-31). The validator finds a dependency path for each pair with the edges that exist (PS-3 is late in each chain, and FM-31 depends on PS-3), so no edge is added and no edge is turned; the file `slash_parity.rs` is added to the row FM-31 / PS-3 of section 3. The acceptance script of PS-3 gets a third command, `sh scripts/pin-builtin-marketplace.sh --check`, which shows that the built-in approval data did not change. The graph header has one more global constraint for PS, and the review focus lines 80 and 85 are written again. The spec row PP1 of PS§11 and acceptance item 22 now follow D11; the doubt on this point is removed from section 7.
 
 ## 3. Edges that the integrator added or turned
 
@@ -123,7 +137,7 @@ One chain for each shared file, in graph order (D8, D17). Each line is an edge t
 | FM-24 | SL-12 | `crates/zygo-core/src/module/mod.rs`, `crates/zygo-core/tests/module.rs` |
 | FM-25 | SL-13 | `crates/zygo-core/src/module/base.rs` |
 | FM-31 | HC-12 | `crates/zygo-core/src/module/results.rs`, `crates/zygo-core/src/module/work_units.rs` |
-| FM-31 | PS-3 | `docs/conformance.json`, `docs/conformance.md`, `docs/conformance/capabilities.toml`, `docs/conformance/claude-code.toml`, `docs/conformance/opencode.toml` |
+| FM-31 | PS-3 | `docs/conformance.json`, `docs/conformance.md`, `docs/conformance/capabilities.toml`, `docs/conformance/claude-code.toml`, `docs/conformance/opencode.toml`, `crates/zygo/tests/slash_parity.rs` (D21) |
 | FM-32 | HC-13 | `docs/specs/2026-11-18-zygo-design.md` |
 
 Edges between two prefixes in the node table (REL-1 not counted): 85.
@@ -446,45 +460,46 @@ Enlistment (the parts that pull request #324 did not build) and the lead edit re
 | Spec part | Node |
 |---|---|
 | PS§1 intent; PS-G1, PS-G4 | PS-1 |
+| PS§1 the operator's second decision (the default style) | PS-3 |
 | PS-G2 | PS-2 |
 | PS-G3 | PS-3 |
-| PS§3 non-goals (nothing to build; each one is kept by the node of its part) | PS-1 (source forms, built-in `default_on`), PS-2 (`outputStyles`), PS-3 (no verb, no repository key, OpenCode) |
+| PS§3 non-goals (nothing to build; each one is kept by the node of its part) | PS-1 (source forms), PS-2 (`outputStyles`), PS-3 (no verb, no repository key, OpenCode; no change of the built-in `default_on` data, no pre-approval, no second default style) |
 | PS-C1, PS-C2, PS-C3, PS-C5, PS-C6 | PS-1 |
 | PS-C4 | PS-2, PS-3 |
 | PS§5 terms: relative source, external source, external plugin, external pin, source cache | PS-1 |
 | PS§5 terms: style file, style, forced style | PS-2 |
-| PS§5 term: style name; PS-D10 | PS-3 |
+| PS§5 terms: style name, default style plugin, style request; PS-D10 | PS-3 |
 | PS§6.1 the source forms | PS-1 |
 | PS§6.2 the external pin | PS-1 |
 | PS§6.3 fetch, check and store | PS-1 |
 | PS§6.4 trust: `external-file` | PS-1 |
 | PS§6.4 trust: `output-style` | PS-2 |
 | PS§6.5 the `output-styles/` part and its delivery | PS-2 |
-| PS§6.6 the selection | PS-3 |
+| PS§6.6 the selection: the keys, the style request, the default style plugin (on by default, the one approval, off), the cases | PS-3 |
 | PS§6.7 OpenCode | PS-3 (the line, the criterion); PS-2 (no style file in the session) |
 | PS§6.8 `zygo plugins sync`, `enable`, `approve`, `zygo marketplace add`, `update`, the `external` and `skipped` lines of `zygo plugin check` | PS-1 |
 | PS§6.8 `zygo plugins list` fields `styles:` and `source:`; the `output-style` items of `zygo plugin check` | PS-2 |
-| PS§6.8 `zygo plugins list` mark ` (selected)` and the not-applied line; `zygo doctor`; `zygo config check` | PS-3 |
-| PS§6.9 owners of state | PS-1 (rows 1 to 4), PS-3 (rows 5 to 7) |
-| PS§6.10 flows and hostile input | PS-1 (inputs 1 to 4, 7), PS-2 (input 5), PS-3 (inputs 6, 7) |
+| PS§6.8 `zygo plugins list` mark ` (selected)`, the status of the default style plugin and the not-applied line; `zygo doctor` (also the line for the default); `zygo config check` (`"none"` at the two paths) | PS-3 |
+| PS§6.9 owners of state | PS-1 (rows 1 to 4), PS-3 (rows 5 to 8) |
+| PS§6.10 flows and hostile input | PS-1 (the fetch and the store of each flow; inputs 1 to 4, 7), PS-2 (input 5), PS-3 (the flows of the default style: normal path, first launch, no network, no entry, update, turned off; inputs 6, 7) |
 | PS-D1, PS-D3, PS-D4, PS-D5, PS-D6, PS-D8, PS-D12 | PS-1 |
 | PS-D2, PS-D7 | PS-2 |
-| PS-D9 | PS-2 (a forced style is not delivered), PS-3 (the keys, the default, `outputStyle`) |
-| PS-D10, PS-D11 | PS-3 |
+| PS-D9 | PS-2 (a forced style is not delivered), PS-3 (the keys, the default style of the operator's decision D21, `outputStyle`) |
+| PS-D10, PS-D11, PS-D14, PS-D15, PS-D16 | PS-3 |
 | PS-D13 | PS-2 (no `outputStyles` key), PS-3 (no repository key, no verb) |
-| PS§8 alternatives (nothing to build) | PS-1 (items 1 to 5, 7), PS-2 (items 6, 8), PS-3 (items 9 to 12) |
+| PS§8 alternatives (nothing to build) | PS-1 (items 1 to 5, 7), PS-2 (items 6, 8), PS-3 (items 9 to 17) |
 | PS§10 left to the builder | PS-1 (items 1, 2), PS-2 (item 4), PS-3 (items 3, 5) |
 | Premise PP1 | PS-3 |
 | Premise PP2 | PS-3 |
 | PS§12: §15.1 "Layout" sentence 2, §15.1 "Pin", §15.3 first bullet, note N30 "skipped-source", §15.7 `:809` (external plugin) and `:810`, §15.8 `add` and `update`, A20, item 38 (external plugin), new item 39a | PS-1 |
 | PS§12: §15.1 "Layout" sentence 3, §15.3 "Claude Code", §15.3 `zygo plugins list` row format, §15.7 `:809` (`output-styles/`), item 38 (`output-styles/`) | PS-2 |
-| PS§12: §15.2 new bullet, §15.3 "OpenCode", the `zygo doctor` sentence, note N30 "not-applied output style", §11.1 shape, new item 40b, criterion A-11.3 with `docs/conformance.md` and `docs/conformance.json`, `docs/install.md` | PS-3 |
+| PS§12: §15.2 new bullet and the order, §15.7 "Pre-approved", §15.9, A8, §15.3 "OpenCode", the `zygo doctor` sentence, note N30 "not-applied output style", §11.1 shape, new item 40b, criterion A-11.3 with `docs/conformance.md` and `docs/conformance.json`, `docs/install.md` | PS-3 |
 | PS§13 items 1, 3 to 11 | PS-1 |
 | PS§13 item 2 | PS-1 (the store, the record, the source cache), PS-2 (the `source:` field of `zygo plugins list`) |
 | PS§13 items 12 to 15, 24 | PS-2 |
-| PS§13 items 16 to 23, 25 to 27 | PS-3 |
+| PS§13 items 16 to 23, 25 to 35 | PS-3 |
 | PS§13 "all items" (format, workspace tests, forbidden content) | PS-1, PS-2, PS-3 |
-| PS§14 risks | PS-1 (risks 2 to 5), PS-2 (risk 6), PS-3 (risks 1, 7); risk 8 is for the integrator |
+| PS§14 risks | PS-1 (risks 2 to 5), PS-2 (risk 6), PS-3 (risks 1, 7, 9, 10, 11); risk 8 is for the integrator |
 
 ### Status line (prefix SL)
 
@@ -754,7 +769,13 @@ Each choice that a planner made and that a spec did not fix. The prefix names th
 - The order PS-1 → PS-2 → PS-3 comes from the shared files and from item 24, which needs both the external sync and the style part.
 - No OpenCode node. OpenCode gets no style; the one line and the criterion are in PS-3.
 - The ` · source: ` field of `zygo plugins list` is in PS-2, not PS-1, so that PS-1 does not change `select.rs` and needs no order against P5-44.
-- The configured value is a field of `Selection`, not of the plugin request or of the launch context, so that `launcher.rs` and each test literal of the plugin request do not change.
+- The style request (`StyleRequest`: off, the default, or a style name) is a field of `Selection`, not of the plugin request or of the launch context, so that `launcher.rs` and each test literal of the plugin request do not change.
+- (D21) The default style plugin is on by default through one constant in `select.rs` (`DEFAULT_STYLE_PLUGIN`), which `selection` adds to `Selection.default_on` for an `act101` marketplace of the built-in layer. The built-in data `default_on`, the pin script and its writers do not change: the script would stop for an external name, and it would write a pre-approval for it. Each reader of `default_on` (the sync set, the status `default`, `disable`, the `(not synced)` row, the `zygo doctor` plugin lines) then works with no change.
+- (D21) The default selection and the default-on set are in PS-3, not in PS-1: PS-1 does not change `select.rs`, and the default has no meaning before the style list (PS-2) and the choice (PS-3) exist.
+- (D21) The default request is a value of its own (`StyleRequest::DefaultStyle`), not the short form as a configured text: the default path must print no style line, and only `style_name.rs` builds or parses a style name.
+- (D21) `zygo doctor` prints one line for the default (` (default)`), with the reasons of an explicit key: the launch prints no style line on the default path, so one command must say why the default style is not in effect. No line when the plugin is disabled.
+- (D21) The installers do not change and do not approve the plugin: `--yes` in a script is an approval that no person gave.
+- (D21) The tests of the default use a built-in table of the test with a local source (`load_with_builtin`), and the name filter `default_style_`.
 - The OpenCode line comes from `converted_delivery` in `adapter.rs`, not from the OpenCode adapter, so that no PS node needs an order against the OpenCode 2 rows.
 - The style name has its own file in `zygo-config` (`style_name.rs`), because `zygo config check` cannot use `zygo-plugins`, and one file holds the two forms of PS-D10.
 - The new launch tests go to a new target `crates/zygo-launch/tests/output_style.rs`, not to `opencode.rs`, which the OpenCode 2 rows write again.
@@ -823,7 +844,6 @@ From the integrator:
 - **OC-10 and a premise row with no 2.x fixture.** The contract now keeps the evidence file of that one row, because `scripts/check-premises.sh` needs one row with `verified` or `failed` for each id of its list. This is against "the fixture root holds the OpenCode 2.4.3 data only" for that one file. P5-33 is done, so the case is not expected.
 - **REL-1 with a `DROPPED` WS node.** Premise 2 leaves issue #28 open; the acceptance script expects the state `CLOSED`. The acceptance cannot pass then; the operator decides the stuck node at resume.
 - **The live parts of SL-PS1 and SL-PS2.** The live scripts need a stored login. The project rule forbids the owner's login for premise runs. An executor then applies the default (the outcome "cannot run"), and the row goes to `docs/live-checks.md`.
-- **The plugin sources spec, PS§11 row PP1,** still says "the row of `docs/premises.md` says `not measured`". The contract of PS-3 follows D11. The spec text was not changed, because the brief named only the change-log lines of D6, D10, D15 and the change of D19.
 - **Stacked pull requests.** The Phase 4 header had the operator's rule of 2026-11-25 for stacked pull requests. The Phase 5 roadmap (item 4) and `CLAUDE.md` do not name it; D3 gives one pull request for each node. The rule is not in the header.
 - **Review focus.** The header holds each line of the seven fragments. The lines were not put in one order of likelihood across the fragments.
 - **No acceptance command of a node was run.** The nodes build the tests that the commands name.
@@ -854,4 +874,5 @@ From the planners (still true):
 - NP, PS: each spec has the status "proposed"; the operator approved the row, not the text.
 - PS: PP1 is not measured by a run; PP2 comes from the keys that zygo writes.
 - PS: not traced in the code: the layer rule of `[plugins] output_style` in a team config; how `zygo marketplace update` asks for approvals; how a new spec and its ids are added to `scripts/check-premises.sh`.
+- PS (D21): until the user approves or disables `act101:structured-dialog`, each launch of each client prints its `code needs approval` line; a machine that cannot read the source repository prints `plugins: partial` and can lose up to 5 s at each launch; the entry has no `sha`, so the default style follows the head of the default branch of `act101-ai/structured-dialog` at the first sync of each machine (PS§14 risks 2, 9, 10).
 - PS: a full clone of a source repository has only the 5 s bound as a size limit; the base-spec line numbers of PS§12 are those of commit `a07a8439`.

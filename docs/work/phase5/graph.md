@@ -87,6 +87,7 @@ Plugin sources and output styles (prefix PS); spec: `docs/specs/2026-12-01-plugi
 - The store manifest keeps version 1; a new field is optional (PS-C5).
 - No CI test uses the network; a test puts a local git repository in the place of GitHub. The one network test has `#[ignore]` (PS-C6; item 24).
 - The texts of the lines in PS§6.1, PS§6.6, PS§6.7 and PS§6.8 are fixed by the spec; a node does not change a word.
+- zygo never approves a plugin for the user: no pre-approval of `act101:structured-dialog`, and no approval by a launch, a sync or an installer. The built-in marketplace data and the pin script do not change (PS-D14, PS-D15; operator, 2026-12-01, decision D21).
 - The two forms of the style name are written in PS-D10 (decided 2026-12-01). A node that needs them reads PS-D10; only `style_name.rs` parses a style name and makes the client value.
 - Each changed base-spec text gets the mark of PS§12.
 - All items of PS§13: `cargo fmt --all --check` passes; `cargo test --workspace --locked --no-fail-fast` and `cargo test -p zygo-scan --test forbidden_content` have zero failures.
@@ -215,12 +216,12 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 77. **Each form of the forced style**: the values `yes`, `True`, `"true"`; the keys `force_for_plugin`, `forceForPlugin` and a quoted key; a style file in a subfolder (PS§5; item 14). One missed form lets a plugin select itself. PS-2.
 78. **A plugin with the `plugin.json` key `outputStyles` has no styles** (PS§6.5; item 15). PS-2.
 79. **The digest of each existing fixture plugin does not change** (PS§6.4): `sh scripts/pin-builtin-marketplace.sh --check` passes with no edit of `crates/zygo-plugins/data/act101-approved.toml`. PS-2.
-80. **No `outputStyle` key with no config key**, so the user's own Claude Code setting applies (PS§6.6; item 17). PS-3.
+80. **The default style, and no `outputStyle` key in each other case.** With no config key, `outputStyle` is written only when `act101:structured-dialog` is delivered (approved) with exactly one style that is not forced. Before the approval: no `outputStyle`, the one `code needs approval` line, no `output style` line, and no approval that zygo wrote. The default path never stops a launch and never prints an `output style` line, also for OpenCode (PS§6.6, PS§6.7; items 17, 28, 29, 32, 33). PS-3.
 81. **The user's `--settings` value wins** over the zygo value (item 19). PS-3.
 82. **Each not-applied case prints one line and writes no key** (items 18 and 20); each printed name goes through `esc`. PS-3.
 83. **The style name is in one file** (`crates/zygo-config/src/style_name.rs`): no other source file builds or parses the form of PS-D10. PS-3.
 84. **The short form needs exactly one style**: one style gives the key; two styles give the line that lists them; no style gives its line; the long form works for one style and for more (PS-D10; items 25, 26, 27). PS-3.
-85. **`"none"` is valid only in a profile**, and a profile that sets only `output_style` is valid (item 16). PS-3.
+85. **`"none"` is valid at the two keys** and turns the default off; a disabled plugin gives no line and no git call for its source; the plugin is on by default only through the one constant in `select.rs` and only for an `act101` marketplace of the built-in layer, with no change of the built-in data and no pre-approval; a profile that sets only `output_style` is valid (PS-D14, PS-D15; items 16, 30, 31, 35). PS-3.
 86. A golden byte of line 1 changes with no config (`compact-*.ansi`, `example-*.ansi`), most likely at the split of `Marker` into `stale` and `marker`, at the move of colors to slot defaults (`172/yellow` must give `33` in 16-color mode), and at the derived drop order. SL-1, SL-5, SL-6; SL§6.1 rule 1, SL§6.4, SL-G1.
 87. An order-list test that passes when a name is absent (the optional segments are not in `LINE_1`, so the general test of HC§6.4 does not fit). SL-1; SL§6.1 (item 2).
 88. One bad key or one bad JSON type in `overrides.json` makes all overrides the default (today's rule, `crates/zygo-core/src/overrides.rs:38`), or the copy in a member record is parsed with the strict type. SL-3; SL§6.2 (item 6).
