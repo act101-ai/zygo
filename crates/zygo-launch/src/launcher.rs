@@ -41,8 +41,6 @@ use crate::{session_dir, signals};
 /// The bound of the repository lookup (§8.2 step 1), of `act-lite --version` (§10.5) and of the agent `--version`
 /// probe (spec §7 note 2026-11-19: as act-lite, §10.5).
 const BOUND: Duration = Duration::from_secs(2);
-/// The bound of the git calls of an enlistment that makes a workspace state (E AU2).
-const ENLIST_GIT_BOUND: Duration = Duration::from_secs(5);
 
 pub struct Launcher;
 
@@ -147,6 +145,9 @@ pub struct LaunchOpts {
     pub enlist: bool,
     /// The `--name` of a launch with `enlist` (E AU5): the name of the direct member, or the launch stops.
     pub enlist_name: Option<String>,
+    /// The checkout of a launch with `enlist`, as the direct start found it with one git lookup (E§5.1 step 3): the
+    /// launch enlists only when it is set, and makes no git call of its own for it.
+    pub enlist_at: Option<zygo_workspace::enlist::Found>,
     /// The inputs of the resume note; written to the session view only with `member` (AU72).
     pub resume_note: Option<ResumeNote>,
     /// `Some`: the launcher adds the session arguments of the adapter for it (W§8.3, AU3).
@@ -205,6 +206,7 @@ impl LaunchOpts {
             member: None,
             enlist: false,
             enlist_name: None,
+            enlist_at: None,
             resume_note: None,
             agent_session: None,
             on_session: None,
@@ -582,10 +584,17 @@ impl Launcher {
                 opts.agent_session = None;
             }
         }
-        // Automatic enlistment (E AU1): a launch in a git repository that is not the member of a pane joins the
-        // workspace of that repository as a direct member (`zygo_workspace::enlist`), so it has the marker, a name and
-        // a mailbox. A launch never fails because of it (E AU11): a failure prints one line and the launch goes on
-        // with no membership. Only a `--name` asks for a named member or nothing (M§6).
+        // D-h: before the enlistment, so each return after the member write passes its end write.
+        if let Some(t) = &team
+            && let Err(e) = write_team(&sd.root, t)
+        {
+            out.line(&format!("zygo: cannot write the team config: {e}"));
+            return signals::or_stopped(1);
+        }
+        // Automatic enlistment (E AU1, E§5.4): a launch that is not the member of a pane joins the workspace of the
+        // checkout that its direct start found (`enlist_at`, E§5.1 step 3) as a direct member (`zygo_workspace::enlist`),
+        // so it has the marker, a name and a mailbox. A launch never fails because of it (E AU11): a failure prints the
+        // line of E§8 and the launch goes on with no membership. Only a `--name` asks for a named member or nothing (M§6).
         let mut enlisted = None;
         if cfg!(unix) && opts.enlist && opts.member.is_none() {
             let named = opts.enlist_name.is_some();
@@ -593,27 +602,33 @@ impl Launcher {
             let mail_keep = zygo_config::parse_duration(&cfg.config.mail.keep)
                 .or_else(|| zygo_config::parse_duration(&zygo_config::MailConfig::default().keep))
                 .unwrap_or(Duration::from_secs(30 * 86_400));
-            let joined = match (&top, &common_dir) {
-                (Some(t), Some(cd)) => Some(zygo_workspace::enlist::join(
-                    &opts.paths,
-                    t,
-                    cd,
-                    &grant.session,
-                    adapter.agent(),
-                    opts.enlist_name.as_deref(),
-                    ENLIST_GIT_BOUND,
-                    mail_keep,
-                )),
-                _ if named => {
+            let joined = match &opts.enlist_at {
+                Some(found) => {
+                    let start = enlist_start(adapter.agent(), &opts, &probe_env, &program);
+                    Some(zygo_workspace::enlist::join_at(
+                        &opts.paths,
+                        found,
+                        &grant.session,
+                        &start,
+                        opts.enlist_name.as_deref(),
+                        mail_keep,
+                        zygo_workspace::enlist::WAIT,
+                    ))
+                }
+                None if named => {
                     out.line(zygo_workspace::enlist::NAME_NEEDS_REPO);
                     return signals::or_stopped(1);
                 }
                 // E AU15: no git repository, no workspace.
-                _ => None,
+                None => None,
             };
             match joined {
                 None => {}
                 Some(Ok(e)) => {
+                    // E§7.2: a state that this launch made, whose name has a `sync` key in user config.
+                    if e.created && cfg.config.mail.workspace.get(&e.ws_name).is_some_and(|w| w.sync.is_some()) {
+                        out.line(&format!("zygo: mail sync of {} starts after you run zygo mail sync here one time", zygo_core::esc(&e.ws_name)));
+                    }
                     opts.member =
                         Some(Member { ws_id: e.ws_id.clone(), pane: e.key.clone(), name: e.name.clone(), direct: true, ..Default::default() });
                     enlisted = Some(e);
@@ -632,12 +647,6 @@ impl Launcher {
                 }
             }
         }
-        if let Some(t) = &team
-            && let Err(e) = write_team(&sd.root, t)
-        {
-            out.line(&format!("zygo: cannot write the team config: {e}"));
-            return signals::or_stopped(1);
-        }
         if let Some(e) = store_err {
             sd.append_log(&format!("act-lite store: {e}"));
         }
@@ -647,12 +656,18 @@ impl Launcher {
         let session = grant.session.clone();
         let s = Session { opts: &opts, out: &out, cfg, profile, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
         let code = s.run(adapter, marks);
-        // The end of a direct member (E§5.5): its record and its maildir go when it has no unread mail; else the
-        // record stays `ended`. A launcher that is killed leaves the record; the next enlistment sweeps it (E§5.6).
-        if let Some(e) = &enlisted
-            && let Err(why) = zygo_workspace::enlist::leave(&opts.paths, e, &session)
-        {
-            out.line(&format!("zygo: could not save the exit record of session {}: {}", e.key, zygo_plugins::check::esc(&format!("{why:#}"))));
+        // The end of a direct member (E§5.5): after a spawn, its record and its maildir go when it has no unread mail,
+        // else the record stays `ended`; with no spawn, the record that the start took over comes back. A launcher that
+        // is killed leaves the record; the next enlistment sweeps it (E§5.6).
+        if let Some(e) = &enlisted {
+            let end = if marks.spawned.get() {
+                zygo_workspace::enlist::leave(&opts.paths, e, &session)
+            } else {
+                zygo_workspace::enlist::undo(&opts.paths, e)
+            };
+            if let Err(why) = end {
+                out.line(&format!("zygo: could not save the exit record of session {}: {}", e.key, zygo_plugins::check::esc(&format!("{why:#}"))));
+            }
         }
         drop(guard);
         code
@@ -957,6 +972,31 @@ fn heartbeat_every(#[allow(unused_variables)] opts: &LaunchOpts) -> Duration {
         return d;
     }
     HEARTBEAT_EVERY
+}
+
+/// What the record of a direct member holds from this start (E§5.5): the kind; `events_off` from the arguments as
+/// typed (W§7.2) or from the client's bare-mode variable in `env`, the environment that the agent gets
+/// (`ClientSpec::bare_env`, as the member wrapper reads it); the effective config dir (the non-empty value of the
+/// client's config-folder variable, joined to `cwd` when relative); the resolved program; and the arguments, of which
+/// only the own session argument is read.
+fn enlist_start(kind: Agent, opts: &LaunchOpts, env: &Env, program: &Path) -> zygo_workspace::enlist::JoinStart {
+    let spec = kind.spec();
+    let bare_env = spec.bare_env.is_some_and(|b| (b.is_on)(env.get(b.name).and_then(|v| v.to_str())));
+    let config_dir = spec.config_dir_env.and_then(|n| opts.env.get(n)).filter(|v| !v.is_empty()).map(|v| {
+        let p = PathBuf::from(v);
+        if p.is_absolute() {
+            p
+        } else {
+            opts.cwd.join(p)
+        }
+    });
+    zygo_workspace::enlist::JoinStart {
+        kind,
+        events_off: zygo_workspace::args::events_off(kind, &opts.args) || bare_env,
+        config_dir,
+        program: Some(program.to_path_buf()),
+        args: opts.args.clone(),
+    }
 }
 
 /// The checkout's top level and git common dir (§8.2 step 1); the test hook `top` gives no common dir.
