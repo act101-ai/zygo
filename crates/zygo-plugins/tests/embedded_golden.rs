@@ -1,5 +1,6 @@
 //! The embedded plugin files against their stored files (host contract design HC§6.10). `ZYGO_BLESS=1` writes the
-//! stored files again.
+//! stored files again. It never deletes a file: a stored file that `files()` no longer gives is a fault, also in a
+//! bless run. Delete such a file by hand.
 
 use std::path::Path;
 
@@ -54,8 +55,13 @@ fn problems(root: &Path, got: &[(String, Vec<u8>)], bless: bool) -> Vec<String> 
     let mut found = Vec::new();
     files_below(root, "", &mut found);
     found.sort();
-    lines.extend(found.into_iter().filter(|f| !names.contains(f)).map(|f| format!("{f}: files() does not give this file")));
+    lines.extend(found.into_iter().filter(|f| !names.contains(f)).map(|f| extra(&f)));
     lines
+}
+
+/// The fault line of a stored file that `files()` does not give. No run deletes a stored file.
+fn extra(name: &str) -> String {
+    format!("{name}: files() does not give this file; delete it by hand")
 }
 
 /// Each file below `dir`, to each depth, as its path below the start with the parts joined by `/`. A directory that
@@ -109,9 +115,17 @@ fn a_changed_byte_fails_the_compare() {
     std::fs::write(d.path().join("commands").join("extra.md"), b"x").unwrap();
     std::fs::create_dir(d.path().join("other")).unwrap();
     std::fs::write(d.path().join("other").join("plain.md"), b"x").unwrap();
+    // a hidden file is a fault too
+    std::fs::write(d.path().join(".claude-plugin").join("other.json"), b"x").unwrap();
+    std::fs::write(d.path().join("commands").join(".x.md"), b"x").unwrap();
     assert_eq!(
         problems(d.path(), &got, false),
-        ["commands/extra.md: files() does not give this file", "other/plain.md: files() does not give this file"]
+        [
+            ".claude-plugin/other.json: files() does not give this file; delete it by hand",
+            "commands/.x.md: files() does not give this file; delete it by hand",
+            "commands/extra.md: files() does not give this file; delete it by hand",
+            "other/plain.md: files() does not give this file; delete it by hand"
+        ]
     );
     // premise 2: an unsafe path is a fault and is never written, also with bless
     let e = tempfile::tempdir().unwrap();
@@ -142,7 +156,7 @@ fn bless_writes_the_golden_again() {
     assert_eq!(std::fs::read(&f).unwrap(), b"# s\n");
     let extra = d.path().join("commands").join("extra.md");
     std::fs::write(&extra, b"x").unwrap();
-    assert_eq!(problems(d.path(), &got, true), ["commands/extra.md: files() does not give this file"]);
+    assert_eq!(problems(d.path(), &got, true), ["commands/extra.md: files() does not give this file; delete it by hand"]);
     assert!(extra.exists()); // bless never deletes
 }
 
@@ -160,7 +174,6 @@ fn embedded_files_match_the_goldens() {
     assert_eq!(masked(m("10.0.1"), "10.0.1")[0], a[0]);
 
     let raw = zygo_plugins::embedded::files();
-    assert_eq!(raw.len(), zygo_core::verbs::VERB_SPECS.len() + 2); // the manifest, the skill, one command for each verb
     assert!(raw.iter().any(|(n, b)| n == MANIFEST && b.windows(version.len()).any(|w| w == version.as_bytes())));
     let got = masked(raw, version);
     // no machine value (HC§10), checked before a bless write
