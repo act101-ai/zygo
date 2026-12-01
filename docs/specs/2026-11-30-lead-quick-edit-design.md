@@ -1,6 +1,6 @@
 # zygo: lead quick edit — design
 
-**Status:** approved 2026-11-30 (operator; pull requests #315 and #316). Built for Claude Code in pull request #318; amended 2026-11-30 after the review of that pull request (change log). The rule, its scope (L-D12) and the rule for files outside a repository (L-D4) are the operator's decisions of 2026-11-30; the items marked **(author)** are the author's, and the operator can change them
+**Status:** approved 2026-11-30 (operator; pull requests #315 and #316). Built for Claude Code in pull request #318; amended 2026-11-30 after the review of that pull request (change log). The rule, its scope (L-D12) and the rule for files outside a repository (L-D4) are the operator's decisions of 2026-11-30; the items marked **(author)** are the author's, and the operator can change them. Amended 2026-11-30: the reset by the operator (L§6.11, L-D14; roadmap row P5-41) is proposed and not built.
 **Date:** 2026-11-30
 **Release:** roadmap row P5-39 (`docs/roadmap/phase-5.md`, track L). The row goes to `main` when it is done and ships in a 0.4.x patch release **(operator)**.
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`; C6, §6.1, §6.4, §6.5, §8.3, §8.6, §8.7, §13.5). Also cited: `docs/specs/2026-11-25-client-model-design.md` (`K§n`). `L§n` is a section of this document.
@@ -218,6 +218,59 @@ What P5-35 must carry (inputs for P5-35, not for this row):
 - **Commits.** A lead that commits often keeps its count low. This is accepted **(operator)**: each commit is in the history with its `Zygo-Session` trailer, and a reviewer sees it.
 - **Files outside a repository** have no limit **(operator)**, except zygo's own data, which is refused (L§6.4 step 3b). The lead edit sentence of L§6.8 does not name this exception. **Ignored files** in a repository are refused, not measured.
 
+### 6.11 Reset by the operator (P5-41; proposed 2026-11-30)
+
+**Decision (operator, 2026-11-30).** zygo has a slash command that resets the lead edit limit. The design below is the author's.
+
+**The fault.** The count is the state of the checkout against `HEAD` (L§6.2). A change that the user or a subagent left there is in the count (L§13), and only a commit, or the removal of the change, makes the count lower. A user who wants the lead to continue with small edits, and who does not want a commit yet, has no way to say so.
+
+**The command.** `/zygo:lead-edit reset`, typed by the user in the session. It is one more entry of `VERB_SPECS` (`crates/zygo-core/src/verbs.rs:19-49`): name `lead-edit`, description `Start the lead edit count again from the present change`, argument hint `reset`. Its command file has `disable-model-invocation: true`, as each verb has.
+
+**What a reset does.** It makes the present count the base of the checkout:
+
+1. The checkout is the one that holds the `cwd` of the prompt hook input (call G1 of L§6.2).
+2. zygo measures the count of that checkout as the guard does (G3, G4), and reads `git -C <top> rev-parse HEAD`.
+3. zygo writes `lead-edit-base.json` in the session directory: one JSON object with one entry for each checkout, `"<top>": { "head": "<commit id>", "lines": <n>, "files": <n> }`. A reset replaces the entry of its checkout and keeps the other entries. The write is a new file and a rename.
+4. The reply is `lead edit count reset: <n> changed lines in <f> files are not counted until the next commit`.
+
+**What the guard does with the base.** After the count of L§6.2 and before the decision of L§6.4, when `lead-edit-base.json` has an entry for the `top` of the target and `git -C <top> rev-parse HEAD` gives the `head` of the entry, the guard takes the base from the count: `lines = max(0, lines − base lines)` and `files = max(0, files − base files)`. The rest of L§6.4 does not change: `D`, the file of the target, T1 and T2, with the texts as they are.
+
+- An entry with a different `head` is not used: a commit made the count start at `HEAD` again. The guard does not delete it (L-C2).
+- No file, a file that cannot be read, or text that is not the object above: no base. The count is then the count against `HEAD`, which is the stricter result.
+- With no entry for the checkout, the guard makes no added git call. With an entry, the `rev-parse` call is inside the one 5 s deadline of L§6.5; a failure of it is T3 with the reason `git rev-parse: <why>`.
+- The base is two numbers, not a copy of the tree. Thus a later removal of an old change makes room for the same number of new lines, and a later edit of a file that was in the count at the reset adds no file. This is accepted: the limit is not a safety barrier (L§1).
+
+**Who can reset.** Only the slash form does the reset. The prompt hook runs for a prompt that the user typed, so the model cannot start it (`crates/zygo-hooks/src/prompt.rs:108-145`). The command line form `zygo lead-edit reset` is refused in each place, with exit 2 and the line `zygo lead-edit: type /zygo:lead-edit reset in the session`. Reason: no guard stops the lead from running a `zygo` verb in its shell, so a shell form would let the lead reset its own limit. This is one more exception to the one rule of §17.1 (the slash form and the shell form do the same); the parity test gets a row for it.
+
+`lead-edit-base.json` is in the session directory, which is zygo's own data: a lead call with an edit tool there is refused (L§6.4 step 3b). A shell write to the file is not seen, as each shell edit (L§6.10).
+
+**Other replies of the slash form.**
+
+| Case | Reply |
+|---|---|
+| No argument, or an argument that is not `reset` | `usage: /zygo:lead-edit reset` |
+| Quick edit is off for the session (L§6.8) | `lead edit is off for this session; nothing to reset` |
+| The `cwd` is not in a git repository | `the directory is not in a git repository; nothing to reset` |
+| A git call fails or the count has no result (the cases of T3) | `lead edit count not reset: <reason>`, with the reason of L§6.6; no file is written |
+| The verb does not end inside the bound of the prompt hook | `lead-edit did not finish within the hook bound; type it again`. The verb is in `NO_SHELL_FORM` (`crates/zygo-hooks/src/prompt.rs:20`), so the reply names no shell command |
+
+**Scope.** The base lasts until the next commit in that checkout or the end of the session. It is not a config layer: `overrides.json` and `view.json` do not change, and the two limits keep their values. The session text and the refusal texts do not change; no text tells the lead that a reset exists.
+
+**OpenCode.** OpenCode has no prompt hook in zygo (§17.1), so it has no reset. The guard part needs no client code: when P5-35 brings the lead rule to OpenCode, `role-guard` reads the same file. A way for an OpenCode user to type the command is not in this row.
+
+**Files.** `crates/zygo-core/src/verbs.rs` (the verb); `crates/zygo/src/cmd/` (a new verb file and its row in `VERBS`, `crates/zygo/src/cmd/verbs.rs:42-62`); `crates/zygo-work/src/lead_edit.rs` (the base: read, write, and the use in the count); `crates/zygo-hooks/src/role_guard.rs` (the guard gives the session directory to the count); `crates/zygo-hooks/src/prompt.rs` (`NO_SHELL_FORM`); `crates/zygo/tests/slash_parity.rs` (the row and the exception); the embedded `zygo-cli` skill (one line: the user types the command; the model does not run it); §17.1 of the base spec (the verb and the exception).
+
+**Acceptance.** Each item is a test.
+
+1. With a count of 60 lines in 6 files and the limits 40 and 5: a lead `Write` of 1 line is refused (T2); after `/zygo:lead-edit reset` the same call is permitted, a `Write` of 40 new lines in one new file is permitted, and one of 41 lines is refused with T1 and the number 41.
+2. After the reset and a commit, the base is not used: the count is the count against the new `HEAD`.
+3. A reset in one worktree does not change the count of a second worktree of the same session.
+4. `lead-edit-base.json` with text that is not JSON, and with an entry of a different `head`: the guard decides as with no file.
+5. `zygo lead-edit reset` as a command, with and without `ZYGO_SESSION_DIR`: exit 2, the line above, and no file is written.
+6. Each row of the reply table gives its reply; the two "nothing to reset" cases and the failure case write no file.
+7. The generated command file of the verb has `disable-model-invocation: true`, and the prompt hook blocks the typed line, so that it does not reach the model.
+8. With no `lead-edit-base.json`, the guard starts the same git processes as today (the test counts the calls).
+
 ## 7. Decisions
 
 | Id | Decision | Mark | Reason | Alternatives rejected |
@@ -237,6 +290,7 @@ What P5-35 must carry (inputs for P5-35, not for this row):
 | L-D11 | `writes = false` of `lead` stays; `zygo-read` loses "mechanical" | author | the flag applies only to `lead` as a subagent; `mechanical` is now the lead's or `zygo-code`'s | `writes = true` (a `zygo-lead` subagent would get edit tools) |
 | L-D12 | OpenCode is not in this row: its `permission.edit = "deny"` for the lead, its plugin and its behaviour stay. P5-35 carries the rule into the V2 plugin (L§6.9) | operator | OpenCode 1.x is dropped in P5-38; on 1.x zygo does not see the lead's edit, the hook input has no `agent_id`, and the fixed `deny` is the only limit when the plugin does not load | build it in the 1.x plugin with child-session tracking for each session (the first version of this spec) |
 | L-D13 | Shell edits are not refused and are counted by the next edit-tool call | author | the count is a state; a `Bash` matcher would put git calls on each shell command | parse shell commands for writes |
+| L-D14 | The operator resets the count with the slash command `/zygo:lead-edit reset`: the present count becomes the base of the checkout until the next commit; only the slash form does it (L§6.11) | operator (the command); author (the design) | a change that the user or a subagent left in the checkout stops the lead, and the user does not always want a commit | a shell form (the lead can run it); a session override that raises the limits (the limits are config; a higher limit does not end at the next commit); a copy of the tree as the base (the guard would need git objects, L-C2) |
 
 ## 8. Alternatives rejected
 
@@ -410,3 +464,4 @@ This row has no premise that is not confirmed: Claude Code gives `agent_id`, `cw
 - 2026-11-30: status set to approved (pull requests #315 and #316). After the review of the build pull request #318 (author): a target with a `..` component is a failure before G1 (L§6.2, L§6.4 step 3a); G1 runs with `GIT_DISCOVERY_ACROSS_FILESYSTEM=1`, the four calls run without the caller's `GIT_CEILING_DIRECTORIES`, and the guard makes the "outside" test itself with the one message (L§6.2); a new file that cannot be read gives no count (L§6.2, L§6.4 step 8); the deadline is checked in the replacement loop and before each read of a new file, with the new reason `timed out` (L§6.4 step 10, L§6.5, L§6.6); tests added (L§10).
 - 2026-11-30: three decisions of the lead on the build pull request #318. (1) zygo's own data is refused before the "outside" permit: the session directory, the cache root, the default config folder and the config file in use, on resolved paths (L§6.4 step 3b); a view value above its range is read as 0 (L§6.4 step 1, L§6.7). (2) A G3 row with no numbers is 1 file and 0 lines only for a file that is binary by zygo's own test; a text file or a deleted file with such a row gives no count (L§6.2, L§6.4 step 10). (3) Constraint R-C8 of the workspace definition design means "no hook loads the workspace definition"; its tests run with the default limit (L§10). New T3 reasons: `the file is zygo's own data`, `git gives no line count for a text file`.
 - 2026-11-30: after the second review of pull request #318 (author). The scan of an `Edit` is one pass on bytes with a deadline check at each 64 KiB, found or not (L§6.5). A target path with white space at an end, a `~` at its start, a final separator or a last component `.` is "not complete" (L§6.4 step 2). A folder of the path that is a link to nothing is refused (step 3). A `.git` entry at or above the target's folder makes the "outside" answer of G1 a failure, and the calls of the guard drop each `GIT_TRACE*` variable (L§6.2). The sentence about a new file that cannot be read moved from step 8 to step 12, where the code does the read.
+- 2026-11-30: the operator's decision of the same day: a slash command resets the lead edit limit. New section L§6.11 and decision L-D14 (author's design; proposed, roadmap row P5-41).
