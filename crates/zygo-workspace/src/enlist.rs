@@ -142,13 +142,16 @@ fn sweep_held(store: &Store, ws: &mut Workspace, keep: Duration, at: SystemTime)
 /// The sweep of stale records (E§5.6; the rule: `sweep_held`), under `mail/lock` held exclusive and then `lock` (each
 /// at most `bound`), at `now` (unix seconds). Returns the removed keys, in key order; their maildirs are removed after
 /// the write. With `mail/lock` not taken, with `lock` not taken, or with no state, it changes nothing and returns none.
-/// `Store` holds the sessions directory of its `Paths`, so `sessions_dir` is not read (the signature is of E§11).
+/// The same for a `now` that `SystemTime` cannot hold: no lock is taken. `Store` holds the sessions directory of its
+/// `Paths`, so `sessions_dir` is not read (the signature is of E§11).
 pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, bound: Duration) -> Vec<String> {
+    let Some(at) = UNIX_EPOCH.checked_add(Duration::from_secs(now)) else {
+        return Vec::new();
+    };
     with_exclusive(store, bound, |mail_held| {
         if !mail_held {
             return Vec::new();
         }
-        let at = UNIX_EPOCH + Duration::from_secs(now);
         let mut gone: Vec<String> = Vec::new();
         let written = store.update_existing(bound, &mut |ws| {
             gone = sweep_held(store, ws, keep, at);

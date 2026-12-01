@@ -668,3 +668,13 @@ fn enlist_sweep_does_nothing_while_mail_lock_is_held() {
     assert_eq!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, Duration::ZERO), ["kaaaaaaab"]);
     assert!(store.read().unwrap().unwrap().members.is_empty());
 }
+
+#[test] // a `now` that `SystemTime` cannot hold: no panic, no change, no removed key
+fn enlist_sweep_with_a_time_outside_the_range_changes_nothing() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let store = state(&p, &[("kaaaaaaab", direct(SID, "app"))]); // not live, no mail
+    let before = store.read().unwrap().unwrap();
+    assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, u64::MAX, S5).is_empty());
+    assert_eq!(store.read().unwrap().unwrap(), before);
+}
