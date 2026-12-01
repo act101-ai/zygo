@@ -1419,7 +1419,9 @@ fn passthrough_role_model_exits_2_through_the_launcher() {
     let adapter = ClaudeCode::new("claude", fx.managed.clone(), fx.bin.join("zygo"));
     assert_eq!(Launcher::run(&adapter, o).code, 2);
     assert!(text_of(&err).lines().any(|l| l == format!("zygo: {PT_MODEL}")), "{}", text_of(&err));
-    assert_eq!(std::fs::read_dir(&fx.paths.sessions_dir).map_or(0, |d| d.count()), 0);
+    // No session is live; a session folder that the refused launch made stays (operator order 2026-11-30).
+    let dirs = std::fs::read_dir(&fx.paths.sessions_dir).into_iter().flatten().map(|e| e.unwrap().path());
+    assert!(dirs.into_iter().all(|d| !zygo_core::session_dir::live(&d)));
 }
 
 #[cfg(unix)]

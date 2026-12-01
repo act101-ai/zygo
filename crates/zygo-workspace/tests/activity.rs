@@ -213,14 +213,14 @@ fn update_fails_when_the_session_dir_is_missing_and_names_the_lock_file() {
 }
 
 #[test]
-fn update_removes_stale_temp_files_only() {
+fn update_keeps_stale_temp_files() {
     let (_t, d) = dir();
     let (old, young) = (d.root.join(".tmpOLD"), d.root.join(".tmpYOUNG"));
     fs::write(&old, b"").unwrap();
     fs::write(&young, b"").unwrap();
     fs::File::options().write(true).open(&old).unwrap().set_modified(SystemTime::now() - Duration::from_secs(120)).unwrap();
     activity::update(&d, S10, &mut |a| a.busy = true).unwrap();
-    assert!(!old.exists() && young.exists());
+    assert!(old.exists() && young.exists()); // operator order 2026-11-30: no automatic cleanup
 }
 
 #[test]

@@ -468,15 +468,15 @@ fn c8_unreadable_tls_files_fail() {
     assert!(e.downcast_ref::<TlsRequired>().is_none(), "{e}");
 }
 
-#[test]
-fn start_prunes_old_rows() {
+#[test] // operator order 2026-11-30: no automatic cleanup; a start deletes no usage row of any age
+fn start_keeps_old_rows() {
     let d = TempDir::new().unwrap();
     let up = Upstream::start();
     write_base(d.path(), &up);
     let db = d.path().join("data/usage.db");
     Store::open(&db).unwrap().insert_request(&RequestRow { ts: 0, session: "old-session".into(), ..Default::default() }).unwrap();
     let h = serve::start(opts(d.path(), "127.0.0.1:0", None, &Lines::default(), ManualClock::new(), false, false)).unwrap();
-    assert!(Store::open(&db).unwrap().requests_for_session("old-session").unwrap().is_empty());
+    assert_eq!(Store::open(&db).unwrap().requests_for_session("old-session").unwrap().len(), 1);
     h.shutdown();
 }
 
@@ -577,7 +577,7 @@ fn pid_stale_file_no_signal() {
 
 /// F3 (round 2): a refused second instance changes nothing; the running server's usage rows stay.
 #[test]
-fn pid_second_instance_prunes_nothing() {
+fn pid_second_instance_deletes_nothing() {
     let a = setup(false, true, false);
     let db = a.d.path().join("data/usage.db");
     let old = RequestRow { ts: 1_000, session: "old".into(), ..Default::default() };
@@ -587,7 +587,7 @@ fn pid_second_instance_prunes_nothing() {
     assert!(e.downcast_ref::<AlreadyRunning>().is_some());
     let rows = Store::open(&db).unwrap().requests_for_session("old").unwrap();
     a.h.shutdown();
-    assert_eq!(rows.len(), 1, "refused second instance pruned the running server's rows");
+    assert_eq!(rows.len(), 1, "refused second instance deleted the running server's rows");
 }
 
 /// F2 (round 2): a symlink at the pid path is refused; the error names the path; the link target is unchanged.
@@ -1201,13 +1201,13 @@ fn reload_new_sessions_see_new_catalog() {
     s.h.shutdown();
 }
 
-#[test]
-fn reload_prunes_old_rows() {
+#[test] // operator order 2026-11-30: no automatic cleanup; a reload deletes no usage row of any age
+fn reload_keeps_old_rows() {
     let s = setup(true, false, false);
     let db = s.d.path().join("data/usage.db");
     Store::open(&db).unwrap().insert_request(&RequestRow { ts: 0, session: "old-session".into(), ..Default::default() }).unwrap();
     s.h.reload().unwrap();
-    assert!(Store::open(&db).unwrap().requests_for_session("old-session").unwrap().is_empty());
+    assert_eq!(Store::open(&db).unwrap().requests_for_session("old-session").unwrap().len(), 1);
     s.h.shutdown();
 }
 

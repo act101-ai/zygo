@@ -739,7 +739,7 @@ fn names_in(dir: &Path) -> Vec<String> {
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w18_30_a_result_survives_down_up_and_the_sweep() {
+fn w18_30_a_result_survives_down_up_and_a_later_command() {
     let Some(h) = Harness::new() else { return };
     git_repo_at(&h, &h.repo());
     per_pane_claude(&h, "");
@@ -802,7 +802,8 @@ fn w18_30_a_result_survives_down_up_and_the_sweep() {
     }
     set_mtime(&s1, old);
     let o = Guarded::spawn(h.zygo(&["status"], &[])).output("status");
-    assert!(s1.symlink_metadata().is_err(), "{} stays: {}", s1.display(), text(&o.stderr));
+    // Operator order 2026-11-30: no automatic cleanup; the ended session folder and its link stay.
+    assert!(s1.join("results").symlink_metadata().is_ok(), "{} was deleted: {}", s1.display(), text(&o.stderr));
     assert_eq!(names_in(&target), names);
 }
 

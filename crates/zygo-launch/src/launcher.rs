@@ -349,10 +349,6 @@ impl Launcher {
         for w in &cfg.warnings {
             out.line(&format!("zygo: {w}"));
         }
-        if let Ok(s) = Store::open(&opts.paths.usage_db) {
-            let _ = s.prune(cfg.config.usage.retain_days);
-        }
-
         let Ok(program) = which::which_in(adapter.program(), search.as_ref(), &opts.cwd) else {
             out.line(adapter.install_hint());
             return 13;
@@ -589,10 +585,6 @@ impl Launcher {
         let mut enlisted = None;
         if cfg!(unix) && opts.enlist && opts.member.is_none() {
             let named = opts.enlist_name.is_some();
-            // `[mail] keep`; a value that does not parse gives the built-in default.
-            let mail_keep = zygo_config::parse_duration(&cfg.config.mail.keep)
-                .or_else(|| zygo_config::parse_duration(&zygo_config::MailConfig::default().keep))
-                .unwrap_or(Duration::from_secs(30 * 86_400));
             let joined = match (&top, &common_dir) {
                 (Some(t), Some(cd)) => Some(zygo_workspace::enlist::join(
                     &opts.paths,
@@ -602,7 +594,6 @@ impl Launcher {
                     adapter.agent(),
                     opts.enlist_name.as_deref(),
                     ENLIST_GIT_BOUND,
-                    mail_keep,
                 )),
                 _ if named => {
                     out.line(zygo_workspace::enlist::NAME_NEEDS_REPO);
@@ -647,8 +638,8 @@ impl Launcher {
         let session = grant.session.clone();
         let s = Session { opts: &opts, out: &out, cfg, profile, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
         let code = s.run(adapter, marks);
-        // The end of a direct member (E§5.5): its record and its maildir go when it has no unread mail; else the
-        // record stays `ended`. A launcher that is killed leaves the record; the next enlistment sweeps it (E§5.6).
+        // The end of a direct member (E§5.5): its record is set to `ended`; the record and its maildir stay (no
+        // automatic cleanup). A launcher that is killed leaves the record `running`; the next enlistment sets it `ended`.
         if let Some(e) = &enlisted
             && let Err(why) = zygo_workspace::enlist::leave(&opts.paths, e, &session)
         {
@@ -891,8 +882,7 @@ fn load_cfg(_opts: &LaunchOpts, ctx: LoadContext) -> Result<Merged, zygo_config:
 }
 
 /// Runs [`finish`] once when dropped: at the normal end of the launch, on every early return after the session
-/// directory exists, and on unwind, so a panic leaves no live session directory (`sweep` skips a directory whose `pid`
-/// is locked).
+/// directory exists, and on unwind, so a panic leaves no live session directory (the lock on `pid` is released).
 struct Finish<'a> {
     sd: SessionDir,
     end: Option<End>,
@@ -919,7 +909,9 @@ enum End {
 /// §8.2 step 6: fold the open units; local mode: stop the proxy; serve mode (§14): stop the heartbeat, fetch the
 /// session's rows into the local store (the pending mark kept unless they are complete), then delete the session
 /// unless the fetch found the server unreachable (S3: against a stalled server the exit costs at most one call bound
-/// for the rows fetch, plus an in-flight heartbeat); remove the directory except `results/`.
+/// for the rows fetch, plus an in-flight heartbeat). Then the session token goes: it is a credential, not session
+/// data (§8.4 C3), and it also marks the session as not live. Every other file of the session directory stays: zygo
+/// has no automatic cleanup (operator order 2026-11-30).
 fn finish(sd: &SessionDir, end: End, paths: &Paths) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     session_dir::fold_units(sd, &paths.usage_db, now);
@@ -944,7 +936,7 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) {
             }
         }
     }
-    session_dir::remove_except_results(sd);
+    let _ = std::fs::remove_file(sd.token());
 }
 
 fn heartbeat_every(#[allow(unused_variables)] opts: &LaunchOpts) -> Duration {

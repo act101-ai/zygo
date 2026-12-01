@@ -575,7 +575,7 @@ mod adding {
 
     #[test]
     #[ignore = "timing: add and update run git under the 20 s production TOTAL and the 2 s git_modes bound"]
-    fn stale_probe_dirs_are_removed_and_a_fresh_one_is_kept() {
+    fn stale_probe_dirs_are_kept() {
         let t = T::new();
         let r = market(&t);
         let probe = || t.paths.marketplaces_dir.join(format!(".probe-{}", zygo_core::ids::ulid()));
@@ -592,7 +592,8 @@ mod adding {
         o.read(true);
         o.open(&old).unwrap().set_modified(ago).unwrap();
         add_plain(&t, &r.src()).unwrap();
-        assert!(!old.exists() && fresh.exists());
+        // Operator order 2026-11-30: no automatic cleanup; a probe dir that a crashed add left stays.
+        assert!(old.exists() && fresh.exists());
     }
 
     #[test]

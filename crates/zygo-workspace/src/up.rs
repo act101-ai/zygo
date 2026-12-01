@@ -24,7 +24,7 @@ use crate::identity::{
     ListError, Worktree,
 };
 use crate::loadout::{self, LoadoutError, PaneKind as PlanKind, PlanPane};
-use crate::mail::{self, mail_dir, not_pruned_line, store as mail_store, MAIL_LOCK_WAIT};
+use crate::mail::{mail_dir, store as mail_store};
 use crate::mux::tmux::Tmux;
 use crate::mux::{
     check_path, check_window_name, hook_command, parse_pane_line, session_target, window_target, HookScope, Multiplexer, MuxError, NewSession,
@@ -157,7 +157,7 @@ pub mod testing {
     /// taken and before the check that the locked file is still `mail/lock`; FX-24 review R3 F2; the state folder is
     /// the parent of `mail/`; an error there is the read's `Io` error), `mail_read_before_dirs` (in `mail::store::read`,
     /// before it makes `cur/`; the state folder is the parent of `mail/`; an error there is the read's `Io` error) and
-    /// `mail_removal_after_lock` (in `mail::remove_maildir` and `mail::prune`, after `mail/lock` is taken exclusive and
+    /// `mail_removal_after_lock` (in `mail::remove_maildir`, after `mail/lock` is taken exclusive and
     /// before the check that the locked file is still `mail/lock`; FX-24 review R3 F2; an error there is the removal's
     /// error); the points of another crate, fired through `mail::fire_point` (FX-28), in
     /// `zygo_mail_sync::outbox::send_remote_with`: `remote_send_before_begin` (after the member cache read and the
@@ -1671,11 +1671,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                     say(err, &no_build_plan_line(&name));
                 }
                 let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), w.tmux_socket.clone()), &id, snapshot::OP_WAIT);
-                // M§5 P1: after the undo write, which put the `plan.forget` records back, the maildirs of the fresh
-                // records that `take_back_plan` dropped go.
-                if let Err(e) = mail::prune(&store, MAIL_LOCK_WAIT) {
-                    say(err, &not_pruned_line(&e));
-                }
+                // The maildirs of the fresh records that `take_back_plan` dropped stay: no automatic cleanup.
             }
             Err(e) => say(err, &format!("zygo: state not cleaned: {e}")),
         }
@@ -1862,11 +1858,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if let Err(e) = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), done.tmux_socket.clone()), &id, snapshot::OP_WAIT) {
         say(err, &format!("zygo: final snapshot not saved: {e:#}"));
     }
-    // M§5 P1: after `phase = up`, the maildirs of the records this `up` dropped (`--reset`, `plan.forget`, members
-    // not built) go, under mail/lock and the state read there.
-    if let Err(e) = mail::prune(&store, MAIL_LOCK_WAIT) {
-        say(err, &not_pruned_line(&e));
-    }
+    // The maildirs of the records this `up` dropped (`--reset`, `plan.forget`, members not built) stay: no automatic
+    // cleanup (operator order 2026-11-30).
     // D23; M§9: the unread count when it is not zero.
     let mail = mail_dir(&opts.paths, &id);
     let detached: Vec<String> = done

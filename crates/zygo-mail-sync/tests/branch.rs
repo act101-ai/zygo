@@ -777,7 +777,7 @@ fn no_branch_reads_only_git_s_own_line() {
 }
 
 #[test]
-fn object_temp_folder_is_private_and_left_clean() {
+fn object_temp_folder_is_private_and_keeps_a_crash_leftover() {
     use std::os::unix::fs::PermissionsExt;
     let r = Remote::new();
     let m = Machine::new(&r);
@@ -786,7 +786,9 @@ fn object_temp_folder_is_private_and_left_clean() {
     assert_eq!(std::fs::metadata(tmp).unwrap().permissions().mode() & 0o777, 0o700);
     std::fs::write(tmp.join(".zygo-object-stale"), "x").unwrap();
     commit(&m.wt, &rt, Some(&rt), &[Change::Add { path: "registry/a.json".into(), bytes: b"{}\n".to_vec() }], far()).unwrap();
-    assert!(!names(tmp).iter().any(|n| n.starts_with(".zygo-object")), "{:?}", names(tmp));
+    // The commit's own temp files go with the write; a leftover of a crash stays (operator order 2026-11-30).
+    let left: Vec<String> = names(tmp).into_iter().filter(|n| n.starts_with(".zygo-object")).collect();
+    assert_eq!(left, [".zygo-object-stale"]);
 }
 
 #[test]

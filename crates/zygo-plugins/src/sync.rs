@@ -389,26 +389,10 @@ fn prune_unconfigured(cfg: &Merged, paths: &Paths, deadline: Instant) {
     if store::write_manifest(root, &new).is_err() {
         return;
     }
-    store::finish(root, vec![], &old, &new);
     drop(lock);
-    for k in gone {
-        let _ = std::fs::remove_dir_all(paths.marketplaces_dir.join(k));
-        remove_old_caches(&paths.marketplaces_dir, k); // `held` still holds this name's lock
-    }
-}
-
-/// N46 item 5: `<mdir>/<name>.old-<ulid>` dirs a crashed reclone left. The caller holds the lock of `name`; no
-/// other name's leftover is touched (a valid name has no `.`, so `<name>.old-` cannot be another name's prefix).
-pub(crate) fn remove_old_caches(mdir: &Path, name: &str) {
-    let Ok(rd) = std::fs::read_dir(mdir) else { return };
-    let prefix = format!("{name}.old-");
-    for e in rd.flatten() {
-        let n = e.file_name();
-        let Some(id) = n.to_str().and_then(|n| n.strip_prefix(prefix.as_str())) else { continue };
-        if id.len() == 26 && id.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()) {
-            let _ = std::fs::remove_dir_all(e.path());
-        }
-    }
+    // The cache dirs and the stored plugin dirs of the dropped names stay: zygo has no automatic cleanup (operator
+    // order 2026-11-30). No manifest entry points at them, so no snapshot delivers them.
+    drop(held);
 }
 
 /// The `[[marketplace]]` names in the user config file now; `None` when it cannot be read or parsed.
@@ -420,40 +404,6 @@ fn user_marketplaces(file: &Path) -> Option<BTreeSet<String>> {
     };
     let list = t.get("marketplace").and_then(toml::Value::as_array).map(Vec::as_slice).unwrap_or_default();
     Some(list.iter().filter_map(|m| m.get("name")?.as_str().map(str::to_string)).collect())
-}
-
-/// `<name>.<ulid>.tmp`: a temp file `replace_file` or `store::write_manifest` left.
-fn tmp_leftover(n: &str) -> bool {
-    n.strip_suffix(".tmp")
-        .and_then(|s| s.rsplit_once('.'))
-        .is_some_and(|(_, id)| id.len() == 26 && id.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()))
-}
-
-/// Round 3 item 6: `.manifest.json.<ulid>.tmp` files beside the manifest.
-fn manifest_tmps(root: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(root) else { return vec![] };
-    rd.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(".manifest.json.") && tmp_leftover(n))).map(|e| e.path()).collect()
-}
-
-/// Item 7 (round 2): `<root>/<m>/<p>/<version>.tmp-<ulid>` and `.old-<ulid>` dirs a crashed sync left, other
-/// than a version `man` stores and other than `keep`.
-fn leftovers(root: &Path, m: &str, man: &Manifest, keep: &[&Path]) -> Vec<PathBuf> {
-    let ulid = |s: &str| s.len() == 26 && s.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase());
-    let crashed = |n: &str| [".tmp-", ".old-"].iter().any(|k| n.rsplit_once(k).is_some_and(|(v, id)| !v.is_empty() && ulid(id)));
-    let mut out = vec![];
-    let Ok(plugins) = std::fs::read_dir(root.join(m)) else { return out };
-    for p in plugins.flatten().filter(|p| p.file_type().is_ok_and(|t| t.is_dir())) {
-        let pname = p.file_name().to_string_lossy().into_owned();
-        let Ok(versions) = std::fs::read_dir(p.path()) else { continue };
-        for v in versions.flatten() {
-            let n = v.file_name().to_string_lossy().into_owned();
-            let stored = man.plugins.iter().any(|e| e.marketplace == m && e.plugin == pname && e.version == n);
-            if crashed(&n) && !stored && !keep.contains(&v.path().as_path()) {
-                out.push(v.path());
-            }
-        }
-    }
-    out
 }
 
 /// A source-key segment as `zygo_config` writes it.
@@ -491,7 +441,6 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     }
     let mdir = &ctx.paths.marketplaces_dir;
     let _lock = lock_marketplace(ctx.paths, &m.name, deadline).map_err(|e| e.to_string())?.ok_or("locked")?;
-    remove_old_caches(mdir, &m.name);
     ctx.git.check_version(mdir, deadline)?;
     let tag_ref = format!("refs/tags/{}", m.git_ref);
     ctx.git.run(mdir, &["check-ref-format", &tag_ref], deadline).map_err(|e| timed(e, "ref is not a valid tag name"))?;
@@ -578,8 +527,6 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         && same_record.is_some_and(|r| r.commit == pin && r.layer == layer)
         && selected.iter().all(|i| old.plugins.iter().any(|e| mine(&e) && e.plugin == i.plugin && e.commit == pin && store::verify(root, e)))
         && old.plugins.iter().filter(mine).all(|e| selected.iter().any(|i| i.plugin == e.plugin))
-        && leftovers(root, &m.name, &old, &[]).is_empty()
-        && manifest_tmps(root).is_empty()
     {
         report.synced.extend(selected.into_iter().cloned());
         return Ok(Status::Ok);
@@ -683,13 +630,6 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         return Err("locked".into());
     };
     let old = store::read_manifest(root).ok().flatten().unwrap_or_default();
-    let mine_tmp: Vec<&Path> = staged.iter().map(|s| s.tmp.as_path()).collect();
-    for d in leftovers(root, &m.name, &old, &mine_tmp) {
-        let _ = std::fs::remove_dir_all(d);
-    }
-    for f in manifest_tmps(root) {
-        let _ = std::fs::remove_file(f);
-    }
     let mut new = Manifest { version: 1, marketplaces: old.marketplaces.clone(), plugins: vec![] };
     let record = PinEntry { source: m.source.clone(), git_ref: m.git_ref.clone(), commit: pin.clone(), layer: layer.into() };
     let staged_names: BTreeSet<&str> = staged.iter().map(|s| s.entry.plugin.as_str()).collect();
@@ -732,7 +672,7 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         undo(&swapped, &[]);
         return Err(format!("manifest write failed: {e:#}"));
     }
-    store::finish(root, swapped, &old, &new);
+    store::finish(swapped);
     drop(lock);
     report.synced.extend(staged.iter().map(|s| PluginId { marketplace: m.name.clone(), plugin: s.entry.plugin.clone() }));
     Ok(status)
@@ -808,9 +748,10 @@ fn ensure_cache(ctx: &Ctx, cache: &Path, url: &str, recorded: Option<&str>, sour
     Ok(true)
 }
 
-/// Round 3 items 1, 6; N46 item 3: `*.lock` and `*.<ulid>.tmp` files under the cache `.git` that a git killed at
-/// its deadline or a crashed sync left. Only zygo writes to the cache, and only under the marketplace lock, which
-/// the caller holds. A `*.lock` younger than `PER_MARKETPLACE` (5 s, the longest a git child of a live zygo runs)
+/// Round 3 item 1; N46 item 3: takes over the `*.lock` files under the cache `.git` that a git killed at its
+/// deadline left (a lock takeover, not a cleanup: git cannot run while they stay). A crashed sync's `*.<ulid>.tmp`
+/// files stay (operator order 2026-11-30: no automatic cleanup). Only zygo writes to the cache, and only under the
+/// marketplace lock, which the caller holds. A `*.lock` younger than `PER_MARKETPLACE` (5 s, the longest a git child of a live zygo runs)
 /// is kept: a git orphaned by a killed zygo may still hold it. An mtime up to `PER_MARKETPLACE` in the future
 /// counts as young; one further ahead is stale, so a clock set back cannot keep a lock for ever. An unreadable
 /// mtime also keeps the lock. Symlinks are not followed.
@@ -827,7 +768,7 @@ fn clear_stale(dotgit: &Path) {
             continue;
         }
         let Some(n) = e.file_name().to_str() else { continue };
-        if tmp_leftover(n) || (n.ends_with(".lock") && old_lock(&e)) {
+        if n.ends_with(".lock") && old_lock(&e) {
             let _ = std::fs::remove_file(e.path());
         }
     }

@@ -161,10 +161,11 @@ fn fix16_double_dash_names_reach_the_library() {
     common::assert_no_marketplace_sync(h.path());
 }
 
-/// W§18 #59 (AU71): `zygo ws snapshot` does not sweep; the next other command does.
+/// W§18 #59 (AU71; operator order 2026-11-30): neither `zygo ws snapshot` nor any other command deletes an ended
+/// session folder.
 #[cfg(unix)]
 #[test]
-fn w18_59_ws_snapshot_does_not_sweep() {
+fn w18_59_no_command_deletes_an_ended_session() {
     let h = tempfile::tempdir().unwrap();
     let path = empty_path(h.path());
     let old = h.path().join(".cache/zygo/sessions/old");
@@ -180,9 +181,9 @@ fn w18_59_ws_snapshot_does_not_sweep() {
         let o = zygo_in(h.path(), "", path.as_os_str(), &["ws", "snapshot", "--ws-id", "0123456789abcdef"], &[]);
         assert_eq!((o.status.code(), text(&o.stdout), text(&o.stderr)), (Some(0), String::new(), String::new()));
     }
-    assert!(old.join("results/f0").exists(), "ws snapshot does not sweep");
+    assert!(old.join("results/f0").exists(), "ws snapshot deleted the session");
     let o = zygo_in(h.path(), "", path.as_os_str(), &["status"], &[]);
-    assert!(!old.exists(), "status sweeps: {}", text(&o.stderr));
+    assert!(old.join("results/f0").exists() && old.join("token").exists(), "status deleted the session: {}", text(&o.stderr));
 }
 
 /// Sets the mtime of the symlink `p` itself (`set_mtime` follows a link).
@@ -200,11 +201,11 @@ fn set_link_mtime(p: &Path, t: std::time::SystemTime) {
     assert_eq!(unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), ts.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) }, 0);
 }
 
-/// M1 review round 1 (M2): the sweep of a `zygo` command gets `Paths::workspace_cache_dir`, so an ended session linked
-/// into the real cache layout is swept 24 h after its last change, and the workspace result stays (AU69 (a), AU16).
+/// AU69 (a), AU16 (operator order 2026-11-30): an ended session linked into the workspace cache stays, link and all,
+/// also when every entry is 25 h old; the workspace result stays too.
 #[cfg(unix)]
 #[test]
-fn au69_a_a_command_sweeps_an_ended_session_linked_into_the_workspace_cache() {
+fn au69_a_a_command_keeps_an_ended_session_linked_into_the_workspace_cache() {
     let h = tempfile::tempdir().unwrap();
     let path = empty_path(h.path());
     let cache = h.path().join(".cache/zygo");
@@ -223,7 +224,8 @@ fn au69_a_a_command_sweeps_an_ended_session_linked_into_the_workspace_cache() {
     }
     set_link_mtime(&old.join("results"), t);
     let o = zygo_in(h.path(), "", path.as_os_str(), &["status"], &[]);
-    assert!(old.symlink_metadata().is_err(), "status sweeps the linked session: {}", text(&o.stderr));
+    assert!(old.join("results").symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()), "status deleted the link: {}", text(&o.stderr));
+    assert!(old.join("token").exists(), "status deleted the session");
     assert_eq!(std::fs::read_to_string(target.join("f0")).unwrap(), "x", "the workspace result stays");
 }
 

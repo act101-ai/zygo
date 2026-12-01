@@ -271,7 +271,6 @@ pub fn update(dir: &SessionDir, bound: Duration, f: &mut dyn FnMut(&mut Activity
     let Some(_lock) = opened else {
         anyhow::bail!("{}: lock not taken within {} ms", lock.display(), bound.as_millis());
     };
-    crate::state::sweep_tmp(&dir.root);
     let mut a = match load(&path) {
         Load::Missing => Activity::default(),
         #[cfg(unix)]

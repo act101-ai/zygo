@@ -341,7 +341,6 @@ model = "x"
 url = "http://x"
 token = "keychain:t"
 [mail]
-keep = "30d"
 max_unread = 500
 wake_gap = "30s"
 host = "h"

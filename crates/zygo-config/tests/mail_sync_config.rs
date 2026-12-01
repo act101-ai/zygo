@@ -70,7 +70,7 @@ fn on(gap: &str) -> String {
 fn defaults_and_the_s11_example() {
     let d = MailConfig::default();
     assert_eq!((d.host.clone(), d.sync_gap.as_str(), d.workspace.clone()), (None, "60s", BTreeMap::new()));
-    assert_eq!((d.keep.as_str(), d.max_unread, d.wake_gap.as_str()), ("30d", 500, "30s"));
+    assert_eq!((d.max_unread, d.wake_gap.as_str()), (500, "30s"));
     assert_eq!(Config::default().mail, d);
     let builtin = toml::Table::try_from(builtin::defaults()).unwrap();
     assert_eq!(builtin["mail"]["sync_gap"].as_str(), Some("60s"));

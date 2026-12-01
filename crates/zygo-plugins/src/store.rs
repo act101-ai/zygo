@@ -419,18 +419,13 @@ pub fn rollback(sw: &Swapped) {
     }
 }
 
-/// After the new manifest is written: removes put-aside dirs and the dirs of `old` entries that `new` does not
-/// hold (superseded versions, dropped plugins). Best effort; a leftover is never in the manifest.
-pub fn finish(root: &Path, swapped: Vec<Swapped>, old: &Manifest, new: &Manifest) {
+/// After the new manifest is written: removes the put-aside dirs of this swap (the old content of a version dir that
+/// the swap replaced). The dirs of `old` entries that the new manifest does not hold (superseded versions, dropped
+/// plugins) stay: zygo has no automatic cleanup (operator order 2026-11-30). No manifest entry points at them.
+pub fn finish(swapped: Vec<Swapped>) {
     for sw in swapped {
         if let Some(a) = sw.aside {
             let _ = std::fs::remove_dir_all(a);
-        }
-    }
-    let key = |e: &StoredEntry| (e.marketplace.clone(), e.plugin.clone(), e.version.clone());
-    for e in &old.plugins {
-        if entry_ok(e) && !new.plugins.iter().any(|n| key(n) == key(e)) {
-            remove_up(root, &entry_dir(root, e));
         }
     }
 }

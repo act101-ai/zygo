@@ -203,65 +203,24 @@ mod unix {
         std::fs::symlink_metadata(p).is_ok()
     }
 
-    #[test] // M§5, AU71
-    fn sweep_at_command_start_deletes_old_cur_files() {
+    #[test] // M§5, AU71 (operator order 2026-11-30): no command deletes mail, however old; an old `keep` key is ignored
+    fn no_command_deletes_old_mail() {
         let h = Harness::no_tmux();
-        let old = file_at(&h, "cur", "01J0000000000000000000000A.json");
-        let fresh = file_at(&h, "cur", "01J0000000000000000000000B.json");
-        let new_old = file_at(&h, "new", "01J0000000000000000000000C.json");
-        let now = SystemTime::now();
-        set_mtime(&old, now - 31 * DAY);
-        set_mtime(&new_old, now - 31 * DAY);
-        set_mtime(&fresh, now - 29 * DAY);
-        let o = zygo_plain(&h, &["hook", "bogus"]);
-        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-        assert!(exists(&old), "hook swept mail");
-        let _ = zygo_plain(&h, &["ws", "name", KEY, "x", "--workspace", "nope"]);
-        assert!(exists(&old), "ws swept mail");
-        let o = zygo_plain(&h, &["help"]);
-        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-        assert!(!exists(&old), "help did not sweep");
-        assert!(exists(&fresh) && exists(&new_old));
-        config(&h, "[mail]\nkeep = \"1d\"\n");
-        let o = zygo_plain(&h, &["help"]);
-        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-        assert!(!exists(&fresh), "keep 1d did not sweep");
-        assert!(exists(&new_old), "the sweep touched new/");
-    }
-
-    /// Old `cur/` and `tmp/` files of `KEY` under the mail folder `m`, made with mode 0700; returns the files.
-    fn old_mail_at(m: &Path) -> Vec<PathBuf> {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut out = Vec::new();
-        for (sub, name) in [("cur", "01J0000000000000000000000A.json"), ("tmp", "01J0000000000000000000000B.json")] {
-            let d = m.join(KEY).join(sub);
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&d).unwrap();
-            let p = d.join(name);
-            std::fs::write(&p, "{}").unwrap();
-            set_mtime(&p, SystemTime::now() - 400 * DAY);
-            out.push(p);
+        let cur = file_at(&h, "cur", "01J0000000000000000000000A.json");
+        let tmp = file_at(&h, "tmp", "01J0000000000000000000000B.json");
+        let new = file_at(&h, "new", "01J0000000000000000000000C.json");
+        for p in [&cur, &tmp, &new] {
+            set_mtime(p, SystemTime::now() - 400 * DAY);
         }
-        out
-    }
-
-    #[test] // H1: a workspace folder or a `mail/` folder that is a link is never opened (admin.rs:410)
-    fn sweep_does_not_follow_a_linked_workspace_or_mail_folder() {
-        let h = Harness::no_tmux();
-        let control = file_at(&h, "cur", "01J0000000000000000000000A.json");
-        set_mtime(&control, SystemTime::now() - 400 * DAY);
-        let wss = h.paths.workspaces_dir();
-        let t1 = h.root().join("target-ws");
-        let mut kept = old_mail_at(&t1.join("mail"));
-        std::os::unix::fs::symlink(&t1, wss.join("1111111111111111")).unwrap();
-        let t2 = h.root().join("target-mail");
-        kept.extend(old_mail_at(&t2));
-        std::fs::create_dir_all(wss.join("2222222222222222")).unwrap();
-        std::os::unix::fs::symlink(&t2, wss.join("2222222222222222").join("mail")).unwrap();
-        let o = zygo_plain(&h, &["help"]);
-        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-        assert!(!exists(&control), "help did not sweep");
-        for p in &kept {
-            assert!(exists(p), "the sweep followed a link to {}", p.display());
+        for body in ["", "[mail]\nkeep = \"1d\"\n", "[mail]\nkeep = \"soon\"\n"] {
+            config(&h, body);
+            for args in [&["help"][..], &["hook", "bogus"]] {
+                let o = zygo_plain(&h, args);
+                assert_eq!(o.status.code(), Some(0), "{args:?}: {}", err(&o));
+                for p in [&cur, &tmp, &new] {
+                    assert!(exists(p), "{args:?} with {body:?} deleted {}", p.display());
+                }
+            }
         }
     }
 
@@ -459,16 +418,6 @@ mod unix {
         assert_eq!(store::unread(&dir(&h), KEY).unwrap(), 1);
     }
 
-    #[test] // Open 2
-    fn sweep_skips_a_keep_that_does_not_parse() {
-        let h = Harness::no_tmux();
-        let old = file_at(&h, "cur", "01J0000000000000000000000A.json");
-        set_mtime(&old, SystemTime::now() - 400 * DAY);
-        config(&h, "[mail]\nkeep = \"soon\"\n");
-        let o = zygo_plain(&h, &["help"]);
-        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-        assert!(exists(&old));
-    }
     /// A clock that returns `times[i]` at its i-th call (the last value after the end) and counts its calls.
     struct Clock {
         times: Vec<Instant>,

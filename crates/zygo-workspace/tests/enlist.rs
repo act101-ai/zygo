@@ -28,7 +28,6 @@ const SID2: &str = "01M8AAAAAAAAAAAAAAAAAAAAK2";
 const SID3: &str = "01M8AAAAAAAAAAAAAAAAAAAAK3";
 const PANE: &str = "kaaaaaaaa";
 /// The built-in `[mail] keep`.
-const KEEP: Duration = Duration::from_secs(30 * 86_400);
 
 fn paths(p: &Path) -> Paths {
     Paths {
@@ -70,7 +69,7 @@ fn agent() -> Agent {
 /// `enlist::join` as the launcher calls it: the top level and the common dir of `checkout(cwd)`.
 fn try_join(p: &Paths, cwd: &Path, session: &str, name: Option<&str>) -> Result<Enlisted, JoinError> {
     let co = checkout(cwd, std::time::Instant::now() + S5).unwrap();
-    enlist::join(p, &co.top, &co.common_dir, session, agent(), name, S5, KEEP)
+    enlist::join(p, &co.top, &co.common_dir, session, agent(), name, S5)
 }
 
 fn join(p: &Paths, cwd: &Path, session: &str) -> Enlisted {
@@ -160,10 +159,9 @@ fn enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout() {
     let mux = Tmux::new(no_tmux(t.path()), None);
     assert_eq!(wake::wake(&store, &ws, &mux, &a.key, Duration::ZERO, &RealProbe, S5), Outcome::NoPane);
     assert!(!store.dir().join("errors.log").exists());
-    // E§5.5: the end of `b`, which has no unread mail: its record and its maildir go.
+    // E§5.5: the end of `b`, which has no unread mail: its record stays `ended` (no automatic cleanup).
     enlist::leave(&p, &b, SID2).unwrap();
-    assert_eq!(store.read().unwrap().unwrap().members.keys().collect::<Vec<_>>(), [&a.key]);
-    assert!(!md.join(&b.key).exists());
+    assert_eq!(store.read().unwrap().unwrap().members[&b.key].state, MemberState::Ended);
     // The end of `a`, which has unread mail: the record stays `ended` with its mailbox.
     enlist::leave(&p, &a, SID).unwrap();
     let ws = store.read().unwrap().unwrap();
@@ -193,20 +191,21 @@ fn enlist_two_sessions_in_one_folder_have_different_names() {
     assert_eq!(ws.members.len(), 3);
 }
 
-#[test] // E§5.6: the sweep at a join removes a stale record with no unread mail; a pane member stays
-fn enlist_a_stale_record_of_a_dead_session_goes_at_the_next_join() {
+#[test] // E§5.6, operator order 2026-11-30: a join sets a stale record `ended` and deletes no record, maildir or mail
+fn enlist_a_stale_record_of_a_dead_session_stays_ended_at_the_next_join() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
     git(&root, &["worktree", "add", "-q", "-b", "side", "side"]);
-    // SID has no live session folder: its launcher is dead. Its maildir exists and holds no unread mail.
+    // SID has no live session folder: its launcher is dead. Its maildir exists and holds one read message.
     let a = join(&p, &root, SID);
     let store = Store::open(&p, &a.ws_id);
     send(&p, &store, None, "app", "s");
     let md = mail_dir(&p, &a.ws_id);
     assert_eq!(mail_store::read(&md, &a.key, 10).unwrap().len(), 1);
-    assert!(md.join(&a.key).is_dir());
-    // A member of a pane, not live: the sweep does not touch it.
+    let cur: Vec<_> = fs::read_dir(md.join(&a.key).join("cur")).unwrap().collect();
+    assert_eq!(cur.len(), 1);
+    // A member of a pane, not live: the join does not touch it.
     store
         .update(S5, &mut |ws| {
             let mut m = MemberRecord::new(agent());
@@ -217,15 +216,15 @@ fn enlist_a_stale_record_of_a_dead_session_goes_at_the_next_join() {
             Ok(())
         })
         .unwrap();
-    // The next launch, in another worktree, succeeds and sweeps the stale record with its maildir.
+    // The next launch, in another worktree, succeeds; the stale record stays, `ended`, with its maildir and its mail.
     let _live = live_session(&p, SID2);
     let b = join(&p, &root.join("side"), SID2);
     assert_eq!(b.name.as_deref(), Some("side"));
     let ws = store.read().unwrap().unwrap();
-    assert_eq!(ws.members.len(), 2);
-    assert!(ws.members.contains_key(PANE) && ws.members.contains_key(&b.key) && !ws.members.contains_key(&a.key));
-    assert!(!md.join(&a.key).exists());
-    // A leave of the dead session after that changes nothing; a leave with another session id removes no record.
+    assert_eq!(ws.members.len(), 3);
+    assert_eq!((ws.members[&a.key].state, ws.members[PANE].state), (MemberState::Ended, MemberState::Resumable));
+    assert_eq!(fs::read_dir(md.join(&a.key).join("cur")).unwrap().count(), 1);
+    // A leave of the dead session sets its own record `ended` again; a leave with another session id changes nothing.
     enlist::leave(&p, &a, SID).unwrap();
     enlist::leave(&p, &b, SID).unwrap();
     assert_eq!(store.read().unwrap().unwrap(), ws);
@@ -374,15 +373,14 @@ fn enlist_sync_for_workspace_is_unconfirmed_for_an_enlisted_state() {
     assert!(sync_for_workspace(&on, &ws).is_ok());
 }
 
-#[test] // `[mail] keep`: mail older than the keep age does not pass to the session that takes a stale record's mailbox
-fn enlist_old_mail_of_a_stale_record_is_not_handed_over() {
+#[test] // operator order 2026-11-30: old mail of a stale record is not deleted; the next session with the name gets it
+fn enlist_old_mail_of_a_stale_record_is_handed_over() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
     git(&root, &["worktree", "add", "-q", "-b", "side", "side"]);
-    git(&root, &["worktree", "add", "-q", "-b", "third", "third"]);
     let cfg = zygo_config::MailConfig::default();
-    let old = SystemTime::now() - Duration::from_secs(40 * 86_400);
+    let old = SystemTime::now() - Duration::from_secs(400 * 86_400);
     // Two dead sessions: `a` with one old and one new message, `b` with one old message only.
     let a = join(&p, &root, SID);
     let store = Store::open(&p, &a.ws_id);
@@ -396,17 +394,17 @@ fn enlist_old_mail_of_a_stale_record_is_not_handed_over() {
     let b = join(&p, &root.join("side"), SID2);
     post("side", "old", old);
     let md = mail_dir(&p, &a.ws_id);
-    // The sweep at the join of `b` already deleted the old message of `a`.
-    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 1));
-    // A new session in the main checkout takes the key of `a` and sees only the new message.
+    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (2, 1));
+    // A new session in the main checkout takes the key of `a` and sees both messages.
     let _live = live_session(&p, SID3);
     let c = join(&p, &root, SID3);
     assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some("app")));
     let got = mail_store::list(&md, &c.key).unwrap();
-    assert_eq!(got.iter().map(|s| s.subject.as_str()).collect::<Vec<_>>(), ["new"]);
-    // All mail of `b` was older: its record and its maildir are gone.
+    assert_eq!(got.iter().map(|s| s.subject.as_str()).collect::<Vec<_>>(), ["old", "new"]);
+    // The record and the maildir of `b` stay, `ended`, with its mail.
     let ws = store.read().unwrap().unwrap();
-    assert!(!ws.members.contains_key(&b.key) && !md.join(&b.key).exists());
+    assert_eq!(ws.members[&b.key].state, MemberState::Ended);
+    assert_eq!(mail_store::unread(&md, &b.key).unwrap(), 1);
 }
 
 #[test] // `zygo up`: a pane name that a live direct member holds refuses the plan with one line

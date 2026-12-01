@@ -103,7 +103,6 @@ fn defaults_match_spec() {
     assert_eq!(c.navigation.lines, 400);
     assert_eq!(c.limits.subagent_max_turns, 0);
     assert_eq!(c.work.sources, ["work-graph", "beads", "github", "branch"]);
-    assert_eq!(c.usage.retain_days, 90);
     assert!(!c.proxy.require_zdr && !c.proxy.strict_schemas);
     assert_eq!((c.proxy.max_inflight_mib, c.proxy.redaction_cache_mib), (512, 256));
     assert_eq!(c.cache.insert_markers, BTreeMap::from([("claude-code".to_string(), false), ("opencode".to_string(), true)]));
@@ -1819,13 +1818,12 @@ fn w18_63_config_check_reports_kind_and_passthrough() {
 
 // ---- ML-1: [mail], pane name, member-name grammar (M§6, M§8, M§11, M-C6) ----
 
-const M11: &str = "[mail]\nkeep = \"30d\"\nmax_unread = 500\nwake_gap = \"30s\"\n\n[[loadout.team.window]]\n[[loadout.team.window.pane]]\nkind = \"claude-code\"\nname = \"elena\"\n";
+const M11: &str = "[mail]\nmax_unread = 500\nwake_gap = \"30s\"\n\n[[loadout.team.window]]\n[[loadout.team.window.pane]]\nkind = \"claude-code\"\nname = \"elena\"\n";
 const MAIL_TEAM: &str = "config: [mail] in team config ignored; only user config may set them";
 
 #[test]
 fn mail_defaults_match_m11() {
-    let d =
-        MailConfig { keep: "30d".into(), max_unread: 500, wake_gap: "30s".into(), host: None, sync_gap: "60s".into(), workspace: BTreeMap::new() };
+    let d = MailConfig { max_unread: 500, wake_gap: "30s".into(), host: None, sync_gap: "60s".into(), workspace: BTreeMap::new() };
     assert_eq!(MailConfig::default(), d);
     assert_eq!(Config::default().mail, d);
     assert_eq!(cfg("").mail, d);
@@ -1835,7 +1833,7 @@ fn mail_defaults_match_m11() {
     assert!(cfg("[features]\nresults = false\n").features.mail);
     assert_eq!(LoadoutPane::default().name, None);
     let m = loaded("");
-    assert_eq!((m.config.mail.clone(), m.source_of("mail.keep")), (d, Layer::Builtin));
+    assert_eq!((m.config.mail.clone(), m.source_of("mail.wake_gap")), (d, Layer::Builtin));
 }
 
 #[test]
@@ -1858,7 +1856,6 @@ fn mail_parse_duration_takes_days() {
     for bad in ["d", "30D", "213503982334602d", "1.5d", "-1d", "30 d"] {
         assert_eq!(parse_duration(bad), None, "{bad:?}");
     }
-    assert_eq!(parse_duration(&MailConfig::default().keep), Some(Duration::from_secs(2_592_000)));
     assert_eq!(parse_duration(&MailConfig::default().wake_gap), Some(Duration::from_secs(30)));
 }
 
@@ -1866,9 +1863,9 @@ fn mail_parse_duration_takes_days() {
 fn mail_team_layer_drops_mail_with_the_user_only_warning() {
     // M§11, M-C6
     assert_eq!(layers::USER_ONLY, ["statusline", "update", "mail"]);
-    let m = load(&team_ctx("[mail]\nkeep = \"1d\"\nmax_unread = 1\n[guards]\nmin_level = \"notify\"\n", "")).unwrap();
+    let m = load(&team_ctx("[mail]\nwake_gap = \"1s\"\nmax_unread = 1\n[guards]\nmin_level = \"notify\"\n", "")).unwrap();
     assert_eq!(m.config.mail, MailConfig::default());
-    assert_eq!(m.source_of("mail.keep"), Layer::Builtin);
+    assert_eq!(m.source_of("mail.wake_gap"), Layer::Builtin);
     assert_eq!(m.team_keys, BTreeSet::from(["guards.min_level".to_string()]));
     assert_eq!(m.warnings, [MAIL_TEAM]);
     // a value of the wrong type is dropped before the layer is parsed
@@ -1879,15 +1876,15 @@ fn mail_team_layer_drops_mail_with_the_user_only_warning() {
         ["config: [statusline], [update], [mail] in team config ignored; only user config may set them"]
     );
     // the user's [mail] holds in a team session
-    let m = load(&team_ctx("[mail]\nkeep = \"1d\"\n", "[mail]\nkeep = \"7d\"\n")).unwrap();
-    assert_eq!((m.config.mail.keep.as_str(), m.source_of("mail.keep")), ("7d", Layer::User));
+    let m = load(&team_ctx("[mail]\nwake_gap = \"1s\"\n", "[mail]\nwake_gap = \"7s\"\n")).unwrap();
+    assert_eq!((m.config.mail.wake_gap.as_str(), m.source_of("mail.wake_gap")), ("7s", Layer::User));
 }
 
 #[test]
 #[ignore = "timing: git calls run under the 2 s production bound (GIT_BOUND)"]
 fn mail_repo_file_table_is_dropped() {
     // M-C6: a cloned repository sets no [mail]
-    let d = repo_with("ml1", "version = 1\n[mail]\nkeep = \"1d\"\n");
+    let d = repo_with("ml1", "version = 1\n[mail]\nwake_gap = \"1s\"\n");
     match repo_file::read_default_branch(&d) {
         RepoFile::Found { table, ignored, .. } => {
             assert_eq!(ignored, ["mail"]);
@@ -1896,7 +1893,7 @@ fn mail_repo_file_table_is_dropped() {
         other => panic!("{other:?}"),
     }
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
-    assert_eq!((m.config.mail.clone(), m.source_of("mail.keep")), (MailConfig::default(), Layer::Builtin));
+    assert_eq!((m.config.mail.clone(), m.source_of("mail.wake_gap")), (MailConfig::default(), Layer::Builtin));
     assert_eq!(m.warnings, [".zygo.toml: [mail] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
 }
 
@@ -1925,11 +1922,21 @@ fn mail_check_refuses_bad_pane_names() {
 fn mail_check_refuses_bad_durations() {
     // M§11; the forms of parse_duration
     const FORMS: &str = "must be <n>s, <n>m, <n>h or <n>d";
-    none(&(base() + "[mail]\nkeep = \"12h\"\nwake_gap = \"0s\"\n"));
-    err(&(base() + "[mail]\nkeep = \"30\"\n"), &format!("mail.keep: {FORMS}"));
+    none(&(base() + "[mail]\nwake_gap = \"0s\"\n"));
     err(&(base() + "[mail]\nwake_gap = \"1w\"\n"), &format!("mail.wake_gap: {FORMS}"));
-    let v: Vec<String> = check(&loaded(&(base() + "[mail]\nkeep = \"x\"\nwake_gap = \"\"\n")).config).iter().map(ToString::to_string).collect();
-    assert_eq!(v, [format!("mail.keep: {FORMS}"), format!("mail.wake_gap: {FORMS}")]);
+    let v: Vec<String> = check(&loaded(&(base() + "[mail]\nwake_gap = \"\"\n")).config).iter().map(ToString::to_string).collect();
+    assert_eq!(v, [format!("mail.wake_gap: {FORMS}")]);
+}
+
+/// Operator order 2026-11-30: zygo has no automatic cleanup, so `[mail] keep` and `[usage] retain_days` are gone. A
+/// user config that still has them loads with no warning and no check line; the keys are ignored.
+#[test]
+fn removed_cleanup_keys_load_and_are_ignored() {
+    let old = "[mail]\nkeep = \"x\"\nmax_unread = 7\n[usage]\nretain_days = 1\n";
+    let m = load(&ctx(Some(old), None, None)).unwrap();
+    assert_eq!(m.warnings, Vec::<String>::new());
+    assert_eq!(m.config.mail, MailConfig { max_unread: 7, ..MailConfig::default() });
+    none(&(base() + old));
 }
 
 // ---- ML-1 review round 1 ----

@@ -53,7 +53,7 @@ Observed with zygo 0.4.1: a session that `zygo claude` started in a linked workt
 | E AU3 | A launch makes the workspace state when there is none: id, name (AU2), `common_dir`, `main_root`, `tmux_session = zygo-<name>`, no `tmux_socket`, `phase = down`, no window, no pane, `auto_enlisted = true`. It makes no tmux call and reads no repository file. The state and the member record are one write, in the launcher callback (AU34). | author |
 | E AU4 | The key of a direct member has the pane-key form (`^k[a-z2-7]{8}$`, from `new_pane_key`, `identity.rs:86`). It is in `members{}` and never in `panes[]`. Reason: each reader of a member key (mail folders, `ZYGO_PANE`, the HUD, AU84) then works with no change. | author |
 | E AU5 | The name of a direct member: `--name <n>` when given; else zygo derives it from the folder name of the checkout that holds the current folder (E§5.3). With a name that is held, a derived name gets `-2`, `-3`, …; a `--name` is refused. A direct member always has a name, except after 99 held names. | author |
-| E AU6 | A direct member record lives as long as its session. At agent exit the record and its maildir are removed when it has no unread mail. With unread mail the record stays as `ended`, so the next session with that name gets the mail. A stale record is removed by the sweep of E§5.6. | author |
+| E AU6 | A direct member record lives as long as its session. At agent exit the record is set to `ended`; the record and its maildir stay, so the next session with that name gets the mail. A stale record is set to `ended` by E§5.6 and is never removed by zygo itself (operator order 2026-11-30: no automatic cleanup). | author |
 | E AU7 | `up` never makes a pane for a direct member and never resumes one. `down` never drains, saves or signals one. The phase of a workspace is the state of its tmux session only; a direct member can run in each phase. | author |
 | E AU8 | "Live launcher" in AU19, AU74, AU75, AU87, `zygo ls`, `zygo attach` and the repair counts pane members only. `zygo ws forget` counts both kinds. | author |
 | E AU9 | Mail delivery to a direct member is by the hooks only: the M§7.1 Stop block (Claude Code) and the M§7.2 line (both clients). zygo has no wake for an idle direct member. The sender is told (E§5.7). | author |
@@ -154,7 +154,7 @@ W-C9 holds. A direct start whose own session argument is the `agent_session` of 
 |---|---|
 | Callback (the proxy session exists) | Under `lock`: the name choice (E§5.3); the record with `direct = true`, `name`, `name_derived`, state `running`, `launch = { kind, events_off }`, `pending` (this zygo session), `config_dir`, `program`. |
 | `SessionStart` (Claude Code), `session` (OpenCode) | The hook commits `pending` and records `agent_session`, as for a pane member (AU60, AU92). It starts no snapshot. |
-| Agent exit, the agent was spawned | Under `mail/lock` held exclusive (2 s bound), then `lock`: when `new/` of the key holds no message, remove the record and then the maildir; else set state `ended` and commit as `record_exit` does (`member.rs:538`). A `mail/lock` that is not taken: set `ended`; the sweep removes the record later. |
+| Agent exit, the agent was spawned | Under `mail/lock` held exclusive (2 s bound, when it can be taken), then `lock`: set state `ended` and commit as `record_exit` does (`member.rs:538`). The record and the maildir stay. |
 | Agent exit, the agent was not spawned | The undo of a hand start (`undo_start`, `member.rs:510`): the record that the key had before comes back, or no record. |
 | Launcher crash | No write. The record stays `running` with a launcher that is not live: a stale record. |
 
@@ -162,17 +162,11 @@ A direct member never has the state `resumable`.
 
 The run time (T§2): the member rule applies. The record is new at each start, so the figure is the time since this start.
 
-### 5.6 The sweep of stale records
+### 5.6 Stale records
 
-The sweep removes each stale record that has no message in `new/`, or whose messages in `new/` are all older than `[mail] keep` (the age is the ULID time of the file name; no file is opened). It sets `ended` on each other stale record. It never changes a pane member record or a record whose launcher is live.
+A join sets `ended` on each stale record. It removes no record, no maildir and no message (operator order 2026-11-30: zygo has no automatic cleanup; the earlier sweep and its `[mail] keep` age rule are removed). It never changes a pane member record or a record whose launcher is live.
 
-Lock order: `mail/lock` exclusive first (2 s bound; M§5), then `lock`. Under both: the check, the record removal, then the removal of `mail/<key>/`. A delivery holds `mail/lock` shared from its record read to its last link (M§5), so no message lands between the check and the removal. A `mail/lock` that is not taken skips the sweep, with no line.
-
-The sweep runs:
-
-1. in `direct_start`, before the launch;
-2. in the repair step of `up` and `down` (W§8.1 step 5), where the maildir prune of M§5 runs today;
-3. at the exit of a direct member, for its own record (E§5.5).
+Lock order: `mail/lock` exclusive first (2 s bound; M§5), then `lock`. A `mail/lock` that is not taken leaves the stale records as they are, with no line, and no stale record gives its key to the new session. A stale record gives its name and its key, and so its mailbox with all its mail, to the next session with that name (E§5.3).
 
 A person removes a record at any time with `zygo ws forget-pane <key>`, which refuses a live launcher as today (`admin.rs:1069-1077`).
 
@@ -276,7 +270,7 @@ The line of a launch that is not enlisted is `zygo: this session is not in the w
 | W-C9 (E§5.4) | The line: `agent session <id> belongs to pane <other key>`. |
 | The state went away during the launch (`zygo ws forget`) | The line: `no workspace state for <id>`. The callback makes no state again for a launch that read one before. |
 | A hook cannot read the state or `mail/` | C6: no block, no line in the context (M§10). |
-| The exit write fails | One line, `zygo: could not save the exit record of session <key>: <error>`; the sweep handles the record later. |
+| The exit write fails | One line, `zygo: could not save the exit record of session <key>: <error>`; the next join sets the record `ended`. |
 
 ## 9. Places in the code that assume a pane
 
@@ -323,7 +317,7 @@ Places that already work for a direct member, with no change: the mail store and
 
 | Part | Claude Code | OpenCode 1.x |
 |---|---|---|
-| Enlistment, state, record, name, sweep | Yes | Yes |
+| Enlistment, state, record, name, stale records | Yes | Yes |
 | `mail_send`, `mail_read`, `mail_list` | Yes | Yes |
 | Mail during a turn | Read before the turn ends (Stop block) | **Cannot.** Named at the next user message |
 | Mail at a prompt or a start | Yes | Yes |
@@ -369,9 +363,9 @@ Files: new `crates/zygo-workspace/src/enlist.rs`; `crates/zygo-workspace/src/lib
 - `member_slug(folder: &str) -> String` (E§5.3).
 - `choose(ws, live, explicit, base, fresh_key) -> Result<Choice, NameHeld>`: the pure name and key choice of E§5.3. `Choice { key, name: Option<String>, name_derived, reused }`. `NameHeld { key, direct }`.
 - `new_state(id, name, common_dir, main_root, now) -> Workspace` (E§5.2).
-- `sweep(store, sessions_dir, keep, now, bound) -> Vec<String>` (E§5.6); it returns the removed keys.
+- Stale records (E§5.6): `join` sets them `ended`; no function removes them.
 
-Tests: `enlist_slug_table` (`Phase-5`→`phase-5`, `my repo`→`my-repo`, `2026-plan`→`w-2026-plan`, `---`→`session`, a name of 40 characters is cut to 32 with no `-` at the end), `enlist_choose_takes_the_free_base`, `enlist_choose_passes_over_a_reserved_name` (`zygo`→`zygo-2`), `enlist_choose_passes_over_a_pane_member_name`, `enlist_choose_passes_over_a_live_direct_name`, `enlist_choose_takes_the_key_of_a_stale_record`, `enlist_choose_refuses_a_held_explicit_name`, `enlist_choose_explicit_name_takes_a_stale_record`, `enlist_choose_gives_no_name_after_99`, `enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check`, `enlist_sweep_removes_a_stale_record_with_no_unread_mail`, `enlist_sweep_keeps_a_stale_record_with_unread_mail_as_ended`, `enlist_sweep_removes_a_stale_record_whose_unread_mail_is_older_than_keep`, `enlist_sweep_does_not_change_pane_members_or_live_direct_members`, `enlist_sweep_does_nothing_while_mail_lock_is_held`.
+Tests: `enlist_slug_table` (`Phase-5`→`phase-5`, `my repo`→`my-repo`, `2026-plan`→`w-2026-plan`, `---`→`session`, a name of 40 characters is cut to 32 with no `-` at the end), `enlist_choose_takes_the_free_base`, `enlist_choose_passes_over_a_reserved_name` (`zygo`→`zygo-2`), `enlist_choose_passes_over_a_pane_member_name`, `enlist_choose_passes_over_a_live_direct_name`, `enlist_choose_takes_the_key_of_a_stale_record`, `enlist_choose_refuses_a_held_explicit_name`, `enlist_choose_explicit_name_takes_a_stale_record`, `enlist_choose_gives_no_name_after_99`, `enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check`, `enlist_a_stale_record_of_a_dead_session_stays_ended_at_the_next_join`, `enlist_stale_keeps_a_stale_record_with_unread_mail_as_ended`, `enlist_old_mail_of_a_stale_record_is_handed_over`, `enlist_stale_does_not_change_pane_members_or_live_direct_members`, `enlist_stale_does_nothing_while_mail_lock_is_held`.
 
 Check: `cargo test -p zygo-workspace enlist_`
 
@@ -389,7 +383,7 @@ Check: `cargo test -p zygo-launch enlist_`
 
 Files: `crates/zygo/src/cmd/member.rs`.
 
-- `MemberCtx.direct: bool`; `direct_start(...)` (E§5.1 step 3, E§5.2; it runs the sweep first); `launch_hand` calls it for `V1` and `V1Said`.
+- `MemberCtx.direct: bool`; `direct_start(...)` (E§5.1 step 3, E§5.2; it sets stale records `ended` first); `launch_hand` calls it for `V1` and `V1Said`.
 - `Callback`: for a direct member, one `Store::update` that makes the state when it is not there, runs `enlist::choose`, checks W-C9, writes the record (E§5.5), and returns `SetMember`.
 - `run_wrapped`: for a direct member, the "not" list of E§5.4, and the exit write of E§5.5.
 - The lines of E§5.3, E§7.2 (the sync notice) and E§8.
@@ -426,8 +420,8 @@ Check: `cargo test -p zygo-workspace enlist_ && cargo test -p zygo-mcp enlist_ &
 
 Files: `crates/zygo-workspace/src/up.rs`, `crates/zygo-workspace/src/down.rs`, `crates/zygo-workspace/src/repair.rs`, `crates/zygo-workspace/src/admin.rs`.
 
-- `up`: keep direct records (`:1546-1548` and the restore plan); the name check before step 8; `auto_enlisted = false` in step 8; no detached line (`:1842-1849`); the sweep in the repair step.
-- `down`: pass over direct records in the drain (`:1239`), the save (`:1372`) and the stop (`:1359`); the "keep running" line; the sweep in the repair step.
+- `up`: keep direct records (`:1546-1548` and the restore plan); the name check before step 8; `auto_enlisted = false` in step 8; no detached line (`:1842-1849`).
+- `down`: pass over direct records in the drain (`:1239`), the save (`:1372`) and the stop (`:1359`); the "keep running" line.
 - `repair`: `:131` counts pane members only.
 - `admin`: `agents` (`:373`), the `direct <n>` column of `ls`, the `direct` word of `status` (`:441-451`), the refusal of `forget` (`:804`, `:860`).
 
@@ -484,8 +478,8 @@ Check: `sh scripts/check-premises.sh` and `sh scripts/premises/live-mail.sh`
 - **A hidden tmux session per direct member, so that the wake works.** It breaks the rule ("no tmux") and W-G6 in spirit: zygo would start a long-lived process that the operator did not ask for.
 - **A wake by `send-keys` into the operator's own tmux pane, when the direct member runs in one.** zygo would type into a pane of a session that is not its own (W-C3), with no `@zygo-pane` mark to prove what the pane runs. It also does nothing for a session outside tmux, which is the observed case.
 - **A wake file or socket that the client reads.** No such input is known in Claude Code or OpenCode 1.x, and the code has none.
-- **Keep each direct record after the session ends (as a pane member record).** Each headless run and each short session would leave a record and a maildir for ever. The rule of E AU6 keeps a record only while it holds unread mail.
-- **Remove the record at exit also with unread mail.** Mail that came during the last turn would be lost with no word to the sender.
+- **Keep each direct record after the session ends (as a pane member record).** Chosen 2026-11-30 by operator order (no automatic cleanup): each record and maildir stays, `ended`, until the user runs `zygo ws forget-pane` or `zygo ws forget`. A new session with the same name takes the record back, so a folder keeps one record per name.
+- **Remove the record at exit (with or without unread mail).** Rejected: zygo has no automatic cleanup (operator order 2026-11-30), and mail that came during the last turn would be lost with no word to the sender.
 - **No name for a direct member; mail by key only.** The key is random and new at each start. The operator's observed fault is "another agent could not reach it by mail".
 - **A name from the agent kind and a number (`claude-1`).** It says nothing about the work, and the next start in the same worktree would get another name by chance.
 - **`down` stops direct members too.** `up` has no pane to bring them back to, and the operator started them in a terminal of the operator's own. The brief forbids it.
@@ -520,3 +514,4 @@ Check: `sh scripts/check-premises.sh` and `sh scripts/premises/live-mail.sh`
 | Date | Section | Decided by | Reason |
 |---|---|---|---|
 | 2026-11-30 | all | operator (E OP1); author's calls for the rest | First version. The earlier specs recorded the operator's decision wrongly (E§2). |
+| 2026-11-30 | E AU6, E§5.5, E§5.6, E§8 (exit write row), E§10, E§11 | operator (2026-11-30) | Operator order: zygo has no automatic cleanup; it deletes data only on an explicit user command. The exit and the join set a direct record `ended`; no record, maildir or mail is removed, and the `[mail] keep` age rule is gone. |

@@ -29,7 +29,6 @@ pub struct Config {
     pub navigation: NavigationConfig,
     pub limits: LimitsConfig,
     pub work: WorkConfig,
-    pub usage: UsageConfig,
     pub statusline: StatuslineConfig,
     pub update: UpdateConfig,
     pub mail: MailConfig,
@@ -60,7 +59,6 @@ impl Default for Config {
             navigation: NavigationConfig::default(),
             limits: LimitsConfig::default(),
             work: WorkConfig::default(),
-            usage: UsageConfig::default(),
             statusline: StatuslineConfig::default(),
             update: UpdateConfig::default(),
             mail: MailConfig::default(),
@@ -636,18 +634,6 @@ impl Default for WorkConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct UsageConfig {
-    pub retain_days: u32,
-}
-
-impl Default for UsageConfig {
-    fn default() -> Self {
-        UsageConfig { retain_days: 90 }
-    }
-}
-
 /// `[statusline]` (statusline HUD design §8, OP7, AU1). User config only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -692,12 +678,13 @@ pub struct MailSyncWorkspace {
     pub host: Option<String>,
 }
 
-/// `[mail]` (workspace mail design M§11). User config only; `keep` and `wake_gap` in the form [`parse_duration`] reads.
+/// `[mail]` (workspace mail design M§11). User config only; `wake_gap` in the form [`parse_duration`] reads.
 /// `host`, `sync_gap` and `workspace` are mail sync design S§11; `sync_gap` takes `<n>s`, `<n>m` or `<n>h`.
+/// The old key `keep` (an age for the deletion of read mail) is gone: zygo has no automatic cleanup (operator order
+/// 2026-11-30). A config that still has it loads; the key is ignored, as is the old `[usage] retain_days`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MailConfig {
-    pub keep: String,
     pub max_unread: u32,
     pub wake_gap: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -709,11 +696,11 @@ pub struct MailConfig {
 
 impl Default for MailConfig {
     fn default() -> Self {
-        MailConfig { keep: "30d".into(), max_unread: 500, wake_gap: "30s".into(), host: None, sync_gap: "60s".into(), workspace: BTreeMap::new() }
+        MailConfig { max_unread: 500, wake_gap: "30s".into(), host: None, sync_gap: "60s".into(), workspace: BTreeMap::new() }
     }
 }
 
-/// A duration written as `<n>s`, `<n>m`, `<n>h` or `<n>d` (W§11 drain_timeout, M§11 keep and wake_gap; W§19): ASCII digits and
+/// A duration written as `<n>s`, `<n>m`, `<n>h` or `<n>d` (W§11 drain_timeout, M§11 wake_gap; W§19): ASCII digits and
 /// one unit letter. `None` for any other text and for a value that does not fit in `u64` seconds.
 pub fn parse_duration(s: &str) -> Option<Duration> {
     let (unit, digits) = s.as_bytes().split_last()?;

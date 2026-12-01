@@ -58,12 +58,11 @@ const SHRINK_READS: usize = 4;
 /// The second try for `lock` after a snapshot set `snapshot.pending` (W§7.3).
 const PROBE_WAIT: Duration = Duration::from_millis(100);
 const PENDING_FILE: &str = "snapshot.pending";
-/// The name of a taken `snapshot.pending`; the `.tmp*` sweep never matches it (W§7.3).
+/// The name of a taken `snapshot.pending` (W§7.3).
 const TAKEN_PREFIX: &str = "snapshot.pending.taken-";
-/// The name a recoverer claims a dead taker's file under; neither the recovery scan nor the `.tmp*` sweep matches it
-/// (round 3 D1).
+/// The name a recoverer claims a dead taker's file under; the recovery scan never matches it (round 3 D1).
 const RECOVER_PREFIX: &str = "snapshot.pending.recover-";
-/// A taken file older than this belongs to no live taker (round 2 M1); the `.tmp*` sweep uses the same age (W§7.3).
+/// A taken file older than this belongs to no live taker (round 2 M1, W§7.3).
 const TAKEN_MAX_AGE: Duration = Duration::from_secs(60);
 /// The most bytes read from a pending or taken file (round 2 M7); `force` has 5.
 const FLAG_MAX: u64 = 64;

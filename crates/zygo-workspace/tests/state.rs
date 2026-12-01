@@ -807,8 +807,8 @@ fn concurrent_writers_keep_both_changes() {
     assert_eq!(ws.members.len(), 25);
 }
 
-#[test] // W§18 #7
-fn a_killed_write_leaves_the_state_whole_and_the_next_write_removes_old_tmp_files() {
+#[test] // W§18 #7 (operator order 2026-11-30): a killed write leaves the state whole; no write deletes a `.tmp*` file
+fn a_killed_write_leaves_the_state_whole_and_the_next_write_keeps_old_tmp_files() {
     let t = TempDir::new().unwrap();
     let store = Store::open(&paths(t.path()), ID);
     let whole = store.update(S5, &mut identity).unwrap();
@@ -831,9 +831,9 @@ fn a_killed_write_leaves_the_state_whole_and_the_next_write_removes_old_tmp_file
             Ok(())
         })
         .unwrap();
-    assert!(!old.exists()); // older than 1 min: gone after the next write
-    assert!(young.exists()); // it can be a live writer's file
-    assert!(other.exists()); // only `.tmp*`
+    assert!(old.exists()); // no automatic cleanup: an old leftover stays
+    assert!(young.exists());
+    assert!(other.exists());
     assert_eq!(store.read().unwrap().unwrap().phase, Phase::Up);
 }
 

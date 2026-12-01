@@ -637,7 +637,7 @@ mod storing {
         let s = stage(&root(&fx), "team", &dir, &r.copied, &none(), far()).unwrap();
         let sw = swap_in(&root(&fx), &s).unwrap();
         let aside = sw.aside.clone().unwrap();
-        finish(&root(&fx), vec![sw], &manifest_of(vec![old]), &manifest_of(vec![s.entry.clone()]));
+        finish(vec![sw]);
         assert!(!aside.exists());
         assert_eq!(std::fs::read(d.join("scripts/run.sh")).unwrap(), b"echo two\n");
     }
@@ -1300,7 +1300,9 @@ mod syncing {
         assert!(leftovers(&p).is_empty(), "{:?}", leftovers(&p));
         bump(&repo, &[("demo", "1.1.0")], "Say more.", "v1.1.0");
         sync_with(&merged(&fx, &mp("team", &repo.src(), "v1.1.0", None, &["demo"]), None), &p, WIDE_TOTAL, &opts(&fx));
-        assert_eq!(names(&store(&p).join("team/demo")), ["1.1.0"]);
+        // Operator order 2026-11-30: the superseded version dir stays; the manifest names only the new one.
+        assert_eq!(names(&store(&p).join("team/demo")), ["1.0.0", "1.1.0"]);
+        assert_eq!(entry(&manifest(&p), "demo").unwrap().version, "1.1.0");
     }
 
     #[cfg(unix)]
@@ -1341,12 +1343,12 @@ mod syncing {
         bump(&repo, &[("demo", "1.0.0")], "Say hello.", "v1.0.1");
         run(&repo.src(), "v1.0.1", &["demo", "other"]);
         assert!(entry(&manifest(&p), "other").is_none());
-        assert!(!store(&p).join("team/other").exists());
-        // (2) no longer selected
+        assert!(store(&p).join("team/other").exists()); // no automatic cleanup: the files stay
+                                                        // (2) no longer selected
         run(&repo.src(), "v1.0.1", &["other"]);
         assert!(entry(&manifest(&p), "demo").is_none());
-        assert!(!store(&p).join("team/demo").exists());
-        // (3) another source
+        assert!(store(&p).join("team/demo").exists()); // no automatic cleanup: the files stay
+                                                       // (3) another source
         run(&repo.src(), "v1.0.1", &["demo"]);
         let second = market_repo_at(&fx, "second", &[("demo", "1.0.0")]);
         bump(&second, &[("demo", "1.0.0")], "Say second.", "v1.0.1");
@@ -1727,9 +1729,9 @@ mod syncing {
         assert!(skill(&p, "demo", "1.0.0").contains("Say hello."));
     }
 
-    /// Item 7: crash leftovers in the store are removed at sync.
+    /// Item 7 (operator order 2026-11-30): crash leftovers in the store stay; a sync deletes none and works with them.
     #[test]
-    fn crash_leftovers_are_removed_at_sync() {
+    fn crash_leftovers_are_kept_at_sync() {
         let fx = Fx::new();
         let repo = market_repo(&fx, &[("demo", "1.0.0")]);
         let p = paths(&fx);
@@ -1741,11 +1743,12 @@ mod syncing {
         assert_eq!(leftovers(&p).len(), 2);
         let r = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
         assert!(r.failures.is_empty(), "{r:?}");
-        assert!(leftovers(&p).is_empty(), "{:?}", leftovers(&p));
-        assert_eq!(names(&store(&p).join("team/demo")), ["1.0.0"]);
+        assert_eq!(leftovers(&p).len(), 2);
+        assert!(names(&store(&p).join("team/demo")).contains(&"1.0.0".to_string()));
     }
 
-    /// Item 8: a marketplace no longer in config loses its record and entries at a full sync.
+    /// Item 8: a marketplace no longer in config loses its record and entries at a full sync; its files stay (no
+    /// automatic cleanup).
     #[test]
     fn marketplace_removed_from_config_is_dropped_from_the_store() {
         let fx = Fx::new();
@@ -1756,7 +1759,7 @@ mod syncing {
         assert!(r.lines.is_empty() && r.failures.is_empty(), "{r:?}");
         let m = manifest(&p);
         assert!(m.marketplaces.is_empty() && m.plugins.is_empty(), "{m:?}");
-        assert!(!store(&p).join("team").exists());
+        assert!(store(&p).join("team/demo/1.0.0").exists());
     }
 
     /// Item 9: the git index read of the checkout goes through the sync git program.
@@ -1919,7 +1922,8 @@ mod syncing {
         assert_eq!(manifest(&p).marketplaces["team"].git_ref, "v1.0.0"); // the previous store is kept
     }
 
-    /// Item 2 (N46): a team layer that is loaded but lists nothing prunes the team's records and cache.
+    /// Item 2 (N46): a team layer that is loaded but lists nothing drops the team's records; the cache and the stored
+    /// files stay (no automatic cleanup).
     #[test]
     fn empty_team_layer_prunes_team_records() {
         let fx = Fx::new();
@@ -1933,7 +1937,7 @@ mod syncing {
         assert!(r.lines.is_empty() && r.failures.is_empty(), "{r:?}");
         let m = manifest(&p);
         assert!(m.marketplaces.is_empty() && m.plugins.is_empty(), "{m:?}");
-        assert!(!cache(&p).exists() && !store(&p).join("team").exists());
+        assert!(cache(&p).exists() && store(&p).join("team/demo/1.0.0").exists());
     }
 
     /// Item 3 (N46): a `*.lock` under the cache `.git` younger than PER_MARKETPLACE may belong to a live git
@@ -1982,10 +1986,10 @@ mod syncing {
         assert_eq!(manifest(&p).marketplaces["team"].commit, commit);
     }
 
-    /// Item 5 (N46): `<name>.old-<ulid>` caches a crashed reclone left are removed under the name's lock, by a sync
-    /// of that marketplace and by the prune of a removed one; another name's leftover is not touched.
+    /// Item 5 (N46; operator order 2026-11-30): `<name>.old-<ulid>` caches a crashed reclone left stay; neither a sync
+    /// of that marketplace nor the prune of a removed one deletes them.
     #[test]
-    fn old_cache_leftovers_are_removed() {
+    fn old_cache_leftovers_are_kept() {
         let fx = Fx::new();
         let repo = market_repo(&fx, &[("demo", "1.0.0")]);
         let p = paths(&fx);
@@ -1999,10 +2003,9 @@ mod syncing {
         let (mine, other) = (plant("team"), plant("other"));
         let r = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
         assert!(r.failures.is_empty(), "{r:?}");
-        assert!(!mine.exists() && other.exists());
-        let mine = plant("team");
+        assert!(mine.exists() && other.exists());
         sync_with(&merged(&fx, "", None), &p, WIDE_TOTAL, &opts(&fx));
-        assert!(!cache(&p).exists() && !mine.exists() && other.exists());
+        assert!(cache(&p).exists() && mine.exists() && other.exists());
     }
 
     /// Round 3 review: an unreachable remote keeps the cache; the pinned commit that only the cache holds survives.
@@ -2094,7 +2097,7 @@ mod syncing {
         assert!(r.lines.is_empty() && r.failures.is_empty(), "{r:?}");
         let m = manifest(&p);
         assert!(m.marketplaces.is_empty() && m.plugins.is_empty(), "{m:?}");
-        assert!(!store(&p).join("team").exists());
+        assert!(store(&p).join("team/demo/1.0.0").exists());
     }
 
     /// Item 2: a marketplace added after this sync loaded its config (the add wrote the user config and the
@@ -2133,21 +2136,23 @@ mod syncing {
         assert!(manifest(&p).marketplaces.is_empty());
     }
 
-    /// Item 6: the prune also removes the cache dir of a marketplace removed from config.
+    /// Item 6 (operator order 2026-11-30): the prune keeps the cache dir of a marketplace removed from config.
     #[test]
-    fn removed_marketplace_cache_is_deleted() {
+    fn removed_marketplace_cache_is_kept() {
         let fx = Fx::new();
         let repo = market_repo(&fx, &[("demo", "1.0.0")]);
         let p = paths(&fx);
         sync_with(&merged(&fx, &mp("team", &repo.src(), "v1.0.0", None, &["demo"]), None), &p, WIDE_TOTAL, &opts(&fx));
         assert!(cache(&p).join(".git").is_dir());
         sync_with(&merged(&fx, "", None), &p, WIDE_TOTAL, &opts(&fx));
-        assert!(!cache(&p).exists());
+        assert!(cache(&p).join(".git").is_dir());
+        assert!(manifest(&p).marketplaces.is_empty());
     }
 
-    /// Item 6: `*.<ulid>.tmp` files a crash left beside the manifest and in the cache `.git` are removed.
+    /// Item 6 (operator order 2026-11-30): `*.<ulid>.tmp` files a crash left beside the manifest and in the cache
+    /// `.git` stay; a sync works with them.
     #[test]
-    fn tmp_leftovers_beside_the_manifest_and_in_the_cache_are_removed() {
+    fn tmp_leftovers_beside_the_manifest_and_in_the_cache_are_kept() {
         let fx = Fx::new();
         let repo = market_repo(&fx, &[("demo", "1.0.0")]);
         let p = paths(&fx);
@@ -2165,7 +2170,7 @@ mod syncing {
         let r = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
         assert!(r.failures.is_empty(), "{r:?}");
         for f in &planted {
-            assert!(!f.exists(), "{}", f.display());
+            assert!(f.exists(), "{}", f.display());
         }
     }
 

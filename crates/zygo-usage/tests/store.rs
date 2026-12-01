@@ -6,7 +6,6 @@ use std::{
 };
 use zygo_usage::*;
 
-const DAY: i64 = 86_400;
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
 }
@@ -162,9 +161,6 @@ fn drop_new_trim_columns(db: &Path) {
     for col in ["result_id", "command", "shaper"] {
         c.execute_batch(&format!("ALTER TABLE trims DROP COLUMN {col}")).unwrap();
     }
-}
-fn readback(session: &str, ts: i64) -> ReadbackRow {
-    ReadbackRow { ts, session: session.into(), read_in: session.into(), result_id: RID.into(), tool: "result_view".into(), bytes: 10 }
 }
 type TenCols = (i64, String, Option<String>, String, String, i64, i64, Option<String>, Option<String>, Option<String>);
 fn ten_cols(db: &Path, session: &str) -> TenCols {
@@ -404,53 +400,6 @@ fn work_unit_round_trip_and_idempotent_insert() {
     assert_eq!(serde_json::from_str::<serde_json::Value>(&ge).unwrap(), serde_json::json!({"scope": {"notify": 2}}));
     assert_eq!(serde_json::from_str::<serde_json::Value>(&lv).unwrap(), serde_json::json!({"scope": "notify"}));
     assert_eq!((verdict.as_deref(), ran, passed, ended), (Some("keep"), true, true, Some(20)));
-}
-
-fn seed(s: &Store, session: &str, ts: i64) {
-    s.insert_request(&req(session, ts)).unwrap();
-    s.insert_trim(&trim(session, ts, 10, 1)).unwrap();
-    s.insert_work_unit(&unit(session, "u", ts)).unwrap();
-}
-fn survivors(db: &Path, table: &str) -> Vec<String> {
-    let c = Connection::open(db).unwrap();
-    let mut q = c.prepare(&format!("SELECT session FROM {table} ORDER BY session")).unwrap();
-    q.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
-}
-
-#[test]
-fn prune_90_deletes_only_rows_older_than_90_days() {
-    let t = Tmp::new();
-    let s = Store::open(&t.db()).unwrap();
-    seed(&s, "old", now() - 91 * DAY);
-    seed(&s, "young", now() - 89 * DAY);
-    s.prune(90).unwrap();
-    for table in ["requests", "trims", "work_units"] {
-        assert_eq!(survivors(&t.db(), table), ["young"], "{table}");
-    }
-}
-
-#[test]
-#[ignore = "timing: fails when more than 5 s pass between seed and prune"]
-fn prune_boundary_within_a_five_second_margin() {
-    let t = Tmp::new();
-    let s = Store::open(&t.db()).unwrap();
-    seed(&s, "just_inside", now() - 90 * DAY + 5);
-    seed(&s, "just_outside", now() - 90 * DAY - 5);
-    s.prune(90).unwrap();
-    for table in ["requests", "trims", "work_units"] {
-        assert_eq!(survivors(&t.db(), table), ["just_inside"], "{table}");
-    }
-}
-
-#[test]
-fn prune_zero_keeps_everything() {
-    let t = Tmp::new();
-    let s = Store::open(&t.db()).unwrap();
-    seed(&s, "ancient", 1);
-    s.prune(0).unwrap();
-    for table in ["requests", "trims", "work_units"] {
-        assert_eq!(survivors(&t.db(), table), ["ancient"], "{table}");
-    }
 }
 
 #[allow(clippy::too_many_arguments)] // test row builder: one positional field per column
@@ -799,18 +748,6 @@ fn upstream_errors_table_is_created_on_an_existing_database() {
     assert_eq!(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
 } // mutation: the table not in `SCHEMA`
 
-#[test] // FIX-10: retention as `requests` (§14 `[usage] retain_days`)
-fn prune_deletes_upstream_errors_older_than_retain_days() {
-    let t = Tmp::new();
-    let s = Store::open(&t.db()).unwrap();
-    s.insert_upstream_error(&uerr("old", now() - 91 * DAY)).unwrap();
-    s.insert_upstream_error(&uerr("young", now() - 89 * DAY)).unwrap();
-    s.prune(90).unwrap();
-    assert_eq!(survivors(&t.db(), "upstream_errors"), ["young"]);
-    s.prune(0).unwrap();
-    assert_eq!(survivors(&t.db(), "upstream_errors"), ["young"]);
-}
-
 #[test] // FIX-10 M3: the request row and its error row, both or neither
 fn insert_request_and_error_is_one_transaction() {
     let t = Tmp::new();
@@ -913,20 +850,6 @@ fn readbacks_schema_insert_readback_round_trip() {
         })
         .unwrap();
     assert_eq!(row, (7, "S1".into(), "S2".into(), RID.into(), "result_view".into(), 4096));
-}
-
-#[test] // O§6.5 item 6; fixed ts values far from any cutoff, so no clock margin is involved
-fn readbacks_schema_prune_deletes_old_readbacks_and_keeps_new() {
-    const OLD_TS: i64 = 1; // 1970-01-01: older than every cutoff
-    const NEW_TS: i64 = 4_102_444_800; // 2100-01-01T00:00:00Z: newer than every cutoff before 2100
-    let t = Tmp::new();
-    let s = Store::open(&t.db()).unwrap();
-    s.insert_readback(&readback("old", OLD_TS)).unwrap();
-    s.insert_readback(&readback("new", NEW_TS)).unwrap();
-    s.prune(90).unwrap();
-    assert_eq!(survivors(&t.db(), "readbacks"), ["new"]);
-    s.prune(0).unwrap(); // 0 keeps everything
-    assert_eq!(survivors(&t.db(), "readbacks"), ["new"]);
 }
 
 #[test] // O§6.5 item 3; O§16 item 15 "a full open then adds the three columns"; old rows read the new columns as null

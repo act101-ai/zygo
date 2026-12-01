@@ -567,7 +567,8 @@ fn failed_preflight_exits_2_and_starts_nothing() {
     assert_eq!(code, 2);
     assert!(err.contains(&format!("zygo: {}: sets env.ANTHROPIC_API_KEY; zygo cannot launch with it", file.display())), "{err}");
     assert!(!fx.out.join("env.json").exists());
-    assert_eq!(std::fs::read_dir(&fx.paths.sessions_dir).unwrap().count(), 0);
+    // No session is live; a session folder that the refused launch made stays (operator order 2026-11-30).
+    assert!(std::fs::read_dir(&fx.paths.sessions_dir).unwrap().all(|e| !zygo_core::session_dir::live(&e.unwrap().path())));
 }
 
 #[test]
@@ -580,7 +581,7 @@ fn agent_exit_code_is_returned() {
 
 #[test]
 #[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
-fn exit_folds_open_units_and_keeps_only_results() {
+fn exit_folds_open_units_and_keeps_the_session_dir() {
     let fx = fx();
     let t0 = now();
     let (code, err) = run(&stub(), opts(&fx, "unit", &[]));
@@ -594,14 +595,18 @@ fn exit_folds_open_units_and_keeps_only_results() {
     let a2 = rows.iter().find(|r| r.agent_id == "a2").unwrap();
     assert_eq!(a2.ended_at, Some(1000));
     let sd = fx.paths.sessions_dir.join(&env_json(&fx)["ZYGO_SESSION"]);
-    let entries: Vec<String> = std::fs::read_dir(&sd).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(entries, ["results"]);
-    assert!(sd.join("results/f0").exists());
+    // Operator order 2026-11-30: no automatic cleanup; the session directory stays with its files. Only the session
+    // token (a credential, §8.4 C3) goes.
+    for f in ["results/f0", "pid", "session.log"] {
+        assert!(sd.join(f).exists(), "{f}");
+    }
+    assert!(!sd.join("token").exists());
+    assert!(!zygo_core::session_dir::live(&sd));
 }
 
 #[test]
 #[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
-fn launch_prunes_old_usage_rows() {
+fn launch_keeps_old_usage_rows() {
     let fx = fx();
     std::fs::create_dir_all(&fx.paths.data_dir).unwrap();
     {
@@ -613,7 +618,8 @@ fn launch_prunes_old_usage_rows() {
     let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
     assert_eq!(code, 0, "{err}");
     let s = zygo_usage::Store::open(&fx.paths.usage_db).unwrap();
-    assert!(s.requests_for_session("old-s").unwrap().is_empty());
+    // Operator order 2026-11-30: no automatic cleanup; a usage row of any age stays.
+    assert_eq!(s.requests_for_session("old-s").unwrap().len(), 1);
     assert_eq!(s.requests_for_session("new-s").unwrap().len(), 1);
 }
 
@@ -1095,14 +1101,18 @@ fn act_lite_probe_does_not_wait_for_a_background_child() {
 }
 
 #[test]
-fn panic_after_the_session_exists_removes_the_session_dir() {
+fn panic_after_the_session_exists_keeps_the_session_dir_and_ends_it() {
     let fx = fx();
     let mut st = stub();
     st.panic_in_build = true;
     let o = opts(&fx, "dump", &[]);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Launcher::run(&st, o)));
     assert!(r.is_err());
-    assert_eq!(std::fs::read_dir(&fx.paths.sessions_dir).unwrap().count(), 0);
+    // Operator order 2026-11-30: the session directory stays; the unwind released its lock, so it is not live.
+    let dirs: Vec<_> = std::fs::read_dir(&fx.paths.sessions_dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(dirs.len(), 1, "{dirs:?}");
+    assert!(dirs[0].join("pid").exists() && !dirs[0].join("token").exists());
+    assert!(!zygo_core::session_dir::live(&dirs[0]));
 }
 
 #[cfg(unix)]

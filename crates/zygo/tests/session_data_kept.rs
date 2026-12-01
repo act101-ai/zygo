@@ -1,5 +1,6 @@
-//! N71: the results sweep (§10.1) runs at every `zygo` command except hooks and `zygo mcp`. Every run uses a scratch
-//! HOME and cache; no agent is started.
+//! Operator order 2026-11-30 (§10.1): zygo has no automatic cleanup. No `zygo` command deletes an ended session folder
+//! or its results, however old (the 24 h sweep of N71 is removed). Every run uses a scratch HOME and cache; no agent
+//! is started.
 mod common;
 
 use std::ffi::OsStr;
@@ -73,26 +74,33 @@ fn stderr_of(o: &std::process::Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-#[test]
-fn plain_command_sweeps_a_session_older_than_24_hours() {
+/// Asserts that the session folder `d` and every file that [`stale`] made in it are still there.
+fn kept(d: &Path) {
+    for f in ["results/f0", "token", "pid"] {
+        assert!(d.join(f).exists(), "{} was deleted", d.join(f).display());
+    }
+}
+
+#[test] // the run of a `zygo` command start, with an ended session folder 48 h old: the folder and its results stay
+fn plain_command_keeps_an_ended_session_48_hours_old() {
     let h = tempfile::tempdir().unwrap();
-    let old = stale(h.path(), "old-s", 25);
+    let old = stale(h.path(), "old-s", 48);
     let new = stale(h.path(), "new-s", 23);
     let o = zygo(h.path(), &["config", "check"], b"");
     assert_eq!(o.status.code(), Some(0), "{}", stderr_of(&o));
-    assert!(!old.exists());
-    assert!(new.join("results/f0").exists());
+    kept(&old);
+    kept(&new);
 }
 
-#[test] // launch path: `zygo claude` with no agent on PATH exits 13 right after the sweep point; no agent is started
-fn zygo_claude_sweeps_before_it_looks_for_the_agent() {
+#[test] // launch path: `zygo claude` with no agent on PATH exits 13; no agent is started and no session folder goes
+fn zygo_claude_keeps_an_ended_session_48_hours_old() {
     let h = tempfile::tempdir().unwrap();
-    let old = stale(h.path(), "old-s", 25);
+    let old = stale(h.path(), "old-s", 48);
     let empty = h.path().join("empty-path");
     std::fs::create_dir_all(&empty).unwrap();
     let o = zygo_env(h.path(), &["claude"], b"", &[("PATH", empty.as_os_str())]);
     assert_eq!(o.status.code(), Some(13), "{}", stderr_of(&o));
-    assert!(!old.exists());
+    kept(&old);
     common::assert_no_marketplace_sync(h.path());
 }
 
@@ -108,8 +116,8 @@ fn a_session_with_a_locked_pid_is_kept() {
     drop(held);
 }
 
-#[test] // spec §10.1 note (N71 plan review): a hook is time-bounded (§17.1, §8.7) and never sweeps; C6 still holds
-fn hook_command_does_not_sweep_and_exits_zero() {
+#[test] // a hook is time-bounded (§17.1, §8.7) and deletes no session folder; C6 still holds
+fn hook_command_keeps_an_ended_session_and_exits_zero() {
     let h = tempfile::tempdir().unwrap();
     let old = stale(h.path(), "old-s", 25);
     let o = zygo(h.path(), &["hook", "role-guard"], br#"{"tool_name":"Edit"}"#);
@@ -118,7 +126,7 @@ fn hook_command_does_not_sweep_and_exits_zero() {
 }
 
 #[test]
-fn mcp_command_does_not_sweep() {
+fn mcp_command_keeps_an_ended_session() {
     let h = tempfile::tempdir().unwrap();
     let old = stale(h.path(), "old-s", 25);
     let o = zygo(h.path(), &["mcp", "--agent", "claude-code"], b"");
@@ -127,7 +135,7 @@ fn mcp_command_does_not_sweep() {
 }
 
 #[test]
-fn a_parse_error_is_not_a_command_and_sweeps_nothing() {
+fn a_parse_error_is_not_a_command_and_keeps_an_ended_session() {
     let h = tempfile::tempdir().unwrap();
     let old = stale(h.path(), "old-s", 25);
     let o = zygo(h.path(), &["no-such-verb"], b"");

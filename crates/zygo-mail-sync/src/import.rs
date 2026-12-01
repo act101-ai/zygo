@@ -99,7 +99,8 @@ pub fn check_message(folder: &str, file: &str, mode: &str, kind: &str, size: u64
 /// Other names and links are left alone; a file whose finish fails stays for the next pass. Each file is one M§5 P1
 /// delivery under `mail/lock` of `store`'s workspace held shared. A file whose key has no record in the read under
 /// that lock stays while `mail/<key>/` exists (the record can come back, as at the undo write of `up`), and is
-/// deleted with the log unchanged when `mail/<key>/` is missing (M§5 removed the member's mail; the branch copy
+/// deleted with the log unchanged when `mail/<key>/` is missing (the user's `ws forget-pane` or `forget` removed the
+/// member's mail, and this completes that command for the file in flight; the branch copy
 /// stays). A lock not taken in [`MAIL_LOCK_WAIT`] ends the finish for this pass, and the file stays. `Err` only when
 /// `incoming/` or the imported log cannot be read.
 pub fn finish_incoming(sp: &SyncPaths, store: &Store) -> std::io::Result<Vec<(String, Ulid)>> {
@@ -121,7 +122,7 @@ pub fn finish_incoming(sp: &SyncPaths, store: &Store) -> std::io::Result<Vec<(St
         let Ok(d) = Delivery::begin(store, MAIL_LOCK_WAIT) else { break }; // S§8.5 step 5: the file stays
         if !d.workspace().members.contains_key(key) {
             // Author's call 3 (FX-24 review F1): a record can be out for a short time (`up` step 8 to its undo write);
-            // M§5 removes the maildir only after the record went for good, so only a missing maildir deletes.
+            // Only a user command (`ws forget-pane`, `ws forget`) removes a maildir, so only a missing maildir deletes.
             if std::fs::symlink_metadata(sp.mail.join(key)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
                 let _ = std::fs::remove_file(e.path());
             }

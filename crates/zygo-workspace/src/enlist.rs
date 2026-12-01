@@ -22,7 +22,7 @@ use zygo_core::paths::Paths;
 use zygo_core::Agent;
 
 use crate::identity::{new_pane_key, slug, unique_name, workspace_id};
-use crate::mail::{mail_dir, remove_maildir_held, store as mail_store, with_exclusive};
+use crate::mail::with_exclusive;
 use crate::state::{list_all, valid_session_id, MemberRecord, MemberState, Store, Workspace};
 use crate::up::find_checkout;
 
@@ -96,19 +96,14 @@ fn now_secs() -> u64 {
 }
 
 /// The key of the record or the pane that has the name `n`, and whether a new session may take it over: only the
-/// record of a direct member whose launcher is not live (E§5.3 "Held"), and only when the sweep ran (`swept`), so the
-/// mailbox that goes with the key holds no mail older than `[mail] keep`.
-fn holder(store: &Store, ws: &Workspace, n: &str, swept: bool) -> Option<(String, bool)> {
+/// record of a direct member whose launcher is not live (E§5.3 "Held"), and only with `mail/lock` held (`mail_held`),
+/// so no delivery runs while the mailbox that goes with the key changes hands.
+fn holder(store: &Store, ws: &Workspace, n: &str, mail_held: bool) -> Option<(String, bool)> {
     ws.members
         .iter()
         .find(|(_, m)| m.valid_name() == Some(n))
-        .map(|(k, m)| (k.clone(), swept && m.direct && store.live_session(m).is_none()))
+        .map(|(k, m)| (k.clone(), mail_held && m.direct && store.live_session(m).is_none()))
         .or_else(|| ws.panes.iter().find(|p| p.valid_name() == Some(n)).map(|p| (p.key.clone(), false)))
-}
-
-/// True when `new/` of `key` holds no message. An error of the read counts as mail, so nothing is removed.
-fn no_unread(paths: &Paths, ws_id: &str, key: &str) -> bool {
-    matches!(mail_store::unread(&mail_dir(paths, ws_id), key), Ok(0))
 }
 
 /// Makes the zygo session `session` (client `kind`) a direct member of the workspace of `common_dir`, the canonical
@@ -117,10 +112,9 @@ fn no_unread(paths: &Paths, ws_id: &str, key: &str) -> bool {
 ///
 /// - no state: the state is created (see the module text); the name and the main worktree come from one `git worktree
 ///   list` at `top`, bounded by `git_bound`;
-/// - the sweep (E§5.6): for each stale record (a direct member whose launcher is not live), the unread messages older
-///   than `keep` (`[mail] keep`, by the ULID time of the file name) are deleted; then a record with no unread mail is
-///   removed, and its maildir after the write, and one with unread mail is set to `ended`. With `mail/lock` not taken
-///   there is no sweep, and no stale record gives its key to this session;
+/// - stale records (E§5.6): each record of a direct member whose launcher is not live is set to `ended`. No record, no
+///   maildir and no message is deleted (no automatic cleanup). With `mail/lock` not taken no stale record gives its
+///   key to this session;
 /// - the name (E§5.3): `name`, else the first candidate of [`name_candidates`] for the folder of `top` that is a valid
 ///   member name and is not held. A name that a stale record has is taken with the key of that record, so its mailbox
 ///   goes to this session;
@@ -137,7 +131,6 @@ pub fn join(
     kind: Agent,
     name: Option<&str>,
     git_bound: Duration,
-    keep: Duration,
 ) -> Result<Enlisted, JoinError> {
     let failed = |t: String| JoinError::Failed(t);
     if !valid_session_id(session) {
@@ -159,9 +152,7 @@ pub fn join(
     with_exclusive(&store, WAIT, |mail_held| {
         let mut out = None;
         let mut held_line = None;
-        let mut gone: Vec<String> = Vec::new();
         let written = store.update(WAIT, &mut |ws: &mut Workspace| {
-            gone.clear();
             if ws.name.is_empty() {
                 let Some((name, common_dir, main_root)) = &fresh else { bail!("no workspace state for {id}") };
                 ws.name = name.clone();
@@ -175,12 +166,7 @@ pub fn join(
                 let stale: Vec<String> =
                     ws.members.iter().filter(|(_, m)| m.direct && store.live_session(m).is_none()).map(|(k, _)| k.clone()).collect();
                 for k in stale {
-                    // Mail older than `[mail] keep` is not handed to a later session: it goes first.
-                    let _ = mail_store::drop_unread_older(&mail_dir(paths, &id), &k, keep, SystemTime::now());
-                    if no_unread(paths, &id, &k) {
-                        ws.members.remove(&k);
-                        gone.push(k);
-                    } else if let Some(m) = ws.members.get_mut(&k) {
+                    if let Some(m) = ws.members.get_mut(&k) {
                         m.state = MemberState::Ended;
                     }
                 }
@@ -231,45 +217,34 @@ pub fn join(
             return Err(JoinError::NameHeld(line));
         }
         written.map_err(|e| failed(format!("could not write the member record: {e}")))?;
-        for k in &gone {
-            let _ = remove_maildir_held(&store, k);
-        }
         out.ok_or_else(|| failed("could not write the member record".into()))
     })
 }
 
-/// The end of the session of [`join`] (E§5.5), under `mail/lock` held exclusive and then `lock`: the record of `e.key`,
-/// when it is still the direct record of `session`, is removed with its maildir when `new/` holds no message; with
-/// unread mail, or with `mail/lock` not taken, it is set to `ended`, so the next session with that name gets the mail
-/// and the sweep removes it later. A state that is gone and a record of another session change nothing.
+/// The end of the session of [`join`] (E§5.5), under `mail/lock` held exclusive (when it can be taken) and then
+/// `lock`: the record of `e.key`, when it is still the direct record of `session`, is set to `ended`. The record and
+/// its maildir stay, so the next session with that name gets the mail (no automatic cleanup). A state that is gone and
+/// a record of another session change nothing.
 pub fn leave(paths: &Paths, e: &Enlisted, session: &str) -> anyhow::Result<()> {
     let store = Store::open(paths, &e.ws_id);
-    with_exclusive(&store, WAIT, |mail_held| {
-        let (mut own, mut removed) = (false, false);
+    with_exclusive(&store, WAIT, |_| {
+        let mut own = false;
         let written = store.update_existing(WAIT, &mut |ws| {
-            removed = false;
             own = ws.members.get(&e.key).is_some_and(|m| m.direct && m.zygo_session.as_deref() == Some(session));
             if !own {
                 bail!("not the record of this session");
             }
-            if mail_held && no_unread(paths, &e.ws_id, &e.key) {
-                ws.members.remove(&e.key);
-                removed = true;
-            } else if let Some(m) = ws.members.get_mut(&e.key) {
+            if let Some(m) = ws.members.get_mut(&e.key) {
                 m.state = MemberState::Ended;
             }
             Ok(())
         });
         match written {
             // A state that is gone, or a record of another session: nothing to do.
-            Ok(None) => return Ok(()),
-            Err(_) if !own => return Ok(()),
-            Err(err) => return Err(anyhow!("{err}")),
-            Ok(Some(_)) => {}
+            Ok(None) => Ok(()),
+            Err(_) if !own => Ok(()),
+            Err(err) => Err(anyhow!("{err}")),
+            Ok(Some(_)) => Ok(()),
         }
-        if removed {
-            let _ = remove_maildir_held(&store, &e.key);
-        }
-        Ok(())
     })
 }

@@ -355,7 +355,7 @@ A candidate that fails a check other than the full inbox is not delivered. It is
 3. Rename the incoming file to `mail/<pane key>/new/<ULID>.json` (M§5).
 4. Add the ULID to the own ack (pushed in step 13 of S§8.3).
 
-Step 5 of S§8.3 finishes each file left in `incoming/` by a crash, each as one M§5 delivery: `mail/lock` held shared, with the member records read under it, from before the log check to the move into `new/`. A file whose pane key has no record in that read stays in `incoming/` while `mail/<pane key>/` exists, and the log is not changed: a record can be out for a short time (`zygo up` step 8 removes it and its undo write puts it back), and M§5 removes a maildir only after the write that removed its record for good (the `up` write or the undo write), so the maildir is the lasting sign. When `mail/<pane key>/` is missing, the file is deleted and the log is not changed: M§5 removed the mail of that member, and the branch copy stays (when a member of that name has a record again, a later pass imports it, or, when its ULID is already in the log, only acknowledges it, as in "Candidates"). A lock not taken in 2 s leaves the file and ends step 5 for this pass. A file whose ULID is not in the log can be torn by a crash during step 1: unless its bytes parse as a message whose `id` is the file's ULID, it is deleted and not logged, and the next pass imports the branch copy again. Otherwise step 5 appends the ULID to the log when it is not there, then renames the file into `new/`. A file whose ULID is in the log was synced in step 1, before step 2. `incoming/` is not swept. Thus a crash at any point gives one delivery: before step 2 the next pass completes it; after step 2 the log stops a second import.
+Step 5 of S§8.3 finishes each file left in `incoming/` by a crash, each as one M§5 delivery: `mail/lock` held shared, with the member records read under it, from before the log check to the move into `new/`. A file whose pane key has no record in that read stays in `incoming/` while `mail/<pane key>/` exists, and the log is not changed: a record can be out for a short time (`zygo up` step 8 removes it and its undo write puts it back), and a maildir goes only by a user command (`zygo ws forget-pane` or `zygo ws forget`), so the maildir is the lasting sign. When `mail/<pane key>/` is missing, the file is deleted and the log is not changed: the user deleted the mail of that member, and this step completes that command for the file that was in flight (the branch copy stays; when a member of that name has a record again, a later pass imports it, or, when its ULID is already in the log, only acknowledges it, as in "Candidates"). A lock not taken in 2 s leaves the file and ends step 5 for this pass. A file whose ULID is not in the log can be torn by a crash during step 1: unless its bytes parse as a message whose `id` is the file's ULID, it is deleted and not logged, and the next pass imports the branch copy again. Otherwise step 5 appends the ULID to the log when it is not there, then renames the file into `new/`. A file whose ULID is in the log was synced in step 1, before step 2. `incoming/` is not swept. Thus a crash at any point gives one delivery: before step 2 the next pass completes it; after step 2 the log stops a second import.
 
 A folder for a name that this workspace does not have is left alone. Its mail waits (S§13 limit 2).
 
@@ -406,7 +406,7 @@ The imported log grows by 27 bytes per delivered message and is never trimmed wh
 - **Only its own branch.** The branch name must pass the `sync` form of S§11 (prefix `zygo/`), and the base must have `ZYGO-MAIL`. Both are checked again just before the force push.
 - **After a prune**, other machines fetch with the `+` refspec (S§6.5); their next pass builds on the new root. Each owner removes the pruned ULIDs from its own ack (S§7.4). The old objects stay on the server and in local object stores until each one runs its own garbage collection.
 
-Local retention: the M§5 sweep also deletes files in `mail/outbox/refused/` older than `[mail] keep`, and files in `mail/outbox/tmp/` older than 1 h (as M§10). It never touches `mail/sync/incoming/`.
+Local retention: files in `mail/outbox/refused/` and `mail/outbox/tmp/` stay until the user deletes them (operator order 2026-11-30: no automatic cleanup). `zygo ws forget` deletes them with the workspace.
 
 ## 10. Delivery on the receiving machine (P3-4)
 
@@ -456,7 +456,7 @@ host = "studio-2"        # optional; overrides [mail] host for this workspace
 - **`sync`** must match `^zygo/[a-z0-9][a-z0-9-]{0,31}$`. Anything else is a config check error and sync stays off. Reason: the force push of S§9 must never reach a branch that is not zygo's (S-C3).
 - **`remote`** must name a remote that `git remote` lists. Else the pass stops with `zygo: no such remote`.
 - `zygo config check` validates the forms; `zygo config show` prints them with their source.
-- `[mail] keep` (M§11) does not act on the side branch (S-C8).
+- No local age rule acts on the side branch (S-C8); `[mail] keep` is removed (operator order 2026-11-30).
 
 ## 12. Alternatives rejected
 
@@ -542,7 +542,7 @@ Each row is one case, walked end to end.
 | `registry/<host>.json`, `ack/<host>.json` | the workspace whose identity is in them; `--drop-host` |
 | `ZYGO-MAIL` | the pass that makes the branch |
 | Sync worktree, its index and `HEAD` | the pass that holds `mail/sync/lock`; `zygo ws forget` removes the worktree while it holds that lock (S§7.6) |
-| `mail/outbox/` | `mail_send` and `zygo mail send` add, under `mail/lock` shared (S§7.6 step 4, FX-28); the pass under the lock deletes or moves to `refused/`; the sweep deletes old `refused/` and `tmp/` files |
+| `mail/outbox/` | `mail_send` and `zygo mail send` add, under `mail/lock` shared (S§7.6 step 4, FX-28); the pass under the lock deletes (after a push) or moves to `refused/`; `refused/` and `tmp/` files stay until the user deletes them |
 | `mail/sync/incoming/`, `mail/sync/imported` | the pass under the lock |
 | `mail/sync/state.json`, `mail/sync/members.json` | the pass under the lock |
 | `mail/sync/last_start` | the hook path that starts a sync child (S§8.4) |
@@ -576,7 +576,7 @@ P3-1 is not built. "The mail module" is the place where the P3-1 build puts the 
 | `crates/zygo-hooks/src/mail.rs` | The item 8 clause (S§10.4). |
 | `crates/zygo-mcp/src/tools/` (mail tools of P3-1) | Addresses, the send-time pass, remote addresses in `mail_list`, the description sentence. |
 | `crates/zygo/src/cmd/` (mail command of P3-1) | `zygo mail sync` and its options, the hidden `--ws-id <id> --background` form (AU44), the start of the sync child in `watch`, the sync line in `ls`, `esc` for remote values. |
-| `crates/zygo/src/cmd/mod.rs` | The results sweep is skipped for `mail sync --background`, as for `ws` (AU71): it runs on hook events. |
+| `crates/zygo/src/cmd/mod.rs` | No command-start sweep runs (operator order 2026-11-30), also not for `mail sync --background`. |
 | `crates/zygo/src/cmd/doctor.rs` | The twin line (S§7.5). |
 | `crates/zygo-workspace/src/admin.rs` | `ws forget`: the question, the worktree removal (S§7.6, S§14). |
 | `crates/zygo-config/src/schema.rs`, `check.rs`, `layers.rs` | S§11 keys, checks, `mail` in `USER_ONLY`. |
@@ -800,3 +800,4 @@ Each check is a test or a command. A "machine" in a test is one `HOME` with its 
 - 2026-11-28 · S§8.2 step 1, S§8.3 step 15, S§8.5 · author's call (FX-40) · the public check read only the first push URL while git push sends to every one (a public mirror got the branch), a push accepted by one URL and rejected by another took the first ref line, and the 500-candidate cap was counted per push attempt, so one pass could deliver 5 × 500; every push URL is checked, a push is accepted only when every URL accepts, and the cap is one set for the pass.
 - 2026-11-28 · S§8.2 step 3, S§8.3 steps 11, 13 and 15, S§9 Push · author's call (FX-40 review F1-F4) · a push or a lease prune that one push URL took and another refused was read as "moved" or as a lost lease, so a pass ended without an error while a URL lacked the commit or the branch was rewritten at one URL only, a URL with no ref line was hidden, and each probe had its own 10 s past the pass deadline; the push URLs are counted, only an all-URL accept or all-URL "moved" is that result, any mix is the `push` stop and sets a split flag in state.json (while set: no outbox file deleted as pushed, no prune, the tip pushed to every URL until all take it), and each probe ends by the pass deadline.
 - 2026-11-30 · S-G6, S§7.3, S§8.1, S§10.1, S§16 (M-C6) · operator (the rule, restated 2026-11-30); author's call for the guard (auto-enlistment design E AU13, E AU14) · the earlier text recorded the operator's decision wrongly: the hooks that start the sync were the hooks of a member in a pane of the workspace tmux session only (W-C6, OP9 and AU9 as they were). The operator's rule is that the mail sync applies to each zygo session in a git repository as to each member. A direct member now starts the sync child from its hooks. Because a launch can now make a workspace state, S-G6 gets a guard: such a state does not sync until a person confirms it, and a derived name is not published.
+- 2026-11-30 · S§8.5 (finish incoming), S§9 (Local retention), S-C8 note, S§15 (`mail/outbox/` row), S§17 (`cmd/mod.rs` row) · operator (2026-11-30) · Operator order: zygo has no automatic cleanup; it deletes data only on an explicit user command. The outbox `refused/` and `tmp/` sweep and the removal of `.zygo-object` temp files left by a crash are removed. S§8.5: a maildir goes only by `zygo ws forget-pane` or `forget`; the deletion of an `incoming/` file whose maildir is missing completes that user command.

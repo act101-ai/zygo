@@ -3,7 +3,7 @@ use std::fs;
 use std::fs::OpenOptions;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use ulid::Ulid;
 use zygo_config::schema::{RedactionConfig, SyncOff, SyncSettings};
@@ -16,9 +16,6 @@ use crate::address::{ulid_file, Address};
 use crate::registry::read_cache;
 use crate::secret::{self, Outcome};
 use crate::state::{self, SyncPaths};
-
-/// The age after which a partial write in `outbox/tmp/` is deleted (S§9: "older than 1 h (as M§10)").
-const TMP_MAX_AGE: Duration = Duration::from_secs(3600);
 
 /// Why a remote send is refused (S§7.2, S§8.6). `Io` holds a whole user line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,7 +151,7 @@ pub fn send_remote_with(
     })?;
     publish(&tmp, &sp.outbox.join(&file)).map_err(io_err)?;
     // The message is in the outbox now: an error here would make the sender send it again. A left tmp/ name is a
-    // second name of the same file, swept after 1 h.
+    // second name of the same file; it stays (no automatic cleanup).
     let _ = sync_dir(&sp.outbox);
     fire_point(store.dir(), "remote_send_after_link").map_err(hook_err)?;
     let _ = fs::remove_file(&tmp);
@@ -162,7 +159,7 @@ pub fn send_remote_with(
 }
 
 /// Links the written `tmp` name to `dst`; a link never replaces a file (M-C3). On a failed link the `tmp` name is
-/// removed (best effort; else the sweep), so nothing is left in either folder.
+/// removed (best effort), so nothing is left in either folder.
 fn publish(tmp: &Path, dst: &Path) -> io::Result<()> {
     fs::hard_link(tmp, dst).inspect_err(|_| {
         let _ = fs::remove_file(tmp);
@@ -368,27 +365,6 @@ pub fn refuse(
     // The file is in refused/ now: a failed fsync here is no error.
     let _ = sync_dir(&sp.outbox);
     Ok(lost)
-}
-
-/// Deletes `outbox/refused/` files older than `keep` and `outbox/tmp/` files older than 1 h by `now` (S§9 last
-/// paragraph). Queued `outbox/` files and `mail/sync/incoming/` are never touched. A `mail/`, `outbox/` or swept
-/// folder that is a link or not a folder stops that folder's sweep, and a link in a swept folder is deleted itself,
-/// never its target. Every error is ignored.
-pub fn sweep(sp: &SyncPaths, keep: Duration, now: SystemTime) {
-    for (dir, age) in [(&sp.refused, keep), (&sp.outbox_tmp, TMP_MAX_AGE)] {
-        if !real_dirs(&[&sp.mail, &sp.outbox, dir]).unwrap_or(false) {
-            continue;
-        }
-        let Ok(files) = fs::read_dir(dir) else { continue };
-        for f in files.flatten() {
-            let p = f.path();
-            let Ok(meta) = fs::symlink_metadata(&p) else { continue };
-            let Ok(m) = meta.modified() else { continue };
-            if (meta.is_file() || meta.is_symlink()) && now.duration_since(m).is_ok_and(|d| d > age) {
-                let _ = fs::remove_file(&p);
-            }
-        }
-    }
 }
 
 #[cfg(test)]

@@ -105,7 +105,8 @@ fn io(e: std::io::Error) -> BranchError {
 const TEMP_PREFIX: &str = ".zygo-object";
 
 /// The folder of the worktree `wt` (`<workspace_cache_dir>/<id>/`), made when missing and set to `0700` (the sync
-/// folders, `state.rs`): it holds the temp files of [`write_object`] and [`write_blobs`]. Temp files left by a crash are removed.
+/// folders, `state.rs`): it holds the temp files of [`write_object`] and [`write_blobs`]. Temp files left by a crash stay
+/// (no automatic cleanup); each new temp file has a unique name.
 fn tmp_dir(wt: &Path) -> Result<&Path, BranchError> {
     let p = wt.parent().ok_or_else(|| BranchError::Io(format!("no parent folder: {}", wt.display())))?;
     std::fs::create_dir_all(p).map_err(io)?;
@@ -113,13 +114,6 @@ fn tmp_dir(wt: &Path) -> Result<&Path, BranchError> {
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700)).map_err(io)?;
-    }
-    for e in std::fs::read_dir(p).map_err(io)? {
-        let e = e.map_err(io)?;
-        let left = e.file_name().to_str().is_some_and(|n| n.starts_with(TEMP_PREFIX));
-        if left && !e.file_type().map_err(io)?.is_dir() {
-            std::fs::remove_file(e.path()).map_err(io)?;
-        }
     }
     Ok(p)
 }

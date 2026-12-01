@@ -7,7 +7,7 @@ use common::*;
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use ulid::Ulid;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
@@ -525,7 +525,7 @@ fn incoming_is_never_swept() {
     }
     assert!(finish_incoming(&sp, &store).unwrap().is_empty());
     assert_eq!(names(&sp.incoming).len(), 3);
-    zygo_workspace::mail::store::sweep(&sp.mail, Duration::ZERO, SystemTime::now() + Duration::from_secs(365 * 86400));
+    assert!(finish_incoming(&sp, &store).unwrap().is_empty());
     assert_eq!(names(&sp.incoming).len(), 3);
 }
 

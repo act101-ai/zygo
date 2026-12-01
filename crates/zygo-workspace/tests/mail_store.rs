@@ -21,9 +21,6 @@ const KEY: &str = "kabcdefgh";
 const OTHER: &str = "kzyxwv234";
 /// 2023-11-14T22:13:20Z.
 const T0: u64 = 1_700_000_000;
-const KEEP: Duration = Duration::from_secs(30 * 86_400);
-const HOUR: Duration = Duration::from_secs(3600);
-const S1: Duration = Duration::from_secs(1);
 const ULID: &str = "01JDQ2Y7Z8K4M5N6P7Q8R9S0TV";
 
 fn at(secs: u64) -> SystemTime {
@@ -298,39 +295,6 @@ fn list_and_unread_move_nothing() {
     assert_eq!(store::unread(&m, KEY).unwrap(), 2);
     assert_eq!(names(&sub(&m, KEY, "new")).len(), 2);
     assert!(names(&sub(&m, KEY, "cur")).is_empty());
-}
-
-#[test]
-fn sweep_deletes_old_cur_and_tmp_and_nothing_in_new() {
-    let (t, m) = setup();
-    store::sweep(&t.path().join("none"), KEEP, at(T0)); // a missing folder: no panic
-    let a = msg("a", T0);
-    store::deliver(&m, KEY, "elena", &a, 500).unwrap();
-    store::read(&m, KEY, 10).unwrap();
-    let b = msg("b", T0 + 1);
-    store::deliver(&m, KEY, "elena", &b, 500).unwrap();
-    let (cur, new, tmp) = (file(&m, KEY, "cur", &a.id), file(&m, KEY, "new", &b.id), file(&m, KEY, "tmp", ULID));
-    fs::write(&tmp, b"{\"version\":1,").unwrap();
-    let incoming = stage(&m, ULID, b"x"); // S§8.5: incoming/ is not swept
-    let (tm, cm) = (mtime(&tmp), mtime(&cur));
-    let all = |c: bool, t: bool| {
-        assert_eq!(cur.exists(), c);
-        assert_eq!(tmp.exists(), t);
-        assert!(new.exists());
-        assert!(incoming.exists());
-    };
-    store::sweep(&m, KEEP, UNIX_EPOCH);
-    all(true, true); // a clock before every file
-    store::sweep(&m, KEEP, tm + HOUR - S1);
-    all(true, true);
-    store::sweep(&m, KEEP, tm + HOUR + S1);
-    all(true, false);
-    store::sweep(&m, KEEP, cm + KEEP - S1);
-    all(true, false);
-    store::sweep(&m, KEEP, cm + KEEP + S1);
-    all(false, false);
-    store::sweep(&m, KEEP, cm + KEEP * 100);
-    all(false, false);
 }
 
 #[test]
@@ -617,8 +581,6 @@ fn a_read_message_is_aged_from_its_read() {
     set_mtime(&file(&m, KEY, "new", &a.id), planted); // it waited in new/ since T0
     store::read(&m, KEY, 10).unwrap();
     assert!(mtime(&file(&m, KEY, "cur", &a.id)) > planted);
-    store::sweep(&m, KEEP, planted + KEEP + S1);
-    assert!(file(&m, KEY, "cur", &a.id).exists());
 }
 
 #[test]
@@ -630,38 +592,6 @@ fn deliver_over_a_leftover_tmp_file_is_a_duplicate() {
     let e = store::deliver(&m, KEY, "elena", &a, 500).unwrap_err();
     assert!(matches!(e, MailError::Duplicate { .. }), "{e}");
     assert_eq!(fs::read(file(&m, KEY, "tmp", &a.id)).unwrap(), b"{\"version\":1,");
-}
-
-#[test]
-fn sweep_never_follows_a_symlinked_cur_or_tmp() {
-    let (t, m) = setup();
-    store::deliver(&m, KEY, "elena", &msg("a", T0), 500).unwrap();
-    let outside = t.path().join("outside");
-    fs::create_dir(&outside).unwrap();
-    let old = outside.join(format!("{ULID}.json"));
-    fs::write(&old, b"x").unwrap();
-    set_mtime(&old, at(T0));
-    for s in ["cur", "tmp"] {
-        fs::remove_dir(sub(&m, KEY, s)).unwrap();
-        std::os::unix::fs::symlink(&outside, sub(&m, KEY, s)).unwrap();
-    }
-    store::sweep(&m, KEEP, at(T0) + KEEP * 100);
-    assert!(old.exists());
-}
-
-#[test]
-fn sweep_removes_an_old_symlink_in_cur_but_not_its_target() {
-    let (t, m) = setup();
-    store::deliver(&m, KEY, "elena", &msg("a", T0), 500).unwrap();
-    store::read(&m, KEY, 10).unwrap();
-    let target = t.path().join("target.json");
-    fs::write(&target, b"x").unwrap();
-    let link = file(&m, KEY, "cur", ULID);
-    std::os::unix::fs::symlink(&target, &link).unwrap();
-    let lm = fs::symlink_metadata(&link).unwrap().modified().unwrap();
-    store::sweep(&m, KEEP, lm + KEEP * 100);
-    assert!(fs::symlink_metadata(&link).is_err());
-    assert!(target.exists());
 }
 
 #[test]

@@ -346,18 +346,6 @@ pub fn with_exclusive<T>(store: &Store, bound: Duration, f: impl FnOnce(bool) ->
     }
 }
 
-/// Removes `mail/<key>/` with no lock of its own: for a caller inside [`with_exclusive`] that removed the record of
-/// `key`. A key that fails `^k[a-z2-7]{8}$` removes nothing.
-pub fn remove_maildir_held(store: &Store, key: &str) -> std::io::Result<bool> {
-    if !valid_pane_key(key) {
-        return Err(std::io::Error::new(ErrorKind::InvalidInput, "invalid pane key"));
-    }
-    match checked_mail(store)? {
-        Some(mail) => remove_entry(&mail.join(key)),
-        None => Ok(false),
-    }
-}
-
 /// Removes `mail/<key>/` of `store`'s workspace when `key` has no member record (M§5 P1): it takes `mail/lock`
 /// exclusive (at most `bound`) and reads the state under it. `Ok(true)` when something was removed; `Ok(false)` when
 /// `mail/` or `mail/<key>` is missing, the key has a record, or the state is gone. A missing `mail/` takes no lock and
@@ -373,39 +361,6 @@ pub fn remove_maildir(store: &Store, key: &str, bound: Duration) -> std::io::Res
         return Ok(false);
     }
     remove_entry(&mail.join(key))
-}
-
-/// Removes every `mail/<key>` of `store`'s workspace whose name is a pane key with no member record (M§5 P1), under
-/// `mail/lock` exclusive (at most `bound`) and the state read under it, in name order. Every entry is tried; it
-/// returns the removed keys, or the first error after trying all. Other names (`lock`, `sync/`, `outbox/`) are never
-/// touched. A missing `mail/` takes no lock and is not made; errors as [`remove_maildir`].
-pub fn prune(store: &Store, bound: Duration) -> std::io::Result<Vec<String>> {
-    let Some(mail) = checked_mail(store)? else { return Ok(Vec::new()) };
-    let Some((_lock, ws)) = removal_lock(store, &mail, bound)? else { return Ok(Vec::new()) };
-    let mut keys: Vec<String> = fs::read_dir(&mail)?
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|k| valid_pane_key(k) && !ws.members.contains_key(k))
-        .collect();
-    keys.sort();
-    let (mut removed, mut first) = (Vec::new(), None);
-    for k in keys {
-        match remove_entry(&mail.join(&k)) {
-            Ok(true) => removed.push(k),
-            Ok(false) => {}
-            Err(e) => {
-                first.get_or_insert(e);
-            }
-        }
-    }
-    match first {
-        Some(e) => Err(e),
-        None => Ok(removed),
-    }
-}
-
-/// The one line `up` and `repair` print when [`prune`] fails; the next removal tries again (M§5 P1).
-pub(crate) fn not_pruned_line(e: &std::io::Error) -> String {
-    format!("zygo: maildirs without a member record not removed: {e}")
 }
 
 /// One delivered message: its id, the pane key it went to, and its label: the target's name in the read under

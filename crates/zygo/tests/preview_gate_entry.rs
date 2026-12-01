@@ -468,7 +468,7 @@ fn ws_run_shell_on_a_pane_below_the_bar_runs_the_update_check_and_opens_the_shel
 }
 
 /// A dead session folder under the sessions folder of the harness, every entry changed 25 hours ago, no lock on its
-/// `pid`: the results sweep of the next `zygo` command (§10.1) deletes it.
+/// `pid`. No `zygo` command deletes it (§10.1, operator order 2026-11-30).
 fn stale_session(h: &Harness) -> PathBuf {
     let d = h.root().join(".cache/zygo/sessions/old-s");
     std::fs::create_dir_all(d.join("results")).unwrap();
@@ -482,19 +482,19 @@ fn stale_session(h: &Harness) -> PathBuf {
     d
 }
 
-#[test] // round 2 item 5: a refused `zygo <verb>` runs no sweep
-fn a_refused_verb_sweeps_nothing() {
+#[test] // round 2 item 5: a refused `zygo <verb>` deletes nothing; a passing one deletes nothing too (no automatic cleanup)
+fn a_refused_verb_deletes_nothing() {
     let mut checked = 0;
     for a in clients() {
         let h = Harness::no_tmux();
         let old = stale_session(&h);
         let o = run(&h, &[a.spec().verb], &[(BELOW_BAR, a.spec().id.into())]);
         assert_eq!((o.status.code(), text(&o.stderr)), (Some(2), gate_line(a)), "{a}");
-        assert!(old.join("results/f0").exists(), "{a}: the refused launch swept the results");
-        // Control: a client that passes the gate sweeps, then stops at the program lookup (exit 13).
+        assert!(old.join("results/f0").exists(), "{a}: the refused launch deleted the results");
+        // A client that passes the gate stops at the program lookup (exit 13) and deletes nothing either.
         let o = run(&h, &[a.spec().verb], &[empty_path(&h), (BELOW_BAR, other(a).spec().id.into())]);
-        assert_eq!(o.status.code(), Some(13), "{a}: control: {}", text(&o.stderr));
-        assert!(!old.exists(), "{a}: control: no sweep");
+        assert_eq!(o.status.code(), Some(13), "{a}: {}", text(&o.stderr));
+        assert!(old.join("results/f0").exists(), "{a}: the launch deleted the results");
         checked += 1;
     }
     assert_eq!(checked, Agent::COUNT);

@@ -19,8 +19,8 @@ use zygo_config::{Config, Loadout, LoadoutPane, LoadoutWindow, MailConfig};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_workspace::admin;
-use zygo_workspace::identity::{valid_pane_key, workspace_id};
-use zygo_workspace::mail::{mail_dir, prune, remove_maildir, send, store as mail_store, Delivery, MailError, Message, MAIL_LOCK_WAIT};
+use zygo_workspace::identity::workspace_id;
+use zygo_workspace::mail::{mail_dir, remove_maildir, send, store as mail_store, Delivery, MailError, Message, MAIL_LOCK_WAIT};
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
 use zygo_workspace::mux::tmux::Tmux;
 use zygo_workspace::repair;
@@ -327,8 +327,8 @@ fn lifecycle_send_report_carries_the_read_under_the_lock() {
     assert!(!stale.members.contains_key("kcccccccc"));
 }
 
-#[test] // P1 removal: prune and remove_maildir take mail/lock exclusive and remove only keys with no record
-fn lifecycle_prune_removes_only_keys_without_a_record() {
+#[test] // P1 removal: remove_maildir takes mail/lock exclusive and removes only a key with no record
+fn lifecycle_remove_maildir_removes_only_keys_without_a_record() {
     let _s = serial();
     let td = TempDir::new().unwrap();
     let t = td.path();
@@ -347,7 +347,7 @@ fn lifecycle_prune_removes_only_keys_without_a_record() {
     fs::create_dir_all(mail.join("outbox")).unwrap();
 
     let held = Delivery::begin(&store, MAIL_LOCK_WAIT).unwrap();
-    let e = prune(&store, Duration::ZERO).unwrap_err();
+    let e = remove_maildir(&store, "kbbbbbbbb", Duration::ZERO).unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}");
     assert_eq!(e.to_string(), format!("{}/lock is held by another process", mail.display()));
     for k in ["kaaaaaaaa", "kbbbbbbbb", "kcccccccc", "kdddddddd", "sync", "outbox"] {
@@ -355,8 +355,8 @@ fn lifecycle_prune_removes_only_keys_without_a_record() {
     }
     drop(held);
 
-    assert_eq!(prune(&store, MAIL_LOCK_WAIT).unwrap(), ["kbbbbbbbb", "kcccccccc", "kdddddddd"]);
     for k in ["kbbbbbbbb", "kcccccccc", "kdddddddd"] {
+        assert!(remove_maildir(&store, k, MAIL_LOCK_WAIT).unwrap(), "{k}");
         assert!(gone(&mail.join(k)), "{k}");
     }
     assert_eq!(unread(&p, id, "kaaaaaaaa"), 1);
@@ -369,8 +369,6 @@ fn lifecycle_prune_removes_only_keys_without_a_record() {
 
     // A workspace with no mail/: nothing to do, and mail/ is not made.
     let second = stored(&p, OTHER, &[("kaaaaaaaa", None)]);
-    assert_eq!(prune(&second, MAIL_LOCK_WAIT).unwrap(), Vec::<String>::new());
-    assert!(gone(&mail_dir(&p, OTHER)));
     assert!(!remove_maildir(&second, "kbbbbbbbb", MAIL_LOCK_WAIT).unwrap());
     assert!(gone(&mail_dir(&p, OTHER)));
 
@@ -380,14 +378,12 @@ fn lifecycle_prune_removes_only_keys_without_a_record() {
     let target = t.join("linked");
     fs::create_dir_all(target.join("kbbbbbbbb/new")).unwrap();
     std::os::unix::fs::symlink(&target, mail_dir(&q, id)).unwrap();
-    let e = prune(&third, MAIL_LOCK_WAIT).unwrap_err();
+    let e = remove_maildir(&third, "kbbbbbbbb", MAIL_LOCK_WAIT).unwrap_err();
     assert_eq!(e.to_string(), format!("{} is a link; it is not followed", mail_dir(&q, id).display()));
-    assert!(target.join("kbbbbbbbb/new").is_dir());
-    assert!(remove_maildir(&third, "kbbbbbbbb", MAIL_LOCK_WAIT).is_err());
     assert!(target.join("kbbbbbbbb/new").is_dir());
 }
 
-#[test] // F5: prune and remove_maildir remove nothing when the state under the lock is invalid, newer or unreadable
+#[test] // F5: remove_maildir removes nothing when the state under the lock is invalid, newer or unreadable
 fn lifecycle_removal_with_a_bad_state_removes_nothing() {
     let _s = serial();
     let td = TempDir::new().unwrap();
@@ -409,14 +405,13 @@ fn lifecycle_removal_with_a_bad_state_removes_nothing() {
         if mode == 0 && fs::read(&file).is_ok() {
             continue; // root reads a 0000 file: no unreadable state here
         }
-        assert!(prune(&store, MAIL_LOCK_WAIT).is_err(), "{what}");
         assert!(remove_maildir(&store, "kbbbbbbbb", MAIL_LOCK_WAIT).is_err(), "{what}");
         assert_eq!(unread(&p, id, "kaaaaaaaa"), 1, "{what}");
         assert_eq!(unread(&p, id, "kbbbbbbbb"), 1, "{what}");
     }
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     fs::write(&file, &good).unwrap();
-    assert_eq!(prune(&store, MAIL_LOCK_WAIT).unwrap(), ["kbbbbbbbb"]);
+    assert!(remove_maildir(&store, "kbbbbbbbb", MAIL_LOCK_WAIT).unwrap());
 }
 
 #[test] // F5: a send while a removal holds mail/lock exclusive is refused with the Busy line and delivers nothing
@@ -596,7 +591,7 @@ fn lifecycle_read_and_removal_exclude_each_other() {
         store.dir(),
         "mail_read_before_dirs",
         Some(Box::new(move || {
-            *hk.lock().unwrap() = Some(prune(&hs, Duration::ZERO).map_err(|e| e.kind()));
+            *hk.lock().unwrap() = Some(remove_maildir(&hs, "kbbbbbbbb", Duration::ZERO).map_err(|e| e.kind()));
             Ok(())
         })),
     );
@@ -636,8 +631,8 @@ fn gone_tmux(dir: &Path) -> PathBuf {
     script(dir, "gtmux", body)
 }
 
-#[test] // b4: repair takes back a dead loadout build and removes the maildir of each fresh record it drops
-fn lifecycle_repair_take_back_removes_the_maildir() {
+#[test] // b4: repair takes back a dead loadout build; the maildir of each fresh record it drops stays (no automatic cleanup)
+fn lifecycle_repair_take_back_keeps_the_maildir() {
     let _s = serial();
     let td = TempDir::new().unwrap();
     let t = td.path();
@@ -662,12 +657,12 @@ fn lifecycle_repair_take_back_removes_the_maildir() {
     let ws = read(&store);
     assert_eq!(ws.phase, Phase::Down);
     assert_eq!(ws.members.keys().collect::<Vec<_>>(), ["kbbbbbbbb"]);
-    assert!(gone(&mail_dir(&p, id).join("kaaaaaaaa")));
+    assert_eq!(unread(&p, id, "kaaaaaaaa"), 1);
     assert_eq!(unread(&p, id, "kbbbbbbbb"), 1);
 }
 
-#[test] // F3: repair in phase up or down removes a maildir with no record that a failed removal left
-fn lifecycle_repair_in_up_or_down_prunes_an_orphan_maildir() {
+#[test] // operator order 2026-11-30: repair in phase up or down deletes no maildir, also one with no record
+fn lifecycle_repair_in_up_or_down_keeps_an_orphan_maildir() {
     let _s = serial();
     let td = TempDir::new().unwrap();
     let t = td.path();
@@ -675,7 +670,6 @@ fn lifecycle_repair_in_up_or_down_prunes_an_orphan_maildir() {
     let id = THIRD;
     let store = stored(&p, id, &[("kaaaaaaaa", None)]);
     let mux = Tmux::new(gone_tmux(t), None);
-    let mail = mail_dir(&p, id);
     for phase in [Phase::Up, Phase::Down] {
         set(&store, |ws| ws.phase = phase);
         put(&p, id, "kaaaaaaaa", 1);
@@ -683,33 +677,10 @@ fn lifecycle_repair_in_up_or_down_prunes_an_orphan_maildir() {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         repair::repair(&store, &mux, &t.join("zygo"), &mut out, &mut err).unwrap();
         assert_eq!((text(out), text(err)), (String::new(), String::new()), "{phase:?}");
-        assert!(gone(&mail.join("kzzzzzzzz")), "{phase:?}");
         assert_eq!(read(&store).phase, phase);
-        assert!(!gone(&mail.join("kaaaaaaaa")), "{phase:?}");
+        assert!(unread(&p, id, "kzzzzzzzz") >= 1, "{phase:?}");
+        assert!(unread(&p, id, "kaaaaaaaa") >= 1, "{phase:?}");
     }
-}
-
-#[test] // F3: the prune of repair in phase up is best effort: a held mail/lock leaves the orphan, with no line and no
-// error, for the next removal
-#[ignore = "timing: repair waits MAIL_LOCK_WAIT (2 s) for mail/lock"]
-fn lifecycle_repair_in_up_leaves_an_orphan_while_mail_lock_is_held() {
-    let _s = serial();
-    let td = TempDir::new().unwrap();
-    let t = td.path();
-    let p = paths(t);
-    let id = THIRD;
-    let store = stored(&p, id, &[("kaaaaaaaa", None)]);
-    let mux = Tmux::new(gone_tmux(t), None);
-    put(&p, id, "kzzzzzzzz", 1);
-    let held = Delivery::begin(&store, MAIL_LOCK_WAIT).unwrap();
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    repair::repair(&store, &mux, &t.join("zygo"), &mut out, &mut err).unwrap();
-    assert_eq!((text(out), text(err)), (String::new(), String::new()));
-    assert_eq!(unread(&p, id, "kzzzzzzzz"), 1);
-    drop(held);
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    repair::repair(&store, &mux, &t.join("zygo"), &mut out, &mut err).unwrap();
-    assert!(gone(&mail_dir(&p, id).join("kzzzzzzzz")));
 }
 
 // ---- steps 7 and 8: `up` (copied from tests/up.rs) ----
@@ -858,14 +829,6 @@ fn inside(l: &Live) -> Option<OsString> {
     Some(OsString::from(format!("{},1,0", l.srv.socket().display())))
 }
 
-/// The names in `mail/` of workspace `id` that are pane keys.
-fn maildirs(p: &Paths, id: &str) -> Vec<String> {
-    let Ok(rd) = fs::read_dir(mail_dir(p, id)) else { return Vec::new() };
-    let mut v: Vec<String> = rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|k| valid_pane_key(k)).collect();
-    v.sort();
-    v
-}
-
 /// A send from a hook: reads the state, sends to the `fresh_members` key whose record is claude-code, and keeps that
 /// key and the number of messages sent.
 fn send_to_fresh(p: &Paths, store: &Store, kept: &Mutex<Option<(String, usize)>>) {
@@ -880,9 +843,9 @@ fn send_to_fresh(p: &Paths, store: &Store, kept: &Mutex<Option<(String, usize)>>
     *kept.lock().unwrap() = Some((key, r.sent.len()));
 }
 
-#[test] // b1: `up --reset` drops every record, and their maildirs go after `phase = up`
+#[test] // b1: `up --reset` drops every record; their maildirs stay (no automatic cleanup)
 #[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
-fn lifecycle_up_reset_removes_the_dropped_maildirs() {
+fn lifecycle_up_reset_keeps_the_dropped_maildirs() {
     let _g = serial();
     let Some(_) = require_tmux() else { return };
     let mut l = live("0");
@@ -906,17 +869,16 @@ fn lifecycle_up_reset_removes_the_dropped_maildirs() {
     assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
     let ws = read(&store);
     assert_eq!(ws.members.len(), 1);
+    // Operator order 2026-11-30: the maildirs of the dropped records stay (no automatic cleanup).
     for k in ["kaaaaaaaa", "kbbbbbbbb", "kcccccccc"] {
-        assert!(gone(&mail_dir(&l.o.paths, &l.id).join(k)), "{k}");
+        assert_eq!(unread(&l.o.paths, &l.id, k), 1, "{k}");
     }
-    assert!(maildirs(&l.o.paths, &l.id).iter().all(|k| ws.members.contains_key(k)), "{:?}", maildirs(&l.o.paths, &l.id));
 }
 
 #[test]
-// F3, R1-4: `up` on a running session removes a maildir with no record that a failed removal left, through the
-// best-effort prune of `repair` in phase `up` (step 5 runs it for every existing state; step 6 adds no prune)
+// Operator order 2026-11-30: `up` on a running session deletes no maildir, also one with no record
 #[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
-fn lifecycle_up_on_a_running_session_prunes_an_orphan_maildir() {
+fn lifecycle_up_on_a_running_session_keeps_an_orphan_maildir() {
     let _g = serial();
     let Some(_) = require_tmux() else { return };
     let l = live("0");
@@ -934,13 +896,13 @@ fn lifecycle_up_on_a_running_session_prunes_an_orphan_maildir() {
     put(&l.o.paths, &l.id, "kzzzzzzzz", 1);
     let (code, _, err) = run(&l.o);
     assert_eq!(code, 0, "{err}");
-    assert!(gone(&mail_dir(&l.o.paths, &l.id).join("kzzzzzzzz")));
+    assert_eq!(unread(&l.o.paths, &l.id, "kzzzzzzzz"), 1);
     assert!(read(&store).members.contains_key("kaaaaaaaa"));
 }
 
-#[test] // b2: a restore drops a bare record and its maildir; a failed restore's undo puts the record back and keeps it
+#[test] // b2: a restore drops a bare record and keeps its maildir; a failed restore's undo puts the record back
 #[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
-fn lifecycle_restore_forget_removes_the_maildir_and_undo_keeps_it() {
+fn lifecycle_restore_forget_keeps_the_maildir() {
     let _g = serial();
     let Some(real) = require_tmux() else { return };
     let l = live("0");
@@ -972,13 +934,13 @@ fn lifecycle_restore_forget_removes_the_maildir_and_undo_keeps_it() {
     let (code, _, err) = run(&l.o);
     assert_eq!(code, 0, "{err}");
     assert!(!read(&store).members.contains_key("kaaaaaaaa"), "{err}");
-    assert!(gone(&mail_dir(&l.o.paths, &l.id).join("kaaaaaaaa")));
+    assert_eq!(unread(&l.o.paths, &l.id, "kaaaaaaaa"), 1);
     assert_eq!(unread(&l.o.paths, &l.id, "kbbbbbbbb"), 1);
 }
 
-#[test] // b3: a fresh member whose split failed has no record and no maildir, also after a send during the build
+#[test] // b3: a fresh member whose split failed has no record; a send during the build left its maildir, which stays
 #[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
-fn lifecycle_fresh_member_not_built_has_no_maildir() {
+fn lifecycle_fresh_member_not_built_keeps_its_maildir() {
     let _g = serial();
     let Some(_) = require_tmux() else { return };
     let mut l = live("0");
@@ -1008,12 +970,12 @@ fn lifecycle_fresh_member_not_built_has_no_maildir() {
     assert_eq!(sent, 1);
     let ws = read(&store);
     assert!(ws.members.is_empty(), "{ws:?}");
-    assert!(gone(&mail_dir(&l.o.paths, &l.id).join(&key)), "{key}");
+    assert_eq!(unread(&l.o.paths, &l.id, &key), 1, "{key}");
 }
 
-#[test] // b4: the `up` undo takes back the plan; the maildir of a fresh record it drops goes too
+#[test] // b4: the `up` undo takes back the plan; the maildir of a fresh record it drops stays
 #[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
-fn lifecycle_up_undo_take_back_removes_the_maildir() {
+fn lifecycle_up_undo_take_back_keeps_the_maildir() {
     let _g = serial();
     let Some(real) = require_tmux() else { return };
     let mut l = live("0");
@@ -1041,7 +1003,7 @@ fn lifecycle_up_undo_take_back_removes_the_maildir() {
     assert_eq!(sent, 1);
     let ws = read(&store);
     assert!(ws.members.is_empty(), "{ws:?}");
-    assert!(gone(&mail_dir(&l.o.paths, &l.id).join(&key)), "{key}");
+    assert_eq!(unread(&l.o.paths, &l.id, &key), 1, "{key}");
 }
 
 // ---- step 4: path a3 (`forget-pane`) ----

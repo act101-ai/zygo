@@ -19,7 +19,6 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zygo_config::check::{check_with, RepositoryLoadout};
 use zygo_config::{Merged, Severity};
 use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
-use zygo_usage::Store;
 
 use crate::routes;
 use crate::server::{self, App, Served, StartOpts};
@@ -118,15 +117,8 @@ fn served(m: Merged) -> Served {
     Served { known_plugins: team::known_plugins(&m.config), team: Some(team), cfg: Arc::new(m) }
 }
 
-/// Usage rows past `retain_days` (§14); an error is ignored (the usage writer fails open).
-fn prune(db: Option<&Path>, retain_days: u32) {
-    if let Some(Ok(s)) = db.map(Store::open) {
-        let _ = s.prune(retain_days);
-    }
-}
-
 /// Starts the server: C8 on every resolved address, config and check, pid lock, then the steps that change state
-/// (prune, usage sink, signals, bind), so a refused second instance changes nothing (N16 round 2).
+/// (usage sink, signals, bind), so a refused second instance changes nothing (N16 round 2).
 pub fn start(opts: ServeOpts) -> anyhow::Result<ServeHandle> {
     let ServeOpts { listen, tls, config_file, load, report, pid_file, signals, start } = opts;
     let addrs: Vec<SocketAddr> = listen.to_socket_addrs().with_context(|| format!("listen address {listen}"))?.collect();
@@ -135,7 +127,6 @@ pub fn start(opts: ServeOpts) -> anyhow::Result<ServeHandle> {
     }
     let m = checked(&*load, &config_file)?;
     let pid = pid_file.map(|p| lock_pid(&p).map(|f| (p, f))).transpose()?;
-    prune(start.usage_db.as_deref(), m.config.usage.retain_days);
     #[cfg(feature = "test-hooks")]
     let (header_read, body_read_idle, max_connections) = (start.header_read, start.body_read_idle, start.max_connections);
     #[cfg(not(feature = "test-hooks"))]
@@ -365,10 +356,8 @@ impl ServeHandle {
             }
             Ok(m) => {
                 let keep: BTreeSet<String> = m.config.serve.tokens.iter().map(|t| t.label.clone()).collect();
-                let retain_days = m.config.usage.retain_days;
                 self.app.swap(served(m));
                 self.app.sessions.retain_labels(&keep);
-                prune(self.app.usage_db.as_deref(), retain_days);
                 (self.report)("zygo serve: config reloaded");
                 Ok(())
             }

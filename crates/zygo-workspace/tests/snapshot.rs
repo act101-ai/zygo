@@ -743,7 +743,7 @@ fn conflicts_under_the_lock() {
     assert_eq!(fake.calls("set_pane_option"), 0);
 }
 
-/// Sets the file time of `path` 120 s back: older than the 60 s of the `.tmp*` sweep.
+/// Sets the file time of `path` 120 s back: older than the 60 s of `TAKEN_MAX_AGE`.
 fn age(path: &Path) {
     let f = fs::File::options().write(true).open(path).unwrap();
     f.set_modified(SystemTime::now() - Duration::from_secs(120)).unwrap();
@@ -872,7 +872,7 @@ fn pending_file() {
         assert_eq!(fake.calls("list_panes"), 2);
         assert_eq!(pending(&store), Some("force".into()));
     }
-    // (g) round 2 B2: the sweep never deletes a pending or taken file
+    // (g) round 2 B2: a state write never deletes a pending or taken file
     {
         let (_d, p, store) = up(&["kaaaaaaaa"]);
         let pf = store.dir().join("snapshot.pending");

@@ -190,10 +190,8 @@ pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation>
             e(format!("limits.{key}"), format!("must be 0-{max}"));
         }
     }
-    for (key, text) in [("keep", &cfg.mail.keep), ("wake_gap", &cfg.mail.wake_gap)] {
-        if parse_duration(text).is_none() {
-            e(format!("mail.{key}"), "must be <n>s, <n>m, <n>h or <n>d".into());
-        }
+    if parse_duration(&cfg.mail.wake_gap).is_none() {
+        e("mail.wake_gap".into(), "must be <n>s, <n>m, <n>h or <n>d".into());
     }
     if cfg.mail.host.as_deref().is_some_and(|h| !valid_mail_host(h)) {
         e("mail.host".into(), MAIL_HOST_FORM.into());

@@ -1,11 +1,11 @@
-//! zygo mail send|read|ls|watch and /zygo:mail (M§8; owner: nodes ML-12, ML-13); the command-start mail sweep (M§5, AU71);
+//! zygo mail send|read|ls|watch and /zygo:mail (M§8; owner: nodes ML-12, ML-13);
 //! zygo mail sync (mail sync design S§8.1-S§8.3; owner: node MS-17).
 
 use std::ffi::OsStr;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use clap::{Args, Subcommand};
@@ -370,30 +370,6 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     let cwd = std::env::current_dir().map_err(|e| anyhow!(cwd_error(&e)))?;
     let ws = workspace_of(&ctx.paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), SLASH_GIT_BOUND)?;
     ls_text(&ctx.paths, &ws, name)
-}
-
-/// The command-start mail sweep (M§5, AU71): `cur/` files older than `[mail] keep` in each workspace, and the outbox
-/// sweep of mail sync (S§9 last paragraph, D9): `outbox/refused/` files older than `keep` and `outbox/tmp/` files older
-/// than 1 h; queued outbox files are kept. A user config
-/// that does not load or a `keep` that does not parse gives no sweep (Open 2). A workspace folder or a `mail/` folder
-/// that is a link is not opened (as `admin.rs:410`). Every error is ignored.
-pub(crate) fn sweep(paths: &Paths, now: SystemTime) {
-    let Ok(cfg) = user_config(paths) else { return };
-    let Some(keep) = zygo_config::parse_duration(&cfg.mail.keep) else { return };
-    let Ok(entries) = std::fs::read_dir(paths.workspaces_dir()) else { return };
-    let real_dir = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
-    for e in entries.flatten() {
-        let name = e.file_name();
-        let Some(id) = name.to_str().filter(|s| valid_ws_id(s)) else { continue };
-        let dir = mail_dir(paths, id);
-        if !real_dir(&paths.workspaces_dir().join(id)) || !real_dir(&dir) {
-            continue;
-        }
-        store::sweep(&dir, keep, now);
-        if let Ok(sp) = SyncPaths::new(paths, id) {
-            zygo_mail_sync::outbox::sweep(&sp, keep, now);
-        }
-    }
 }
 
 /// The production mail sync seams of the CLI (S§18; MS-18, MS-23): the system clock, the `git ls-remote` probe, no

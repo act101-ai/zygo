@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 use ulid::Ulid;
-use zygo_config::{builtin_patterns, parse_duration, Action, MailConfig, RedactionConfig, RedactionPattern, SyncOff, SyncSettings};
+use zygo_config::{builtin_patterns, Action, RedactionConfig, RedactionPattern, SyncOff, SyncSettings};
 use zygo_core::paths::Paths;
 use zygo_mail_sync::address::{resolve_to, AddrError, Address};
-use zygo_mail_sync::outbox::{count, pending, refuse, refused_count, send_remote, send_remote_with, sweep, NoticeError, SendError};
+use zygo_mail_sync::outbox::{count, pending, refuse, refused_count, send_remote, send_remote_with, NoticeError, SendError};
 use zygo_mail_sync::registry::{write_cache, MemberCache};
 use zygo_mail_sync::state::{save, PublicCache, State, SyncPaths};
 use zygo_redact::DeadlinePolicy;
@@ -548,47 +548,6 @@ fn refuse_of_a_missing_file_changes_nothing() {
     assert_eq!((n, refused_count(&f.sp).unwrap()), (0, 0));
 }
 
-#[test] // S§9 last paragraph, S§15 `mail/outbox/` row
-fn sweep_deletes_old_refused_and_tmp_files_only() {
-    let f = fx();
-    let keep = parse_duration(&MailConfig::default().keep).unwrap(); // 30d
-    let k = keep.as_secs();
-    let old_refused = f.sp.refused.join("a.json");
-    let kept_refused = f.sp.refused.join("b.json");
-    let old_tmp = f.sp.outbox_tmp.join("a.json");
-    let kept_tmp = f.sp.outbox_tmp.join("b.json");
-    let queued = f.sp.outbox.join(format!("{}.json", Ulid::from_parts(1, 1)));
-    let incoming = f.sp.incoming.join("a.json");
-    put(&old_refused, k + 1);
-    put(&kept_refused, k);
-    put(&old_tmp, 3601);
-    put(&kept_tmp, 3600);
-    put(&queued, 10 * 365 * 86400);
-    put(&incoming, 10 * 365 * 86400);
-    sweep(&f.sp, keep, now());
-    assert!(!old_refused.exists() && !old_tmp.exists());
-    assert!(kept_refused.exists() && kept_tmp.exists() && queued.exists() && incoming.exists());
-}
-
-#[cfg(unix)]
-#[test] // a refused/ that is a link is skipped; its target is never touched
-fn sweep_skips_a_linked_folder() {
-    let f = fx();
-    let outside = f._t.path().join("outside/a.json");
-    put(&outside, 10 * 365 * 86400);
-    fs::create_dir_all(&f.sp.outbox).unwrap();
-    std::os::unix::fs::symlink(outside.parent().unwrap(), &f.sp.refused).unwrap();
-    sweep(&f.sp, Duration::from_secs(1), now());
-    assert!(outside.exists());
-}
-
-#[test]
-fn sweep_with_no_outbox_does_nothing() {
-    let f = fx();
-    sweep(&f.sp, Duration::from_secs(1), now());
-    assert!(!f.sp.outbox.exists());
-}
-
 fn no_notice(n: &mut u32) -> impl FnMut(&str, &str, &str) -> Result<(), NoticeError> + '_ {
     move |_: &str, _: &str, _: &str| {
         *n += 1;
@@ -630,8 +589,9 @@ fn refused_file_ages_from_the_refusal() {
     set_age(&f.sp.outbox.join(format!("{id}.json")), 40 * 86400);
     let mut n = 0;
     refuse(&f.sp, id, &aws_ids(), &mut no_notice(&mut n), now()).unwrap();
-    sweep(&f.sp, Duration::from_secs(30 * 86400), now());
     assert_eq!(refused_count(&f.sp).unwrap(), 1);
+    let at = fs::metadata(f.sp.refused.join(format!("{id}.json"))).unwrap().modified().unwrap();
+    assert!(now().duration_since(at).unwrap_or_default() < Duration::from_secs(60));
 }
 
 #[test] // a refused/ file with other bytes is never taken for the outbox file
@@ -651,8 +611,8 @@ fn refuse_onto_a_different_refused_file_keeps_the_outbox_file() {
 }
 
 #[cfg(unix)]
-#[test] // the folder check of send_remote holds for pending and sweep too
-fn linked_outbox_is_refused_by_pending_and_not_swept() {
+#[test] // the folder check of send_remote holds for pending and the counts too
+fn linked_outbox_is_refused_by_pending() {
     let f = fx();
     let outside = f._t.path().join("outside");
     let (old_refused, old_tmp) = (outside.join("refused/a.json"), outside.join("tmp/a.json"));
@@ -662,7 +622,6 @@ fn linked_outbox_is_refused_by_pending_and_not_swept() {
     std::os::unix::fs::symlink(&outside, &f.sp.outbox).unwrap();
     assert!(pending(&f.sp).is_err());
     assert!(count(&f.sp).is_err() && refused_count(&f.sp).is_err());
-    sweep(&f.sp, Duration::from_secs(1), now());
     assert!(old_refused.exists() && old_tmp.exists());
 }
 

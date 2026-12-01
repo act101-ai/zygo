@@ -7,9 +7,6 @@ use std::time::{Duration, SystemTime};
 use super::{MailError, Message, BODY_MAX, MAIL_LOCK_WAIT, SUBJECT_MAX};
 use crate::identity::valid_pane_key;
 
-/// A file in `tmp/` older than this is a failed write; the sweep deletes it (M§10 "Write fails partway").
-const TMP_MAX_AGE: Duration = Duration::from_secs(3600);
-
 /// The largest message file read, 8 MiB (S§8.5: a 1 MiB body can grow to 6 MiB with JSON escapes).
 pub const FILE_MAX: u64 = 8 * 1024 * 1024;
 
@@ -214,13 +211,13 @@ pub fn deliver_staged(mail_dir: &Path, key: &str, id: &str, staged: &Path, max_u
     // The message is in new/ now: a failed fsync of the folder is not an error, or the sender would retry and the
     // message would arrive twice.
     let _ = sync_dir(&new);
-    // A staged name left by a failed remove is a later duplicate or a swept tmp/ file.
+    // A staged name left by a failed remove stays: zygo has no automatic cleanup.
     let _ = fs::remove_file(staged);
     Ok(true)
 }
 
 /// Sends `msg` to the maildir of `key`: write in `tmp/`, `fsync`, then into `new/` (M§5, M-C3). `label` names the
-/// member in the full-maildir line. On a failed write the file stays in `tmp/` for the sweep (M§10).
+/// member in the full-maildir line. On a failed write the file stays in `tmp/` (M§10; no automatic cleanup).
 pub fn deliver(mail_dir: &Path, key: &str, label: &str, msg: &Message, max_unread: u32) -> Result<(), MailError> {
     let md = maildir(mail_dir, key)?;
     if !valid_id(&msg.id) {
@@ -361,54 +358,8 @@ pub fn unread_ids(mail_dir: &Path, key: &str) -> Result<Vec<String>, MailError> 
     Ok(ids(&maildir(mail_dir, key)?.join("new"))?)
 }
 
-/// Deletes each message of `new/` of `key` that is older than `keep` at `now`, by the ULID time of its file name; no
-/// file is opened (M-C2). For the mailbox of a stale direct record (automatic enlistment E§5.6): mail older than
-/// `[mail] keep` does not pass to the session that takes the mailbox. Returns the count of files deleted; a file that
-/// cannot be deleted stays.
-pub fn drop_unread_older(mail_dir: &Path, key: &str, keep: Duration, now: SystemTime) -> Result<usize, MailError> {
-    let new = maildir(mail_dir, key)?.join("new");
-    let mut n = 0;
-    for id in ids(&new)? {
-        let Ok(u) = ulid::Ulid::from_string(&id) else { continue };
-        if now.duration_since(u.datetime()).is_ok_and(|age| age > keep) && fs::remove_file(new.join(format!("{id}.json"))).is_ok() {
-            n += 1;
-        }
-    }
-    Ok(n)
-}
-
-/// Deletes `cur/` files older than `keep` and `tmp/` files older than 1 h in each maildir; `new/` and folders that
-/// are not pane keys (such as `sync/`) are never touched. A `cur/` or `tmp/` that is not a real folder is skipped,
-/// and a symlink in one is deleted itself, never its target. Every error is ignored.
-pub fn sweep(mail_dir: &Path, keep: Duration, now: SystemTime) {
-    let Ok(entries) = fs::read_dir(mail_dir) else { return };
-    for e in entries.flatten() {
-        let name = e.file_name();
-        let Some(key) = name.to_str().filter(|k| valid_pane_key(k)) else { continue };
-        let md = mail_dir.join(key);
-        if !fs::symlink_metadata(&md).is_ok_and(|m| m.is_dir()) {
-            continue;
-        }
-        for (s, age) in [("cur", keep), ("tmp", TMP_MAX_AGE)] {
-            let dir = md.join(s);
-            if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-                continue;
-            }
-            let Ok(files) = fs::read_dir(&dir) else { continue };
-            for f in files.flatten() {
-                let p = f.path();
-                let Ok(meta) = fs::symlink_metadata(&p) else { continue };
-                let Ok(m) = meta.modified() else { continue };
-                if (meta.is_file() || meta.is_symlink()) && now.duration_since(m).is_ok_and(|d| d > age) {
-                    let _ = fs::remove_file(&p);
-                }
-            }
-        }
-    }
-}
-
 /// Deletes the maildir of `key`; a missing one is no error. It takes no `mail/lock` and reads no member record, so it
-/// has no production caller: production removals use [`super::remove_maildir`] and [`super::prune`] (M§5 P1). It
+/// has no production caller: production removals use [`super::remove_maildir`] (M§5 P1). It
 /// stays `pub` and hidden because the integration tests (`tests/mail_store.rs`, `tests/mail_lifecycle.rs`) call it.
 #[doc(hidden)]
 pub fn remove_pane(mail_dir: &Path, key: &str) -> std::io::Result<()> {

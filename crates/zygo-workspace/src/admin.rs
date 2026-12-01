@@ -473,85 +473,6 @@ fn tombstone(paths: &Paths, id: &str) -> PathBuf {
     paths.workspaces_dir().join(format!(".forget-{id}-{}", std::process::id()))
 }
 
-/// The entries of `dir` with their names and whether each is a real folder (a link is not followed).
-fn entries_of(dir: &Path) -> Vec<(String, PathBuf, bool)> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|e| {
-            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-            e.file_name().into_string().ok().map(|n| (n, e.path(), is_dir))
-        })
-        .collect()
-}
-
-/// Whether `dir` holds no `workspace.json`.
-fn no_state(dir: &Path) -> bool {
-    matches!(fs::symlink_metadata(dir.join("workspace.json")), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-}
-
-/// D26 and Round 2 R2: removes the folders that an earlier `forget` left (`.forget-*`), the state directories with no
-/// `workspace.json` whose `op.lock` and `lock` are free, and the results caches of ids that have no state folder (none,
-/// or a link or file in its place) or a state folder with no `workspace.json` whose locks are free. A link is never
-/// followed, opened or locked. Every error is ignored: the next `forget` tries again.
-fn sweep(paths: &Paths) {
-    sweep_states(paths);
-    for (name, path, _) in entries_of(&paths.workspace_cache_dir()) {
-        if !valid_ws_id(&name) {
-            continue;
-        }
-        let state = paths.workspaces_dir().join(&name);
-        match kind(&state) {
-            Kind::Missing | Kind::Link => {
-                let _ = remove_tree(&path);
-            }
-            Kind::Other if fs::symlink_metadata(&state).is_ok() => {
-                let _ = remove_tree(&path);
-            }
-            Kind::Real if no_state(&state) => {
-                let Ok(_op) = Store::open(paths, &name).op_lock() else {
-                    continue;
-                };
-                let Ok(Some(_lock)) = lock_file(&state.join("lock"), Duration::ZERO) else {
-                    continue;
-                };
-                if no_state(&state) {
-                    let _ = remove_tree(&path);
-                }
-            }
-            Kind::Real | Kind::Other => {}
-        }
-    }
-}
-
-/// The state-folder part of [`sweep`] (D26).
-fn sweep_states(paths: &Paths) {
-    for (name, path, is_dir) in entries_of(&paths.workspaces_dir()) {
-        if name.starts_with(".forget-") {
-            let _ = remove_tree(&path);
-            continue;
-        }
-        if !is_dir || !valid_ws_id(&name) || !no_state(&path) {
-            continue;
-        }
-        let Ok(_op) = Store::open(paths, &name).op_lock() else {
-            continue;
-        };
-        let Ok(Some(_lock)) = lock_file(&path.join("lock"), Duration::ZERO) else {
-            continue;
-        };
-        if !no_state(&path) {
-            continue;
-        }
-        let tomb = tombstone(paths, &name);
-        if fs::rename(&path, &tomb).is_ok() {
-            let _ = remove_tree(&tomb);
-        }
-    }
-}
-
 /// The workspace that `forget` or `forget-pane` names (D14).
 enum Found {
     Readable(Box<Workspace>),
@@ -562,7 +483,7 @@ enum Found {
 }
 
 /// D14, Round 2 R1: the readable workspace of `all` (from [`list_all`]) whose name is `name` and whose state folder is
-/// a real folder (as `list_all` and `sweep` count them); `Ok(None)` when there is none. More than one is the line
+/// a real folder (as `list_all` counts them); `Ok(None)` when there is none. More than one is the line
 /// `zygo: more than one workspace has the name <name>; <tail>` (exit 1): `in_checkout` gives the tail
 /// `run in its checkout` (`ws forget-pane`, `ws name`, `zygo mail sync --name`), else `forget it by id: <ids>`.
 pub fn named<'a>(
@@ -650,7 +571,6 @@ pub fn forget(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    sweep(paths);
     match forget_run(paths, tmux, tmux_env, name, before_remove, before_rename) {
         Ok(line) => {
             say(out, &line);
@@ -881,7 +801,7 @@ fn check_invalid(store: &Store, id: &str, tmux: &Path, tmux_env: Option<&OsStr>)
 /// then, under both locks, the state directory is renamed out of the workspace list first, then the workspace cache is
 /// removed, then the renamed folder. A writer of the cache (`ws run`) that reads the state after it made a folder
 /// finds the state gone whenever the cache removal could have run before its folder, so it removes that folder
-/// itself (W§12). A cache that cannot be removed is reported after the rest; the next `forget` sweeps it (D26).
+/// itself (W§12). A cache that cannot be removed is reported after the rest and stays (no automatic cleanup).
 /// `mail` (`mail/lock` held exclusive, [`mail_lock`]) is released after `lock` and before `op` (FX-24 review F7), the
 /// reverse of the lock order. The rename moves the file that `mail` locks into the tombstone, so a taker of `mail/lock`
 /// that waited for it (a delivery, a read, a removal) then holds the lock of a file that is no longer at

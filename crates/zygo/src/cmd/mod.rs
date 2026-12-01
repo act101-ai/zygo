@@ -1,6 +1,5 @@
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::PathBuf;
-use std::time::SystemTime;
 use zygo_core::exit::ExitCode;
 use zygo_core::hook::set_slash_dispatch;
 use zygo_core::paths::Paths;
@@ -530,8 +529,8 @@ fn start_check(rest: &[String]) -> Option<i32> {
     }
 }
 
-/// `zygo <verb>` (K§6.8 flow 1): the release gate of K§6.2.7 directly after the CLI shim's parse, before the results
-/// and mail sweeps, the update check and the shim's `run` (the `--name` grammar, the hand-start checks, any write).
+/// `zygo <verb>` (K§6.8 flow 1): the release gate of K§6.2.7 directly after the CLI shim's parse, before the update
+/// check and the shim's `run` (the `--name` grammar, the hand-start checks, any write).
 /// `Some(2)` after the K§6.2.7 line for a refused client, as the launcher's gate does; `None` for a client that passes
 /// and for every other command.
 fn verb_gate(c: &Cmd) -> Option<i32> {
@@ -543,16 +542,6 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
     let line = zygo_launch::gate::launch_gate(agent.spec(), &zygo_launch::env::Env::from_process()).err()?;
     print_err(&format!("{line}\n"));
     Some(2)
-}
-
-/// The commands that run no results sweep and no mail sweep at their start: hooks and `zygo mcp` (time-bounded; C6),
-/// `zygo ws` (AU71) and the sync child `zygo mail sync --background` (AU71; mail sync design S§17 row `cmd/mod.rs`).
-fn skips_sweep(c: &Cmd) -> bool {
-    match c {
-        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) => true,
-        Cmd::Mail(mail::MailArgs { sub: Some(mail::MailCmd::Sync(s)) }) => s.background,
-        _ => false,
-    }
 }
 
 /// Entry point of the binary; returns the process exit code.
@@ -571,21 +560,12 @@ pub fn run() -> i32 {
             e.exit()
         }
     };
-    // K§6.2.7: a refused `zygo <verb>` ends here, before any sweep (its file deletes) and any other step.
+    // K§6.2.7: a refused `zygo <verb>` ends here, before any other step.
     if let Some(code) = verb_gate(&cli.command) {
         return code;
     }
-    // §10.1 and its N71 note: results of ended sessions are swept at the next `zygo` command, except hooks,
-    // `zygo mcp` (time-bounded; C6), `zygo ws` and `zygo mail sync --background` (AU71; mail sync design S§17).
-    // I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
-    if !skips_sweep(&cli.command) {
-        let p = Paths::from_env();
-        zygo_results::sweep(&p.cache_dir, &p.workspace_cache_dir(), SystemTime::now());
-        // OP5: native Windows has no workspace features, so it has no mail sweep (the cfg of `op5`).
-        if !cfg!(windows) {
-            mail::sweep(&p, SystemTime::now());
-        }
-    }
+    // Operator order 2026-11-30: zygo has no automatic cleanup. No command deletes ended sessions, their results or
+    // mail at its start; data is deleted only by a command whose stated job is to delete it.
     let command = match cli.command {
         Cmd::Ws(a) => return ws::dispatch(a),
         Cmd::Mail(a) => return mail::run(a),
@@ -721,18 +701,6 @@ mod tests {
         let Some(MailCmd::Ls { name }) = mail(&["ls", "bob"]).unwrap().sub else { panic!() };
         assert_eq!(name.as_deref(), Some("bob"));
         assert!(mail(&[]).unwrap().sub.is_none());
-    }
-
-    #[test] // AU71, S§17 row cmd/mod.rs: the sweep rule
-    fn sweep_skips_hooks_mcp_ws_and_mail_sync_background() {
-        // U2
-        let cmd = |a: &[&str]| Cli::try_parse_from(a).unwrap().command;
-        assert!(super::skips_sweep(&cmd(&["zygo", "mail", "sync", "--ws-id", "0123456789abcdef", "--background"])));
-        assert!(super::skips_sweep(&cmd(&["zygo", "ws", "forget", "app"])));
-        assert!(super::skips_sweep(&cmd(&["zygo", "mcp"])));
-        assert!(!super::skips_sweep(&cmd(&["zygo", "mail", "sync"])));
-        assert!(!super::skips_sweep(&cmd(&["zygo", "mail", "ls"])));
-        assert!(!super::skips_sweep(&cmd(&["zygo", "status"])));
     }
 
     #[test] // S§8.1 row 4, AU44: the options of zygo mail sync and the hidden child form

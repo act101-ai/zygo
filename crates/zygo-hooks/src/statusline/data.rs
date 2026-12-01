@@ -59,8 +59,6 @@ const GIT_GRACE: Duration = Duration::from_millis(300);
 const TRIM_CAP: Duration = Duration::from_secs(1);
 /// The workers end this long before the deadline: time for the cache write and the print.
 const WRITE_RESERVE: Duration = Duration::from_millis(50);
-/// A leftover temp file older than this is removed after a cache write (H§7.7).
-const TMP_MAX_AGE: Duration = Duration::from_secs(60);
 
 // ---- cache (H§7.7) ----
 
@@ -259,22 +257,6 @@ fn write_atomic(target: &Path, bytes: &[u8]) {
     let done = o.open(&tmp).and_then(|mut f| f.write_all(bytes)).and_then(|()| std::fs::rename(&tmp, target));
     if done.is_err() {
         let _ = std::fs::remove_file(&tmp);
-    }
-}
-
-/// Removes `statusline-*.tmp` and `statusline.json.*.tmp` files older than 60 s (H§7.7).
-fn sweep_tmp(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for e in entries.flatten() {
-        let name = e.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if !(name.ends_with(".tmp") && (name.starts_with("statusline-") || name.starts_with("statusline.json."))) {
-            continue;
-        }
-        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|age| age > TMP_MAX_AGE));
-        if old {
-            let _ = std::fs::remove_file(e.path());
-        }
     }
 }
 
@@ -806,7 +788,6 @@ pub fn collect(
         if let Ok(bytes) = serde_json::to_vec(&cache) {
             write_atomic(&cache_path, &bytes);
         }
-        sweep_tmp(session_dir);
     }
     drop(lease);
 

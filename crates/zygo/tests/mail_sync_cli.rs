@@ -148,7 +148,7 @@ fn errors(h: &Harness) -> String {
 }
 
 /// A dead session folder `<sessions_dir>/<name>` with `token`, `pid` and `results/f0`, each entry 25 h old (no lock on
-/// `pid`, so not live; as `tests/results_sweep.rs:27-36`).
+/// `pid`, so not live; as `stale` in `tests/session_data_kept.rs`).
 fn stale(h: &Harness, name: &str) -> PathBuf {
     let d = h.paths.sessions_dir.join(name);
     std::fs::create_dir_all(d.join("results")).unwrap();
@@ -305,8 +305,8 @@ fn background_errors_go_to_errors_log_as_check_names() {
     assert_eq!((o.status.code(), err(&o)), (Some(1), "zygo: no such remote\n".to_string()));
 }
 
-#[test] // S§17 row cmd/mod.rs, AU71: no results sweep for mail sync --background; zygo mail sync sweeps
-fn results_sweep_skips_the_background_form_only() {
+#[test] // S§17 row cmd/mod.rs, AU71 (operator order 2026-11-30): no form of mail sync deletes an ended session
+fn mail_sync_deletes_no_ended_session() {
     // T11
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
@@ -316,12 +316,12 @@ fn results_sweep_skips_the_background_form_only() {
     assert_eq!(o.status.code(), Some(0));
     assert!(old.join("results/f0").exists());
     let o = zygo(&a, &["mail", "sync"], &[], None);
-    assert_eq!(o.status.code(), Some(1)); // sync off, after the sweep
-    assert!(!old.exists());
+    assert_eq!(o.status.code(), Some(1)); // sync off
+    assert!(old.join("results/f0").exists());
 }
 
-#[test] // review focus 53, AU71, AU44, C6: a panic in the child prints nothing, skips the sweep, logs one check name
-fn background_panic_prints_nothing_and_skips_the_results_sweep() {
+#[test] // review focus 53, AU71, AU44, C6: a panic in the child prints nothing, deletes nothing, logs one check name
+fn background_panic_prints_nothing_and_deletes_nothing() {
     // T12
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
@@ -413,8 +413,8 @@ fn ci_note_prints_at_the_first_cli_sync_only() {
     assert!(out(&sync(&b)).contains(CI_NOTE)); // once per workspace
 }
 
-#[test] // S§9 last paragraph, D9: the command-start sweep deletes old refused/ and tmp/ files, never queued ones
-fn mail_sweep_deletes_old_refused_and_tmp_files_at_command_start() {
+#[test] // S§9 last paragraph, D9 (operator order 2026-11-30): no command deletes refused/, tmp/ or queued outbox files
+fn no_command_deletes_old_refused_or_tmp_files() {
     // T14
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
@@ -435,7 +435,7 @@ fn mail_sweep_deletes_old_refused_and_tmp_files_at_command_start() {
     let queued = file(s.outbox.join("01J00000000000000000000002.json"), Duration::from_secs(30 * 86400));
     let o = zygo(&a, &["mail", "ls"], &[], None);
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-    assert!(!old_refused.exists() && !old_tmp.exists());
+    assert!(old_refused.exists() && old_tmp.exists());
     assert!(new_refused.exists() && queued.exists());
 }
 

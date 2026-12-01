@@ -94,23 +94,6 @@ pub(crate) fn fold_units(sd: &SessionDir, usage_db: &Path, now: i64) {
     }
 }
 
-/// Removes every entry but `results/`; without `results/` the directory itself goes (§8.2 step 6, §10.1).
-pub(crate) fn remove_except_results(sd: &SessionDir) {
-    let Ok(entries) = std::fs::read_dir(&sd.root) else { return };
-    for e in entries.flatten() {
-        if e.file_name() == "results" {
-            continue;
-        }
-        let p = e.path();
-        if e.file_type().is_ok_and(|t| t.is_dir()) {
-            let _ = std::fs::remove_dir_all(&p);
-        } else {
-            let _ = std::fs::remove_file(&p);
-        }
-    }
-    let _ = std::fs::remove_dir(&sd.root);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

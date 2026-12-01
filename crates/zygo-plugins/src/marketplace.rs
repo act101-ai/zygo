@@ -10,10 +10,7 @@ use zygo_core::paths::Paths;
 use crate::check::{check_dir_modes, esc, git_modes_by, valid_name, CheckReport, PluginReport};
 use crate::select::{edit_user_config, selection, set_enabled, PluginId};
 use crate::store;
-use crate::sync::{
-    check_failed, clone_url, hex40, key_seg, lock_marketplace, remove_old_caches, resolve, rewrite_config, sync_with, Git, SyncOpts, SyncReport,
-    TOTAL,
-};
+use crate::sync::{check_failed, clone_url, hex40, key_seg, lock_marketplace, resolve, rewrite_config, sync_with, Git, SyncOpts, SyncReport, TOTAL};
 
 /// The roots one command works in: paths, the config loader and the git seam.
 pub struct Env<'a> {
@@ -133,19 +130,6 @@ fn highest(tags: &[String], above: Option<&semver::Version>) -> Option<String> {
         .map(|(_, t)| t.clone())
 }
 
-/// `<mdir>/.probe-<ulid>` dirs a crashed add left, at least `TOTAL` old (a live add ends within `TOTAL`).
-fn remove_stale_probes(mdir: &Path) {
-    let Ok(rd) = std::fs::read_dir(mdir) else { return };
-    for e in rd.flatten() {
-        let n = e.file_name();
-        let Some(id) = n.to_str().and_then(|n| n.strip_prefix(".probe-")) else { continue };
-        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= TOTAL));
-        if id.len() == 26 && id.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()) && old {
-            let _ = std::fs::remove_dir_all(e.path());
-        }
-    }
-}
-
 /// §15.8 add: clone, pick the pin (D1, D2), check, then write the user entry under the marketplace lock (D5).
 pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport> {
     let end = Instant::now() + TOTAL;
@@ -196,8 +180,6 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
     // D5: everything under the marketplace lock; the sync below takes the same lock itself.
     let replaced = {
         let _lock = lock_marketplace(env.paths, &name, end)?.ok_or_else(|| anyhow!("marketplace {name} is locked; try again"))?;
-        remove_old_caches(mdir, &name);
-        remove_stale_probes(mdir);
         let cfg = (env.load)()?;
         let built_in =
             cfg.config.marketplaces.iter().find(|m| m.name == name && cfg.source_of(&format!("marketplace.{}", key_seg(&name))) == Layer::Builtin);

@@ -1104,9 +1104,9 @@ fn forget_failure_keeps_the_state() {
 
 // ---- step 21 ----
 
-#[test] // D16 step 4, D26: the next `forget` removes a leftover folder and orphans whose locks are free
+#[test] // D16 step 4, D26 (operator order 2026-11-30): a later `forget` deletes no leftover folder and no orphan
 #[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
-fn forget_removes_leftover_and_orphan_folders() {
+fn forget_keeps_leftover_and_orphan_folders() {
     let _s = serial();
     let td = TempDir::new().unwrap();
     let t = td.path();
@@ -1136,8 +1136,8 @@ fn forget_removes_leftover_and_orphan_folders() {
     let _held = Store::open(&p, "2222222222222222").op_lock().unwrap(); // an `up` that has not written yet
     ws_state(&p, OTHER, "other", &t.join("r/other"), |_| {});
     assert_eq!(forget_run(&p, &tmux, None, "nosuch"), (1, String::new(), "zygo: no workspace named nosuch\n".to_string()));
-    assert!(!left[0].exists());
-    assert!(!o1.exists());
+    assert!(left[0].exists());
+    assert!(o1.exists());
     assert!(o2.exists());
     assert!(p.workspaces_dir().join(OTHER).join("workspace.json").exists());
 }
@@ -1365,9 +1365,9 @@ fn a_state_folder_that_is_a_link() {
     assert_eq!(snapshot_tree(&target2), before2);
 }
 
-#[test] // Round 2 items 2 and 3: `forget` takes `op.lock` and `lock` before it deletes anything; the next `forget` sweeps an orphan cache
+#[test] // Round 2 items 2 and 3: `forget` takes `op.lock` and `lock` before it deletes anything; a later `forget` keeps an orphan cache
 #[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
-fn forget_takes_both_locks_first_and_sweeps_orphan_caches() {
+fn forget_takes_both_locks_first_and_keeps_orphan_caches() {
     let _s = serial();
     let td = TempDir::new().unwrap();
     let t = td.path();
@@ -1394,7 +1394,7 @@ fn forget_takes_both_locks_first_and_sweeps_orphan_caches() {
     assert!(admin::list(&p, &tmux).iter().all(|r| r.name == "other"));
     assert!(cache(&p, ID).exists()); // `ls` is read-only: it removes no cache
     assert_eq!(forget_run(&p, &tmux, None, "nosuch"), (1, String::new(), "zygo: no workspace named nosuch\n".to_string()));
-    assert!(!cache(&p, ID).exists()); // the next `forget` sweeps it
+    assert!(cache(&p, ID).exists()); // no automatic cleanup: a later `forget` of another name keeps it
     assert!(cache(&p, "2222222222222222").join("results/kaaaaaaaa/r1").exists());
     assert!(cache(&p, OTHER).join("results/kbbbbbbbb/r1").exists());
 }
@@ -1508,9 +1508,9 @@ fn forget_removes_the_state_before_the_cache() {
     assert!(!cache(&p, ID).exists() && !p.workspaces_dir().join(ID).exists());
 }
 
-#[test] // M2 review round 3 finding 4: a cache that cannot be removed after the state is gone is swept by the next `forget`
+#[test] // M2 review round 3 finding 4: a cache that cannot be removed after the state is gone is reported and stays
 #[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
-fn forget_reports_a_cache_left_after_the_state_and_the_next_forget_sweeps_it() {
+fn forget_reports_a_cache_left_after_the_state_and_it_stays() {
     let _s = serial();
     let td = TempDir::new().unwrap();
     let t = td.path();
@@ -1526,7 +1526,7 @@ fn forget_reports_a_cache_left_after_the_state_and_the_next_forget_sweeps_it() {
     up::testing::hook(&p.workspaces_dir().join(ID), "forget_before_cache", None);
     assert!(!p.workspaces_dir().join(ID).exists() && cache(&p, ID).join("results/kaaaaaaaa/r1").exists());
     assert_eq!(forget_run(&p, &tmux, None, "app"), (1, String::new(), "zygo: no workspace named app\n".to_string()));
-    assert!(!cache(&p, ID).exists()); // D26 sweep: a cache with no state folder
+    assert!(cache(&p, ID).join("results/kaaaaaaaa/r1").exists()); // no automatic cleanup
 }
 
 #[test] // M2 review round 3 finding 9: the second pass tries every cache, then reports the first error; a second run recovers
@@ -2490,28 +2490,6 @@ fn removal_that_locked_a_moved_mail_lock_removes_nothing() {
     assert!(matches!(r, Ok(false)), "{r:?}");
     assert!(md.is_dir(), "the removal removed a maildir of the new workspace");
     assert!(old.join("mail/kcccccccc").is_dir(), "the removal removed a maildir of the old workspace");
-}
-
-#[test] // FX-24 review R3 F2 (b), M§5 P1, S§7.6 step 4: a prune whose locked file is no longer mail/lock removes nothing
-fn prune_that_locked_a_moved_mail_lock_removes_nothing() {
-    let _s = serial();
-    let td = TempDir::new().unwrap();
-    let t = td.path();
-    let p = paths(t);
-    let store = ws_with_bob(&p, t);
-    let dir = p.workspaces_dir().join(ID);
-    orphan_maildir(&dir);
-    // (a) The prune holds mail/lock exclusive, paused before it checks that file.
-    let d = Paused::start(&dir, "mail_removal_after_lock", move || zygo_workspace::mail::prune(&store, MAIL_LOCK_WAIT));
-    d.held();
-    // (b) The rename and a new workspace with a maildir of kcccccccc, which has no record there either.
-    let old = renew_state(&p, t);
-    let md = orphan_maildir(&dir);
-    // (c) Released, the prune checks its locked file, finds it is not mail/lock, and removes nothing.
-    let r = d.release();
-    assert!(matches!(&r, Ok(v) if v.is_empty()), "{r:?}");
-    assert!(md.is_dir(), "the prune removed a maildir of the new workspace");
-    assert!(old.join("mail/kcccccccc").is_dir(), "the prune removed a maildir of the old workspace");
 }
 
 #[test] // S§7.6 step 4: under all forget locks, right before the rename, a delivery cannot take mail/lock

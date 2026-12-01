@@ -898,10 +898,10 @@ fn h14_24_a_dead_lock_is_removed_and_taken() {
     assert!(fx.lock().exists());
 }
 
-/// H§14 #24: a leftover temp file 2 minutes old is gone after the next cache write; a young one stays.
+/// H§14 #24 (operator order 2026-11-30): a leftover temp file stays after the next cache write, old or young.
 #[test]
 #[ignore = "timing: the first status fetch to the test server must answer within its cap of about 10 s"]
-fn h14_24_old_temp_files_are_removed_after_a_write() {
+fn h14_24_old_temp_files_stay_after_a_write() {
     let server = Server::ok(&op13());
     let fx = Fx::served(&server);
     let aged = |name: &str, age: u64| {
@@ -911,20 +911,35 @@ fn h14_24_old_temp_files_are_removed_after_a_write() {
         f.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
         path
     };
-    let gone = [aged("statusline.json.123.tmp", 120), aged("statusline-9.tmp", 120)];
-    let kept = [aged("statusline.json.456.tmp", 5), aged("other.tmp", 120), aged("statusline.jsonx", 120)];
+    let kept = [
+        aged("statusline.json.123.tmp", 120),
+        aged("statusline-9.tmp", 120),
+        aged("statusline.json.456.tmp", 5),
+        aged("other.tmp", 120),
+        aged("statusline.jsonx", 120),
+    ];
     fx.run(&[], T);
     assert_eq!(server.hits(), 1);
-    for p in &gone {
-        assert!(!p.exists(), "{}", p.display());
-    }
     for p in &kept {
         assert!(p.exists(), "{}", p.display());
     }
     // The write itself leaves no temp file.
     let mut names: Vec<String> = std::fs::read_dir(&fx.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
-    assert_eq!(names, ["other.tmp", "statusline.json", "statusline.json.456.tmp", "statusline.jsonx", "token", "url", "view.json"]);
+    assert_eq!(
+        names,
+        [
+            "other.tmp",
+            "statusline-9.tmp",
+            "statusline.json",
+            "statusline.json.123.tmp",
+            "statusline.json.456.tmp",
+            "statusline.jsonx",
+            "token",
+            "url",
+            "view.json"
+        ]
+    );
 }
 
 /// H§14 #24 and #25: a forced panic in the git worker gives a HUD without git segments; the try is a git part with
