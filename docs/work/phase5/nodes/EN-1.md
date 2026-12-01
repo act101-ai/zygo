@@ -86,7 +86,7 @@ mod tests {
 
 All tests go in `crates/zygo-workspace/tests/state.rs`, after `live_launcher_reads_committed_and_pending_sessions`. They use the helpers of that file: `paths`, `identity`, `doc`, `put`, `raw`, `hold`, `ID`, `KEY`, `S5`.
 
-- [ ] 4. Add these three tests and the two helpers:
+- [x] 4. Add these three tests and the two helpers:
 
 ```rust
 #[test] // E§6: a file of an older zygo has none of the three fields
@@ -167,8 +167,8 @@ fn enlist_live_launcher_skips_direct_records() {
 }
 ```
 
-- [ ] 5. Run `cargo test -p zygo-workspace --locked --test state enlist_`. Result: 3 passed, with no code change (pull request #324 built the fields and the rule). A test that fails is a finding: stop and report.
-- [ ] 6. Add the failing test:
+- [x] 5. Run `cargo test -p zygo-workspace --locked --test state enlist_`. Result: 3 passed, with no code change (pull request #324 built the fields and the rule). A test that fails is a finding: stop and report.
+- [x] 6. Add the failing test:
 
 ```rust
 #[cfg(unix)]
@@ -191,10 +191,10 @@ fn enlist_live_direct_lists_live_direct_records() {
 }
 ```
 
-- [ ] 7. Run `cargo test -p zygo-workspace --locked --test state enlist_live_direct`. Result: it does not compile: no method `live_direct`.
-- [ ] 8. In `crates/zygo-workspace/src/state.rs`, in `impl Store` after `live_member`, add `pub fn live_direct(&self, ws: &Workspace) -> Vec<String>`. The live rule of one record is the rule that `live_key` has now (the committed or the pending session id passes `valid_session_id` and `session_dir::live`; a store id that is not valid gives nothing). Move that rule to one private function that `live_key` and `live_direct` both call; do not write it twice. `live_launcher` and `live_member` keep their results.
-- [ ] 9. Run `cargo test -p zygo-workspace --locked --test state`. Result: 0 failed; the 4 `enlist_` tests and `live_launcher_reads_committed_and_pending_sessions` pass.
-- [ ] 10. Commit: `feat(workspace): Store::live_direct and the enlist_ state tests of E§11 step 1`.
+- [x] 7. Run `cargo test -p zygo-workspace --locked --test state enlist_live_direct`. Result: it does not compile: no method `live_direct`.
+- [x] 8. In `crates/zygo-workspace/src/state.rs`, in `impl Store` after `live_member`, add `pub fn live_direct(&self, ws: &Workspace) -> Vec<String>`. The live rule of one record is the rule that `live_key` has now (the committed or the pending session id passes `valid_session_id` and `session_dir::live`; a store id that is not valid gives nothing). Move that rule to one private function that `live_key` and `live_direct` both call; do not write it twice. `live_launcher` and `live_member` keep their results.
+- [x] 9. Run `cargo test -p zygo-workspace --locked --test state`. Result: 0 failed; the 4 `enlist_` tests and `live_launcher_reads_committed_and_pending_sessions` pass.
+- [x] 10. Commit: `feat(workspace): Store::live_direct and the enlist_ state tests of E§11 step 1`.
 
 ### Task 3: the names of E§11 step 3 for the tests of `join`
 
