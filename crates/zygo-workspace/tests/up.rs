@@ -3184,3 +3184,343 @@ fn mail_down_does_not_wait_for_unread_mail() {
     assert_eq!(mail_store::unread(&m, key).unwrap(), 2); // kept unread
     assert_eq!(fs::read_dir(m.join(key).join("new")).unwrap().count(), 2); // still in new/
 }
+
+// ---- EN-7: `up` and `attach` with direct members (E§11 step 8) ----
+
+/// A direct member (a member with no pane, E§5): kind `claude-code`, `state`, `zygo_session`.
+fn direct(state: MemberState, zygo_session: &str) -> MemberRecord {
+    let mut m = member("claude-code".parse::<Agent>().unwrap(), state, None);
+    m.zygo_session = Some(zygo_session.into());
+    m.direct = true;
+    m
+}
+
+/// An enlisted state of the workspace of `repo` (E§5.2): name `app`, phase `down`, no socket, no pane, no loadout,
+/// `auto_enlisted`, and `members`.
+fn enlisted(store: &Store, repo: &Path, members: Vec<(&str, MemberRecord)>) {
+    saved(store, repo, vec![], vec![], members);
+    set(store, |ws| {
+        ws.loadout = String::new();
+        ws.auto_enlisted = true;
+    });
+}
+
+/// The E§5.8 refusal line of `up` for the loadout pane name `n` that the direct record `k` has.
+fn name_line(n: &str, k: &str) -> String {
+    format!(
+        "zygo: loadout pane name {n} is the name of session {k} of this workspace; rename it with zygo ws name {k} <new name>, or end that session, or run zygo ws forget-pane {k} when it has ended\n"
+    )
+}
+
+#[test] // E§5.8 zygo up
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
+fn enlist_up_refuses_a_loadout_name_that_a_direct_record_has() {
+    let _g = serial();
+    for live in [true, false] {
+        let td = TempDir::new().unwrap();
+        let t = td.path();
+        let r = repo(t, "app");
+        let g = gone_tmux(t);
+        let mut o = opts(t, &r, &g, &t.join("zygo"));
+        o.config = with_loadout("rev", vec![lw(None, None, vec![LoadoutPane { name: Some("review".into()), ..lp("claude-code") }])]);
+        o.loadout = Some("rev".into());
+        let store = state_of(&o, &r);
+        let _l = live.then(|| live_session(&o.paths, "01LIVE"));
+        let mut d = direct(if live { MemberState::Running } else { MemberState::Ended }, "01LIVE");
+        d.name = Some("review".into());
+        enlisted(&store, &r, vec![("kbbbbbbbb", d)]);
+        if !live {
+            mail_to(&o.paths, &store.dir().file_name().unwrap().to_string_lossy(), "kbbbbbbbb", 1);
+            // the sweep keeps it
+        }
+        let before = read(&store).members;
+        assert_eq!(run(&o), (1, String::new(), name_line("review", "kbbbbbbbb")), "live {live}");
+        let ws = read(&store);
+        assert_eq!((ws.members, ws.auto_enlisted, ws.phase), (before, true, Phase::Down), "live {live}");
+        assert!(tmux_log(t).iter().all(|l| !l.contains("new-session")), "{:?}", tmux_log(t));
+    }
+}
+
+#[test] // E§5.8 --reset: a fresh pane key never takes the key of a kept direct record
+fn enlist_up_reset_keeps_direct_keys_taken() {
+    let mut ws = Workspace::new("0123456789abcdef");
+    ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Shell, Path::new("/srv/app"))];
+    ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
+    ws.members.insert("kcccccccc".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-3")));
+    ws.members.insert("kbbbbbbbb".into(), direct(MemberState::Running, "01LIVE"));
+    let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<String>>();
+    assert_eq!(up::taken_keys(Some(&ws), true), set(&["kbbbbbbbb"]));
+    assert_eq!(up::taken_keys(Some(&ws), false), set(&["kaaaaaaaa", "kbbbbbbbb", "kcccccccc"]));
+    assert_eq!(up::taken_keys(None, true), set(&[]));
+}
+
+#[test] // E§5.6, W§8.1 step 5
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
+fn enlist_up_repair_step_sweeps_stale_direct_records() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let r = repo(t, "app");
+    let g = gone_tmux(t);
+    let o = opts(t, &r, &g, &t.join("zygo"));
+    let store = state_of(&o, &r);
+    let id = store.dir().file_name().unwrap().to_string_lossy().into_owned();
+    let _l = live_session(&o.paths, "01LIVE");
+    enlisted(
+        &store,
+        &r,
+        vec![
+            ("kbbbbbbbb", direct(MemberState::Running, "01LIVE")),
+            ("kcccccccc", direct(MemberState::Running, "01DEADC")),
+            ("kdddddddd", direct(MemberState::Running, "01DEADD")),
+            ("keeeeeeee", member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None)),
+        ],
+    );
+    let mail = mail_dir(&o.paths, &id);
+    fs::create_dir_all(mail.join("kcccccccc/new")).unwrap();
+    fs::create_dir_all(mail.join("keeeeeeee/new")).unwrap();
+    mail_to(&o.paths, &id, "kdddddddd", 1);
+    let before = read(&store).members;
+    let (code, _, err) = run(&o); // the build fails at new-session; the sweep ran at step 5, before it
+    assert_ne!(code, 0, "{err}");
+    let ws = read(&store);
+    assert!(!ws.members.contains_key("kcccccccc"), "{ws:?}");
+    assert!(fs::symlink_metadata(mail.join("kcccccccc")).is_err());
+    assert_eq!(ws.members["kdddddddd"].state, MemberState::Ended);
+    assert_eq!(mail_store::unread(&mail, "kdddddddd").unwrap(), 1);
+    assert_eq!(ws.members["kbbbbbbbb"], before["kbbbbbbbb"]);
+    assert_eq!(ws.members["keeeeeeee"], before["keeeeeeee"]);
+    assert!(mail.join("keeeeeeee").is_dir());
+}
+
+#[test] // E§5.6: a held `mail/lock` skips the sweep of the repair step with no line
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds, and the fixed 2 s mail/lock wait of the sweep"]
+fn enlist_up_repair_step_skips_the_sweep_while_mail_lock_is_held() {
+    let _g = serial();
+    let mut errs = Vec::new();
+    for held in [true, false] {
+        let td = TempDir::new().unwrap();
+        let t = td.path();
+        let r = repo(t, "app");
+        let g = gone_tmux(t);
+        let o = opts(t, &r, &g, &t.join("zygo"));
+        let store = state_of(&o, &r);
+        enlisted(&store, &r, vec![("kcccccccc", direct(MemberState::Running, "01DEADC"))]); // stale, no mail
+        fs::create_dir_all(store.dir().join("mail")).unwrap();
+        let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(store.dir().join("mail/lock")).unwrap();
+        // FileLock unlocks before the close (zygo-core file_lock.rs).
+        let lock = held.then(|| zygo_core::file_lock::FileLock::try_lock(f, zygo_core::file_lock::Mode::Exclusive).unwrap());
+        let (code, out, err) = run(&o); // the build fails at new-session; the sweep step ran before it
+        drop(lock); // unlock, then close
+        assert_ne!(code, 0, "{err}");
+        assert_eq!(out, "");
+        assert_eq!(read(&store).members.contains_key("kcccccccc"), held, "held {held}");
+        errs.push(err);
+    }
+    // The skipped sweep adds no line. The held lock also stops the M§5 P1 prune of the undo, which reports it with its
+    // own line of today; that line is the only other difference.
+    let prune = "zygo: maildirs without a member record not removed: ";
+    assert_eq!(errs[0].lines().filter(|l| l.starts_with(prune)).count(), 1, "{}", errs[0]);
+    assert_eq!(errs[0].lines().filter(|l| !l.starts_with(prune)).collect::<Vec<_>>(), errs[1].lines().collect::<Vec<_>>());
+}
+
+#[test] // E AU8, AU87
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
+fn enlist_up_with_a_live_direct_member_is_not_unreachable() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let r = repo(t, "app");
+    let g = gone_tmux(t);
+    let o = opts(t, &r, &g, &t.join("zygo"));
+    let store = state_of(&o, &r);
+    let _l = live_session(&o.paths, "01LIVE");
+    enlisted(&store, &r, vec![("kbbbbbbbb", direct(MemberState::Running, "01LIVE"))]);
+    let before = read(&store).members;
+    let (_, _, err) = run(&o);
+    assert!(!err.contains("unreachable") && !err.contains("live agent launcher"), "{err}");
+    assert!(tmux_log(t).iter().any(|l| l.contains("new-session")), "{:?}", tmux_log(t)); // step 9 was reached
+    assert_eq!(read(&store).members["kbbbbbbbb"], before["kbbbbbbbb"]);
+}
+
+#[test] // E§5.8 zygo attach
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
+fn enlist_attach_to_an_enlisted_workspace_says_down() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let r = repo(t, "app");
+    let g = gone_tmux(t);
+    let o = opts(t, &r, &g, &t.join("zygo"));
+    let store = state_of(&o, &r);
+    let _l = live_session(&o.paths, "01LIVE");
+    enlisted(&store, &r, vec![("kbbbbbbbb", direct(MemberState::Running, "01LIVE"))]);
+    let down = (1, String::new(), "zygo: app is down; run zygo up -- app\n".to_string());
+    // Case 1: no socket.
+    assert_eq!(attach_run(&o, None, None), down);
+    assert!(tmux_log(t).iter().all(|l| !l.contains("has-session")), "{:?}", tmux_log(t));
+    // Case 2: phase up with a saved socket whose server is gone: no `unreachable` line.
+    let folder = t.join("sock");
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    set(&store, |ws| {
+        ws.phase = Phase::Up;
+        ws.tmux_socket = Some(folder.join("s"));
+    });
+    assert_eq!(attach_run(&o, None, None), down);
+}
+
+#[test] // E§5.8, W§7.5
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_prints_no_detached_line_for_a_direct_record() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let l = live("0");
+    let store = l.store();
+    // `kcccccccc` has a live launcher, so the sweep keeps it as it is (a direct record in state `resumable`: a
+    // hand-edited or foreign file).
+    let _lc = live_session(&l.o.paths, "01LIVEC");
+    let mut c = direct(MemberState::Resumable, "01LIVEC");
+    c.agent_session = Some("d-1".into());
+    let mut d = direct(MemberState::Running, "01DEADD");
+    d.agent_session = Some("d-2".into());
+    saved(
+        &store,
+        &l.repo,
+        vec![win(0, None, "tiled", 200, 50)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo)],
+        vec![
+            ("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"))),
+            ("kbbbbbbbb", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("p-1"))),
+            ("kcccccccc", c),
+            ("kdddddddd", d),
+        ],
+    );
+    mail_to(&l.o.paths, &l.id, "kdddddddd", 1);
+    let (code, _, err) = run(&l.o);
+    assert_eq!(code, 0, "{err}");
+    let detached: Vec<&str> = err.lines().filter(|x| x.contains("is detached")).collect();
+    assert_eq!(
+        detached,
+        ["zygo: claude-code agent session p-1 is detached (its pane was closed); resume it by hand or run zygo ws forget-pane kbbbbbbbb"],
+        "{err}"
+    );
+    assert!(!err.contains("kcccccccc") && !err.contains("kdddddddd"), "{err}");
+}
+
+#[test] // E§5.8, E§13 item 7
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_builds_the_loadout_on_an_enlisted_state_and_keeps_direct_records() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let l = live("0");
+    let store = l.store();
+    let _lb = live_session(&l.o.paths, "01LIVE");
+    enlisted(
+        &store,
+        &l.repo,
+        vec![
+            ("kbbbbbbbb", direct(MemberState::Running, "01LIVE")),
+            ("kcccccccc", direct(MemberState::Running, "01DEADC")),
+            ("kdddddddd", direct(MemberState::Running, "01DEADD")),
+        ],
+    );
+    mail_to(&l.o.paths, &l.id, "kdddddddd", 1);
+    let before = read(&store).members;
+    let (code, out, err) = run(&l.o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    let ws = read(&store);
+    assert!(!ws.panes.is_empty());
+    let directs = ["kbbbbbbbb", "kcccccccc", "kdddddddd"];
+    assert!(ws.panes.iter().all(|p| !directs.contains(&p.key.as_str())), "{:?}", ws.panes);
+    let keys = by_key(&l.srv);
+    assert_eq!(keys.keys().cloned().collect::<BTreeSet<_>>(), ws.panes.iter().map(|p| p.key.clone()).collect::<BTreeSet<_>>());
+    assert!(keys.keys().all(|k| !directs.contains(&k.as_str())), "{keys:?}");
+    assert_eq!(ws.members["kbbbbbbbb"], before["kbbbbbbbb"]);
+    assert!(!ws.members.contains_key("kcccccccc"), "{ws:?}"); // the sweep
+    assert_eq!(ws.members["kdddddddd"].state, MemberState::Ended);
+}
+
+#[test] // E AU13, E§6
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_removes_auto_enlisted() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let l = live("0");
+    let store = l.store();
+    enlisted(&store, &l.repo, vec![]);
+    assert!(read(&store).auto_enlisted);
+    let (code, out, err) = run(&l.o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert!(!read(&store).auto_enlisted);
+    let v: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    assert!(v.get("auto_enlisted").is_none(), "{v}");
+}
+
+#[test] // E§5.8 --reset
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_reset_keeps_direct_records() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let mut l = live("0");
+    let store = l.store();
+    let _lb = live_session(&l.o.paths, "01LIVE");
+    let mut b = direct(MemberState::Running, "01LIVE");
+    b.agent_session = Some("d-1".into());
+    saved(
+        &store,
+        &l.repo,
+        vec![win(0, None, "tiled", 200, 50)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo)],
+        vec![("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("p-1"))), ("kbbbbbbbb", b)],
+    );
+    let before = read(&store).members;
+    l.o.reset = true;
+    let (code, out, err) = run(&l.o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    let ws = read(&store);
+    assert!(!ws.members.contains_key("kaaaaaaaa"), "{ws:?}");
+    assert_eq!(ws.members["kbbbbbbbb"], before["kbbbbbbbb"]);
+    assert!(err.contains("zygo: --reset drops claude-code agent session p-1 (pane kaaaaaaaa)\n"), "{err}");
+    assert!(!err.contains("d-1"), "{err}");
+}
+
+#[test] // E§5.8, E§13 item 6
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_restore_keeps_direct_records_and_makes_no_pane_for_them() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let l = live("0");
+    let store = l.store();
+    let _lc = live_session(&l.o.paths, "01LIVE");
+    let yolo = |s: &str| {
+        let mut m = member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some(s));
+        m.launch.args = vec!["--dangerously-skip-permissions".into()];
+        m.launch.yolo = true;
+        m
+    };
+    saved(
+        &store,
+        &l.repo,
+        vec![win(0, None, "tiled", 200, 50)],
+        vec![
+            pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo),
+            pane("kbbbbbbbb", 0, 1, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo),
+        ],
+        vec![("kaaaaaaaa", yolo("c-1")), ("kbbbbbbbb", yolo("c-2")), ("kcccccccc", direct(MemberState::Running, "01LIVE"))],
+    );
+    let before = read(&store).members;
+    let (code, out, err) = run(&l.o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    for line in [
+        "zygo: pane kaaaaaaaa: claude-code agent session c-1 resumes with --dangerously-skip-permissions, yolo = true\n",
+        "zygo: pane kbbbbbbbb: claude-code agent session c-2 resumes with --dangerously-skip-permissions, yolo = true\n",
+    ] {
+        assert!(err.contains(line), "{err}");
+    }
+    let ws = read(&store);
+    assert_eq!(ws.panes.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["kaaaaaaaa", "kbbbbbbbb"]);
+    assert_eq!(by_key(&l.srv).keys().map(String::as_str).collect::<Vec<_>>(), ["kaaaaaaaa", "kbbbbbbbb"]);
+    assert!(!l.runs.join("kcccccccc.json").exists());
+    assert_eq!(ws.members["kcccccccc"], before["kcccccccc"]);
+}

@@ -482,6 +482,7 @@ fn list_display() {
         main_root: root.map(PathBuf::from),
         state,
         agents,
+        direct: None,
         clients,
         unread,
     };
@@ -2695,4 +2696,202 @@ fn mail_forget_pane_removes_a_file_at_the_maildir_path() {
     assert_eq!(pane_run(&p, &tmux, Some("app"), &plain, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
     assert!(fs::symlink_metadata(m.join("kbbbbbbbb")).is_err());
     assert_eq!(mail_store::unread(&m, "kaaaaaaaa").unwrap(), 1);
+}
+
+// ---- EN-7: the verbs with direct members (E§11 step 8) ----
+
+/// A direct member (a member with no pane, E§5): kind `claude-code`, `state`, `zygo_session`.
+fn direct(state: MemberState, zygo_session: &str) -> MemberRecord {
+    let mut m = member("claude-code".parse::<Agent>().unwrap(), state, None);
+    m.zygo_session = Some(zygo_session.into());
+    m.direct = true;
+    m
+}
+
+#[test] // E§5.8 zygo ls, E AU8
+fn enlist_ls_row_of_an_enlisted_workspace() {
+    let _s = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let p = paths(t);
+    let _live = live_session(&p, "01LIVE");
+    let app_root = t.join("r/app");
+    ws_state(&p, ID, "app", &app_root, |ws| {
+        ws.auto_enlisted = true;
+        ws.members.insert("kbbbbbbbb".into(), direct(MemberState::Running, "01LIVE"));
+        ws.members.insert("kcccccccc".into(), direct(MemberState::Ended, "01DEAD"));
+    });
+    mail_to(&p, ID, "kcccccccc", 2);
+    let web_root = t.join("r/web");
+    ws_state(&p, OTHER, "web", &web_root, |ws| {
+        let root = ws.main_root.clone();
+        ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root)];
+        ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
+    });
+    let rows = admin::list(&p, &t.join("no-such-tmux"));
+    assert_eq!(rows.len(), 2);
+    let (app, web) = (&rows[0], &rows[1]);
+    assert_eq!((app.name.as_str(), app.state, app.agents, app.direct, app.unread), ("app", ListState::Down, Some((0, 0, 0)), Some(1), Some(2)));
+    assert_eq!(app.to_string(), format!("app  {}  down  agents 0/0/0  direct 1  clients -  unread 2", app_root.display()));
+    assert_eq!((web.name.as_str(), web.direct), ("web", Some(0)));
+    assert_eq!(web.to_string(), format!("web  {}  down  agents 0/1/0  clients -  unread 0", web_root.display()));
+}
+
+#[test] // E§5.8 zygo workspace
+fn enlist_workspace_status_marks_a_direct_member() {
+    let _s = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let p = paths(t);
+    let _l1 = live_session(&p, "01LIVE");
+    let _l2 = live_session(&p, "01LIVE2");
+    ws_state(&p, ID, "app", &t.join("r/app"), |ws| {
+        let root = ws.main_root.clone();
+        ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root)];
+        ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, Some("c-1")));
+        ws.members.insert("kbbbbbbbb".into(), direct(MemberState::Running, "01LIVE"));
+        ws.members.insert("kcccccccc".into(), direct(MemberState::Running, "01DEAD")); // a crash: the record says running
+        let mut d = direct(MemberState::Running, "01LIVE2");
+        d.agent_session = Some("s-9".into());
+        ws.members.insert("kdddddddd".into(), d);
+    });
+    mail_to(&p, ID, "kcccccccc", 2);
+    assert_eq!(
+        admin::status(&p, t, Some(OsStr::new(ID))).unwrap(),
+        "workspace app: down\nkaaaaaaaa claude-code running c-1\nkbbbbbbbb claude-code running - direct\n\
+         kcccccccc claude-code ended - direct unread 2\nkdddddddd claude-code running s-9 direct"
+    );
+}
+
+#[test] // E§5.8 ws forget, E AU8
+fn enlist_forget_refuses_while_a_direct_member_is_live() {
+    let _s = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let p = paths(t);
+    let no_tmux = t.join("no-such-tmux");
+    let l1 = live_session(&p, "01LIVE");
+    let l2 = live_session(&p, "01LIVE2");
+    let store = ws_state(&p, ID, "app", &t.join("r/app"), |ws| {
+        ws.members.insert("kbbbbbbbb".into(), direct(MemberState::Running, "01LIVE"));
+        ws.members.insert("kcccccccc".into(), direct(MemberState::Running, "01LIVE2"));
+    });
+    // Part 1: two live direct members.
+    let before = store.read().unwrap().unwrap().members;
+    assert_eq!(
+        forget_run(&p, &no_tmux, None, "app"),
+        (1, String::new(), "zygo: app has 2 running sessions outside tmux (kbbbbbbbb, kcccccccc); end them first\n".to_string())
+    );
+    assert!(store.dir().is_dir());
+    assert_eq!(store.read().unwrap().unwrap().members, before);
+    // Part 2: a live pane launcher too: the pane line comes first.
+    let l3 = live_session(&p, "01PANE");
+    store
+        .update(S5, &mut |ws| {
+            let root = ws.main_root.clone();
+            ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root)];
+            ws.members.insert("kaaaaaaaa".into(), member_in("claude-code".parse::<Agent>().unwrap(), MemberState::Running, Some("c-1"), "01PANE"));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        forget_run(&p, &no_tmux, None, "app"),
+        (1, String::new(), "zygo: app has a live agent launcher (pane kaaaaaaaa); it is not forgotten\n".to_string())
+    );
+    assert!(store.dir().is_dir());
+    // Part 3: no live launcher: the forget of today.
+    drop((l1, l2, l3));
+    assert_eq!(forget_run(&p, &no_tmux, None, "app"), (0, "zygo: forgot app\n".to_string(), String::new()));
+    assert!(!p.workspaces_dir().join(ID).exists());
+}
+
+#[test] // E§5.8 ws forget: a session that joins after the first check (a join takes no `op.lock`) still refuses
+fn enlist_forget_refuses_a_direct_member_that_joins_before_the_rename() {
+    let _s = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let p = paths(t);
+    let no_tmux = t.join("no-such-tmux");
+    let store = ws_state(&p, ID, "app", &t.join("r/app"), |_| {});
+    mail_to(&p, ID, "kaaaaaaaa", 1); // `mail/` exists, so `mail/lock` is held across the step below
+    let _live = live_session(&p, "01LIVE");
+    // The join, written under `lock` between the check under `op.lock` and the rename.
+    let mut join = |_: &Workspace| {
+        store
+            .update(S5, &mut |ws| {
+                ws.members.insert("kbbbbbbbb".into(), direct(MemberState::Running, "01LIVE"));
+                Ok(())
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(
+        forget_renaming(&p, &no_tmux, "app", &mut |_: &Workspace| Ok(true), &mut join),
+        (1, String::new(), "zygo: app has 1 running sessions outside tmux (kbbbbbbbb); end them first\n".to_string())
+    );
+    assert!(store.read().unwrap().unwrap().members.contains_key("kbbbbbbbb"));
+    assert_eq!(mail_store::unread(&mail_dir(&p, ID), "kaaaaaaaa").unwrap(), 1);
+    let tomb = fs::read_dir(p.workspaces_dir()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".forget-"));
+    assert!(!tomb);
+}
+
+#[test] // E§5.3, E§5.8 ws name
+fn enlist_ws_name_of_a_direct_record_clears_name_derived() {
+    let _s = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let p = paths(t);
+    let no_tmux = t.join("no-such-tmux");
+    let store = ws_state(&p, ID, "app", &t.join("r/app"), |ws| {
+        let root = ws.main_root.clone();
+        let mut d = direct(MemberState::Running, "01DEAD");
+        d.name = Some("app".into());
+        d.name_derived = true;
+        ws.members.insert("kbbbbbbbb".into(), d);
+        ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &root)];
+        ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
+    });
+    let raw = |key: &str| -> Value {
+        let v: Value = serde_json::from_slice(&state_bytes(&p, ID)).unwrap();
+        v["members"][key].clone()
+    };
+    assert_eq!(
+        name_run(&p, &no_tmux, Some("app"), Path::new(""), "kbbbbbbbb", "review"),
+        (0, "zygo: pane kbbbbbbbb of app is now named review\n".to_string(), String::new())
+    );
+    let ws = store.read().unwrap().unwrap();
+    let b = &ws.members["kbbbbbbbb"];
+    assert_eq!((b.name.as_deref(), b.name_derived, b.direct), (Some("review"), false, true));
+    assert!(raw("kbbbbbbbb").get("name_derived").is_none(), "{}", raw("kbbbbbbbb"));
+    assert_eq!(
+        name_run(&p, &no_tmux, Some("app"), Path::new(""), "kaaaaaaaa", "lead"),
+        (0, "zygo: pane kaaaaaaaa of app is now named lead\n".to_string(), String::new())
+    );
+    let a = raw("kaaaaaaaa");
+    assert!(a.get("name_derived").is_none() && a.get("direct").is_none(), "{a}");
+}
+
+#[test] // E§5.8 ws forget-pane
+fn enlist_forget_pane_removes_an_ended_direct_record() {
+    let _s = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let p = paths(t);
+    let no_tmux = t.join("no-such-tmux");
+    let plain = t.join("plain");
+    fs::create_dir_all(&plain).unwrap();
+    let _live = live_session(&p, "01LIVE");
+    let store = ws_state(&p, ID, "app", &t.join("r/app"), |ws| {
+        ws.members.insert("kbbbbbbbb".into(), direct(MemberState::Ended, "01DEAD"));
+        ws.members.insert("kcccccccc".into(), direct(MemberState::Running, "01LIVE"));
+    });
+    mail_to(&p, ID, "kbbbbbbbb", 1);
+    assert_eq!(pane_run(&p, &no_tmux, Some("app"), &plain, "kbbbbbbbb"), (0, "zygo: forgot pane kbbbbbbbb of app\n".to_string(), String::new()));
+    assert!(!store.read().unwrap().unwrap().members.contains_key("kbbbbbbbb"));
+    assert!(fs::symlink_metadata(mail_dir(&p, ID).join("kbbbbbbbb")).is_err());
+    assert_eq!(
+        pane_run(&p, &no_tmux, Some("app"), &plain, "kcccccccc"),
+        (1, String::new(), "zygo: pane kcccccccc of app has a live agent launcher; it is not forgotten\n".to_string())
+    );
+    assert!(store.read().unwrap().unwrap().members.contains_key("kcccccccc"));
 }

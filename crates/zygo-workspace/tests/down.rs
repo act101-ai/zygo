@@ -33,9 +33,10 @@ use zygo_workspace::down::{
     DownOpts, DownTarget, ProcIdentity,
 };
 use zygo_workspace::identity::workspace_id;
+use zygo_workspace::mail::{mail_dir, store as mail_store, Message};
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
 use zygo_workspace::snapshot;
-use zygo_workspace::state::{MemberRecord, MemberState, Pending, Phase, Store};
+use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Pending, Phase, Store};
 use zygo_workspace::up::{self, UpOpts};
 
 const ID: &str = "0123456789abcdef";
@@ -2656,7 +2657,7 @@ fn hooks_off_member_keeps_the_rule_skipped_line() {
 /// `down` and `down --now` do not wait for it, do not save it and do not signal it; its record stays as it was.
 #[test]
 #[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
-fn a_member_with_no_pane_is_not_drained_saved_or_stopped() {
+fn enlist_down_does_not_drain_save_or_signal_a_direct_member() {
     let _s = serial();
     for now in [false, true] {
         let t = TempDir::new().unwrap();
@@ -2684,6 +2685,205 @@ fn a_member_with_no_pane_is_not_drained_saved_or_stopped() {
         assert_eq!(l.child.wait().unwrap().signal(), Some(libc::SIGTERM));
         assert!(l2.child.try_wait().unwrap().is_none(), "now {now}: the member with no pane was signalled");
     }
+}
+
+// ---- EN-7: `down` and the repair with direct members (E§11 step 8) ----
+
+/// A direct member (a member with no pane, E§5) with the zygo session `sid`, in state `running`.
+fn direct(sid: &str) -> MemberRecord {
+    let mut m = member(Some(sid));
+    m.direct = true;
+    m
+}
+
+/// Delivers one message dated at the virtual clock `t0()` to `mail/<key>/new` of workspace `ID`, so the sweep (which
+/// runs at that clock) does not count it as older than `[mail] keep`.
+fn mail_at_t0(o: &DownOpts, key: &str) {
+    let m = Message::new("cli", "x", "s", "b", t0()).unwrap();
+    mail_store::deliver(&mail_dir(&o.paths, ID), key, "x", &m, 500).unwrap();
+}
+
+#[test] // E§5.8 zygo down
+#[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
+fn enlist_down_prints_the_outside_tmux_line() {
+    let _s = serial();
+    let line = "zygo: app: 1 sessions outside tmux keep running";
+    for with_direct in [true, false] {
+        let t = TempDir::new().unwrap();
+        let t = t.path();
+        let o = opts(t, &fake_tmux(t));
+        let mut members = vec![(KEY, member(Some(SID)))];
+        if with_direct {
+            members.push((KEY2, direct(SID2)));
+        }
+        ws_state(&o, ID, "app", Phase::Up, members);
+        owner(t, "zygo-app", ID);
+        let l = launcher(&o, SID);
+        let _l2 = with_direct.then(|| launcher(&o, SID2));
+        set_activity(&o, SID, false, &[]);
+        let mut h = hooks();
+        statuses(&mut h, status_map(vec![(SID, Ok(quiet()))]));
+        release_on_sigterm(&mut h, &o, vec![l.lock.clone()], &[(ID, KEY)]);
+        let (code, out, err) = run(&o, &h);
+        assert_eq!((code, out.as_str()), (0, "zygo: app is down (1 agents saved)\n"), "{err}");
+        if with_direct {
+            assert_eq!(count(&err, line), 1, "{err}");
+        }
+        assert_eq!(err.lines().filter(|l| l.contains("outside tmux")).count(), usize::from(with_direct), "{err}");
+    }
+}
+
+#[test] // E§5.6, W§8.1 step 5
+#[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
+fn enlist_down_repair_step_sweeps_stale_direct_records() {
+    let _s = serial();
+    let t = TempDir::new().unwrap();
+    let t = t.path();
+    let o = opts(t, &fake_tmux(t));
+    let store = ws_state(
+        &o,
+        ID,
+        "app",
+        Phase::Up,
+        vec![
+            (KEY2, direct(SID2)),
+            ("kcccccccc", direct("01JTESTSESSIONCCCCCCCCCCCC")),
+            ("kdddddddd", direct("01JTESTSESSIONDDDDDDDDDDDD")),
+            ("keeeeeeee", member(Some("01JTESTSESSIONEEEEEEEEEEEE"))),
+        ],
+    );
+    gone(t, "zygo-app");
+    let _l2 = launcher(&o, SID2);
+    let mail = mail_dir(&o.paths, ID);
+    fs::create_dir_all(mail.join("kcccccccc/new")).unwrap();
+    fs::create_dir_all(mail.join("keeeeeeee/new")).unwrap();
+    mail_at_t0(&o, "kdddddddd");
+    let before = store.read().unwrap().unwrap().members;
+    assert_eq!(run(&o, &hooks()), (0, "zygo: app is not running\n".into(), String::new()));
+    let ws = store.read().unwrap().unwrap();
+    assert!(!ws.members.contains_key("kcccccccc"), "{ws:?}");
+    assert!(fs::symlink_metadata(mail.join("kcccccccc")).is_err());
+    assert_eq!(ws.members["kdddddddd"].state, MemberState::Ended);
+    assert_eq!(mail_store::unread(&mail, "kdddddddd").unwrap(), 1);
+    assert_eq!(ws.members[KEY2], before[KEY2]);
+    assert_eq!(ws.members["keeeeeeee"], before["keeeeeeee"]);
+    assert!(mail.join("keeeeeeee").is_dir());
+}
+
+#[test] // E§5.6: a held `mail/lock` skips the sweep of the repair step with no line
+#[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound, and the fixed 2 s mail/lock wait of the sweep"]
+fn enlist_down_repair_step_skips_the_sweep_while_mail_lock_is_held() {
+    let _s = serial();
+    let t = TempDir::new().unwrap();
+    let t = t.path();
+    let o = opts(t, &fake_tmux(t));
+    let store = ws_state(&o, ID, "app", Phase::Up, vec![("kcccccccc", direct("01JTESTSESSIONCCCCCCCCCCCC"))]); // stale, no mail
+    gone(t, "zygo-app");
+    fs::create_dir_all(store.dir().join("mail")).unwrap();
+    let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(store.dir().join("mail/lock")).unwrap();
+    // FileLock unlocks before the close (zygo-core file_lock.rs).
+    let lock = zygo_core::file_lock::FileLock::try_lock(f, zygo_core::file_lock::Mode::Exclusive).unwrap();
+    let before = store.read().unwrap().unwrap().members;
+    assert_eq!(run(&o, &hooks()), (0, "zygo: app is not running\n".into(), String::new()));
+    drop(lock); // unlock, then close
+    assert_eq!(store.read().unwrap().unwrap().members, before);
+}
+
+#[test] // E§5.8 zygo down: a direct record whose launcher is not live is not counted in the keep-running line
+#[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
+fn enlist_down_keep_running_line_counts_live_direct_members_only() {
+    let _s = serial();
+    let t = TempDir::new().unwrap();
+    let t = t.path();
+    let o = opts(t, &fake_tmux(t));
+    let members = vec![(KEY, member(Some(SID))), (KEY2, direct(SID2)), ("kcccccccc", direct("01JTESTSESSIONCCCCCCCCCCCC"))];
+    let store = ws_state(&o, ID, "app", Phase::Up, members);
+    owner(t, "zygo-app", ID);
+    mail_at_t0(&o, "kcccccccc"); // the sweep keeps the dead record, as `ended`
+    let l = launcher(&o, SID);
+    let _l2 = launcher(&o, SID2);
+    set_activity(&o, SID, false, &[]);
+    let mut h = hooks();
+    statuses(&mut h, status_map(vec![(SID, Ok(quiet()))]));
+    release_on_sigterm(&mut h, &o, vec![l.lock.clone()], &[(ID, KEY)]);
+    let (code, out, err) = run(&o, &h);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is down (1 agents saved)\n"), "{err}");
+    assert_eq!(count(&err, "zygo: app: 1 sessions outside tmux keep running"), 1, "{err}");
+    assert_eq!(err.lines().filter(|l| l.contains("outside tmux")).count(), 1, "{err}");
+    assert!(store.read().unwrap().unwrap().members.contains_key("kcccccccc"));
+}
+
+#[test] // E AU8, E§5.8
+#[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
+fn enlist_down_with_no_tmux_session_and_a_live_direct_member_says_not_running() {
+    let _s = serial();
+    let t = TempDir::new().unwrap();
+    let t = t.path();
+    let o = opts(t, &fake_tmux(t));
+    let store = ws_state(&o, ID, "app", Phase::Up, vec![(KEY2, direct(SID2))]);
+    gone(t, "zygo-app");
+    let mut l2 = launcher(&o, SID2);
+    let before = store.read().unwrap().unwrap().members;
+    assert_eq!(run(&o, &hooks()), (0, "zygo: app is not running\n".into(), String::new()));
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.phase, Phase::Down);
+    assert_eq!(ws.members[KEY2], before[KEY2]);
+    assert!(l2.child.try_wait().unwrap().is_none(), "the direct member was signalled");
+}
+
+#[test] // E§5.8 "the present design"
+#[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
+fn enlist_down_still_stops_a_hand_started_pane_member() {
+    let _s = serial();
+    let t = TempDir::new().unwrap();
+    let t = t.path();
+    let o = opts(t, &fake_tmux(t));
+    let mut hand = member(Some(SID));
+    hand.agent_session = Some("c-1".into());
+    hand.launch.args = vec!["--model".into(), "opus".into()];
+    let store = ws_state(&o, ID, "app", Phase::Up, vec![(KEY, hand), (KEY2, direct(SID2))]);
+    store
+        .update(S5, &mut |ws| {
+            let root = ws.main_root.clone();
+            ws.panes = vec![Pane { key: KEY.into(), cwd: root, kind: PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), ..Pane::default() }];
+            Ok(())
+        })
+        .unwrap();
+    owner(t, "zygo-app", ID);
+    let mut l = launcher(&o, SID);
+    let mut l2 = launcher(&o, SID2);
+    set_activity(&o, SID, false, &[]);
+    let mut h = hooks();
+    statuses(&mut h, status_map(vec![(SID, Ok(quiet()))]));
+    release_on_sigterm(&mut h, &o, vec![l.lock.clone()], &[(ID, KEY)]);
+    let before = store.read().unwrap().unwrap().members;
+    let (code, out, err) = run(&o, &h);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is down (1 agents saved)\n"), "{err}");
+    let ws = store.read().unwrap().unwrap();
+    let m = &ws.members[KEY];
+    assert_eq!((m.state, m.agent_session.as_deref(), m.saved_for.as_deref()), (MemberState::Resumable, Some("c-1"), Some(SID)));
+    assert_eq!(l.child.wait().unwrap().signal(), Some(libc::SIGTERM));
+    assert!(l2.child.try_wait().unwrap().is_none(), "the direct member was signalled");
+    assert_eq!(ws.members[KEY2], before[KEY2]);
+}
+
+#[test] // E AU8, AU75
+#[ignore = "timing: stand-in tmux under the fixed 2 s tmux bound"]
+fn enlist_repair_of_stopping_passes_over_a_live_direct_member() {
+    let _s = serial();
+    let t = TempDir::new().unwrap();
+    let t = t.path();
+    let o = opts(t, &fake_tmux(t));
+    let store = ws_state(&o, ID, "app", Phase::Stopping, vec![(KEY, member(Some(SID))), (KEY2, direct(SID2))]);
+    owner(t, "zygo-app", ID);
+    let mut l2 = launcher(&o, SID2);
+    let before = store.read().unwrap().unwrap().members;
+    assert_eq!(run(&o, &hooks()), (0, "zygo: app is not running\n".into(), String::new()));
+    assert!(tmux_log(t).iter().any(|c| c.ends_with("kill-session -t =zygo-app:")), "{:?}", tmux_log(t));
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.phase, Phase::Down);
+    assert_eq!(ws.members[KEY2], before[KEY2]);
+    assert!(l2.child.try_wait().unwrap().is_none(), "the direct member was signalled");
 }
 
 // `a_saved_attach_flag_without_run_is_not_events_off` moved to `crates/zygo/tests/workspace_member.rs` (FIX-24 diff
