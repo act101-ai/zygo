@@ -693,7 +693,7 @@ PY
   # The cause: Claude Code's task notification of the watch call (its tool-use id), status completed
   cz=$(en1_cause "$hk" "$mk")
   ch=$(jv "$cz" .hook no); cr=$(jv "$cz" .req no); cl=$(jv "$cz" .last no)
-  c=1; { [ "$ch" = yes ] || [ "$cr" = yes ]; } && c=0
+  c=1; [ "$ch" = yes ] && [ "$cr" = yes ] && c=0
   t=1; [ "$g" -eq 0 ] && [ "$m" -eq 0 ] && [ "$s" -eq 0 ] && [ "$c" -eq 0 ] && t=0
   sub EN1 1.3 $t "after the send, within 120 s, with no key typed after tracer-en1 go: the watch process ended: $(yn $g); a new main-loop request: $(yn $m); then a new Stop input: $(yn $s); the cause, a task-notification of the watch call ($EN1_TOOL) with status completed: in a UserPromptSubmit prompt after the send: $ch; in the first new main-loop request: $cr"
   note EN1 1.4 "the last message of the first new main-loop request holds that task-notification: $cl; UserPromptSubmit inputs after the send: $(($(nhook "$HK" UserPromptSubmit-main) - uk))"
