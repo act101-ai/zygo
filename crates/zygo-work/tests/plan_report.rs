@@ -143,6 +143,51 @@ fn planreport_store_secret_clear_called_once() {
     assert_eq!(*seen.borrow(), vec!["trimmed".to_string()]);
 }
 
+#[test]
+fn planreport_store_exact_bytes() {
+    let (_t, d) = session();
+    store(&d, "  a b  ", Some("phase5"), Some(3), NOW, &clear_check).unwrap();
+    assert_eq!(std::fs::read_to_string(file(&d)).unwrap(), r#"{"v":1,"at":1800000000,"text":"a b","program":"phase5","round":3}"#);
+    store(&d, "t", None, None, NOW, &clear_check).unwrap();
+    assert_eq!(std::fs::read_to_string(file(&d)).unwrap(), r#"{"v":1,"at":1800000000,"text":"t"}"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn planreport_store_mode_0600() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, d) = session();
+    store(&d, "t", None, None, NOW, &clear_check).unwrap();
+    assert_eq!(std::fs::metadata(file(&d)).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn planreport_store_replaces_symlink() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("session");
+    std::fs::create_dir(&root).unwrap();
+    let d = SessionDir::new(root);
+    let outside = t.path().join("outside.txt");
+    std::fs::write(&outside, b"outside bytes").unwrap();
+    std::os::unix::fs::symlink(&outside, file(&d)).unwrap();
+    store(&d, "t", None, None, NOW, &clear_check).unwrap();
+    assert_eq!(std::fs::read(&outside).unwrap(), b"outside bytes", "the link target is the same");
+    assert!(std::fs::symlink_metadata(file(&d)).unwrap().file_type().is_file(), "the path is now a regular file");
+    assert_eq!(stored(&d), json!({"v": 1, "at": NOW, "text": "t"}));
+}
+
+#[test]
+fn planreport_store_write_error() {
+    let (_t, d) = session();
+    std::fs::create_dir(file(&d)).unwrap();
+    std::fs::write(file(&d).join("inner"), b"x").unwrap();
+    let e = store(&d, "t", None, None, NOW, &clear_check).unwrap_err();
+    assert!(e.starts_with("plan_status: the report was not written"), "{e}");
+    assert_eq!(names(&d), vec![FILE.to_string()], "no temp file stays");
+    assert!(file(&d).is_dir());
+}
+
 // ---------------------------------------------------------------- store refusals (item 25)
 
 /// One refused input: text, program, round.
