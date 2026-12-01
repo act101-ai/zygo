@@ -531,16 +531,17 @@ fn enlist_up_refuses_a_pane_name_that_a_live_direct_member_holds() {
     let store = Store::open(&p, &a.ws_id);
     let ws = store.read().unwrap().unwrap();
     let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "lead"])),
-        Some(format!(
-            "zygo: pane name lead is the name of the running session {} of this workspace, which has no pane; end that session or choose another name",
-            a.key
-        ))
-    );
-    // A free name, and the name of a direct record whose launcher is not live: no refusal.
-    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "review"])), None);
+    let line = |n: &str, k: &str| {
+        format!(
+            "zygo: loadout pane name {n} is the name of session {k} of this workspace; rename it with zygo ws name {k} <new name>, or end that session, or run zygo ws forget-pane {k} when it has ended"
+        )
+    };
+    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "lead"])), Some(line("lead", &a.key)));
+    // E§5.8: the name of a direct record whose launcher is not live refuses too, with its key.
+    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "review"])), Some(line("review", &dead.key)));
     assert!(ws.members.contains_key(&dead.key));
+    // A free name: no refusal.
+    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker"])), None);
     // A pane member with that name is not a direct member: `up` keeps its own rules for it.
     let mut ws2 = ws.clone();
     ws2.members.get_mut(&a.key).unwrap().direct = false;

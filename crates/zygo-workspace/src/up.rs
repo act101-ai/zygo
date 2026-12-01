@@ -12,12 +12,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use zygo_config::repo_def::{apply_to_config, check_default, short, Definition, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
-use zygo_config::{Config, Severity, BUILTIN_LOADOUT};
+use zygo_config::{parse_duration, Config, Severity, BUILTIN_LOADOUT};
 use zygo_core::esc;
 use zygo_core::paths::Paths;
 use zygo_work::repo::{checkout, Checkout};
 
 use crate::args::{bypass_flags, filter_from, has_user_info};
+use crate::enlist;
 use crate::env::{cleaned, REMOVE_ALWAYS, REMOVE_INSIDE_AGENT};
 use crate::identity::{
     first_user_worktree, main_worktree, new_pane_key, slug, unique_name, valid_name, valid_pane_key, valid_worktree, workspace_id, worktrees_with,
@@ -1279,15 +1280,15 @@ fn restore_plan(store: &Store, cur: &Workspace, report: &mut Report) -> Plan {
     out
 }
 
-/// Automatic enlistment: the refusal line of a plan whose pane name `names[i]` is the name of a direct member of `ws`
-/// whose launcher is live, else none. Two members with one name would make that mail address ambiguous, and `up`
-/// cannot rename a running session.
+/// Automatic enlistment (E§5.8): the refusal line of a plan whose pane name `names[i]` is the name of a direct record
+/// of `ws`, live or ended, else none. Two members with one name would make that mail address ambiguous, and `up`
+/// cannot rename a running session; an ended record keeps its name for its unread mail. `_store` is not read.
 #[doc(hidden)]
-pub fn direct_name_clash(store: &Store, ws: &Workspace, names: &[String]) -> Option<String> {
+pub fn direct_name_clash(_store: &Store, ws: &Workspace, names: &[String]) -> Option<String> {
     names.iter().find_map(|n| {
-        ws.members.iter().find(|(_, m)| m.direct && m.valid_name() == Some(n.as_str()) && store.live_session(m).is_some()).map(|(k, _)| {
+        ws.members.iter().find(|(_, m)| m.direct && m.valid_name() == Some(n.as_str())).map(|(k, _)| {
             format!(
-                "zygo: pane name {} is the name of the running session {k} of this workspace, which has no pane; end that session or choose another name",
+                "zygo: loadout pane name {} is the name of session {k} of this workspace; rename it with zygo ws name {k} <new name>, or end that session, or run zygo ws forget-pane {k} when it has ended",
                 esc(n)
             )
         })
@@ -1453,6 +1454,10 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             let (code, message) = repair_failure(&e);
             Exit { code, message }
         })?;
+        // E§5.6: the sweep of stale direct records; a held `mail/lock` skips it with no line.
+        if let Some(keep) = parse_duration(&opts.config.mail.keep) {
+            let _ = enlist::sweep(&store, &opts.paths.sessions_dir, keep, now_secs(), enlist::WAIT);
+        }
         ws = read()?;
         let socket = ws.as_ref().and_then(|w| w.tmux_socket.clone());
         let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), socket), &id, snapshot::OP_WAIT);
@@ -1513,7 +1518,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         _ => loadout_plan(opts, &target, ws.as_ref(), repo_read, &mut report, err)?,
     };
     check_plan(&plan)?;
-    // Automatic enlistment: a pane name of the plan that a live direct member holds refuses the plan, before any write.
+    // Automatic enlistment: a pane name of the plan that a direct record holds refuses the plan, before any write.
     if let Some(cur) = &ws {
         let names: Vec<String> = if plan.from_loadout {
             plan.fresh.values().filter_map(|m| m.valid_name().map(String::from)).collect()
@@ -1867,12 +1872,12 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if let Err(e) = mail::prune(&store, MAIL_LOCK_WAIT) {
         say(err, &not_pruned_line(&e));
     }
-    // D23; M§9: the unread count when it is not zero.
+    // D23; M§9: the unread count when it is not zero. E§5.8: a direct record runs outside tmux; it is never detached.
     let mail = mail_dir(&opts.paths, &id);
     let detached: Vec<String> = done
         .members
         .iter()
-        .filter(|(k, m)| m.state == MemberState::Resumable && !planned_keys.contains(*k) && !not_built.contains(*k))
+        .filter(|(k, m)| !m.direct && m.state == MemberState::Resumable && !planned_keys.contains(*k) && !not_built.contains(*k))
         .filter_map(|(k, m)| {
             m.agent_session.as_deref().map(|s| {
                 let line = format!(
