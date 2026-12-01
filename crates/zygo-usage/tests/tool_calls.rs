@@ -257,23 +257,24 @@ fn tool_call_ts(db: &Path) -> Vec<i64> {
         .collect()
 }
 
-#[test] // item 25: fixed timestamps far from each cutoff, so no clock margin
+/// The fixed `now` of the prune tests: no test reads the wall clock.
+const NOW: i64 = 1_800_000_000;
+
+#[test] // item 25
 fn tool_calls_prune_deletes_old_rows_and_keeps_new() {
     const OLD_TS: i64 = 1;
-    const NEW_TS: i64 = 4_102_444_800;
     let t = Tmp::new();
     let s = Store::open(&t.db()).unwrap();
     s.insert_tool_call(&call("S1", "results", "result_view", true, 5, OLD_TS)).unwrap();
-    s.insert_tool_call(&call("S1", "results", "result_view", true, 5, NEW_TS)).unwrap();
-    s.prune(90).unwrap();
-    assert_eq!(tool_call_ts(&t.db()), [NEW_TS]);
-    s.prune(0).unwrap();
-    assert_eq!(tool_call_ts(&t.db()), [NEW_TS]);
+    s.insert_tool_call(&call("S1", "results", "result_view", true, 5, NOW)).unwrap();
+    s.prune_at(90, NOW).unwrap();
+    assert_eq!(tool_call_ts(&t.db()), [NOW]);
+    s.prune_at(0, NOW).unwrap();
+    assert_eq!(tool_call_ts(&t.db()), [NOW]);
 } // mutation: the `DELETE FROM tool_calls` line removed
 
 #[test] // the cutoff is kept, cutoff - 1 is deleted (`ts < cutoff`, the rule of the other tables)
 fn tool_calls_prune_boundary_with_an_injected_clock() {
-    const NOW: i64 = 1_800_000_000;
     let cutoff = NOW - 90 * 86_400;
     let t = Tmp::new();
     let s = Store::open(&t.db()).unwrap();
@@ -292,7 +293,7 @@ fn tool_calls_prune_is_all_or_nothing() {
     let t = Tmp::new();
     old_db(&t.db());
     let s = Store::open_bounded(&t.db(), HOOK_DB_BOUND).unwrap();
-    assert!(s.prune(90).is_err());
+    assert!(s.prune_at(90, NOW).is_err());
     drop(s);
     assert_eq!(count(&t.db(), "requests"), 1);
     assert_eq!(count(&t.db(), "trims"), 1);
@@ -373,7 +374,7 @@ fn tool_calls_median_of_an_even_count_is_the_lower_middle() {
     );
 } // mutation: `(r.n + 1) / 2` to `r.n / 2 + 1`
 
-#[test] // HC§6.13 (1): each `latency_ms` is clamped to 0 to 86 400 000; a foreign text value does not break the read
+#[test] // HC§6.13 (1): each `latency_ms` is clamped to 0 to 86 400 000; a value of a foreign type does not break the read
 fn tool_calls_latency_is_clamped() {
     let t = Tmp::new();
     let s = Store::open(&t.db()).unwrap();
@@ -381,16 +382,69 @@ fn tool_calls_latency_is_clamped() {
         s.insert_tool_call(&call("S1", "a", "mixed", true, ms, T1)).unwrap();
     }
     s.insert_tool_call(&call("S1", "a", "negative", true, -5, T1)).unwrap();
+    // Foreign rows: '7' becomes an INTEGER by column affinity; 'abc', x'00' and 1.5 keep their type (TEXT, BLOB, REAL).
     Connection::open(t.db())
         .unwrap()
-        .execute_batch("INSERT INTO tool_calls (ts, session, module, tool, ok, latency_ms) VALUES (100, 'S1', 'a', 'text', 1, '7')")
+        .execute_batch(
+            "INSERT INTO tool_calls (ts, session, module, tool, ok, latency_ms) VALUES
+             (100, 'S1', 'a', 'text', 1, '7'),
+             (100, 'S1', 'a', 'text_abc', 1, 'abc'),
+             (100, 'S1', 'a', 'blob', 1, x'00'),
+             (100, 'S1', 'a', 'real', 1, 1.5)",
+        )
         .unwrap();
+    let types: Vec<String> = Connection::open(t.db())
+        .unwrap()
+        .prepare("SELECT typeof(latency_ms) FROM tool_calls WHERE tool IN ('text_abc', 'blob', 'real') ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(types, ["text", "blob", "real"]);
     assert_eq!(LATENCY_MS_CAP, 86_400_000);
     assert_eq!(
         s.tool_call_stats(&Filter::default()).unwrap(),
-        [stats("a", "mixed", 3, 0, 100, 86_400_000), stats("a", "negative", 1, 0, 0, 0), stats("a", "text", 1, 0, 7, 7)]
+        [
+            stats("a", "blob", 1, 0, 0, 0),
+            stats("a", "mixed", 3, 0, 100, 86_400_000),
+            stats("a", "negative", 1, 0, 0, 0),
+            stats("a", "real", 1, 0, 1, 1),
+            stats("a", "text", 1, 0, 7, 7),
+            stats("a", "text_abc", 1, 0, 0, 0),
+        ]
     );
-} // mutation: no clamp
+} // mutation: no clamp; no CAST
+
+#[test] // a NULL `latency_ms` (only in a foreign table shape with no NOT NULL) reads as 0
+fn tool_calls_null_latency_in_a_foreign_table_reads_as_zero() {
+    let t = Tmp::new();
+    old_db(&t.db());
+    Connection::open(t.db())
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE tool_calls (ts INTEGER, session TEXT, module TEXT, tool TEXT, ok INTEGER, latency_ms INTEGER);
+             INSERT INTO tool_calls VALUES (100, 'S1', 'a', 'null', 1, NULL), (100, 'S1', 'a', 'null', 1, 40);",
+        )
+        .unwrap();
+    let s = Store::open_read_only(&t.db()).unwrap();
+    assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), [stats("a", "null", 2, 0, 0, 40)]);
+} // mutation: no COALESCE
+
+#[test] // quotes, `%`, a NUL and non-ASCII text are stored and read back as given; the session filter is an exact match
+fn tool_calls_names_with_special_characters_round_trip() {
+    let (session, module, tool) = ("S'1%\0é", "mo'd%\0ü", "t'o%\0日本");
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    s.insert_tool_call(&call(session, module, tool, false, 9, T1)).unwrap();
+    s.insert_tool_call(&call("S'1x\0é", module, tool, true, 3, T1)).unwrap();
+    let rows = raw_rows(&t.db());
+    assert_eq!(rows[0], (T1, session.to_string(), module.to_string(), tool.to_string(), 0, 9));
+    let f = Filter { session: Some(session.into()), since: None };
+    assert_eq!(s.tool_call_stats(&f).unwrap(), [stats(module, tool, 1, 1, 9, 9)]);
+    let f = Filter { session: Some("S'1%".into()), since: None };
+    assert_eq!(s.tool_call_stats(&f).unwrap(), []);
+}
 
 #[test] // item 19: a reader takes a missing table as no rows, and the read makes no table
 fn tool_calls_stats_on_an_old_database_read_only_is_empty() {
@@ -422,5 +476,13 @@ fn tool_calls_stats_in_reads_through_the_given_transaction() {
     for f in [Filter::default(), Filter { session: Some("S1".into()), since: None }, Filter { session: None, since: Some(T2) }] {
         assert_eq!(zygo_usage::query::tool_call_stats_in(&tx, &f).unwrap(), s.tool_call_stats(&f).unwrap());
     }
-    tx.finish().unwrap();
+    // A row that only `tx` sees (not committed): the read through `tx` counts it; the store does not see it.
+    tx.execute("INSERT INTO tool_calls (ts, session, module, tool, ok, latency_ms) VALUES (300, 'S3', 'results', 'result_search', 1, 70)", [])
+        .unwrap();
+    let mut seen = all_stats();
+    seen[0] = stats("results", "result_search", 2, 1, 5, 70);
+    assert_eq!(zygo_usage::query::tool_call_stats_in(&tx, &Filter::default()).unwrap(), seen);
+    assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), all_stats());
+    tx.rollback().unwrap();
+    assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), all_stats());
 }

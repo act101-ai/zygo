@@ -157,10 +157,11 @@ fn table_exists(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<bool> {
 }
 
 /// The figures of each `(module, tool)` of `tool_calls`, sorted by `module`, then `tool`.
-const TOOL_CALL_STATS_SQL: &str = "WITH c AS (SELECT module, tool, ok, MIN(MAX(CAST(latency_ms AS INTEGER), 0), ?3) AS ms FROM tool_calls WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)), r AS (SELECT module, tool, ms, ROW_NUMBER() OVER (PARTITION BY module, tool ORDER BY ms) AS rn, COUNT(*) OVER (PARTITION BY module, tool) AS n FROM c), g AS (SELECT module, tool, count(*) AS calls, SUM(ok = 0) AS failed, MAX(ms) AS max_ms FROM c GROUP BY module, tool) SELECT g.module, g.tool, g.calls, g.failed, r.ms, g.max_ms FROM g JOIN r ON r.module = g.module AND r.tool = g.tool AND r.rn = (r.n + 1) / 2 ORDER BY g.module, g.tool";
+const TOOL_CALL_STATS_SQL: &str = "WITH c AS (SELECT module, tool, ok, MIN(MAX(COALESCE(CAST(latency_ms AS INTEGER), 0), 0), ?3) AS ms FROM tool_calls WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)), r AS (SELECT module, tool, ms, ROW_NUMBER() OVER (PARTITION BY module, tool ORDER BY ms) AS rn, COUNT(*) OVER (PARTITION BY module, tool) AS n FROM c), g AS (SELECT module, tool, count(*) AS calls, SUM(ok = 0) AS failed, MAX(ms) AS max_ms FROM c GROUP BY module, tool) SELECT g.module, g.tool, g.calls, g.failed, r.ms, g.max_ms FROM g JOIN r ON r.module = g.module AND r.tool = g.tool AND r.rn = (r.n + 1) / 2 ORDER BY g.module, g.tool";
 
 /// The call figures of `tool_calls` for `f` (`session`, and `ts >= since`), read through `tx`: one value for each
-/// stored `(module, tool)`. Each `latency_ms` is clamped to 0 to [`LATENCY_MS_CAP`] (HC§6.13 (1)); the median of an
+/// stored `(module, tool)`. Each `latency_ms` is cast to an integer (NULL, in a foreign table shape, is 0) and clamped
+/// to 0 to [`LATENCY_MS_CAP`] (HC§6.13 (1)); the median of an
 /// even count is the lower middle value. A missing table gives no value (HC§6.9).
 pub fn tool_call_stats_in(tx: &rusqlite::Transaction<'_>, f: &Filter) -> Result<Vec<ToolCallStats>> {
     if !table_exists(tx, "tool_calls")? {
