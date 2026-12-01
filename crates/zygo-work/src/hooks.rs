@@ -282,8 +282,11 @@ fn begin(input: &HookInput, ctx: &HookCtx, cwd: &Path) -> anyhow::Result<()> {
 }
 
 const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
-/// act-lite's navigation tools (§10.5).
+/// The navigation tools of the two navigation plugins, act101 and act-lite (§10.5, navigation plugin choice design NP§6.3).
 const NAV_TOOLS: [&str; 4] = ["skeleton", "symbols", "symbols_batch", "repo_outline"];
+/// The MCP server names of the two navigation plugins (NP§6.3), the plugins of `zygo_plugins::select::NAV_PLUGINS`,
+/// which this crate does not depend on.
+const NAV_SERVERS: [&str; 2] = ["act101", "act-lite"];
 const NAV_KEYS: [&str; 5] = ["path", "file_path", "file", "paths", "files"];
 
 /// A copy of `v` with every object's keys in sorted order.
@@ -363,9 +366,12 @@ pub(crate) fn normalize(p: &Path) -> PathBuf {
     out
 }
 
-/// `name` is one of act-lite's navigation tools in the client's MCP tool-name form (`ClientSpec::mcp_server`, §10.5).
+/// `name` is one of the navigation tools of act101 or act-lite (a server whose name ends with one of [`NAV_SERVERS`])
+/// in the client's MCP tool-name form (`ClientSpec::mcp_server`, §10.5, NP§6.3).
 fn nav_tool(name: &str, agent: Agent) -> bool {
-    NAV_TOOLS.iter().any(|t| (agent.spec().mcp_server)(name, t).is_some_and(|s| s.ends_with("act-lite")))
+    NAV_TOOLS
+        .iter()
+        .any(|t| (agent.spec().mcp_server)(name, t).is_some_and(|s| NAV_SERVERS.iter().any(|n| s.ends_with(n))))
 }
 
 fn nav_paths(input: &Value, cwd: &Path) -> Vec<String> {

@@ -19,6 +19,11 @@ fn no_warn(_: &str) {}
 /// True when one `PostToolUse` call of `tool` with `{"path": "src/lib.rs"}`, in a session of the client `id`,
 /// writes a `navigated` line to the lead's work log.
 fn navigated(id: &str, tool: &str) -> bool {
+    navigated_with(id, tool, json!({"path": "src/lib.rs"}))
+}
+
+/// [`navigated`] with the tool input `input`.
+fn navigated_with(id: &str, tool: &str, input: Value) -> bool {
     let t = tempfile::tempdir().unwrap();
     let sd = SessionDir::new(t.path().join("S1"));
     sd.create().unwrap();
@@ -33,7 +38,7 @@ fn navigated(id: &str, tool: &str) -> bool {
         temp_roots: vec![],
     };
     let v = json!({"session_id": "S1", "hook_event_name": "PostToolUse", "tool_name": tool,
-        "tool_input": {"path": "src/lib.rs"}, "tool_response": {}, "cwd": t.path().to_str().unwrap()});
+        "tool_input": input, "tool_response": {}, "cwd": t.path().to_str().unwrap()});
     let input = HookInput::parse(id.parse::<Agent>().unwrap(), v.to_string().as_bytes()).unwrap();
     hooks::post_tool_with(&input, &ctx).unwrap();
     std::fs::read_to_string(log::log_path(&sd.work(), "main"))
@@ -56,5 +61,20 @@ fn navigation_reads_the_client_tool_names() {
         ("opencode", "other_skeleton", false),
     ] {
         assert_eq!(navigated(id, tool), want, "{id} {tool}");
+    }
+}
+
+/// NP-1 (navigation plugin choice design NP§6.3, §10.5; NP§13 item 1): a call of an act101 navigation tool, with its
+/// path key, is a navigation call; a tool of another server or another act101 tool is not.
+#[test]
+fn np_nav_act101_tool_names() {
+    for (id, tool, input, want) in [
+        ("claude-code", "mcp__plugin_act101_act101__skeleton", json!({"file": "src/lib.rs"}), true),
+        ("opencode", "act101-act101_symbols_batch", json!({"files": ["src/lib.rs"]}), true),
+        ("claude-code", "mcp__plugin_act101_act101__repo_outline", json!({"path": "src"}), true),
+        ("claude-code", "mcp__plugin_act101_other__skeleton", json!({"file": "src/lib.rs"}), false),
+        ("claude-code", "mcp__plugin_act101_act101__definition", json!({"file": "src/lib.rs"}), false),
+    ] {
+        assert_eq!(navigated_with(id, tool, input), want, "{id} {tool}");
     }
 }
