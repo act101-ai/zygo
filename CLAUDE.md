@@ -22,7 +22,7 @@ Launch (`zygo claude`, `zygo opencode`; spec §8.2): the launcher loads the conf
 
 Crates, in dependency order:
 
-- `zygo-core`: ids, paths, session directory, hook payloads.
+- `zygo-core`: ids, paths, session directory, hook payloads; the module data registry (`module`: `Module`, one descriptor file for each module, the order lists; host contract design HC§6.2).
 - `zygo-config`: config layers and built-in data; `zygo-usage`: usage store.
 - `zygo-redact`, `zygo-results`, `zygo-plugins`, `zygo-work`: redaction, result store, marketplaces, work units.
 - `zygo-proxy`: server, request pipeline, provider translation.
