@@ -21,6 +21,11 @@ pub struct SessionView {
     #[serde(default = "default_true")]
     pub compact_tool: bool,
     pub navigation: bool,
+    /// The delivered navigation plugin of the launch: `act101` or `act-lite` (navigation plugin choice design NP§6.3);
+    /// `None` without navigation. A view with `navigation` true and no name (a `view.json` without the field) reads as
+    /// act-lite (NP-C3). `None` writes no key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navigation_plugin: Option<String>,
     #[serde(default = "default_trim_threshold")]
     pub trim_threshold_bytes: u64,
     #[serde(default = "default_head_lines")]
@@ -78,6 +83,7 @@ impl Default for SessionView {
             results: false,
             compact_tool: default_true(),
             navigation: false,
+            navigation_plugin: None,
             trim_threshold_bytes: default_trim_threshold(),
             head_lines: default_head_lines(),
             tail_lines: default_tail_lines(),
