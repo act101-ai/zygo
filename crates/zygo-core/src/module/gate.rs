@@ -129,13 +129,30 @@ impl<'a> HostCtx<'a> {
         self.active(module, gate) || (gate.listed == Listed::WhenSupported && self.supported(module, gate))
     }
 
-    /// The declared names of `kind` that `listed` accepts, in `declared` order. A kind with no gate in its declaration
-    /// gives each declared name.
+    /// The declared names of `kind` that the gate accepts, with the gate of the module and the gate of the declaration,
+    /// in `declared` order. The rule of each kind (HC§6.3, HC-D20):
+    ///
+    /// - `Tool`, `Hook`: `listed`.
+    /// - `Segment`, `Sentence`, `Guard`, `DoctorCheck`, `ConfigCheck`: `active`.
+    /// - `Verb`: not gated; each declared verb, with no toggle read.
+    /// - `Metric`: not gated (a metric has no gate); each declared metric.
     pub fn listed_names(&self, kind: Contribution) -> Vec<&'static str> {
-        if !gated(kind) {
-            return declared(kind);
+        match rule(kind) {
+            Rule::Each => declared(kind),
+            r => self.select(r, Module::ALL.into_iter().flat_map(|m| gates(m.spec(), kind).into_iter().map(move |(n, g)| (m, n, g)))),
         }
-        Module::ALL.into_iter().flat_map(|m| gates(m.spec(), kind).into_iter().filter(move |(_, g)| self.listed(m, g)).map(|(n, _)| n)).collect()
+    }
+
+    /// The names of `decls` that `rule` accepts, in their order.
+    fn select<'g>(&self, rule: Rule, decls: impl Iterator<Item = (Module, &'static str, &'g Gate)>) -> Vec<&'static str> {
+        decls
+            .filter(|(m, _, g)| match rule {
+                Rule::Each => true,
+                Rule::Listed => self.listed(*m, g),
+                Rule::Active => self.active(*m, g),
+            })
+            .map(|(_, n, _)| n)
+            .collect()
     }
 
     /// `supported` of the two gates.
@@ -166,18 +183,23 @@ impl<'a> HostCtx<'a> {
     }
 }
 
-/// A declaration of `kind` has a gate; the exhaustive match makes a new kind name its answer.
-const fn gated(kind: Contribution) -> bool {
+/// How `listed_names` applies the gate to a declaration of a kind (HC§6.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    /// Not gated: each declared name.
+    Each,
+    /// `listed`.
+    Listed,
+    /// `active`.
+    Active,
+}
+
+/// The rule of `kind`; the exhaustive match makes a new kind name its rule.
+const fn rule(kind: Contribution) -> Rule {
     match kind {
-        Contribution::Tool
-        | Contribution::Hook
-        | Contribution::Verb
-        | Contribution::Segment
-        | Contribution::Sentence
-        | Contribution::DoctorCheck
-        | Contribution::ConfigCheck
-        | Contribution::Guard => true,
-        Contribution::Metric => false,
+        Contribution::Tool | Contribution::Hook => Rule::Listed,
+        Contribution::Segment | Contribution::Sentence | Contribution::Guard | Contribution::DoctorCheck | Contribution::ConfigCheck => Rule::Active,
+        Contribution::Verb | Contribution::Metric => Rule::Each,
     }
 }
 
@@ -198,5 +220,51 @@ fn override_value(overrides: &Overrides, key: &str) -> Option<bool> {
         "results" => overrides.results,
         "work_units" => overrides.work_units,
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rule of each kind (HC§6.3, the table of where the host applies the gate), by a match of its own.
+    fn spec_rule(kind: Contribution) -> Rule {
+        match kind {
+            Contribution::Tool | Contribution::Hook => Rule::Listed,
+            Contribution::Segment | Contribution::Sentence | Contribution::Guard | Contribution::DoctorCheck | Contribution::ConfigCheck => {
+                Rule::Active
+            }
+            Contribution::Verb | Contribution::Metric => Rule::Each,
+        }
+    }
+
+    /// No descriptor declares a segment, a sentence, a guard or a check, so a planted declaration shows the rule: a
+    /// `WhenSupported` declaration of `results` with `results` off is in the names of a `Listed` kind only, and an
+    /// open declaration with `results` on is in the names of each kind.
+    #[test]
+    fn hostgate_names_of_each_kind_follow_its_rule() {
+        let open = Gate { clients: super::super::Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
+        let when_supported = Gate { listed: Listed::WhenSupported, ..open };
+        let results: Module = "results".parse().unwrap();
+        let decls = [(results, "a", &when_supported), (results, "b", &open)];
+        for on in [false, true] {
+            let config = move |k: &str| (k == "results").then_some(on);
+            let view = || None;
+            let overrides = || None;
+            let ctx = HostCtx::new(crate::Agent::DEFAULT, true, Toggles::new(&config, &view, &overrides));
+            for kind in super::super::KINDS {
+                assert_eq!(rule(kind), spec_rule(kind), "{kind:?}");
+                let got = match rule(kind) {
+                    Rule::Each => continue,
+                    r => ctx.select(r, decls.iter().copied()),
+                };
+                let want: &[&str] = match (spec_rule(kind), on) {
+                    (_, true) => &["a", "b"],
+                    (Rule::Listed, false) => &["a"],
+                    _ => &[],
+                };
+                assert_eq!(got, want, "{kind:?}, results {on}");
+            }
+        }
     }
 }

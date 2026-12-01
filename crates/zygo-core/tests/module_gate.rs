@@ -319,6 +319,10 @@ fn hostgate_needs_are_each_present_and_absent() {
         let absent = Src { view: absent, ..Default::default() };
         assert!(!absent.ctx(cc, session_dir, |c| c.supported(m("base"), &g)), "{need:?} absent");
     }
+    // A view with no workspace marker: no member, so no pane member.
+    let pane = gate(Clients::All, &[Need::PaneMember]);
+    let no_member = Src { view: Some(SessionView { workspace: None, ..member_view(false) }), ..Default::default() };
+    assert!(!no_member.ctx(cc, true, |c| c.supported(m("base"), &pane)), "PaneMember absent with no marker");
 }
 
 #[test]
@@ -503,13 +507,20 @@ fn hostgate_listed_names_keeps_declared_order() {
 }
 
 #[test]
-fn hostgate_listed_names_of_a_kind_with_no_gate() {
+fn hostgate_listed_names_of_verbs_is_not_gated() {
+    // HC§6.3, HC-D20: a verb is not gated, so each declared verb is listed with each module off and no session.
+    let verbs = declared(Contribution::Verb);
+    for v in ["results", "units", "compact-tool", "mail", "help"] {
+        assert!(verbs.contains(&v), "{v} is a declared verb");
+    }
     let off = Src { config: ALL_ON.map(|(k, _)| (k, false)).to_vec(), ..Default::default() };
     let on = Src { config: ALL_ON.to_vec(), view: Some(member_view(false)), ..Default::default() };
     for a in Agent::ALL {
+        assert_eq!(off.ctx(a, false, |c| c.listed_names(Contribution::Verb)), verbs, "{a}: each module off");
+        assert_eq!(on.ctx(a, true, |c| c.listed_names(Contribution::Verb)), verbs, "{a}: each module on");
         assert_eq!(off.ctx(a, false, |c| c.listed_names(Contribution::Metric)), declared(Contribution::Metric));
-        assert_eq!(on.ctx(a, true, |c| c.listed_names(Contribution::Metric)), declared(Contribution::Metric));
     }
+    assert_eq!(off.reads(), [0, 0, 0], "a verb reads no toggle");
 }
 
 #[test]
