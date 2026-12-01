@@ -280,11 +280,11 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | LQ-1 | Lead edit base: `lead-edit-base.json`, and the guard takes the base from the count | — | DONE | judgment | P5-41; #337, 1dc64877; Acceptance 4 and 10 `lead_base_` tests passed, 0 failed |
 | EN-1 | Enlistment base: `Store::live_direct`, the sweep as a function, the tests of E§11 steps 1 to 3 | — | DONE | implementation | P5-40; #339, f98131ed; Acceptance 3, 23 and 4 `enlist_` tests passed, 0 failed |
 | WS-1 | Pane line: `zygo ws run` says that the pane is now a shell of a workspace | — | DONE | implementation | P5-42; #338, dfb7e487; `cargo test -p zygo --locked` 0 failed, 6 `pane_line_` tests |
-| WS-3 | Premises PW18 and PW19: measurement of a tmux server started through `systemd-run`, and its record | — | IN-PROGRESS | implementation | P5-43; .worktrees/phase5/WS-3; phase-5--WS-3 |
+| WS-3 | Premises PW18 and PW19: measurement of a tmux server started through `systemd-run`, and its record | — | DONE | implementation | P5-43; #341, bb25f50d; PW18 verified (`fixtures/tmux/pw18.txt`), PW19 not run; `sh scripts/accept/WS-3.sh` exit 0 |
 | HC-1 | `tools/list` golden files for each client and each session kind (18 files), with the session kind helper | — | DONE | judgment | P5-29; #340, a424e0f6; Acceptance 3 passed, 0 failed |
 | HC-2 | Claude Code hook wiring golden files: member, work units off, not lead, with the launch kind helper | — | IN-PROGRESS | judgment | P5-29; .worktrees/phase5/HC-2; phase-5--HC-2 |
 | HC-3 | Golden files of the embedded plugin files | — | IN-PROGRESS | judgment | P5-29; .worktrees/phase5/HC-3; phase-5--HC-3 |
-| HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | TODO | judgment | P5-29 |
+| HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | IN-PROGRESS | judgment | P5-29; .worktrees/phase5/HC-4; phase-5--HC-4 |
 | HC-5 | Shared table check `zygo_core::registry::table_faults`; the adapter table and the shim table call it | — | TODO | judgment | P5-25 |
 | OC-1 | OpenCode 2 premise run: PV1 to PV8 and the three probes of V§11, recorded in `fixtures/opencode-v2/result.json` | WS-3 | TODO | judgment | P5-34, P5-35, P5-37 |
 | SL-9 | Plan reader in `zygo-work`: bounded read of `graph.md` and `history.md`, the derived values, the plan selection | — | TODO | judgment | P5-6 |
