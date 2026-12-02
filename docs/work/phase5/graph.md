@@ -305,6 +305,11 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-8 | The hook table `TABLE` is checked with `table_faults` | HC-6 | DONE | mechanical | P5-16; #366, 5a514773; Acceptance all pass, 0 failed |
 | NP-2 | The choice at delivery in `deliver_from`: never both navigation plugins, choice lines A and B at launch and in `zygo plugins list`, the `PATH` parameter of `delivered_in`; base-spec §15.2, §15.3, §15.9, O11, item 40a; `docs/install.md`, `README.md` | LQ-2 | IN-PROGRESS | judgment | P5-44; .worktrees/phase5/NP-2; phase-5--NP-2 |
 | WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | IN-PROGRESS | judgment | P5-43; .worktrees/phase5/WS-4; phase-5--WS-4 |
+| HC-8 | Three tool-name sites read `module::tools`; descriptor fact `ClientSpec.mcp_tool` and `tools::SERVER` | HC-7 | TODO | judgment | P5-29 |
+| UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | TODO | judgment | P5-31 |
+| UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | TODO | judgment | P5-31 |
+| FM-11 | `VerbSpec` holds the slash data (`slash_args`, `slash_body`, `shell_fallback`, `raw_args`); the side lists are removed | HC-3, LQ-2 | TODO | implementation | P5-17 |
+| FM-27 | Feature `results`: the trim hook reads the toggle through `Toggles` | HC-7 | TODO | implementation | P5-28 |
 
 ## Log
 

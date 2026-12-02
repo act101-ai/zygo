@@ -6,11 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| HC-8 | Three tool-name sites read `module::tools`; descriptor fact `ClientSpec.mcp_tool` and `tools::SERVER` | HC-7 | TODO | judgment | P5-29 |
-| UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | TODO | judgment | P5-31 |
-| UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | TODO | judgment | P5-31 |
-| FM-11 | `VerbSpec` holds the slash data (`slash_args`, `slash_body`, `shell_fallback`, `raw_args`); the side lists are removed | HC-3, LQ-2 | TODO | implementation | P5-17 |
-| FM-27 | Feature `results`: the trim hook reads the toggle through `Toggles` | HC-7 | TODO | implementation | P5-28 |
 | HC-9 | Module boundary scanner, exception list, shared scan helper, pinned `Module` doc blocks | OC-1, HC-8 | TODO | implementation | P5-29 |
 | OC-2 | Native inline config (`providers`, `policies`, `agents`, `mcp.servers`, `commands`) and the edit deny rule | OC-1, NP-2 | TODO | judgment | P5-37 |
 | FM-1 | A toggle is read and written by its key: `toggle` and `set_toggle` of `Features`, `SessionView`, `Overrides`; the widened toggle test | HC-7, UP-3 | TODO | judgment | P5-19, P5-11 |
