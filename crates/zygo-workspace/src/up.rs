@@ -96,7 +96,7 @@ pub struct UpOpts {
     /// WS§6.3 item 1: the `systemd-run` program that starts the tmux server of a workspace with a slice. `None`: not
     /// found, or not Linux.
     pub systemd_run: Option<PathBuf>,
-    /// The `/proc` folder of the cgroup checks (WS§6.3 items 7 and 8, node WS-6). `None`: `/proc`. Not read yet.
+    /// The `/proc` folder of the cgroup checks (WS§6.3 items 7 and 8, node WS-6). `None`: `/proc`.
     pub proc_dir: Option<PathBuf>,
 }
 
@@ -1391,6 +1391,51 @@ fn slice_checks(opts: &UpOpts, name: &str, id: &str, plan: &Plan) -> Result<Opti
     Ok(Some(Slice { name: slice.clone(), wrapper: start_wrapper(systemd_run, slice), socket }))
 }
 
+/// The largest cgroup file that the cgroup check reads (WS§6.3 item 7, D65 c).
+const CGROUP_MAX: u64 = 64 * 1024;
+
+/// WS§6.3 item 7 (D65 c): process `pid` is in `slice` when `pid` is 1 to 10 ASCII digits and its
+/// `<proc_dir>/<pid>/cgroup` is at most [`CGROUP_MAX`] bytes, is UTF-8, and has a line whose third `:` field (the
+/// path) has a `/` part equal to `slice`. Each other case, a read that fails too, is `false`.
+fn in_slice(proc_dir: &Path, pid: &str, slice: &str) -> bool {
+    use std::io::Read;
+    if pid.is_empty() || pid.len() > 10 || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(file) = fs::File::open(proc_dir.join(pid).join("cgroup")) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    if file.take(CGROUP_MAX + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > CGROUP_MAX {
+        return false;
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return false;
+    };
+    text.lines().any(|l| l.splitn(3, ':').nth(2).is_some_and(|path| path.split('/').any(|part| part == slice)))
+}
+
+/// WS§6.3 items 7 and 8: the server of `mux` and the pane `first_pane` are both in `slice`. A tmux error fails it.
+fn cgroup_ok(mux: &Tmux, proc_dir: &Path, slice: &str, first_pane: &str) -> bool {
+    let Ok(server) = mux.server_pid() else {
+        return false;
+    };
+    let Ok(pane) = mux.display(first_pane, "#{pane_pid}") else {
+        return false;
+    };
+    in_slice(proc_dir, &server, slice) && in_slice(proc_dir, &pane, slice)
+}
+
+/// The `/proc` folder of the cgroup checks: `opts.proc_dir`, else `/proc`.
+fn proc_root(opts: &UpOpts) -> &Path {
+    opts.proc_dir.as_deref().unwrap_or(Path::new("/proc"))
+}
+
+/// WS§6.3 item 8 (D65 e): the target of the stored pane with the lowest window and index, `=<session>:<w>.<i>`.
+fn first_stored_pane(session: &str, ws: &Workspace) -> Option<String> {
+    ws.panes.iter().min_by_key(|p| (p.window, p.index)).map(|p| format!("{}.{}", window_target(session, p.window), p.index))
+}
+
 /// The plan-time checks of D31.
 fn check_plan(plan: &Plan) -> Result<(), Exit> {
     for (w, idx) in plan.windows.iter().zip(&plan.indexes) {
@@ -1569,6 +1614,22 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             owner_check(&mux6, &session, &id, &name)?;
             if opts.reset || opts.loadout.is_some() {
                 return Err(fail(format!("zygo: {name} is running; run zygo down -- {name} first")));
+            }
+            // WS§6.3 item 8 (D65 e): a state with `slice` checks the stored value, then the cgroup of the server and
+            // of the first stored pane, after the repair of step 5. A failure kills nothing and writes nothing.
+            if let Some(cur) = &ws
+                && let Some(s) = &cur.slice
+            {
+                if !valid_slice(s) {
+                    return Err(Exit {
+                        code: 2,
+                        message: format!("zygo: loadout {}: slice {}: {SLICE_RULE}; nothing started", esc(&cur.loadout), esc(s)),
+                    });
+                }
+                if !first_stored_pane(&session, cur).is_some_and(|p| cgroup_ok(&mux6, proc_root(opts), s, &p)) {
+                    let n = esc(&name);
+                    return Err(fail(format!("zygo: {n}: its tmux server is not in slice {}; run zygo down -- {n}, then zygo up", esc(s))));
+                }
             }
             // FIX-29 round 2 (AU68): end any build hold that a failed release left, best effort.
             let b6 =
@@ -1870,6 +1931,19 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     }
     if let Err(t) = socket_is_private(&socket, false) {
         return Err(refuse(err, 1, format!("zygo: {t}")));
+    }
+    // WS§6.3 item 7 (D65 d): a server started in a slice and its first pane must be in it. The socket passed
+    // `check_path`, so it holds no `'`.
+    if let Some(s) = &slice
+        && !cgroup_ok(&mux9, proc_root(opts), &s.name, &window_target(&session, first_index))
+    {
+        let line = format!(
+            "zygo: {}: the tmux server is not in slice {}; nothing started; if a tmux server runs already on the socket, stop it: tmux -S '{}' kill-server",
+            esc(&name),
+            esc(&s.name),
+            socket.display()
+        );
+        return Err(refuse(err, 1, line));
     }
     let mut last = store
         .update(LOCK_WAIT, &mut |c| {

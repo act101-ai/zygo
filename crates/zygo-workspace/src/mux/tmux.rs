@@ -223,6 +223,15 @@ impl Tmux {
         self.socket.as_deref()
     }
 
+    /// The pid of the server (round 2 item 7): the first line of `list-sessions -F '#{pid}'` (one line per session,
+    /// each the server pid, on tmux 3.2a and 3.7c), so no one target session decides it (empty when there is no
+    /// line). `Err` holds the tmux error: the server cannot be reached (round 3, M2). `up` (WS§6.3 items 7 and 8) and
+    /// `down` read it.
+    pub fn server_pid(&self) -> Result<String, MuxError> {
+        let out = self.call(&["list-sessions", "-F", "#{pid}"])?;
+        Ok(out.lines().next().unwrap_or_default().to_string())
+    }
+
     /// `run-shell -b <command>` with the call bound (M§7.3 deferred wake, FX-35): the server runs `command` through
     /// its shell as its own child and the call returns at once. tmux expands formats in `command`, so the caller
     /// passes it with each `#` doubled (AU55).

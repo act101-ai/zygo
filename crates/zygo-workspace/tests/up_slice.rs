@@ -6,6 +6,11 @@
 //! two changes: `#{socket_path}` prints the `-S` value of the call, and `new-session` writes its environment. The `systemd-run` stand-in records its argument list
 //! and its environment, drops its options up to `--` and runs the rest. Every test takes `serial()`, so no test writes
 //! a script while another test forks (ETXTBSY).
+//!
+//! Node WS-6: the cgroup checks of WS§6.3 items 7 and 8 (`slice_cgroup_…`). The tmux stand-in also answers
+//! `list-sessions -F #{pid}` (the server pid, then a second line `1`), `#{pane_pid}` and `list-panes` (the file
+//! `panes-<session>` of the stand-in folder); `fx` gives `up` a `proc_dir` of the test with a cgroup file in the slice
+//! for the server pid and the first pane pid.
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -139,6 +144,29 @@ case "$sub" in
 esac
 exit 0"##;
 
+/// The text of `BUILD_BODY` before which [`PID_ARMS`] goes (node WS-6).
+const PID_MARK: &str = "case \"$sub\" in\n";
+
+/// Node WS-6: the answers of the stand-in that the cgroup checks read, put in place of [`PID_MARK`]. `#{pane_pid}`
+/// prints `@D/pane.pid` (else 4343); `list-sessions` prints `@D/server.pid` (else 4242) and then `1`, when a session
+/// exists; `list-panes` prints `@D/panes-<session>` when it exists (the session from `-t =<session>:`, because the
+/// loop above reads `-s` as an option with a value). The first arm of a `case` that matches wins, so the
+/// old `list-panes` arm is not reached.
+const PID_ARMS: &str = r##"if [ "$sub" = display-message ] && [ "$last" = '#{pane_pid}' ]; then
+  [ -f "$d/up-$s" ] || gone
+  if [ -f "$d/pane.pid" ]; then cat "$d/pane.pid"; else echo 4343; fi
+  exit 0
+fi
+case "$sub" in
+  list-sessions)
+    ls "$d"/up-* >/dev/null 2>&1 || gone
+    if [ -f "$d/server.pid" ]; then cat "$d/server.pid"; else echo 4242; fi
+    echo 1 ;;
+  list-panes)
+    all="$*"; p=${all#*-t =}; p=${p%%:*}
+    if [ -f "$d/panes-$p" ]; then cat "$d/panes-$p"; else gone; fi ;;
+"##;
+
 /// The `systemd-run` stand-in: records `$0` and its arguments (each item ends with `\037`, the record with `\036`) in
 /// `@D/sr.log` and its environment in `@D/sr.env`, drops its options up to `--`, then runs `@TAIL`.
 const SR_BODY: &str = r##"d='@D'
@@ -253,7 +281,7 @@ fn fx(slice: Option<&str>) -> Fx {
     let repo = repo(&t, "app");
     let bt = t.join("bt");
     folder(&bt.join("sock"), 0o700);
-    let tmux = script(&bt, "btmux", &BUILD_BODY.replace("@D", &bt.display().to_string()));
+    let tmux = script(&bt, "btmux", &BUILD_BODY.replace(PID_MARK, PID_ARMS).replace("@D", &bt.display().to_string()));
     let rt = folder(&t.join("rt"), 0o700);
     let mut vars = BTreeMap::new();
     vars.insert(OsString::from("PATH"), std::env::var_os("PATH").unwrap_or_default());
@@ -275,11 +303,100 @@ fn fx(slice: Option<&str>) -> Fx {
         git: None,
         runtime_dir: Some(rt),
         systemd_run: Some(t.join("sr").join("systemd-run")),
-        proc_dir: None,
+        proc_dir: Some(t.join("proc")),
     };
     let f = Fx { _td: td, t, repo, o };
     f.systemd_run(SR_GOOD);
+    cgroup(&f, SERVER_PID, IN_SLICE);
+    cgroup(&f, PANE_PID, IN_SLICE);
     f
+}
+
+// ---- the cgroup files of node WS-6 ----
+
+/// The server pid and the first pane pid that the stand-in prints when no file says otherwise.
+const SERVER_PID: &str = "4242";
+const PANE_PID: &str = "4343";
+/// A cgroup line of a process in `capped.slice` (PW18: a scope under the slice), and one in another slice.
+const IN_SLICE: &str = "0::/user.slice/user-1000.slice/user@1000.service/capped.slice/run-p1.scope\n";
+const OUT_OF_SLICE: &str = "0::/user.slice/user-1000.slice/user@1000.service/other.slice/run-p1.scope\n";
+/// The size limit of a cgroup file (D65 c).
+const CGROUP_MAX: usize = 65536;
+
+/// Writes `<proc_dir>/<pid>/cgroup` with `bytes`.
+fn cgroup_bytes(f: &Fx, pid: &str, bytes: &[u8]) {
+    let d = f.o.proc_dir.as_ref().unwrap().join(pid);
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("cgroup"), bytes).unwrap();
+}
+
+fn cgroup(f: &Fx, pid: &str, text: &str) {
+    cgroup_bytes(f, pid, text.as_bytes());
+}
+
+/// The first line that the stand-in prints for `list-sessions -F #{pid}`.
+fn server_pid(f: &Fx, text: &str) {
+    fs::write(f.bt().join("server.pid"), format!("{text}\n")).unwrap();
+}
+
+/// The answer of the stand-in to `#{pane_pid}`.
+fn pane_pid(f: &Fx, text: &str) {
+    fs::write(f.bt().join("pane.pid"), format!("{text}\n")).unwrap();
+}
+
+/// The line of WS§6.3 item 7 with the socket `sock` that step 9 read.
+fn item7(sock: &Path) -> String {
+    format!(
+        "zygo: app: the tmux server is not in slice capped.slice; nothing started; if a tmux server runs already on the socket, stop it: tmux -S '{}' kill-server\n",
+        sock.display()
+    )
+}
+
+/// The line of WS§6.3 item 8.
+const ITEM8: &str = "zygo: app: its tmux server is not in slice capped.slice; run zygo down -- app, then zygo up\n";
+/// The loadout line of a start of loadout `team` with `capped.slice` (WS§6.2).
+const LOADOUT_LINE: &str = "zygo: app: loadout team (--loadout), slice capped.slice; zygo loadout show team prints it\n";
+
+/// A cgroup file of `len` bytes: padding lines of another hierarchy, then [`IN_SLICE`] as the last line.
+fn big_cgroup(len: usize) -> Vec<u8> {
+    let pad = len - IN_SLICE.len();
+    let mut v = Vec::with_capacity(len);
+    // Lines of 64 bytes: `9:x:/` and 58 `a`, then `\n`; the last padding line takes the rest.
+    while v.len() + 64 + 7 <= pad {
+        v.extend_from_slice(b"9:x:/");
+        v.extend(std::iter::repeat_n(b'a', 58));
+        v.push(b'\n');
+    }
+    let rest = pad - v.len();
+    v.extend_from_slice(b"9:x:/");
+    v.extend(std::iter::repeat_n(b'a', rest - 6));
+    v.push(b'\n');
+    v.extend_from_slice(IN_SLICE.as_bytes());
+    assert_eq!(v.len(), len);
+    v
+}
+
+/// The session `zygo-app` of the stand-in is alive.
+fn alive(f: &Fx) -> bool {
+    f.bt().join("up-zygo-app").exists()
+}
+
+fn kill_sessions(f: &Fx) -> usize {
+    f.tmux_log().iter().filter(|l| l.contains("kill-session")).count()
+}
+
+/// An item 7 refusal of a fresh start: exit 1, the loadout line, then the item 7 line; no session; the state as before
+/// the `up` (no `tmux_socket`, no `slice`, phase `down`).
+fn refused_start(f: &Fx) {
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(err, format!("{LOADOUT_LINE}{}", item7(&f.own(&rt(f)))));
+    assert!(!alive(f));
+    assert_eq!(kill_sessions(f), 1);
+    let ws = f.state();
+    assert_eq!(ws.tmux_socket, None);
+    assert_eq!(ws.slice, None);
+    assert_eq!(ws.phase, Phase::Down);
 }
 
 fn rt(f: &Fx) -> PathBuf {
@@ -760,4 +877,262 @@ fn slice_start_wrapper_goes_only_on_new_session() {
     let calls = f.tmux_log();
     assert!(calls.len() >= 4, "{calls:?}");
     assert_eq!(calls.iter().filter(|c| c.contains("new-session")).count(), 1, "{calls:?}");
+}
+
+// ---- the cgroup checks (WS§6.3 items 7 and 8; node WS-6) ----
+
+#[test] // item 7: the server and the first pane are in the slice: the start goes on; both pids were read
+fn slice_cgroup_server_and_first_pane_in_the_slice_start() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str()), (0, UP), "{err}");
+    let log = f.tmux_log();
+    assert!(log.iter().any(|l| l.ends_with("list-sessions -F #{pid}")), "{log:?}");
+    assert!(log.iter().any(|l| l.ends_with("display-message -p -t =zygo-app:0 -- #{pane_pid}")), "{log:?}");
+    assert_eq!(f.state().slice.as_deref(), Some(SLICE));
+}
+
+#[test] // item 10: the server is outside the slice: the session is killed and the start undone, so a saved socket and
+        // no `slice` come back
+fn slice_cgroup_server_outside_the_slice_undoes_the_start() {
+    let _g = serial();
+    let mut f = fx(None);
+    let xs = folder(&f.t.join("xs"), 0o700);
+    let x = xs.join("s");
+    f.o.tmux_env = Some(format!("{},1,0", x.display()).into());
+    assert_eq!(f.run().0, 0);
+    f.session_gone();
+    assert_eq!(f.state().tmux_socket, Some(x.clone()));
+    f.o.config = team(Some(SLICE));
+    f.o.reset = true;
+    cgroup(&f, SERVER_PID, OUT_OF_SLICE);
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(err, format!("{LOADOUT_LINE}{}", item7(&f.own(&rt(&f)))));
+    assert!(!alive(&f));
+    assert_eq!(kill_sessions(&f), 1);
+    let ws = f.state();
+    assert_eq!(ws.tmux_socket, Some(x));
+    assert_eq!(ws.slice, None);
+    assert_eq!(ws.phase, Phase::Down);
+}
+
+#[test] // item 10: the first pane is outside the slice: the same undo on a fresh workspace
+fn slice_cgroup_first_pane_outside_the_slice_undoes_the_start() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    cgroup(&f, PANE_PID, OUT_OF_SLICE);
+    refused_start(&f);
+}
+
+#[test] // item 10: a part `xcapped.slice` is not the part `capped.slice`
+fn slice_cgroup_xcapped_part_is_not_the_slice() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    cgroup(&f, SERVER_PID, "0::/user.slice/user-1000.slice/user@1000.service/xcapped.slice/run-p1.scope\n");
+    refused_start(&f);
+}
+
+#[test] // item 10: both in the slice; a line of a cgroup v1 hierarchy before the line of the slice does not stop it
+fn slice_cgroup_both_in_the_slice_with_cgroup_v1_lines() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    let text = format!("12:cpu,cpuacct:/user.slice\n{IN_SLICE}");
+    cgroup(&f, SERVER_PID, &text);
+    cgroup(&f, PANE_PID, &text);
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str()), (0, UP), "{err}");
+}
+
+#[test] // item 10: slice `a-b.slice` nested under `a.slice` passes; a path with only `a.slice` fails
+fn slice_cgroup_nested_slice_a_b_under_a_passes() {
+    let _g = serial();
+    let f = fx(Some("a-b.slice"));
+    let nested = "0::/user.slice/user-1000.slice/user@1000.service/a.slice/a-b.slice/run-p1.scope\n";
+    cgroup(&f, SERVER_PID, nested);
+    cgroup(&f, PANE_PID, nested);
+    let (code, _, err) = f.run();
+    assert_eq!(code, 0, "{err}");
+    // Control: only the parent slice.
+    let f = fx(Some("a-b.slice"));
+    let parent = "0::/user.slice/user-1000.slice/user@1000.service/a.slice/run-p1.scope\n";
+    cgroup(&f, SERVER_PID, parent);
+    cgroup(&f, PANE_PID, parent);
+    let (code, _, err) = f.run();
+    assert_eq!(code, 1, "{err}");
+    assert!(!alive(&f));
+}
+
+#[test] // an absent cgroup file fails the check
+fn slice_cgroup_absent_file_fails() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    fs::remove_file(f.o.proc_dir.as_ref().unwrap().join(PANE_PID).join("cgroup")).unwrap();
+    refused_start(&f);
+}
+
+#[test] // a cgroup file larger than 64 KiB fails the check, also when its last line names the slice
+fn slice_cgroup_file_over_64_kib_fails() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    cgroup_bytes(&f, SERVER_PID, &big_cgroup(CGROUP_MAX + 1));
+    refused_start(&f);
+}
+
+#[test] // a cgroup file of exactly 64 KiB passes (the limit is inclusive)
+fn slice_cgroup_file_of_64_kib_passes() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    cgroup_bytes(&f, SERVER_PID, &big_cgroup(CGROUP_MAX));
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str()), (0, UP), "{err}");
+}
+
+#[test] // review round 1 L1: a cgroup file that is not UTF-8, and a line with fewer than 3 `:` fields, fail the check,
+        // also when the path names the slice
+fn slice_cgroup_bad_file_text_fails() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    cgroup_bytes(&f, SERVER_PID, b"0::/user.slice/\xff/capped.slice/run-p1.scope\n");
+    refused_start(&f);
+    let f = fx(Some(SLICE));
+    cgroup(&f, PANE_PID, "0:/user.slice/capped.slice/run-p1.scope\n");
+    refused_start(&f);
+}
+
+#[test] // a pid that is not 1 to 10 ASCII digits fails the check, also when a file in the slice is at its path
+fn slice_cgroup_pid_not_digits_fails() {
+    let _g = serial();
+    for pid in ["12a", "self", "../4242", "", "12345678901"] {
+        let f = fx(Some(SLICE));
+        server_pid(&f, pid);
+        cgroup(&f, pid, IN_SLICE);
+        refused_start(&f);
+    }
+    let f = fx(Some(SLICE));
+    pane_pid(&f, "12a");
+    cgroup(&f, "12a", IN_SLICE);
+    refused_start(&f);
+}
+
+#[test] // item 10a: a live session whose server is outside the slice: exit 1, the item 8 line, the session kept
+fn slice_cgroup_live_session_outside_the_slice_refuses_and_keeps_it() {
+    let _g = serial();
+    let mut f = fx(Some(SLICE));
+    assert_eq!(f.run().0, 0);
+    cgroup(&f, SERVER_PID, OUT_OF_SLICE);
+    f.o.loadout = None;
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str(), err.as_str()), (1, "", ITEM8));
+    assert!(alive(&f));
+    assert_eq!(f.new_sessions().len(), 1);
+    assert_eq!(kill_sessions(&f), 0);
+    assert_eq!(f.state().phase, Phase::Up);
+}
+
+#[test] // item 10a: after the repair of a `building` state, the check of the first stored pane refuses; the session
+        // is kept and the repair wrote phase `up`
+fn slice_cgroup_live_session_after_a_building_repair_refuses_and_keeps_it() {
+    let _g = serial();
+    let mut f = fx(Some(SLICE));
+    assert_eq!(f.run().0, 0);
+    let ws = f.state();
+    let key = ws.panes[0].key.clone();
+    f.store()
+        .update(std::time::Duration::from_secs(5), &mut |c| {
+            c.phase = Phase::Building;
+            Ok(())
+        })
+        .unwrap();
+    let line = format!("0|bash|1|layout|200|50|1|0|%0|0|1|{key}|{}\n", f.repo.display());
+    fs::write(f.bt().join("panes-zygo-app"), line).unwrap();
+    cgroup(&f, PANE_PID, OUT_OF_SLICE);
+    f.o.loadout = None;
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.ends_with(ITEM8), "{err}");
+    assert!(alive(&f));
+    assert_eq!(kill_sessions(&f), 0);
+    assert_eq!(f.state().phase, Phase::Up);
+    let log = f.tmux_log();
+    let target = format!("display-message -p -t =zygo-app:{}.{} -- #{{pane_pid}}", ws.panes[0].window, ws.panes[0].index);
+    assert!(log.iter().any(|l| l.ends_with(&target)), "{log:?}");
+}
+
+#[test] // review round 1 M1 (D65 e): a live session of a state with `slice` and no stored pane fails the check: exit 1,
+        // the item 8 line, the session kept
+fn slice_cgroup_live_session_with_no_stored_pane_refuses_and_keeps_it() {
+    let _g = serial();
+    let mut f = fx(Some(SLICE));
+    assert_eq!(f.run().0, 0);
+    f.store()
+        .update(std::time::Duration::from_secs(5), &mut |c| {
+            c.panes.clear();
+            Ok(())
+        })
+        .unwrap();
+    f.o.loadout = None;
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str(), err.as_str()), (1, "", ITEM8));
+    assert!(alive(&f));
+    assert_eq!(kill_sessions(&f), 0);
+}
+
+#[test] // item 10a control: a live session in the slice goes on, with no start and no kill
+fn slice_cgroup_live_session_in_the_slice_goes_on() {
+    let _g = serial();
+    let mut f = fx(Some(SLICE));
+    assert_eq!(f.run().0, 0);
+    f.o.loadout = None;
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str()), (0, UP), "{err}");
+    assert_eq!(f.new_sessions().len(), 1);
+    assert_eq!(kill_sessions(&f), 0);
+}
+
+#[test] // hostile input 4 on a live session: a bad stored value is the exit 2 line, the value escaped; the session kept
+fn slice_cgroup_live_session_bad_stored_value_exit_2() {
+    let _g = serial();
+    let mut f = fx(Some(SLICE));
+    assert_eq!(f.run().0, 0);
+    f.store()
+        .update(std::time::Duration::from_secs(5), &mut |c| {
+            c.slice = Some("a\u{1b}b".into());
+            Ok(())
+        })
+        .unwrap();
+    f.o.loadout = None;
+    let (code, out, err) = f.run();
+    let line = "zygo: loadout team: slice a\\u{1b}b: must be a slice unit name, for example \"capped.slice\"; nothing started\n";
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", line));
+    assert!(alive(&f));
+    assert_eq!(kill_sessions(&f), 0);
+}
+
+#[test] // item 15: a workspace with no slice reads no pid and no cgroup file, at the start and on a live session
+fn slice_cgroup_no_slice_reads_no_cgroup() {
+    let _g = serial();
+    let mut f = fx(None);
+    f.o.proc_dir = Some(f.t.join("no-proc"));
+    let (code, _, err) = f.run();
+    assert_eq!(code, 0, "{err}");
+    f.o.loadout = None;
+    let (code, _, err) = f.run();
+    assert_eq!(code, 0, "{err}");
+    let log = f.tmux_log();
+    assert!(!log.iter().any(|l| l.contains("#{pid}") || l.contains("#{pane_pid}")), "{log:?}");
+}
+
+#[test] // the shared `Tmux::server_pid`: the first line of `list-sessions -F #{pid}`; no server is a gone error
+fn slice_cgroup_server_pid_is_the_first_line_of_list_sessions() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    let mux = Tmux::new(f.o.tmux.clone(), Some(f.bt().join("sock/s")));
+    let e = mux.server_pid().unwrap_err();
+    assert!(e.is_gone(), "{e:?}");
+    fs::write(f.bt().join("up-zygo-app"), b"").unwrap();
+    assert_eq!(mux.server_pid().unwrap(), SERVER_PID);
+    let log = f.tmux_log();
+    assert!(log.iter().all(|l| l.ends_with("-u list-sessions -F #{pid}")), "{log:?}");
 }

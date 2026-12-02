@@ -569,20 +569,6 @@ fn detach_wanted(opts: &DownOpts, targets: &[Workspace]) -> Result<bool, Exit> {
     Ok(false)
 }
 
-/// The pid of the server of `mux` (round 2 item 7): the first line of `list-sessions -F '#{pid}'` (one line per
-/// session, each the server pid, on tmux 3.2a and 3.7c), so no one target session decides it (empty when there is
-/// no line). `Err` holds the tmux error: the server cannot be reached (round 3, M2).
-fn server_pid(opts: &DownOpts, mux: &Tmux) -> Result<String, String> {
-    let mut c = Command::new(&opts.tmux);
-    if let Some(sock) = mux.socket() {
-        c.arg("-S").arg(sock);
-    }
-    c.arg("-u").args(["list-sessions", "-F", "#{pid}"]).env("LC_ALL", "C");
-    let ran = crate::mux::tmux::run_bounded(c, crate::mux::BOUND).map_err(|e| e.to_string())?;
-    let out = crate::mux::tmux::finish(ran).map_err(|e| e.to_string())?;
-    Ok(out.lines().next().unwrap_or_default().to_string())
-}
-
 /// The line of a target whose tmux server cannot be reached (round 3, M2).
 fn unreachable_server(name: &str, error: &str) -> String {
     format!(
@@ -608,7 +594,8 @@ fn guard(opts: &DownOpts, targets: &[Workspace]) -> Result<(Vec<Workspace>, Vec<
         check_socket(ws)?;
         let mux = up::server(&opts.tmux, socket, opts.tmux_env.as_deref());
         check_server(&mux).map_err(|e| Exit { code: 2, message: e.to_string() })?;
-        match server_pid(opts, &mux) {
+        // The pid of the server (round 2 item 7), read by the helper that `up` shares (WS§9 row 7).
+        match mux.server_pid().map_err(|e| e.to_string()) {
             Ok(pid) if pid == "self" || !valid_pid_text(&pid) => return Err(refuse()),
             Ok(pid) => {
                 pids.push(pid);
