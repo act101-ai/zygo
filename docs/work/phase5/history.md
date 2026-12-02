@@ -14,6 +14,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | HC-2 | Claude Code hook wiring golden files: member, work units off, not lead, with the launch kind helper | — | DONE | judgment | P5-29; #342, f74577ae; Acceptance 70 passed, 0 failed, 2 ignored |
 | HC-3 | Golden files of the embedded plugin files | — | DONE | judgment | P5-29; #343, f2061e51; Acceptance 3 passed, 0 failed |
 | HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | DONE | judgment | P5-29; #344, a55c53fa; Acceptance 4 passed, 0 failed |
+| HC-5 | Shared table check `zygo_core::registry::table_faults`; the adapter table and the shim table call it | — | DONE | judgment | P5-25; #345, 6d15c58b; Acceptance 4+4+2 passed, 0 failed |
 
 ## Log
 
