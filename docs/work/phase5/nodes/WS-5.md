@@ -15,3 +15,18 @@ Parent: 3d932cc182c5d6b0ab3df36f2c96161c19d7f6c8
 - Code: `UpOpts` gets `runtime_dir`, `systemd_run`, `proc_dir`; the internal `Plan` of `up` gets `slice`; the checks before a write run directly after `check_plan`; step 8 writes the own socket and `slice`, and the undo puts both back; step 9 starts the server through the `systemd-run` wrapper (`Tmux::with_start_wrapper`); the binary finds `systemd-run` (`find_systemd_run`).
 - Tests: the new target `crates/zygo-workspace/tests/up_slice.rs` (`slice_start_…`, tmux and `systemd-run` stand-in scripts, not ignored, D62 (r)) and the new module `systemd_run_tests` in `crates/zygo/src/cmd/up.rs`.
 - The `forbidden_content` scan is not run in this node (D62 (s)).
+- Record: the node adds a new test module, `#[cfg(test)] mod systemd_run_tests` of `crates/zygo/src/cmd/up.rs` (4 tests: `systemd_run_is_found_in_an_absolute_path_entry`, `systemd_run_skips_relative_path_entries`, `systemd_run_none_when_no_entry_has_it`, `runtime_dir_is_xdg_runtime_dir_as_given`). It does not exist at the parent, so it is not a unit of the test-edit check (EN-3 precedent); the record is here.
+- Red run (step 4, one time): `cmd::up::systemd_run_tests` 2 passed, 2 failed (`systemd_run_is_found_in_an_absolute_path_entry`, `runtime_dir_is_xdg_runtime_dir_as_given`); cargo stopped after that failed target, so the `up_slice` target did not run in the red run.
+- Green run (step 10): `systemd_run_tests` 4 passed; `up_slice` 24 passed, 2 failed (two test defects: the second `up` kept `--loadout team` and printed the `--loadout` ignored line); after the fix, those 2 tests by name: 2 passed. 26 `slice_start_` tests in `up_slice`, none ignored.
+- Changed test files (step 11): `down` 2 passed, 47 ignored; `mail_lifecycle` 17 passed, 8 ignored; `mux` 21 passed, 37 ignored; `up` 23 passed, 82 ignored; `up_all` 0 passed, 7 ignored; `up_definition` 50 passed; 0 failed.
+
+## Test logic edits
+
+None.
+
+## Revert proofs
+
+Each a scratch edit of `crates/zygo-workspace/src/up.rs`, undone with `git checkout` before the next:
+- RP1 (no `--expand-environment=no` in `start_wrapper`): `slice_start_goes_through_systemd_run_with_the_recorded_arguments` fails; 0 passed, 1 failed.
+- RP2 (the undo of before WS-5: clear `tmux_socket` only when the write set it from none; no `slice` restore): `slice_start_reset_to_a_slice_replaces_the_saved_socket_and_the_undo_puts_it_back` fails (the own socket stays in place of the saved socket); 0 passed, 1 failed.
+- RP3 (the `slice_checks` call moved after the bad-file rename and the `--reset drops` lines): `slice_start_refusal_keeps_a_bad_state_file_and_prints_no_reset_drops` fails (the bad file was renamed); 0 passed, 1 failed.
