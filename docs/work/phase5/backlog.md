@@ -132,7 +132,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - SL-12: `plan_status` secret pass uses the config patterns only; a secret that only the act-lite store knows is stored. Option: reuse the mail check `check_with` with the view `repo_root` (D64 u, plan R3).
 - SL-12: `plan_status` `program` gets no secret pass, but a key-shaped value fits its allowed characters (D64 u, plan R4).
 - SL-12: `check_listed_registry_holds_the_fm_6_14_rows` (`crates/zygo-core/tests/conformance.rs:916`) does not pin the A-9.11 text (D64 u, plan R7).
-- SL-12 / SL-17: OpenCode lists `plan_status` with no lead check until SL-17 (D64 u, plan R10).
 - SL-12: `plan_status` stores U+2028 and U+2029; the print escape is not built yet; for SL-13 or the render node (D64 u, plan R13). SL-13: the verb escapes U+2028/U+2029 (`plan_cmd.rs` tests 6, 18); the render stays for SL-14.
 - SL-12: the `tool_build.rs` source test does not refuse `plan::` in a `build_from` body (D64 u, plan R14).
 - SL-3: a bad `[statusline] line2` in the server's user config stops `zygo serve`, as every `config check` error does (`crates/zygo-proxy/src/serve.rs:110`). The SL spec says nothing on the server case; decide and add the text (D63 w).

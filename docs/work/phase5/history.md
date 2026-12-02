@@ -61,6 +61,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-16 | Config checks table `CONFIG_CHECKS` | WS-4, FM-3 | DONE | implementation | P5-20; #390, 44b15a65; Acceptance -p zygo-config 373 passed, 0 failed; CI test pass |
 | FM-17 | Guard registry: `GUARDS`, `Guard::ALL`, the chain of `guard_tool` walks `order::GUARDS`; `store_on` removed | FM-3 | DONE | judgment | P5-21; kept c48efaba; Acceptance scoped: guard_table 11, guards 77, policy 6, lead_edit 39, module_boundary 15, client_boundary 28 passed; full run not in budget |
 | OC-5 | V2 plugin, part 1: form, the call to zygo, session kind, tool hooks with the lead rule, session text, compaction | EN-4, WS-4, OC-4 | DONE | judgment | P5-35; kept 285ccae6; Acceptance oc2_plugin 34 passed, then after review fix opencode oc2_plugin 29 passed, plugin_text 1 passed, conformance_tree 1 passed |
+| FM-5 | `build_with` lists the tools through the gate and `TOOLS`; `with_host`, `build_from` | FM-4 | DONE | judgment | P5-12; kept 56399de9; Acceptance scoped: tool_build 9, tool_table 7, mail_tools 21, module_tools 2, mcp_server 43, tools_list_golden 3, work_verdict 18, readbacks 8, client_tools 1, lib 6, zygo mcp_stdio 4 passed |
 
 ## Log
 
