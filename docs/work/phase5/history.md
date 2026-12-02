@@ -24,6 +24,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-19 | Shaper names and runner registry: `SHAPERS`, `Shaper::ALL`, `RUNNERS` | — | DONE | implementation | P5-23; #353, c493c2b9; Acceptance 830 passed, 0 failed |
 | FM-20 | Proxy stage registry `STAGES`, with the stage order test | — | DONE | judgment | P5-24; #354, c70766c4; Acceptance 678 passed, 0 failed |
 | FM-21 | Dialect translator registry `TRANSLATORS` | — | DONE | implementation | P5-24; #355, 90d79486; Acceptance 678 passed, 0 failed |
+| NP-1 | Navigation follows the delivered navigation plugin: `NAV_PLUGINS`, `navigation_plugin` in the delivery and in the view, the sentence with the plugin name, the navigation call of an `act101` server; base-spec §8.6, §10.5, §15.4, O12, item 19a | EN-1 | DONE | implementation | P5-44; #356, af0a8bec; Acceptance scripts/accept/NP-1.sh exit 0 |
 
 ## Log
 
