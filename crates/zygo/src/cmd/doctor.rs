@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 use semver::Version;
 use zygo_config::keys::{default_store, error_kind, resolve_with, SecretStore};
 use zygo_config::repo_def::{repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
-use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, BUILTIN_LOADOUT};
+use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, StatuslineConfig, BUILTIN_LOADOUT};
 use zygo_core::exit::ExitCode;
 use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
 use zygo_core::ClientSpec;
-use zygo_hooks::statusline::render::{glyphs, icon_set, IconSet};
+use zygo_hooks::statusline::render::{glyphs, icon_set_with, IconSet};
 use zygo_mail_sync::identity::Stop;
 use zygo_plugins::check::esc;
 use zygo_plugins::select::selection;
@@ -346,7 +346,13 @@ fn plugins(ctx: &DoctorCtx) -> Vec<String> {
 }
 
 fn icons(ctx: &DoctorCtx) -> Vec<String> {
-    vec![icon_line(icon_set(ctx.env.env))]
+    vec![icon_line(icon_set_of(ctx.env.env, &ctx.merged.config.statusline))]
+}
+
+/// The icon set of the status line (SL-D7): `ZYGO_NERD_FONT` first, then the `[statusline] icons` key of the merged
+/// user config, then AU2. A bad `icons` value counts as not set.
+fn icon_set_of(env: &dyn Fn(&str) -> Option<OsString>, cfg: &StatuslineConfig) -> IconSet {
+    icon_set_with(env, cfg.settings().0.icons)
 }
 
 fn repo_policy(ctx: &DoctorCtx) -> Vec<String> {
@@ -608,4 +614,40 @@ pub fn run() -> i32 {
     let lines = check_lines(&ctx, |_| true);
     print_out(&(lines.join("\n") + "\n"));
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zygo_config::StatuslineConfig;
+    use zygo_hooks::statusline::render::icon_set;
+
+    /// SL-D7, SL§13 item 12: the doctor icon line follows the rule of the hook: `ZYGO_NERD_FONT=1` or `0` first, then
+    /// `[statusline] icons` when it is `nerd` or `plain`, then H AU2; a bad value counts as not set.
+    #[test]
+    fn slcolor_doctor_icon_line_follows_the_variable_then_the_key() {
+        let key = |text: &str| StatuslineConfig { icons: Some(toml::Value::String(text.into())), ..Default::default() };
+        let line = |pairs: &[(&str, &str)], cfg: &StatuslineConfig| {
+            let env = |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v));
+            icon_line(icon_set_of(&env, cfg))
+        };
+        let nerd = "icons: nerd set (ZYGO_NERD_FONT=0 selects the plain set); test: ";
+        let plain = "icons: plain set (ZYGO_NERD_FONT=1 selects the nerd set); test: ";
+        for (pairs, cfg, want) in [
+            (&[][..], key("plain"), plain),
+            (&[("ZYGO_NERD_FONT", "1")][..], key("plain"), nerd),
+            (&[("ZYGO_NERD_FONT", "0")][..], key("nerd"), plain),
+            (&[("TERM", "linux")][..], key("nerd"), nerd),
+            (&[("TERM", "linux")][..], key("auto"), plain),
+            (&[("TERM", "linux")][..], StatuslineConfig::default(), plain),
+            (&[("TERM", "linux")][..], key("fancy"), plain),
+        ] {
+            assert!(line(pairs, &cfg).starts_with(want), "{pairs:?} {cfg:?}");
+        }
+        // With no `TERM`, `auto` and a bad value give the rule of this build (on Windows the plain set).
+        let env = |_: &str| -> Option<OsString> { None };
+        for cfg in [key("auto"), key("fancy")] {
+            assert_eq!(icon_line(icon_set_of(&env, &cfg)), icon_line(icon_set(&env)), "{cfg:?}");
+        }
+    }
 }

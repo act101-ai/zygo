@@ -1458,7 +1458,7 @@ fn statusline_and_update_defaults() {
     assert_eq!(c.statusline.style, None);
     assert!(c.update.check);
     assert_eq!(cfg(""), c);
-    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None, line1: None, drop: None, line2: None });
+    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None, line1: None, drop: None, icons: None, line2: None, colors: None });
     assert_eq!(cfg("[update]\n").update, UpdateConfig { check: true });
     let m = load(&ctx(None, None, None)).unwrap();
     assert_eq!((m.config.statusline.style.as_deref(), m.config.update.check), (None, true));
@@ -1604,10 +1604,10 @@ fn slset_style_warning_comes_before_the_line2_error() {
     );
 }
 
-/// SL-D6: a key that is not known yet (`icons` before its row) is ignored with no fault; `line2` stays.
+/// SL-D6: a key that is not known (`glyphs`) is ignored with no fault; `line2` stays.
 #[test]
 fn slset_unknown_key_is_ignored_and_line2_stays() {
-    let text = base() + "[statusline]\nicons = 7\nline2 = false\n";
+    let text = base() + "[statusline]\nglyphs = 7\nline2 = false\n";
     let m = load(&ctx(Some(&text), None, None)).unwrap();
     assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false), ..Default::default() }, vec![]));
     none(&text);
@@ -1651,6 +1651,66 @@ fn layout_faults_of_three_keys_are_in_key_order() {
             "statusline.line1: expected at least one group",
             "statusline.drop[0]: pinned; a pinned segment is never removed",
             "statusline.line2: expected a boolean",
+        ]
+    );
+}
+
+// ---- SL-6: the `[statusline] icons` and `colors` keys (status line design SL§6.4, SL-D6 rule 1; SL§13 items 12-14) ----
+
+/// SL§6.4: `icons` and a `[statusline.colors]` table load and give the setting; `config check` has no violation.
+#[test]
+fn slcolor_icons_and_colors_in_user_config_give_the_setting_and_no_violation() {
+    let text = base()
+        + "[statusline]\nicons = \"plain\"\n[statusline.colors]\n\"bar.low\" = \"cyan\"\nmodel = \"bright-magenta\"\nworktree = \"208/yellow\"\n";
+    let m = load(&ctx(Some(&text), None, None)).unwrap();
+    let (s, faults) = m.config.statusline.settings();
+    assert_eq!(
+        (s.to_value(), faults),
+        (serde_json::json!({"icons": "plain", "colors": {"bar.low": "cyan", "model": "bright-magenta", "worktree": "208/yellow"}}), vec![])
+    );
+    none(&text);
+}
+
+/// SL§13 item 14: a value with an escape character, a slot that does not exist, a value with three words (and the
+/// other faults of a slot) each give one `config check` error with the path `statusline.colors.<slot>`; the other
+/// slots stay.
+#[test]
+fn slcolor_each_bad_slot_gives_the_config_check_error_with_its_path() {
+    for (line, msg) in [
+        ("model = \"\\u001b[31m\"", "statusline.colors.model: a control character"),
+        ("nope = \"red\"", "statusline.colors.nope: unknown slot"),
+        ("work = \"bold bold bold\"", "statusline.colors.work: more than two words"),
+        ("spend = \"1;31\"", "statusline.colors.spend: unknown color word"),
+        ("ctx = 7", "statusline.colors.ctx: expected a color value"),
+        ("cache = nan", "statusline.colors.cache: not a JSON value"),
+        ("nope = nan", "statusline.colors.nope: unknown slot"),
+    ] {
+        let text = base() + "[statusline.colors]\nprofile = \"dim\"\n" + line + "\n";
+        err(&text, msg);
+        let (s, _) = loaded(&text).config.statusline.settings();
+        assert_eq!(s.to_value(), serde_json::json!({"colors": {"profile": "dim"}}), "{line}");
+    }
+    err(&(base() + "[statusline]\nicons = \"fancy\"\n"), "statusline.icons: expected auto, nerd or plain");
+    err(&(base() + "[statusline]\ncolors = \"red\"\n"), "statusline.colors: expected an object");
+    // The faults of `colors` are in slot order, a fault of the conversion among them.
+    let text = base() + "[statusline.colors]\ncache = \"1;31\"\nwork = nan\n";
+    let rows: Vec<String> = check(&loaded(&text).config).into_iter().map(|v| v.to_string()).collect();
+    assert_eq!(rows, ["statusline.colors.cache: unknown color word", "statusline.colors.work: not a JSON value"]);
+}
+
+/// SL-D6 rule 1: the errors are in key order (`line1`, `drop`, `icons`, `line2`, `colors`).
+#[test]
+fn slcolor_faults_of_five_keys_are_in_key_order() {
+    let text = base() + "[statusline]\nline2 = \"no\"\nicons = 7\ndrop = [\"phase\"]\nline1 = []\n[statusline.colors]\nnope = \"red\"\n";
+    let rows: Vec<String> = check(&loaded(&text).config).into_iter().map(|v| v.to_string()).collect();
+    assert_eq!(
+        rows,
+        [
+            "statusline.line1: expected at least one group",
+            "statusline.drop[0]: pinned; a pinned segment is never removed",
+            "statusline.icons: expected auto, nerd or plain",
+            "statusline.line2: expected a boolean",
+            "statusline.colors.nope: unknown slot",
         ]
     );
 }

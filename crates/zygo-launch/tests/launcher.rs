@@ -1622,12 +1622,12 @@ fn slset_bad_line2_prints_one_line_and_writes_no_key() {
     assert_eq!(err.lines().filter(|l| l.contains(TAG)).collect::<Vec<_>>(), ["zygo: [statusline] line2 ignored: expected a boolean"]);
 }
 
-/// SL-D6: a key that is not known yet (`icons` before its row) gives no launcher line and is not in the view;
+/// SL-D6: a key that is not known (`glyphs`) gives no launcher line and is not in the view;
 /// `line2` is.
 #[test]
 fn slset_unknown_key_prints_no_line_and_line2_reaches_the_view() {
     let fx = fx();
-    let (view, err) = statusline_of(&fx, Some("[statusline]\nicons = 7\nline2 = false\n"));
+    let (view, err) = statusline_of(&fx, Some("[statusline]\nglyphs = 7\nline2 = false\n"));
     assert_eq!(view, Some(serde_json::json!({ "line2": false })));
     assert!(!err.contains(TAG), "{err}");
 }
@@ -1659,6 +1659,27 @@ fn layout_each_fault_prints_one_line_and_writes_no_key() {
         assert_eq!(view, Some(serde_json::json!({ "line2": false })), "{keys}");
         assert_eq!(err.lines().filter(|l| l.contains(TAG)).collect::<Vec<_>>(), [line], "{keys}");
     }
+}
+
+// ---- SL-6: `icons` and `colors` in the view (status line design SL§6.4, SL§6.5, SL-D6 rule 2; SL§13 items 12, 14) ----
+
+/// SL§6.5, SL§13 item 14: `icons` and the valid slots of `colors` reach the view; each bad slot gives one launcher
+/// line and is not in the view; the other slots stay; no byte of a bad value is printed.
+#[test]
+fn slcolor_view_holds_icons_and_the_valid_slots_and_each_bad_slot_prints_one_line() {
+    let fx = fx();
+    let config = "[statusline]\nicons = \"plain\"\n[statusline.colors]\nmodel = \"bright-magenta\"\nnope = \"red\"\nprofile = \"\\u001b[31m\"\nwork = \"bold bold bold\"\n";
+    let (view, err) = statusline_of(&fx, Some(config));
+    assert_eq!(view, Some(serde_json::json!({ "icons": "plain", "colors": { "model": "bright-magenta" } })));
+    assert_eq!(
+        err.lines().filter(|l| l.contains(TAG)).collect::<Vec<_>>(),
+        [
+            "zygo: [statusline] colors.nope ignored: unknown slot",
+            "zygo: [statusline] colors.profile ignored: a control character",
+            "zygo: [statusline] colors.work ignored: more than two words",
+        ]
+    );
+    assert!(!err.contains('\u{1b}'), "{err:?}");
 }
 
 // ---- P5-39: the launcher writes the lead edit limit into view.json (lead quick-edit design L§6.7) ----

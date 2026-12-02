@@ -664,22 +664,53 @@ pub struct StatuslineConfig {
     /// (SL-D6).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drop: Option<toml::Value>,
+    /// `icons` (status line design SL§6.4, SL-D7): `auto`, `nerd` or `plain`. Any TOML value loads; `settings` checks
+    /// it (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icons: Option<toml::Value>,
     /// `line2` (status line design SL§6.5): `false` gives line 1 only. Any TOML value loads; `settings` checks it
     /// (SL-D6).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line2: Option<toml::Value>,
+    /// `[statusline.colors]` (status line design SL§6.4, SL-D8): a color value for each slot. Any TOML value loads;
+    /// `settings` checks it slot by slot (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<toml::Value>,
 }
 
 impl StatuslineConfig {
     /// The settings of the `[statusline]` keys and the faults of the keys left out, in key order (SL-D6). The one read
     /// of `[statusline]` for `config check`, the launcher, the verb and doctor. A value with no JSON form (a datetime,
     /// a non-finite float, alone or inside an array or table) is the fault `not a JSON value`; every other value is
-    /// checked by `zygo_core::statusline::Settings::read`.
+    /// checked by `zygo_core::statusline::Settings::read`. A `colors` table is converted slot by slot (SL§6.4): a slot
+    /// that is not declared is `unknown slot` before its value, a slot with no JSON form is `not a JSON value`, and the
+    /// other slots stay. The faults of `colors` are in slot order, as `Settings::read` gives them.
     pub fn settings(&self) -> (Settings, Vec<Fault>) {
         let mut obj = serde_json::Map::new();
         let mut faults = Vec::new();
-        for (key, value) in [("line1", &self.line1), ("drop", &self.drop), ("line2", &self.line2)] {
+        let mut slot_keys: Vec<String> = Vec::new();
+        let keys = [("line1", &self.line1), ("drop", &self.drop), ("icons", &self.icons), ("line2", &self.line2), ("colors", &self.colors)];
+        for (key, value) in keys {
             let Some(value) = value else { continue };
+            if let ("colors", toml::Value::Table(slots)) = (key, value) {
+                let mut colors = serde_json::Map::new();
+                for (slot, x) in slots {
+                    let slot_key = format!("colors.{}", zygo_core::esc(slot));
+                    slot_keys.push(slot_key.clone());
+                    if statusline::slot(slot).is_none() {
+                        faults.push(Fault { key: slot_key, reason: statusline::UNKNOWN_SLOT.into() });
+                        continue;
+                    }
+                    match json_of(x) {
+                        Some(j) => {
+                            colors.insert(slot.clone(), j);
+                        }
+                        None => faults.push(Fault { key: slot_key, reason: statusline::NOT_JSON.into() }),
+                    }
+                }
+                obj.insert(key.into(), serde_json::Value::Object(colors));
+                continue;
+            }
             match json_of(value) {
                 Some(j) => {
                     obj.insert(key.into(), j);
@@ -689,7 +720,11 @@ impl StatuslineConfig {
         }
         let (settings, read_faults) = Settings::read(&serde_json::Value::Object(obj));
         faults.extend(read_faults);
-        let order = |f: &Fault| ["line1", "drop", "line2"].iter().position(|k| f.key.split('[').next() == Some(*k)).unwrap_or(usize::MAX);
+        let order = |f: &Fault| {
+            let head = f.key.split(['[', '.']).next();
+            let key = ["line1", "drop", "icons", "line2", "colors"].iter().position(|k| head == Some(*k)).unwrap_or(usize::MAX);
+            (key, slot_keys.iter().position(|k| *k == f.key).unwrap_or(0))
+        };
         faults.sort_by_key(order);
         (settings, faults)
     }

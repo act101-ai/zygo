@@ -8,17 +8,17 @@ use std::ffi::OsString;
 
 use serde_json::Value;
 use zygo_core::module::order::{LINE_1, LINE_1_DROPS};
-use zygo_core::module::{declared, Contribution};
+use zygo_core::module::{declared, segments, Contribution};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
-use zygo_core::statusline::Settings;
+use zygo_core::statusline::{Icons, Settings};
 use zygo_hooks::statusline::data::collect;
 use zygo_hooks::statusline::render::run_time_text;
 use zygo_hooks::statusline::render::{
-    color_mode, glyphs, icon_set, icon_set_on, spend_text, ColorMode, HudData, IconSet, Outcome, RenderEnv, SEGMENTS,
+    color_mode, glyphs, icon_set, icon_set_on, icon_set_with, spend_text, ColorMode, HudData, IconSet, Outcome, RenderEnv, SEGMENTS,
 };
 use zygo_hooks::statusline::settings;
 use zygo_hooks::statusline::width::{cells, status_width, terminal_width, truncate, STATUS_INDENT, STATUS_RIGHT_GAP};
@@ -726,18 +726,18 @@ fn color_mode_follows_no_color_and_au23() {
 #[test]
 fn from_env_reads_everything_through_its_closure() {
     let env = vars(&[("ZYGO_NERD_FONT", "0"), ("NO_COLOR", "1"), ("COLUMNS", "77"), ("ZYGO_TEST_RENDER_PANIC", "0")]);
-    let e = RenderEnv::from_env(&env);
+    let e = RenderEnv::from_env(&env, &Settings::default());
     assert_eq!((e.icons, e.color, e.force_panic), (IconSet::Plain, ColorMode::Off, false));
     // The width is the terminal's (when the test run has one), else COLUMNS, less 4 (H§6.7).
     assert!((16..=996).contains(&e.width));
-    assert!(RenderEnv::from_env(&vars(&[("ZYGO_TEST_RENDER_PANIC", "1")])).force_panic);
-    assert!(!RenderEnv::from_env(&vars(&[])).force_panic);
-    assert!(!RenderEnv::from_env(&vars(&[("ZYGO_TEST_RENDER_PANIC", "true")])).force_panic);
+    assert!(RenderEnv::from_env(&vars(&[("ZYGO_TEST_RENDER_PANIC", "1")]), &Settings::default()).force_panic);
+    assert!(!RenderEnv::from_env(&vars(&[]), &Settings::default()).force_panic);
+    assert!(!RenderEnv::from_env(&vars(&[("ZYGO_TEST_RENDER_PANIC", "true")]), &Settings::default()).force_panic);
 }
 
 #[test]
 fn the_forced_panic_seam_panics_in_render() {
-    let env = RenderEnv::from_env(&vars(&[("ZYGO_TEST_RENDER_PANIC", "1")]));
+    let env = RenderEnv::from_env(&vars(&[("ZYGO_TEST_RENDER_PANIC", "1")]), &Settings::default());
     let d = op13();
     assert!(std::panic::catch_unwind(|| render(&d, &env)).is_err());
     // Without the seam the same data renders.
@@ -1440,8 +1440,8 @@ fn slset_hook_settings_take_the_overrides_then_the_view() {
     assert_eq!(hook_settings(None, None), Settings::default());
 }
 
-/// SL§13 item 6: a string `statusline`, or an object with a key of a bad value (`icons` before its row), is ignored
-/// alone; `line2` and `results` stay in effect.
+/// SL§13 item 6: a string `statusline`, or an object with a key of a bad value (`ICONS_7`: `icons = 7`, not `auto`,
+/// `nerd` or `plain`), is ignored alone; `line2` and `results` stay in effect.
 #[test]
 fn slset_overrides_json_keeps_the_other_overrides() {
     for (text, line2) in [(VERBOSE, None), (ICONS_7, Some(false))] {
@@ -1590,4 +1590,148 @@ fn layout_default_values_give_todays_line_1_at_each_width() {
         let env = renv(IconSet::Nerd, ColorMode::Ansi256, w);
         assert_eq!(zygo_hooks::statusline::render::render(&d, &env, &set), render(&d, &env), "{w}");
     }
+}
+
+// ---- SL-6: the icon set key and the colors by slot (status line design SL§6.1 rule 8, SL§6.4; SL§13 items 12-15) ----
+
+/// Settings with the colors of `pairs`, read by `Settings::read` (a bad pair is left out).
+fn colored(pairs: &[(&str, &str)]) -> Settings {
+    let colors: serde_json::Map<String, Value> = pairs.iter().map(|(k, v)| (k.to_string(), Value::from(*v))).collect();
+    Settings::read(&serde_json::json!({ "colors": colors })).0
+}
+
+/// The render of `d` with `s`: Nerd icons, width 200, color mode `color`.
+fn painted(d: &HudData, s: &Settings, color: ColorMode) -> String {
+    zygo_hooks::statusline::render::render(d, &renv(IconSet::Nerd, color, 200), s)
+}
+
+/// The style of the first cell of the first `text` in `out` (the VT parser of H§14 #3).
+fn style_of(out: &str, text: &str) -> Sty {
+    let g = grid(out);
+    let want: Vec<char> = text.chars().collect();
+    let at = (0..g.len()).find(|&i| g[i..].iter().map(|c| c.2).take(want.len()).eq(want.iter().copied()));
+    g[at.unwrap_or_else(|| panic!("{text:?} in {out:?}"))].3
+}
+
+/// SL-D7, SL§13 item 12: `ZYGO_NERD_FONT=1` or `0` first, then the key when it is `nerd` or `plain`, then the rule of
+/// H AU2 (`auto` and no key); `from_env` takes the key from the settings; `icons = "plain"` gives the plain golden.
+#[test]
+fn slcolor_icon_set_takes_the_variable_then_the_key_then_au2() {
+    let cases: [(&'static [(&'static str, &'static str)], Option<Icons>, IconSet); 9] = [
+        (&[], Some(Icons::Plain), IconSet::Plain),
+        (&[("ZYGO_NERD_FONT", "1")], Some(Icons::Plain), IconSet::Nerd),
+        (&[("ZYGO_NERD_FONT", "0")], Some(Icons::Nerd), IconSet::Plain),
+        (&[("TERM", "linux")], Some(Icons::Nerd), IconSet::Nerd),
+        (&[("ZYGO_NERD_FONT", "yes"), ("TERM", "dumb")], Some(Icons::Nerd), IconSet::Nerd),
+        (&[("ZYGO_NERD_FONT", "yes")], Some(Icons::Plain), IconSet::Plain),
+        (&[("TERM", "linux")], Some(Icons::Auto), IconSet::Plain),
+        (&[("TERM", "linux")], None, IconSet::Plain),
+        (&[("ZYGO_NERD_FONT", "1"), ("TERM", "linux")], Some(Icons::Auto), IconSet::Nerd),
+    ];
+    for (pairs, key, want) in cases {
+        let env = vars(pairs);
+        assert_eq!(icon_set_with(&env, key), want, "{pairs:?} {key:?}");
+        assert_eq!(RenderEnv::from_env(&env, &Settings { icons: key, ..Default::default() }).icons, want, "{pairs:?} {key:?}");
+    }
+    // `auto` and no key give the rule of this build (on Windows the terminal variables give the plain set).
+    let xterm = vars(&[("TERM", "xterm-256color")]);
+    assert_eq!((icon_set_with(&xterm, Some(Icons::Auto)), icon_set_with(&xterm, None)), (icon_set(&xterm), icon_set(&xterm)));
+    let key = zygo_hooks::statusline::render::render(
+        &op13(),
+        &renv(icon_set_with(&vars(&[]), Some(Icons::Plain)), ColorMode::Off, 200),
+        &Settings::default(),
+    );
+    assert_eq!(key, golden("compact-plain-nocolor"));
+}
+
+/// SL§6.4, SL§13 item 13: each example value of SL§6.4 gives its codes in 256-color mode and in 16-color mode, and no
+/// escape with `NO_COLOR`; `worktree = "208"` prints the default foreground in 16-color mode.
+#[test]
+fn slcolor_each_example_value_gives_its_codes_in_each_color_mode() {
+    let model = format!("{CPU} opus-4.7");
+    let cases: [(&str, Sty, Sty); 7] = [
+        ("bright-magenta", (0, Some(95)), (0, Some(95))),
+        ("cyan", (0, Some(36)), (0, Some(36))),
+        ("208/yellow", (0, Some(1208)), (0, Some(33))),
+        ("dim", (2, None), (2, None)),
+        ("bold blue", (1, Some(34)), (1, Some(34))),
+        ("172/yellow", (0, Some(1172)), (0, Some(33))),
+        ("bold 39", (1, Some(1039)), (1, None)),
+    ];
+    for (value, rich, basic) in cases {
+        let s = colored(&[("model", value)]);
+        assert_eq!(s.colors.len(), 1, "{value}");
+        assert_eq!(style_of(&painted(&op13(), &s, ColorMode::Ansi256), &model), rich, "{value}");
+        assert_eq!(style_of(&painted(&op13(), &s, ColorMode::Ansi16), &model), basic, "{value}");
+        assert_eq!(painted(&op13(), &s, ColorMode::Off), golden("compact-nerd-nocolor"), "{value}");
+    }
+    let s = colored(&[("worktree", "208")]);
+    let tree = format!("{TREE} hud-work");
+    let basic = painted(&op13(), &s, ColorMode::Ansi16);
+    assert_eq!(style_of(&basic, &tree), (0, None));
+    assert!(!basic.contains("38;5"), "{basic:?}");
+    assert_eq!(style_of(&painted(&op13(), &s, ColorMode::Ansi256), &tree), (0, Some(1208)));
+}
+
+/// SL§13 items 1 and 13: with no `colors`, and with each slot set to its default text, the render gives the four
+/// `compact-*.ansi` files and the two `example-*.ansi` files byte for byte.
+#[test]
+fn slcolor_no_colors_gives_each_golden_file() {
+    let defaults: Vec<(&str, &str)> = segments().into_iter().flat_map(|(_, d)| d.slots.iter().map(|s| (s.name, s.default))).collect();
+    let same = colored(&defaults);
+    assert_eq!(same.colors.len(), defaults.len());
+    for s in [Settings::default(), same] {
+        for (name, env) in four_cases() {
+            assert_eq!(zygo_hooks::statusline::render::render(&op13(), &env, &s), golden(&name), "{name}");
+        }
+        assert_eq!(painted(&threshold_case(), &s, ColorMode::Ansi256), golden("example-1-threshold"));
+        assert_eq!(painted(&stale_case(), &s, ColorMode::Ansi256), golden("example-3-stale"));
+    }
+}
+
+/// SL§6.4, H-C6, SL§13 item 14: a value with an escape character, a `;` or three words, and a slot that does not
+/// exist, are ignored in the view and in `overrides.json`; the other slots keep their values; no byte of a user value
+/// reaches the output.
+#[test]
+fn slcolor_hook_ignores_a_bad_slot_and_keeps_the_others() {
+    let view =
+        serde_json::json!({ "colors": { "model": "\u{1b}[31m", "nope": "red", "profile": "bold red blue", "work": "1;31", "worktree": "cyan" } });
+    let s = hook_settings(None, Some(view.clone()));
+    assert_eq!(s.colors.keys().collect::<Vec<_>>(), ["worktree"]);
+    let over = r#"{"statusline":{"colors":{"worktree":"bold blue bold","model":"\u001b[31m","spend":"red;1","nope":"dim","profile":"dim"}}}"#;
+    let s = hook_settings(Some(over), Some(view));
+    assert_eq!(s.colors.keys().collect::<Vec<_>>(), ["profile", "worktree"]);
+    assert_eq!((s.colors["profile"].text(), s.colors["worktree"].text()), ("dim".to_string(), "cyan".to_string()));
+    let bad = hook_settings(Some(r#"{"statusline":{"colors":{"model":"\u001b[31m","work":"1;31","nope":"red"}}}"#), None);
+    assert_eq!(bad, Settings::default());
+    for (name, env) in four_cases() {
+        assert_eq!(zygo_hooks::statusline::render::render(&op13(), &env, &bad), golden(&name), "{name}");
+    }
+}
+
+/// SL§6.1 rule 8, SL§13 item 15: stale data with `model = "bright-magenta"`: the model has the style `2` alone, as each
+/// proxy-derived segment with a custom color; the bytes are those of `example-3-stale.ansi`.
+#[test]
+fn slcolor_stale_proxy_segment_has_style_2_alone() {
+    let s = colored(&[("model", "bright-magenta"), ("spend", "bold 39"), ("tokens", "bold red")]);
+    assert_eq!(s.colors.len(), 3);
+    let out = painted(&stale_case(), &s, ColorMode::Ansi256);
+    assert_eq!(out, golden("example-3-stale"));
+    assert_eq!(style_of(&out, &format!("{CPU} opus-4.7")), (2, None));
+}
+
+/// SL§6.4 "Fixed": with each slot set, the stripe, the logo, the reflection and the empty bar cells keep their
+/// colors.
+#[test]
+fn slcolor_fixed_colors_do_not_change_with_each_slot_set() {
+    let all: Vec<(&str, &str)> = segments().into_iter().flat_map(|(_, d)| d.slots.iter().map(|s| (s.name, "bold 39"))).collect();
+    let s = colored(&all);
+    assert_eq!(s.colors.len(), all.len());
+    let out = painted(&HudData { test_line2: Some(PLAN.into()), ..op13() }, &s, ColorMode::Ansi256);
+    assert!(out.starts_with(STRIPE), "{out:?}");
+    assert_eq!(style_of(&out, LOGO), (1, Some(97)));
+    assert_eq!(style_of(&out, REFLECTION), (2, Some(37)));
+    assert_eq!(style_of(&out, "▰"), (1, Some(1039)));
+    assert_eq!(style_of(&out, "▱▱▱▱"), (2, Some(32)));
+    assert_eq!(style_of(&out, &format!("{CPU} opus-4.7")), (1, Some(1039)));
 }

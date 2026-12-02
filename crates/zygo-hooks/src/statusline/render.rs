@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use serde::{Deserialize, Serialize};
 use zygo_core::esc;
 use zygo_core::module::segment;
-use zygo_core::statusline::Settings;
+use zygo_core::statusline::{Color, Fg as ColorFg, Icons, Settings, Weight};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_proxy::client::{SessionStatus, WindowArg};
 
@@ -94,12 +94,12 @@ pub struct RenderEnv {
 }
 
 impl RenderEnv {
-    /// The icon set (`icon_set`), the color mode (`color_mode`) and the width (`status_width` with the terminal
-    /// probe `tty_columns`), each read through `env`. Under `test-hooks`, `ZYGO_TEST_RENDER_PANIC=1` sets the
-    /// forced-panic seam.
-    pub fn from_env(env: &dyn Fn(&str) -> Option<OsString>) -> RenderEnv {
+    /// The icon set (`icon_set_with` and the `icons` key of `settings`), the color mode (`color_mode`) and the width
+    /// (`status_width` with the terminal probe `tty_columns`), each read through `env`. Under `test-hooks`,
+    /// `ZYGO_TEST_RENDER_PANIC=1` sets the forced-panic seam.
+    pub fn from_env(env: &dyn Fn(&str) -> Option<OsString>, settings: &Settings) -> RenderEnv {
         RenderEnv {
-            icons: icon_set(env),
+            icons: icon_set_with(env, settings.icons),
             color: color_mode(env),
             width: status_width(env, &tty_columns),
             #[cfg(feature = "test-hooks")]
@@ -111,6 +111,18 @@ impl RenderEnv {
 /// A variable that is set and not empty.
 fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
     env(key).filter(|v| !v.is_empty()).map(|v| v.to_string_lossy().into_owned())
+}
+
+/// SL-D7: `ZYGO_NERD_FONT=1` or `0` first, then the key `icons` when it is `nerd` or `plain`, then AU2 (`icon_set`)
+/// for `auto` and no key.
+pub fn icon_set_with(env: &dyn Fn(&str) -> Option<OsString>, key: Option<Icons>) -> IconSet {
+    match (var(env, "ZYGO_NERD_FONT").as_deref(), key) {
+        (Some("1"), _) => IconSet::Nerd,
+        (Some("0"), _) => IconSet::Plain,
+        (_, Some(Icons::Nerd)) => IconSet::Nerd,
+        (_, Some(Icons::Plain)) => IconSet::Plain,
+        _ => icon_set(env),
+    }
 }
 
 /// AU2 for this build: `icon_set_on(env, cfg!(windows))`.
@@ -329,7 +341,6 @@ struct Sgr {
 
 const EMPTY: Sgr = Sgr { intensity: Intensity::Normal, fg: Fg::Default };
 const DIM: Sgr = Sgr { intensity: Intensity::Dim, fg: Fg::Default };
-const BOLD: Sgr = Sgr { intensity: Intensity::Bold, fg: Fg::Default };
 
 const fn fg(code: u8) -> Sgr {
     Sgr { intensity: Intensity::Normal, fg: Fg::Basic(code) }
@@ -337,6 +348,26 @@ const fn fg(code: u8) -> Sgr {
 
 const fn bold(code: u8) -> Sgr {
     Sgr { intensity: Intensity::Bold, fg: Fg::Basic(code) }
+}
+
+/// SL§6.4: the style of a color value (a color number above 7 is taken modulo 8, so no code overflows). A base color is `30`-`37`, a `bright-` color `90`-`97`; an index is `38;5;n`
+/// in 256-color mode, else its `/<name>` color, else the default foreground. With `NO_COLOR` the emitter prints no
+/// escape.
+fn sgr_of(c: Color, mode: ColorMode) -> Sgr {
+    let intensity = match c.weight {
+        Weight::Normal => Intensity::Normal,
+        Weight::Bold => Intensity::Bold,
+        Weight::Dim => Intensity::Dim,
+    };
+    let fg = match c.fg {
+        ColorFg::Default => Fg::Default,
+        ColorFg::Base(k) => Fg::Basic(30 + (k & 7)),
+        ColorFg::Bright(k) => Fg::Basic(90 + (k & 7)),
+        ColorFg::Index { n, .. } if mode == ColorMode::Ansi256 => Fg::Indexed(n),
+        ColorFg::Index { fallback: Some(k), .. } => Fg::Basic(30 + (k & 7)),
+        ColorFg::Index { fallback: None, .. } => Fg::Default,
+    };
+    Sgr { intensity, fg }
 }
 
 impl Sgr {
@@ -511,16 +542,18 @@ struct Hud<'a> {
     dim: bool,
     /// The layout of line 1 (SL§6.3).
     layout: &'a [&'a [&'a str]],
+    /// The settings that give the color of each slot (SL§6.4).
+    settings: &'a Settings,
 }
 
 impl<'a> Hud<'a> {
-    fn new(d: &'a HudData, env: &'a RenderEnv, layout: &'a [&'a [&'a str]]) -> Hud<'a> {
+    fn new(d: &'a HudData, env: &'a RenderEnv, layout: &'a [&'a [&'a str]], settings: &'a Settings) -> Hud<'a> {
         let status = if d.outcome == Outcome::Ended { None } else { d.status.as_ref() };
         let g = match env.icons {
             IconSet::Nerd => &NERD,
             IconSet::Plain => &PLAIN,
         };
-        Hud { d, env, g, status, dim: d.stale && status.is_some(), layout }
+        Hud { d, env, g, status, dim: d.stale && status.is_some(), layout, settings }
     }
 
     /// True when the layout of line 1 holds the segment `id`.
@@ -528,7 +561,13 @@ impl<'a> Hud<'a> {
         self.layout.iter().any(|g| g.contains(&id))
     }
 
-    /// The style of a run of a proxy-derived segment.
+    /// The style of the slot `name` (SL§6.4): the set value, else the default of the slot.
+    fn slot(&self, name: &str) -> Sgr {
+        sgr_of(self.settings.color(name), self.env.color)
+    }
+
+    /// The style of a run of a proxy-derived segment: `2` alone when the data is stale, whatever the slot (SL§6.1
+    /// rule 8).
     fn proxy(&self, sgr: Sgr) -> Sgr {
         if self.dim {
             DIM
@@ -539,30 +578,30 @@ impl<'a> Hud<'a> {
 
     fn phase(&self) -> Option<Vec<Run>> {
         let phase = self.d.phase.as_deref()?;
-        let sgr = match phase {
-            "building" => fg(33),
-            "draining" => fg(31),
-            "stopping" => bold(31),
-            "down" => DIM,
+        let slot = match phase {
+            "building" => "phase.building",
+            "draining" => "phase.draining",
+            "stopping" => "phase.stopping",
+            "down" => "phase.down",
             _ => return None,
         };
-        Some(vec![run(sgr, format!("ws {phase}"))])
+        Some(vec![run(self.slot(slot), format!("ws {phase}"))])
     }
 
-    /// M§9a: bold, default foreground; hidden while the worktree segment shows the same name (M§13 #11).
+    /// M§9a: the slot `name` (bold, default foreground); hidden while the worktree segment shows the same name (M§13 #11).
     fn member_name(&self, worktree_shown: bool) -> Option<Vec<Run>> {
         let n = present(&self.d.member_name)?;
         if worktree_shown && present(&self.d.worktree) == Some(n) {
             return None;
         }
-        Some(vec![run(BOLD, name(n, MEMBER_CELLS))])
+        Some(vec![run(self.slot("name"), name(n, MEMBER_CELLS))])
     }
 
-    /// M§9a, M§13 #10: yellow; nothing at zero; `99+` above 99.
+    /// M§9a, M§13 #10: the slot `mail` (yellow); nothing at zero; `99+` above 99.
     fn mail(&self) -> Option<Vec<Run>> {
         let n = self.d.unread.filter(|&n| n >= 1)?;
         let count = if n > 99 { "99+".to_string() } else { n.to_string() };
-        Some(vec![run(fg(33), iconed(self.g.mail, &count))])
+        Some(vec![run(self.slot("mail"), iconed(self.g.mail, &count))])
     }
 
     /// OP3, AU11 and the marker table of H§6.2.
@@ -570,7 +609,7 @@ impl<'a> Hud<'a> {
         let live = present(&self.d.branch);
         let value = present(&self.d.work).or_else(|| self.status.and_then(|s| present(&s.work)));
         let Some(value) = value else {
-            return live.map(|b| vec![run(fg(34), iconed(self.g.branch, &name(b, WORK_CELLS)))]);
+            return live.map(|b| vec![run(self.slot("work.branch"), iconed(self.g.branch, &name(b, WORK_CELLS)))]);
         };
         let (icon, text) = match value.split_once(':') {
             Some(("branch", id)) if live.is_some() || !id.is_empty() => (self.g.branch, live.unwrap_or(id)),
@@ -579,41 +618,39 @@ impl<'a> Hud<'a> {
             Some(("beads", id)) if !id.is_empty() => (self.g.bead, id),
             _ => ("", value),
         };
-        Some(vec![run(bold(34), iconed(icon, &name(text, WORK_CELLS)))])
+        Some(vec![run(self.slot("work"), iconed(icon, &name(text, WORK_CELLS)))])
     }
 
     fn worktree(&self) -> Option<Vec<Run>> {
         let tree = present(&self.d.worktree)?;
-        // H§6.4 step 9.
-        let amber = if self.env.color == ColorMode::Ansi256 { Fg::Indexed(172) } else { Fg::Basic(33) };
-        let sgr = Sgr { intensity: Intensity::Normal, fg: amber };
-        Some(vec![run(sgr, format!("{} {}", self.g.worktree, name(tree, WORKTREE_CELLS)))])
+        // H§6.4 step 9: the default `172/yellow` of the slot.
+        Some(vec![run(self.slot("worktree"), format!("{} {}", self.g.worktree, name(tree, WORKTREE_CELLS)))])
     }
 
     fn git(&self) -> Option<Vec<Run>> {
         let mark = |n: Option<u32>, arrow: &str| n.filter(|n| *n > 0).map(|n| format!("{arrow}{n}"));
         let marks: Vec<String> = [mark(self.d.ahead, AHEAD), mark(self.d.behind, BEHIND)].into_iter().flatten().collect();
-        (!marks.is_empty()).then(|| vec![run(fg(36), marks.join(" "))])
+        (!marks.is_empty()).then(|| vec![run(self.slot("git"), marks.join(" "))])
     }
 
     /// AU10: the served model without a leading `claude-`; never the effort (SL§6.1 rule 3).
     fn model(&self) -> Option<Vec<Run>> {
         let id = present(&self.status?.model)?;
         let short_id = Some(display_model(id)).filter(|s| !s.is_empty())?;
-        Some(vec![run(self.proxy(fg(35)), iconed(self.g.model, &name(short_id, MODEL_CELLS)))])
+        Some(vec![run(self.proxy(self.slot("model")), iconed(self.g.model, &name(short_id, MODEL_CELLS)))])
     }
 
-    /// SL§6.1 rule 3: the stdin effort level, escaped and cut to 8 cells, magenta. A local segment: its data is the
+    /// SL§6.1 rule 3: the stdin effort level, escaped and cut to 8 cells, the slot `effort` (magenta). A local segment: its data is the
     /// stdin of this run, so `stale` does not dim it.
     fn effort(&self) -> Option<Vec<Run>> {
-        Some(vec![run(fg(35), name(present(&self.d.effort)?, EFFORT_CELLS))])
+        Some(vec![run(self.slot("effort"), name(present(&self.d.effort)?, EFFORT_CELLS))])
     }
 
     /// AU12: `view.json` (local), else the status (proxy-derived).
     fn profile(&self) -> Option<Vec<Run>> {
         let (profile, sgr) = match present(&self.d.profile) {
-            Some(p) => (p, fg(36)),
-            None => (present(&self.status?.profile)?, self.proxy(fg(36))),
+            Some(p) => (p, self.slot("profile")),
+            None => (present(&self.status?.profile)?, self.proxy(self.slot("profile"))),
         };
         Some(vec![run(sgr, iconed(self.g.profile, &name(profile, PROFILE_CELLS)))])
     }
@@ -623,12 +660,12 @@ impl<'a> Hud<'a> {
         let s = self.status?;
         let (passthrough, team) = (s.passthrough?, s.team_session?);
         Some(vec![if passthrough {
-            run(self.proxy(DIM), "passthrough")
+            run(self.proxy(self.slot("mode")), "passthrough")
         } else if team {
             let host = present(&self.d.team_host).map(|h| format!(" {}", name(h, HOST_CELLS))).unwrap_or_default();
-            run(self.proxy(fg(32)), format!("serve{host}"))
+            run(self.proxy(self.slot("mode.serve")), format!("serve{host}"))
         } else {
-            run(self.proxy(DIM), "local")
+            run(self.proxy(self.slot("mode")), "local")
         }])
     }
 
@@ -636,7 +673,10 @@ impl<'a> Hud<'a> {
     fn ctx(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let number = |n: Option<u64>| n.map_or_else(|| "-".to_string(), short);
-        Some(vec![run(self.proxy(EMPTY), format!("ctx {}/", number(s.used_context))), run(self.proxy(DIM), number(s.context_window))])
+        Some(vec![
+            run(self.proxy(self.slot("ctx")), format!("ctx {}/", number(s.used_context))),
+            run(self.proxy(self.slot("ctx.window")), number(s.context_window)),
+        ])
     }
 
     /// AU7, AU17: (used, D), where D is `effective_window` when it is below the model window, else the model
@@ -648,24 +688,25 @@ impl<'a> Hud<'a> {
         Some((u128::from(used), u128::from(d)))
     }
 
-    /// AU18 and the bar colors of H§6.4.
+    /// AU18 and the bar colors of H§6.4: the filled cells take the slot of the level (`bar.low`, `bar.mid`,
+    /// `bar.high`); the empty cells are fixed (SL§6.4).
     fn bar(&self, cells: u128) -> Option<Vec<Run>> {
         let (used, d) = self.pressure()?;
         // round_half_up(used ÷ D × cells), at least 1 when used > 0, at most `cells`.
         let filled = ((2 * used * cells + d) / (2 * d)).max(u128::from(used > 0)).min(cells);
-        let color = if used * 100 < d * 60 {
-            32
+        let (color, slot) = if used * 100 < d * 60 {
+            (32, "bar.low")
         } else if used * 100 < d * 85 {
-            33
+            (33, "bar.mid")
         } else {
-            31
+            (31, "bar.high")
         };
         let mut runs = Vec::new();
         if filled > 0 {
-            runs.push(run(self.proxy(fg(color)), self.g.filled.repeat(filled as usize)));
+            runs.push(run(self.proxy(self.slot(slot)), self.g.filled.repeat(filled as usize)));
         }
         if filled < cells {
-            // Step 5: dim with the foreground of the filled cells.
+            // Step 5: dim with the level color (fixed, SL§6.4).
             let rest = if filled > 0 { Sgr { intensity: Intensity::Dim, fg: Fg::Basic(color) } } else { DIM };
             runs.push(run(self.proxy(rest), self.g.empty.repeat((cells - filled) as usize)));
         }
@@ -674,7 +715,7 @@ impl<'a> Hud<'a> {
 
     fn percent(&self) -> Option<Vec<Run>> {
         let (used, d) = self.pressure()?;
-        Some(vec![run(self.proxy(EMPTY), format!("{}%", (200 * used + d) / (2 * d)))])
+        Some(vec![run(self.proxy(self.slot("percent")), format!("{}%", (200 * used + d) / (2 * d)))])
     }
 
     /// AU28: `⇣off` for the override `off`; `⇣<n>` for a threshold below a known model window.
@@ -686,57 +727,57 @@ impl<'a> Hud<'a> {
             let (threshold, window) = (s.threshold?, s.context_window?);
             (threshold < window).then(|| short(threshold))?
         };
-        Some(vec![run(self.proxy(DIM), format!("{}{text}", self.g.threshold))])
+        Some(vec![run(self.proxy(self.slot("threshold")), format!("{}{text}", self.g.threshold))])
     }
 
     fn tokens(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let (tin, tout) = (short(s.tokens_in?), short(s.tokens_out?));
-        Some(vec![run(self.proxy(DIM), format!("{AHEAD}{tin} {BEHIND}{tout}"))])
+        Some(vec![run(self.proxy(self.slot("tokens")), format!("{AHEAD}{tin} {BEHIND}{tout}"))])
     }
 
-    /// AU15: the `≈` is one dim run; the rest of the form is green.
+    /// AU15: the `≈` is one run of the slot `spend.notional` (dim); the rest of the form is the slot `spend` (green).
     fn spend(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let text = spend_text(s.spend_usd, s.spend_notional, s.requests_total, s.requests_priced)?;
         Some(match text.strip_prefix(NOTIONAL) {
-            Some(rest) => vec![run(self.proxy(DIM), NOTIONAL), run(self.proxy(fg(32)), rest)],
-            None => vec![run(self.proxy(fg(32)), text)],
+            Some(rest) => vec![run(self.proxy(self.slot("spend.notional")), NOTIONAL), run(self.proxy(self.slot("spend")), rest)],
+            None => vec![run(self.proxy(self.slot("spend")), text)],
         })
     }
 
     fn cache(&self) -> Option<Vec<Run>> {
         let share = self.status?.cache_read_share.filter(|s| s.is_finite())?;
-        let sgr = if share < 0.5 { fg(31) } else { DIM };
-        Some(vec![run(self.proxy(sgr), format!("{} {}", self.g.cache, pct(Some(share))))])
+        let slot = if share < 0.5 { "cache.low" } else { "cache" };
+        Some(vec![run(self.proxy(self.slot(slot)), format!("{} {}", self.g.cache, pct(Some(share))))])
     }
 
     /// OP1: estimated tokens = ceil(bytes ÷ `BYTES_PER_TOKEN`). A local segment.
     fn trimmed(&self) -> Option<Vec<Run>> {
         let tokens = short(self.d.trimmed_bytes?.div_ceil(BYTES_PER_TOKEN));
-        Some(vec![run(DIM, format!("{} {tokens}", self.g.trimmed))])
+        Some(vec![run(self.slot("trimmed"), format!("{} {tokens}", self.g.trimmed))])
     }
 
     /// T§2.4: `󰅐 <form>` / `run <form>`, dim. A local segment (H AU20): `stale` does
     /// not dim it and `ended` does not drop it.
     fn run_time(&self) -> Option<Vec<Run>> {
-        Some(vec![run(DIM, iconed(self.g.clock, &run_time_text(self.d.run_time?)))])
+        Some(vec![run(self.slot("runtime"), iconed(self.g.clock, &run_time_text(self.d.run_time?)))])
     }
 
     /// K§6.5.5 (one text form, SL§6.1 rule 5): `update <new>`, yellow, the same text in both icon sets. The
     /// version is escaped (H-C6) and not cut: a wide segment is the first one removed for width. A local segment:
     /// `stale` does not dim it and `ended` does not drop it.
     fn update(&self) -> Option<Vec<Run>> {
-        Some(vec![run(fg(33), format!("update {}", esc(present(&self.d.update)?)))])
+        Some(vec![run(self.slot("update"), format!("update {}", esc(present(&self.d.update)?)))])
     }
 
     /// AU20: the marker and whether it is `stale`, the one marker that width can remove.
     fn marker(&self) -> Option<(Run, bool)> {
         match self.d.outcome {
-            Outcome::Ended => Some((run(fg(31), "ended"), false)),
-            Outcome::Suspended => Some((run(fg(33), "suspended"), false)),
-            _ if self.status.is_none() => Some((run(fg(31), "offline"), false)),
-            _ if self.d.stale => Some((run(DIM, "stale"), true)),
+            Outcome::Ended => Some((run(self.slot("marker.ended"), "ended"), false)),
+            Outcome::Suspended => Some((run(self.slot("marker.suspended"), "suspended"), false)),
+            _ if self.status.is_none() => Some((run(self.slot("marker.offline"), "offline"), false)),
+            _ if self.d.stale => Some((run(self.slot("stale"), "stale"), true)),
             _ => None,
         }
     }
@@ -822,7 +863,7 @@ pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     // of a set `drop` that the layout does not hold has no effect.
     let order = settings.drop_order();
     let drops: Vec<&str> = order.iter().map(String::as_str).filter(|id| refs.iter().any(|g| g.contains(id))).collect();
-    let hud = Hud::new(d, env, &refs);
+    let hud = Hud::new(d, env, &refs, settings);
     let line_1 = hud.fit(&drops, |drops| hud.row(false, &refs, [1, 2], 2, drops));
     match line_2_text(d) {
         Some(text) if settings.line2 != Some(false) => format!("{line_1}\n{}", hud.line_2(text)),
@@ -914,7 +955,8 @@ mod tests {
     fn pinned_segment_in_a_drop_list_is_never_removed() {
         let d = HudData { phase: Some("building".into()), work: Some("main".into()), ..HudData::default() };
         let env = RenderEnv { icons: IconSet::Plain, color: ColorMode::Off, width: 1, force_panic: false };
-        let hud = Hud::new(&d, &env, LINE_1);
+        let s = Settings::default();
+        let hud = Hud::new(&d, &env, LINE_1, &s);
         let all = hud.fit(&[], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
         assert!(all.contains("ws building") && all.contains("main") && all.contains("offline"), "{all:?}");
         let fitted = hud.fit(&["phase", "work", "marker"], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
@@ -927,7 +969,7 @@ mod tests {
 
     /// The runs of the segment `id` for `d`, as (style, text) pairs.
     fn seg_of(d: &HudData, id: &str, drops: &[&str]) -> Option<Vec<(Sgr, String)>> {
-        Hud::new(d, &NERD_TEXT, LINE_1).seg(id, drops).map(|runs| runs.into_iter().map(|r| (r.sgr, r.text)).collect())
+        Hud::new(d, &NERD_TEXT, LINE_1, &Settings::default()).seg(id, drops).map(|runs| runs.into_iter().map(|r| (r.sgr, r.text)).collect())
     }
 
     fn with_status(s: SessionStatus) -> HudData {
@@ -996,5 +1038,51 @@ mod tests {
         assert_eq!(out.split_once('\n').map(|(_, l2)| l2.to_string()), Some(format!("{} x\\ny", NERD.reflection)));
         assert!(!render(&HudData::default(), &NERD_TEXT, &Settings::default()).contains('\n'));
         assert!(!render(&HudData { test_line2: Some(String::new()), ..HudData::default() }, &NERD_TEXT, &Settings::default()).contains('\n'));
+    }
+
+    /// SL-6 premise P1: the default of each slot gives today's style of its run in 256-color mode, and the one index
+    /// gives yellow in 16-color mode (H§6.4 step 9).
+    #[test]
+    fn slcolor_each_slot_default_gives_todays_style() {
+        let s = Settings::default();
+        for (slot, want) in [
+            ("phase.building", fg(33)),
+            ("phase.draining", RED),
+            ("phase.stopping", bold(31)),
+            ("phase.down", DIM),
+            ("name", Sgr { intensity: Intensity::Bold, fg: Fg::Default }),
+            ("mail", fg(33)),
+            ("work", bold(34)),
+            ("work.branch", fg(34)),
+            ("worktree", AMBER),
+            ("model", fg(35)),
+            ("profile", fg(36)),
+            ("ctx", EMPTY),
+            ("ctx.window", DIM),
+            ("bar.low", GREEN),
+            ("bar.mid", fg(33)),
+            ("bar.high", RED),
+            ("threshold", DIM),
+            ("tokens", DIM),
+            ("spend", GREEN),
+            ("spend.notional", DIM),
+            ("cache", DIM),
+            ("cache.low", RED),
+            ("trimmed", DIM),
+            ("runtime", DIM),
+            ("stale", DIM),
+            ("marker.offline", RED),
+            ("marker.suspended", fg(33)),
+            ("marker.ended", RED),
+            ("update", fg(33)),
+            ("git", fg(36)),
+            ("effort", fg(35)),
+            ("mode", DIM),
+            ("mode.serve", GREEN),
+            ("percent", EMPTY),
+        ] {
+            assert_eq!(sgr_of(s.color(slot), ColorMode::Ansi256), want, "{slot}");
+        }
+        assert_eq!(sgr_of(s.color("worktree"), ColorMode::Ansi16), fg(33));
     }
 }

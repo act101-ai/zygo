@@ -3,13 +3,17 @@
 //!
 //! The reader never fails (SL-D6): a value that is not an object gives the default and one fault with an empty key; a
 //! key with a bad value is left out with one fault; a key that is not known is ignored with no fault. The fault reasons
-//! are fixed texts and never hold the value, except `unknown segment "<id>"` (SL§6.3), whose id is escaped.
+//! are fixed texts and never hold the value, except `unknown segment "<id>"` (SL§6.3), whose id is escaped. A slot of
+//! `colors` (SL§6.4) is checked alone: a bad slot is left out with the fault key `colors.<slot>`, the slot escaped, and
+//! the other slots stay.
+
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
 use crate::esc;
 use crate::module::order::{LINE_1, LINE_1_DROPS};
-use crate::module::{segment, Line};
+use crate::module::{segment, segments, Line, Slot};
 
 /// The reason of a `statusline` value that is not an object (fault key `""`).
 pub const EXPECTED_OBJECT: &str = "expected an object";
@@ -31,6 +35,22 @@ pub const EMPTY_GROUP: &str = "empty group";
 pub const TWO_TIMES: &str = "two times in the list";
 /// The reason of a pinned segment in `drop`.
 pub const PINNED: &str = "pinned; a pinned segment is never removed";
+/// The reason of an `icons` value that is not `auto`, `nerd` or `plain`.
+pub const EXPECTED_ICONS: &str = "expected auto, nerd or plain";
+/// The reason of a slot value of `colors` that is not a string.
+pub const EXPECTED_COLOR: &str = "expected a color value";
+/// The reason of a slot of `colors` that no declared segment has.
+pub const UNKNOWN_SLOT: &str = "unknown slot";
+/// The reason of a color value with a control character.
+pub const CONTROL: &str = "a control character";
+/// The reason of a color value with three words or more.
+pub const THIRD_WORD: &str = "more than two words";
+/// The reason of a color value with no word.
+pub const NO_WORD: &str = "expected one or two words";
+/// The reason of a color value with a word that is not a weight or a color.
+pub const UNKNOWN_WORD: &str = "unknown color word";
+/// The reason of a color value of two known words in a wrong order.
+pub const ORDER: &str = "expected bold or dim, then a color";
 
 /// The status line settings of one layer, or of the layers merged by `over`. `None` is a key that is not set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,8 +59,12 @@ pub struct Settings {
     pub line1: Option<Vec<Vec<String>>>,
     /// The drop order of line 1, first removed first (SL§6.3, SL-D5); not set gives the derived order.
     pub drop: Option<Vec<String>>,
+    /// The icon set key (SL§6.4, SL-D7); not set is `auto`.
+    pub icons: Option<Icons>,
     /// `false` gives line 1 only (SL§6.2, SL-D15); `true` or not set gives line 2 when it has content.
     pub line2: Option<bool>,
+    /// The color of each set slot (SL§6.4, SL-D8); a slot that is not here has its default.
+    pub colors: BTreeMap<String, Color>,
 }
 
 /// One key of a `statusline` value that was left out, and why.
@@ -109,6 +133,193 @@ pub fn check_drop(ids: &[String]) -> Result<(), Fault> {
     Ok(())
 }
 
+/// The icon set key `icons` (SL§6.4, SL-D7): `auto` follows H AU2; `nerd` and `plain` select a set. `ZYGO_NERD_FONT`
+/// wins over the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Icons {
+    Auto,
+    Nerd,
+    Plain,
+}
+
+impl Icons {
+    /// The value of the key.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Icons::Auto => "auto",
+            Icons::Nerd => "nerd",
+            Icons::Plain => "plain",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Icons> {
+        match text {
+            "auto" => Some(Icons::Auto),
+            "nerd" => Some(Icons::Nerd),
+            "plain" => Some(Icons::Plain),
+            _ => None,
+        }
+    }
+}
+
+/// The weight of a color value (SL§6.4): `bold` and `dim` are the SGR codes `1` and `2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    Normal,
+    Bold,
+    Dim,
+}
+
+/// The foreground of a color value (SL§6.4). `Base` and `Bright` hold 0 to 7 in the order of `NAMES`; `Index` is a
+/// 256-color index with the `/<name>` color (0 to 7) of 16-color mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fg {
+    Default,
+    Base(u8),
+    Bright(u8),
+    Index { n: u8, fallback: Option<u8> },
+}
+
+/// A color value of SL§6.4: a weight and a foreground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Color {
+    pub weight: Weight,
+    pub fg: Fg,
+}
+
+/// The eight base color names, in SGR order (`30` + index).
+const NAMES: [&str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+
+/// The base color name of `k`; a value above 7 is taken modulo 8, so the call is total.
+fn name(k: u8) -> &'static str {
+    NAMES[usize::from(k & 7)]
+}
+
+/// The index of a base color name.
+fn base(word: &str) -> Option<u8> {
+    NAMES.iter().position(|n| *n == word).map(|i| i as u8)
+}
+
+/// A 256-color index: `0` or `[1-9][0-9]{0,2}`, up to 255.
+fn index(word: &str) -> Option<u8> {
+    let ok = word == "0" || (!word.is_empty() && word.len() <= 3 && !word.starts_with('0') && word.bytes().all(|b| b.is_ascii_digit()));
+    ok.then(|| word.parse().ok()).flatten()
+}
+
+/// The weight of a weight word.
+fn weight(word: &str) -> Option<Weight> {
+    match word {
+        "bold" => Some(Weight::Bold),
+        "dim" => Some(Weight::Dim),
+        _ => None,
+    }
+}
+
+/// The foreground of a color word.
+fn foreground(word: &str) -> Option<Fg> {
+    if word == "default" {
+        return Some(Fg::Default);
+    }
+    if let Some(k) = base(word) {
+        return Some(Fg::Base(k));
+    }
+    if let Some(k) = word.strip_prefix("bright-").and_then(base) {
+        return Some(Fg::Bright(k));
+    }
+    match word.split_once('/') {
+        Some((n, name)) => Some(Fg::Index { n: index(n)?, fallback: Some(base(name)?) }),
+        None => Some(Fg::Index { n: index(word)?, fallback: None }),
+    }
+}
+
+impl Color {
+    /// The color of a value in the grammar of SL§6.4: one or two words divided by spaces, an optional `bold` or `dim`
+    /// first, then a color. The error is one of the fixed reason texts; it never holds the value.
+    pub fn parse(text: &str) -> Result<Color, String> {
+        if text.chars().any(char::is_control) {
+            return Err(CONTROL.into());
+        }
+        let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+        match words[..] {
+            [] => Err(NO_WORD.into()),
+            [one] => match (weight(one), foreground(one)) {
+                (Some(weight), _) => Ok(Color { weight, fg: Fg::Default }),
+                (None, Some(fg)) => Ok(Color { weight: Weight::Normal, fg }),
+                (None, None) => Err(UNKNOWN_WORD.into()),
+            },
+            [first, second] => match (weight(first), foreground(second)) {
+                (Some(weight), Some(fg)) => Ok(Color { weight, fg }),
+                _ if known(first) && known(second) => Err(ORDER.into()),
+                _ => Err(UNKNOWN_WORD.into()),
+            },
+            _ => Err(THIRD_WORD.into()),
+        }
+    }
+
+    /// The value in the grammar of SL§6.4, in its short form: `parse(text(c)) == c`.
+    pub fn text(&self) -> String {
+        let color = match self.fg {
+            Fg::Default => "default".to_string(),
+            Fg::Base(k) => name(k).to_string(),
+            Fg::Bright(k) => format!("bright-{}", name(k)),
+            Fg::Index { n, fallback: None } => n.to_string(),
+            Fg::Index { n, fallback: Some(k) } => format!("{n}/{}", name(k)),
+        };
+        let weight = match self.weight {
+            Weight::Normal => return color,
+            Weight::Bold => "bold",
+            Weight::Dim => "dim",
+        };
+        match self.fg {
+            Fg::Default => weight.to_string(),
+            _ => format!("{weight} {color}"),
+        }
+    }
+}
+
+/// True for a weight word or a color word.
+fn known(word: &str) -> bool {
+    weight(word).is_some() || foreground(word).is_some()
+}
+
+/// The slot `name` among the slots of each declared segment (SL§6.1, SL§6.8), the first one found.
+pub fn slot(name: &str) -> Option<&'static Slot> {
+    segments().into_iter().flat_map(|(_, d)| d.slots.iter()).find(|s| s.name == name)
+}
+
+/// Checks one slot value of `colors` (SL§6.4): a slot that is not declared is refused before its value. The key of the
+/// fault is `colors.<slot>`, the slot escaped (H-C6).
+pub fn check_color(slot_name: &str, value: &str) -> Result<Color, Fault> {
+    let key = format!("colors.{}", esc(slot_name));
+    if slot(slot_name).is_none() {
+        return Err(Fault::new(&key, UNKNOWN_SLOT));
+    }
+    Color::parse(value).map_err(|reason| Fault { key, reason })
+}
+
+/// The valid slots of a `colors` value; the fault of each other slot is added to `faults`, in input order.
+fn read_colors(v: &Value, faults: &mut Vec<Fault>) -> BTreeMap<String, Color> {
+    let mut colors = BTreeMap::new();
+    let Some(obj) = v.as_object() else {
+        faults.push(Fault::new("colors", EXPECTED_OBJECT));
+        return colors;
+    };
+    for (name, value) in obj {
+        let checked = match value.as_str() {
+            Some(text) => check_color(name, text),
+            None if slot(name).is_none() => Err(Fault::new(&format!("colors.{}", esc(name)), UNKNOWN_SLOT)),
+            None => Err(Fault::new(&format!("colors.{}", esc(name)), EXPECTED_COLOR)),
+        };
+        match checked {
+            Ok(c) => {
+                colors.insert(name.clone(), c);
+            }
+            Err(f) => faults.push(f),
+        }
+    }
+    colors
+}
+
 /// The strings of the list `v`, or the fault of `key` (not a list) or of `key[<i>]` (not a string).
 fn strings(v: &Value, key: &str, not_list: &str) -> Result<Vec<String>, Fault> {
     let Some(items) = v.as_array() else {
@@ -164,11 +375,20 @@ impl Settings {
                 Err(f) => faults.push(f),
             }
         }
+        if let Some(x) = obj.get("icons") {
+            match x.as_str().and_then(Icons::parse) {
+                Some(icons) => s.icons = Some(icons),
+                None => faults.push(Fault::new("icons", EXPECTED_ICONS)),
+            }
+        }
         if let Some(x) = obj.get("line2") {
             match x.as_bool() {
                 Some(b) => s.line2 = Some(b),
                 None => faults.push(Fault::new("line2", EXPECTED_BOOLEAN)),
             }
+        }
+        if let Some(x) = obj.get("colors") {
+            s.colors = read_colors(x, &mut faults);
         }
         (s, faults)
     }
@@ -178,7 +398,9 @@ impl Settings {
         Settings {
             line1: self.line1.clone().or(lower.line1.clone()),
             drop: self.drop.clone().or(lower.drop.clone()),
+            icons: self.icons.or(lower.icons),
             line2: self.line2.or(lower.line2),
+            colors: lower.colors.iter().chain(&self.colors).map(|(k, c)| (k.clone(), *c)).collect(),
         }
     }
 
@@ -191,8 +413,14 @@ impl Settings {
         if let Some(ids) = &self.drop {
             m.insert("drop".into(), Value::from(ids.clone()));
         }
+        if let Some(icons) = self.icons {
+            m.insert("icons".into(), Value::from(icons.as_str()));
+        }
         if let Some(b) = self.line2 {
             m.insert("line2".into(), Value::Bool(b));
+        }
+        if !self.colors.is_empty() {
+            m.insert("colors".into(), self.colors.iter().map(|(k, c)| (k.clone(), Value::from(c.text()))).collect());
         }
         Value::Object(m)
     }
@@ -213,6 +441,15 @@ impl Settings {
         }
         let layout = self.layout();
         LINE_1_DROPS.iter().filter(|id| layout.iter().any(|g| g.iter().any(|x| x == *id))).map(|id| id.to_string()).collect()
+    }
+
+    /// The color of the slot `name` (SL§6.4): the set value, else the parsed default of the slot, else the default
+    /// foreground.
+    pub fn color(&self, name: &str) -> Color {
+        if let Some(c) = self.colors.get(name) {
+            return *c;
+        }
+        slot(name).and_then(|s| Color::parse(s.default).ok()).unwrap_or(Color { weight: Weight::Normal, fg: Fg::Default })
     }
 
     /// True when no key is set.
