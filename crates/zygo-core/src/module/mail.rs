@@ -1,6 +1,6 @@
 //! The module `mail`: the mail tools and the mail verb (HC§6.2 rules 2 and 4).
 
-use super::{Gate, ModuleSpec, Need, Toggle, ToggleKey, ToolDecl, VerbDecl, ViewUse, OPEN};
+use super::{Gate, Line, ModuleSpec, Need, SegDecl, Slot, Toggle, ToggleKey, ToolDecl, VerbDecl, ViewUse, OPEN};
 
 /// The gate of the mail tools: a session folder, a session view and a workspace member.
 const TOOL: Gate = Gate { needs: &[Need::SessionDir, Need::View, Need::Member], ..OPEN };
@@ -17,7 +17,10 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
     tools: &[tool("mail_send"), tool("mail_read"), tool("mail_list")],
     hooks: &[],
     verbs: &[VerbDecl { name: "mail", gate: OPEN, capability: "A-23" }],
-    segments: &[],
+    segments: &[
+        SegDecl { name: "name", gate: OPEN, line: Line::One, pinned: true, slots: &[Slot { name: "name", default: "bold" }] },
+        SegDecl { name: "mail", gate: OPEN, line: Line::One, pinned: true, slots: &[Slot { name: "mail", default: "yellow" }] },
+    ],
     sentences: &[],
     doctor_checks: &[],
     config_checks: &[],

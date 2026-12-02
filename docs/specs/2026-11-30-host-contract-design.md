@@ -136,7 +136,7 @@ pub struct ModuleSpec {
     pub tools: &'static [Decl],
     pub hooks: &'static [HookDecl],
     pub verbs: &'static [Decl],
-    pub segments: &'static [Decl],
+    pub segments: &'static [SegDecl],   // status line design SL§6.1 (P5-1)
     pub sentences: &'static [Decl],
     pub doctor_checks: &'static [Decl],
     pub config_checks: &'static [Decl],
@@ -245,7 +245,7 @@ Where the host applies the gate:
 | MCP tool | `listed`, when the MCP server starts | the tool list of the listing; a tool that is not listed is unknown, as today |
 | Hook handler | `listed`, when the launcher writes the wiring | **not gated by the host.** The handler keeps its own checks. |
 | Verb | **not gated.** Each verb is listed and can be called. | not gated |
-| Sentence, segment, guard, doctor check, config check | `active` | `active` |
+| Sentence, segment, guard, doctor check, config check | `active` | `active`, except `zygo hook statusline`, which applies no segment gate (SL§6.1, SL-D2) |
 | Metric | not gated: the report shows each module | not gated |
 
 - **A verb is not gated**, because a verb is the way a person turns a module on again (`results on`, `units on`, `compact-tool on`), and a shell verb has no session. A verb is in the descriptor of its module to show the owner.
@@ -295,7 +295,7 @@ The host owns the order. A declaration has no rank. For each seam where the orde
 | Session-text sentences | the order of the mechanics text | `zygo_core::module::order::SENTENCES` |
 | Guards | the order of the chain and of the reply texts | `zygo_core::module::order::GUARDS` |
 | Doctor checks, config checks | the order of the output lines | `zygo_core::module::order::DOCTOR`, `::CONFIG` |
-| HUD segments | the default place and the drop rank | the status line spec decides the form (P5-1, P5-3) |
+| HUD segments | the default place and the drop rank | the four order lists `zygo_core::module::order::LINE_1`, `::LINE_1_DROPS`, `::LINE_2`, `::LINE_2_DROPS` of SL§6.1, with the test of SL§6.1 (`order::segment_faults`) in place of the general test (P5-1) |
 | Hook chain of one client event | the order of the calls for one event | the client adapter of each client (`crates/zygo-launch/src/client/<client>/`), because the events are the client's |
 | Hook table | none: the lookup is by name | no list |
 
@@ -637,3 +637,4 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 
 - 2026-11-30, after the audit of the first text (14 findings, each confirmed against the code): the host gates no verb and no hook call (HC-D20); the toggle rule keeps the mail rule of today (`ViewUse::Both`) and has `default` as its last step (HC-D9); `Need::Lead` and the `Member` need of `workspace`; the client adapter owns the wiring form; `table_faults` takes three words; the constants of `module::tools`; the metric row gets the rates function; the rows of `tool_calls` for an error reply; the edits that a migration row can make in a test file of the no-change set; the session kinds set a key in the config and in the view.
 - 2026-12-01 (lead): HC§11 item 21 excepts one literal of `crates/zygo/tests/usage_doctor.rs`: the usage text of `zygo usage`, which HC§9 changes (`USAGE` gets `[--modules]`). The row P5-27 (node HC-13) changes that one expected text and no other line of the file.
+- 2026-12-02 (SL-1, P5-1): the three rows of status line design SL§12: HC§6.2 `segments` holds `SegDecl`; HC§6.3 `zygo hook statusline` applies no segment gate; HC§6.4 the HUD segment row names the four order lists of SL§6.1 and their test.

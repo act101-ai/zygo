@@ -1,6 +1,8 @@
 //! The module `results`: result trimming and the result tools (HC§6.2 rules 2 and 4).
 
-use super::{Gate, GuardDecl, HookDecl, Listed, ModuleSpec, Need, SentenceDecl, Toggle, ToggleKey, ToolDecl, VerbDecl, ViewUse, OPEN};
+use super::{
+    Gate, GuardDecl, HookDecl, Line, Listed, ModuleSpec, Need, SegDecl, SentenceDecl, Slot, Toggle, ToggleKey, ToolDecl, VerbDecl, ViewUse, OPEN,
+};
 
 /// The gate of the result tools: a session folder.
 const TOOL: Gate = Gate { needs: &[Need::SessionDir], ..OPEN };
@@ -17,7 +19,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
     tools: &[tool("result_view"), tool("result_search"), tool("result_tree")],
     hooks: &[HookDecl { name: "trim", gate: Gate { listed: Listed::WhenSupported, ..OPEN }, reads_stdin: true, deadline: None, capability: "A-7" }],
     verbs: &[VerbDecl { name: "results", gate: OPEN, capability: "A-23" }],
-    segments: &[],
+    segments: &[SegDecl { name: "trimmed", gate: OPEN, line: Line::One, pinned: false, slots: &[Slot { name: "trimmed", default: "dim" }] }],
     sentences: &[SentenceDecl { name: "store", gate: OPEN, capability: "A-8" }],
     doctor_checks: &[],
     config_checks: &[],

@@ -6,13 +6,16 @@
 use std::ffi::OsString;
 
 use serde_json::Value;
+use zygo_core::module::order::{LINE_1, LINE_1_DROPS};
+use zygo_core::module::{declared, Contribution};
 use zygo_core::paths::Paths;
+use zygo_core::registry::{table_faults, Words};
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_hooks::statusline::data::collect;
 use zygo_hooks::statusline::render::run_time_text;
 use zygo_hooks::statusline::render::{
-    color_mode, glyphs, icon_set, icon_set_on, render, spend_text, ColorMode, HudData, IconSet, Outcome, RenderEnv, Style,
+    color_mode, glyphs, icon_set, icon_set_on, render, spend_text, ColorMode, HudData, IconSet, Outcome, RenderEnv, Style, SEGMENTS,
 };
 use zygo_hooks::statusline::width::{cells, status_width, terminal_width, truncate, STATUS_INDENT, STATUS_RIGHT_GAP};
 use zygo_proxy::client::{SessionStatus, WindowArg};
@@ -1537,4 +1540,31 @@ fn update_segment_is_local_stale_does_not_dim_it_and_ended_keeps_it() {
         assert_eq!(tail(&plain), tail(&nerd_text), "{style:?}");
         assert!(plain.split('\n').next().unwrap().contains("update 0.5.0"), "{plain:?}");
     }
+}
+
+// ---- SL-1: the segment registry (status line design SL§6.1; SL§13 items 2 and 3) ----
+
+#[test] // SL§6.1, HC§6.7 rule 3: one row of `SEGMENTS` for each declared segment; a removed row is a fault (item 2)
+fn segreg_table_has_one_row_per_declared_segment() {
+    let words = Words { entry: "segment", table: "SEGMENTS", set: "the segment declarations" };
+    let declared = declared(Contribution::Segment);
+    let rows: Vec<&str> = SEGMENTS.iter().map(|r| r.name).collect();
+    assert_eq!(rows, declared, "the rows in the order of segments()");
+    assert_eq!(table_faults(&words, &declared, &rows), Vec::<String>::new());
+    let less: Vec<&str> = rows.iter().copied().filter(|n| *n != "update").collect();
+    assert_eq!(table_faults(&words, &declared, &less), ["segment update: no row in the SEGMENTS table"]);
+}
+
+#[test] // SL§6.1 rule 2, SL§13 item 3: a pending update is the last segment of line 1 and the first removed for width
+fn segreg_update_is_last_and_first_removed() {
+    assert_eq!(LINE_1.last(), Some(&&["update"][..]));
+    assert_eq!(LINE_1_DROPS[0], "update");
+    // The read of `update.json` is covered by the UP-3 data tests (`statusline_data`); D53 (j) as amended.
+    let d = updated(op13());
+    let line = strip(&render(&d, &text_env(C)));
+    assert!(line.ends_with("  update 0.5.0"), "{line:?}");
+    let without = strip(&render(&HudData { update: None, ..d.clone() }, &text_env(C)));
+    assert_eq!(line, format!("{without}  update 0.5.0"));
+    let narrow = strip(&render(&d, &renv(C, IconSet::Nerd, ColorMode::Off, (cells(&line) - 1) as u16)));
+    assert_eq!(narrow, without);
 }

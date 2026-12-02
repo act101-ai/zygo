@@ -145,7 +145,6 @@ fn module_declarations_match_rule_4() {
         assert_eq!(names(s.tools), tools, "tools of {id}");
         assert_eq!(hook_names(s.hooks), hooks, "hooks of {id}");
         assert_eq!(verb_names(s.verbs), verbs, "verbs of {id}");
-        assert!(s.segments.is_empty(), "segments of {id}");
         assert!(s.metrics.is_empty(), "metrics of {id}");
     }
 }
@@ -265,7 +264,6 @@ fn module_declared_and_owner() {
         ]
     );
     assert!(declared(Contribution::Hook).ends_with(&["trim", "work"]));
-    assert!(declared(Contribution::Segment).is_empty());
     assert!(owner(Contribution::Verb, "units") == Some(m("work_units")));
     assert!(owner(Contribution::Hook, "units").is_none());
     assert!(owner(Contribution::Tool, "nothing").is_none());

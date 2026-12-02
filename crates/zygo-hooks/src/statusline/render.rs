@@ -5,6 +5,8 @@ use std::ffi::OsString;
 
 use serde::{Deserialize, Serialize};
 use zygo_core::esc;
+use zygo_core::module::order::{LINE_1, LINE_1_DROPS};
+use zygo_core::module::segment;
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_proxy::client::{SessionStatus, WindowArg};
 
@@ -441,83 +443,55 @@ fn emit(mut runs: Vec<Run>, color: bool) -> String {
 
 // ---- segments (H§6.2) ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Seg {
-    Phase,
-    /// The member name (M§9a).
-    Name,
-    /// The unread mail count (M§9a).
-    Mail,
-    Work,
-    Worktree,
-    Git,
-    Model,
-    /// The ` · effort` part of the verbose model segment.
-    Effort,
-    Profile,
-    Mode,
-    Ctx,
-    Bar,
-    Percent,
-    Threshold,
-    Tokens,
-    Spend,
-    Cache,
-    Trimmed,
-    /// The run time (session run time design T§2.4); a local segment.
-    RunTime,
-    /// `stale`, `offline`, `suspended` or `ended`; only `stale` can be removed for width.
-    Marker,
-    /// HUD segment 16 (K§6.5.5): a pending zygo release; a local segment.
-    Update,
+/// The render function of a segment row: the runs of the segment, given the ids removed so far (`drops`).
+type Render = fn(&Hud<'_>, &[&str]) -> Option<Vec<Run>>;
+
+/// One row of the behavior table of the declared segments (SL§6.1, SL§10): the declared name and its render.
+pub struct SegRow {
+    /// The id of the declared segment (`zygo_core::module::segment`).
+    pub name: &'static str,
+    render: Render,
 }
 
-/// AU9, compact: one space inside a group, two between groups; the first group follows the logo after one space.
-const COMPACT: &[&[Seg]] = &[
-    &[Seg::Phase, Seg::Name, Seg::Mail, Seg::Work, Seg::Worktree],
-    &[Seg::Model, Seg::Profile],
-    &[Seg::Ctx, Seg::Bar, Seg::Threshold],
-    &[Seg::Tokens],
-    &[Seg::Spend],
-    &[Seg::Cache],
-    &[Seg::Trimmed],
-    &[Seg::RunTime],
-    &[Seg::Marker],
-    &[Seg::Update],
+/// The behavior table of the segments: one row for each declared segment, in the order of
+/// `zygo_core::module::segments()` (SL§6.1). The coupled rules belong to the rows (SL§6.1 rule 6): `name` is hidden
+/// while `worktree` shows the same name; `bar` and `percent` go with `ctx`; the verbose `model` holds ` · effort`.
+pub const SEGMENTS: &[SegRow] = &[
+    SegRow { name: "phase", render: |h, _| h.phase() },
+    SegRow { name: "work", render: |h, _| h.work() },
+    SegRow { name: "worktree", render: |h, _| h.worktree() },
+    SegRow { name: "model", render: |h, drops| h.model(h.verbose() && !drops.contains(&"effort")) },
+    SegRow { name: "profile", render: |h, _| h.profile() },
+    SegRow { name: "ctx", render: |h, _| h.ctx() },
+    SegRow { name: "bar", render: |h, drops| if drops.contains(&"ctx") { None } else { h.bar(if h.verbose() { 8 } else { 5 }) } },
+    SegRow { name: "threshold", render: |h, _| h.threshold() },
+    SegRow { name: "tokens", render: |h, _| h.tokens() },
+    SegRow { name: "spend", render: |h, _| h.spend() },
+    SegRow { name: "cache", render: |h, _| h.cache() },
+    SegRow { name: "runtime", render: |h, _| h.run_time() },
+    // `stale` and `marker` share one `marker()`; at most one of the two has content (SL§6.1 rule 1).
+    SegRow { name: "stale", render: |h, _| h.marker().filter(|(_, stale)| *stale).map(|(r, _)| vec![r]) },
+    SegRow { name: "marker", render: |h, _| h.marker().filter(|(_, stale)| !*stale).map(|(r, _)| vec![r]) },
+    SegRow { name: "update", render: |h, _| h.update() },
+    SegRow { name: "git", render: |h, _| h.git() },
+    // The verbose ` · effort` stays inside `model` until P5-2 (D53 (g)).
+    SegRow { name: "effort", render: |_, _| None },
+    SegRow { name: "mode", render: |h, _| h.mode() },
+    SegRow { name: "percent", render: |h, drops| if drops.contains(&"ctx") { None } else { h.percent() } },
+    SegRow { name: "trimmed", render: |h, _| h.trimmed() },
+    SegRow { name: "name", render: |h, drops| h.member_name(!drops.contains(&"worktree")) },
+    SegRow { name: "mail", render: |h, _| h.mail() },
 ];
-/// AU9, verbose: two spaces after the logo or the reflection, three between groups, one inside a group.
-const ROW_1: &[&[Seg]] = &[
-    &[Seg::Phase],
-    &[Seg::Name, Seg::Mail],
-    &[Seg::Work, Seg::Worktree, Seg::Git],
-    &[Seg::Model],
-    &[Seg::Profile],
-    &[Seg::Mode],
-    &[Seg::RunTime],
-    &[Seg::Update],
-];
-const ROW_2: &[&[Seg]] =
-    &[&[Seg::Ctx, Seg::Bar, Seg::Percent, Seg::Threshold], &[Seg::Tokens], &[Seg::Spend], &[Seg::Cache], &[Seg::Trimmed], &[Seg::Marker]];
 
-/// H§6.7: the segments to remove, first to last, while a row is wider than W.
-const COMPACT_DROPS: &[Seg] = &[
-    Seg::Update,
-    Seg::Trimmed,
-    Seg::Cache,
-    Seg::RunTime,
-    Seg::Tokens,
-    Seg::Threshold,
-    Seg::Spend,
-    Seg::Profile,
-    Seg::Model,
-    Seg::Bar,
-    Seg::Marker,
-    Seg::Worktree,
-    Seg::Ctx,
-    Seg::Work,
-];
-const ROW_1_DROPS: &[Seg] = &[Seg::Update, Seg::Mode, Seg::RunTime, Seg::Profile, Seg::Effort, Seg::Git, Seg::Model, Seg::Worktree, Seg::Work];
-const ROW_2_DROPS: &[Seg] = &[Seg::Trimmed, Seg::Cache, Seg::Tokens, Seg::Spend, Seg::Percent, Seg::Threshold, Seg::Bar, Seg::Marker, Seg::Ctx];
+/// AU9, verbose: two spaces after the logo or the reflection, three between groups, one inside a group. The verbose
+/// rows and their drop orders stay private id lists until P5-2 (SL§6.1).
+const ROW_1: &[&[&str]] =
+    &[&["phase"], &["name", "mail"], &["work", "worktree", "git"], &["model"], &["profile"], &["mode"], &["runtime"], &["update"]];
+const ROW_2: &[&[&str]] = &[&["ctx", "bar", "percent", "threshold"], &["tokens"], &["spend"], &["cache"], &["trimmed"], &["stale", "marker"]];
+
+/// H§6.7: the segments to remove, first to last, while a verbose row is wider than W.
+const ROW_1_DROPS: &[&str] = &["update", "mode", "runtime", "profile", "effort", "git", "model", "worktree", "work"];
+const ROW_2_DROPS: &[&str] = &["trimmed", "cache", "tokens", "spend", "percent", "threshold", "bar", "stale", "ctx"];
 
 /// Maximum widths in cells (H§6.6, AU19).
 const WORK_CELLS: usize = 32;
@@ -791,36 +765,14 @@ impl<'a> Hud<'a> {
         }
     }
 
-    /// The runs of one segment; `None` when it has no data or is in `drops`.
-    fn seg(&self, seg: Seg, drops: &[Seg]) -> Option<Vec<Run>> {
-        let gone = |s: Seg| drops.contains(&s);
-        match seg {
-            // Never removed (H§6.7).
-            Seg::Phase => self.phase(),
-            Seg::Name => self.member_name(!gone(Seg::Worktree)),
-            Seg::Mail => self.mail(),
-            Seg::Marker => self.marker().filter(|(_, stale)| !(*stale && gone(Seg::Marker))).map(|(r, _)| vec![r]),
-            _ if gone(seg) => None,
-            Seg::Work => self.work(),
-            Seg::Worktree => self.worktree(),
-            Seg::Git => self.git(),
-            Seg::Model => self.model(self.verbose() && !gone(Seg::Effort)),
-            Seg::Effort => None,
-            Seg::Profile => self.profile(),
-            Seg::Mode => self.mode(),
-            Seg::Ctx => self.ctx(),
-            Seg::Bar if gone(Seg::Ctx) => None,
-            Seg::Bar => self.bar(if self.verbose() { 8 } else { 5 }),
-            Seg::Percent if gone(Seg::Ctx) => None,
-            Seg::Percent => self.percent(),
-            Seg::Threshold => self.threshold(),
-            Seg::Tokens => self.tokens(),
-            Seg::Spend => self.spend(),
-            Seg::Cache => self.cache(),
-            Seg::Trimmed => self.trimmed(),
-            Seg::RunTime => self.run_time(),
-            Seg::Update => self.update(),
+    /// The runs of the segment `id`; `None` when it has no data, or when it is in `drops` and its declaration is not
+    /// pinned (H§6.7; SL§6.1).
+    fn seg(&self, id: &str, drops: &[&str]) -> Option<Vec<Run>> {
+        let row = SEGMENTS.iter().find(|r| r.name == id)?;
+        if drops.contains(&id) && !segment(id).is_some_and(|d| d.pinned) {
+            return None;
         }
+        (row.render)(self, drops)
     }
 
     /// AU8: the stripe and one space (not with `NO_COLOR`), then the logo, or on verbose row 2 its reflection or
@@ -840,7 +792,7 @@ impl<'a> Hud<'a> {
 
     /// One row: the head, then each group that has a segment. `lead` is the gap after the head when the first
     /// group shown is `groups[0]`, and when it is a later group; `between` is the gap between groups.
-    fn row(&self, second_row: bool, groups: &[&[Seg]], lead: [usize; 2], between: usize, drops: &[Seg]) -> Vec<Run> {
+    fn row(&self, second_row: bool, groups: &[&[&str]], lead: [usize; 2], between: usize, drops: &[&str]) -> Vec<Run> {
         let mut runs = self.head(second_row);
         let mut first = true;
         for (i, group) in groups.iter().enumerate() {
@@ -860,7 +812,7 @@ impl<'a> Hud<'a> {
 
     /// H§6.7: removes whole segments in the order of `drops` until the row fits W; a row that still does not fit
     /// is printed as it is.
-    fn fit(&self, drops: &[Seg], build: impl Fn(&[Seg]) -> Vec<Run>) -> String {
+    fn fit(&self, drops: &[&str], build: impl Fn(&[&str]) -> Vec<Run>) -> String {
         let width = |runs: &[Run]| runs.iter().map(|r| cells(&r.text)).sum::<usize>();
         let mut row = build(&[]);
         for n in 1..=drops.len() {
@@ -882,7 +834,11 @@ pub fn render(d: &HudData, env: &RenderEnv) -> String {
     }
     let hud = Hud::new(d, env);
     match env.style {
-        Style::Compact => hud.fit(COMPACT_DROPS, |drops| hud.row(false, COMPACT, [1, 2], 2, drops)),
+        Style::Compact => {
+            // SL§6.3: the default drop order is `LINE_1_DROPS` without the ids that the layout does not hold.
+            let drops: Vec<&str> = LINE_1_DROPS.iter().copied().filter(|id| LINE_1.iter().any(|g| g.contains(id))).collect();
+            hud.fit(&drops, |drops| hud.row(false, LINE_1, [1, 2], 2, drops))
+        }
         Style::Verbose => {
             let first = hud.fit(ROW_1_DROPS, |drops| hud.row(false, ROW_1, [2, 2], 3, drops));
             let second = hud.fit(ROW_2_DROPS, |drops| hud.row(true, ROW_2, [2, 2], 3, drops));
@@ -956,5 +912,19 @@ mod tests {
         // No color: no escape at all.
         assert_eq!(emit(vec![run(RED, "a"), gap(1), run(DIM, "b")], false), "a b");
         assert_eq!(emit(Vec::new(), true), "");
+    }
+
+    /// SL§6.1, D53 (c): a pinned segment in a drop list stays at any width; a segment that is not pinned goes.
+    #[test]
+    fn pinned_segment_in_a_drop_list_is_never_removed() {
+        let d = HudData { phase: Some("building".into()), work: Some("main".into()), ..HudData::default() };
+        let env = RenderEnv { style: Style::Compact, icons: IconSet::Plain, color: ColorMode::Off, width: 1, force_panic: false };
+        let hud = Hud::new(&d, &env);
+        let all = hud.fit(&[], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
+        assert!(all.contains("ws building") && all.contains("main") && all.contains("offline"), "{all:?}");
+        let fitted = hud.fit(&["phase", "work", "marker"], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
+        assert!(fitted.contains("ws building"), "{fitted:?}");
+        assert!(fitted.contains("offline"), "{fitted:?}");
+        assert!(!fitted.contains("main"), "{fitted:?}");
     }
 }
