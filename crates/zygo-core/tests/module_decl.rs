@@ -147,9 +147,21 @@ fn decl_order_doctor_holds_each_declared_doctor_check_once() {
         "order::DOCTOR",
         Contribution::DoctorCheck,
         order::DOCTOR,
-        &["agents", "act-lite", "tmux", "secret-store", "providers", "server", "plugins", "icons", "repo-policy", "workspace-files", "mail-twin"],
+        &[
+            "agents",
+            "act-lite",
+            "tmux",
+            "secret-store",
+            "providers",
+            "server",
+            "plugins",
+            "icons",
+            "preview",
+            "repo-policy",
+            "workspace-files",
+            "mail-twin",
+        ],
     );
-    assert!(!order::DOCTOR.contains(&"preview"), "preview comes with the row that builds it");
 }
 
 #[test]
@@ -229,12 +241,12 @@ fn decl_guards_owner_gate_and_capability_match_the_tables() {
 fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
     for (kind, list) in [(Contribution::DoctorCheck, order::DOCTOR), (Contribution::ConfigCheck, order::CONFIG)] {
         for name in list {
-            // FM§6.1: the doctor check `icons` and the config check `statusline` are of the module `statusline`; the doctor
-            // checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`, `loadouts` are of
-            // the module `workspace` (FM-D16 for `mail` and `mail-twin`); the config check `limits-lead-edit` is of the module
-            // `lead_edit`.
+            // FM§6.1: the doctor checks `icons`, `preview` and the config check `statusline` are of the module `statusline`;
+            // the doctor checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`,
+            // `loadouts` are of the module `workspace` (FM-D16 for `mail` and `mail-twin`); the config check
+            // `limits-lead-edit` is of the module `lead_edit`.
             let id = match (kind, *name) {
-                (Contribution::DoctorCheck, "icons") | (Contribution::ConfigCheck, "statusline") => "statusline",
+                (Contribution::DoctorCheck, "icons" | "preview") | (Contribution::ConfigCheck, "statusline") => "statusline",
                 (Contribution::DoctorCheck, "tmux" | "workspace-files" | "mail-twin")
                 | (Contribution::ConfigCheck, "limits-members" | "mail" | "loadouts") => "workspace",
                 (Contribution::ConfigCheck, "limits-lead-edit") => "lead_edit",

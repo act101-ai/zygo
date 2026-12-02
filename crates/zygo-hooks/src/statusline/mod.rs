@@ -3,11 +3,12 @@
 //! `data` collects what one render shows (bounded stdin, cache v2, lease, workers, deadline); `render` is the pure
 //! render (H§6); `width` holds the width sources. `phase` reads the workspace phase of a member session (H§7.6). `mail` counts the unread mail of a member session (M§9a). The
 //! hook entry is in the `zygo` crate (`cmd/hook.rs`): it reads the real environment and calls `data::collect`, then
-//! `render::render`.
+//! `render::render`. `preview` renders fixed sample data for the preview of `zygo doctor` (SL§6.5).
 
 pub mod data;
 pub mod mail;
 pub mod phase;
+pub mod preview;
 pub mod render;
 pub mod width;
 

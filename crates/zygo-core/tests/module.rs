@@ -286,7 +286,7 @@ fn module_declared_and_owner() {
 fn module_statusline_owns_its_row() {
     let (s, base) = (m("statusline").spec(), m("base").spec());
     assert_eq!(s.toggle, Toggle::Always, "statusline cannot be turned off (FM§6.3)");
-    // `preview` (P5-5) is not built: SL-8 adds it to the doctor checks of this row (FM§6.1 note).
+    // The doctor checks of this row: `icons`, then `preview` (P5-5, SL-8; FM§6.1 note).
     let segments: &[&str] = &[
         "phase",
         "work",
@@ -314,7 +314,7 @@ fn module_statusline_owns_its_row() {
         (Contribution::Verb, &["statusline"]),
         (Contribution::Segment, segments),
         (Contribution::Sentence, &[]),
-        (Contribution::DoctorCheck, &["icons"]),
+        (Contribution::DoctorCheck, &["icons", "preview"]),
         (Contribution::ConfigCheck, &["statusline"]),
         (Contribution::Guard, &[]),
         (Contribution::Metric, &[]),

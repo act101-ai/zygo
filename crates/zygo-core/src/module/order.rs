@@ -49,10 +49,22 @@ pub const SENTENCES: &[&str] = &["redact", "attribution", "store", "nav", "trail
 /// The order of the guard chain (FM§6.10; `guard_tool`, `crates/zygo-work/src/guards.rs`).
 pub const GUARDS: &[&str] = &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions", "lead"];
 
-/// The order of the `zygo doctor` lines (FM§6.9; `report` and `run`, `crates/zygo/src/cmd/doctor.rs`). `preview` comes
-/// with the row that builds it (P5-5), directly after `icons`.
-pub const DOCTOR: &[&str] =
-    &["agents", "act-lite", "tmux", "secret-store", "providers", "server", "plugins", "icons", "repo-policy", "workspace-files", "mail-twin"];
+/// The order of the `zygo doctor` lines (FM§6.9; `report` and `run`, `crates/zygo/src/cmd/doctor.rs`). `preview` (the
+/// status line preview, P5-5) is directly after `icons`.
+pub const DOCTOR: &[&str] = &[
+    "agents",
+    "act-lite",
+    "tmux",
+    "secret-store",
+    "providers",
+    "server",
+    "plugins",
+    "icons",
+    "preview",
+    "repo-policy",
+    "workspace-files",
+    "mail-twin",
+];
 
 /// The order of the rule blocks of the config check (FM§6.9; `check_with`, `crates/zygo-config/src/check.rs`).
 pub const CONFIG: &[&str] = &[

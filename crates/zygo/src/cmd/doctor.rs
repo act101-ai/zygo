@@ -16,7 +16,8 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
 use zygo_core::ClientSpec;
-use zygo_hooks::statusline::render::{glyphs, icon_set_with, IconSet};
+use zygo_hooks::statusline::preview;
+use zygo_hooks::statusline::render::{glyphs, icon_set_with, ColorMode, IconSet, RenderEnv};
 use zygo_mail_sync::identity::Stop;
 use zygo_plugins::check::esc;
 use zygo_plugins::select::selection;
@@ -53,6 +54,8 @@ pub struct Env<'a> {
     /// The version of the first `tmux` in the absolute entries of `PATH` (W§12, AU7; D2, D9); `Err(Spawn)` of kind
     /// `NotFound` when there is none.
     pub tmux: Result<(u32, u32), MuxError>,
+    /// The standard output of doctor is a terminal: else the status line preview has no color (SL§6.5).
+    pub tty: bool,
 }
 
 /// The `act_lite` version of the compiled language list, without the leading `v` (§10.5).
@@ -248,6 +251,7 @@ pub const DOCTOR_CHECKS: &[DoctorCheck] = &[
     DoctorCheck { name: "server", lines: server, in_report: true },
     DoctorCheck { name: "plugins", lines: plugins, in_report: true },
     DoctorCheck { name: "icons", lines: icons, in_report: true },
+    DoctorCheck { name: "preview", lines: preview, in_report: true },
     DoctorCheck { name: "repo-policy", lines: repo_policy, in_report: true },
     DoctorCheck { name: "workspace-files", lines: workspace_files, in_report: false },
     DoctorCheck { name: "mail-twin", lines: mail_twin, in_report: false },
@@ -353,6 +357,23 @@ fn icons(ctx: &DoctorCtx) -> Vec<String> {
 /// user config, then AU2. A bad `icons` value counts as not set.
 fn icon_set_of(env: &dyn Fn(&str) -> Option<OsString>, cfg: &StatuslineConfig) -> IconSet {
     icon_set_with(env, cfg.settings().0.icons)
+}
+
+/// The status line preview (SL§6.5): the sample data of `preview::sample` rendered with the settings in effect. In a
+/// session (`ZYGO_SESSION_DIR`) the settings are `overrides.json` over `view.json`; outside, the `[statusline]` keys of
+/// the merged config, and first one line for each fault. Width and icon set follow the rules of the hook; the color is
+/// off when the output is not a terminal. One `preview: ` line for each line that is not empty.
+fn preview(ctx: &DoctorCtx) -> Vec<String> {
+    let session_dir = (ctx.env.env)("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()).map(|v| SessionDir::new(PathBuf::from(v)));
+    let verb = VerbCtx { slash: false, save: false, session_dir, paths: ctx.env.paths.clone() };
+    let (settings, faults) = super::statusline::in_effect(&verb, Some(ctx.merged));
+    let mut r = RenderEnv::from_env(ctx.env.env, &settings);
+    if !ctx.env.tty {
+        r.color = ColorMode::Off;
+    }
+    let mut out: Vec<String> = faults.iter().map(|f| format!("statusline: {} ignored: {}", f.key, f.reason)).collect();
+    out.extend(preview::lines(&r, &settings).into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}")));
+    out
 }
 
 fn repo_policy(ctx: &DoctorCtx) -> Vec<String> {
@@ -609,6 +630,7 @@ pub fn run() -> i32 {
             Some(p) => Tmux::new(p, None).version(),
             None => Err(MuxError::Spawn { message: std::io::Error::from(std::io::ErrorKind::NotFound).to_string() }),
         },
+        tty: std::io::IsTerminal::is_terminal(&std::io::stdout()),
     };
     let ctx = DoctorCtx { env: &env, merged: &merged, cwd: std::env::current_dir().ok(), git: &SystemGit };
     let lines = check_lines(&ctx, |_| true);
