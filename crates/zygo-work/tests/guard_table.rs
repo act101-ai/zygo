@@ -242,6 +242,20 @@ fn guardtable_no_policy_runs_only_redaction_and_attribution() {
     assert_eq!(guard_lines(&e, "main"), want.to_vec());
 }
 
+/// Three rows fire on one call with a policy; their lines are in `order::GUARDS` order. (`scope` needs an edit tool and
+/// `output` a shell command, so no one call fires both.)
+#[test]
+fn guardtable_rows_fire_in_the_walk_order() {
+    let defaults = |_: &Path| Some(merged(""));
+    let e = env();
+    guards::run_with(&bash("git commit -m \"Co-Authored-By: Claude\" | head", &e.repo), &ctx(&e, &defaults)).unwrap();
+    let got = guard_lines(&e, "main");
+    let want = [("attribution", "enforce"), ("output", "monitor"), ("trailers", "notify")].map(|(g, l)| (g.to_string(), l.to_string()));
+    assert_eq!(got, want.to_vec());
+    let at = |g: &str| order::GUARDS.iter().position(|n| *n == g).unwrap();
+    assert!(got.windows(2).all(|w| at(&w[0].0) < at(&w[1].0)), "{got:?}");
+}
+
 #[test]
 fn guardtable_guard_tool_has_no_guard_block() {
     let src = include_str!("../src/guards.rs");
@@ -249,6 +263,10 @@ fn guardtable_guard_tool_has_no_guard_block() {
     let body = &src[start..];
     let body = &body[..body.find("\n}\n").expect("end of guard_tool")];
     assert!(!body.contains("Guard::"), "guard_tool names a guard:\n{body}");
+    assert!(!body.contains(".id =="), "guard_tool compares a guard id:\n{body}");
+    for name in order::GUARDS {
+        assert!(!body.contains(&format!("\"{name}\"")), "guard_tool names the guard {name}:\n{body}");
+    }
 }
 
 /// D48 (i): `store_on` was a private item of `zygo-work`; the test reads this crate's `src` only.
