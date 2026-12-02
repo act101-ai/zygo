@@ -1262,8 +1262,9 @@ pub fn check(root: &Path, reg: &Registry, grades: &[GradeFile], clients: &[Clien
     faults
 }
 
-/// The `.toml` files in `docs/conformance/` that are not grade files: the registry and CC-15's exception list.
-const NOT_GRADE_FILES: [&str; 2] = ["capabilities.toml", "boundary-exceptions.toml"];
+/// The `.toml` files in `docs/conformance/` that are not grade files: the registry, CC-15's exception list and the
+/// exception list of the module boundary check (HC§6.11).
+const NOT_GRADE_FILES: [&str; 3] = ["capabilities.toml", "boundary-exceptions.toml", "module-boundary-exceptions.toml"];
 
 /// The grade files in `dir`: each file whose extension is `toml` in any case, except `NOT_GRADE_FILES`, names
 /// matched exactly as listed. Subfolders are not grade files (the flat layout of K§6.2.1).

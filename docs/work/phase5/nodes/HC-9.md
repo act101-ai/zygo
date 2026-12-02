@@ -8,3 +8,21 @@
 **Premises:** the tree has a literal that the scanner flags and that is not one of the eleven sites of HC§6.11 and not a site of HC-8 (found at planning: none): none → the list holds the eleven entries; one exists and it is not the tool (a verb name, an option name, a route segment, a style) → one more entry with its reason, named in the pull request; one exists and it is the tool → the site reads the constant of `zygo_core::module::tools` or `mcp_tool`, in this node, and the no-change set proves the equal result. A line number of HC§6.11 moved since commit `990276d7`: an entry names the file and the item, not the line, so the entry stays correct. `scripts/ci/scope.py` takes the new file as an input of `zygo-core` (`scope.py:158`): yes → only the test is added and `scope.py` does not change; no, or `conformance_reads` fails on the form of the file → the node corrects `scope.py` so that the test passes. The move of the scan code to `boundary_scan/mod.rs` changes a result of `client_boundary`: no → done; yes → the move is wrong, and the node corrects the helper, not the test. The executor cannot run `cargo test` or `python3` → the default is that the node is not done.
 
 ## Plan
+
+Parent: c454712210629bf36be0fa27c6537e5739a65761
+
+### Premise results (checked against the live code at the parent)
+
+- **The eleven sites.** All eleven `"compact"` literals of HC§6.11 are in the tree; three lines moved since `990276d7` (`verbs.rs:23` is now `:36`, `cmd/mod.rs:615` is now `:628`, `session_view.rs:133` is now `:149`). Each entry names the file and the item: `SPECS`, `run`, `value`, `resume_flags` (two files), `set_compact`, `clear_compact`, `parse`, `name`, `STATUSLINE_STYLES`, `default_statusline_style`. The scan of the tree with no list finds these eleven literals and no other (the test `tree_without_the_list_fails_on_the_exception_sites_only`), so the list holds eleven entries.
+- **`scope.py`.** `("docs/conformance", ("zygo-core",))` is an alone input (`scope.py:158`), and `conformance_reads` reads each `docs/conformance/*.toml`; `boundary-exceptions.toml` has the same form already. Only the test is added; `scope.py` does not change.
+- **The move of the scan code.** `client_boundary` at the parent: 28 passed. After the move: 28 passed, and the text from `// The tests.` to the end of the file is the same as at the parent.
+- **The executor can run `cargo test` and `python3`.** Yes.
+
+### Steps
+
+1. - [x] Move the walk, the test-only rule, the list input rules and the tree to `crates/zygo-core/tests/boundary_scan/mod.rs`; `scan` takes the names and the allowed folders. `client_boundary.rs` keeps `ALLOWED`, `LIST`, `registered_names` and each test function. Check: `client_boundary` 28 passed.
+2. - [x] `module_boundary.rs` with the tests of items 15 and 16 and HC§6.13 (2), before the list. Check: it fails (no list file).
+3. - [x] `docs/conformance/module-boundary-exceptions.toml` with the eleven entries. Check: `module_boundary` passes; `conformance` fails (the new file is read as a grade file).
+4. - [x] `NOT_GRADE_FILES` holds `module-boundary-exceptions.toml`. Check: `conformance` passes.
+5. - [x] `agent_doc_pairs.rs` pins the four `compile_fail` blocks of `Module` and their twins. Check: the new tests pass; a changed `Module` block fails them.
+6. - [x] `scope_test.py`: a change of the new list plans `zygo-core` (and the scan unit) only.
