@@ -48,6 +48,8 @@ All with `env -u ZYGO_SESSION_DIR -u ZYGO_AGENT -u ZYGO_WORK TMPDIR=/home/kagema
 | C14 | as above | 1 passed | 3.80 s | 3.9 s |
 | C16 | `-p zygo-core --test client client_update_` | 1 passed | 0.00 s | 0.5 s |
 | fmt | `cargo fmt --all --check` | exit 1: 2 layout diffs, fixed by hand (not a test) | - | - |
+| TE 1 | `sh scripts/check-test-edits.sh a7a0cde9… docs/work/phase5/nodes/UP-8.md` (at `9e1db491`) | exit 1: `fixture crates/zygo-launch/src/launcher.rs` (the file is read by `include_str!` in `toggle_sites.rs`; not in plan §6); the 8 literal entries matched | - | 9.2 s |
+| TE 2 | same (at `f8f33c29`, with the fixture entry) | `ok (404 units)` | - | 4.3 s |
 
 ## Revert proofs
 
