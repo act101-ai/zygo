@@ -76,6 +76,9 @@ pub struct HudData {
     /// The pending zygo release (K§6.5.5): `update.json` `latest` when the caller's compare finds it newer than the
     /// view's `zygo_version` and it is not `skip`; never cached.
     pub update: Option<String>,
+    /// The derived part of the plan (status line design SL§6.6); `None` with no git part, a `common_dir` whose final
+    /// name is not `.git`, no plan, or when the budget ends. The render does not show it (line 2 content is SL-14).
+    pub plan: Option<zygo_work::plan::Plan>,
     /// Test seam: the content of line 2 after its head (SL§6.2), from `ZYGO_TEST_LINE2`; escaped at the render. `None`
     /// or empty: no line 2.
     #[cfg(feature = "test-hooks")]

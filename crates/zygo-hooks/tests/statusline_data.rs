@@ -953,7 +953,10 @@ fn h14_25_git_part_is_not_due_for_30_s() {
     git(&w, &["checkout", "-q", "-b", "next"]);
     assert_eq!(fx.run_in(&w, &[GIT], T + 29).branch.as_deref(), Some("main"), "git ran before the part was due");
     assert_eq!(fx.run_in(&w, &[GIT], T + 30).branch.as_deref(), Some("next"));
-    assert_eq!(fx.cache()["git"], json!({ "at": T + 30, "cwd": w, "branch": "next", "linked": false, "worktree": "w" }));
+    assert_eq!(
+        fx.cache()["git"],
+        json!({ "at": T + 30, "cwd": w, "branch": "next", "linked": false, "worktree": "w", "common_dir": w.join(".git").canonicalize().unwrap() })
+    );
 }
 
 /// H§14 #25 (M3): a cwd change while another run holds the lock. The HUD shows the new cwd's branch, never the old

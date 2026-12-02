@@ -93,6 +93,7 @@ fn data(v: &Value) -> HudData {
         run_time: None,
         team_host: None,
         update: None,
+        plan: None,
         test_line2: None,
     }
 }
