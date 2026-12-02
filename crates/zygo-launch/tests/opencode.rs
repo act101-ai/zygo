@@ -2480,6 +2480,47 @@ fn oc2_preflight_reads_a_system_config_below_a_test_root() {
     }
 }
 
+/// OC-3 review L6: a file that starts with a byte order mark is read (its refused key is refused).
+#[test]
+fn oc2_preflight_reads_a_file_with_a_byte_order_mark() {
+    refused_with("repo/.opencode/opencode.json", "\u{feff}{\"model\":\"a/b\"}", "model", |_| {});
+    refused_with(
+        "repo/opencode.jsonc",
+        "\u{feff}// c\n{\"policies\":[{\"action\":\"provider.use\",\"resource\":\"*\",\"effect\":\"deny\"},],}",
+        "policies",
+        |_| {},
+    );
+}
+
+/// OC-3 review L6: a file of at most 1 MiB is read; a larger file is skipped.
+#[test]
+fn oc2_preflight_skips_a_file_larger_than_1_mib() {
+    let sized = |n: usize| {
+        let head = r#"{"model":"a/b","pad":""#;
+        let text = format!("{head}{}\"}}", "x".repeat(n - head.len() - 2));
+        assert_eq!(text.len(), n);
+        text
+    };
+    refused_with("repo/opencode.json", &sized(1 << 20), "model", |_| {});
+    passes_with("repo/opencode.json", &sized((1 << 20) + 1), |_| {});
+}
+
+/// OC-3 review L6: a path that is not a regular file (a folder, a FIFO) is skipped, and the preflight reads the next
+/// file. A FIFO with no writer would block a read.
+#[test]
+fn oc2_preflight_skips_a_path_that_is_not_a_regular_file() {
+    let fx = fx();
+    std::fs::create_dir_all(fx.root.join("repo/sub/opencode.json")).unwrap();
+    #[cfg(unix)]
+    {
+        let st = std::process::Command::new("mkfifo").arg(fx.root.join("repo/sub/opencode.jsonc")).status().unwrap();
+        assert!(st.success(), "mkfifo");
+    }
+    put(&fx, "repo/.opencode/opencode.json", r#"{"model":"a/b"}"#);
+    let c = pf_ctx(&fx, &[], |_| {});
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: fx.root.join("repo/.opencode/opencode.json"), key: "model".into() }));
+}
+
 /// V§13 item 3a: the preflight agrees with the PV1, PV2 and PV7 entries of `result.json` (OC-1). An absent entry
 /// fails this test.
 #[test]

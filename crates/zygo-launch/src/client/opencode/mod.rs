@@ -13,6 +13,7 @@ use zygo_proxy::client::WindowArg;
 
 use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, Resumed};
 use crate::client::saved_program;
+use crate::env::Env;
 
 /// OpenCode's built-in agents: name, the role it runs, and whether it is a primary agent.
 const BUILTIN: [(&str, &str, bool); 4] = [("build", "lead", true), ("plan", "plan", true), ("general", "code", false), ("explore", "read", false)];
@@ -640,17 +641,18 @@ fn write_file(dest: &Path, rel: &str, bytes: &[u8], exec: bool) -> anyhow::Resul
     Ok(())
 }
 
-fn env_path(ctx: &LaunchCtx, n: &str) -> Option<PathBuf> {
-    ctx.env.get(n).filter(|v| !v.is_empty()).map(PathBuf::from)
+/// The value of `n` in `env` as a path; `None` when it is absent or empty (an empty value names no path).
+fn env_path(env: &Env, n: &str) -> Option<PathBuf> {
+    env.get(n).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-fn home(ctx: &LaunchCtx) -> Option<PathBuf> {
-    env_path(ctx, "HOME").or_else(|| env_path(ctx, "USERPROFILE"))
+fn home(env: &Env) -> Option<PathBuf> {
+    env_path(env, "HOME").or_else(|| env_path(env, "USERPROFILE"))
 }
 
 /// OpenCode's global config folder (`Global.Path.config`).
-fn user_dir(ctx: &LaunchCtx) -> Option<PathBuf> {
-    env_path(ctx, "XDG_CONFIG_HOME").or_else(|| home(ctx).map(|h| h.join(".config"))).map(|c| c.join("opencode"))
+fn user_dir(env: &Env) -> Option<PathBuf> {
+    env_path(env, "XDG_CONFIG_HOME").or_else(|| home(env).map(|h| h.join(".config"))).map(|c| c.join("opencode"))
 }
 
 /// The OpenCode JSON config files that the preflight reads, a lower layer first (V§6.2.3):
@@ -662,18 +664,23 @@ fn user_dir(ctx: &LaunchCtx) -> Option<PathBuf> {
 ///    is joined to `cwd`);
 /// 3. PV7: the system config files of this platform, below `system_root` (`/` in a launch).
 fn config_files(ctx: &LaunchCtx, system_root: &Path) -> Vec<PathBuf> {
+    files_in(&ctx.env, &ctx.cwd, system_root)
+}
+
+/// `config_files` for the launch environment `env` and the launch folder `cwd`.
+fn files_in(env: &Env, cwd: &Path, system_root: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> =
-        user_dir(ctx).into_iter().flat_map(|d| ["config.json", "opencode.json", "opencode.jsonc"].map(|f| d.join(f))).collect();
-    files.extend(env_path(ctx, "OPENCODE_CONFIG").map(|f| ctx.cwd.join(f)));
-    let dirs: Vec<&Path> = match ctx.cwd.ancestors().position(|d| d.join(".git").exists()) {
-        Some(i) => ctx.cwd.ancestors().take(i + 1).collect(),
-        None => vec![ctx.cwd.as_path()],
+        user_dir(env).into_iter().flat_map(|d| ["config.json", "opencode.json", "opencode.jsonc"].map(|f| d.join(f))).collect();
+    files.extend(env_path(env, "OPENCODE_CONFIG").map(|f| cwd.join(f)));
+    let dirs: Vec<&Path> = match cwd.ancestors().position(|d| d.join(".git").exists()) {
+        Some(i) => cwd.ancestors().take(i + 1).collect(),
+        None => vec![cwd],
     };
     for dir in dirs {
         files.extend(["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"].map(|f| dir.join(f)));
     }
-    files.extend(home(ctx).into_iter().flat_map(|h| ["opencode.json", "opencode.jsonc"].map(|f| h.join(".opencode").join(f))));
-    let dir = env_path(ctx, "OPENCODE_CONFIG_DIR").map(|d| ctx.cwd.join(d));
+    files.extend(home(env).into_iter().flat_map(|h| ["opencode.json", "opencode.jsonc"].map(|f| h.join(".opencode").join(f))));
+    let dir = env_path(env, "OPENCODE_CONFIG_DIR").map(|d| cwd.join(d));
     files.extend(dir.into_iter().flat_map(|d| ["opencode.json", "opencode.jsonc"].map(|f| d.join(f))));
     files.extend(system_files(system_root, std::env::consts::OS));
     files
@@ -693,9 +700,22 @@ fn system_files(system_root: &Path, os: &str) -> Vec<PathBuf> {
     SYSTEM_CONFIG.iter().filter(|(o, _)| *o == os).flat_map(|(_, l)| l.iter()).map(|p| system_root.join(p.trim_start_matches('/'))).collect()
 }
 
-/// `file` as JSONC; `None` when it cannot be read or parsed (the preflight skips it).
+/// The largest config file the preflight reads (1 MiB).
+const READ_LIMIT: u64 = 1 << 20;
+
+/// `file` as JSONC, after a leading byte order mark; `None` (the preflight skips it) when it is not a regular file (a
+/// FIFO would block the read), is larger than `READ_LIMIT`, or cannot be read or parsed.
 fn read_json(file: &Path) -> Option<Value> {
-    serde_json::from_str(&strip_jsonc(&std::fs::read_to_string(file).ok()?)).ok()
+    use std::io::Read;
+    if !std::fs::metadata(file).ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(file).ok()?.take(READ_LIMIT + 1).read_to_string(&mut text).ok()?;
+    if text.len() as u64 > READ_LIMIT {
+        return None;
+    }
+    serde_json::from_str(&strip_jsonc(text.strip_prefix('\u{feff}').unwrap_or(&text))).ok()
 }
 
 /// The value at `path` (object keys) in `v`.
@@ -831,6 +851,24 @@ mod tests {
         assert_eq!(system_files(r, "linux"), vec![r.join("etc/opencode/opencode.json"), r.join("etc/opencode/opencode.jsonc")]);
         assert_eq!(system_files(r, "freebsd"), Vec::<PathBuf>::new());
         assert_eq!(system_files(r, "windows"), Vec::<PathBuf>::new());
+    }
+
+    /// V§6.2.3 item 2: an empty `OPENCODE_CONFIG_DIR` names no folder, so the list is the list without the variable; a
+    /// set value adds its two files (OC-3 review L1).
+    #[test]
+    fn oc2_preflight_an_empty_opencode_config_dir_adds_no_file() {
+        let (cwd, root) = (Path::new("/w/repo/sub"), Path::new("/sys"));
+        let env = |extra: &[(&str, &str)]| {
+            let mut v = vec![("HOME".into(), "/h".into())];
+            v.extend(extra.iter().map(|(k, x)| ((*k).into(), (*x).into())));
+            Env(v)
+        };
+        let base = files_in(&env(&[]), cwd, root);
+        assert_eq!(files_in(&env(&[("OPENCODE_CONFIG_DIR", "")]), cwd, root), base);
+        let mut with = base.clone();
+        let at = with.len() - system_files(root, std::env::consts::OS).len();
+        with.splice(at..at, [cwd.join("d/opencode.json"), cwd.join("d/opencode.jsonc")]);
+        assert_eq!(files_in(&env(&[("OPENCODE_CONFIG_DIR", "d")]), cwd, root), with);
     }
 
     #[cfg(windows)]
