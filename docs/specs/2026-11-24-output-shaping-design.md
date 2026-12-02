@@ -215,7 +215,7 @@ The printer list is closed. Programs that can print a file but whose main use is
 - **Command.** `tool_input.command` when it is a string; else no command. Only its first 4 KiB is read. A shell-word split (single quotes, double quotes, backslash; it never fails) cuts it into segments, and each segment into pipeline stages at `|`. In a stage, leading `NAME=value` words and the wrappers `env`, `time`, `sudo`, `nice`, `command`, `timeout`, `stdbuf`, `builtin`, `doas`, `busybox`, `setsid`, `flock` are skipped **(operator: `timeout`, `stdbuf`; author: `builtin`, `doas`, `busybox`, `setsid`, `flock`)**. A wrapper is skipped with its options and the argument of each option that takes one (`timeout -s KILL`, `stdbuf -o L`, `doas -u root`, `flock -w 5`); after the options of `timeout`, its duration word is skipped too, and after the options of `flock`, its lock file word. `flock <file> -c <command>` runs `<command>` with `sh -c`, which is looked into as O§7.1 says. `exec` and `nohup` are skipped too, for file printers only: a stage behind them gives no name and no runner. A program word is reduced to its base name.
 - **Command name (stored).** From a closed list: `cargo`, `go`, `pytest`, `python`, `python3`, `uv`, `npm`, `pnpm`, `yarn`, `npx`, `node`, `make`, `just`, `git`, `gh`, `docker`, `kubectl`, `terraform`, `ls`, `find`, `tree`, `du`, `ps`, `cat`, `head`, `tail`, `sed`, `awk`, `grep`, `rg`, `jq`, `curl`. For `git`, `cargo`, `go`, `npm`, `pnpm`, `yarn`, `docker`, `kubectl` and `gh`, the next word is added when it is in that program's built-in subcommand list (for example `git diff`, `cargo test`); the builder writes these lists. The name is taken from the first segment that names a runner (O§7.6); else from the first segment whose first program is in the list; else `other`. So `cargo test || true` records `cargo test`, and `cd crates/x && git diff` records `git diff`. Nothing else of the command is stored (O-C2).
 - **Raw text, shaping on, Claude Code.** `stdout`; when `stderr` is not empty, then a newline if `stdout` is not empty and does not end in one, the line `[stderr]`, and `stderr`. Observed on Claude Code 2.1.332 (PO2, `docs/premises.md`): the Bash `tool_response.stderr` was empty and `stdout` held both streams in order; the split-stream composition above still applies to any input with a non-empty `stderr` **(author)**.
-- **Raw text, shaping on, OpenCode.** The plugin's `output.output` (`crates/zygo-core/src/hook_opencode.rs:42-49`), which holds both streams (premise PO3). Observed on OpenCode 1.18.16 (PO3, `docs/premises.md`): `output.output` holds stdout then stderr, in order.
+- **Raw text, shaping on, OpenCode.** *(Note 2026-12-01, OC-5: on OpenCode 2 the tool is `shell` and the plugin sends `event.result.output.output` as `output.output`; OpenCode 2 design V§6.4.2.)* The plugin's `output.output` (`crates/zygo-core/src/hook_opencode.rs:42-49`), which holds both streams (premise PO3). Observed on OpenCode 1.18.16 (PO3, `docs/premises.md`): `output.output` holds stdout then stderr, in order.
 - **Raw text, shaping off** (`[results] shape = false`, a file printer, or a tool other than Bash): exactly as at `97d8767`: Bash `stdout` only, `stderr` is not read and not changed (`trim.rs:42-47`, `:74`).
 - Only `isImage = false` output is read, as today (`trim.rs:43-45`).
 
@@ -298,6 +298,8 @@ A kind view and the size view cut lines that are not noise. They run only over t
 
 ### 7.8 The view and the marker
 
+*(Note 2026-12-01, OC-5: on OpenCode 2 the plugin puts the view in `event.result.content` and keeps the other keys of `event.result`; OpenCode 2 design V§6.4.5.)*
+
 **(author)**
 
 - When steps 1-4 changed the text and step 5 did not run, the view is the **shaped marker** on the first line, then the shaped text:
@@ -340,6 +342,8 @@ The wait is the open's own busy handler, not SQLite's busy timeout. SQLite's han
 When the store is busy or broken, the hook writes no row, keeps the view, and writes one fixed stderr line. The figures then under-count that view. The bound is a parameter, so a test passes 0 (O§16 item 15).
 
 ### 7.12 OpenCode
+
+*(Note 2026-12-01, OC-5: OpenCode 2 replaces the hook points. The V2 plugin passes `execute.after` to `zygo hook trim` with the text of V§6.4.2 (for `shell`, `event.result.output.output`; an MCP tool, `event.result.output`; else the text parts of `event.result.content`, joined by a line feed; else the empty string), `normalize` maps `shell` to `Bash` with `tool_response.stdout`, and the view replaces `event.result.content` (OpenCode 2 design V§6.4.2, V§6.4.5).)*
 
 The plugin passes `tool.execute.after` to `zygo hook trim` (`opencode-plugin.js:174-182`). `normalize` makes a `PostToolUse` input with `tool_input` from `input.args` (so `command` is there) and `tool_response.stdout` for `bash` (`hook_opencode.rs:42-49`). No change is needed there. The normalized input has no exit code; no shaper needs one, because each runner view reads pass or fail from the summary. A failed OpenCode command still reaches the hook as `tool.execute.after`, so the failures-only view works on OpenCode in each case.
 

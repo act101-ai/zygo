@@ -78,6 +78,16 @@ fn template(p: &str) -> Value {
     serde_json::from_slice(&read(&repo().join(p))).unwrap()
 }
 
+/// The OpenCode 2 `execute.after` payload of a `shell` call, as the V2 plugin sends it to `zygo hook trim` (OpenCode 2
+/// design V§6.4.2), built inline: the command `command` and the output text `text`.
+pub fn v2_shell_after(command: &str, text: &str) -> Value {
+    json!({
+        "input": {"tool": "shell", "sessionID": "ses-2", "callID": "toolu_1", "agent": "build", "args": {"command": command}, "status": "completed"},
+        "output": {"output": text},
+        "cwd": "/r",
+    })
+}
+
 /// A `PostToolUse` or `PostToolUseFailure` hook input in the shape of the case's `agent`,
 /// built from the recorded fixture of that shape with the command and output fields replaced.
 pub fn hook_input(c: &Case) -> Value {

@@ -17,8 +17,8 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     max_version: Some("2.0.0"),
     supported: true,
     status_line: false,
-    // The launcher keeps `permission.edit = "deny"` for the lead until the V2 plugin (P5-35; L§6.9).
-    lead_quick_edit: false,
+    // The V2 plugin runs `role-guard` for the lead's file edits (OpenCode 2 design V§6.4.5 step 3, L§6.9; P5-35).
+    lead_quick_edit: true,
     hook_input: normalize,
     dialect: Dialect::Anthropic,
     request_class_header: None,
@@ -260,6 +260,8 @@ pub(super) fn mcp_tool(server: &str, tool: &str) -> String {
 /// The Claude Code name of an OpenCode tool; any other name is unchanged.
 fn tool_name(t: &str) -> &str {
     match t {
+        "shell" => "Bash",
+        // The 1.x name; OpenCode 2 has no `bash` tool. It stays while the 1.x fixtures are read (OC-5 D49 e).
         "bash" => "Bash",
         "read" => "Read",
         "edit" => "Edit",
@@ -270,10 +272,14 @@ fn tool_name(t: &str) -> &str {
     }
 }
 
-/// `filePath` -> `file_path` and `newString` -> `new_string` when the new name is absent; every other key is copied.
-fn map_args(args: &Map<String, Value>) -> Value {
+/// `filePath`, `newString`, `oldString` and `replaceAll` to their Claude Code keys, and `path` -> `file_path` for the
+/// file-edit tools `edit` and `write` (premise PV3; for `grep` and `glob`, `path` is a folder), each when the new
+/// name is absent; every other key is copied.
+fn map_args(tool: &str, args: &Map<String, Value>) -> Value {
     let mut out = args.clone();
-    for (from, to) in [("filePath", "file_path"), ("newString", "new_string")] {
+    let path = matches!(tool, "edit" | "write").then_some(("path", "file_path"));
+    let keys = [("filePath", "file_path"), ("newString", "new_string"), ("oldString", "old_string"), ("replaceAll", "replace_all")];
+    for (from, to) in keys.into_iter().chain(path) {
         if !args.contains_key(to)
             && let Some(v) = out.remove(from)
         {
@@ -295,14 +301,14 @@ pub(super) fn normalize(v: Value) -> Value {
     match (text, out.and_then(|o| o.get("args")).and_then(Value::as_object)) {
         (None, Some(args)) => {
             o.insert("hook_event_name".into(), json!("PreToolUse"));
-            o.insert("tool_input".into(), map_args(args));
+            o.insert("tool_input".into(), map_args(tool, args));
         }
         (Some(text), _) => {
             o.insert("hook_event_name".into(), json!("PostToolUse"));
             if let Some(a) = v.pointer("/input/args").and_then(Value::as_object) {
-                o.insert("tool_input".into(), map_args(a));
+                o.insert("tool_input".into(), map_args(tool, a));
             }
-            if tool == "bash" {
+            if matches!(tool, "shell" | "bash") {
                 o.insert("tool_response".into(), json!({ "stdout": text }));
             }
         }

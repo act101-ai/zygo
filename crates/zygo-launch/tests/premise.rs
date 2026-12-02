@@ -849,3 +849,43 @@ fn oc2_preflight_keys_are_in_the_pinned_schema() {
         assert_eq!(q7["V2 names in the schema"][k], true, "native {k}");
     }
 }
+
+/// OC-5, acceptance item 16 (V§11 PV3, PV4): the two entries are present and decide the plugin. PV3 `fails`: the
+/// plugin's file-edit list is the tool names of `PV3.tools`, and `normalize` maps each key of each tool to the Claude
+/// Code key that `role-guard` reads. PV4 `holds`: K1 to K3 as written, with the 10 s window `KIND_MS`.
+#[test]
+fn oc2_plugin_pv3_and_pv4_entries_decide_the_plugin() {
+    let result: Value = serde_json::from_str(&fx("opencode-v2/result.json")).unwrap();
+    let (pv3, pv4) = (&result["v_premises"]["PV3"], &result["v_premises"]["PV4"]);
+    assert!(pv3.is_object() && pv4.is_object(), "the PV3 and PV4 entries (OC-1)");
+    let plugin = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/client/opencode/opencode-plugin.js")).unwrap();
+    let tools = pv3["tools"].as_array().expect("PV3.tools");
+    let names: Vec<String> = tools.iter().map(|t| format!("\"{}\"", t["name"].as_str().unwrap())).collect();
+    match pv3["branch"].as_str() {
+        Some("fails") => {
+            assert!(plugin.contains(&format!("const FILE_EDIT = [{}];", names.join(", "))), "{names:?}");
+            let oc = "opencode".parse::<zygo_core::Agent>().unwrap();
+            let claude = |k: &str| match k {
+                "path" | "filePath" => "file_path",
+                "oldString" => "old_string",
+                "newString" => "new_string",
+                "replaceAll" => "replace_all",
+                "content" => "content",
+                other => panic!("PV3 key {other} has no key that role-guard reads"),
+            };
+            for t in tools {
+                let name = t["name"].as_str().unwrap();
+                let keys: Vec<&str> = t["keys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap()).collect();
+                let args: serde_json::Map<String, Value> = keys.iter().map(|k| (k.to_string(), Value::from("v"))).collect();
+                let n = (oc.spec().hook_input)(serde_json::json!({"input": {"tool": name}, "output": {"args": args}}));
+                assert!(matches!(n["tool_name"].as_str(), Some("Edit" | "Write")), "{name}: {}", n["tool_name"]);
+                let got: BTreeSet<&str> = n["tool_input"].as_object().unwrap().keys().map(String::as_str).collect();
+                assert_eq!(got, keys.iter().map(|k| claude(k)).collect::<BTreeSet<_>>(), "{name}");
+            }
+        }
+        Some("holds") => assert!(plugin.contains("const FILE_EDIT = [\"edit\", \"write\"];")),
+        other => panic!("PV3 branch {other:?}"),
+    }
+    assert_eq!(pv4["branch"], "holds", "the plugin has no PV4 `fails` branch");
+    assert!(plugin.contains("const KIND_MS = 10000;"));
+}
