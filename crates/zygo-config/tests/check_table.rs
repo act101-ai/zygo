@@ -1,0 +1,136 @@
+//! The config check table `CONFIG_CHECKS` (feature modules design FM§6.9, acceptance item 22; node FM-16).
+
+use zygo_config::check::{check, check_with, RepositoryLoadout, Severity, CONFIG_CHECKS};
+use zygo_config::Config;
+use zygo_core::module::{declared, order, Contribution};
+use zygo_core::registry::{table_faults, Words};
+
+const WORDS: Words = Words { entry: "config check", table: "CONFIG_CHECKS", set: "the module registry" };
+
+fn rows() -> Vec<&'static str> {
+    CONFIG_CHECKS.iter().map(|c| c.name).collect()
+}
+
+/// A config with one fault in each of the eleven checks; the fault of each check is at the path of its pair.
+const FAULTS: &str = r#"
+[[model]]
+id = "a"
+[model.facts]
+reasoning = "always"
+effort_levels = ["low", "high"]
+context_window = 200000
+max_output_tokens = 64000
+[[model.provider]]
+name = "p"
+base_url = ""
+upstream_model = "u"
+dialects = ["anthropic"]
+key = "env:ZYGO_N3_TEST_KEY"
+[model.provider.flags]
+fast = true
+
+[role.lead]
+model = "nope"
+description = "d"
+prompt = "p"
+
+[server]
+token = "env:"
+
+[statusline]
+style = "plain"
+
+[limits]
+max_members = 0
+lead_edit_lines = 4000000000
+
+[mail]
+host = "BAD HOST"
+
+[[schema_rule]]
+family = "openai"
+severity = "refuse"
+code = ""
+
+[workspace]
+default_loadout = "nope"
+
+[redaction.content]
+replacement = ""
+"#;
+
+/// The check of each fault of [`FAULTS`] and the path of its violation, in `order::CONFIG` order.
+const EXPECTED: [(&str, &str); 11] = [
+    ("catalog", "model[0].provider[0].base_url"),
+    ("server-token", "server.token"),
+    ("roles", "role.lead.model"),
+    ("statusline", "statusline.style"),
+    ("limits-members", "limits.max_members"),
+    ("limits-lead-edit", "limits.lead_edit_lines"),
+    ("mail", "mail.host"),
+    ("schema-rules", "schema_rule[0].code"),
+    ("loadouts", "workspace.default_loadout"),
+    ("provider-flags", "model[0].provider[0].flags.fast"),
+    ("redaction", "redaction.content.replacement"),
+];
+
+fn cfg(text: &str) -> Config {
+    toml::from_str::<Config>(text).unwrap()
+}
+
+#[test] // FM§6.9 "Each table has its `table_faults` test"; HC§6.7 rule 3
+fn checktable_rows_match_the_declared_config_checks() {
+    let declared = declared(Contribution::ConfigCheck);
+    assert_eq!(table_faults(&WORDS, &declared, &rows()), Vec::<String>::new());
+    assert_eq!(rows(), order::CONFIG, "one row for each name of order::CONFIG, in that order");
+    let mut planted = declared.clone();
+    planted.push("planted");
+    assert_eq!(table_faults(&WORDS, &planted, &rows()), ["config check planted: no row in the CONFIG_CHECKS table"]);
+}
+
+#[test] // acceptance item 22: the violations of each check, in order::CONFIG order
+fn checktable_one_fault_in_each_check_gives_the_violations_in_order_config() {
+    let c = cfg(FAULTS);
+    let names: Vec<&str> = EXPECTED.iter().map(|(n, _)| *n).collect();
+    assert_eq!(names, order::CONFIG);
+    let found: Vec<(Severity, String)> = check(&c).into_iter().map(|v| (v.severity, v.path)).collect();
+    let want: Vec<(Severity, String)> =
+        EXPECTED.iter().map(|(n, p)| (if *n == "provider-flags" { Severity::Warning } else { Severity::Error }, p.to_string())).collect();
+    assert_eq!(found, want);
+    for (row, (name, path)) in CONFIG_CHECKS.iter().zip(EXPECTED) {
+        let paths: Vec<String> = (row.run)(&c, RepositoryLoadout::NotAdded).into_iter().map(|v| v.path).collect();
+        assert_eq!((row.name, paths), (name, vec![path.to_string()]));
+    }
+}
+
+#[test] // FM-D16: the check of the `[mail]` table is not of the `mail` module
+fn checktable_mail_off_still_gets_the_mail_violations() {
+    let on = check_with(&cfg("[mail]\nhost = \"BAD HOST\"\n"), RepositoryLoadout::NotAdded);
+    let off = check_with(&cfg("[features]\nmail = false\n[mail]\nhost = \"BAD HOST\"\n"), RepositoryLoadout::NotAdded);
+    assert!(on.iter().any(|v| v.path == "mail.host"), "{on:?}");
+    assert_eq!(off, on);
+}
+
+#[test] // FM§6.9: `check_with` runs the table; it holds no rule block of its own
+fn checktable_check_with_holds_no_rule_block() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/check.rs")).unwrap();
+    let start = src.find("pub fn check_with(").expect("check_with");
+    let body = &src[start..start + src[start..].find("\n}\n").expect("end of check_with")];
+    let marks = [
+        ("catalog", "cfg.catalog"),
+        ("server-token", "cfg.server"),
+        ("roles", "cfg.role"),
+        ("statusline", "cfg.statusline"),
+        ("limits-members", "max_members"),
+        ("limits-lead-edit", "LEAD_EDIT_KEYS"),
+        ("mail", "cfg.mail"),
+        ("schema-rules", "cfg.schema_rule"),
+        ("loadouts", "loadout_violations"),
+        ("provider-flags", "flags.other"),
+        ("redaction", "cfg.redaction"),
+    ];
+    for (name, mark) in marks {
+        assert!(!body.contains(mark), "check_with holds a rule block of {name} ({mark})");
+    }
+    assert!(body.contains("CONFIG_CHECKS"), "check_with does not run CONFIG_CHECKS");
+}
