@@ -147,3 +147,9 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-8: an unknown flag, or a 2.x flag that takes a value but is not a root flag, still takes the next word in the subcommand walk, so `zygo opencode --pure service start`, `-x pair`, `--format service` or `-m service` gets no refusal. Check live how OpenCode 2.4.3 reads these forms, and refuse them if it starts the subcommand (D61 cc).
 - OC-8: `--yolo` with a typed `--auto` gives `--auto` twice; the 2.x handling of a repeated flag is not measured (D61 cc).
 - WS-5: a new slice workspace is checked (AU62) on the `$TMUX` server, not on its own socket; the WS spec says nothing on this case. Decide and add the text (D62 t).
+- SL-12: `plan_status` secret pass uses the config patterns only; a secret that only the act-lite store knows is stored. Option: reuse the mail check `check_with` with the view `repo_root` (D64 u, plan R3).
+- SL-12: `plan_status` `program` gets no secret pass, but a key-shaped value fits its allowed characters (D64 u, plan R4).
+- SL-12: `check_listed_registry_holds_the_fm_6_14_rows` (`crates/zygo-core/tests/conformance.rs:916`) does not pin the A-9.11 text (D64 u, plan R7).
+- SL-12 / SL-17: OpenCode lists `plan_status` with no lead check until SL-17 (D64 u, plan R10).
+- SL-12: `plan_status` stores U+2028 and U+2029; the print escape is not built yet; for SL-13 or the render node (D64 u, plan R13).
+- SL-12: the `tool_build.rs` source test does not refuse `plan::` in a `build_from` body (D64 u, plan R14).
