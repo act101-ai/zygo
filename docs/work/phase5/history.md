@@ -13,6 +13,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | HC-1 | `tools/list` golden files for each client and each session kind (18 files), with the session kind helper | — | DONE | judgment | P5-29; #340, a424e0f6; Acceptance 3 passed, 0 failed |
 | HC-2 | Claude Code hook wiring golden files: member, work units off, not lead, with the launch kind helper | — | DONE | judgment | P5-29; #342, f74577ae; Acceptance 70 passed, 0 failed, 2 ignored |
 | HC-3 | Golden files of the embedded plugin files | — | DONE | judgment | P5-29; #343, f2061e51; Acceptance 3 passed, 0 failed |
+| HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | DONE | judgment | P5-29; #344, a55c53fa; Acceptance 4 passed, 0 failed |
 
 ## Log
 
