@@ -84,6 +84,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | DONE | implementation | P5-38; kept 79b9c72d; Acceptance target-level C1-C13 and review round 1 passed (D71) |
 | SL-6 | Icon set key and colors by slot for both lines; the color value grammar | SL-5 | DONE | judgment | P5-4; kept 898b9fdb; Acceptance target-level C1-C7 and review round 1 passed (D74 j) |
 | OC-11 | Live run of `zygo opencode` on OpenCode 2.4.3 or later, with its record | OC-10 | DONE | implementation | P5-38; kept ad85253a; Acceptance live run 2, T1-T4 and review round 1 passed (D75 k, aa) |
+| UP-6 | Premise PU2: OpenCode 2.x under a zygo launch announces its own updates; its release source | OC-10 | DONE | implementation | P5-32; kept d3e691cb; Acceptance live run 3 verified, T1-T5 and review round 1 passed (D76 v) |
 
 ## Log
 
