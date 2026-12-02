@@ -880,4 +880,17 @@ pub(crate) mod tests {
         remove_user_key(&f, &["statusline", "icons"]).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[user]\r\nx = 1 # c\r\n");
     }
+
+    /// SL-7 review L3: `remove_user_key` moves no comment: the comment of a removed key goes with the key, and the
+    /// comment above the header of a removed table goes with the table.
+    #[test]
+    fn slverb_remove_user_key_takes_the_attached_comments() {
+        let d = TempDir::new().unwrap();
+        let f = d.path().join("config.toml");
+        std::fs::write(&f, "[user]\nx = 1\n# the status line\n[statusline]\n# line 2 off\nline2 = false # why\nicons = \"plain\"\n").unwrap();
+        remove_user_key(&f, &["statusline", "line2"]).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[user]\nx = 1\n# the status line\n[statusline]\nicons = \"plain\"\n");
+        remove_user_key(&f, &["statusline", "icons"]).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[user]\nx = 1\n");
+    }
 }

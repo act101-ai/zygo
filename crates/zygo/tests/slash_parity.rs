@@ -411,25 +411,51 @@ const STATUSLINE_SHOW: &str =
 const STATUSLINE_USAGE: &str =
     "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>]";
 
+/// One place for a `statusline` form with no proxy (SL-7 review M1): a home with an empty user config and, for
+/// `session`, the session folder `S1` with a `view.json`. Returns the home and the session folder.
+fn statusline_arm(session: bool) -> (TempDir, Option<PathBuf>) {
+    let h = home();
+    let dir = session.then(|| {
+        let dir = paths(h.path()).sessions_dir.join("S1");
+        let sd = SessionDir::new(dir.clone());
+        sd.create().unwrap();
+        zygo_core::session_view::SessionView { session: "S1".into(), ..Default::default() }.save(&sd).unwrap();
+        dir
+    });
+    (h, dir)
+}
+
+/// The environment of a `statusline` arm: the session `S1` in `dir`, or no session.
+fn statusline_env(dir: &Option<PathBuf>) -> Env<'_> {
+    dir.as_deref().map_or_else(Env::default, |d| in_s("S1", d))
+}
+
+/// The files that a `statusline` form can change: user config and `overrides.json`.
+fn statusline_files(h: &Path, dir: Option<&PathBuf>) -> (String, Option<Vec<u8>>) {
+    (std::fs::read_to_string(h.join("config.toml")).unwrap(), dir.and_then(|d| std::fs::read(d.join("overrides.json")).ok()))
+}
+
 /// SL§13 item 16, the slash form: each form gives the same reply and the same files (`overrides.json`, user config)
-/// as the command, in a session with and without `--save` and outside one. Not ignored: no form calls the proxy, git
-/// or a workspace, and the reply comes before any hook bound.
+/// as the command, in a session with and without `--save` and outside one; the command gives the exit code of the
+/// row. Not ignored: no form calls the proxy, git or a workspace, so each arm is a session folder with no proxy.
 #[test]
 fn slverb_slash_and_cli_same_reply_and_files() {
-    for (session, line, want) in [
-        (true, "statusline line1 work,worktree model", "statusline line1 set for this session"),
-        (true, "statusline drop model bar --save", "statusline drop set for this session; saved to user config"),
-        (true, "statusline icons nerd", "statusline icons set for this session"),
-        (true, "statusline line2 off", "statusline line2 set for this session"),
-        (true, "statusline color ctx default", "statusline color ctx set for this session"),
-        (true, "statusline color ctx reset --save", "statusline color ctx reset for this session; saved to user config"),
-        (false, "statusline line1 model --save", "statusline line1 saved to user config"),
-        (true, "statusline icons fancy", "zygo statusline: expected auto, nerd or plain"),
+    for (session, line, code, want) in [
+        (true, "statusline line1 work,worktree model", 0, "statusline line1 set for this session"),
+        (true, "statusline drop model bar --save", 0, "statusline drop set for this session; saved to user config"),
+        (true, "statusline icons nerd", 0, "statusline icons set for this session"),
+        (true, "statusline line2 off", 0, "statusline line2 set for this session"),
+        (true, "statusline color ctx default", 0, "statusline color ctx set for this session"),
+        (true, "statusline color ctx reset --save", 0, "statusline color ctx reset for this session; saved to user config"),
+        (false, "statusline line1 model --save", 0, "statusline line1 saved to user config"),
+        (true, "statusline icons fancy", 2, "zygo statusline: expected auto, nerd or plain"),
     ] {
-        let (a, b) = (Arm::new(session, "", None), Arm::new(session, "", None));
-        assert_eq!(a.slash(line), want, "{line}");
-        assert_eq!(b.reply(false, line).1, want, "{line}");
-        assert_eq!(a.effect(), b.effect(), "{line}");
+        let ((ha, da), (hb, db)) = (statusline_arm(session), statusline_arm(session));
+        assert_eq!(slash_reply(ha.path(), &statusline_env(&da),&format!("/zygo:{line}")), want, "{line}");
+        let (c, out, err) = zygo(hb.path(), &line.split_whitespace().collect::<Vec<_>>(), &statusline_env(&db),b"");
+        let reply = if c == 0 { out } else { err };
+        assert_eq!((c, reply.as_str()), (code, format!("{want}\n").as_str()), "{line}");
+        assert_eq!(statusline_files(ha.path(), da.as_ref()), statusline_files(hb.path(), db.as_ref()), "{line}");
     }
 }
 

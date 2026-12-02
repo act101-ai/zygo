@@ -118,6 +118,11 @@ fn parse(first: &str, rest: &[String]) -> anyhow::Result<(String, StatuslineChan
     let bad = |f: Fault| anyhow::Error::from(UsageError(format!("zygo statusline: {}", f.reason)));
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     let reset = rest == ["reset"];
+    // `reset` takes no word after it: for `color` after the slot, for each other form after the key.
+    let after_key = if first == "color" { rest.get(1..).unwrap_or_default() } else { rest.as_slice() };
+    if after_key.len() > 1 && after_key[0] == "reset" {
+        return Err(usage());
+    }
     let (key, change) = match (first, rest.as_slice()) {
         ("line1", _) if reset => ("line1".to_string(), StatuslineChange::Line1(None)),
         ("line1", args) => {
@@ -341,7 +346,18 @@ mod tests {
         let d = TempDir::new().unwrap();
         let dir = sd(d.path());
         let c = ctx(d.path(), Some(&dir));
-        for a in [&["wide"][..], &["icons"], &["icons", "plain", "nerd"], &["line2"], &["line2", "maybe"], &["color"], &["color", "ctx"]] {
+        let forms = [
+            &["wide"][..],
+            &["icons"],
+            &["icons", "plain", "nerd"],
+            &["line2"],
+            &["line2", "maybe"],
+            &["color"],
+            &["color", "ctx"],
+            &["line1", "reset", "model"],
+            &["color", "ctx", "reset", "x"],
+        ];
+        for a in forms {
             assert_eq!(usage_text(run(&c, &v(a))), USAGE, "{a:?}");
         }
         assert!(!dir.join("overrides.json").exists());
@@ -380,6 +396,28 @@ mod tests {
         let out = run(&ctx(d.path(), None), &[]).unwrap();
         assert_eq!(out.lines().next(), Some("statusline: icons ignored: expected auto, nerd or plain"), "{out}");
         assert!(out.lines().any(|l| l == "line2: off (user config)") && out.lines().any(|l| l == "icons: auto (default)"), "{out}");
+        // SL-7 review M2 (R8): `--save` with no argument prints the same lines and writes nothing, in a session and
+        // outside one.
+        let files = || (std::fs::read(d.path().join("config.toml")).unwrap(), std::fs::read(s.overrides_json()).unwrap());
+        let before = files();
+        for at in [Some(&dir), None] {
+            let plain = run(&ctx(d.path(), at.map(|p| p.as_path())), &[]).unwrap();
+            let saved = VerbCtx { save: true, ..ctx(d.path(), at.map(|p| p.as_path())) };
+            assert_eq!(run(&saved, &[]).unwrap(), plain, "{at:?}");
+        }
+        assert_eq!(files(), before);
+    }
+
+    /// SL-7 review L2 (D78 z, R9): bare `drop` sets the empty drop order, in the session and with `--save` in user
+    /// config.
+    #[test]
+    fn slverb_bare_drop_sets_the_empty_list() {
+        let d = TempDir::new().unwrap();
+        let dir = sd(d.path());
+        let c = VerbCtx { save: true, ..ctx(d.path(), Some(&dir)) };
+        assert_eq!(said(&c, "drop").unwrap(), "statusline drop set for this session; saved to user config");
+        assert_eq!(session(&dir).drop, Some(vec![]));
+        assert_eq!(std::fs::read_to_string(d.path().join("config.toml")).unwrap(), "[statusline]\ndrop = []\n");
     }
 
     /// SL§13 item 18, the read of the hook (`zygo_hooks::statusline::settings`): after the verb, the session value wins
@@ -395,7 +433,10 @@ mod tests {
         let launch =
             serde_json::json!({ "line1": [["work"]], "drop": ["work"], "icons": "nerd", "line2": true, "colors": { "ctx": "dim", "model": "cyan" } });
         let view = SessionView { session: "S1".into(), statusline: Some(launch), ..Default::default() };
+        view.save(&SessionDir::new(dir.clone())).unwrap();
         let s = zygo_hooks::statusline::settings(&Overrides::load(&SessionDir::new(dir)), Some(&view));
+        // SL-7 review L5: the verb's read of the layers agrees with the hook's.
+        assert_eq!(in_effect(&c, None), (s.clone(), vec![]));
         assert_eq!((s.line1, s.drop, s.icons, s.line2), (Some(vec![v(&["model"])]), Some(v(&["model"])), Some(Icons::Plain), Some(false)));
         assert_eq!((s.colors["ctx"], s.colors["model"]), (Color::parse("red").unwrap(), Color::parse("cyan").unwrap()));
     }

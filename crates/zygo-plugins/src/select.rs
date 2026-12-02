@@ -224,6 +224,8 @@ pub fn set_user_key(config_file: &Path, path: &[&str], v: impl Into<toml_edit::V
 
 /// Removes the key at `path` from the user config by the file rules of [`set_user_key`]; each parent table on the path
 /// that the removal leaves empty is removed too, deepest first. A missing parent or a missing key changes nothing.
+/// A comment attached to the removed key (the lines above it and the text after it on its line) goes with it, and a
+/// comment above the header of a removed table goes with that table; no comment is moved.
 pub fn remove_user_key(config_file: &Path, path: &[&str]) -> anyhow::Result<()> {
     let (last, parents) = path.split_last().ok_or_else(|| anyhow!("user config: empty key"))?;
     edit_user_config(config_file, |doc| {
