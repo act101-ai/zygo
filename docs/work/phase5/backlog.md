@@ -167,3 +167,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - UP-6 (D76 t): the verdict code of `run-PU2.sh` is a copy of `run-PU1.sh`; a shared helper.
 - SL-10 (D79 v): the SL spec `docs/specs/2026-11-21-statusline-hud-design.md` cites `data.rs:203-218`; SL-10 moves those lines; for the spec owner.
 - UP-6: the owner's `opencode serve --service` writes to the real `~/.local/share/opencode` during a run, so a `find -newer` check of that folder gives false positives; check the run's own log lines there in place of the time stamps.
+- SL-10 review L2 (for SL-14): the plan worker starts after the status fetch (`crates/zygo-hooks/src/statusline/data.rs:880-886`); a hanging proxy with an old status part takes all of `left(work_end)`, so that run has no plan (at most once in 30 s). Option: when the git part comes from the cache, start the plan worker with the other workers.
