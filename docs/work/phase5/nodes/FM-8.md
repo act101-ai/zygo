@@ -24,3 +24,7 @@ Premise outcomes:
 - [x] 3. New test `module_hooks_a_row_that_names_no_declared_hook_is_a_fault`: the rows and `planted-row` give `["hook row planted-row: no hook of the declared hooks has this id"]`.
 - [x] 4. Revert proofs: with no planted name, each new test fails (`left: []`); with `work` removed from the rows and `planted-row` added, `module_hooks_equal_the_hook_table` fails with the two fault texts. Restored after each.
 - [x] 5. Acceptance: all pass; `cargo fmt --all --check` exit 0.
+
+## Test logic edits
+
+- literals crates/zygo/tests/module_registry.rs: +"hook planted-hook: no row in the hook table" x1, +"hook row planted-row: no hook of the declared hooks has this id" x1, +"planted-hook" x1, +"planted-row" x1, +"the declared hooks" x1, -"the module registry" x1 — FM-8 (Acceptance): the set word of the hook table check is `the declared hooks` (HC§6.7 rule 3), in place of `the module registry` (the verb test keeps its own); the other literals are the two new planted tests and their HC§6.7 fault texts
