@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| UP-8 | The client update notice and the ungraded notice on each surface; A-22.2 and A-22.3 graded | SL-8, SL-15, SL-18 | TODO | implementation | P5-32 |
 | PS-3 | Output style selection: `[plugins] output_style` and the profile key, the default style of `act101:structured-dialog` (on by default by one constant of the selection; one approval), the style name of PS-D10 (short and long form) in one file, premise PP1, `outputStyle` of the session, the not-applied lines for both clients, `zygo doctor`, `zygo config check`, criterion A-11.3; base-spec §11.1, §15.2, §15.3, item 40b; `docs/install.md` | UP-8 | TODO | implementation | P5-45 |
 | HC-13 | Report `zygo usage --modules`; base-spec text for §10.7 and §14 | PS-3, HC-11, HC-12 | TODO | implementation | P5-27 |
 | FM-22 | Multiplexer factory: `mux::open` and the alias `Mux` are the one construction site | WS-6, PS-3 | TODO | implementation | P5-26 |
@@ -185,3 +184,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PS-2 (D89 R3-R6): the forced check is now wider than PS§5 states (no closing `---` tests every line; a quoted key with `\` is forced; only `false` with at most one pair of quotes is not forced); PS§5 text for the spec owner.
 - PS-2: revert proofs RP1 and RP3 of the plan did not fail on the first run (RP3 changed a read-only list, not the write filter); a plan's revert proof must change the code that writes the output under test.
 - SL-18 (D90 R8): `docs/specs/2026-11-21-statusline-hud-design.md:47` says OpenCode "meets A-9"; after SL-18 the OpenCode A-9 cell is partial (A-9.10 not met); for FM-32.
+- SL-18 review L1: the Claude Code A-9.10 grade (`docs/conformance/claude-code.toml:290-293`) cites no test that shows `icons` in `view.json` reaches the hook `Settings.icons`; add `slcolor_read_takes_icons_and_each_valid_slot` (`crates/zygo-core/tests/statusline_settings.rs:283`) to the evidence.

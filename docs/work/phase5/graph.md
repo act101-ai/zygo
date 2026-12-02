@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| WS-6 | The cgroup check of a workspace with a slice: after the start, and at each `up` on a live session | WS-5 | DONE | judgment | P5-43; kept 5bdf1394; Acceptance target-level up_slice, down/up/mux and review round 1 runs passed (D65 h) |
 | FM-24 | Module `workspace`: hook, verbs, doctor checks and config checks leave `base` | SL-12 | DONE | implementation | P5-28; kept 3a1df515; Acceptance target-level C1-C11 and review round 1 run passed (D66 k) |
 | SL-4 | Premise PS2: the row count changes between refreshes; the live script part; the latch only on "false" | UP-5, SL-3 | DONE | implementation | P5-2; kept 455f21ba; Acceptance target-level C1-C8, live SL-PS2 verified, review round 1 runs passed (D67 g) |
 | SL-13 | Verb `zygo plan`: show, `report`, `clear`; the `plan:` and `report:` lines | FM-24 | DONE | judgment | P5-7; kept a8650299; Acceptance target-level C1-C8 and review round 1 runs passed (D68 n) |
@@ -302,7 +301,8 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | SL-16 | The plan lines of `zygo status` | SL-13 | DONE | implementation | P5-9; kept 36df82ff; Acceptance target-level C1-C6 and review rounds 1-2 runs passed (D72 h, n) |
 | FM-25 | Module `lead_edit`: `role-guard` hook, guard `lead`, verb and config check leave `base` | FM-17, SL-13 | DONE | implementation | P5-28; kept ac8abcb0; Acceptance target-level C1-C10 passed (D73 h); the review found no code defect |
 | OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | DONE | judgment | P5-38; kept f6f140b2; Acceptance target-level R1-R5, C1-C13, W and review round 1 run passed (D69 j) |
-| SL-18 | Conformance: criteria A-9.8 to A-9.10 and their grades; §8.1 and K§6.2.2 text | SL-17, PS-2, SL-14 | IN-PROGRESS | mechanical | P5-9; .worktrees/phase5/SL-18; phase-5--SL-18 |
+| SL-18 | Conformance: criteria A-9.8 to A-9.10 and their grades; §8.1 and K§6.2.2 text | SL-17, PS-2, SL-14 | DONE | mechanical | P5-9; kept c4be7faa; Acceptance C1 1, C2-C3 write run, C4 conformance 137 passed; RP1-RP4; review round 1 no fix (D90) |
+| UP-8 | The client update notice and the ungraded notice on each surface; A-22.2 and A-22.3 graded | SL-8, SL-15, SL-18 | IN-PROGRESS | implementation | P5-32; .worktrees/phase5/UP-8; phase-5--UP-8 |
 
 ## Log
 
