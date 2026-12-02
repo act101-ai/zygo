@@ -44,7 +44,7 @@ fn paths_of(base: &Path) -> Paths {
     }
 }
 
-/// One `collect` in the working folder of this process, with stdin `{}` and a deadline of 5 s. It prints the plan,
+/// One `collect` in the working folder of this process, with stdin `{}` and a deadline of 3 s. It prints the plan,
 /// the other fields of `HudData`, and whether the call returned before the deadline.
 #[test]
 #[ignore = "a child process of the planhud_ tests; it runs only with ZYGO_TEST_PLANHUD_SESSION"]
@@ -52,7 +52,7 @@ fn hud_child() {
     let Some(session) = std::env::var_os(CHILD_VAR) else { return };
     let dir = PathBuf::from(session);
     let paths = paths_of(dir.parent().unwrap().parent().unwrap());
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(3);
     let d = collect(Box::new(Cursor::new(b"{}".to_vec())), &dir, &paths, &|k| std::env::var_os(k), deadline, &|_, _| false);
     let in_time = Instant::now() < deadline;
     println!("\n@@plan={:?}", d.plan);
@@ -91,8 +91,8 @@ fn child(t: &Path, session: &Path, cwd: &Path, now: u64, vars: &[(&str, &str)], 
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     c.env(CHILD_VAR, session)
         .env("ZYGO_TEST_NOW", now.to_string())
-        .env("ZYGO_TEST_GIT_BUDGET_MS", "3000")
-        .env("ZYGO_TEST_PLAN_BUDGET_MS", "3000")
+        .env("ZYGO_TEST_GIT_BUDGET_MS", "2000")
+        .env("ZYGO_TEST_PLAN_BUDGET_MS", "2000")
         .env("GIT_CEILING_DIRECTORIES", t.canonicalize().unwrap())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", null);
@@ -329,7 +329,7 @@ fn planhud_delay_seam_gives_no_plan() {
 
     graph(&m, "fx", "F-1");
     assert_eq!(child(t.path(), &session(t.path(), "b"), &m, T, &[], None).plan, some(expect(&m, "fx")));
-    let run = child(t.path(), &session(t.path(), "c"), &m, T, &[("ZYGO_TEST_PLAN_DELAY_MS", "3000")], None);
+    let run = child(t.path(), &session(t.path(), "c"), &m, T, &[("ZYGO_TEST_PLAN_DELAY_MS", "2000")], None);
     assert_eq!(run.plan, "None");
     assert_eq!(run.rest, base.rest);
 }

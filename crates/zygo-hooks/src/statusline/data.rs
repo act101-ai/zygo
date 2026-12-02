@@ -736,6 +736,11 @@ fn plan_until(start: Instant, work_end: Instant, budget: Duration, delay: Option
     Some(delay.map_or(until, |d| until.checked_sub(d).filter(|u| *u > start).unwrap_or(start)))
 }
 
+/// The budget of the plan read: `BUDGET` (SL§6.6 "Bounds"), or the seam `ZYGO_TEST_PLAN_BUDGET_MS` when it is set.
+fn plan_budget(seams: &Seams) -> Duration {
+    seams.plan_budget.unwrap_or(BUDGET)
+}
+
 /// A variable that is set and not empty.
 fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
     env(key).filter(|v| !v.is_empty()).map(|v| v.to_string_lossy().into_owned())
@@ -879,7 +884,7 @@ pub fn collect(
     let git = git_new.clone().or_else(|| cache.git.clone().filter(|g| g.cwd == cwd_key)).unwrap_or_default();
     // The plan (SL§6.6): no git process; the root is the parent of this render's `common_dir` named `.git`.
     let plan_run = git.common_dir.as_deref().and_then(|c| root_of(Path::new(c))).and_then(|root| {
-        let until = plan_until(Instant::now(), work_end, seams.plan_budget.unwrap_or(BUDGET), seams.plan_delay)?;
+        let until = plan_until(Instant::now(), work_end, plan_budget(&seams), seams.plan_delay)?;
         let work = var(env, "ZYGO_WORK");
         Some((worker("plan", move || select(&root, None, work.as_deref(), until)), until))
     });
@@ -969,6 +974,13 @@ mod tests {
 
     fn view() -> SessionView {
         SessionView { session: "S1".into(), agent: agent(), ..Default::default() }
+    }
+
+    /// SL§6.6 "Bounds", D79 o: the plan read's budget is `BUDGET`; the seam `ZYGO_TEST_PLAN_BUDGET_MS` replaces it.
+    #[test]
+    fn planhud_budget_is_the_default_or_the_seam() {
+        assert_eq!(plan_budget(&Seams::default()), BUDGET);
+        assert_eq!(plan_budget(&Seams { plan_budget: Some(GIT_BUDGET), ..Default::default() }), GIT_BUDGET);
     }
 
     /// SL§6.6 "Bounds", D79: the plan read gets its budget, or the time left before the work end when that is less;
