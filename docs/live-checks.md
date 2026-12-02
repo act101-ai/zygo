@@ -88,14 +88,18 @@ Node LIV-1; `docs/specs/2026-11-21-statusline-hud-design.md` H§12. From the che
 ```sh
 cargo build -p zygo --features test-hooks
 sh scripts/premises/live-hud.sh --zygo target/debug/zygo
+# only part SL-PS2 (status line design SL§11; no stored login, no Claude Code login needed):
+sh scripts/premises/live-hud.sh --zygo target/debug/zygo --only SL-PS2
 ```
 
-- The build needs the `test-hooks` feature: the script uses the seams `ZYGO_TEST_HUD_DUMP`, `ZYGO_TEST_FETCH_DELAY_MS` and `ZYGO_TEST_REFRESH_INTERVAL`. `sh scripts/premises/live-hud.sh --selfcheck` tests the script's analyzer with no agent.
-- It prints one `LIVE <id> verified|failed (agent <version>): …` line for each of PH1, PH2, PH3, PH4, PH5, PH9, PH12 and C7, writes `fixtures/claude-code/hud/p-hud-1-*` and exits 0. A failed line does not change the exit status.
+- The build needs the `test-hooks` feature: the script uses the seams `ZYGO_TEST_HUD_DUMP`, `ZYGO_TEST_FETCH_DELAY_MS`, `ZYGO_TEST_REFRESH_INTERVAL`, `ZYGO_TEST_LINE2` (the content of line 2) and `ZYGO_TEST_LINE2_EVERY` (`ZYGO_TEST_LINE2` gives its content only on each n-th run of the hook in one session directory; the count is the file `statusline.line2-runs` of that directory). `sh scripts/premises/live-hud.sh --selfcheck` tests the script's analyzer with no agent.
+- It prints one `LIVE <id> verified|failed (agent <version>): …` line for each of PH1, PH2, PH3, PH4, PH5, PH9, PH12, C7 and SL-PS2, writes `fixtures/claude-code/hud/p-hud-1-*` and exits 0. The `--only SL-PS2` form prints the SL-PS2 line only and writes only `p-hud-1-sl-ps2.json`; the other fixtures stay. A failed line does not change the exit status.
 - Parts PH1 to PH12 run `zygo claude --passthrough` four times on the stored login: three sessions in a private tmux server (`tmux -L zygo-hud-<pid>`, no tmux config file, 200 x 50; one of them is then made 70 and 19 columns wide) and one on a pseudo-terminal of 100 columns. They use the real `HOME` and the caller's `CLAUDE_CONFIG_DIR`. The cwd is a linked git worktree in the scratch folder. The script answers the folder trust question of Claude Code with yes. Claude Code 2.1.330 keeps the answer as a `projects` entry for the main repository of that worktree (`<scratch>/live-<pid>/hud/repo`) in its `.claude.json`, a transcript folder for the worktree path and a `memory` folder for the repository path under `<config dir>/projects/`; the script does not delete them. zygo keeps the usage rows.
 - Spend: one short answer on the login (`Reply with the single word ready. Use no tool.`), and Claude Code's own start requests in the four sessions. No tool runs with a permission of the script (no `--yolo`).
+- PH2 and C7 get line 2 from `ZYGO_TEST_LINE2` (the `verbose` style is removed, status line design SL§6.2). The fixture name `p-hud-1-verbose-200.txt` stays.
 - Part C7 runs on the mock upstream with a temporary `HOME`, as P-N28-1: a passthrough request cannot be recorded.
-- Bounds: 60 s for each session start, 120 s for the answer, 20 s for each width change, 45 s of process samples, 90 s for the mock request, 10 s for each session end. A bound that passes gives `failed` with the reason for the ids of that part; the script goes on.
+- Part SL-PS2 runs on the mock upstream with a temporary `HOME` and the stub key of the mock: it uses no stored login. `refreshInterval` is 2 s, `ZYGO_TEST_LINE2=ps2-line`, `ZYGO_TEST_LINE2_EVERY=2`. For 30 s it reads the run count and the plain pane every 0.2 s. A sample is judged when the count is the same from 0.6 s before to 0.2 s after it; line 2 is expected when the count is even. Classes: `shown` (verified), `lost`, `left` (a row from the refresh before), `doubled`, `misplaced` (failed), `none` (failed "not observed"; recorded as not run, D67 l).
+- Bounds: 60 s for each session start, 120 s for the answer, 20 s for each width change, 45 s of process samples, 90 s for the mock request, 10 s for each session end; for SL-PS2, 60 s for the start and 30 s of samples. A bound that passes gives `failed` with the reason for the ids of that part; the script goes on.
 - The traps end the private tmux server, the pseudo-terminal session, the mock and the background processes, and remove the scratch tree.
 
 ## PRB-1 (status line probe)

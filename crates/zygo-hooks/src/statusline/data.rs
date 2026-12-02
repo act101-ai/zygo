@@ -574,6 +574,10 @@ struct Seams {
     /// `ZYGO_TEST_LINE2`: the content of line 2 (SL§6.2), the one source of line 2 content until SL-14.
     #[cfg(feature = "test-hooks")]
     test_line2: Option<String>,
+    /// `ZYGO_TEST_LINE2_EVERY`: `ZYGO_TEST_LINE2` gives its text only on each n-th run in one session directory
+    /// (premise SL-PS2, SL§11; D67 a). A whole number of 2 or more; any other value, or an empty one, is ignored.
+    #[cfg(feature = "test-hooks")]
+    line2_every: Option<u64>,
 }
 
 impl Seams {
@@ -591,6 +595,7 @@ impl Seams {
             git_budget: millis("ZYGO_TEST_GIT_BUDGET_MS"),
             dump: set("ZYGO_TEST_HUD_DUMP").map(PathBuf::from),
             test_line2: set("ZYGO_TEST_LINE2").map(|v| v.to_string_lossy().into_owned()),
+            line2_every: number("ZYGO_TEST_LINE2_EVERY").filter(|n| *n >= 2),
         }
     }
 
@@ -598,6 +603,33 @@ impl Seams {
     fn read(_env: &dyn Fn(&str) -> Option<OsString>) -> Seams {
         Seams::default()
     }
+}
+
+/// The run count of the seam `ZYGO_TEST_LINE2_EVERY`, in the session directory: a decimal number, the hook runs
+/// that read both seams so far (premise SL-PS2).
+#[cfg(feature = "test-hooks")]
+pub const LINE2_RUNS_FILE: &str = "statusline.line2-runs";
+
+/// The line 2 content of this run from the seams `ZYGO_TEST_LINE2` and `ZYGO_TEST_LINE2_EVERY` (premise SL-PS2):
+/// the testable form of the step that `collect` takes. Each call with both seams set is one run of the count.
+#[cfg(feature = "test-hooks")]
+pub fn line2_seam(env: &dyn Fn(&str) -> Option<OsString>, session_dir: &Path) -> Option<String> {
+    let seams = Seams::read(env);
+    nth_run(seams.test_line2, seams.line2_every, session_dir)
+}
+
+/// `text` on each `every`-th run (run k, k from 1, when `k % every == 0`); `text` on each run without `every`. The
+/// count is `LINE2_RUNS_FILE` of `session_dir`, a missing or bad file counts as 0. It is a read, then a write: two
+/// overlapping runs can lose one step (a test seam; D67 a).
+#[cfg(feature = "test-hooks")]
+fn nth_run(text: Option<String>, every: Option<u64>, session_dir: &Path) -> Option<String> {
+    let text = text?;
+    let Some(every) = every else { return Some(text) };
+    let path = session_dir.join(LINE2_RUNS_FILE);
+    let count = std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
+    let k = count.saturating_add(1);
+    write_atomic(&path, k.to_string().as_bytes());
+    (k % every == 0).then_some(text)
 }
 
 /// The environment variables of H§7 that `dump` records (P-HUD-1). `TERM_PROGRAM` is read by no HUD rule since AU2
@@ -850,7 +882,7 @@ pub fn collect(
         team_host: var(env, "ZYGO_URL").and_then(|u| zygo_proxy::Url::parse(&u).ok()?.host_str().map(str::to_string)),
         update,
         #[cfg(feature = "test-hooks")]
-        test_line2: seams.test_line2,
+        test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
     }
 }
 
