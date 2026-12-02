@@ -1329,7 +1329,7 @@ class OutsideReads(unittest.TestCase):
         reads = dict(scope.conformance_reads(self.root))
         with open(os.path.join(self.root, list), "rb") as fh:
             files = [e["file"] for e in tomllib.load(fh)["exception"]]
-        self.assertEqual(len(files), 10)  # 11 until D44 removed the help.rs site (FM-12)
+        self.assertEqual(len(files), 9)  # 11 until D44 removed the help.rs site (FM-12), 10 until FM-13 removed cmd/mod.rs
         for f in files:
             self.assertTrue(any(scope.under(f, p) and c == ("zygo-core",) for p, c in reads.items()), f)
 
