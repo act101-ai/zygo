@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | TODO | judgment | P5-37 |
 | FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | TODO | judgment | P5-28 |
 | FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | TODO | implementation | P5-28 |
 | OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | TODO | implementation | P5-34 |

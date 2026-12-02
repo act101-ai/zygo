@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-20 | Proxy stage registry `STAGES`, with the stage order test | — | DONE | judgment | P5-24; #354, c70766c4; Acceptance 678 passed, 0 failed |
 | FM-21 | Dialect translator registry `TRANSLATORS` | — | DONE | implementation | P5-24; #355, 90d79486; Acceptance 678 passed, 0 failed |
 | NP-1 | Navigation follows the delivered navigation plugin: `NAV_PLUGINS`, `navigation_plugin` in the delivery and in the view, the sentence with the plugin name, the navigation call of an `act101` server; base-spec §8.6, §10.5, §15.4, O12, item 19a | EN-1 | DONE | implementation | P5-44; #356, af0a8bec; Acceptance scripts/accept/NP-1.sh exit 0 |
 | EN-2 | Premise EN1 and the live check of enlistment: measurement and records | WS-3 | DONE | implementation | P5-40; #357, af5fc4ff; Acceptance scripts/accept/EN-2.sh ok |
@@ -300,11 +299,12 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-11 | `VerbSpec` holds the slash data (`slash_args`, `slash_body`, `shell_fallback`, `raw_args`); the side lists are removed | HC-3, LQ-2 | DONE | implementation | P5-17; #374, d222cecd; Acceptance 0 failed, 8 verbspec_ passed |
 | FM-27 | Feature `results`: the trim hook reads the toggle through `Toggles` | HC-7 | DONE | implementation | P5-28; #375, 401b3ed5; Acceptance 1382 passed, 0 failed; trim_toggle 10 passed |
 | HC-9 | Module boundary scanner, exception list, shared scan helper, pinned `Module` doc blocks | OC-1, HC-8 | DONE | implementation | P5-29; #376, 6287ca88; Acceptance module_boundary 15, client_boundary 28, conformance 126, agent_doc_pairs 16 passed |
-| OC-2 | Native inline config (`providers`, `policies`, `agents`, `mcp.servers`, `commands`) and the edit deny rule | OC-1, NP-2 | IN-PROGRESS | judgment | P5-37; .worktrees/phase5/OC-2; phase-5--OC-2 |
+| OC-2 | Native inline config (`providers`, `policies`, `agents`, `mcp.servers`, `commands`) and the edit deny rule | OC-1, NP-2 | DONE | judgment | P5-37; #379, 861ed15a; Acceptance 11 oc2_config passed, 0 failed |
 | FM-1 | A toggle is read and written by its key: `toggle` and `set_toggle` of `Features`, `SessionView`, `Overrides`; the widened toggle test | HC-7, UP-3 | DONE | judgment | P5-19, P5-11; #377, 8ba92394; Acceptance 0 failed, module_toggles 11 passed |
 | FM-6 | The Responses parse of `compact` reads the constant of the registry | HC-8 | DONE | mechanical | P5-13; #378, c38c42cc; Acceptance 684 passed, 0 failed |
 | FM-3 | Declaration types and declarations of each kind in `zygo_core::module`: `ToolDecl`, `HookCall`, `VerbDecl`, `SentenceDecl`, `GuardDecl`, `HookDecl.capability`, four order lists, `gate_of`, `tool_decl` | HC-8, FM-1 | IN-PROGRESS | judgment | P5-10, P5-16, P5-17, P5-18, P5-20, P5-21; .worktrees/phase5/FM-3; phase-5--FM-3 |
 | FM-12 | `Verb.now`: the `now:` text of `zygo help` comes from the verb row, with the toggle read through `Toggles` | HC-4, LQ-2, FM-1 | IN-PROGRESS | implementation | P5-17, P5-28; .worktrees/phase5/FM-12; phase-5--FM-12 |
+| OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | IN-PROGRESS | judgment | P5-37; .worktrees/phase5/OC-3; phase-5--OC-3 |
 
 ## Log
 
