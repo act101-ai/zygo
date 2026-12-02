@@ -116,6 +116,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
         agents: vec![],
         commands: vec![],
         mcp: vec![],
+        styles: vec![],
     };
     LaunchCtx {
         agent: "claude-code".parse::<Agent>().unwrap(),

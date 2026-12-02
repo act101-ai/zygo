@@ -17,6 +17,7 @@ use crate::approve::is_approved_in;
 use crate::embedded;
 use crate::select::{PluginId, Selection, NAV_PLUGINS};
 use crate::store::{self, ManifestState, StoreLock, StoreState, StoredEntry};
+use crate::style::{self, Style};
 
 pub(crate) const BUSY: &str = "store lock busy";
 const MANIFEST_INVALID: &str = "store manifest is invalid; run zygo plugins sync";
@@ -34,6 +35,8 @@ pub struct SnapshotPlugin {
     pub agents: Vec<String>,
     pub commands: Vec<String>,
     pub mcp: Vec<String>,
+    /// PS§6.5: the styles of the store entry; a forced one is listed and not written to the session.
+    pub styles: Vec<Style>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -320,13 +323,16 @@ pub fn snapshot(session_dir: &Path, agent: Agent, sel: &Selection) -> anyhow::Re
     snapshot_in(&Paths::from_env(), session_dir, agent, sel, path.as_deref(), Instant::now() + crate::sync::TOTAL)
 }
 
-/// One delivered plugin into the session at `dest`: every manifest file from the store (`read_verified`), the
-/// `.mcp.json` last and without the servers whose command is missing. `Err(true)` = the store copy, `Err(false)` =
-/// the session write.
-fn write_plugin(paths: &Paths, p: &DeliveredPlugin, dest: &Path, search_path: Option<&OsStr>) -> Result<Filtered, bool> {
+/// One delivered plugin into the session at `dest`: every manifest file from the store (`read_verified`) except
+/// the files in `skip` (PS§6.5: the forced style files), the `.mcp.json` last and without the servers whose command
+/// is missing. `Err(true)` = the store copy, `Err(false)` = the session write.
+fn write_plugin(paths: &Paths, p: &DeliveredPlugin, dest: &Path, search_path: Option<&OsStr>, skip: &BTreeSet<String>) -> Result<Filtered, bool> {
     std::fs::create_dir(dest).map_err(|_| false)?;
     let mut mcp = None;
     for (rel, fe) in &p.entry.files {
+        if skip.contains(rel) {
+            continue;
+        }
         let bytes = store::read_verified(&paths.plugin_store, &p.entry, rel).map_err(|_| true)?;
         if rel == MCP {
             mcp = Some((bytes, fe.exec));
@@ -372,6 +378,7 @@ pub fn snapshot_in(
         agents,
         commands,
         mcp: vec![],
+        styles: vec![],
     });
 
     let delivered = match deliver(paths, sel, search_path, deadline) {
@@ -393,7 +400,8 @@ pub fn snapshot_in(
     let mut missing_lines = vec![];
     for p in &delivered.plugins {
         let dest = root.join(&p.id.plugin);
-        let f = match write_plugin(paths, p, &dest, search_path) {
+        let skip = style::forced_files(&paths.plugin_store, &p.entry);
+        let f = match write_plugin(paths, p, &dest, search_path, &skip) {
             Ok(f) => f,
             Err(store_side) => {
                 let _ = std::fs::remove_dir_all(&dest);
@@ -426,6 +434,7 @@ pub fn snapshot_in(
             agents,
             commands,
             mcp: f.kept,
+            styles: style::styles(&paths.plugin_store, &p.entry),
         });
     }
     snap.lines.extend(missing_lines);

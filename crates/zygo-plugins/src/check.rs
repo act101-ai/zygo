@@ -56,6 +56,8 @@ pub enum CodeKind {
     FrontmatterAllowedTools,
     /// PS§6.4: a copied file of an external plugin that is not a `File` item.
     ExternalFile,
+    /// PS§6.4: a file under `output-styles/`.
+    OutputStyle,
 }
 impl CodeKind {
     pub fn as_str(&self) -> &'static str {
@@ -69,6 +71,7 @@ impl CodeKind {
             CodeKind::FrontmatterHooks => "frontmatter-hooks",
             CodeKind::FrontmatterAllowedTools => "frontmatter-allowed-tools",
             CodeKind::ExternalFile => "external-file",
+            CodeKind::OutputStyle => "output-style",
         }
     }
 }
@@ -210,7 +213,7 @@ fn violation_line(v: &Violation) -> String {
 /// The text `render()` shows for an item: a file's size, a server without its env values, else the data.
 fn shown(c: &CodeItem) -> String {
     match c.kind {
-        CodeKind::File | CodeKind::ExternalFile => format!("{} bytes", c.data.len()),
+        CodeKind::File | CodeKind::ExternalFile | CodeKind::OutputStyle => format!("{} bytes", c.data.len()),
         CodeKind::McpServer | CodeKind::LspServer => {
             let mut v: Value = serde_json::from_slice(&c.data).unwrap_or_default();
             if let Some(env) = v.get_mut(5) {
@@ -232,8 +235,19 @@ fn viol(rule: Rule, path: &str, detail: impl Into<String>) -> Violation {
 const MARKETPLACE_JSON: &str = ".claude-plugin/marketplace.json";
 const PLUGIN_JSON: &str = ".claude-plugin/plugin.json";
 /// The plugin parts §15.1 copies to the store.
-const PARTS: &[&str] =
-    &[PLUGIN_JSON, "skills", "agents", "commands", "hooks/hooks.json", ".mcp.json", ".lsp.json", "scripts", "bin", "opencode/plugin.js"];
+const PARTS: &[&str] = &[
+    PLUGIN_JSON,
+    "skills",
+    "agents",
+    "commands",
+    "hooks/hooks.json",
+    ".mcp.json",
+    ".lsp.json",
+    "scripts",
+    "bin",
+    "output-styles",
+    "opencode/plugin.js",
+];
 
 /// Check a marketplace or single-plugin directory.
 pub fn check_dir(dir: &Path) -> CheckReport {
@@ -518,14 +532,14 @@ fn description_ok(v: &Value) -> bool {
 }
 
 /// One top-level frontmatter key and its scalar value.
-struct FmEntry {
-    key: String,
-    value: String,
+pub(crate) struct FmEntry {
+    pub(crate) key: String,
+    pub(crate) value: String,
 }
 
 /// The lines between a first `---` line (after an optional UTF-8 BOM) and the next `---` line; the first
 /// returned line is line 2 of the file. `None` without a block.
-fn frontmatter_lines(text: &str) -> Option<Vec<&str>> {
+pub(crate) fn frontmatter_lines(text: &str) -> Option<Vec<&str>> {
     let mut lines = text.strip_prefix('\u{FEFF}').unwrap_or(text).lines();
     if lines.next().map(str::trim_end) != Some("---") {
         return None;
@@ -536,7 +550,7 @@ fn frontmatter_lines(text: &str) -> Option<Vec<&str>> {
 }
 
 /// The top-level `key: value` entries of the frontmatter block.
-fn frontmatter(text: &str) -> Option<Vec<FmEntry>> {
+pub(crate) fn frontmatter(text: &str) -> Option<Vec<FmEntry>> {
     let mut lines = frontmatter_lines(text)?;
     lines.insert(0, "---");
     let end = lines.len();
@@ -722,6 +736,7 @@ fn check_plugin(ctx: &Ctx, prefix: String, external: bool) -> PluginReport {
     let hook_files = named_of("hooks", "hooks/hooks.json");
     let mcp_files = named_of("mcpServers", ".mcp.json");
     let lsp_files = named_of("lspServers", ".lsp.json");
+    let style_roots = ["output-styles".to_string()];
     let under = |roots: &[String], rel: &str| roots.iter().any(|r| rel == r || rel.strip_prefix(r.as_str()).is_some_and(|x| x.starts_with('/')));
     for (rel, bytes) in &files {
         let rel = *rel;
@@ -754,6 +769,10 @@ fn check_plugin(ctx: &Ctx, prefix: String, external: bool) -> PluginReport {
         if let Some(skill) = skill_roots.iter().find_map(|root| skill_dir(root, rel)) {
             check_skill(&mut p.violations, rel, skill, &text);
         }
+        // PS§6.4: each file under `output-styles/`, at any depth and with any suffix, is one item.
+        if under(&style_roots, rel) {
+            p.code.push(CodeItem { path: rel.to_string(), kind: CodeKind::OutputStyle, name: String::new(), data: bytes.clone(), line: None });
+        }
     }
     for (key, kind) in [("hooks", CodeKind::HookCommand), ("mcpServers", CodeKind::McpServer), ("lspServers", CodeKind::LspServer)] {
         if let Some(v) = pj.get(key).filter(|v| v.is_object()) {
@@ -782,12 +801,16 @@ fn check_plugin(ctx: &Ctx, prefix: String, external: bool) -> PluginReport {
         scan = added;
     }
     // PS§6.4: an external plugin's code covers each byte it delivers. A file over the limit is a violation, not an item.
+    // A file that has an `output-style` item is covered by it.
     if external {
+        let styled: BTreeSet<&str> = p.code.iter().filter(|c| c.kind == CodeKind::OutputStyle).map(|c| c.path.as_str()).collect();
+        let mut extra = vec![];
         for (rel, bytes) in &files {
-            if !code_files.contains(*rel) {
-                p.code.push(CodeItem { path: rel.to_string(), kind: CodeKind::ExternalFile, name: String::new(), data: bytes.clone(), line: None });
+            if !code_files.contains(*rel) && !styled.contains(*rel) {
+                extra.push(CodeItem { path: rel.to_string(), kind: CodeKind::ExternalFile, name: String::new(), data: bytes.clone(), line: None });
             }
         }
+        p.code.extend(extra);
     }
     p.code.sort();
     if !p.code.is_empty() {

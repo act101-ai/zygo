@@ -17,6 +17,7 @@ use crate::approve::PreApproval;
 use crate::check::valid_name;
 use crate::snapshot::{code_approved, deliver_from, filter_mcp, lock_failed, parts, server_names, BUSY};
 use crate::store::{self, StoreState};
+use crate::style;
 
 /// The navigation plugins, as (marketplace, plugin), in the order of preference (navigation plugin choice design
 /// NP§5): when both are delivered with their MCP server, the first one is the navigation plugin of the session.
@@ -352,17 +353,27 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
             "needs approval"
         };
         let dash = |v: Vec<String>| if v.is_empty() { "-".to_string() } else { v.iter().map(|s| zygo_core::esc(s)).collect::<Vec<_>>().join(", ") };
-        rows.insert(
-            id.clone(),
-            format!(
-                "{id} {} ({}) skills: {} · mcp: {} · code: {code} · missing: {}",
-                e.version,
-                sel.status(&id).as_str(),
-                dash(skills),
-                dash(mcp),
-                dash(missing)
-            ),
+        // PS§6.8: the styles of an intact copy; a forced one is marked, as it is not delivered.
+        let all = if sp.intact { style::styles(&paths.plugin_store, e) } else { vec![] };
+        let st: Vec<String> = all
+            .iter()
+            .map(|s| if s.forced { format!("{} (forced, not delivered)", zygo_core::esc(&s.name)) } else { zygo_core::esc(&s.name) })
+            .collect();
+        let styles = if st.is_empty() { "-".to_string() } else { st.join(", ") };
+        let mut row = format!(
+            "{id} {} ({}) skills: {} · styles: {styles} · mcp: {} · code: {code} · missing: {}",
+            e.version,
+            sel.status(&id).as_str(),
+            dash(skills),
+            dash(mcp),
+            dash(missing)
         );
+        // PS§6.8, PS§13 item 2: an external plugin ends with its source and the first 7 characters of its pin.
+        if let Some(o) = &e.origin {
+            let pin: String = o.commit.chars().take(7).collect();
+            row.push_str(&format!(" · source: github:{}@{}", zygo_core::esc(&o.repo), zygo_core::esc(&pin)));
+        }
+        rows.insert(id.clone(), row);
     }
     for id in &sel.selected {
         rows.entry(id.clone()).or_insert_with(|| format!("{id} (not synced)"));
