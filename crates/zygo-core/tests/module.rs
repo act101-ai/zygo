@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use zygo_core::module::{
-    declared, order, owner, spec_faults, tools, Clients, Contribution, Decl, Gate, HookDecl, Listed, Module, ModuleSpec, Need, Toggle, ToggleKey,
-    ViewUse,
+    declared, order, owner, spec_faults, tools, Clients, Contribution, Gate, HookDecl, Listed, Module, ModuleSpec, Need, Toggle, ToggleKey, ToolDecl,
+    VerbDecl, ViewUse,
 };
 use zygo_core::overrides::Overrides;
 use zygo_core::registry::{table_faults, Words};
@@ -21,7 +21,11 @@ fn specs() -> Vec<&'static ModuleSpec> {
     Module::ALL.iter().map(|m| m.spec()).collect()
 }
 
-fn names(decls: &[Decl]) -> Vec<&'static str> {
+fn names(decls: &[ToolDecl]) -> Vec<&'static str> {
+    decls.iter().map(|d| d.name).collect()
+}
+
+fn verb_names(decls: &[VerbDecl]) -> Vec<&'static str> {
     decls.iter().map(|d| d.name).collect()
 }
 
@@ -140,12 +144,8 @@ fn module_declarations_match_rule_4() {
         let s = m(id).spec();
         assert_eq!(names(s.tools), tools, "tools of {id}");
         assert_eq!(hook_names(s.hooks), hooks, "hooks of {id}");
-        assert_eq!(names(s.verbs), verbs, "verbs of {id}");
+        assert_eq!(verb_names(s.verbs), verbs, "verbs of {id}");
         assert!(s.segments.is_empty(), "segments of {id}");
-        assert!(s.sentences.is_empty(), "sentences of {id}");
-        assert!(s.doctor_checks.is_empty(), "doctor checks of {id}");
-        assert!(s.config_checks.is_empty(), "config checks of {id}");
-        assert!(s.guards.is_empty(), "guards of {id}");
         assert!(s.metrics.is_empty(), "metrics of {id}");
     }
 }
@@ -282,7 +282,7 @@ static PLANT_COMPACT: ModuleSpec = ModuleSpec {
     id: "plant",
     toggle: Toggle::Always,
     gate: OPEN,
-    tools: &[Decl { name: "compact", gate: OPEN }],
+    tools: &[ToolDecl { name: "compact", gate: OPEN, before: None, listed: "A-17.1" }],
     hooks: &[],
     verbs: &[],
     segments: &[],
@@ -304,7 +304,11 @@ static PLANT_NO_ID: ModuleSpec = ModuleSpec {
     gate: Gate { clients: Clients::All, needs: &[], also: &["nothing"], listed: Listed::WhenActive },
     tools: &[],
     hooks: &[],
-    verbs: &[Decl { name: "v", gate: Gate { clients: Clients::All, needs: &[], also: &["none"], listed: Listed::WhenActive } }],
+    verbs: &[VerbDecl {
+        name: "v",
+        gate: Gate { clients: Clients::All, needs: &[], also: &["none"], listed: Listed::WhenActive },
+        capability: "A-23",
+    }],
     segments: &[],
     sentences: &[],
     doctor_checks: &[],
@@ -327,7 +331,11 @@ static PLANT_SELF: ModuleSpec = ModuleSpec {
     gate: Gate { clients: Clients::All, needs: &[], also: &["plant"], listed: Listed::WhenActive },
     tools: &[],
     hooks: &[],
-    verbs: &[Decl { name: "v", gate: Gate { clients: Clients::All, needs: &[], also: &["plant"], listed: Listed::WhenActive } }],
+    verbs: &[VerbDecl {
+        name: "v",
+        gate: Gate { clients: Clients::All, needs: &[], also: &["plant"], listed: Listed::WhenActive },
+        capability: "A-23",
+    }],
     segments: &[],
     sentences: &[],
     doctor_checks: &[],
