@@ -358,7 +358,10 @@ fn opencode_options() -> Vec<(Vec<String>, Arity)> {
             if matches!(names[0].as_str(), "--force" | "--method") {
                 names.truncate(1);
             }
-            rows.push((names, if kind.is_empty() || kind == "[=name]" { Arity::None } else { Arity::Required }));
+            // the global rows repeat in each file: one row for each name set
+            if !rows.iter().any(|(n, _)| *n == names) {
+                rows.push((names, if kind.is_empty() || kind == "[=name]" { Arity::None } else { Arity::Required }));
+            }
         }
     }
     rows
