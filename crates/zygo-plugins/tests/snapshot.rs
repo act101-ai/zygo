@@ -1024,7 +1024,14 @@ fn np_choice_only_one_navigation_plugin_is_as_today() {
 #[test] // NP§13 item 13 (NP§6.4)
 fn np_choice_profile_chooses() {
     let fx = Fx::new();
-    let (paths, cfg) = nav_store(&fx, "");
+    let (paths, _) = nav_store(&fx, "");
+    // NP§13 item 13: a user config that enables act101 (act-lite is the marketplace default), under the profile.
+    let src = Repo { dir: fx.path("origin-act101") }.src();
+    let cfg = merged(&fx, &(mp("act101", &src, "v1.0.0", None, &["act-lite"]) + "[plugins]\nenable = [\"act101:act101\"]\n"), None);
+    let base = selection(&cfg, None);
+    assert!(base.default_on.contains(&"act101:act-lite".parse::<zygo_plugins::select::PluginId>().unwrap()), "{:?}", base.default_on);
+    assert!(!base.default_on.contains(&"act101:act101".parse::<zygo_plugins::select::PluginId>().unwrap()), "{:?}", base.default_on);
+    assert!(base.selected.contains(&"act101:act101".parse::<zygo_plugins::select::PluginId>().unwrap()), "{:?}", base.selected);
     let bin = nav_bin(&fx, &["act", "act-lite"]);
     let p = Some(bin.as_os_str());
     let profile =
@@ -1066,17 +1073,29 @@ fn np_choice_required_act_lite_is_left_out() {
 #[test] // NP§13 item 15 (NP§6.2, NP-D6)
 fn np_choice_plugins_list_prints_line_a_once() {
     let fx = Fx::new();
-    let (paths, cfg) = nav_store(&fx, "");
+    let (paths, _) = nav_store(&fx, "");
+    // A manifest entry `act101:zygo`, selected, gives one delivery detail.
+    let mut m = read_manifest(&paths.plugin_store).unwrap().unwrap();
+    let mut e = m.plugins.iter().find(|e| e.plugin == "act-lite" && e.marketplace == "act101").unwrap().clone();
+    e.plugin = "zygo".into();
+    copy_tree(&paths.plugin_store.join("act101/act-lite/1.0.0"), &paths.plugin_store.join("act101/zygo/1.0.0"));
+    m.plugins.push(e);
+    write_manifest(&paths.plugin_store, &m).unwrap();
+    let detail = "  plugin act101:zygo: name zygo is reserved";
     let bin = nav_bin(&fx, &["act", "act-lite"]);
     let p = Some(bin.as_os_str());
-    let l = list(&cfg, None, &paths, p);
+    let l = list(&nav_cfg(&fx, "[plugins]\nenable = [\"act101:zygo\"]\n"), None, &paths, p);
     let line = format!("  {LINE_A}");
     assert_eq!(l.iter().filter(|x| **x == line).count(), 1, "{l:?}");
-    assert_eq!(l.iter().position(|x| *x == line), Some(2), "{l:?}");
-    assert_eq!(l.len(), 3, "{l:?}");
+    // After the three rows, before the detail.
+    assert_eq!(l.len(), 5, "{l:?}");
+    assert!(l[2].starts_with("act101:zygo 1.0.0"), "{l:?}");
+    assert_eq!(l[3], line, "{l:?}");
+    assert_eq!(l[4], detail, "{l:?}");
     // The rows do not change, apart from the status word of the disabled plugin.
-    let off = list(&nav_cfg(&fx, "[plugins]\ndisable = [\"act101:act-lite\"]\n"), None, &paths, p);
+    let off = list(&nav_cfg(&fx, "[plugins]\nenable = [\"act101:zygo\"]\ndisable = [\"act101:act-lite\"]\n"), None, &paths, p);
     assert!(!off.iter().any(|x| x.contains("left out")), "{off:?}");
+    assert_eq!(off.last().map(String::as_str), Some(detail), "{off:?}");
     assert_eq!(l[0], off[0].replace("(disabled)", "(default)"));
     assert!(l[0].starts_with("act101:act-lite 1.0.0 (default)"), "{l:?}");
     assert_eq!(l[1], off[1]);
