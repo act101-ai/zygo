@@ -6,10 +6,11 @@ Run by scripts/premises/live-hud-probe.sh; tested by scripts/premises/hud_probe_
   hud_probe.py settings <python> <this file> <dir> <refresh> <out>   the --settings JSON for Claude Code
   hud_probe.py statusline <dir>                                    the status line command (phase from <dir>/phase)
   hud_probe.py capture <socket> <session> <dir> <phase> <seconds> <escapes 0|1>
-  hud_probe.py widths <socket> <session> <out>                     tmux's own cell width of each probe glyph
+  hud_probe.py widths <socket> <session> <out> [ps1]               tmux's own cell width of each probe glyph
   hud_probe.py pty <log dir> <cols> <wait> <cwd> <argv...>         one session on a pseudo-terminal
   hud_probe.py ph13 <opencode> <work dir> <out>                    OpenCode help and inline config keys
   hud_probe.py analyze <tmux dir> <pty dir> <pane cols> <pty cols> <widths json> <stdin out>   JSON on stdout
+  hud_probe.py ps1 <tmux dir> <pane cols> <widths json>             SL-PS1 analysis, JSON on stdout
   hud_probe.py fixtures <tmux dir> <pty dir> <analysis json> <ph13 json> <out dir>
 """
 import errno
@@ -41,8 +42,13 @@ COMPACT = (f"{E}[31m▌{E}[33m▌{E}[36m▌{E}[0m {E}[1;97m{LOGO}{E}[0m {E}[1;34
 # number 10k ends at ruler cell 10k.
 RULER = "".join("." * (10 - len(str(10 * k))) + str(10 * k) for k in range(1, 31))
 # Wide phases: row 1 is a short title, row 2 the measured row (row 2 has the same area in each phase).
-WIDE = {"A": ("", 0), "B": (PUA, 10), "C": (SCISSORS, 10), "D": (LOGO, 5)}
-CELLS = {"A": 0, "B": 10, "C": 10, "D": 20}   # the glyph cells of row 2 when each code point is 1 cell
+# E-I (node SL-15, SL-PS1): the four line 2 glyphs of the Nerd set and the plain mark of the program.
+WIDE = {"A": ("", 0), "B": (PUA, 10), "C": (SCISSORS, 10), "D": (LOGO, 5),
+        "E": ("▶", 10), "F": ("✖", 10), "G": ("▷", 10), "H": ("◆", 10), "I": ("♦", 10)}
+CELLS = {"A": 0, "B": 10, "C": 10, "D": 20,   # the glyph cells of row 2 when each code point is 1 cell
+         "E": 10, "F": 10, "G": 10, "H": 10, "I": 10}
+PS1 = "EFGHI"        # the SL-PS1 phases; the LIVE word of SL-PS1 is gated by E-H only
+PS1_GATE = "EFGH"
 ENV_KEEP = ("COLUMNS", "LINES", "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM", "NO_COLOR",
             "FORCE_COLOR", "WT_SESSION", "LANG", "LC_ALL", "LC_CTYPE", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
 CSI = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
@@ -187,10 +193,14 @@ def cmd_capture(sock, session, d, phase, seconds, escapes):
     return 0
 
 
-def cmd_widths(sock, session, out):
-    """tmux's own width of each glyph (#{w:} of a user option on the probe's own session)."""
+def cmd_widths(sock, session, out, part=""):
+    """tmux's own width of each glyph (#{w:} of a user option on the probe's own session); with the
+    part `ps1`, also the SL-PS1 glyphs (keys E-I)."""
     r = {}
-    for k, g in (("B", PUA), ("C", SCISSORS), ("D", LOGO[0]), ("ellipsis", "…")):
+    keys = [("B", PUA), ("C", SCISSORS), ("D", LOGO[0]), ("ellipsis", "…")]
+    if part == "ps1":
+        keys += [(x, WIDE[x][0]) for x in PS1]
+    for k, g in keys:
         a = tmux(sock, "set-option", "-t", f"={session}:", "@zygo_probe_glyph", g)
         b = tmux(sock, "display-message", "-p", "-t", f"={session}:", "#{w:@zygo_probe_glyph}")
         v = b.stdout.strip()
@@ -617,6 +627,79 @@ def cmd_analyze(td, pd, cols, pcols, widths, stdin_out):
         "PH11": r["ph11"]["ok"],
         "PH12": r["ph12"]["class"] in ("kills", "waits", "overlaps") and r["ph12"]["starts"] >= 2,
     }
+    json.dump(r, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return 0
+
+
+def an_ps1(td, cols, tw):
+    """SL-PS1 (node SL-15; status line design SL§11 PS1), the PH6 method: for each glyph of phases E-I,
+    the row of 10 glyphs against the ASCII row of phase A. A glyph is verified when its row shows its
+    10 glyphs and 10 fewer ruler cells; failed when its row is there but does not show its glyphs or
+    not 10 fewer cells; none (not observed) when there is no row, or the ASCII row is not cut.
+    tmux's own width (tw) is recorded and gates nothing. The word: not-run when a glyph of E-H is not
+    observed; else verified when each of E-H is verified; else failed. I (the plain mark) gates nothing."""
+    caps = captures(td, "wideA")
+    base = an_wide("A", caps[-1][1], cols) if caps else {"class": "none", "why": "no wideA capture"}
+    ra = base.get("ruler") if base.get("class") == "cut" else None
+    glyphs = {}
+    for x in PS1:
+        g = WIDE[x][0]
+        r = {"phase": x, "code": f"U+{ord(g):04X}", "tmux_width": tw.get(x), "observed": False, "shown": False,
+             "ruler": None, "diff": None, "cells": None}
+        caps = captures(td, f"wide{x}")
+        text = caps[-1][1] if caps else ""
+        has_row = any(plain(l).lstrip(" ").startswith(f"{x}|") for l in text.split("\n"))
+        if ra is None:
+            r["why"] = f"the ASCII row is not cut: {base.get('class')}"
+        elif not caps:
+            r["why"] = f"no wide{x} capture"
+        elif not has_row:
+            r["why"] = f"no {x}| row in the pane"
+        else:
+            a = an_wide(x, text, cols)
+            r["observed"] = True
+            r["shown"] = a["class"] != "none"
+            if a.get("ruler") is not None:
+                r["ruler"] = a["ruler"]
+                r["diff"] = ra - a["ruler"]
+                q, rem = divmod(r["diff"], CELLS[x])
+                r["cells"] = q if rem == 0 else round(r["diff"] / CELLS[x], 2)
+            if "why" in a:
+                r["why"] = a["why"]
+        if not r["observed"]:
+            r["verdict"] = "none"
+        elif r["shown"] and r["diff"] == CELLS[x]:
+            r["verdict"] = "verified"
+        else:
+            r["verdict"] = "failed"
+        glyphs[g] = r
+    gate = [glyphs[WIDE[x][0]] for x in PS1_GATE]
+    failed = [WIDE[x][0] for x in PS1_GATE if glyphs[WIDE[x][0]]["verdict"] == "failed"]
+    if any(r["verdict"] == "none" for r in gate):
+        word = "not-run"
+    elif failed:
+        word = "failed"
+    else:
+        word = "verified"
+    return {"base": base, "glyphs": glyphs, "word": word, "failed": failed if word == "failed" else [],
+            "not_observed": [WIDE[x][0] for x in PS1_GATE if glyphs[WIDE[x][0]]["verdict"] == "none"]}
+
+
+def cmd_ps1(td, cols, widths):
+    """The SL-PS1 analysis as JSON on stdout, with the plain measured rows (no path, pid or stdin)."""
+    try:
+        tw = json.load(open(widths))
+    except (OSError, ValueError):
+        tw = {}
+    r = an_ps1(td, cols, tw)
+    rows = {}
+    for x in "A" + PS1:
+        caps = captures(td, f"wide{x}")
+        if caps:
+            rows[x] = [plain(l).rstrip() for l in caps[-1][1].split("\n")
+                       if plain(l).lstrip(" ").startswith((f"{x}|", f"P|wide{x}"))]
+    r["rows"] = rows
     json.dump(r, sys.stdout, ensure_ascii=False)
     sys.stdout.write("\n")
     return 0
