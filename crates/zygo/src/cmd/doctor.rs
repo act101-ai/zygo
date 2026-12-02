@@ -508,6 +508,8 @@ pub fn run() -> i32 {
             lines.extend(twin_line(&paths, &ws.id));
         }
     }
+    // K§6.5.5, phase 5 D52 (a), (b), (g): the binary on disk against the last check; the last line.
+    lines.extend(super::status::update_line(&zygo_core::update_state::read_zygo(&paths.cache_dir), env!("CARGO_PKG_VERSION")));
     print_out(&(lines.join("\n") + "\n"));
     0
 }

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zygo_config::Merged;
 use zygo_core::session_view::SessionView;
 use zygo_core::tokens::BYTES_PER_TOKEN;
+use zygo_core::update_state::{read_zygo, Zygo};
 use zygo_hooks::statusline::phase;
 use zygo_hooks::statusline::render::{run_time_text, spend_text};
 use zygo_hooks::statusline::{pct, short, trimmed};
@@ -50,12 +51,11 @@ pub fn run(ctx: &VerbCtx, repo: Option<&Path>, hide: bool, now: u64) -> anyhow::
     let tokens = |v: Option<u64>| v.map_or_else(|| "-".to_string(), short);
     let mut session = Vec::new();
     // T§2.5: inside a session only; the T§2.2 start is local, so it needs no proxy; no start gives no line.
-    let runtime = ctx
-        .session_dir
-        .as_ref()
-        .and_then(|d| SessionView::load(d).ok())
-        .and_then(|v| phase::start(&ctx.paths, &v))
-        .map(|start| format!("runtime: {}", run_time_text(now.saturating_sub(start))));
+    let view = ctx.session_dir.as_ref().and_then(|d| SessionView::load(d).ok());
+    let runtime =
+        view.as_ref().and_then(|v| phase::start(&ctx.paths, v)).map(|start| format!("runtime: {}", run_time_text(now.saturating_sub(start))));
+    // D52 (b): inside a session, the version that the launcher wrote into the view (the HUD compare).
+    let running = view.as_ref().and_then(|v| v.zygo_version.clone()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     let (profile, work) = match session_status(ctx) {
         Some(Ok(s)) => {
             session.push(format!("session: {}", esc(&s.session)));
@@ -96,7 +96,15 @@ pub fn run(ctx: &VerbCtx, repo: Option<&Path>, hide: bool, now: u64) -> anyhow::
     lines.push(format!("work: {}", esc(work.as_deref().unwrap_or("none"))));
     lines.push(Policy::resolve(&m, repo.unwrap_or(Path::new(""))).describe());
     lines.extend(session);
+    lines.extend(update_line(&read_zygo(&ctx.paths.cache_dir), &running));
     Ok(lines.join("\n"))
+}
+
+/// The zygo update line of `zygo status` and `zygo doctor` (K§6.5.5, D52 (a)): `latest` when it is newer than
+/// `running` by the one compare and not skipped; each value through `esc`.
+pub fn update_line(state: &Zygo, running: &str) -> Option<String> {
+    let new = state.pending(running, &super::update::newer)?;
+    Some(format!("update: zygo {} is available (you have {}); run zygo update", esc(new), esc(running)))
 }
 
 pub fn verb(ctx: &VerbCtx, _args: &[String]) -> anyhow::Result<String> {
@@ -324,5 +332,57 @@ mod tests {
         std::fs::write(ws.join("workspace.json"), body.to_string()).unwrap();
         let out = run(&ctx(d.path(), Some(&dir)), None, false, START + 187_200).unwrap();
         assert_eq!(after(&out, "session: unreachable ("), Some("runtime: 3d04h"), "{out}");
+    }
+
+    // ---- UP-4: the zygo update line (K§6.5.5, D52 (a) to (c)) ----
+
+    fn update_json(d: &Path, latest: &str, skip: Option<&str>) {
+        let cache = crate::cmd::compact::tests::paths(d).cache_dir;
+        std::fs::create_dir_all(&cache).unwrap();
+        let body = serde_json::json!({ "checked_at": 1, "latest": latest, "skip": skip });
+        std::fs::write(cache.join("update.json"), body.to_string()).unwrap();
+    }
+
+    const OUTSIDE: &str = "mode: local\nprofile: none\nwork: none\nrepo policy: defaults";
+
+    #[test]
+    fn update_line_zygo_status_prints_it_when_pending() {
+        let d = TempDir::new().unwrap();
+        update_json(d.path(), "9999.0.0", None);
+        let out = run(&ctx(d.path(), None), None, false, 0).unwrap();
+        let line = format!("update: zygo 9999.0.0 is available (you have {}); run zygo update", env!("CARGO_PKG_VERSION"));
+        assert_eq!(out, format!("{OUTSIDE}\n{line}"));
+    }
+
+    #[test]
+    fn update_line_zygo_status_prints_none_otherwise() {
+        let d = TempDir::new().unwrap();
+        update_json(d.path(), env!("CARGO_PKG_VERSION"), None);
+        assert_eq!(run(&ctx(d.path(), None), None, false, 0).unwrap(), OUTSIDE, "equal");
+        update_json(d.path(), "9999.0.0", Some("9999.0.0"));
+        assert_eq!(run(&ctx(d.path(), None), None, false, 0).unwrap(), OUTSIDE, "skipped");
+        std::fs::remove_file(crate::cmd::compact::tests::paths(d.path()).cache_dir.join("update.json")).unwrap();
+        assert_eq!(run(&ctx(d.path(), None), None, false, 0).unwrap(), OUTSIDE, "no file");
+    }
+
+    #[test] // D52 (b): inside a session the running version is the view's `zygo_version`
+    fn update_line_zygo_status_in_a_session_compares_the_view_version() {
+        let d = TempDir::new().unwrap();
+        let dir = dead_session(d.path(), SID);
+        save_view(&dir, SessionView { session: SID.into(), zygo_version: Some("0.0.1".into()), ..Default::default() });
+        update_json(d.path(), "0.0.2", None);
+        let out = run(&ctx(d.path(), Some(&dir)), None, false, 0).unwrap();
+        assert_eq!(out.lines().last(), Some("update: zygo 0.0.2 is available (you have 0.0.1); run zygo update"), "{out}");
+    }
+
+    #[test] // D52 (c): `/zygo:status` prints the line too
+    fn update_line_zygo_status_slash_form() {
+        let d = TempDir::new().unwrap();
+        update_json(d.path(), "9999.0.0", None);
+        let mut c = ctx(d.path(), None);
+        c.slash = true;
+        let out = run(&c, None, false, 0).unwrap();
+        let line = format!("update: zygo 9999.0.0 is available (you have {}); run zygo update", env!("CARGO_PKG_VERSION"));
+        assert_eq!(out.lines().last(), Some(line.as_str()), "{out}");
     }
 }

@@ -1671,3 +1671,78 @@ fn view_versions_a_view_without_the_fields_loads() {
     let loaded = SessionView::load(&sd).unwrap();
     assert_eq!((loaded.zygo_version, loaded.agent_version), (None, None));
 }
+
+// ---- UP-4: the launcher exit line for a zygo update (K§6.5.5, D52 (d) to (h)) ----
+
+fn zygo_state(latest: Option<&str>, skip: Option<&str>) -> zygo_core::update_state::Zygo {
+    zygo_core::update_state::Zygo { checked_at: Some(1), latest: latest.map(Into::into), skip: skip.map(Into::into) }
+}
+
+fn write_update_json(fx: &Fx, latest: &str) {
+    std::fs::create_dir_all(&fx.paths.cache_dir).unwrap();
+    let body = serde_json::json!({ "checked_at": 1, "latest": latest, "skip": null });
+    std::fs::write(fx.paths.cache_dir.join("update.json"), body.to_string()).unwrap();
+}
+
+#[test]
+fn exit_update_line_text() {
+    use zygo_launch::launcher::exit_update_line;
+    let newer = |l: &str, r: &str| l > r;
+    assert_eq!(
+        exit_update_line(&zygo_state(Some("9.9.9"), None), "1.0.0", &newer).as_deref(),
+        Some("zygo 9.9.9 is available (you have 1.0.0); run zygo update")
+    );
+}
+
+#[test]
+fn exit_update_line_none_for_equal_older_skipped_or_missing() {
+    use zygo_launch::launcher::exit_update_line;
+    let newer = |l: &str, r: &str| l > r;
+    assert_eq!(exit_update_line(&zygo_state(Some("1.0.0"), None), "1.0.0", &newer), None, "equal");
+    assert_eq!(exit_update_line(&zygo_state(Some("0.9.0"), None), "1.0.0", &newer), None, "older");
+    assert_eq!(exit_update_line(&zygo_state(Some("9.9.9"), Some("9.9.9")), "1.0.0", &newer), None, "skipped");
+    assert_eq!(exit_update_line(&zygo_state(None, None), "1.0.0", &newer), None, "no latest");
+    assert_eq!(exit_update_line(&Default::default(), "1.0.0", &newer), None, "no state");
+}
+
+#[test]
+fn exit_update_line_escapes_a_control_character() {
+    use zygo_launch::launcher::exit_update_line;
+    let l = exit_update_line(&zygo_state(Some("9.9.9\u{1b}[31m"), None), "1.0.0", &|_, _| true).expect("the compare says newer");
+    assert!(l.contains("9.9.9\\u{1b}[31m"), "{l}");
+    assert!(!l.contains('\u{1b}'), "{l}");
+}
+
+#[test] // D52 (d): a launch that ends before the spawn prints no exit line
+fn exit_update_line_not_after_a_launch_with_no_spawn() {
+    let fx = fx();
+    write_update_json(&fx, "9.9.9");
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    o.stderr_tty = Some(true);
+    o.newer = Some(|_, _| true);
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert!(!err.contains("is available"), "{err}");
+}
+
+#[test]
+#[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
+fn exit_update_line_printed_after_the_child_exits() {
+    let fx = fx();
+    write_update_json(&fx, "9.9.9");
+    let line = format!("zygo 9.9.9 is available (you have {}); run zygo update", env!("CARGO_PKG_VERSION"));
+    let mut o = opts(&fx, "dump", &[]);
+    o.stderr_tty = Some(true);
+    o.newer = Some(|_, _| true);
+    let (code, err) = run(&stub(), o);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(err.lines().last(), Some(line.as_str()), "{err}");
+    let mut o = opts(&fx, "dump", &[]);
+    o.stderr_tty = Some(false);
+    o.newer = Some(|_, _| true);
+    let (code, err) = run(&stub(), o);
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("is available"), "{err}");
+}

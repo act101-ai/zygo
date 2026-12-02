@@ -1396,3 +1396,35 @@ mod workspace_check {
         }
     }
 }
+
+// ---- UP-4: the update line of `zygo status` and `zygo doctor` (K§6.5.5, D52 (a)) ----
+
+#[test]
+fn update_line_a_newer_latest_gives_the_line() {
+    use zygo::cmd::status::update_line;
+    use zygo_core::update_state::Zygo;
+    let z = Zygo { checked_at: Some(1), latest: Some("1.2.4".into()), skip: None };
+    assert_eq!(update_line(&z, "1.2.3").as_deref(), Some("update: zygo 1.2.4 is available (you have 1.2.3); run zygo update"));
+}
+
+#[test]
+fn update_line_equal_older_skipped_or_missing_gives_none() {
+    use zygo::cmd::status::update_line;
+    use zygo_core::update_state::Zygo;
+    let z = |latest: Option<&str>, skip: Option<&str>| Zygo { checked_at: Some(1), latest: latest.map(Into::into), skip: skip.map(Into::into) };
+    assert_eq!(update_line(&z(Some("1.2.3"), None), "1.2.3"), None, "equal");
+    assert_eq!(update_line(&z(Some("1.2.2"), None), "1.2.3"), None, "older");
+    assert_eq!(update_line(&z(Some("1.2.4"), Some("1.2.4")), "1.2.3"), None, "skipped");
+    assert_eq!(update_line(&z(None, None), "1.2.3"), None, "no latest");
+    assert_eq!(update_line(&Zygo::default(), "1.2.3"), None, "no state");
+}
+
+#[test]
+fn update_line_a_version_that_is_not_semver_gives_none() {
+    use zygo::cmd::status::update_line;
+    use zygo_core::update_state::Zygo;
+    for bad in ["1.2", "x.y.z", "9.9.9\u{1b}[31m"] {
+        let z = Zygo { checked_at: Some(1), latest: Some(bad.into()), skip: None };
+        assert_eq!(update_line(&z, "1.0.0"), None, "{bad:?}");
+    }
+}
