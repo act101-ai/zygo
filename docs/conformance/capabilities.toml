@@ -411,6 +411,16 @@ id = "A-22.3"
 text = "A newer client release reaches the user from exactly one party: the client (fact true) or zygo (flag on)."
 
 [[capability]]
+id = "A-23"
+name = "Slash verbs"
+tier = "extra"
+standard = "A typed `/zygo:<verb>` line runs the verb (§17.1)."
+
+[[capability.criterion]]
+id = "A-23.1"
+text = "A typed `/zygo:<verb>` line runs the verb, and the line does not reach the model."
+
+[[capability]]
 id = "WA-1"
 name = "Resume"
 tier = "standard"

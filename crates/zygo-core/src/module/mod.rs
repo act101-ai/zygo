@@ -398,6 +398,8 @@ pub struct SegDecl {
     pub pinned: bool,
     /// The color slots of the segment, with their default values.
     pub slots: &'static [Slot],
+    /// The id of the capability that grades the client support of the segment (FM§6.14).
+    pub capability: &'static str,
 }
 
 /// A line of the status line (SL§6.1).

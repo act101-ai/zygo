@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use super::{Decl, HookDecl, Line, ModuleSpec, SegDecl, Slot, Toggle, VerbDecl, OPEN};
 
-/// A line 1 segment with the open gate; it can be removed for width (SL§6.1).
+/// A line 1 segment with the open gate; it can be removed for width (SL§6.1). It is graded by A-9 (FM§6.14).
 const fn seg(name: &'static str, slots: &'static [Slot]) -> SegDecl {
-    SegDecl { name, gate: OPEN, line: Line::One, pinned: false, slots }
+    SegDecl { name, gate: OPEN, line: Line::One, pinned: false, slots, capability: "A-9" }
 }
 
 /// A color slot and its default (SL§6.1, SL§6.4).

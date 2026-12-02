@@ -7,9 +7,9 @@ use super::{Gate, HookCall, Line, ModuleSpec, Need, SegDecl, Slot, Toggle, ToolD
 /// The gate of the tool `plan_status` (FM§6.1 note `plan`): a session folder and the module `work_units` on.
 const TOOL: Gate = Gate { needs: &[Need::SessionDir], also: &["work_units"], ..OPEN };
 
-/// A segment of status line 2 (SL§6.8) with the open gate.
+/// A segment of status line 2 (SL§6.8) with the open gate. It is graded by A-9 (FM§6.14).
 const fn seg2(name: &'static str, pinned: bool, slots: &'static [Slot]) -> SegDecl {
-    SegDecl { name, gate: OPEN, line: Line::Two, pinned, slots }
+    SegDecl { name, gate: OPEN, line: Line::Two, pinned, slots, capability: "A-9" }
 }
 
 /// A color slot and its default text (SL§6.4).

@@ -18,8 +18,8 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
     hooks: &[],
     verbs: &[VerbDecl { name: "mail", gate: OPEN, capability: "A-23" }],
     segments: &[
-        SegDecl { name: "name", gate: OPEN, line: Line::One, pinned: true, slots: &[Slot { name: "name", default: "bold" }] },
-        SegDecl { name: "mail", gate: OPEN, line: Line::One, pinned: true, slots: &[Slot { name: "mail", default: "yellow" }] },
+        SegDecl { name: "name", gate: OPEN, line: Line::One, pinned: true, slots: &[Slot { name: "name", default: "bold" }], capability: "A-9" },
+        SegDecl { name: "mail", gate: OPEN, line: Line::One, pinned: true, slots: &[Slot { name: "mail", default: "yellow" }], capability: "A-9" },
     ],
     sentences: &[],
     doctor_checks: &[],

@@ -144,7 +144,8 @@ fn segreg_planted_name_two_times_is_a_fault() {
 
 #[test] // rule 3: each declared segment that is not pinned is in the drop list of its line
 fn segreg_planted_unpinned_segment_in_no_drop_list_is_a_fault() {
-    static X: SegDecl = SegDecl { name: "x", gate: OPEN, line: Line::One, pinned: false, slots: &[Slot { name: "x", default: "dim" }] };
+    static X: SegDecl =
+        SegDecl { name: "x", gate: OPEN, line: Line::One, pinned: false, slots: &[Slot { name: "x", default: "dim" }], capability: "A-9" };
     let mut decls = decls();
     decls.push(&X);
     let mut line_1: Vec<&[&str]> = LINE_1.to_vec();
