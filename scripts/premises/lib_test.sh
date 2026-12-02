@@ -2,7 +2,7 @@
 # Tests of the scratch dir that scripts/premises/lib.sh makes (node PRB-2): removed after exit 0,
 # kept and named after an error or a signal, never inherited and never exported; with live.sh's
 # live_traps and live_end, and under run-all.sh; the Codex helpers and run-codex.sh (node PC-2); the verdict of
-# run-PU1.sh --verdict (node UP-5).
+# run-PU1.sh --verdict (node UP-5), and of run-PU2.sh --verdict (node UP-6).
 # Usage: sh scripts/premises/lib_test.sh   ->  "lib tests: ok (<n>)", exit 0
 # LIB_TEST_SH: the shell the children run under (default dash when installed, else sh).
 # No agent, no network; CI runs it on ubuntu and macOS. Each child runs with PATH = a dir of stub
@@ -387,7 +387,7 @@ fi
 rall() {
   mkdir -p "$T/$1-pd"
   cp "$HERE/run-all.sh" "$HERE/lib.sh" "$HERE/ver.sh" "$T/$1-pd/"
-  for id in smoke P1 P1-interactive P2 P3 Q1 Q4 Q6 Q7-claude Q5 opencode P6 codex PU1; do
+  for id in smoke P1 P1-interactive P2 P3 Q1 Q4 Q6 Q7-claude Q5 opencode P6 codex PU1 PU2; do
     printf '%s\n' "echo \"\$N2_SCRATCH\" >>'$T/$1.seen'" >"$T/$1-pd/run-$id.sh"
   done
 }
@@ -404,7 +404,7 @@ seen() {
 first_seen() { head -n 1 "$T/$1.seen" 2>/dev/null; }
 
 c=R1; prep $c own; ERR=$T/$c.err; rall $c; rrun $c
-r1() { D1=$(first_seen R1); seen R1 14 "$D1" && removed R1 "$D1"; }
+r1() { D1=$(first_seen R1); seen R1 15 "$D1" && removed R1 "$D1"; }
 res "R1 run-all own dir removed after exit 0" 0 r1
 
 c=R2; prep $c own; ERR=$T/$c.err; rall $c; echo 'exit 3' >>"$T/$c-pd/run-P2.sh"; rrun $c
@@ -412,7 +412,7 @@ r2() { D1=$(first_seen R2); seen R2 4 "$D1" && kept_n R2 3 "$D1"; }
 res "R2 run-all own dir kept after a failed child" 3 r2
 
 c=R3; prep $c caller; ERR=$T/$c.err; rall $c; rrun $c
-r3() { seen R3 14 "$T/keep-R3" && kept R3; }
+r3() { seen R3 15 "$T/keep-R3" && kept R3; }
 res "R3 run-all caller dir kept" 0 r3
 
 c=R4; prep $c own; ERR=$T/$c.err; rall $c
@@ -421,7 +421,7 @@ printf '%s\n' "[ -f \"\$N2_SCRATCH/child-mark\" ] && echo kept >'$T/R4.kept'" >>
 rrun $c
 r4() {
   [ "$(cat "$T/R4.kept" 2>/dev/null)" = kept ] || { why="a child sourcing lib.sh removed the dir"; return 1; }
-  D1=$(first_seen R4); seen R4 14 "$D1" && removed R4 "$D1"
+  D1=$(first_seen R4); seen R4 15 "$D1" && removed R4 "$D1"
 }
 res "R4 a child that sources lib.sh keeps run-all's dir" 0 r4
 
@@ -450,6 +450,10 @@ r5() {
   kept_n R5 143 "$T/tmp-R5/$(ls -A "$T/tmp-R5")"
 }
 res "R5 run-all own dir kept after TERM to the process group" 143 r5
+
+c=R6; prep $c own; ERR=$T/$c.err; rall $c; echo 'exit 4' >>"$T/$c-pd/run-PU1.sh"; rrun $c
+r6() { D1=$(first_seen R6); seen R6 15 "$D1" && kept_n R6 4 "$D1"; }
+res "R6 run-all runs PU2 after a PU1 not run, then ends 4" 4 r6
 
 # --- X: Codex runs (node PC-2): codex_env, run_codex, codex_record --------------------------------
 # Each X case: N2_AGENTS=codex, CODEX_FX=$T/fx-<case>, a stub codex (mkcx); no real agent runs.
@@ -1726,6 +1730,73 @@ res "U11 the release host also in both control runs (so in every run): not run, 
 c=U12; uprep $c; for a in zygo-1 zygo-2 control-1 control-2 alone-1; do : >"$T/$c-v/$a-connect.txt"; : >"$T/$c-v/$a-dns.txt"; done; urun $c
 u12() { uline U12 "PU1 not run: no release request in any arm, also with no zygo"; }
 res "U12 no host in any run: not run, no release request" 4 u12
+
+# --- V: run-PU2.sh --verdict (node UP-6): the verdict of synthetic host lists; no agent, no network ---------------
+# The cases use host lists of their own (not the committed fixture), so they hold for each outcome of the live run.
+VPIN=$(sed -n 's/^OpenCode: *//p' "$REPO/docs/premises.md" | head -n 1)
+VARMS="zygo-1 zygo-2 control-1 control-2 alone-1"
+# vprep <case>: the model API host in every arm; the release host upd.invalid in zygo-1, zygo-2 and alone-1; the GET
+# document of opencode-ai at the pin.
+vprep() {
+  mkdir -p "$T/$1-v"
+  for a in $VARMS; do echo "api.mock.invalid:443 refused" >"$T/$1-v/$a-connect.txt"; : >"$T/$1-v/$a-dns.txt"; done
+  for a in zygo-1 zygo-2 alone-1; do echo "upd.invalid:443 refused" >>"$T/$1-v/$a-connect.txt"; done
+  echo 0 >"$T/$1-v/npm.rc"
+  printf '{"name": "opencode-ai", "version": "%s"}\n' "$VPIN" >"$T/$1-v/npm.json"
+}
+# vrun <case>: the verdict of the folder.
+vrun() {
+  NR=0 ERR=$T/$1.err rc=0
+  "$SH" "$HERE/run-PU2.sh" --verdict "$T/$1-v" 9.9.9 "zygo 0.0.0" >"$T/$1.out" 2>"$ERR" || rc=$?
+}
+
+c=V1; vprep $c; vrun $c
+v1() {
+  uline V1 "pu2: verified" "release_request_hosts: upd.invalid" "announces_own_updates: true" \
+    "release_source: https://registry.npmjs.org/opencode-ai/latest version" "client: OpenCode 9.9.9"
+}
+res "V1 the release host in each zygo run and with no zygo, in no control run: verified" 0 v1
+
+c=V2; vprep $c; for a in zygo-1 zygo-2; do echo "api.mock.invalid:443 refused" >"$T/$c-v/$a-connect.txt"; done; vrun $c
+v2() { uline V2 "pu2: failed" "announces_own_updates: false"; }
+res "V2 the release host with no zygo only: failed" 0 v2
+
+c=V3; vprep $c; echo "upd.invalid:443 refused" >>"$T/$c-v/control-1-connect.txt"; vrun $c
+v3() { uline V3 "PU2 not run: mixed result: upd.invalid is also in control-1 (the control did not suppress it)"; }
+res "V3 the release host also in a control run: not run, mixed" 4 v3
+
+c=V4; vprep $c; for a in $VARMS; do : >"$T/$c-v/$a-connect.txt"; done; vrun $c
+v4() { uline V4 "PU2 not run: no release request in any arm, also with no zygo"; }
+res "V4 no host in any run: not run, no release request" 4 v4
+
+c=V5; vprep $c; echo '{"name": "other", "version": "9.9.9"}' >"$T/$c-v/npm.json"; vrun $c
+v5() { uline V5 "pu2: verified" "npm_result: the package name is not opencode-ai" "release_source: none"; }
+res "V5 a GET document of another package: release_source none" 0 v5
+
+c=V6; vprep $c; echo '{"name": "opencode-ai", "version": "1.19.6"}' >"$T/$c-v/npm.json"; vrun $c
+v6() { uline V6 "pu2: verified" "npm_result: the version is below the pin $VPIN" "release_source: none"; }
+res "V6 a GET document below the pin: release_source none" 0 v6
+
+c=V7; vprep $c
+# The line form of OpenCode 2.4.3 (fixtures/opencode/update/control-1-log.txt).
+echo 'timestamp=2026-12-02T15:07:29.898Z level=INFO run=1d69675b message="update check skipped" reason=policy-disabled role=cli' >"$T/$c-v/control-1-log.txt"
+vrun $c
+v7() { uline V7 "update_log_control-1: update check skipped reason=policy-disabled" "update_log_zygo-1: none"; }
+res "V7 OpenCode's own log line of a skipped update check is in the summary" 0 v7
+
+c=V8; vprep $c
+for a in zygo-1 zygo-2 control-1 control-2; do echo "launch.invalid:443 refused" >>"$T/$c-v/$a-connect.txt"; done
+vrun $c
+v8() { uline V8 "pu2: verified" "release_request_hosts: upd.invalid"; }
+res "V8 a launch host (every zygo and control run, not with no zygo) is left out: verified" 0 v8
+
+c=V9; vprep $c; echo "other.invalid:443 refused" >>"$T/$c-v/zygo-1-connect.txt"; vrun $c
+v9() { uline V9 "PU2 not run: mixed result: other.invalid is in some but not all zygo runs (zygo-1)"; }
+res "V9 a host in some but not all zygo runs: not run, mixed" 4 v9
+
+c=V10; vprep $c; echo "api.mock.invalid:443 refused" >"$T/$c-v/alone-1-connect.txt"; vrun $c
+v10() { uline V10 "PU2 not run: mixed result: upd.invalid is in each zygo run but not in the run with no zygo"; }
+res "V10 a host in each zygo run but not with no zygo: not run, mixed" 4 v10
 
 if [ "$bad" -eq 0 ]; then echo "lib tests: ok ($n)"; exit 0; fi
 echo "lib tests: $bad failed"

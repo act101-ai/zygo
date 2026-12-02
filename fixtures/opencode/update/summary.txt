@@ -1,0 +1,23 @@
+pu2: verified
+client: OpenCode 2.4.3
+zygo: zygo 0.4.5
+platform: Linux
+arms: zygo-1 zygo-2 control-1 control-2 alone-1
+hosts_zygo-1: github.com opencode.ai
+hosts_zygo-2: github.com opencode.ai
+hosts_control-1: github.com
+hosts_control-2: github.com
+hosts_alone-1: opencode.ai
+release_request_hosts: opencode.ai
+alone_release_request_hosts: opencode.ai
+update_log_zygo-1: update check failed
+update_log_zygo-2: update check failed
+update_log_control-1: update check skipped reason=policy-disabled
+update_log_control-2: update check skipped reason=policy-disabled
+update_log_alone-1: update check failed
+observer: HTTPS_PROXY CONNECT log, loopback DNS log and OpenCode's own log, loopback-only network namespace
+announces_own_updates: true
+npm_result: the version is below the pin 2.4.3
+npm_name: opencode-ai
+npm_version: 1.19.6
+release_source: none
