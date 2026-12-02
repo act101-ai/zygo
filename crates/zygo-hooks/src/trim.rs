@@ -5,6 +5,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use zygo_config::ResultsConfig;
 use zygo_core::hook::{error_line, HookInput, HookOutput, HookReply};
+use zygo_core::module::{owner, Contribution, Toggles};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -330,7 +331,13 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpt
     // §17.1: `overrides.json` is read on every call.
     let ov = Overrides::load(dir);
     let threshold = ov.results_threshold.unwrap_or(sv.trim_threshold_bytes);
-    if !ov.results.unwrap_or(sv.results) {
+    // FM§6.1, HC§6.3: the toggle of the module of this hook, through `Toggles`, with the sources overrides and view only
+    // (the hook loads no config).
+    let no_config = |_: &str| None;
+    let view = || Some(&sv);
+    let overrides = || Some(&ov);
+    let toggles = Toggles::new(&no_config, &view, &overrides);
+    if !owner(Contribution::Hook, "trim").is_some_and(|m| toggles.on(m)) {
         return Ok(None);
     }
     let Some(p) = pending(input, text, &sv, threshold, opts) else { return Ok(None) };
