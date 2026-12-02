@@ -57,3 +57,8 @@ Name scan (D76 review L1): `N2_FORBIDDEN_NAMES` was not set in the T2 runs, so t
 | Test-edit check, run 2 (same command, after the fix) | exit 0, `check-test-edits: ok (394 units)` | 4.0 s | — |
 | T2 `sh scripts/accept/UP-6.sh` on the verified record (after run 3) | exit 0, `UP-6: ok` | 0.8 s | — |
 | Test-edit check after run 3 (D76 v), with the 18 fixture entries | exit 0, `check-test-edits: ok (394 units)` | 4.1 s | — |
+| Review round 1: `sh -n scripts/premises/run-PU2.sh` | exit 0 | 0.002 s | — |
+| Review round 1: RP4 `run-PU2.sh --verdict` on a V8 folder: `- launch` dropped / restored | reverted: exit 4, `pu2: not run: mixed result: launch.invalid is also in control-1 control-2 (the control did not suppress it)`; restored: exit 0, `pu2: verified`, `release_request_hosts: upd.invalid` | 0.03 s each | — |
+| Review round 1: T1 `sh scripts/premises/lib_test.sh` | 206 ok, 0 failed (V1-V10; new V8, V9, V10; V7 with the 2.4.3 line form) | 41.9 s | one script; no case waits 10 s (no per-case timer) |
+| Review round 1: T2 `sh scripts/accept/UP-6.sh` | exit 0, `UP-6: ok` | 0.8 s | — |
+| Review round 1: test-edit check | exit 0, `check-test-edits: ok (394 units)` | 4.3 s | — |
