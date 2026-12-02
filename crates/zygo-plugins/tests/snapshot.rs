@@ -35,7 +35,8 @@ fn embedded_has_one_command_per_verb() {
     }
     assert_eq!(embedded::files().iter().filter(|(n, _)| n.starts_with("commands/")).count(), 20);
     assert!(file("commands/compact.md").contains("argument-hint: \"<tokens|on|off>\""));
-    assert!(file("commands/statusline.md").contains("argument-hint: \"[compact|verbose]\""));
+    assert!(!file("commands/statusline.md").contains("argument-hint"));
+    assert!(file("commands/statusline.md").contains("description: \"Status line settings\""));
     assert!(!file("commands/status.md").contains("argument-hint"));
     let down = file("commands/down.md");
     // W§12, OP11: `/zygo:down` takes only `--now`; the CLI flags of `VerbSpec.args` are not slash arguments.

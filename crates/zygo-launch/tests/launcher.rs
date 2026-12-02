@@ -670,39 +670,7 @@ fn valid_profile_and_settings_reach_the_view() {
     assert!(v.legend.iter().any(|l| l.role == "code" && !l.custom));
 }
 
-#[test]
-#[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
-fn statusline_style_of_the_user_config_reaches_the_view() {
-    // Statusline HUD design H§8 row Launch, acceptance 35. Both agents get the same handling.
-    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
-        let fx = fx();
-        let (code, err) = run(&Stub { agent, ..stub() }, opts(&fx, "dump", &[]));
-        assert_eq!(code, 0, "{err}");
-        assert_eq!(view(&fx).statusline_style, "compact", "{agent:?}: the default");
-        fx.config("[statusline]\nstyle = \"verbose\"\n");
-        let (code, err) = run(&Stub { agent, ..stub() }, opts(&fx, "dump", &[]));
-        assert_eq!(code, 0, "{err}");
-        assert_eq!(view(&fx).statusline_style, "verbose", "{agent:?}");
-        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(fx.out.join("view.json")).unwrap()).unwrap();
-        assert_eq!(raw["statusline_style"], "verbose", "{agent:?}");
-    }
-}
-
-// ---- HUD-9: H§14 #35 (launcher part) and the P-HUD-1 `refreshInterval` seam ----
-
-#[test]
-#[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
-fn h14_35_user_verbose_style_is_written_to_view_json() {
-    // H§14 #35 (launcher part): H§8 row Launch
-    let fx = fx();
-    fx.config("[statusline]\nstyle = \"verbose\"\n");
-    let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
-    assert_eq!(code, 0, "{err}");
-    // The file as the launcher wrote it into the session directory (the stub child copies it out).
-    let raw = json(&fx.out.join("view.json"));
-    assert_eq!(raw["statusline_style"], "verbose", "{raw}");
-    assert_eq!(view(&fx).statusline_style, "verbose");
-}
+// ---- HUD-9: the P-HUD-1 `refreshInterval` seam ----
 
 /// The stub agent with the settings file of the real Claude Code adapter: `build` runs `ClaudeCode::build` on the
 /// launch context first and keeps the `statusLine` object of the settings file it wrote into the session directory.
@@ -1594,6 +1562,24 @@ fn view_shape_of_the_user_config_reaches_the_view() {
     assert_eq!(code, 2, "{err}");
     // The serde default is `true`: a `false` read means the file holds `"shape": false`.
     assert!(!st.last().view.expect("view.json was written").shape);
+}
+
+// ---- SL-2: the removed status line style (status line design SL§6.2, SL§13 item 5) ----
+
+/// A user config with `style = "verbose"` loads; the launcher prints no line for it and writes no `statusline_style`
+/// into `view.json`.
+#[test]
+fn twoline_style_in_user_config_writes_no_view_key_and_no_line() {
+    let fx = fx();
+    fx.config("[statusline]\nstyle = \"verbose\"\n");
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert!(!err.contains("statusline"), "{err}");
+    let view = serde_json::to_value(st.last().view.expect("view.json was written")).unwrap();
+    assert!(view.get("statusline_style").is_none(), "{view}");
 }
 
 // ---- P5-39: the launcher writes the lead edit limit into view.json (lead quick-edit design L§6.7) ----

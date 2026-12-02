@@ -173,31 +173,32 @@ fn plain_strips_the_verbatim_prefix_only_when_the_plain_path_is_the_same() {
     assert_eq!(p(r"C:\a"), PathBuf::from(r"C:\a"));
 }
 
-// ---- HUD-7: statusline style in the view and in the overrides (statusline HUD design H§8, AU1) ----
+// ---- the removed status line style in the view (status line design SL§6.2); the overrides (H§8, AU1) ----
 
+/// SL§6.2, D59 (h), (z): a `view.json` that holds the removed key `statusline_style` loads; the view has no such
+/// field and writes no such key, also when a loaded old view is saved again.
 #[test]
-fn session_view_without_statusline_style_reads_as_compact() {
+fn twoline_view_json_with_statusline_style_loads() {
     use zygo_core::session_view::SessionView;
     let t = tempfile::tempdir().unwrap();
     let d = SessionDir::new(t.path().to_path_buf());
-    // a view.json written before the field existed
-    std::fs::write(d.view_json(), br#"{"session":"s","agent":"claude-code","main_role":"m","effective_role":null,"role_prompt":null,"user_prompt":null,"profile":null,"profile_prompt":null,"work_item":null,"legend":[],"disabled_roles":[],"work_units":true,"results":true,"compact_tool":true,"navigation":false,"trim_threshold_bytes":16384,"head_lines":60,"tail_lines":20}"#).unwrap();
-    let mut v = SessionView::load(&d).unwrap();
-    assert_eq!(v.statusline_style, "compact");
-    v.statusline_style = "verbose".into();
+    std::fs::write(d.view_json(), br#"{"session":"s","agent":"claude-code","main_role":"m","effective_role":null,"role_prompt":null,"user_prompt":null,"profile":null,"profile_prompt":null,"work_item":null,"legend":[],"disabled_roles":[],"work_units":true,"results":true,"compact_tool":true,"navigation":false,"trim_threshold_bytes":16384,"head_lines":60,"tail_lines":20,"statusline_style":"verbose","newer":1}"#).unwrap();
+    let v = SessionView::load(&d).unwrap();
+    assert_eq!((v.session.as_str(), v.main_role.as_str()), ("s", "m"));
+    let fresh = serde_json::to_value(SessionView::default()).unwrap();
+    assert!(fresh.get("statusline_style").is_none(), "{fresh}");
+    // A re-saved view drops the old key and keeps the other unknown field.
     v.save(&d).unwrap();
-    assert_eq!(SessionView::load(&d).unwrap().statusline_style, "verbose");
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(d.view_json()).unwrap()).unwrap();
-    assert_eq!(json["statusline_style"], "verbose");
+    assert!(json.get("statusline_style").is_none(), "{json}");
+    assert_eq!(json["newer"], 1);
+    assert_eq!(SessionView::load(&d).unwrap(), v);
 }
 
 #[test]
 fn session_view_default_equals_the_serde_defaults() {
     use zygo_core::session_view::SessionView;
-    let v = SessionView { statusline_style: "verbose".into(), ..Default::default() };
-    assert_eq!(v.statusline_style, "verbose");
     let d = SessionView::default();
-    assert_eq!(d.statusline_style, "compact");
     assert_eq!((d.session.as_str(), d.agent, d.main_role.as_str()), ("", "claude-code".parse::<zygo_core::Agent>().unwrap(), ""));
     assert!(d.compact_tool && !d.work_units && !d.results && !d.navigation);
     assert_eq!((d.trim_threshold_bytes, d.head_lines, d.tail_lines), (16384, 60, 20));

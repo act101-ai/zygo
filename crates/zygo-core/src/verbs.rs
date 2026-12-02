@@ -55,7 +55,7 @@ static SPECS: [VerbSpec; 20] = [
     VerbSpec { name: "marketplace", args: "[list|add|update|remove …]", summary: "Plugin marketplaces", scope: Scope::UserConfig, ..PLAIN },
     VerbSpec { name: "profile", args: "[<name>|none]", summary: "Default profile", scope: Scope::NextLaunch, ..PLAIN },
     VerbSpec { name: "compact-tool", args: "on|off", summary: "The `compact` MCP tool", scope: Scope::NextLaunch, ..PLAIN },
-    VerbSpec { name: "statusline", args: "[compact|verbose]", summary: "Status line style", scope: Scope::SessionSave, ..PLAIN },
+    VerbSpec { name: "statusline", args: "", summary: "Status line settings", scope: Scope::SessionSave, ..PLAIN },
     VerbSpec {
         name: "down",
         args: "[--now] [--timeout <dur>] [--wait] [--all] [--] [<name>]",

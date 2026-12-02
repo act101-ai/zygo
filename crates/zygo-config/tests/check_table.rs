@@ -74,6 +74,9 @@ const EXPECTED: [(&str, &str); 11] = [
     ("redaction", "redaction.content.replacement"),
 ];
 
+/// The checks whose violation is a warning: `statusline.style` is not used since SL-2 (status line design SL§6.2).
+const WARNINGS: [&str; 2] = ["statusline", "provider-flags"];
+
 fn cfg(text: &str) -> Config {
     toml::from_str::<Config>(text).unwrap()
 }
@@ -95,7 +98,7 @@ fn checktable_one_fault_in_each_check_gives_the_violations_in_order_config() {
     assert_eq!(names, order::CONFIG);
     let found: Vec<(Severity, String)> = check(&c).into_iter().map(|v| (v.severity, v.path)).collect();
     let want: Vec<(Severity, String)> =
-        EXPECTED.iter().map(|(n, p)| (if *n == "provider-flags" { Severity::Warning } else { Severity::Error }, p.to_string())).collect();
+        EXPECTED.iter().map(|(n, p)| (if WARNINGS.contains(n) { Severity::Warning } else { Severity::Error }, p.to_string())).collect();
     assert_eq!(found, want);
     for (row, (name, path)) in CONFIG_CHECKS.iter().zip(EXPECTED) {
         let paths: Vec<String> = (row.run)(&c, RepositoryLoadout::NotAdded).into_iter().map(|v| v.path).collect();
@@ -117,7 +120,7 @@ fn checktable_all_module_toggles_off_still_give_each_check() {
     let found: Vec<(Severity, String)> =
         check_with(&cfg(&format!("{off}{FAULTS}")), RepositoryLoadout::NotAdded).into_iter().map(|v| (v.severity, v.path)).collect();
     let want: Vec<(Severity, String)> =
-        EXPECTED.iter().map(|(n, p)| (if *n == "provider-flags" { Severity::Warning } else { Severity::Error }, p.to_string())).collect();
+        EXPECTED.iter().map(|(n, p)| (if WARNINGS.contains(n) { Severity::Warning } else { Severity::Error }, p.to_string())).collect();
     assert_eq!(found, want);
 }
 

@@ -339,7 +339,7 @@ enum Cmd {
     Units(VerbArgs),
     /// The compact MCP tool: on|off
     CompactTool(VerbArgs),
-    /// Status line style: [compact|verbose]
+    /// Status line settings
     Statusline(VerbArgs),
     /// Start or restore the workspace of this repository
     Up(up::UpArgs),

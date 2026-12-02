@@ -315,13 +315,10 @@ const SAME: &[(&str, &str, bool, i32, &str, bool)] = &[
     ),
     ("compact-tool", "off", false, 0, "compact-tool off (applies at next launch)", true),
     ("compact-tool", "on", false, 0, "compact-tool on (applies at next launch)", true),
-    ("statusline", "", false, 0, "statusline compact (default)", false),
-    ("statusline", "", true, 0, "statusline compact (default)", false),
-    ("statusline", "verbose", true, 0, "statusline verbose for this session", true),
-    ("statusline", "verbose --save", true, 0, "statusline verbose for this session; saved to user config", true),
-    ("statusline", "verbose", false, 2, "zygo statusline: not in a zygo session; add --save to change user config", false),
-    ("statusline", "verbose --save", false, 0, "statusline verbose saved to user config", true),
-    ("statusline", "wide", true, 2, "zygo statusline: usage: statusline [compact|verbose]", false),
+    ("statusline", "", false, 0, "statusline default", false),
+    ("statusline", "", true, 0, "statusline default", false),
+    ("statusline", "verbose", true, 2, STATUSLINE_REMOVED, false),
+    ("statusline", "verbose --save", false, 2, STATUSLINE_REMOVED, false),
     ("ls", "", false, if cfg!(windows) { 2 } else { 0 }, if cfg!(windows) { OP5 } else { "no workspaces" }, false),
     ("workspace", "", false, if cfg!(windows) { 2 } else { 1 }, if cfg!(windows) { OP5 } else { "no workspace for this session or folder" }, false),
     ("mail", "", false, if cfg!(windows) { 2 } else { 1 }, if cfg!(windows) { OP5 } else { "zygo: no workspace for this session or folder" }, false),
@@ -375,6 +372,22 @@ fn lead_edit_slash_form_only() {
     assert_eq!(a.slash("lead-edit reset"), "lead edit is off for this session; nothing to reset");
     assert_eq!(a.effect(), before);
     assert!(!a.live.as_ref().unwrap().2.join("lead-edit-base.json").exists());
+}
+
+/// The line of status line design SL§6.2 for an argument of `statusline`.
+const STATUSLINE_REMOVED: &str = "zygo statusline: the compact and verbose styles are removed; type zygo statusline for the settings";
+
+/// SL§6.2, SL§13 item 5: `zygo statusline verbose` exits 2 with the line of SL§6.2, and `/zygo:statusline compact`
+/// gives the same line. Neither form changes an effect. Not ignored: the argument is refused before any hook bound.
+#[test]
+fn twoline_statusline_removed_styles_cli_and_slash() {
+    let a = Arm::new(true, "", None);
+    let before = a.effect();
+    let (code, out, err) = a.cli("statusline verbose");
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", format!("{STATUSLINE_REMOVED}\n").as_str()));
+    assert_eq!(a.effect(), before);
+    assert_eq!(a.slash("statusline compact"), STATUSLINE_REMOVED);
+    assert_eq!(a.effect(), before);
 }
 
 #[test]

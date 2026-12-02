@@ -571,6 +571,9 @@ struct Seams {
     git_budget: Option<Duration>,
     /// `ZYGO_TEST_HUD_DUMP`: the file that gets the parsed stdin keys and the HUD environment (P-HUD-1).
     dump: Option<PathBuf>,
+    /// `ZYGO_TEST_LINE2`: the content of line 2 (SL§6.2), the one source of line 2 content until SL-14.
+    #[cfg(feature = "test-hooks")]
+    test_line2: Option<String>,
 }
 
 impl Seams {
@@ -587,6 +590,7 @@ impl Seams {
             git_panic: set("ZYGO_TEST_GIT_PANIC").is_some_and(|v| v == "1"),
             git_budget: millis("ZYGO_TEST_GIT_BUDGET_MS"),
             dump: set("ZYGO_TEST_HUD_DUMP").map(PathBuf::from),
+            test_line2: set("ZYGO_TEST_LINE2").map(|v| v.to_string_lossy().into_owned()),
         }
     }
 
@@ -845,6 +849,8 @@ pub fn collect(
         run_time: member.start.map(|start| now.saturating_sub(start)),
         team_host: var(env, "ZYGO_URL").and_then(|u| zygo_proxy::Url::parse(&u).ok()?.host_str().map(str::to_string)),
         update,
+        #[cfg(feature = "test-hooks")]
+        test_line2: seams.test_line2,
     }
 }
 
@@ -932,6 +938,17 @@ mod tests {
 
     fn cached(c: &Cache) -> Option<SessionStatus> {
         c.status.as_ref().map(StatusPart::to_status)
+    }
+
+    /// SL§6.2, D59 (c): `ZYGO_TEST_LINE2` is the line 2 seam; unset or empty is no line 2.
+    #[test]
+    fn twoline_seams_read_zygo_test_line2() {
+        let read = |pairs: &'static [(&'static str, &'static str)]| {
+            Seams::read(&move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))).test_line2
+        };
+        assert_eq!(read(&[("ZYGO_TEST_LINE2", "plan x")]), Some("plan x".to_string()));
+        assert_eq!(read(&[("ZYGO_TEST_LINE2", "")]), None);
+        assert_eq!(read(&[]), None);
     }
 
     /// With a view of a client with a passthrough login, a stdin switch shows. The registry has one passthrough login
