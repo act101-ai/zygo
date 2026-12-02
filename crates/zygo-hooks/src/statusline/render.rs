@@ -169,6 +169,8 @@ struct Glyphs {
     logo: &'static str,
     /// Empty in the plain set: four spaces take its place (AU8).
     reflection: &'static str,
+    /// The tmux state segment (OP15).
+    tmux: &'static str,
     branch: &'static str,
     github: &'static str,
     graph: &'static str,
@@ -176,6 +178,8 @@ struct Glyphs {
     worktree: &'static str,
     model: &'static str,
     profile: &'static str,
+    /// The ctx segment (OP15).
+    ctx: &'static str,
     filled: &'static str,
     empty: &'static str,
     threshold: &'static str,
@@ -195,6 +199,7 @@ const TRUNCATION: &str = "…";
 const NERD: Glyphs = Glyphs {
     logo: "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}",
     reflection: "z\u{28e}\u{183}o",
+    tmux: "\u{ebc8}",
     branch: "\u{e0a0}",
     github: "\u{f408}",
     graph: "◆",
@@ -202,6 +207,7 @@ const NERD: Glyphs = Glyphs {
     worktree: "\u{f0645}",
     model: "\u{f4bc}",
     profile: "\u{f0626}",
+    ctx: "\u{f035b}",
     filled: "▰",
     empty: "▱",
     threshold: "⇣",
@@ -214,6 +220,7 @@ const NERD: Glyphs = Glyphs {
 const PLAIN: Glyphs = Glyphs {
     logo: "zygo",
     reflection: "",
+    tmux: "▣",
     branch: "",
     github: "",
     graph: "♦",
@@ -221,20 +228,22 @@ const PLAIN: Glyphs = Glyphs {
     worktree: "⌂",
     model: "",
     profile: "≡",
+    ctx: "◔",
     filled: "■",
     empty: "□",
     threshold: "▼",
-    cache: "cache",
-    trimmed: "trim",
-    mail: "mail",
-    clock: "run",
+    cache: "↺",
+    trimmed: "✂",
+    mail: "✉",
+    clock: "◷",
 };
 
-const fn table(g: &Glyphs) -> [(&'static str, &'static str); 21] {
+const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
     [
         ("stripe", STRIPE),
         ("logo", g.logo),
         ("reflection", g.reflection),
+        ("tmux", g.tmux),
         ("mail", g.mail),
         ("branch", g.branch),
         ("github", g.github),
@@ -245,6 +254,7 @@ const fn table(g: &Glyphs) -> [(&'static str, &'static str); 21] {
         ("behind", BEHIND),
         ("model", g.model),
         ("profile", g.profile),
+        ("ctx", g.ctx),
         ("bar-filled", g.filled),
         ("bar-empty", g.empty),
         ("threshold", g.threshold),
@@ -256,8 +266,8 @@ const fn table(g: &Glyphs) -> [(&'static str, &'static str); 21] {
     ]
 }
 
-static NERD_TABLE: [(&str, &str); 21] = table(&NERD);
-static PLAIN_TABLE: [(&str, &str); 21] = table(&PLAIN);
+static NERD_TABLE: [(&str, &str); 23] = table(&NERD);
+static PLAIN_TABLE: [(&str, &str); 23] = table(&PLAIN);
 
 /// The (name, glyph) table of a set, in the order of H§6.5, for the `zygo doctor` icon test line (AU2). A use that
 /// has no glyph in the plain set has an empty glyph there.
@@ -578,7 +588,7 @@ impl<'a> Hud<'a> {
             "down" => DIM,
             _ => return None,
         };
-        Some(vec![run(sgr, format!("ws {phase}"))])
+        Some(vec![run(sgr, format!("{} {phase}", self.g.tmux))])
     }
 
     /// M§9a: bold, default foreground; hidden while the worktree segment shows the same name (M§13 #11).
@@ -662,11 +672,11 @@ impl<'a> Hud<'a> {
         }])
     }
 
-    /// OP2, AU7: `ctx used/window`; an unknown number is `-`.
+    /// OP2, AU7, OP15: `<ctx glyph> used/window`; an unknown number is `-`.
     fn ctx(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let number = |n: Option<u64>| n.map_or_else(|| "-".to_string(), short);
-        Some(vec![run(self.proxy(EMPTY), format!("ctx {}/", number(s.used_context))), run(self.proxy(DIM), number(s.context_window))])
+        Some(vec![run(self.proxy(EMPTY), format!("{} {}/", self.g.ctx, number(s.used_context))), run(self.proxy(DIM), number(s.context_window))])
     }
 
     /// AU7, AU17: (used, D), where D is `effective_window` when it is below the model window, else the model
@@ -722,7 +732,7 @@ impl<'a> Hud<'a> {
     fn tokens(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let (tin, tout) = (short(s.tokens_in?), short(s.tokens_out?));
-        let text = if self.verbose() { format!("{AHEAD} {tin} in  {BEHIND} {tout} out") } else { format!("{AHEAD}{tin} {BEHIND}{tout}") };
+        let text = if self.verbose() { format!("{AHEAD} {tin}  {BEHIND} {tout}") } else { format!("{AHEAD}{tin} {BEHIND}{tout}") };
         Some(vec![run(self.proxy(DIM), text)])
     }
 
@@ -738,19 +748,17 @@ impl<'a> Hud<'a> {
 
     fn cache(&self) -> Option<Vec<Run>> {
         let share = self.status?.cache_read_share.filter(|s| s.is_finite())?;
-        let label = if self.verbose() { "cache" } else { self.g.cache };
         let sgr = if share < 0.5 { fg(31) } else { DIM };
-        Some(vec![run(self.proxy(sgr), format!("{label} {}", pct(Some(share))))])
+        Some(vec![run(self.proxy(sgr), format!("{} {}", self.g.cache, pct(Some(share))))])
     }
 
     /// OP1: estimated tokens = ceil(bytes ÷ `BYTES_PER_TOKEN`). A local segment.
     fn trimmed(&self) -> Option<Vec<Run>> {
         let tokens = short(self.d.trimmed_bytes?.div_ceil(BYTES_PER_TOKEN));
-        let text = if self.verbose() { format!("trimmed {tokens} tok") } else { format!("{} {tokens}", self.g.trimmed) };
-        Some(vec![run(DIM, text)])
+        Some(vec![run(DIM, format!("{} {tokens}", self.g.trimmed))])
     }
 
-    /// T§2.4: `󰅐 <form>` / `run <form>`, dim, the same text in both styles. A local segment (H AU20): `stale` does
+    /// T§2.4: `󰅐 <form>` / `◷ <form>`, dim, the same text in both styles. A local segment (H AU20): `stale` does
     /// not dim it and `ended` does not drop it.
     fn run_time(&self) -> Option<Vec<Run>> {
         Some(vec![run(DIM, iconed(self.g.clock, &run_time_text(self.d.run_time?)))])

@@ -46,6 +46,9 @@ struct Record {
     pending: Option<PendingStart>,
     #[serde(default)]
     first_started_at: Option<u64>,
+    /// A direct member (auto-enlistment E AU4): the phase is the state of the tmux session, which does not hold it.
+    #[serde(default)]
+    direct: bool,
 }
 
 #[derive(Deserialize)]
@@ -112,15 +115,22 @@ pub fn member_read(paths: &Paths, view: &SessionView) -> MemberRead {
     let Some((marker, bytes)) = member_marker(paths, view) else {
         return MemberRead::default();
     };
+    let mut phase = Some(marker.phase);
     let start = match serde_json::from_slice::<Members>(&bytes).map(|m| m.members) {
         Ok(serde_json::Value::Null) => own,
         Ok(serde_json::Value::Object(members)) => match members.get(&workspace.member.pane) {
             None => own,
-            Some(value) => Record::deserialize(value).ok().and_then(|r| record_start(&r, &view.session, own)),
+            Some(value) => Record::deserialize(value).ok().and_then(|r| {
+                // E§5.8: no phase segment for a direct member.
+                if r.direct {
+                    phase = None;
+                }
+                record_start(&r, &view.session, own)
+            }),
         },
         _ => None,
     };
-    MemberRead { phase: Some(marker.phase), start }
+    MemberRead { phase, start }
 }
 
 /// The T§2.2 start of the session of `view`: `member_read(paths, view).start`.

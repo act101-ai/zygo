@@ -1186,10 +1186,11 @@ fn icon_lines(p: &Paths, vars: &[(&str, &str)]) -> Vec<String> {
 /// The Nerd glyphs of H§6.5, in its order: stripe, logo, reflection, mail, branch, GitHub issue, work graph, bead,
 /// worktree, ahead, behind, model, profile, bar filled, bar empty, threshold, notional, cache, trimmed, run time,
 /// truncation.
-const NERD_GLYPHS: [&str; 21] = [
+const NERD_GLYPHS: [&str; 23] = [
     "\u{258c}",
     "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}",
     "z\u{28e}\u{183}o",
+    "\u{ebc8}",
     "\u{2709}",
     "\u{e0a0}",
     "\u{f408}",
@@ -1200,6 +1201,7 @@ const NERD_GLYPHS: [&str; 21] = [
     "\u{2193}",
     "\u{f4bc}",
     "\u{f0626}",
+    "\u{f035b}",
     "\u{25b0}",
     "\u{25b1}",
     "\u{21e3}",

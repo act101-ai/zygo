@@ -554,8 +554,8 @@ fn h14_17_old_status_reply_drops_only_the_new_segments() {
     let d = fx.run(&[], T);
     assert_eq!(d.outcome, Outcome::Ok);
     assert!(!d.stale);
-    assert_eq!(text(&d, C), format!("{LOGO} ENG-42  {PROFILE} fast  ctx 412k/-  {DB} 60%"));
-    assert_eq!(text(&d, V), format!("{LOGO}  ENG-42   {PROFILE} fast\nz\u{28e}\u{183}o  ctx 412k/-   cache 60%"));
+    assert_eq!(text(&d, C), format!("{LOGO} ENG-42  {PROFILE} fast  \u{f035b} 412k/-  {DB} 60%"));
+    assert_eq!(text(&d, V), format!("{LOGO}  ENG-42   {PROFILE} fast\nz\u{28e}\u{183}o  \u{f035b} 412k/-   \u{f01bc} 60%"));
     let cache = fx.cache();
     assert_eq!((cache["v"].as_u64(), cache["outcome"].as_str(), cache["retry_at"].as_u64()), (Some(2), Some("ok"), Some(0)));
     assert!(!fx.lock().exists());
@@ -580,9 +580,9 @@ fn h14_18_trimmed_row_between_two_calls_shows_at_the_second_call() {
     assert_eq!(second.trimmed_bytes, Some(92_160));
     assert_eq!(server.hits(), 1);
     assert!(text(&second, C).ends_with("  ✂ 23k"), "{}", text(&second, C));
-    assert!(plain_text(&second, C).ends_with("  trim 23k"), "{}", plain_text(&second, C));
-    assert!(text(&second, V).ends_with("   trimmed 23k tok"), "{}", text(&second, V));
-    assert_eq!(text(&first, V), text(&second, V).replace("   trimmed 23k tok", ""));
+    assert!(plain_text(&second, C).ends_with("  ✂ 23k"), "{}", plain_text(&second, C));
+    assert!(text(&second, V).ends_with("   ✂ 23k"), "{}", text(&second, V));
+    assert_eq!(text(&first, V), text(&second, V).replace("   ✂ 23k", ""));
 
     // A row of another session does not count; one more row of this session does, again with no request.
     let store = Store::open(&fx.paths().usage_db).unwrap();
@@ -591,7 +591,7 @@ fn h14_18_trimmed_row_between_two_calls_shows_at_the_second_call() {
     store.insert_trim(&TrimRow { session: "S1".into(), stored_bytes: 4_000, ..Default::default() }).unwrap();
     let fourth = fx.run(&[], T + 3);
     assert_eq!(fourth.trimmed_bytes, Some(96_160));
-    assert!(text(&fourth, V).ends_with("   trimmed 24k tok"), "{}", text(&fourth, V));
+    assert!(text(&fourth, V).ends_with("   ✂ 24k"), "{}", text(&fourth, V));
     assert_eq!(server.hits(), 1);
 
     // The cache file has no trimmed value.
@@ -732,7 +732,7 @@ fn h14_23_blocked_workers_end_at_the_deadline() {
     let took = start.elapsed();
     assert!(took >= Duration::from_millis(400) && took < Duration::from_secs(3), "took {took:?}");
     assert_eq!((d.branch.as_deref(), d.worktree.as_deref(), d.ahead), (None, None, None));
-    assert!(text(&d, C).contains(&format!("{CPU} opus-4.7 {PROFILE} fast  ctx 196k/1m")), "{}", text(&d, C));
+    assert!(text(&d, C).contains(&format!("{CPU} opus-4.7 {PROFILE} fast  \u{f035b} 196k/1m")), "{}", text(&d, C));
     // The failed try is a git part with no data, not due for 30 s.
     let cache = fx.cache();
     assert_eq!(cache["git"], json!({ "at": T + 31, "cwd": main, "linked": false }));
@@ -1005,12 +1005,12 @@ fn h14_27_cache_holds_data_and_stdin_is_fresh() {
     server.set_status(&SessionStatus { used_context: Some(300_000), ..op13() });
     let third = run("low", T + 41);
     assert_eq!(server.hits(), 2);
-    assert!(third.contains("ctx 300k/1m"), "{third}");
+    assert!(third.contains("\u{f035b} 300k/1m"), "{third}");
 
     // The trimmed count has no cache: a row written between two calls shows at the next call.
-    assert!(!third.contains("trimmed"), "{third}");
+    assert!(!third.contains("✂"), "{third}");
     fx.trim();
-    assert!(run("low", T + 42).contains("trimmed 23k tok"));
+    assert!(run("low", T + 42).contains("✂ 23k"));
     assert_eq!(server.hits(), 2);
 
     // The cache file: version 2, numbers only (H-C4), written with no temp file left.
@@ -1035,7 +1035,7 @@ fn h14_27_cache_holds_data_and_stdin_is_fresh() {
     std::fs::write(fx.dir.join("statusline.json"), format!(r#"{{"at":{},"line":"zygo ◇ cached"}}"#, T + 42)).unwrap();
     let fourth = run("low", T + 43);
     assert_eq!(server.hits(), 3);
-    assert!(fourth.contains("ctx 300k/1m") && !fourth.contains("cached"), "{fourth}");
+    assert!(fourth.contains("\u{f035b} 300k/1m") && !fourth.contains("cached"), "{fourth}");
     assert_eq!(fx.cache()["v"].as_u64(), Some(2));
 }
 
@@ -1048,7 +1048,7 @@ fn cache_keeps_the_threshold_mark_and_the_bar_denominator() {
     let server = Server::ok(&with);
     let fx = Fx::served(&server);
     let d = fx.run(&[], T);
-    assert!(text(&d, V).contains("ctx 300k/1m ▰▰▰▰▱▱▱▱ 50% ⇣600k"), "{}", text(&d, V));
+    assert!(text(&d, V).contains("\u{f035b} 300k/1m ▰▰▰▰▱▱▱▱ 50% ⇣600k"), "{}", text(&d, V));
     let cache = fx.cache();
     assert_eq!((cache["status"]["threshold"].as_u64(), cache["status"]["denominator"].as_u64()), (Some(600_000), Some(600_000)));
     let fresh = HudData { status: Some(with), profile: Some("fast".into()), effort: Some("high".into()), ..Default::default() };
@@ -1059,7 +1059,7 @@ fn cache_keeps_the_threshold_mark_and_the_bar_denominator() {
     // `compact = off`: `⇣off`, also with an unknown window. A threshold that is not below the window: no mark.
     server.set_status(&SessionStatus { compact: Some(zygo_proxy::client::WindowArg::Off), context_window: None, ..op13() });
     let d = fx.run(&[], T + 31);
-    assert!(text(&d, C).contains("ctx 196k/- ⇣off"), "{}", text(&d, C));
+    assert!(text(&d, C).contains("\u{f035b} 196k/- ⇣off"), "{}", text(&d, C));
     assert_eq!(fx.cache()["status"]["threshold"].as_str(), Some("off"));
     server.set_status(&SessionStatus { threshold: Some(1_000_000), ..op13() });
     let d = fx.run(&[], T + 62);
@@ -1086,7 +1086,7 @@ fn h14_28_offline_keeps_the_local_segments() {
         )
     );
     let verbose = text(&d, V);
-    assert_eq!(verbose, format!("{LOGO}  {BRANCH} wt {TREE} wt ↑1   {PROFILE} fast\nz\u{28e}\u{183}o  trimmed 23k tok   offline"));
+    assert_eq!(verbose, format!("{LOGO}  {BRANCH} wt {TREE} wt ↑1   {PROFILE} fast\nz\u{28e}\u{183}o  ✂ 23k   offline"));
     for mode in ["local", "serve", "passthrough"] {
         assert!(!verbose.contains(mode), "{verbose}");
     }
@@ -1117,7 +1117,7 @@ fn h14_28_stale_dims_the_proxy_segments_only() {
     assert_eq!(
         ansi(&d, C),
         format!(
-            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} wt\x1b[0m \x1b[38;5;172m{TREE} wt\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2mctx 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  stale\x1b[0m"
+            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} wt\x1b[0m \x1b[38;5;172m{TREE} wt\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2m\u{f035b} 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  stale\x1b[0m"
         )
     );
     assert!(ansi(&d, V).contains(&format!("\x1b[36m↑1\x1b[0m   \x1b[2m{CPU} opus-4.7 · high\x1b[0m")), "{:?}", ansi(&d, V));
@@ -1172,7 +1172,7 @@ fn h14_28_ended_session_drops_the_cached_segments() {
             assert_eq!(text(&d, C), want, "{code} call {n}");
             assert!(ansi(&d, C).ends_with("\x1b[31mended\x1b[0m"), "{code} call {n}");
             let verbose = text(&d, V);
-            for part in ["opus", "ctx", "local", "$", "cache", "↑", "stale", "offline"] {
+            for part in ["opus", "\u{f035b}", "local", "$", "\u{f01bc}", "↑", "stale", "offline"] {
                 assert!(!verbose.contains(part), "{code} call {n}: {part} in {verbose}");
             }
             assert_eq!(server.hits(), 2, "{code} call {n} made a request");

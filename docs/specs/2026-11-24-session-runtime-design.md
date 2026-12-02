@@ -52,7 +52,7 @@ One function gives the start, for the HUD and for `zygo status` **(author)**. In
 
 | Property | Value |
 |---|---|
-| Text | Nerd set: `󰅐 <form>` (U+F0150, nf-md-clock_outline). Plain set: `run <form>`. The same text in compact and verbose. |
+| Text | Nerd set: `󰅐 <form>` (U+F0150, nf-md-clock_outline). Plain set: `◷ <form>` (plain set changed by HUD OP15, 2026-12-02). The same text in compact and verbose. |
 | Compact place | Its own group, after the trimmed group and before the `stale`/`offline`/`suspended`/`ended` group. |
 | Verbose place | Row 1, its own group, after the mode group (last on row 1). Row 1 is the shorter row (H§6.3 mockups), so it has the free width. |
 | Color | `2` (dim), as tokens and trimmed. |
@@ -91,7 +91,7 @@ This section amends the HUD spec. HUD OP4 (no segment list, no format string) do
 | H AU9 verbose row 1 groups | `[workspace phase], [member name, mail], [work item, worktree, ahead/behind], [model · effort], [profile], [mode], [run time]`. Row 2 does not change. |
 | H AU20 | Add the run time to the list of local segments. |
 | H§6.4 color table | Add `Run time` · `2` · same. |
-| H§6.5 icon table | Add `Run time` · `󰅐` (nf-md-clock_outline) · U+F0150 · word `run` · —. |
+| H§6.5 icon table | Add `Run time` · `󰅐` (nf-md-clock_outline) · U+F0150 · `◷` (plain set changed by HUD OP15, 2026-12-02) · —. |
 | H§6.6 | Add a bullet: run time uses the T§2.3 form. It has no maximum width and no truncation. |
 | H§6.7 compact order | trimmed → cache → **run time** → tokens → threshold `⇣` → spend → profile → model → bar cells → `stale` → worktree → ctx numbers → work item. |
 | H§6.7 verbose row 1 order | mode → **run time** → profile → effort → ahead/behind → model → worktree → work item. |

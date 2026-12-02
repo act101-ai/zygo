@@ -177,14 +177,14 @@ The text holds names and tool names only, no message text (M-C2), and nothing ab
 | Segment | Text (Nerd / plain) | Shown when | Source | Color | Place | Width |
 |---|---|---|---|---|---|---|
 | Member name | `<name>` / `<name>` | the member has a name (M§6), and the name is not equal to the worktree segment's name (H AU21) | the member's `name`, written by the launcher into the session view's workspace marker: a new field `name: Option<String>` on `Member` (`crates/zygo-core/src/session_view.rs:103-106`, today `ws_id` and `pane` only), added with `#[serde(default)]` so older views still load | bold default, `1` | first group, right after the workspace phase; verbose row 1, own group before the work item | 32 cells (H AU19) |
-| Unread mail | `✉ <n>` / `mail <n>` | `n` ≥ 1 | the store's unread count (M§5): the regular files named `<ULID>.json` (`^[0-9A-HJKMNP-TV-Z]{26}$` before `.json`) in `mail/<pane key>/new/`; a link, a folder or any other name is not counted, and a missing `new/` counts 0. This is the same number `zygo workspace` shows. The pane key from `view.workspace.member.pane` | yellow `33` | first group, after the member name | `99+` above 99 |
+| Unread mail | `✉ <n>` in both sets (plain set changed by HUD OP15, 2026-12-02) | `n` ≥ 1 | the store's unread count (M§5): the regular files named `<ULID>.json` (`^[0-9A-HJKMNP-TV-Z]{26}$` before `.json`) in `mail/<pane key>/new/`; a link, a folder or any other name is not counted, and a missing `new/` counts 0. This is the same number `zygo workspace` shows. The pane key from `view.workspace.member.pane` | yellow `33` | first group, after the member name | `99+` above 99 |
 
 - Neither segment is dropped for width (as the phase segment, H AU25).
 - The hook validates the pane key (`^k[a-z2-7]{8}$`, WS AU84) before it builds the path, reads the directory with the H§7.7 deadline, takes each entry's type from the directory read (no link is followed), and counts only the regular `<ULID>.json` files, with its own copy of the ULID check (no dependency of the hook on `zygo-workspace`); it never opens a message (M-C2). The status line reaches only the user (H-C4), so the count tells the agent nothing.
 - The name passes `zygo_core::esc` (H-C6), although M§6 already limits it to `[a-z0-9-]`.
 - Use: an idle pane whose unread count grows shows a failed wake (M§7.3).
 
-HUD changes: two rows in the segment table (H§6.2), the compact group `[logo, workspace phase, member name, mail, work item, worktree]`, the verbose row-1 groups `[workspace phase], [member name, mail], [work item, worktree, ahead/behind], …` (H AU9), and `✉` U+2709 in the Nerd icon set with `mail` in the plain set (H§6.5).
+HUD changes: two rows in the segment table (H§6.2), the compact group `[logo, workspace phase, member name, mail, work item, worktree]`, the verbose row-1 groups `[workspace phase], [member name, mail], [work item, worktree, ahead/behind], …` (H AU9), and `✉` U+2709 in the Nerd icon set and in the plain set (H§6.5; HUD OP15, 2026-12-02).
 
 ## 10. Failure handling
 
