@@ -395,13 +395,15 @@ fn subagent_start_zygo_prefix_rule_matches_is_zygo() {
     }
 }
 
-/// The recorded transform payload (`fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json`) as an
-/// OpenCode input with `--event subagent`. Constructed: `input.modelID` changed from `lead` to `read`, a request
-/// that the plugin sends with `--event subagent` (T§7.2 item 1). The hook does not read the model.
+/// The V2 `context` payload (OpenCode 2 design V§6.4.2, V§6.4.6) of a `read` request, built inline, as an OpenCode
+/// input with `--event subagent`: the plugin sends a model that is not the main role with `--event subagent` (T§7.2
+/// item 1). The hook does not read the model.
 fn oc_subagent() -> HookInput {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json");
-    let mut v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
-    v["input"]["modelID"] = json!("read");
+    let v = json!({
+        "input": {"sessionID": "ses-4", "agent": "zygo-read", "model": {"providerID": "zygo", "id": "read"}},
+        "output": {},
+        "cwd": "/r",
+    });
     HookInput {
         cli_event: Some("subagent".into()),
         ..HookInput::parse("opencode".parse::<Agent>().unwrap(), &serde_json::to_vec(&v).unwrap()).unwrap()

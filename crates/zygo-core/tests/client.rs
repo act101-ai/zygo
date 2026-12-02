@@ -34,8 +34,17 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(o.max_version, Some("2.0.0"));
     assert!(o.supported);
     assert!(!o.status_line);
-    // Lead quick-edit design L§6.9: OpenCode gets the rule with its V2 plugin (P5-35).
-    assert!(!o.lead_quick_edit);
+    // OpenCode 2 design V§6.2.2, lead quick-edit design L§6.9 input 4: the V2 plugin gives OpenCode the rule (P5-35).
+    assert!(o.lead_quick_edit);
+}
+
+/// OC-5, V§6.2.2, K§6.1.2: OpenCode has the lead quick-edit rule through its V2 plugin, and still no status surface
+/// (the plugin registers no `title` hook and no status hook).
+#[test]
+fn oc2_plugin_descriptor_has_lead_quick_edit() {
+    let o = "opencode".parse::<Agent>().unwrap().spec();
+    assert!(o.lead_quick_edit);
+    assert!(!o.status_line);
 }
 
 #[test]

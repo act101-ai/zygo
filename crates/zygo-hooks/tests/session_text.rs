@@ -819,13 +819,12 @@ fn mail_item_view_field_defaults_to_off() {
     assert_eq!(raw["mail"], true);
 }
 
-/// The OpenCode transform payload of a main-role request (`crates/zygo-launch/src/client/opencode/opencode-plugin.js`, the
-/// `experimental.chat.system.transform` handler): `{input, output}` with `input.sessionID`
-/// (`fixtures/opencode/live/st-transform.jsonl`: keys `model,sessionID`).
+/// The V2 `context` payload of a main-role request (`crates/zygo-launch/src/client/opencode/opencode-plugin.js`, the
+/// `context` hook; OpenCode 2 design V§6.4.2, V§6.4.6): `{input, output}` with `input.sessionID`.
 #[cfg(unix)]
 fn oc(session: &str) -> HookInput {
-    let p = serde_json::json!({"input": {"sessionID": session, "model": {"providerID": "zygo", "id": "lead"}},
-        "output": {"system": []}, "cwd": "/"});
+    let p = serde_json::json!({"input": {"sessionID": session, "agent": "build", "model": {"providerID": "zygo", "id": "lead"}},
+        "output": {}, "cwd": "/"});
     HookInput::parse("opencode".parse::<Agent>().unwrap(), p.to_string().as_bytes()).unwrap()
 }
 #[cfg(unix)]
@@ -1315,10 +1314,10 @@ fn lead_edit_sentence_follows_client_and_limit() {
         assert!(t.contains(&format!("{CAPS}\n\n{EDIT_OFF}\n\n{}", m())), "{lines} {files}: {t}");
         assert!(!t.contains("in a git repository"), "{lines} {files}");
     }
-    // OpenCode: the client refuses each edit of the lead (L§6.9).
+    // OpenCode: the V2 plugin runs `role-guard` for the lead (OC-5, L§6.9), so the text is as for Claude Code.
     let t = build(&lead_view("opencode"));
-    assert!(t.contains(&format!("{CAPS}\n\n{EDIT_OFF}\n\n{}", m())), "{t}");
-    assert!(!t.contains("in a git repository"));
+    assert!(t.contains(&format!("{CAPS_ON}\n\n{EDIT_ON}\n\n{}", m())), "{t}");
+    assert!(!t.contains(EDIT_OFF));
     // The effective role is not the main role: no sentence.
     for role in [None, Some("code".to_string())] {
         let t = build(&SessionView { effective_role: role.clone(), ..lead_view("claude-code") });
@@ -1331,7 +1330,25 @@ fn lead_edit_sentence_follows_client_and_limit() {
     let t = build(&SessionView { disabled_roles: all.clone(), ..lead_view("claude-code") });
     assert!(t.contains(&format!("\n\n{EDIT_ON}\n\n")), "{t}");
     let t = build(&SessionView { disabled_roles: all, ..lead_view("opencode") });
-    assert!(t.contains(&format!("\n\n{EDIT_OFF}\n\n")), "{t}");
+    assert!(t.contains(&format!("\n\n{EDIT_ON}\n\n")), "{t}");
+}
+
+/// OC-5, acceptance item 15 (V§6.2.2, L§6.8): an OpenCode lead session gets the quick-edit sentence; a limit of 0
+/// gives the "each one is refused" sentence.
+#[test]
+fn oc2_plugin_session_text_has_the_quick_edit_sentence() {
+    let v = lead_view("opencode");
+    assert!(v.lead_quick_edit());
+    let t = build(&v);
+    assert!(t.contains(EDIT_ON), "{t}");
+    assert!(!t.contains(EDIT_OFF), "{t}");
+    for (lines, files) in [(0, 5), (40, 0)] {
+        let v = SessionView { lead_edit_lines: lines, lead_edit_files: files, ..lead_view("opencode") };
+        assert!(!v.lead_quick_edit());
+        let t = build(&v);
+        assert!(t.contains(EDIT_OFF), "{lines} {files}: {t}");
+        assert!(!t.contains("in a git repository"), "{lines} {files}");
+    }
 }
 
 #[test]
@@ -1347,10 +1364,13 @@ fn lead_edit_value_above_the_range_reads_as_refused() {
 
 #[test]
 fn capabilities_clause_follows_quick_edit() {
-    assert!(build(&lead_view("claude-code")).contains(CAPS_ON));
-    // Today's clause: an OpenCode view, a limit of 0, a different effective role.
+    // OC-5: OpenCode has lead quick edit through its V2 plugin, as Claude Code.
+    for agent in ["claude-code", "opencode"] {
+        assert!(build(&lead_view(agent)).contains(CAPS_ON), "{agent}");
+    }
+    // Today's clause: a limit of 0, a different effective role.
     let today = [
-        lead_view("opencode"),
+        SessionView { lead_edit_lines: 0, ..lead_view("opencode") },
         SessionView { lead_edit_lines: 0, ..lead_view("claude-code") },
         SessionView { lead_edit_files: 0, ..lead_view("claude-code") },
         SessionView { effective_role: Some("code".into()), ..lead_view("claude-code") },

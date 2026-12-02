@@ -408,7 +408,7 @@ evidence = ["test:crates/zygo-launch/tests/premise.rs::opencode_inline_config_ke
 [[grade]]
 criterion = "WA-1.1"
 status = "met"
-evidence = ["test:crates/zygo-launch/tests/opencode.rs::plugin_workspace_events_match_pw4_fixtures", "premise:docs/premises.md#PW4", "fixture:fixtures/opencode/workspace/pw4.txt"]
+evidence = ["premise:docs/premises.md#PW4", "fixture:fixtures/opencode/workspace/pw4.txt"]
 
 [[grade]]
 criterion = "WA-1.2"
@@ -418,7 +418,7 @@ evidence = ["test:crates/zygo-launch/tests/opencode.rs::session_args_follow_w4_a
 [[grade]]
 criterion = "WA-2.1"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/workspace.rs::opencode_turn_signals", "test:crates/zygo-launch/tests/opencode.rs::plugin_workspace_events_match_pw4_fixtures", "premise:docs/premises.md#PW4"]
+evidence = ["test:crates/zygo-hooks/tests/workspace.rs::opencode_turn_signals", "premise:docs/premises.md#PW4"]
 
 [[grade]]
 criterion = "WA-2.2"
@@ -438,17 +438,17 @@ reason = "The pinned OpenCode plugin API has no subagent end event; a child sess
 [[grade]]
 criterion = "WA-2.5"
 status = "met"
-evidence = ["premise:docs/premises.md#PW4", "premise:docs/live-checks.md#OC-THROW", "fixture:fixtures/opencode/workspace/tool.execute.before-task.json", "test:crates/zygo-launch/tests/opencode.rs::plugin_workspace_events_match_pw4_fixtures"]
+evidence = ["premise:docs/premises.md#PW4", "premise:docs/live-checks.md#OC-THROW", "fixture:fixtures/opencode/workspace/tool.execute.before-task.json"]
 
 [[grade]]
 criterion = "WA-3.1"
 status = "not-met"
-reason = "OpenCode has no Stop block: the plugin sends its idle event as stop and does not read the hook output (opencode-plugin.js:85-88), and the hook blocks only a Claude Code Stop (workspace.rs:621-627); mail sent during a turn is read after it ends, in the turn that the turn-end wake starts (M 7.3)"
+reason = "OpenCode has no Stop block: the plugin reads no reply to a turn end (the V2 turn signals come in OC-6), and the hook blocks only a Claude Code Stop (workspace.rs:621-627); mail sent during a turn is read after it ends, in the turn that the turn-end wake starts (M 7.3)"
 
 [[grade]]
 criterion = "WA-3.2"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/workspace.rs::mail_opencode_message_event_gives_the_line", "test:crates/zygo-launch/tests/opencode.rs::plugin_chat_message_sends_message_only_for_the_main_session"]
+evidence = ["test:crates/zygo-hooks/tests/workspace.rs::mail_opencode_message_event_gives_the_line"]
 
 [[grade]]
 criterion = "WA-3.3"
@@ -458,4 +458,4 @@ evidence = ["test:crates/zygo-workspace/tests/mail_wake.rs::after_send_with_wake
 [[grade]]
 criterion = "WA-3.4"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/mail_sync_trigger.rs::session_prompt_and_stop_start_a_child_by_the_same_gap", "test:crates/zygo-launch/tests/opencode.rs::plugin_workspace_events_match_pw4_fixtures", "test:crates/zygo-mail-sync/tests/sync_pass.rs::import_delivers_and_wakes_by_the_read_under_the_lock"]
+evidence = ["test:crates/zygo-hooks/tests/mail_sync_trigger.rs::session_prompt_and_stop_start_a_child_by_the_same_gap", "test:crates/zygo-mail-sync/tests/sync_pass.rs::import_delivers_and_wakes_by_the_read_under_the_lock"]

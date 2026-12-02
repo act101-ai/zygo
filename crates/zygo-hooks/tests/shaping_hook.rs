@@ -562,6 +562,16 @@ fn opencode_shaped_output_gains_no_stderr_key() {
     assert!(r.get("stderr").is_none(), "{r}");
 }
 
+/// OC-5, O§7.2, O§7.12: the V2 plugin's `shell` payload (V§6.4.2) gets the shaped view, with no `stderr` key.
+#[test]
+fn oc2_plugin_shell_output_is_shaped() {
+    let e = env(true);
+    let v = shaping::v2_shell_after("make", &colored(707));
+    let r = resp(&run(&e, "opencode".parse::<Agent>().unwrap(), &v, &TrimOpts::default()));
+    assert!(r["stdout"].as_str().unwrap().starts_with("[zygo shaped this output: color codes removed."), "{r}");
+    assert!(r.get("stderr").is_none(), "{r}");
+}
+
 #[test]
 fn shaper_panic_with_stderr_gives_size_view_of_raw_text() {
     // G2, O§7.10

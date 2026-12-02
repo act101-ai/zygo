@@ -181,7 +181,7 @@ Both clients get the lead prompt and the session text. On OpenCode the lead cann
 
 **`read` role** (`roles.toml:41-42`, §6.4, §6.5). Description: `Does read-only work: a summary, an extraction or a question across files.` Prompt: `You do read-only work: find, trace, summarize, classify, extract, reformat. Answer with what you found and where; do not change files.`
 
-**Quick edit is on** for a view when all of these are true: the client has the rule (a new field of the client descriptor, `ClientSpec.lead_quick_edit`, `crates/zygo-core/src/client/mod.rs:215`: `true` for Claude Code, `false` for OpenCode until P5-35); the view's `effective_role` is its `main_role`; the two limits are not 0.
+**Quick edit is on** for a view when all of these are true: the client has the rule (a new field of the client descriptor, `ClientSpec.lead_quick_edit`, `crates/zygo-core/src/client/mod.rs:215`: `true` for Claude Code, and `true` for OpenCode since P5-35, OC-5); the view's `effective_role` is its `main_role`; the two limits are not 0.
 
 **Lead edit sentence** (new item 6a of §8.6, a paragraph of its own after the capabilities, `build`, `crates/zygo-hooks/src/session_text.rs:59`). It is in the text when the view's `effective_role` is its `main_role`, whatever roles are enabled:
 
@@ -190,9 +190,11 @@ Both clients get the lead prompt and the session text. On OpenCode the lead cann
 
 **Capabilities clause** (`capabilities`, `session_text.rs:117-119`, §8.6 item 6). When `code` is enabled and quick edit is on: `` `mechanical` inside the lead edit limit is yours and above it is `zygo-code`; `implementation` is `zygo-code` ``. In each other case the clause is today's: `` `mechanical` and `implementation` are `zygo-code` ``. The `lookup` clause does not change.
 
-On OpenCode the lead thus reads the new prompt, `Your file edits: each one is refused.` and today's capabilities clause. Each is true there.
+On OpenCode before P5-35 the lead thus read the new prompt, `Your file edits: each one is refused.` and today's capabilities clause. Since P5-35 (OC-5) OpenCode reads the two strings of quick edit on, as Claude Code.
 
 ### 6.9 OpenCode: not in this row
+
+*(Note 2026-12-01, OC-5: P5-35 did inputs 2 to 6 below. The V2 plugin runs `role-guard` before `guard` in `execute.before` for a top session and the file-edit tools `edit` and `write`; `normalize` maps the PV3 keys; `lead_quick_edit` is `true` for OpenCode; the call timer is 10 s; LQ2 and LQ3: L§12. Input 1 was done in OC-2.)*
 
 **Decision (operator).** OpenCode keeps today's behaviour. The launcher keeps `permission.edit = "deny"` for the agent of `main_role` (`crates/zygo-launch/src/client/opencode/mod.rs:78-79`, `:166-167`). The plugin does not change, and no child-session tracking is added. OpenCode 1.x is dropped in P5-38, so no work goes into its plugin. P5-35 carries the rule into the `execute.before` hook of the V2 plugin.
 
@@ -445,15 +447,17 @@ This row has no premise that is not confirmed: Claude Code gives `agent_id`, `cw
 
 | Id | Premise (OpenCode 2, for P5-35) |
 |---|---|
-| LQ2 | The `execute.before` hook can know, before the first edit call of a subagent, that the call is a subagent's and not the lead's. |
-| LQ3 | The names and the argument keys of each tool that `permission.edit` covers. |
+| LQ2 | The `execute.before` hook can know, before the first edit call of a subagent, that the call is a subagent's and not the lead's. Result (OC-5, PV4 `holds`): yes, by the session kind K1 to K3 of OpenCode 2 design V§6.4.3; the child's `session.created` event comes before its first `execute.before` (`fixtures/opencode-v2/v-premises/pv4-order.txt`). |
+| LQ3 | The names and the argument keys of each tool that `permission.edit` covers. Result (OC-5, PV3 `fails`): the tools are `edit` and `write`; the tool schema has `path`, `oldString`, `newString`, `replaceAll` and `content`, and the hook input has `filePath` (`fixtures/opencode-v2/v-premises/pv3-tools.json`); `normalize` maps each of these keys. |
+
+Note (OC-5, review L5): on OpenCode 2 `role-guard` fails open. When the `role-guard` call fails or does not return in the plugin's 10 s timer, the plugin gets an empty reply and the lead's edit goes on to `guard` (main spec §8.7, C6). This is a change from the 1.x launch, where `permission.edit = "deny"` refused each edit of the lead.
 
 ## 13. Risks
 
 - **The lead edits files outside a repository with no limit**, the user's home directory included, when the permission mode of the client allows the edit. Accepted **(operator)**: the guard is not a safety barrier, and zygo adds no second barrier.
 - **A lead that commits to reset the count.** Accepted (L§6.10).
 - **A subagent or the user leaves a change in the lead's checkout.** It counts, and the lead can be refused for a change that is not its own. The text T1 or T2 gives the total, and the lead delegates or the change is committed.
-- **Two clients, two behaviours until P5-35.** A lead on OpenCode edits nothing. The session text says so (L§6.8) and the conformance matrix shows it (A-15.3).
+- **Two clients, two behaviours until P5-35.** A lead on OpenCode edits nothing. The session text says so (L§6.8) and the conformance matrix shows it (A-15.3). Closed by OC-5 (2026-12-01): OpenCode has the rule; the A-15.3 grade changes in P5-38.
 - **Latency.** Four git processes on each lead edit in a repository, one outside. In a large repository with many files that are not tracked, G4 can pass the bound; the result is a refusal with `git ls-files: timed out`.
 - **The count of zygo and of git can differ** by the rule of L§6.3. The refusal text gives zygo's number.
 - **The lead resets its own count from its shell** (L§6.11). The shell form `zygo lead-edit` is refused, but the model can forge the prompt hook input (`zygo hook prompt` with `/zygo:lead-edit reset`) or write `lead-edit-base.json` with a shell command. Accepted **(lead, D27)**: the reset rule, like the limit, is not a safety barrier (L§1).
