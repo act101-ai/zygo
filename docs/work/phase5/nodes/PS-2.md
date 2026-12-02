@@ -71,3 +71,4 @@ New test `style_forced_check_errs_toward_not_delivering` in `tests/style.rs` (a 
 | C3 `cargo test --locked -p zygo-plugins --test snapshot` | 44 passed | 1.6 s | 0.66 s (binary) |
 | Revert proof: the M3 value rule back to the old rule (quotes and whitespace removed from the value), C1 | fails as expected: `style_forced_check_errs_toward_not_delivering` at `fa lse`; 12 passed; change undone | 1.2 s | 0.30 s (binary) |
 | `cargo fmt --all --check` | exit 0 | — | — |
+| Test-edit check: `sh scripts/check-test-edits.sh ec2927a47070956fda42c567c9919b5b36e13625 docs/work/phase5/nodes/PS-2.md` | exit 0, `check-test-edits: ok (399 units)` | 4.3 s | — |
