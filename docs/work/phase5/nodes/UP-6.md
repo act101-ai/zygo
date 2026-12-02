@@ -10,11 +10,9 @@
 ## Plan
 Parent: b2426f296794a658cb3f5b9e1c796cd329338b78
 
-Plan `UP-6-plan.md`, lead decision D76. PU2 result: not run (D11 row in `docs/live-checks.md`, default applied). The live run ended with a harness error in run zygo-2; the node allows no third run.
+Plan `UP-6-plan.md`, lead decision D76. PU2 result: not run (D11 row in `docs/live-checks.md`, default applied). The live run ended with a harness error in run zygo-2; the node allows no third run. `## Test logic edits` has no entry: no fixture is written for `not run` (plan §6).
 
 ## Test logic edits
-
-No entry: the run gave `not run`, so no fixture is written (plan §6).
 
 ## Test runs
 
@@ -31,3 +29,4 @@ No entry: the run gave `not run`, so no fixture is written (plan §6).
 | RP1 `run-all.sh` copies with stubs (`run-PU1.sh` stub exits 4): loop body reverted / fixed | reverted: exit 4, 14 lines (PU2 skipped); fixed: exit 4, 15 lines | 0.03 s each | — |
 | RP2 `run-PU2.sh --verdict` on the V3 folder: control branch dropped / restored | reverted: exit 0, `pu2: verified` (wrong); restored: exit 4, `PU2 not run: mixed result: upd.invalid is also in control-1 (the control did not suppress it)` | 0.03 s each | — |
 | RP3 `run-PU2.sh --verdict` on the V6 folder: pin comparison dropped / restored | reverted: `release_source: https://registry.npmjs.org/opencode-ai/latest version`; restored: `npm_result: the version is below the pin 2.4.3`, `release_source: none` | 0.03 s each | — |
+| Test-edit check, run 1: `sh scripts/check-test-edits.sh b2426f296794a658cb3f5b9e1c796cd329338b78 docs/work/phase5/nodes/UP-6.md` | exit 1: `unreadable entry` (a prose line under `## Test logic edits`; moved to `## Plan`) | 4.1 s | — |
