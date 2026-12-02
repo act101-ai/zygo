@@ -51,6 +51,8 @@ pub struct AddReport {
     pub skipped: Vec<Skipped>,
     /// PS§6.8 add: listed, never fetched and never enabled by `add`.
     pub external: Vec<ExternalSource>,
+    /// GitHub object entries with a fault or a ref git could not check (`CheckReport.unchecked`).
+    pub unchecked: Vec<Skipped>,
     pub enabled: Vec<PluginId>,
     pub sync: Option<SyncReport>,
 }
@@ -245,6 +247,7 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
         plugins: check.plugins,
         skipped: check.skipped,
         external: check.external,
+        unchecked: check.unchecked,
         enabled,
         sync,
     })
@@ -383,8 +386,17 @@ impl Update<'_> {
                 let modes = git_modes_by(git.command(&src.dir), d);
                 Ok(Some((commit, check_external(&src.dir, d, modes))))
             };
+            let scope = format!("{}:{}", m.name, x.plugin);
             match one() {
                 Ok(None) => {}
+                // M1: a moved head that fails the check is a failure, as a source that cannot be read; the pin stays.
+                Ok(Some((_, rep))) if rep.name != x.plugin || !rep.violations.is_empty() => {
+                    let why = rep.violations.first().map_or_else(
+                        || format!("check failed: bad-name .claude-plugin/plugin.json (plugin.json name {:?} is not {:?})", rep.name, x.plugin),
+                        check_failed,
+                    );
+                    report.failures.push((scope, why));
+                }
                 Ok(Some((commit, rep))) => {
                     report.changes.push(Change {
                         id: id(&x.plugin),
@@ -396,7 +408,7 @@ impl Update<'_> {
                     });
                     pins.insert(id(&x.plugin), commit);
                 }
-                Err(e) => report.failures.push((format!("{}:{}", m.name, x.plugin), e.to_string())),
+                Err(e) => report.failures.push((scope, e.to_string())),
             }
         }
         Ok(())
@@ -632,7 +644,7 @@ pub fn remove_in(env: &Env, name: &str) -> anyhow::Result<()> {
 
 /// `CheckReport::render` of the one plugin, with `  license <license|->` after its first line.
 pub fn render_plugin(p: &PluginReport) -> String {
-    let one = CheckReport { marketplace: None, violations: vec![], plugins: vec![p.clone()], external: vec![], skipped: vec![], warnings: vec![] };
+    let one = CheckReport { plugins: vec![p.clone()], ..Default::default() };
     let text = one.render();
     let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
     format!("{first}\n  license {}\n{rest}", p.license.as_deref().map_or("-".to_string(), esc))

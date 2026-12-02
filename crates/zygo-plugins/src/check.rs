@@ -118,13 +118,17 @@ pub struct Skipped {
     pub reason: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CheckReport {
     pub marketplace: Option<String>,
     pub violations: Vec<Violation>,
     pub plugins: Vec<PluginReport>,
     pub external: Vec<ExternalSource>,
     pub skipped: Vec<Skipped>,
+    /// GitHub object entries that are not accepted for a reason other than their form: a fault of the entry (also a
+    /// marketplace-level violation) or a `ref` that could not be checked. A selected one is a sync failure, and its
+    /// earlier store copy stays (PS§6.3 item 6).
+    pub unchecked: Vec<Skipped>,
     pub warnings: Vec<String>,
 }
 impl CheckReport {
@@ -148,6 +152,9 @@ impl CheckReport {
         }
         for s in &self.skipped {
             out.push_str(&format!("skipped {}: {}\n", esc(&s.plugin), esc(&s.reason)));
+        }
+        for s in &self.unchecked {
+            out.push_str(&format!("unchecked {}: {}\n", esc(&s.plugin), esc(&s.reason)));
         }
         for p in &self.plugins {
             let n = p.violations.len();
@@ -240,12 +247,17 @@ pub fn check_dir_by(dir: &Path, deadline: Instant) -> CheckReport {
 
 /// `check_dir_by` with `Some(modes)` (`dir`-relative path → git index mode) used in place of the git call.
 pub fn check_dir_modes(dir: &Path, deadline: Instant, modes: Option<HashMap<String, String>>) -> CheckReport {
-    let mut r = CheckReport { marketplace: None, violations: vec![], plugins: vec![], external: vec![], skipped: vec![], warnings: vec![] };
+    check_dir_git(dir, deadline, modes, &crate::sync::git_command)
+}
+
+/// `check_dir_modes` whose `git check-ref-format` calls use `git` (sync passes its program and global config).
+pub(crate) fn check_dir_git(dir: &Path, deadline: Instant, modes: Option<HashMap<String, String>>, git: GitFn) -> CheckReport {
+    let mut r = CheckReport::default();
     let index = modes.or_else(|| git_modes(dir, deadline)).unwrap_or_else(|| {
         r.warnings.push("git index unavailable: exec bits and symlinks read from disk only".to_string());
         HashMap::new()
     });
-    let ctx = Ctx { root: dir.to_path_buf(), index, deadline };
+    let ctx = Ctx { root: dir.to_path_buf(), index, deadline, git };
     if dir.join(MARKETPLACE_JSON).is_file() {
         check_marketplace(&ctx, &mut r);
     } else if dir.join(PLUGIN_JSON).is_file() {
@@ -260,17 +272,21 @@ pub fn check_dir_modes(dir: &Path, deadline: Instant, modes: Option<HashMap<Stri
 /// item (`external-file` when it is not a `file` item). `marketplace.json` is never read. `modes` replaces the git call.
 pub fn check_external(dir: &Path, deadline: Instant, modes: Option<HashMap<String, String>>) -> PluginReport {
     let index = modes.or_else(|| git_modes(dir, deadline)).unwrap_or_default();
-    let ctx = Ctx { root: dir.to_path_buf(), index, deadline };
+    let ctx = Ctx { root: dir.to_path_buf(), index, deadline, git: &crate::sync::git_command };
     check_plugin(&ctx, String::new(), true)
 }
 
-/// The check root, its git index (D6) and the deadline of its git calls.
-struct Ctx {
+/// A git command builder for a working directory.
+pub(crate) type GitFn<'a> = &'a dyn Fn(&Path) -> std::process::Command;
+
+/// The check root, its git index (D6), the deadline of its git calls and their builder.
+struct Ctx<'a> {
     root: PathBuf,
     index: HashMap<String, String>,
     deadline: Instant,
+    git: GitFn<'a>,
 }
-impl Ctx {
+impl Ctx<'_> {
     /// D7: `key` (root-relative, `/`-separated) is a symlink on disk or in the git index.
     fn is_link(&self, key: &str) -> bool {
         std::fs::symlink_metadata(self.root.join(key)).is_ok_and(|m| m.file_type().is_symlink()) || self.index.get(key).is_some_and(|m| m == "120000")
@@ -379,12 +395,14 @@ fn check_marketplace(ctx: &Ctx, r: &mut CheckReport) {
             Some(Value::Object(o)) => {
                 match o.get("source").and_then(Value::as_str) {
                     Some("github") => match github_source(ctx, o) {
-                        Ok((repo, git_ref, sha)) => {
-                            if external_entry_ok(r, e, &name, seen[&name]) {
-                                r.external.push(ExternalSource { plugin: name.clone(), repo, git_ref, sha });
-                            }
+                        Ok((repo, git_ref, sha)) => match external_entry_fault(r, e, &name, seen[&name]) {
+                            None => r.external.push(ExternalSource { plugin: name.clone(), repo, git_ref, sha }),
+                            Some(v) => r.unchecked.push(Skipped { plugin: name.clone(), reason: crate::sync::check_failed(&v) }),
+                        },
+                        Err(Refused::Field(field)) => skip(r, format!("source is not a valid GitHub source ({field})")),
+                        Err(Refused::Unchecked(why)) => {
+                            r.unchecked.push(Skipped { plugin: name.clone(), reason: format!("the ref could not be checked ({why})") })
                         }
-                        Err(field) => skip(r, format!("source is not a valid GitHub source ({field})")),
                     },
                     t => skip(r, format!("source type {} is not supported", t.unwrap_or("none").chars().take(32).collect::<String>())),
                 }
@@ -433,34 +451,43 @@ fn check_marketplace(ctx: &Ctx, r: &mut CheckReport) {
     }
 }
 
-/// PS§6.1: `(repo, ref, sha)` of a `"source": "github"` object, read in that order; `Err(<field>)` names the first
-/// bad field. `ref` is checked by `git check-ref-format refs/tags/<ref>`, bounded by `min(2 s, deadline)`.
-fn github_source(ctx: &Ctx, o: &serde_json::Map<String, Value>) -> Result<(String, Option<String>, Option<String>), &'static str> {
-    let repo = o.get("repo").and_then(Value::as_str).filter(|r| crate::sync::clone_url(&format!("github:{r}")).is_ok()).ok_or("repo")?;
-    let ref_ok = |s: &str| {
-        if s.is_empty() || s.starts_with('-') || s.chars().any(char::is_control) {
-            return false;
-        }
-        let mut c = crate::sync::git_command(&ctx.root);
-        c.args(["check-ref-format", &format!("refs/tags/{s}")]);
-        crate::sync::run_bounded(c, ctx.deadline.min(Instant::now() + Duration::from_secs(2))).is_ok()
-    };
+/// Why a GitHub object is not accepted: a bad field (a refused form), or a `ref` git could not check.
+enum Refused {
+    Field(&'static str),
+    Unchecked(String),
+}
+
+/// PS§6.1: `(repo, ref, sha)` of a `"source": "github"` object, read in that order; `Field` names the first bad
+/// field. `ref` is checked by `git check-ref-format refs/tags/<ref>`, bounded by `min(2 s, deadline)`: exit 0
+/// accepts, exit 1 refuses, and each other outcome (no start, a timeout, another exit) is `Unchecked`.
+fn github_source(ctx: &Ctx, o: &serde_json::Map<String, Value>) -> Result<(String, Option<String>, Option<String>), Refused> {
+    let field = Refused::Field;
+    let repo = o.get("repo").and_then(Value::as_str).filter(|r| crate::sync::clone_url(&format!("github:{r}")).is_ok()).ok_or(field("repo"))?;
     let git_ref = match o.get("ref") {
         None => None,
-        Some(Value::String(s)) if ref_ok(s) => Some(s.clone()),
-        Some(_) => return Err("ref"),
+        Some(Value::String(s)) if !s.is_empty() && !s.starts_with('-') && !s.chars().any(char::is_control) => {
+            let mut c = (ctx.git)(&ctx.root);
+            c.args(["check-ref-format", &format!("refs/tags/{s}")]);
+            match crate::sync::run_status(c, ctx.deadline.min(Instant::now() + Duration::from_secs(2))) {
+                Ok(st) if st.success() => Some(s.clone()),
+                Ok(st) if st.code() == Some(1) => return Err(field("ref")),
+                Ok(st) => return Err(Refused::Unchecked(format!("git failed: {st}"))),
+                Err(why) => return Err(Refused::Unchecked(why)),
+            }
+        }
+        Some(_) => return Err(field("ref")),
     };
     let sha = match o.get("sha") {
         None => None,
         Some(Value::String(s)) if crate::sync::hex40(s) => Some(s.clone()),
-        Some(_) => return Err("sha"),
+        Some(_) => return Err(field("sha")),
     };
     Ok((repo.to_string(), git_ref, sha))
 }
 
 /// R1: the entry rules of an external entry that need no `plugin.json` (name, one entry, description, semver
-/// version), as marketplace-level violations with the texts of a relative entry. `true` when it passes.
-fn external_entry_ok(r: &mut CheckReport, e: &Value, name: &str, count: usize) -> bool {
+/// version), as marketplace-level violations with the texts of a relative entry. The first fault, or `None`.
+fn external_entry_fault(r: &mut CheckReport, e: &Value, name: &str, count: usize) -> Option<Violation> {
     let before = r.violations.len();
     if !valid_name(name) {
         r.violations.push(viol(Rule::BadName, MARKETPLACE_JSON, format!("plugin entry name {name:?}")));
@@ -474,7 +501,7 @@ fn external_entry_ok(r: &mut CheckReport, e: &Value, name: &str, count: usize) -
     if e.get("version").is_some_and(|v| v.as_str().map(semver::Version::parse).is_none_or(|p| p.is_err())) {
         r.violations.push(viol(Rule::BadVersion, MARKETPLACE_JSON, format!("plugin {name}: version is not semver")));
     }
-    r.violations.len() == before
+    r.violations.get(before).cloned()
 }
 
 /// 1–64 of `[a-z0-9-]`, no leading, trailing or double `-`.

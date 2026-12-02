@@ -403,6 +403,8 @@ fn external_hostile_name_zygo() {
     assert_eq!(failure(&r, "team:zygo"), "plugin name zygo is reserved");
     assert!(r.lines.iter().any(|l| l == "plugins: partial"), "{r:?}");
     assert_eq!(r.synced, [id("team:demo")]);
+    // Refused before the fetch: no source cache.
+    assert!(!paths(&fx).marketplaces_dir.join("team.src/zygo").exists());
 }
 
 #[test]
@@ -555,6 +557,96 @@ fn external_origin_is_optional_in_the_manifest() {
     let v = serde_json::to_value(&full).unwrap();
     assert_eq!(v["ref"], "main");
     assert_eq!(serde_json::from_value::<Origin>(v).unwrap(), full);
+}
+
+// ---- review round 1 ----
+
+// M1: a moved head that fails the check gives no change and no pin; it is a failure, and nothing prints a raw ESC.
+#[test]
+fn external_update_with_a_head_that_fails_the_check_is_a_failure() {
+    let fx = Fx::new();
+    let src = source_repo(&fx, "ext", "ext", "1.0.0");
+    let m = market_with(&fx, &[ext("")]);
+    assert!(sync(&fx, &cfg_on(&fx, &m, &["ext"])).failures.is_empty());
+    let p = paths(&fx);
+    let before = ext_entry(&p).unwrap();
+    src.write(".claude-plugin/plugin.json", r#"{"name":"ext","version":"1.0.1\u001b[2K","description":"Demo plugin"}"#);
+    src.commit("bad version");
+    let rep = update(&fx, &gh_opts(&fx));
+    assert!(rep.changes.is_empty() && rep.sync.is_none(), "{rep:?}");
+    assert_eq!(rep.failures.len(), 1, "{rep:?}");
+    assert_eq!(rep.failures[0].0, "team:ext");
+    assert!(rep.failures[0].1.starts_with("check failed: bad-version .claude-plugin/plugin.json"), "{rep:?}");
+    let text = format!("{:?}{:?}", rep.failures.iter().map(|f| &f.1).collect::<Vec<_>>(), rep.lines);
+    assert!(!rep.failures[0].1.contains('\u{1b}') && !rep.lines.iter().any(|l| l.contains('\u{1b}')), "{text}");
+    assert_eq!(ext_entry(&p).unwrap(), before);
+}
+
+// M2: a ref check that git does not finish with exit 0 or 1 is not a refusal: a failure, and the copy stays.
+#[cfg(unix)]
+#[test]
+fn external_ref_that_cannot_be_checked_keeps_the_store_copy_and_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    source_repo(&fx, "ext", "ext", "1.0.0");
+    let m = market_with(&fx, &[ext(r#","ref":"main""#)]);
+    assert!(sync(&fx, &cfg_on(&fx, &m, &["demo", "ext"])).failures.is_empty());
+    let p = paths(&fx);
+    let before = ext_entry(&p).unwrap();
+    let real = which::which("git").expect("git on PATH");
+    let stub = fx.write(
+        "bin/ref-git",
+        format!("#!/bin/sh\ncase \" $* \" in *\" check-ref-format refs/tags/main \"*) exit 3;; esac\nexec '{}' \"$@\"\n", real.display()),
+    );
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let opts = SyncOpts { git_program: Some(stub), ..gh_opts(&fx) };
+    // `more` is selected now, so the skip of an unchanged marketplace does not apply.
+    let r = sync_with(&cfg_on(&fx, &m, &["demo", "ext", "more"]), &p, WIDE_TOTAL, &opts);
+    assert_eq!(failure(&r, "team:ext"), "the ref could not be checked (git failed: exit status: 3)");
+    assert!(r.lines.iter().any(|l| l == "plugins: partial"), "{r:?}");
+    assert!(!r.lines.iter().any(|l| l.contains("skipped")), "{r:?}");
+    assert!(r.synced.contains(&id("team:more")), "{r:?}");
+    assert_eq!(ext_entry(&p).unwrap(), before);
+}
+
+// L1: an entry fault of a selected external plugin keeps its earlier copy and record.
+#[test]
+fn external_entry_fault_keeps_the_store_copy_and_record() {
+    let fx = Fx::new();
+    source_repo(&fx, "ext", "ext", "1.0.0");
+    let m = market_with(&fx, &[ext("")]);
+    assert!(sync(&fx, &cfg_on(&fx, &m, &["demo", "ext"])).failures.is_empty());
+    let p = paths(&fx);
+    let before = ext_entry(&p).unwrap();
+    let list = [
+        r#"{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}"#,
+        r#"{"name":"more","source":"./plugins/more","description":"More","version":"1.0.0"}"#,
+        r#"{"name":"ext","source":{"source":"github","repo":"o/ext"},"description":""}"#,
+    ];
+    m.write(MJ, format!(r#"{{"name":"team","owner":{{"name":"Owner"}},"plugins":[{}]}}"#, list.join(",")));
+    m.commit("bad description");
+    m.tag("v1.1.0");
+    let r = sync(&fx, &merged(&fx, &mp("team", &m.src(), "v1.1.0", None, &["demo", "ext"]), None));
+    assert!(failure(&r, "team:ext").starts_with("check failed: bad-description"), "{r:?}");
+    assert!(r.lines.iter().any(|l| l == "plugins: partial"), "{r:?}");
+    assert_eq!(ext_entry(&p).unwrap(), before);
+}
+
+// L2: a relative plugin that fails to stage does not discard a staged external plugin.
+#[test]
+fn external_stages_when_a_relative_plugin_fails_to_stage() {
+    let fx = Fx::new();
+    source_repo(&fx, "ext", "ext", "1.0.0");
+    let m = market_with(&fx, &[ext("")]);
+    let p = paths(&fx);
+    // A plain file where the store folder of `team/demo` must go.
+    std::fs::create_dir_all(p.plugin_store.join("team")).unwrap();
+    std::fs::write(p.plugin_store.join("team/demo"), "x").unwrap();
+    let r = sync(&fx, &cfg_on(&fx, &m, &["demo", "ext"]));
+    assert!(failure(&r, "team:demo").starts_with("check failed: malformed"), "{r:?}");
+    assert!(!r.failures.iter().any(|(s, _)| s == "team"), "{r:?}");
+    assert_eq!(r.synced, [id("team:ext")]);
+    assert!(ext_entry(&p).is_some());
 }
 
 // ---- `zygo plugins enable` (PS-G1) ----

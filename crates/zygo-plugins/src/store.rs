@@ -213,8 +213,7 @@ pub fn inspect(root: &Path, e: &StoredEntry) -> anyhow::Result<CheckReport> {
     }
     let (dir, deadline) = (entry_dir(root, e), Instant::now() + Duration::from_secs(2));
     let r = if e.origin.is_some() {
-        let p = check_external(&dir, deadline, Some(modes_of(e)));
-        CheckReport { marketplace: None, violations: vec![], plugins: vec![p], external: vec![], skipped: vec![], warnings: vec![] }
+        CheckReport { plugins: vec![check_external(&dir, deadline, Some(modes_of(e)))], ..Default::default() }
     } else {
         check_dir_modes(&dir, deadline, Some(modes_of(e)))
     };
@@ -400,8 +399,7 @@ pub(crate) fn stage_by(
     }
 
     let r = if external {
-        let p = check_external(&tmp, deadline, Some(modes.clone()));
-        CheckReport { marketplace: None, violations: vec![], plugins: vec![p], external: vec![], skipped: vec![], warnings: vec![] }
+        CheckReport { plugins: vec![check_external(&tmp, deadline, Some(modes.clone()))], ..Default::default() }
     } else {
         check_dir_modes(&tmp, deadline, Some(modes.clone()))
     };

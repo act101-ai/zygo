@@ -14,7 +14,7 @@ use zygo_config::{Layer, Marketplace, Merged};
 use zygo_core::file_lock::FileLock;
 use zygo_core::paths::Paths;
 
-use crate::check::{check_dir_modes, check_external, git_modes_by, valid_name, ExternalSource, Rule, Violation};
+use crate::check::{check_dir_git, check_external, git_modes_by, valid_name, ExternalSource, Rule, Violation};
 use crate::select::{selection, PluginId};
 use crate::store::{self, Manifest, Origin, PinEntry, Staged, StoredEntry, Swapped};
 
@@ -87,6 +87,28 @@ pub fn run_git(cwd: &Path, args: &[&str], deadline: Instant) -> anyhow::Result<V
     let mut c = git_command(cwd);
     c.args(args);
     run_bounded(c, deadline)
+}
+
+/// `c` with no input or output, killed with its process group at `deadline`: its exit status, or
+/// `Err("git timed out")` / `Err("git failed: <spawn error>")` when no status was read.
+pub(crate) fn run_status(mut c: Command, deadline: Instant) -> Result<std::process::ExitStatus, String> {
+    if Instant::now() >= deadline {
+        return Err("git timed out".into());
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    let mut child = c.spawn().map_err(|e| format!("git failed: {e}"))?;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return Ok(s),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                kill_tree(&mut child);
+                return Err("git timed out".into());
+            }
+        }
+    }
 }
 
 pub(crate) fn run_bounded(mut c: Command, deadline: Instant) -> anyhow::Result<Vec<u8>> {
@@ -625,7 +647,7 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
 
     // D8, D10: check the checkout, stage each selected plugin.
     let modes = git_modes_by(ctx.git.command(&cache), deadline);
-    let r = check_dir_modes(&cache, deadline, modes.clone());
+    let r = check_dir_git(&cache, deadline, modes.clone(), &|p: &Path| ctx.git.command(p));
     let mut status = Status::Ok;
     if r.marketplace.is_none() && r.violations.is_empty() {
         return Err("no .claude-plugin/marketplace.json".into());
@@ -684,22 +706,40 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
             status = Status::Partial;
         }
     }
-    // PS§6.3: each selected external plugin, with its own bound; not counted in `tried` or `stage_errors`.
+    // PS§6.3 item 6: a selected GitHub object entry with a fault, or a ref git could not check, is a failure; its
+    // earlier store copy and record stay (`failed`).
+    for s in r.unchecked.iter().filter(|s| selected.iter().any(|i| i.plugin == s.plugin)) {
+        report.failures.push((format!("{}:{}", m.name, s.plugin), s.reason.clone()));
+        failed.insert(s.plugin.clone());
+        status = Status::Partial;
+    }
+    // PS§6.3: each selected external plugin, with its own bound. A stage of one counts in `tried` and `stage_errors`.
     let mut kept: Vec<StoredEntry> = vec![];
     let versions = entry_versions(&cache);
     for x in r.external.iter().filter(|x| selected.iter().any(|i| i.plugin == x.plugin)) {
         let prior = old.plugins.iter().find(|e| mine(e) && e.plugin == x.plugin);
-        match sync_external(ctx, &m.name, x, prior, versions.get(&x.plugin).map(String::as_str), &cache, &pin) {
-            Ok(Ext::Kept(e)) => kept.push(e),
-            Ok(Ext::Staged(s)) => staged.push(*s),
-            Err(why) => {
-                report.failures.push((format!("{}:{}", m.name, x.plugin), why));
-                failed.insert(x.plugin.clone());
-                status = Status::Partial;
+        let why = match sync_external(ctx, &m.name, x, prior, versions.get(&x.plugin).map(String::as_str), &cache, &pin) {
+            Ok(Ext::Kept(e)) => {
+                kept.push(e);
+                continue;
             }
-        }
+            Ok(Ext::Staged(s)) => {
+                tried += 1;
+                staged.push(*s);
+                continue;
+            }
+            Ok(Ext::StageFailed(why)) => {
+                tried += 1;
+                stage_errors += 1;
+                why
+            }
+            Err(why) => why,
+        };
+        report.failures.push((format!("{}:{}", m.name, x.plugin), why));
+        failed.insert(x.plugin.clone());
+        status = Status::Partial;
     }
-    if tried > 0 && stage_errors == tried {
+    if tried > 0 && stage_errors == tried && kept.is_empty() {
         staged.iter().for_each(store::discard);
         return Err("no plugin could be staged".into());
     }
@@ -774,6 +814,8 @@ enum Ext {
     /// The store entry is current at the pin (no git call); its `commit` is the marketplace pin now.
     Kept(StoredEntry),
     Staged(Box<Staged>),
+    /// The stage of the checked tree failed (counted in `stage_errors`).
+    StageFailed(String),
 }
 
 /// The `version` of each entry of the checked-out `marketplace.json` (the check read the same file).
@@ -795,6 +837,10 @@ fn sync_external(
     mcache: &Path,
     mpin: &str,
 ) -> Result<Ext, String> {
+    // Refused before any git call: no source of the reserved name is fetched.
+    if x.plugin == "zygo" {
+        return Err("plugin name zygo is reserved".into());
+    }
     let root = &ctx.paths.plugin_store;
     let d = (Instant::now() + ctx.per_marketplace).min(ctx.end);
     let id = PluginId { marketplace: m.to_string(), plugin: x.plugin.clone() };
@@ -846,9 +892,6 @@ fn sync_external(
     let rep = check_external(&cache, d, modes.clone());
     const MJ: &str = ".claude-plugin/marketplace.json";
     let v = |rule, detail: String| check_failed(&Violation { rule, path: MJ.to_string(), detail });
-    if x.plugin == "zygo" {
-        return Err("plugin name zygo is reserved".into());
-    }
     if rep.name != x.plugin {
         return Err(v(Rule::BadName, format!("plugin entry name {:?} is not plugin.json name {:?}", x.plugin, rep.name)));
     }
@@ -860,7 +903,10 @@ fn sync_external(
     if let Some(first) = rep.violations.first() {
         return Err(check_failed(first));
     }
-    let mut s = store::stage_by(root, m, &cache, &rep.copied, &modes.unwrap_or_default(), d, true).map_err(|v| check_failed(&v))?;
+    let mut s = match store::stage_by(root, m, &cache, &rep.copied, &modes.unwrap_or_default(), d, true) {
+        Ok(s) => s,
+        Err(v) => return Ok(Ext::StageFailed(check_failed(&v))),
+    };
     s.entry.commit = mpin.to_string();
     s.entry.origin = Some(Origin { repo: x.repo.clone(), git_ref: x.git_ref.clone(), sha: x.sha.clone(), commit: pin });
     Ok(Ext::Staged(Box::new(s)))

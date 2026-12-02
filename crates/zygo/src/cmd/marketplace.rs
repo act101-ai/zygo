@@ -167,6 +167,8 @@ pub fn run_io(
                 format!("plugin {0}:{p}: source github:{1}; enable it with zygo plugins enable {0}:{p}", r.name, esc(&x.repo))
             }));
             out.extend(r.skipped.iter().map(|s| format!("plugin {}:{}: skipped, {}", r.name, esc(&s.plugin), esc(&s.reason))));
+            // A GitHub object entry with a fault, or a ref git could not check: not listed, not enabled.
+            out.extend(r.unchecked.iter().map(|s| format!("plugin {}:{}: not checked, {}", r.name, esc(&s.plugin), esc(&s.reason))));
             out.push(format!("{} marketplace {} {} {}", if r.replaced { "replaced" } else { "added" }, r.name, r.git_ref, r.commit));
             out.extend(r.enabled.iter().map(|id| format!("enabled {id}")));
             if let Some(s) = &r.sync {
@@ -229,7 +231,7 @@ pub fn run_io(
             }
             out.extend(r.lines.iter().cloned());
             for c in &r.changes {
-                out.push(format!("plugin {}: {} -> {}", c.id, c.old_version.as_deref().unwrap_or("new"), c.new_version));
+                out.push(format!("plugin {}: {} -> {}", esc(&c.id.to_string()), esc(c.old_version.as_deref().unwrap_or("new")), esc(&c.new_version)));
                 if c.old_digest != c.new_digest {
                     out.push("  code changed".into());
                     out.extend(c.block.trim_end().lines().map(str::to_string));

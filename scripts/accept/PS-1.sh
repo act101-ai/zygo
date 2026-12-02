@@ -19,6 +19,21 @@ cargo test -p zygo-plugins -p zygo --locked >"$log" 2>&1 || {
 }
 cat "$log"
 
+# The three `add` tests of an external plugin (timing tests, so ignored above), by exact name.
+cargo test -p zygo-plugins -p zygo --locked --test marketplace --lib -- --include-ignored --exact \
+	adding::an_external_plugin_is_listed_and_enable_all_leaves_it_out \
+	adding::an_enable_name_with_an_external_source_is_refused_and_nothing_is_written \
+	cmd::marketplace::tests::add_lists_an_external_plugin_and_refuses_to_enable_it >"$log" 2>&1 || {
+	cat "$log"
+	exit 1
+}
+cat "$log"
+n=$(grep -Ec '^test (adding::an_external_plugin_is_listed_and_enable_all_leaves_it_out|adding::an_enable_name_with_an_external_source_is_refused_and_nothing_is_written|cmd::marketplace::tests::add_lists_an_external_plugin_and_refuses_to_enable_it) \.\.\. ok$' "$log" || true)
+if [ "$n" -ne 3 ]; then
+	echo "PS-1: $n of the 3 add tests ran and passed"
+	exit 1
+fi
+
 cargo test -p zygo-plugins --locked --test sync_external -- --include-ignored >"$log" 2>&1 || {
 	cat "$log"
 	exit 1
