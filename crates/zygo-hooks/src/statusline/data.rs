@@ -262,13 +262,15 @@ fn write_atomic(target: &Path, bytes: &[u8]) {
     }
 }
 
-/// Removes `statusline-*.tmp` and `statusline.json.*.tmp` files older than 60 s (H§7.7).
+/// Removes `statusline-*.tmp`, `statusline.json.*.tmp` and `statusline.line2-runs.*.tmp` (the SL-PS2 run count)
+/// files older than 60 s (H§7.7).
 fn sweep_tmp(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
-        if !(name.ends_with(".tmp") && (name.starts_with("statusline-") || name.starts_with("statusline.json."))) {
+        let ours = ["statusline-", "statusline.json.", "statusline.line2-runs."].iter().any(|p| name.starts_with(p));
+        if !(name.ends_with(".tmp") && ours) {
             continue;
         }
         let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|age| age > TMP_MAX_AGE));
@@ -725,7 +727,8 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 /// (a load that is not in leaves the served model), `view.json`,
 /// `ZYGO_WORK` and `ZYGO_URL` through `env`, the trimmed count from `paths.usage_db` for the session of
 /// `view.json`, the workspace phase and the run-time start from one read of `paths.workspaces_dir()` (AU25, session run time design T§2.6; never cached), and the member name and the unread count (M§9a, never cached). From the cache `statusline.json` in `session_dir`, refreshed under the lease `statusline.lock` when a
-/// part is due: the status part and the git part. The call writes the cache before it returns and nothing after.
+/// part is due: the status part and the git part. The call writes the cache before it returns and nothing after
+/// (with `test-hooks`: the SL-PS2 run count, after the cache).
 /// It never fails: a source that gives no answer drops only its own segments (H§6.8, C6).
 ///
 /// The pending zygo release (K§6.5.5, never cached): `<paths.cache_dir>/update.json`, read on a worker by the work

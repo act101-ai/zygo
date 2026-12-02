@@ -6,6 +6,7 @@
 #        sh scripts/premises/live-hud.sh --selfcheck      (the analyzer on built-in samples; no agent, no tmux)
 # Prints nine lines, LIVE <id> verified|failed (agent <version>): <text>, for PH1 PH2 PH3 PH4 PH5 PH9
 # PH12 C7 SL-PS2 (the --only form: the SL-PS2 line only, and it keeps the fixtures of the other parts).
+# SL-PS2 prints LIVE SL-PS2 not-run when the row change is not observed (D67 l).
 # Exit 0 when the lines are printed (a failed line does not change the exit status); exit 1 when a
 # precondition fails, before any agent starts.
 #
@@ -196,7 +197,8 @@ def cmd_expect(dump, zygo, cwd, columns, out):
 
 
 def ps2_class(pane, marker):
-    """One plain capture: none (no logo line), doubled, misplaced, two (line 2 right below the logo line) or one."""
+    """One plain capture: none (no logo line), doubled, misplaced, two (line 2 right below the logo line), blank (no
+    line 2, and the line below the logo line is empty: a row left behind) or one."""
     lines = pane.split("\n")
     at = [i for i, l in enumerate(lines) if LOGO in l]
     if not at:
@@ -206,20 +208,24 @@ def ps2_class(pane, marker):
     below = lines[at[0] + 1] if at[0] + 1 < len(lines) else ""
     has = any(REFL in l or marker in l for l in lines)
     if not has:
-        return "one"
+        return "one" if below.strip() else "blank"
     return "two" if REFL in below and marker in below else "misplaced"
 
 
 def cmd_ps2(samples, every, marker):
     """SL-PS2: [{"t", "count", "pane"}] in time order; line 2 has content when count % every == 0. Only stable
-    samples are judged: samples i-3 to i+1 have the same count, and the count is above 0."""
+    samples are judged: samples i-3 to i+1 have the same count, and the count is above 0. A stable sample with no
+    status line after the first logo line of the run is lost; a blank row below the logo line is lost or left."""
     s = sorted(json.load(open(samples, encoding="utf-8")), key=lambda x: x["t"])
     every = int(every)
-    stable, bad, counts = [], None, [x["count"] for x in s]
+    stable, bad, counts, logo_seen = [], None, [x["count"] for x in s], False
     for i, x in enumerate(s):
+        logo_seen = logo_seen or LOGO in x["pane"]
         if i < 3 or i + 1 >= len(s) or x["count"] <= 0 or any(s[k]["count"] != x["count"] for k in range(i - 3, i + 2)):
             continue
         c = ps2_class(x["pane"], marker)
+        if c == "none" and not logo_seen:
+            continue
         want = 2 if x["count"] % every == 0 else 1
         lines = x["pane"].split("\n")
         at = [k for k, l in enumerate(lines) if LOGO in l]
@@ -227,22 +233,24 @@ def cmd_ps2(samples, every, marker):
         row = {"t": x["t"], "count": x["count"], "rows": {"one": 1, "two": 2}.get(c, c), "block": blk}
         stable.append(row)
         if bad is None:
-            if c == "one" and want == 2:
+            if c == "none" or (c in ("one", "blank") and want == 2):
                 bad = ("lost", row)
-            elif c == "two" and want == 1:
+            elif c in ("two", "blank") and want == 1:
                 bad = ("left", row)
             elif c in ("doubled", "misplaced"):
                 bad = (c, row)
+    # Only the samples with the rows of a refresh (one or two) count as seen.
+    seen = sorted({x["count"] for x in stable if x["rows"] in (1, 2)})
     r = {"samples": len(s), "stable": len(stable), "one": sum(x["rows"] == 1 for x in stable),
-         "two": sum(x["rows"] == 2 for x in stable), "first_bad": bad[1] if bad else None, "every": every}
+         "two": sum(x["rows"] == 2 for x in stable), "first_bad": bad[1] if bad else None, "every": every,
+         "seen_counts": seen, "max_count": max(counts) if counts else 0}
     if bad:
         r["class"] = bad[0]
     else:
-        seen = {x["count"] for x in stable}
         even = [c for c in seen if c % every == 0]
         rose = max(counts) - min(counts) if counts else 0
         r["class"] = "shown" if len(even) >= 2 and len(seen) - len(even) >= 2 and rose >= 3 else "none"
-    r["stable_samples"] = stable[:12]
+    r["stable_samples"] = stable
     return r
 
 
@@ -455,6 +463,9 @@ ok("S8 SL-PS2 lost row", run("ps2", ps2("p2.json", lambda c: two if c == 2 else 
 ok("S8 SL-PS2 row left from the refresh before", run("ps2", ps2("p3.json", lambda c: two if c >= 2 else one), "2", "ps2-line")["class"], "left")
 ok("S8 SL-PS2 doubled row", run("ps2", ps2("p4.json", lambda c: "x\n" + v1 + "\n" + v2p + "\n" + v2p + "\n" if c == 2 else two if c == 4 else one), "2", "ps2-line")["class"], "doubled")
 ok("S8 SL-PS2 not observed", run("ps2", w("p5.json", json.dumps([{"t": round(i * 0.2, 2), "count": 1, "pane": one} for i in range(20)])), "2", "ps2-line")["class"], "none")
+ok("S8 SL-PS2 no status line on odd counts", run("ps2", ps2("p6.json", lambda c: two if c % 2 == 0 else "x\n  footer\n"), "2", "ps2-line")["class"], "lost")
+ok("S8 SL-PS2 blank row left behind", run("ps2", ps2("p7.json", lambda c: "x\n" + v1 + "\n\n  footer\n" if c == 3 else two if c % 2 == 0 else one), "2", "ps2-line")["class"], "left")
+ok("S8 SL-PS2 misplaced row", run("ps2", ps2("p8.json", lambda c: "x\n" + v1 + "\n  footer\n" + v2p + "\n" if c == 2 else two if c == 4 else one), "2", "ps2-line")["class"], "misplaced")
 print(f"live-hud selfcheck: ok ({n})")
 PY
   python3 -I "$PY/hud_an_test.py"
@@ -832,7 +843,7 @@ case "$(j "$PS2" .class)" in
   lost | left | doubled | misplaced)
     line SL-PS2 failed "$(j "$PS2" .class) at count $(j "$PS2" .first_bad.count): $(j "$PS2" '.first_bad.block | join(" / ")') (tmux $TMUX_VER; mock upstream)" ;;
   *)
-    line SL-PS2 failed "not observed: ${PS2_WHY:-$(j "$PS2" .stable) stable samples, too few run counts of each kind} (tmux $TMUX_VER; mock upstream)" ;;
+    line SL-PS2 not-run "not observed:${PS2_WHY:-$(j "$PS2" .stable) stable samples, too few run counts of each kind} (tmux $TMUX_VER; mock upstream)" ;;
 esac
 jq -n --argjson r "$PS2" --arg d "$(date +%Y-%m-%d)" --arg cc "$LIVE_CC_VER" --arg t "$TMUX_VER" --arg os "$(uname -s)" \
   '{result: $r, run: {date: $d, claude_code: $cc, tmux: $t, os: $os, refresh_interval_s: 2, line2_every: 2, sample_period_s: 0.2, seconds: 30}}' >"$RUN/fx-ps2.json" || true

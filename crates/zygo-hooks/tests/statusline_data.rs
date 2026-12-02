@@ -909,7 +909,7 @@ fn h14_24_old_temp_files_are_removed_after_a_write() {
         f.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
         path
     };
-    let gone = [aged("statusline.json.123.tmp", 120), aged("statusline-9.tmp", 120)];
+    let gone = [aged("statusline.json.123.tmp", 120), aged("statusline-9.tmp", 120), aged("statusline.line2-runs.7.tmp", 120)];
     let kept = [aged("statusline.json.456.tmp", 5), aged("other.tmp", 120), aged("statusline.jsonx", 120)];
     fx.run(&[], T);
     assert_eq!(server.hits(), 1);

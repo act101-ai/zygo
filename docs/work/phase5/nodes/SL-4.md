@@ -54,5 +54,5 @@ Test time (C1, C2, C3, C6, the live run, C7, the proofs): about 52 s. No single 
 
 ## Test logic edits
 
-- literals crates/zygo-hooks/tests/statusline_data.rs: +"" x1, +"0" x1, +"1" x1, +"2" x1, +"3" x1, +"4" x2, +"ZYGO_TEST_LINE2" x1, +"ZYGO_TEST_LINE2_EVERY" x1, +"plan x" x4, +"x" x1, +"{bad}" x2, +0 x2, +4 x1, +6 x1 — SL-4 seam test ps2_seam_gives_content_on_each_nth_run (SL§11 SL-PS2, D67 a)
+- literals crates/zygo-hooks/tests/statusline_data.rs: +"" x1, +"0" x1, +"1" x1, +"2" x1, +"3" x1, +"4" x2, +"ZYGO_TEST_LINE2" x1, +"ZYGO_TEST_LINE2_EVERY" x1, +"plan x" x4, +"statusline.line2-runs.7.tmp" x1, +"x" x1, +"{bad}" x2, +0 x2, +120 x1, +4 x1, +6 x1 — SL-4 seam test ps2_seam_gives_content_on_each_nth_run (SL§11 SL-PS2, D67 a); review round 1 L5: the SL-PS2 temp file in h14_24_old_temp_files_are_removed_after_a_write
 - fixture fixtures/claude-code/hud/p-hud-1-sl-ps2.json — SL-PS2 live record (SL§11; D67 e)
