@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use zygo_core::client::ReleaseSource;
 use zygo_core::update_state::{read_client, read_zygo, write_client, write_zygo};
 use zygo_core::Agent;
-use zygo_launch::update_check::{check_latest, client_checks, enabled, release_base, tick, tick_client, Check, ClientCheck};
+use zygo_launch::update_check::{check_latest, client_checks, enabled, release_base, tick, tick_all, tick_client, Check, ClientCheck};
 
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 24 * 60 * 60;
@@ -256,7 +256,8 @@ fn the_version_parse_matches_the_version_rule() {
 
 // ---- K§6.5.4 "Check", K§6.7 "Release sources", K§11 item 48: the client checks (UP-7) ----
 
-/// A loopback release source: each request answers 200 with `body` and logs its head (request line and headers).
+/// A loopback release source: each request answers `status` with the extra header lines `headers` and `body`, and
+/// logs its head (request line and headers).
 struct Source {
     url: &'static str,
     heads: Lines,
@@ -264,6 +265,10 @@ struct Source {
 
 impl Source {
     fn serve(body: Vec<u8>) -> Source {
+        Source::answer("200 OK", "", body)
+    }
+
+    fn answer(status: &'static str, headers: &'static str, body: Vec<u8>) -> Source {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let heads: Lines = Arc::default();
@@ -280,7 +285,7 @@ impl Source {
                     }
                 }
                 log.lock().unwrap().push(String::from_utf8_lossy(&buf).to_string());
-                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = write!(s, "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = s.write_all(&body);
                 let _ = s.flush();
             }
@@ -402,6 +407,41 @@ fn client_request_has_no_header_but_a_generic_user_agent() {
     headers.sort();
     let host = format!("host: {}", &src.url["http://".len()..src.url.len() - "/latest".len()]);
     assert_eq!(headers, vec!["accept: */*".to_string(), host, "user-agent: zygo".to_string()]);
+}
+
+/// Review round 1 (M1): the tick of the background thread runs each client check of `Check::clients`: one GET, then no
+/// GET within 24 h. The zygo check of the same tick makes no GET (its `checked_at` is `NOW`).
+#[test]
+fn tick_all_makes_the_client_gets_of_the_check() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), Some(NOW), Some("1.0.0"));
+    let src = Source::version("9.9.9");
+    let (mut c, lines) = check(dir.path(), String::new(), true);
+    c.clients = vec![src.client("a")];
+    tick_all(&c, NOW);
+    assert_eq!(src.gets(), 1);
+    assert_eq!(read_client(dir.path(), "a").latest.as_deref(), Some("9.9.9"));
+    tick_all(&c, NOW + 3600);
+    assert_eq!(src.gets(), 1);
+    assert_eq!(read_zygo(dir.path()).checked_at, Some(NOW));
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+/// Review round 1 (L2): a client check follows no redirect; a redirect answer is a failure: `checked_at` is written,
+/// `latest` stays, one log line, and no second request.
+#[test]
+fn client_redirect_is_a_failure_and_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = Source::answer("302 Found", "Location: /moved\r\n", Vec::new());
+    assert!(write_client(dir.path(), "a", &|r| r.latest = Some("1.0.0".to_string())));
+    let (c, lines) = check(dir.path(), String::new(), true);
+    assert!(tick_client(&c, &src.client("a"), NOW));
+    assert_eq!(src.gets(), 1);
+    let r = read_client(dir.path(), "a");
+    assert_eq!((r.checked_at, r.latest.as_deref()), (Some(NOW), Some("1.0.0")));
+    let lines = lines.lock().unwrap().clone();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("update check: a: failed: "), "{lines:?}");
 }
 
 /// No test reaches a real release source: under `test-hooks` a client source that is not on the loopback address is

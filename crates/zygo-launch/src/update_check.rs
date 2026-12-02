@@ -40,10 +40,13 @@ const CLIENT_BODY_MAX: usize = 64 * 1024;
 /// The one header of a client check that zygo chooses (K§6.5.4 "Check"): generic, with no version and no system.
 const CLIENT_USER_AGENT: &str = "zygo";
 
-/// Under `test-hooks`, the only client sources that a client check requests: the loopback stubs of the tests, so no
-/// test reaches a real release source.
+/// Under `test-hooks`, the only client sources that a client check requests: the loopback stubs of the tests (scheme
+/// `http`, host `127.0.0.1`, no user part), so no test reaches a real release source.
 #[cfg(feature = "test-hooks")]
-const TEST_SOURCE: &str = "http://127.0.0.1:";
+fn loopback_source(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .is_ok_and(|u| u.scheme() == "http" && u.host_str() == Some("127.0.0.1") && u.username().is_empty() && u.password().is_none())
+}
 
 /// A runtime and a client for the release downloads. The runtime ends in the background: a name lookup that hangs
 /// in its blocking thread does not hold the caller past the request's time limit.
@@ -119,11 +122,18 @@ fn on_request_thread(request: impl FnOnce() -> Found + Send + 'static) -> Option
 }
 
 /// The latest release of a client at its release source (K§6.7): one GET with no header but the generic
-/// `User-Agent`, no system proxy, 2 s in total; an answer above 64 KiB, a body that is not JSON and a field that is not
-/// a version are failures.
+/// `User-Agent`, no system proxy, no redirect followed, HTTPS only (not under `test-hooks`: the test stubs are plain
+/// HTTP), 2 s in total; a redirect answer, an answer above 64 KiB, a body that is not JSON and a field that is not a
+/// version are failures.
 fn client_latest(source: ReleaseSource) -> Found {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!("cannot start runtime: {e}"))?;
-    let client = build(client_builder(CHECK_LIMIT, CHECK_LIMIT).timeout(CHECK_LIMIT).user_agent(CLIENT_USER_AGENT))?;
+    let builder = client_builder(CHECK_LIMIT, CHECK_LIMIT)
+        .timeout(CHECK_LIMIT)
+        .user_agent(CLIENT_USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none());
+    #[cfg(not(feature = "test-hooks"))]
+    let builder = builder.https_only(true);
+    let client = build(builder)?;
     let body = rt.block_on(fetch_bounded(&client, source.url, CLIENT_BODY_MAX));
     // A name lookup that hangs in a blocking thread does not hold this thread.
     rt.shutdown_background();
@@ -285,7 +295,7 @@ pub fn tick_client(check: &Check, client: &ClientCheck, now: u64) -> bool {
         return false;
     }
     #[cfg(feature = "test-hooks")]
-    if !client.source.url.starts_with(TEST_SOURCE) {
+    if !loopback_source(client.source.url) {
         return false;
     }
     let state = zygo_core::update_state::read_client(&check.cache_dir, client.id);
@@ -333,12 +343,19 @@ fn run(check: &Check) {
     std::thread::sleep(FIRST_TICK);
     loop {
         if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-            tick(check, d.as_secs());
-            for c in &check.clients {
-                tick_client(check, c, d.as_secs());
-            }
+            tick_all(check, d.as_secs());
         }
         std::thread::sleep(TICK_EVERY);
+    }
+}
+
+/// One tick of the background thread at the time `now`: the check of zygo's own releases ([`tick`]), then each client
+/// check of [`Check::clients`] ([`tick_client`]).
+#[doc(hidden)]
+pub fn tick_all(check: &Check, now: u64) {
+    tick(check, now);
+    for c in &check.clients {
+        tick_client(check, c, now);
     }
 }
 
@@ -432,6 +449,21 @@ mod tests {
         }
         for bad in ["1.2", "abc", "1.2.3.4", "1.2.3-", "../x", "", "vv1.2.3", " 1.2.3", "1.2.3 ", "01.2.3", "1.2.3-a..b", "=1.2.3"] {
             assert_eq!(parsed(bad), None, "{bad}");
+        }
+    }
+
+    /// Review round 1 (L3): under `test-hooks` a client source must be plain HTTP on 127.0.0.1 with no user part.
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn only_a_loopback_source_is_a_test_source() {
+        for (url, ok) in [
+            ("http://127.0.0.1:1/latest", true),
+            ("http://127.0.0.1:1@example.com/", false),
+            ("http://localhost:1/latest", false),
+            ("https://127.0.0.1:1/latest", false),
+            ("http://user@127.0.0.1:1/latest", false),
+        ] {
+            assert_eq!(loopback_source(url), ok, "{url}");
         }
     }
 
