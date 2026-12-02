@@ -1,4 +1,4 @@
-//! The module `base`: each contribution that no toggle turns off (HC§6.2 rules 2 and 4). A contribution that FM§6.1
+//! The module `base`: each contribution that no toggle turns off (HC§6.2 rules 2 and 4).
 //! A contribution that FM§6.1 gives to `lead_edit` is here until that module exists, with the gate of its table row.
 
 use std::time::Duration;
