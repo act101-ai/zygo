@@ -298,7 +298,13 @@ impl AnswerIo {
     /// The process's terminal: the answer from stdin, read so that a stop signal ends the read (PS§10 item 7), the
     /// prompt to stderr, the stop record of the launcher.
     pub fn terminal() -> AnswerIo {
-        let stdin = StopAwareStdin { rx: None, buf: vec![], pos: 0, stop: zygo_launch::stop_recorded };
+        let stdin_line = || -> LineSource {
+            Box::new(|| {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).map(|_| line)
+            })
+        };
+        let stdin = StopAwareStdin::new(Box::new(stdin_line), Box::new(zygo_launch::stop_recorded));
         AnswerIo { input: Box::new(std::io::BufReader::new(stdin)), prompt: Box::new(std::io::stderr()), stop: Box::new(zygo_launch::stop_recorded) }
     }
 }
@@ -306,28 +312,41 @@ impl AnswerIo {
 /// The poll period of the stop record while the answer is read.
 const STOP_POLL: Duration = Duration::from_millis(100);
 
-/// stdin, one line at a time: a thread reads the line and the reader waits for it, testing `stop` each `STOP_POLL`.
-/// The launcher's signal handlers restart a blocked read (`SA_RESTART`), so the read itself never ends at a signal;
-/// at a stop this gives the end of the input, and the thread stays blocked until the process ends.
+/// The read of one line of the answer (a blocking read of stdin for the terminal).
+type LineSource = Box<dyn FnOnce() -> std::io::Result<String> + Send>;
+
+/// The answer, one line at a time: a thread runs the line source and the reader waits for it, testing `stop` each
+/// `STOP_POLL`. The launcher's signal handlers restart a blocked read (`SA_RESTART`), so the read itself never ends
+/// at a signal; at a stop this gives the end of the input, and the thread stays blocked until the source returns.
 struct StopAwareStdin {
     rx: Option<mpsc::Receiver<std::io::Result<String>>>,
     buf: Vec<u8>,
     pos: usize,
-    stop: fn() -> bool,
+    /// Gives the line source of each new line.
+    lines: Box<dyn FnMut() -> LineSource + Send>,
+    stop: Box<dyn Fn() -> bool + Send>,
+}
+
+impl StopAwareStdin {
+    fn new(lines: Box<dyn FnMut() -> LineSource + Send>, stop: Box<dyn Fn() -> bool + Send>) -> StopAwareStdin {
+        StopAwareStdin { rx: None, buf: vec![], pos: 0, lines, stop }
+    }
 }
 
 impl Read for StopAwareStdin {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         if self.pos >= self.buf.len() {
-            let rx = self.rx.take().unwrap_or_else(|| {
-                let (tx, rx) = mpsc::channel();
-                std::thread::spawn(move || {
-                    let mut line = String::new();
-                    let r = std::io::stdin().read_line(&mut line).map(|_| line);
-                    let _ = tx.send(r);
-                });
-                rx
-            });
+            let rx = match self.rx.take() {
+                Some(rx) => rx,
+                None => {
+                    let (tx, rx) = mpsc::channel();
+                    let source = (self.lines)();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(source());
+                    });
+                    rx
+                }
+            };
             loop {
                 if (self.stop)() {
                     self.rx = Some(rx);
@@ -387,6 +406,8 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
     use zygo_core::paths::Paths;
@@ -1175,5 +1196,51 @@ mod tests {
         let lines = report(&env, &merged);
         let want = format!("plugin {SD}: each version from {SD_URL} is approved");
         assert_eq!(lines.iter().filter(|l| **l == want).count(), 1, "{lines:?}");
+    }
+
+    /// A reader of the answer whose one line source records the stop (after the first stop check of the reader), then
+    /// blocks until the test drops the sender of `hold` (3 s at most), then gives `y`.
+    fn stopping_reader(flag: &Arc<AtomicBool>, hold: mpsc::Receiver<()>) -> StopAwareStdin {
+        let (f, s) = (flag.clone(), flag.clone());
+        let mut hold = Some(hold);
+        let lines = move || -> LineSource {
+            let (f, hold) = (f.clone(), hold.take().expect("one line"));
+            Box::new(move || {
+                f.store(true, Ordering::SeqCst);
+                let _ = hold.recv_timeout(Duration::from_secs(3));
+                Ok("y\n".to_string())
+            })
+        };
+        StopAwareStdin::new(Box::new(lines), Box::new(move || s.load(Ordering::SeqCst)))
+    }
+
+    #[test] // review M1, PS§10 item 7: a stop recorded while the answer is read ends the read; no line, no row
+    fn launch_approval_stop_during_the_read_gives_the_end_of_the_input() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (keep, hold) = mpsc::channel::<()>();
+        let mut out = [0u8; 8];
+        assert_eq!(stopping_reader(&flag, hold).read(&mut out).unwrap(), 0);
+        assert!(flag.load(Ordering::SeqCst));
+
+        let (c, _t) = ctx(false, false);
+        default_stored(&c, "A.\n");
+        std::fs::create_dir_all(c.paths.config_file.parent().unwrap()).unwrap();
+        std::fs::write(&c.paths.config_file, "").unwrap();
+        let cfg = load_with_builtin(&LoadContext { paths: c.paths.clone(), repo: None, team: None }, builtin_act101()).unwrap();
+        let flag2 = Arc::new(AtomicBool::new(false));
+        let (keep2, hold2) = mpsc::channel::<()>();
+        let s = flag2.clone();
+        let io = AnswerIo {
+            input: Box::new(std::io::BufReader::new(stopping_reader(&flag2, hold2))),
+            prompt: Box::new(std::io::sink()),
+            stop: Box::new(move || s.load(Ordering::SeqCst)),
+        };
+        let ask = launch_callback(c.paths.clone(), io);
+        let id = PluginId { marketplace: "act101".into(), plugin: "structured-dialog".into() };
+        let lines = ask(&[id], &selection(&cfg, None));
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(flag2.load(Ordering::SeqCst), "the answer was read");
+        assert!(!c.paths.approvals_file.exists());
+        drop((keep, keep2));
     }
 }

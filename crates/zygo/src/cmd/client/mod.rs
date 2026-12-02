@@ -8,6 +8,10 @@ use zygo_launch::env::Env;
 use zygo_launch::LaunchOpts;
 use zygo_workspace::state::MemberRecord;
 
+use super::approval_callback;
+use super::plugins::AnswerIo;
+use super::update::PromptIo;
+
 pub mod claude_code;
 pub mod opencode;
 
@@ -35,6 +39,14 @@ pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
     SHIMS.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("client {id}: no row in the shim table (test the_shim_table_has_one_row_per_client)"))
 }
 
+/// PS§6.11: the approval question of an interactive launch, for each shim. `term` gives the terminal state
+/// (`ZYGO_TEST_ASSUME_TTY=1` under `test-hooks`, else stdin and stderr); the answer is read from the process's terminal.
+pub(crate) fn connect_approval(opts: &mut LaunchOpts, term: &dyn PromptIo) {
+    let env = |k: &str| opts.env.get(k).map(Into::into);
+    let approve = approval_callback(&opts.args, &env, term.is_tty(), opts.paths.clone(), AnswerIo::terminal);
+    opts.approve = approve;
+}
+
 /// K§6.2.7: a client is listed by `zygo --help` and `zygo doctor` only when its descriptor is supported.
 pub fn listed(spec: &ClientSpec) -> bool {
     spec.supported
@@ -56,5 +68,28 @@ mod tests {
             assert_eq!(shim_for(a).id, a.spec().id, "{a}");
         }
         assert_eq!(rows.len(), Agent::COUNT);
+    }
+
+    #[test] // PS§6.11, review M2: the one connection of both shims; an assumed terminal (ZYGO_TEST_ASSUME_TTY=1)
+    fn connect_approval_only_an_interactive_launch_gets_the_callback() {
+        let t = tempfile::tempdir().unwrap();
+        let p = |s: &str| t.path().join(s);
+        let paths = Paths {
+            config_file: p("c"),
+            cache_dir: p("k"),
+            data_dir: p("d"),
+            sessions_dir: p("s"),
+            marketplaces_dir: p("m"),
+            plugin_store: p("ps"),
+            approvals_file: p("a"),
+            usage_db: p("u"),
+        };
+        let tty = super::super::update::Terminal::new(true);
+        for (args, want) in [(vec![], true), (vec!["-p".to_string()], false), (vec!["--print".to_string()], false)] {
+            let mut o = LaunchOpts::new(Env::default(), p("w"), paths.clone());
+            o.args = args.clone();
+            connect_approval(&mut o, &tty);
+            assert_eq!(o.approve.is_some(), want, "{args:?}");
+        }
     }
 }

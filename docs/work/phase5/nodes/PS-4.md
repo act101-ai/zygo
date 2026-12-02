@@ -79,3 +79,17 @@ Prefix of each cargo command: `env -u ZYGO_SESSION_DIR -u ZYGO_AGENT -u ZYGO_WOR
 | Test-edit check: `env GIT_DIR=… GIT_WORK_TREE=… sh scripts/check-test-edits.sh 5ac74e7818b15955c6a699b02cae6b1329f6fb63 docs/work/phase5/nodes/PS-4.md` (first run, before the entries) | exit 1: `literals crates/zygo/src/cmd/plugins.rs` and `fixture crates/zygo-launch/src/launcher.rs`; entries added | 8.7 s | — |
 | `cargo test --locked -p zygo-launch --test toggle_sites togglekeys_view_write_names_no_toggle_key` (the test that reads `launcher.rs`; not in the plan) | 1 passed | 2.5 s | — |
 | Test-edit check, same command (second run, on the commit with the entries) | exit 0, `check-test-edits: ok (407 units)` | 4.2 s | — |
+
+## Review round 1 (2026-12-02)
+
+- M1: `StopAwareStdin` gets its line source as a parameter (`LineSource` = `Box<dyn FnOnce() -> io::Result<String> + Send>`, one for each line) and a boxed stop test; `AnswerIo::terminal` passes the stdin `read_line`. Test `launch_approval_stop_during_the_read_gives_the_end_of_the_input` (unit tests of `zygo`): a source that records the stop after the first stop test and blocks (3 s at most; the test drops the sender at the end); the read gives `Ok(0)`; `launch_callback` gives no line and writes no row.
+- M2: one helper `connect_approval` in `crates/zygo/src/cmd/client/mod.rs`; both shims call it. Test `connect_approval_only_an_interactive_launch_gets_the_callback`: an assumed terminal (the state of `ZYGO_TEST_ASSUME_TTY=1`, `Terminal::new(true)`) and no `-p` gives `Some`; `-p` and `--print` give `None`. The `-p` test is in `interactive_launch` (`mod.rs`), which the helper calls; the revert proof removes it there.
+- M3: the code references of the change log of the PS spec: `launcher.rs:746-758`, `snapshot.rs:204`, `mod.rs:526-550`, and the new `client/mod.rs:44-48`.
+- L2: `docs/install.md` and the PS§12 row: "To stop the delivery, disable the plugin. To take the approval back, remove its row from `~/.local/share/zygo/approvals.toml`." `scripts/accept/PS-4.sh docs` does not guard that text; no change.
+- Red first is not possible for M1 and M2 (tests of code in the tree); the revert proofs show that each test fails without the code.
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| `cargo test --locked -p zygo --lib -- launch_approval_stop_during_the_read connect_approval_` | 2 passed | 7.0 s | 0.21 s (binary) |
+| `sh scripts/accept/PS-4.sh docs` | `PS-4: docs ok` | 0.01 s | — |
+| `cargo fmt --all --check` (one run) | exit 0 | — | — |

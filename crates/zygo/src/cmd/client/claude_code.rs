@@ -11,10 +11,8 @@ use zygo_launch::LaunchOpts;
 use zygo_workspace::state::MemberRecord;
 
 use super::super::compact::{parse_window, Change};
-use super::super::plugins::AnswerIo;
-use super::super::update::PromptIo;
-use super::super::{approval_callback, bad_compact, member, print_err, terminal};
-use super::{ResumeFlags, Shim};
+use super::super::{bad_compact, member, print_err, terminal};
+use super::{connect_approval, ResumeFlags, Shim};
 
 #[derive(Args)]
 pub(crate) struct Launch {
@@ -66,9 +64,7 @@ pub(crate) fn run(l: &Launch) -> i32 {
     };
     match launch_opts(l, Env::from_process(), cwd, Paths::from_env()) {
         Ok(mut opts) => {
-            // PS§6.11: the approval question of an interactive launch.
-            opts.approve =
-                approval_callback(&opts.args, &|k| opts.env.get(k).map(Into::into), terminal().is_tty(), opts.paths.clone(), AnswerIo::terminal);
+            connect_approval(&mut opts, &terminal());
             let launch = saved_launch(l);
             let kind = launch.kind;
             member::launch_hand(&|z| adapter_for(kind, z), opts, launch, l.name.clone())
