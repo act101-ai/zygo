@@ -97,3 +97,4 @@ Prefix of each cargo command: `env -u ZYGO_SESSION_DIR -u ZYGO_AGENT -u ZYGO_WOR
 | RP-M1 `plugins.rs` `StopAwareStdin::read`: no `(self.stop)()` test; `cargo test --locked -p zygo --lib launch_approval_stop_during_the_read_gives_the_end_of_the_input` | fails as expected: the read gives 2 bytes (`y\n`) after the 3 s bound, not 0; change undone | 5.6 s | 3.00 s |
 | RP-M2 `mod.rs` `interactive_launch`: no `-p` test; `cargo test --locked -p zygo --lib connect_approval_only_an_interactive_launch_gets_the_callback` | fails as expected: `["-p"]` gives `Some`; change undone | 3.5 s | — |
 | Test-edit check, same command (first run) | exit 1: the `plugins.rs` entry did not hold the M1 literals; no `client/mod.rs` entry; entries corrected | 4.3 s | — |
+| Test-edit check, same command (second run, on the commit with the corrected entries) | exit 0, `check-test-edits: ok (407 units)` | 4.4 s | — |
