@@ -70,7 +70,7 @@ fn run_io(
             let r = sync_with(&cfg, &ctx.paths, TOTAL, opts);
             let mut out = r.lines;
             out.extend(r.failures.iter().map(|(scope, why)| format!("  {}: {}", zygo_core::esc(scope), zygo_core::esc(why))));
-            match delivered_in(&ctx.paths, &selection(&cfg, None), Instant::now() + TOTAL) {
+            match delivered_in(&ctx.paths, &selection(&cfg, None), std::env::var_os("PATH").as_deref(), Instant::now() + TOTAL) {
                 Ok(d) => out.extend(d.details.iter().map(|x| format!("  {x}"))),
                 Err(e) => out.push(format!("  {e}")),
             }

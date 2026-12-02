@@ -273,7 +273,8 @@ pub(crate) fn edit_user_config<T>(config_file: &Path, f: impl FnOnce(&mut toml_e
 }
 
 /// D6: one line per store entry of a configured source and per selected plugin absent from the store, sorted by
-/// id, then the delivery `details` indented by two spaces.
+/// id, then the choice line of the navigation plugins (NP§6.2), if any, and the delivery `details`, each indented by
+/// two spaces.
 pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Option<&OsStr>) -> Vec<String> {
     let sel = selection(cfg, p);
     let deadline = std::time::Instant::now() + crate::sync::TOTAL;
@@ -331,7 +332,9 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
         rows.entry(id.clone()).or_insert_with(|| format!("{id} (not synced)"));
     }
     let mut out: Vec<String> = rows.into_values().collect();
-    out.extend(deliver_from(paths, &sel, &state, lock).details.iter().map(|x| format!("  {x}")));
+    let d = deliver_from(paths, &sel, &state, lock, search_path);
+    out.extend(d.choice.iter().map(|c| format!("  {c}")));
+    out.extend(d.details.iter().map(|x| format!("  {x}")));
     out
 }
 

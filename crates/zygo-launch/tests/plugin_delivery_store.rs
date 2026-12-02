@@ -310,8 +310,102 @@ fn np_nav_both_delivered_names_act101_first() {
     let both = PathBuf::from(std::env::join_paths([&fx.bin, &fx.act_bin]).unwrap());
     for id in CLIENTS {
         let o = deliver(&fx, id, &sd, &both);
-        assert!(ids(&o).contains(&"act101:act101") && ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(ids(&o).contains(&"act101:act101") && !ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
         assert!(o.navigation, "{id}");
         assert_eq!(o.navigation_plugin, Some("act101"), "{id}");
+    }
+}
+
+// ---- NP-2: the navigation plugin choice (navigation plugin choice design NP§6.1, NP§6.2; NP§13 items 7 to 10; NP-C1) ----
+
+const LINE_A: &str = "plugin act101:act-lite: left out; act101:act101 is the navigation plugin";
+
+fn line_b(cmd: &str) -> String {
+    format!("plugin act101:act101: left out, {cmd} not found; act101:act-lite is the navigation plugin")
+}
+
+/// The `act101` store with both navigation plugins, both approved.
+fn both_fixture() -> Fx {
+    fixture_with(true, "\"act-lite\", \"act101\", \"demo\"")
+}
+
+/// The lines of the delivered value: for OpenCode the `lines` of its `Delivered`, which the OpenCode build prints; for
+/// Claude Code the launch lines.
+fn delivered_lines(o: &Out) -> Vec<String> {
+    match o.value.downcast_ref::<zygo_launch::PluginValue>().and_then(|v| v.get::<Delivered>()) {
+        Some(d) => d.lines.clone(),
+        None => o.lines.clone(),
+    }
+}
+
+/// Each launch prints `want` once: Claude Code as its launch lines, OpenCode from its delivered value.
+fn assert_printed_once(id: &str, o: &Out, want: &[String]) {
+    if id == "claude-code" {
+        assert_eq!(o.lines, want, "{id}");
+    } else {
+        assert!(o.lines.is_empty(), "{id}: {:?}", o.lines);
+    }
+    assert_eq!(delivered_lines(o), want, "{id}");
+}
+
+/// Items 7 and 8: act101 with its server, act-lite left out, line A.
+fn assert_act101_and_line_a(search: &[&Path], fx: &Fx) {
+    let sd = session(fx);
+    let path = PathBuf::from(std::env::join_paths(search).unwrap());
+    for id in CLIENTS {
+        let o = deliver(fx, id, &sd, &path);
+        assert!(ids(&o).contains(&"act101:act101"), "{id}: {:?}", o.plugins);
+        assert!(!ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(o.navigation, "{id}");
+        assert_eq!(o.navigation_plugin, Some("act101"), "{id}");
+        assert_printed_once(id, &o, &[LINE_A.to_string()]);
+        if id == "claude-code" {
+            assert!(!fx.root.join("session/plugins/act-lite").exists(), "{id}");
+        }
+    }
+}
+
+#[test] // NP§13 item 7
+fn np_choice_each_client_gets_act101_and_line_a() {
+    let fx = both_fixture();
+    assert_act101_and_line_a(&[&fx.bin, &fx.act_bin], &fx);
+}
+
+#[test] // NP§13 item 8
+fn np_choice_each_client_without_act_lite_program_gets_act101() {
+    let fx = both_fixture();
+    assert_act101_and_line_a(&[&fx.act_bin], &fx);
+}
+
+#[test] // NP§13 item 9
+fn np_choice_each_client_without_act_gets_act_lite_and_line_b() {
+    let fx = both_fixture();
+    let sd = session(&fx);
+    for id in CLIENTS {
+        let o = deliver(&fx, id, &sd, &fx.bin);
+        assert!(ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(!ids(&o).contains(&"act101:act101"), "{id}: {:?}", o.plugins);
+        assert!(o.navigation, "{id}");
+        assert_eq!(o.navigation_plugin, Some("act-lite"), "{id}");
+        assert_printed_once(id, &o, &[line_b("act")]);
+    }
+}
+
+#[test] // NP§13 item 10
+fn np_choice_each_client_without_either_program_has_no_navigation() {
+    let fx = both_fixture();
+    let sd = session(&fx);
+    for id in CLIENTS {
+        let o = deliver(&fx, id, &sd, &fx.empty);
+        assert!(ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(!ids(&o).contains(&"act101:act101"), "{id}: {:?}", o.plugins);
+        assert!(!o.navigation, "{id}");
+        assert_eq!(o.navigation_plugin, None, "{id}");
+        if id == "claude-code" {
+            assert_printed_once(id, &o, &[line_b("act"), "plugin act101:act-lite: act-lite not found".to_string()]);
+        } else {
+            // The OpenCode missing-command line comes later, from the build (`install_plugin`).
+            assert_printed_once(id, &o, &[line_b("act")]);
+        }
     }
 }

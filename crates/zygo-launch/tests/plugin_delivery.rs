@@ -100,7 +100,7 @@ fn each_adapter_delivers_as_the_base_launcher_did() {
                 let lines = got.lines.clone();
                 let navigation = got.navigation;
                 drop(got);
-                let base = delivered_in(&paths, &sel, far()).ok();
+                let base = delivered_in(&paths, &sel, None, far()).ok();
                 assert_eq!(mine, ids(base.as_ref()), "{a}");
                 assert_eq!(none, base.is_none(), "{a}");
                 assert!(lines.is_empty(), "{a}");

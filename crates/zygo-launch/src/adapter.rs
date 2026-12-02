@@ -164,7 +164,7 @@ pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDeliver
 
 /// The approved store plugins under the shared store lock (§15.3); empty when the lock was not obtained.
 pub fn converted_delivery(req: &PluginRequest<'_>) -> PluginDelivery {
-    let d = delivered_in(req.paths, req.selection, req.deadline).ok();
+    let d = delivered_in(req.paths, req.selection, req.search, req.deadline).ok();
     let navigation_plugin = navigation_plugin(|m, n| {
         d.iter().flat_map(|d| &d.plugins).any(|p| {
             p.id.marketplace == m && p.id.plugin == n && p.entry.files.contains_key(".mcp.json") && missing_commands(&p.dir, req.search).is_empty()

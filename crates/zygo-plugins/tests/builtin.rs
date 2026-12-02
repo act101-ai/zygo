@@ -870,6 +870,17 @@ fn bin(fx: &Fx) -> PathBuf {
     fx.path("bin")
 }
 
+/// A `PATH` directory that holds `act` and `act-lite`, the `.mcp.json` commands of act101 and act-lite.
+#[cfg(unix)]
+fn nav_bin(fx: &Fx) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    for p in ["act", "act-lite"] {
+        let f = fx.write(&format!("nav-bin/{p}"), "#!/bin/sh\nexit 0\n");
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fx.path("nav-bin")
+}
+
 /// Writes `user` to the user config and loads it with the built-in `act101` at `git_ref` of `repo` (R6).
 #[cfg(unix)]
 fn load_pinned(p: &Paths, repo: &Repo, git_ref: &str, user: &str) -> Merged {
@@ -889,6 +900,7 @@ fn world(fx: &Fx, user: &str) -> (Repo, Paths, Merged) {
     copy_tree(&pinned_tree(), &repo.dir);
     plugin_files(&repo, "plugin", "act101", "2.9.2");
     repo.write("plugin/scripts/run.sh", "echo one\n");
+    repo.write("plugin/.mcp.json", r#"{"mcpServers":{"act101":{"command":"act","args":["mcp","serve"]}}}"#);
     let mj = repo.dir.join(".claude-plugin/marketplace.json");
     let mut m = json_of(&mj);
     m["plugins"].as_array_mut().unwrap().push(json!({"name": "act101", "source": "./plugin", "description": "Demo", "version": "2.9.2"}));
@@ -951,23 +963,27 @@ fn pinned_act_lite_is_delivered_with_no_prompt() {
 
 #[cfg(unix)]
 #[test]
-fn enabling_act101_needs_its_own_approval() {
+fn np_choice_enabling_act101_needs_its_own_approval() {
+    // Base-spec item 40a (changed 2026-12-01, navigation plugin choice design; NP§13 item 11).
     let fx = Fx::new();
     let (_repo, p, cfg) = world(&fx, "[plugins]\nenable = [\"act101:act101\"]\n");
     let rep = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
     let sel = selection(&cfg, None);
+    let path = nav_bin(&fx);
+    // Not approved: act-lite and the approval line of act101, also with `act` on `PATH`; no choice line.
     let s1 = fx.path("s1");
-    let out = snap(&p, &s1, "claude-code".parse::<Agent>().unwrap(), &sel, Some(bin(&fx).as_os_str())).unwrap();
+    let out = snap(&p, &s1, "claude-code".parse::<Agent>().unwrap(), &sel, Some(path.as_os_str())).unwrap();
     assert!(s1.join("plugins/act-lite").exists());
     assert!(!s1.join("plugins/act101").exists());
     assert_eq!(out.lines, ["plugin act101:act101: code needs approval; run zygo plugins approve act101:act101"]);
     approve(&p, "act101", "act101");
+    // Approved, `act` on `PATH`: act101 only, and choice line A.
     let s2 = fx.path("s2");
-    let out = snap(&p, &s2, "claude-code".parse::<Agent>().unwrap(), &sel, Some(bin(&fx).as_os_str())).unwrap();
-    assert!(s2.join("plugins/act-lite").exists());
+    let out = snap(&p, &s2, "claude-code".parse::<Agent>().unwrap(), &sel, Some(path.as_os_str())).unwrap();
+    assert!(!s2.join("plugins/act-lite").exists());
     assert!(s2.join("plugins/act101").exists());
-    assert!(out.lines.is_empty(), "{:?}", out.lines);
+    assert_eq!(out.lines, ["plugin act101:act-lite: left out; act101:act101 is the navigation plugin"]);
 }
 
 #[cfg(unix)]
