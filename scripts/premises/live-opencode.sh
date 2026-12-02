@@ -171,7 +171,7 @@ first_err() {
   sed 's/\x1b\[[0-9;]*m//g; s/^[[:space:]]*//' "$1" | sed -n '/^$/d; /^ERRORS\{0,1\}$/d; /^plugin [^ ]*: .* not found$/d; p' | sed -n '1p' | cut -c1-160
 }
 
-# OC-PARSE: the OpenCode 2.4.3 parser readings that D61 (t), (w), (z), (cc) assume (D69 o). Each call
+# OC-PARSE: the OpenCode 2.4.3 parser readings that D61 (w), (z), (cc) assume (D69 o; D61 t has no probe here). Each call
 # stops after 20 s. A reading that differs from D61 is recorded as it is (a backlog line, not a fix here).
 live_run ocparse
 LIVE_VARS=$BASEV LIVE_TIMEOUT=20
@@ -199,9 +199,9 @@ p4=$(jq -c '[.. | objects | select(has("agent") or has("agents")) | (.agent // .
 echo "P4 debug config: exit $rc; $p4; stderr: $(first_err "$RUN/p4.err")" >>"$P"
 # P5 and P6 (w): a TUI launch with -m<v>, and with a --model that has no value (no terminal; recorded only).
 rc=0; run_zygo opencode -- -mzygo/code </dev/null >"$RUN/p5.out" 2>"$RUN/p5.err" || rc=$?
-echo "P5 TUI -mzygo/code: exit $rc; stderr: $(sed -n '1,3p' "$RUN/p5.err" | tr '\n' '|' | cut -c1-240)" >>"$P"
+echo "P5 TUI -mzygo/code: exit $rc; stderr: $(first_err "$RUN/p5.err")" >>"$P"
 rc=0; run_zygo opencode -- --model </dev/null >"$RUN/p6.out" 2>"$RUN/p6.err" || rc=$?
-echo "P6 TUI --model (no value): exit $rc; stderr: $(sed -n '1,3p' "$RUN/p6.err" | tr '\n' '|' | cut -c1-240)" >>"$P"
+echo "P6 TUI --model (no value): exit $rc; stderr: $(first_err "$RUN/p6.err")" >>"$P"
 stop_mock
 # P7 (cc): which help an unknown root flag before `service` gives; only --help runs, so the service is not
 # reached. Line 2 of each help text names it (line 1 is DESCRIPTION in both).
@@ -236,7 +236,7 @@ steps d '{"trigger": "tracer-oc21-d go", '"$TX"', "steps": [
   {"tool": "subagent", "input": {"agent": "zygo-code", "description": "oc21 child", "prompt": "tracer-oc21-d-child"}},
   {"text": "tracer-oc21-d-done"}]}'
 steps dc '{"trigger": "tracer-oc21-d-child", '"$TX"', "steps": [{"text": "tracer-oc21-d-child-reply"}]}'
-steps e '{"trigger": "tracer-oc21-e go|new messages; read them with mail_read", '"$TX"', "steps": [{"text": "tracer-oc21-e-reply"}]}'
+steps e '{"trigger": "tracer-oc21-e go", '"$TX"', "steps": [{"text": "tracer-oc21-e-reply"}]}'
 steps f '{"trigger": "tracer-oc21-f go", '"$TX"', "steps": [{"text": "tracer-oc21-f-reply"}]}'
 start_mock "$RUN/rules.json"; code_config "$RUN/zygo.toml"
 cat >>"$RUN/zygo.toml" <<'T'
@@ -347,7 +347,8 @@ fi
 # d: a subagent of the role code runs on its model; zygo usage shows the row.
 if [ "$ok" = 1 ]; then
   send "tracer-oc21-d go"
-  wait_text tracer-oc21-d-done 60 || true
+  # The 2.x pane shows the subagent as "↳ Zygo-Code finished · <description>", not the reply text after it.
+  wait_text 'Zygo-Code finished' 60 || true
   sleep 2
   usage_text d-usage.txt
   usage_rows "$RUN/d-usage.json" >/dev/null
@@ -386,7 +387,15 @@ if [ "$ok" = 1 ]; then
   pub e-request.json
   m=$(grep -o 'zygo: 1 new messages; read them with mail_read' "$RUN/e-request.json" | sed -n '1p' || true)
   l=$(grep -F 'new messages' "$RUN/e-tui.txt" | sed -n '1p' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' || true)
-  if [ -n "$l" ]; then TUI="shown in the pane: $l"; else TUI="not shown in the pane text; the line is in the request only"; fi
+  # The synthetic message shows in the pane by its description "zygo mail" (opencode-plugin.js), not by its text.
+  d=$(grep -F 'zygo mail' "$RUN/e-tui.txt" | sed -n '1p' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' || true)
+  if [ -n "$l" ]; then
+    TUI="shown in the pane: $l"
+  elif [ -n "$d" ]; then
+    TUI="shown as one line \"$d\" (the synthetic message's description) before the turn; its text is not shown"
+  else
+    TUI="not shown in the pane text; the line is in the request only"
+  fi
   if [ -n "$m" ]; then step e pass "$m" e-request.json e-tui.txt; else step e fail "no request after the send holds the mail line" e-request.json e-tui.txt; fi
   cp "$H/.cache/zygo/sessions/$SID/session.log" "$RUN/session-1.log" 2>/dev/null || echo "(no session.log)" >"$RUN/session-1.log"
 else

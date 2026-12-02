@@ -36,7 +36,7 @@
         "fixtures/opencode/live/run-2x-e-request.json",
         "fixtures/opencode/live/run-2x-e-tui.txt"
       ],
-      "tui": "not shown in the pane text; the line is in the request only"
+      "tui": "shown as one line \"◈ zygo mail\" (the synthetic message's description) before the turn; its text is not shown"
     },
     "f": {
       "result": "pass",
