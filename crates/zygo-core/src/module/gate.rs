@@ -9,7 +9,8 @@ use crate::session_view::SessionView;
 use crate::Agent;
 
 /// The toggle values of one process (HC§6.3). Each source is read at its first use and at most one time; a source
-/// that the rule of `on` does not reach is not read. `new` reads no source.
+/// that the rule of `on` does not reach is not read. `new` reads no source. The view and override values are read by
+/// key through `SessionView::toggle` and `Overrides::toggle` (FM§6.3).
 pub struct Toggles<'a> {
     config: &'a dyn Fn(&str) -> Option<bool>,
     view: &'a dyn Fn() -> Option<&'a SessionView>,
@@ -46,12 +47,12 @@ impl<'a> Toggles<'a> {
             Toggle::Key(k) => k,
         };
         if k.session {
-            if let Some(v) = self.overrides().and_then(|o| override_value(o, k.key)) {
+            if let Some(v) = self.overrides().and_then(|o| o.toggle(k.key)) {
                 return v;
             }
         }
         if k.view != ViewUse::No {
-            if let Some(v) = self.view().and_then(|view| view_value(view, k.key)) {
+            if let Some(v) = self.view().and_then(|view| view.toggle(k.key)) {
                 return match k.view {
                     ViewUse::Both => v && self.config(module, &k) == Some(true),
                     ViewUse::Replaces | ViewUse::No => v,
@@ -200,26 +201,6 @@ const fn rule(kind: Contribution) -> Rule {
         Contribution::Tool | Contribution::Hook => Rule::Listed,
         Contribution::Segment | Contribution::Sentence | Contribution::Guard | Contribution::DoctorCheck | Contribution::ConfigCheck => Rule::Active,
         Contribution::Verb | Contribution::Metric => Rule::Each,
-    }
-}
-
-/// The copy of the toggle `key` in the session view; none for a key that the view does not hold.
-fn view_value(view: &SessionView, key: &str) -> Option<bool> {
-    match key {
-        "results" => Some(view.results),
-        "work_units" => Some(view.work_units),
-        "compact_tool" => Some(view.compact_tool),
-        "mail" => Some(view.mail),
-        _ => None,
-    }
-}
-
-/// The override value of the toggle `key`; none for a key that the overrides do not hold.
-fn override_value(overrides: &Overrides, key: &str) -> Option<bool> {
-    match key {
-        "results" => overrides.results,
-        "work_units" => overrides.work_units,
-        _ => None,
     }
 }
 
