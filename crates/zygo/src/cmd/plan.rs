@@ -10,7 +10,7 @@ use zygo_work::plan::{self, Plan};
 use zygo_work::plan_report::{self, Report};
 use zygo_work::repo;
 
-use super::verbs::VerbCtx;
+use super::verbs::{VerbCtx, SLASH_MARGIN};
 use super::UsageError;
 
 /// The usage line (SL§6.7, D68 d).
@@ -116,19 +116,28 @@ pub fn lines(plan: Option<&Plan>, report: Option<&Report>, now: u64) -> Vec<Stri
 
 /// The plan and the report (SL-D10, SL§6.6 "Where"). In a session: the report of the session folder, and the plan by
 /// rules 1 to 3 with the reported program and `work` (`ZYGO_WORK`). Outside a session: no report, rule 3 only. The
-/// root is `main_root` of the checkout that holds `repo`, found before `git_until`; with no root there is no plan.
+/// root is `main_root` of the checkout that holds `repo`, found before `git_until`; with no root there is no plan. The
+/// graph read ends at `plan::BUDGET` after the root, and not after `git_until` (SL-16 review M1, D72 n).
 fn current_with(ctx: &VerbCtx, repo: Option<&Path>, now: u64, work: Option<&str>, git_until: Instant) -> (Option<Plan>, Option<Report>) {
     let report = ctx.session_dir.as_ref().and_then(|d| plan_report::load(d, now));
     let work = ctx.session_dir.as_ref().and(work);
     let reported = report.as_ref().and_then(|r| r.program.as_deref());
     let root = repo.and_then(|r| repo::checkout(r, git_until)).map(|c| c.main_root);
-    let plan = root.and_then(|r| plan::select(&r, reported, work, Instant::now() + plan::BUDGET));
+    let plan = root.and_then(|r| plan::select(&r, reported, work, (Instant::now() + plan::BUDGET).min(git_until)));
     (plan, report)
 }
 
-/// `current_with` with `ZYGO_WORK` and the git budget.
+/// `current_with` with `ZYGO_WORK` and the git budget: `GIT_BUDGET`, and in a slash verb at most the time left of the
+/// hook bound (`verb_time_left`) less `SLASH_MARGIN`, as `lead_edit::reset_at` and `verbs::lock_bound` (D72 n).
 pub fn current(ctx: &VerbCtx, repo: Option<&Path>, now: u64) -> (Option<Plan>, Option<Report>) {
-    current_with(ctx, repo, now, std::env::var("ZYGO_WORK").ok().as_deref(), Instant::now() + GIT_BUDGET)
+    let budget = git_budget(zygo_hooks::prompt::verb_time_left());
+    current_with(ctx, repo, now, std::env::var("ZYGO_WORK").ok().as_deref(), Instant::now() + budget)
+}
+
+/// The git budget of `current`: `GIT_BUDGET`, or `left` less `SLASH_MARGIN` when that is shorter; `left` None (not a
+/// verb thread: the CLI form) gives `GIT_BUDGET`.
+fn git_budget(left: Option<Duration>) -> Duration {
+    left.map_or(GIT_BUDGET, |t| t.saturating_sub(SLASH_MARGIN).min(GIT_BUDGET))
 }
 
 fn unix_now() -> u64 {
@@ -217,6 +226,29 @@ mod tests {
         assert_eq!(lines(plan.as_ref(), report.as_ref(), 100), ["report: x (<1m)"]);
         let (plan, _) = current_with(&c, Some(&repo), 100, None, Instant::now() + GIT_BUDGET);
         assert_eq!(plan.map(|p| p.program).as_deref(), Some("gx"), "the same call with time reads the plan");
+    }
+
+    #[test] // D72 n (SL-16 review M1): in a slash verb the git deadline is the time left less `SLASH_MARGIN`
+    fn planverb_git_deadline_follows_the_slash_verb_time_left() {
+        let d = tempfile::tempdir().unwrap();
+        let (repo, sd) = (d.path().join("repo"), d.path().join("session"));
+        std::fs::create_dir_all(&sd).unwrap();
+        git_init(&repo);
+        program(&repo, "gx");
+        plan_report::store(&SessionDir::new(sd.clone()), "x", Some("gx"), None, 100, &|_| Secret::Clear).unwrap();
+        let c = ctx(d.path(), Some(&sd));
+        let in_verb = |left: Duration| zygo_hooks::prompt::with_verb_deadline(Instant::now() + left, || current(&c, Some(&repo), 100));
+        let t0 = Instant::now();
+        let (plan, report) = in_verb(SLASH_MARGIN);
+        assert!(t0.elapsed() < SLASH_MARGIN, "no git wait: {:?}", t0.elapsed());
+        assert_eq!(plan, None);
+        assert_eq!(lines(plan.as_ref(), report.as_ref(), 100), ["report: x (<1m)"]);
+        let (plan, _) = in_verb(zygo_hooks::prompt::HOOK_DEADLINE);
+        assert_eq!(plan.map(|p| p.program).as_deref(), Some("gx"), "time left reads the plan");
+        assert_eq!(current(&c, Some(&repo), 100).0.map(|p| p.program).as_deref(), Some("gx"), "the CLI form");
+        assert_eq!(git_budget(None), GIT_BUDGET);
+        assert_eq!(git_budget(Some(Duration::from_millis(1200))), Duration::from_millis(700));
+        assert_eq!(git_budget(Some(Duration::from_millis(400))), Duration::ZERO);
     }
 
     #[test] // P1, D68 d
