@@ -282,6 +282,21 @@ status = "met"
 evidence = ["test:crates/zygo/src/cmd/status.rs::runtime_line_follows_the_session_line", "test:crates/zygo/src/cmd/status.rs::runtime_line_of_a_member_uses_first_started_at", "test:crates/zygo/src/cmd/status.rs::runtime_line_absent_outside_a_session_or_with_no_start"]
 
 [[grade]]
+criterion = "A-9.8"
+status = "met"
+evidence = ["test:crates/zygo/tests/plan_cmd.rs::planlines_status_fixture_with_a_report_ends_with_the_plan_lines", "test:crates/zygo/tests/plan_cmd.rs::oc2_planstatus_status_in_an_opencode_session_shows_the_plan_and_report_lines"]
+
+[[grade]]
+criterion = "A-9.9"
+status = "met"
+evidence = ["test:crates/zygo/tests/plan_cmd.rs::planlines_status_fixture_with_a_report_ends_with_the_plan_lines", "test:crates/zygo/tests/plan_cmd.rs::planlines_status_report_and_no_graph_gives_the_round", "test:crates/zygo/tests/plan_cmd.rs::oc2_planstatus_status_in_an_opencode_session_shows_the_plan_and_report_lines"]
+
+[[grade]]
+criterion = "A-9.10"
+status = "not-met"
+reason = "zygo writes no status surface for OpenCode"
+
+[[grade]]
 criterion = "A-9.11"
 status = "met"
 evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]

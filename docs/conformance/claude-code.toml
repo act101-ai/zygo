@@ -278,6 +278,21 @@ status = "met"
 evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::run_time_segment_op13_compact_bytes", "test:crates/zygo-hooks/tests/statusline_phase.rs::collect_run_time_and_phase_come_from_one_member_read", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "test:crates/zygo-hooks/tests/statusline_phase.rs::start_rule_no_start_when_workspace_json_fails_a_read_check"]
 
 [[grade]]
+criterion = "A-9.8"
+status = "met"
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::line2_golden_files_hold_each_segment_in_the_four_cases", "test:crates/zygo-hooks/tests/statusline_plan.rs::line2_collect_reads_the_report_and_now", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec"]
+
+[[grade]]
+criterion = "A-9.9"
+status = "met"
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::line2_golden_files_hold_each_segment_in_the_four_cases", "test:crates/zygo-hooks/tests/statusline_render.rs::line2_age_text_from_now_and_old_color", "test:crates/zygo-hooks/tests/statusline_plan.rs::line2_collect_reads_the_report_and_now", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec"]
+
+[[grade]]
+criterion = "A-9.10"
+status = "met"
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::layout_custom_golden_has_the_order_and_the_groups", "test:crates/zygo-hooks/tests/statusline_render.rs::slcolor_icon_set_takes_the_variable_then_the_key_then_au2", "test:crates/zygo-hooks/tests/statusline_render.rs::slcolor_each_example_value_gives_its_codes_in_each_color_mode", "test:crates/zygo-hooks/tests/statusline_render.rs::layout_hook_uses_the_next_layer_for_a_bad_key", "test:crates/zygo-hooks/tests/statusline_render.rs::slcolor_hook_ignores_a_bad_slot_and_keeps_the_others", "test:crates/zygo-launch/tests/launcher.rs::layout_user_config_line1_reaches_the_view_with_no_derived_drop", "test:crates/zygo-launch/tests/launcher.rs::slcolor_view_holds_icons_and_the_valid_slots_and_each_bad_slot_prints_one_line", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec"]
+
+[[grade]]
 criterion = "A-9.11"
 status = "met"
 evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
