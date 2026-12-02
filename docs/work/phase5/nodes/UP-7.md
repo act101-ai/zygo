@@ -20,3 +20,28 @@ Plan `UP-7-plan.md`, lead decision D81 (a)-(m): each plan risk R1-R12 is the pla
 - literals crates/zygo-launch/tests/update_check.rs: +"" x1, +"/latest" x1, +"1.0.0" x2, +"127.0.0.1:0" x1, +"7.7.7" x1, +"8.8.8" x2, +"9.9.9" x4, +"GET /latest HTTP/1.1" x1, +"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n" x1, +"[update.clients.{id}]\nannounce = false\n" x1, +"[update.clients.{id}]\nannounce = true\n" x1, +"a" x11, +"accept: */*" x1, +"b" x4, +"host: {}" x1, +"http://" x1, +"http://127.0.0.1:{port}/latest" x1, +"http://localhost:1/latest" x1, +"not-a-version" x1, +"update check: a: failed: " x1, +"update-clients.json" x2, +"update.json" x1, +"user-agent: zygo" x1, +"version" x2, +"{\"version\": \"7.7.7\", \"pad\": \"" x1, +"{id}" x2, +"{lines:?}" x2, +"{{\"name\": \"x\", \"version\": \"{v}\"}}" x1, +-2 x2, +0 x5, +0u8 x1, +1 x8, +1024 x3, +2 x1, +3600 x1, +4 x1, +64 x2, +b"\"}" x1, +b"\r\n\r\n" x1, +b'x' x1 — the five new `client_` tests of item 48 and K§6.7 and their loopback source `Source`; the helper `check` gets `clients: Vec::new()`; no test of today changes
 - literals crates/zygo/src/cmd/member.rs: +"ZYGO_RELEASE_BASE" x1, +"[update.clients.{}]\nannounce = true\n" x1, +"http://127.0.0.1:1" x1 — the new unit test of the one call site: the check of a launch carries the client checks of the user config (K§6.5.4 "Check"); no test of today changes
 - fixture crates/zygo-launch/src/update_check.rs — the module of the client checks; the test `the_check_module_writes_nothing_to_the_terminal` reads its text (`include_str!`) and still finds no terminal sink
+
+## Test runs
+
+Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARGO_TARGET_DIR=/home/kagemartin/.cache/zygo-test-tmp/target-OC-10`. Each command ran one time. "Longest single test": the test binary's `finished in` time, an upper bound of each test in it.
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| Build (not a test run): `cargo build --tests --locked -p zygo-core -p zygo-config -p zygo-launch -p zygo`, before any edit | ok | 4 min 44 s | — |
+| R-a `cargo test --locked -p zygo-core --test client client_update_facts` | red: compile error E0609 (no field `announces_own_updates`, `release_source`) | 4.7 s | — |
+| R-b `cargo test --locked -p zygo-config --test update_clients` | red: compile error E0425 (no `announce_client_updates`) | 41.1 s (dependency rebuild) | — |
+| R-c `cargo test --locked -p zygo-launch --test update_check client_` | red: compile error E0432, E0560 (no `client_checks`, `tick_client`, `ClientCheck`, `Check.clients`) | 35.5 s | — |
+| Build (not a test run): `cargo build --tests --locked --quiet -p zygo-core -p zygo-config -p zygo-launch -p zygo`, after the code | ok, no warning | 3 min 14 s | — |
+| C1 `cargo test --locked --no-fail-fast -p zygo-launch -p zygo-config -p zygo-core --test update_check --test update_clients --test client` (the Acceptance) | `update_clients` 5 passed; `client` 11 passed; `update_check` 15 passed (5 `client_`) | 26.4 s (compile 25.5 s) | 0.75 s (`update_check` binary) |
+| C2 `cargo test --locked --no-fail-fast -p zygo-core --test module_decl --test client_boundary --test agent_doc_pairs` | 16 + 28 + 19 passed | 3.2 s (compile 2.5 s) | 0.72 s (`client_boundary` binary) |
+| C3 `cargo test --locked -p zygo-config --test check_table` | 5 passed | 9.3 s (compile 9.3 s) | 0.00 s |
+| C4 `cargo test --locked -p zygo-config --test config_layers update` | 4 passed, 1 ignored (timing), 120 filtered out | 1.7 s | 0.01 s |
+| C5 `cargo test --locked -p zygo-launch --lib -- update_check::tests` | 7 passed, 2 ignored (timing), 31 filtered out | 12.3 s (compile 12.2 s) | 0.00 s |
+| C6 `cargo test --locked -p zygo --lib -- cmd::member::tests::the_update_check_of_a_launch` | 2 passed, 327 filtered out | 25.9 s (compile 25.8 s) | 0.02 s |
+| `cargo fmt --all --check` | exit 1: one missing space in `check_table.rs:125` (hand edit); fixed by hand | 1 s | — |
+| RP1 `CLIENT_BODY_MAX` → `usize::MAX`; `cargo test --locked -p zygo-launch --test update_check client_answer_above_64_kib` | fails as expected: `latest` is `Some("7.7.7")`, not `Some("1.0.0")`; change undone | 2.6 s | 0.03 s |
+| RP2 `announce_client_updates` without the NOT; `cargo test --locked -p zygo-config --test update_clients upclients_default_flag` | fails as expected: `claude-code`, `left: true, right: false`; change undone | 3.5 s | 0.00 s |
+| RP3 `update_clients` gives `Vec::new()` (an always-true early return); `cargo test --locked -p zygo-config --test update_clients upclients_announce_true_with_no_release_source` | fails as expected: `opencode`, `left: [], right: [Error]`; change undone | 2.6 s | 0.00 s |
+| Test-edit check: `sh scripts/check-test-edits.sh 1da29047217cfae551ff17974054b9e3d6616385 docs/work/phase5/nodes/UP-7.md` | exit 0, `check-test-edits: ok (395 units)` | 4.3 s | — |
+
+Test time of the node (red, green and revert runs, wall time): 2 min 49 s, most of it compile; run time of the tests below 2 s.
