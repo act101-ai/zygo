@@ -1,5 +1,6 @@
 //! The `work` hook (§13.3): `begin` on `work_begin`, one line per tool call, the fold on `SubagentStop`.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -11,6 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use zygo_config::{LoadContext, Merged, RepoFile};
 use zygo_core::hook::{HookInput, HookOutput, HookReply};
+use zygo_core::module::{owner, Contribution, Toggles};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -547,15 +549,17 @@ fn stop_fold(g: AgentLock, b: &Begin, wd: &Path, agent: &str, ctx: &HookCtx) -> 
     Ok(())
 }
 
-/// `overrides.json`, else the session view, else the config for `cwd`, else on (§17.1).
+/// The toggle of the module of the `work` hook, through `Toggles` (FM§6.1, HC§6.3): `overrides.json`, else the session
+/// view, else the config for `cwd`, else on (§17.1). The override is read from `overrides.json` directly, as before
+/// (D45); the view is read only when no override gives the value, and the config only when neither gives it.
 pub fn units_on(ctx: &HookCtx, cwd: &Path) -> bool {
-    if let Some(w) = Overrides::load(ctx.session_dir).work_units {
-        return w;
-    }
-    if let Ok(v) = SessionView::load(ctx.session_dir) {
-        return v.work_units;
-    }
-    (ctx.config)(cwd).is_none_or(|m| m.config.features.work_units)
+    let ov = Overrides::load(ctx.session_dir);
+    let view_cell = OnceCell::new();
+    let view = || view_cell.get_or_init(|| SessionView::load(ctx.session_dir).ok()).as_ref();
+    let overrides = || Some(&ov);
+    let config = |k: &str| (ctx.config)(cwd).and_then(|m| m.config.features.toggle(k));
+    let toggles = Toggles::new(&config, &view, &overrides);
+    owner(Contribution::Hook, "work").is_none_or(|m| toggles.on(m))
 }
 
 /// [`units_on`] with the production config lookup, for callers without a `HookCtx` (N26).
