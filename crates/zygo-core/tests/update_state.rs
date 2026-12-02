@@ -117,6 +117,11 @@ fn write_client_keeps_other_clients_and_unknown_keys() {
     assert_eq!(update_state::read_client(d.path(), "opencode"), ClientResult { checked_at: Some(2), latest: Some("0.5.0".into()) });
 }
 
+/// One try of the lock of `dir` by the test: `true` when the test took it (then it lets it go at once).
+fn lock_is_free(dir: &Path) -> bool {
+    FileLock::try_lock(lock_file(dir), Mode::Exclusive).is_ok()
+}
+
 #[test] // item 40: the second writer writes after the first; no write is lost
 fn the_second_writer_writes_after_the_first() {
     let d = cache();
@@ -124,6 +129,7 @@ fn the_second_writer_writes_after_the_first() {
     let order = Arc::new(Mutex::new(Vec::new()));
     let (in_tx, in_rx) = mpsc::channel::<()>();
     let (go_tx, go_rx) = mpsc::channel::<()>();
+    // Writer A stops inside its change, so under the lock, until the test lets it go on.
     let a = {
         let (dir, order) = (dir.clone(), order.clone());
         std::thread::spawn(move || {
@@ -136,21 +142,24 @@ fn the_second_writer_writes_after_the_first() {
         })
     };
     in_rx.recv().unwrap();
-    let (b_tx, b_rx) = mpsc::channel::<()>();
-    let b = {
-        let (dir, order) = (dir.clone(), order.clone());
-        std::thread::spawn(move || {
-            b_tx.send(()).unwrap();
-            update_state::write_zygo_within(&dir, HOUR, &|z| {
-                z.skip = Some("1.9.0".into());
-                order.lock().unwrap().push("B");
-            })
-        })
-    };
-    b_rx.recv().unwrap();
+    assert!(!lock_is_free(&dir), "writer A is in its change and does not hold the lock");
+
+    // Writer B, while A is stopped: it does not get the lock, so it writes nothing (one try, no clock).
+    let b_ran = Cell::new(false);
+    assert!(!update_state::write_zygo_within(&dir, Duration::ZERO, &|z| {
+        b_ran.set(true);
+        z.skip = Some("1.9.0".into());
+    }));
+    assert!(!b_ran.get(), "writer B wrote while writer A held the lock");
+
     go_tx.send(()).unwrap();
     assert!(a.join().unwrap());
-    assert!(b.join().unwrap());
+    // A let the lock go: B can now wait for it without a hang.
+    assert!(lock_is_free(&dir), "writer A did not let the lock go");
+    assert!(update_state::write_zygo_within(&dir, HOUR, &|z| {
+        z.skip = Some("1.9.0".into());
+        order.lock().unwrap().push("B");
+    }));
     assert_eq!(*order.lock().unwrap(), vec!["A", "B"]);
     assert_eq!(update_state::read_zygo(&dir), Zygo { checked_at: None, latest: Some("2.0.0".into()), skip: Some("1.9.0".into()) });
 }
@@ -227,6 +236,49 @@ fn write_zygo_with_a_free_lock_writes() {
     let d = cache();
     assert!(update_state::write_zygo(d.path(), &|z| z.checked_at = Some(42)));
     assert_eq!(json(&d.path().join(ZYGO)), serde_json::json!({"checked_at": 42, "latest": null, "skip": null}));
+    assert_only(d.path(), &[ZYGO, LOCK]);
+    assert!(update_state::write_client(d.path(), "claude", &|c| c.checked_at = Some(42)));
+    assert_only(d.path(), &[CLIENTS, ZYGO, LOCK]);
+}
+
+/// The cache folder holds only `names` (sorted): no temporary file is left after a write.
+fn assert_only(dir: &Path, names: &[&str]) {
+    let mut found: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    found.sort();
+    assert_eq!(found, names, "a file other than the state files is in the cache folder");
+}
+
+/// A JSON object of exactly `len` bytes, with `checked_at` 1.
+fn object_of(len: usize) -> String {
+    let (head, tail) = (r#"{"checked_at":1,"pad":""#, r#""}"#);
+    let s = format!("{head}{}{tail}", "x".repeat(len - head.len() - tail.len()));
+    assert_eq!(s.len(), len);
+    s
+}
+
+#[test] // the read bound is 4096 bytes: a file of the bound is read, one byte more is an empty state
+fn a_file_of_the_read_bound_is_read_and_one_byte_more_is_empty() {
+    let d = cache();
+    std::fs::write(d.path().join(ZYGO), object_of(4096)).unwrap();
+    assert_eq!(update_state::read_zygo(d.path()).checked_at, Some(1), "4096 bytes");
+    std::fs::write(d.path().join(ZYGO), object_of(4097)).unwrap();
+    assert_eq!(update_state::read_zygo(d.path()), Zygo::default(), "4097 bytes");
+
+    std::fs::write(d.path().join(CLIENTS), format!(r#"{{"claude":{}}}"#, object_of(4096 - 11))).unwrap();
+    assert_eq!(std::fs::metadata(d.path().join(CLIENTS)).unwrap().len(), 4096);
+    assert_eq!(update_state::read_client(d.path(), "claude").checked_at, Some(1), "4096 bytes");
+    std::fs::write(d.path().join(CLIENTS), format!(r#"{{"claude":{}}}"#, object_of(4097 - 11))).unwrap();
+    assert_eq!(update_state::read_client(d.path(), "claude"), ClientResult::default(), "4097 bytes");
+}
+
+#[test] // a wait that the clock cannot add to the present time is cut; it does not overflow
+fn a_wait_past_the_end_of_the_clock_writes_on_a_free_lock() {
+    let d = cache();
+    assert!(update_state::write_zygo_within(d.path(), Duration::MAX, &|z| z.checked_at = Some(1)));
+    // The first write let the lock go: the second long wait cannot hang.
+    assert!(lock_is_free(d.path()), "the write did not let the lock go");
+    assert!(update_state::write_client_within(d.path(), "claude", Duration::MAX, &|c| c.checked_at = Some(1)));
+    assert_eq!(update_state::read_zygo(d.path()).checked_at, Some(1));
 }
 
 #[cfg(unix)]

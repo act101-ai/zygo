@@ -23,8 +23,10 @@ const LOCK_FILE: &str = "update.lock";
 
 /// The read bound of each file, in bytes.
 const MAX_READ: u64 = 4096;
-/// The longest wait for the lock of a write.
-const LOCK_WAIT: Duration = Duration::from_millis(500);
+/// The wait for the lock of a write by [`write_zygo`] and [`write_client`].
+pub const LOCK_WAIT: Duration = Duration::from_millis(500);
+/// The longest wait of any write: a longer wait is cut to it, so the deadline is a time that `Instant` can hold.
+const MAX_WAIT: Duration = Duration::from_secs(60 * 60);
 /// The time between two tries of the lock.
 const LOCK_POLL: Duration = Duration::from_millis(5);
 
@@ -158,7 +160,9 @@ fn locked_write(cache_dir: &Path, name: &str, wait: Duration, edit: &mut dyn FnM
     crate::session_dir::write_atomic(&path, &bytes).is_ok()
 }
 
-/// The lock of `cache_dir` (the folder made with mode 0700, the lock file with 0600), tried until `wait` ends.
+/// The lock of `cache_dir` (the folder made with mode 0700, the lock file with 0600). The first try is at once; more
+/// tries follow each [`LOCK_POLL`] until `wait` (cut to [`MAX_WAIT`]) ends. `Duration::ZERO` gives one try. `None`:
+/// the lock was not taken, or the folder or the lock file could not be made.
 fn lock_within(cache_dir: &Path, wait: Duration) -> Option<FileLock> {
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
@@ -170,14 +174,15 @@ fn lock_within(cache_dir: &Path, wait: Duration) -> Option<FileLock> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
     let mut file = o.open(cache_dir.join(LOCK_FILE)).ok()?;
-    // A wait past the end of `Instant` has no deadline.
-    let deadline = Instant::now().checked_add(wait);
+    // Saturates: a deadline that `Instant` cannot hold gives one try, never a wait without end.
+    let start = Instant::now();
+    let deadline = start.checked_add(wait.min(MAX_WAIT)).unwrap_or(start);
     loop {
         match FileLock::try_lock(file, Mode::Exclusive) {
             Ok(l) => return Some(l),
             Err(n) => file = n.file,
         }
-        if deadline.is_some_and(|d| Instant::now() >= d) {
+        if Instant::now() >= deadline {
             return None;
         }
         std::thread::sleep(LOCK_POLL);

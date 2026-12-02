@@ -220,6 +220,13 @@ const CHECK_EVERY: u64 = 24 * 60 * 60;
 /// The total time limit of the check.
 const CHECK_LIMIT: Duration = Duration::from_secs(2);
 
+/// The lock wait of the write after the GET, when the check has used `elapsed` of [`CHECK_LIMIT`]: the time left,
+/// at most [`zygo_core::update_state::LOCK_WAIT`]. `None`: no time is left, so no write.
+fn write_wait(elapsed: Duration) -> Option<Duration> {
+    let left = CHECK_LIMIT.saturating_sub(elapsed);
+    (!left.is_zero()).then(|| left.min(zygo_core::update_state::LOCK_WAIT))
+}
+
 /// The latest release at `base`, or `None` on any failure or when [`CHECK_LIMIT`] ends first. The request runs on its
 /// own thread, so the limit also covers the client set-up and the name lookup; the request has the same limit, so
 /// the thread ends by itself.
@@ -280,15 +287,19 @@ pub fn start_check(
     }
 
     let base = release_base(env);
-    // The GET runs with no lock held; the write takes the lock after it (K§6.5.3). A failed write is silent.
+    // The GET runs with no lock held; the write takes the lock after it (K§6.5.3), in the time left of the 2 s
+    // limit only. A failed or skipped write is silent.
+    let started = std::time::Instant::now();
     let found = check_latest(base.clone());
     let latest = found.as_ref().map(|(v, _)| v.clone());
-    zygo_core::update_state::write_zygo(&paths.cache_dir, &|z| {
-        z.checked_at = Some(now);
-        if let Some(v) = &latest {
-            z.latest = Some(v.clone());
-        }
-    });
+    if let Some(wait) = write_wait(started.elapsed()) {
+        zygo_core::update_state::write_zygo_within(&paths.cache_dir, wait, &|z| {
+            z.checked_at = Some(now);
+            if let Some(v) = &latest {
+                z.latest = Some(v.clone());
+            }
+        });
+    }
     let Some((new, new_v)) = found else { return StartOutcome::Continue };
     if !newer(&new, CUR) {
         return StartOutcome::Continue;
@@ -618,5 +629,18 @@ mod tests {
         assert!(t0.elapsed() >= Duration::from_millis(300), "{:?}", t0.elapsed());
         release.join().unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"bin");
+    }
+
+    /// The write after the GET waits for the lock only in the time left of the 2 s limit (auto-update design,
+    /// "Check"; K§12 row "U"). The elapsed time is an argument: no clock.
+    #[test]
+    fn the_write_after_the_get_waits_only_in_the_time_left() {
+        let ms = Duration::from_millis;
+        assert_eq!(write_wait(Duration::ZERO), Some(zygo_core::update_state::LOCK_WAIT));
+        assert_eq!(write_wait(ms(1500)), Some(zygo_core::update_state::LOCK_WAIT));
+        assert_eq!(write_wait(ms(1800)), Some(ms(200)));
+        assert_eq!(write_wait(ms(1999)), Some(ms(1)));
+        assert_eq!(write_wait(CHECK_LIMIT), None);
+        assert_eq!(write_wait(ms(3000)), None);
     }
 }
