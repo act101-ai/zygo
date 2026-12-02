@@ -43,6 +43,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | DONE | judgment | P5-31; #372, 31c2fb1d; Acceptance update_check 10 passed, update 20 passed, 0 failed |
 | UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | DONE | judgment | P5-31; #373, 0c776013; Acceptance 13 update_segment_ and 3 view_versions_ passed, 0 failed |
 | FM-11 | `VerbSpec` holds the slash data (`slash_args`, `slash_body`, `shell_fallback`, `raw_args`); the side lists are removed | HC-3, LQ-2 | DONE | implementation | P5-17; #374, d222cecd; Acceptance 0 failed, 8 verbspec_ passed |
+| FM-27 | Feature `results`: the trim hook reads the toggle through `Toggles` | HC-7 | DONE | implementation | P5-28; #375, 401b3ed5; Acceptance 1382 passed, 0 failed; trim_toggle 10 passed |
 
 ## Log
 
