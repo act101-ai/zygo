@@ -52,3 +52,17 @@ fn mcp_tool_gives_the_client_form() {
     assert_eq!((o.mcp_tool)("zygo", "work_begin"), "zygo_work_begin");
     assert_eq!((o.mcp_tool)("act-lite", "symbols_batch"), "act-lite_symbols_batch");
 }
+
+/// SL§6.9: OpenCode names the tool `plan_status` `zygo_plan_status`; its server is `zygo`.
+#[test]
+fn oc2_planstatus_opencode_tool_name_is_zygo_plan_status() {
+    let o = spec("opencode");
+    assert_eq!((o.mcp_tool)(SERVER, zygo_core::module::tools::PLAN_STATUS), "zygo_plan_status");
+    assert_eq!((o.mcp_server)("zygo_plan_status", zygo_core::module::tools::PLAN_STATUS), Some(SERVER));
+}
+
+/// SL§3, SL§6.9: OpenCode has no status surface (the verb `zygo statusline` in an OpenCode session is SL-7's).
+#[test]
+fn oc2_planstatus_opencode_has_no_status_line() {
+    assert!(!spec("opencode").status_line);
+}
