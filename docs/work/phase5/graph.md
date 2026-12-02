@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| WS-3 | Premises PW18 and PW19: measurement of a tmux server started through `systemd-run`, and its record | — | DONE | implementation | P5-43; #341, bb25f50d; PW18 verified (`fixtures/tmux/pw18.txt`), PW19 not run; `sh scripts/accept/WS-3.sh` exit 0 |
 | HC-1 | `tools/list` golden files for each client and each session kind (18 files), with the session kind helper | — | DONE | judgment | P5-29; #340, a424e0f6; Acceptance 3 passed, 0 failed |
 | HC-2 | Claude Code hook wiring golden files: member, work units off, not lead, with the launch kind helper | — | DONE | judgment | P5-29; #342, f74577ae; Acceptance 70 passed, 0 failed, 2 ignored |
 | HC-3 | Golden files of the embedded plugin files | — | DONE | judgment | P5-29; #343, f2061e51; Acceptance 3 passed, 0 failed |
@@ -304,8 +303,8 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | DONE | judgment | P5-15; #364, c930e776; Acceptance 31 passed, 0 failed |
 | UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | IN-PROGRESS | judgment | P5-31; .worktrees/phase5/UP-1; phase-5--UP-1 |
 | UP-5 | Premise PU1: Claude Code under a zygo launch announces its own updates; its release source | EN-2 | IN-PROGRESS | implementation | P5-32; .worktrees/phase5/UP-5; phase-5--UP-5 |
-| FM-8 | The hook table `TABLE` is checked with `table_faults` | HC-6 | IN-PROGRESS | mechanical | P5-16; .worktrees/phase5/FM-8; phase-5--FM-8 |
-| NP-2 | The choice at delivery in `deliver_from`: never both navigation plugins, choice lines A and B at launch and in `zygo plugins list`, the `PATH` parameter of `delivered_in`; base-spec §15.2, §15.3, §15.9, O11, item 40a; `docs/install.md`, `README.md` | LQ-2 | TODO | judgment | P5-44 |
+| FM-8 | The hook table `TABLE` is checked with `table_faults` | HC-6 | DONE | mechanical | P5-16; #366, 5a514773; Acceptance all pass, 0 failed |
+| NP-2 | The choice at delivery in `deliver_from`: never both navigation plugins, choice lines A and B at launch and in `zygo plugins list`, the `PATH` parameter of `delivered_in`; base-spec §15.2, §15.3, §15.9, O11, item 40a; `docs/install.md`, `README.md` | LQ-2 | IN-PROGRESS | judgment | P5-44; .worktrees/phase5/NP-2; phase-5--NP-2 |
 | WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | TODO | judgment | P5-43 |
 
 ## Log
