@@ -42,7 +42,7 @@ const CALLED: &[&str] = &["workspace", "role-guard", "guard", "trim", "work", "s
 const NOT_CALLED: &[(&str, &str)] = &[
     ("token", "OpenCode has no key helper hook: the provider key is a {file:...} reference to the session token file"),
     ("statusline", "OpenCode has no status surface (the descriptor's status_line is false)"),
-    ("prompt", "the /zygo:<verb> commands reach OpenCode as commands of the inline config, not through a prompt hook"),
+    ("prompt", "OpenCode gets no /zygo:<verb> commands, only the zygo-cli skill (base spec §15.5); the plugin's prompt hook point gives the session id only, for the mail line and ws(\"prompt\"), and never sends the prompt text to zygo hook prompt"),
 ];
 
 /// The client id of this adapter's row in `client::ADAPTERS` (K§6.1.1); the descriptor's `id`.
