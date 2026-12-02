@@ -4,18 +4,13 @@
 # most 300 characters, and `approved`. The form and the input rules are those of `boundary-exceptions.toml`.
 # The value `compact` is also a verb name, a launch option name, a status line style and a proxy route segment.
 # The entries are approved with the host contract design (docs/specs/2026-11-30-host-contract-design.md); the
-# help.rs entry was removed on 2026-12-01 (FM-12, D44), so ten entries remain.
+# help.rs entry was removed on 2026-12-01 (FM-12, D44) and the cmd/mod.rs entry on 2026-12-01 (FM-13: the dispatch
+# finds a verb by the name of the parsed subcommand), so nine entries remain.
 # A change to this list is edited by hand in a pull request (HC§6.12).
 
 [[exception]]
 file = "crates/zygo-core/src/verbs.rs"
 item = "SPECS"
-reason = "the verb name"
-approved = "HC§6.11, 2026-11-30"
-
-[[exception]]
-file = "crates/zygo/src/cmd/mod.rs"
-item = "run"
 reason = "the verb name"
 approved = "HC§6.11, 2026-11-30"
 

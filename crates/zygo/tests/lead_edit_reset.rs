@@ -241,6 +241,39 @@ fn lead_edit_shell_form_is_refused() {
     assert!(!sd.root.join("lead-edit-base.json").exists());
 }
 
+/// L§6.11, FM-13: the refused shell form runs no results sweep. A session folder that ended 25 hours ago, which the
+/// sweep of any other `zygo` command deletes (`results_sweep.rs`), is still there after the refusal.
+#[test]
+fn lead_edit_shell_form_runs_no_sweep() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    std::fs::write(home.join("config.toml"), "").unwrap();
+    // Paths::from_env: unix `$HOME/.cache/zygo`; windows `$LOCALAPPDATA/zygo/cache` (crates/zygo-core/src/paths.rs).
+    let sessions = if cfg!(windows) { home.join("zygo").join("cache").join("sessions") } else { home.join(".cache/zygo/sessions") };
+    let old = sessions.join("old-s");
+    std::fs::create_dir_all(old.join("results")).unwrap();
+    for f in ["results/f0", "token", "pid"] {
+        std::fs::write(old.join(f), "x").unwrap();
+    }
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 3600);
+    for p in [old.join("results/f0"), old.join("token"), old.join("pid"), old.join("results"), old.clone()] {
+        let mut o = std::fs::OpenOptions::new();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            o.write(true).custom_flags(0x0200_0000); // FILE_FLAG_BACKUP_SEMANTICS: lets a directory be opened
+        }
+        #[cfg(not(windows))]
+        o.read(true);
+        o.open(&p).unwrap().set_modified(t).unwrap();
+    }
+    let mut cmd = zygo(home, None);
+    cmd.args(["lead-edit", "reset"]);
+    let (code, out, err) = output(cmd, b"");
+    assert_eq!((code, out.as_str(), err.as_str()), (Some(2), "", SHELL_REFUSED));
+    assert!(old.join("results/f0").exists(), "the refused shell form ran the results sweep");
+}
+
 /// L§6.11 acceptance item 6, rows 1 and 2: the usage reply and the off reply write no file.
 #[test]
 fn lead_edit_usage_and_off_replies_write_no_file() {
