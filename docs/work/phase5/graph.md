@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-5 | V2 plugin, part 1: form, the call to zygo, session kind, tool hooks with the lead rule, session text, compaction | EN-4, WS-4, OC-4 | DONE | judgment | P5-35; kept 285ccae6; Acceptance oc2_plugin 34 passed, then after review fix opencode oc2_plugin 29 passed, plugin_text 1 passed, conformance_tree 1 passed |
 | FM-5 | `build_with` lists the tools through the gate and `TOOLS`; `with_host`, `build_from` | FM-4 | DONE | judgment | P5-12; kept 56399de9; Acceptance scoped: tool_build 9, tool_table 7, mail_tools 21, module_tools 2, mcp_server 43, tools_list_golden 3, work_verdict 18, readbacks 8, client_tools 1, lib 6, zygo mcp_stdio 4 passed |
 | OC-6 | V2 plugin, part 2: the workspace member (main session, turn set, hold, signals, tool events, mail line) | EN-3, OC-5 | DONE | judgment | P5-35; kept a3fb2148; Acceptance target-level command 1 97 passed, premise oc2_ 5 passed, hooks 3 passed (D51 t) |
 | SL-1 | Segment registry: `SegDecl`, the four order lists, the table `SEGMENTS`, 22 line 1 entries; no output change | UP-4, FM-3 | DONE | judgment | P5-1; kept 79d3c7f9; Acceptance target-level 7 commands passed, no golden change (D53 l, k) |
@@ -299,7 +298,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | SL-13 | Verb `zygo plan`: show, `report`, `clear`; the `plan:` and `report:` lines | FM-24 | DONE | judgment | P5-7; kept a8650299; Acceptance target-level C1-C8 and review round 1 runs passed (D68 n) |
 | SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | DONE | judgment | P5-3; kept 0aa14b76; Acceptance target-level C1-C5 and review round 1 passed (D70 i) |
 | OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | DONE | implementation | P5-38; kept 79b9c72d; Acceptance target-level C1-C13 and review round 1 passed (D71) |
-| SL-6 | Icon set key and colors by slot for both lines; the color value grammar | SL-5 | IN-PROGRESS | judgment | P5-4; .worktrees/phase5/SL-6; phase-5--SL-6 |
+| SL-6 | Icon set key and colors by slot for both lines; the color value grammar | SL-5 | DONE | judgment | P5-4; kept 898b9fdb; Acceptance target-level C1-C7 and review round 1 passed (D74 j) |
 | OC-11 | Live run of `zygo opencode` on OpenCode 2.4.3 or later, with its record | OC-10 | IN-PROGRESS | implementation | P5-38; .worktrees/phase5/OC-11; phase-5--OC-11 |
 | UP-6 | Premise PU2: OpenCode 2.x under a zygo launch announces its own updates; its release source | OC-10 | IN-PROGRESS | implementation | P5-32; .worktrees/phase5/UP-6; phase-5--UP-6 |
 | SL-17 | OpenCode: the lead check for `plan_status` in the V2 plugin; the report in `zygo status` | SL-16, OC-10 | IN-PROGRESS | implementation | P5-9; .worktrees/phase5/SL-17; phase-5--SL-17 |
