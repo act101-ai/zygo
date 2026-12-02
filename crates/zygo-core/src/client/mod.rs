@@ -264,6 +264,9 @@ pub struct ClientSpec {
     /// The MCP server of a model-visible tool name (first argument) when it names the MCP tool (second argument) in
     /// the client's form; `None` when it does not.
     pub mcp_server: for<'a> fn(&'a str, &str) -> Option<&'a str>,
+    /// The model-visible name of the MCP tool (second argument) of the server (first argument), in the client's form
+    /// (concern 5).
+    pub mcp_tool: fn(&str, &str) -> String,
     /// zygo's MCP server lists its `compact` tool to the client (when `features.compact_tool` is on, §10.2.3).
     pub lists_compact_tool: bool,
     /// Renders a common hook reply as the client's hook output (concern 3).

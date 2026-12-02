@@ -39,6 +39,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     ],
     redact_harness_spans: &["command-name"],
     mcp_server,
+    mcp_tool,
     lists_compact_tool: true,
     hook_output,
     session_text: SessionText::StartHook,
@@ -251,6 +252,11 @@ fn simple_mode(value: Option<&str>) -> bool {
 /// The server of `name` when it is the MCP tool `tool` in Claude Code's form `mcp__<server>__<tool>`.
 pub(super) fn mcp_server<'a>(name: &'a str, tool: &str) -> Option<&'a str> {
     name.strip_suffix(tool)?.strip_prefix("mcp__")?.strip_suffix("__")
+}
+
+/// The model-visible name of the MCP tool `tool` of `server` in Claude Code's form `mcp__<server>__<tool>`.
+pub(super) fn mcp_tool(server: &str, tool: &str) -> String {
+    format!("mcp__{server}__{tool}")
 }
 
 /// Claude Code's hook JSON is the common form: it is returned unchanged.

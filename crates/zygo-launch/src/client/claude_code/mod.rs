@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context};
 use serde_json::{json, Map, Value};
+use zygo_core::module::tools::{SERVER, WORK_BEGIN, WORK_VERDICT};
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
 use zygo_plugins::snapshot::Snapshot;
@@ -522,8 +523,11 @@ impl ClaudeCode {
         let mut subagent_stop = vec![];
         let mut failure = vec![];
         if ctx.view.work_units {
-            pre.push(entry(Some("mcp__zygo__work_begin"), "work --event begin"));
-            pre.push(entry(Some("mcp__zygo__work_verdict"), "work --event verdict"));
+            let spec = this_client().spec();
+            let begin = (spec.mcp_tool)(SERVER, WORK_BEGIN);
+            let verdict = (spec.mcp_tool)(SERVER, WORK_VERDICT);
+            pre.push(entry(Some(&begin), "work --event begin"));
+            pre.push(entry(Some(&verdict), "work --event verdict"));
             post.push(entry(Some("*"), "work"));
             failure.push(entry(Some("*"), "work"));
             subagent_stop.push(entry(None, "work"));

@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::Value;
 use zygo_config::{Dialect, Facts, ModelRow};
+use zygo_core::module::tools;
 use zygo_core::ClientSpec;
 
 use crate::errors::ZygoError;
@@ -99,11 +100,11 @@ pub fn prompt(u: Usage) -> u64 {
     u.input.saturating_add(u.cache_read).saturating_add(u.cache_write)
 }
 
-/// The `zygo` MCP server's `compact` tool in the client's MCP tool-name form (`ClientSpec::mcp_server`), its server
-/// ending in `zygo` (§10.2.3 trigger 2); never for a client that zygo does not list `compact` to
-/// (`ClientSpec::lists_compact_tool`).
+/// The `zygo` MCP server's `compact` tool (`tools::COMPACT`) in the client's MCP tool-name form
+/// (`ClientSpec::mcp_server`), its server ending in `zygo` (`tools::SERVER`, §10.2.3 trigger 2); never for a client
+/// that zygo does not list `compact` to (`ClientSpec::lists_compact_tool`).
 pub fn compact_tool(client: &ClientSpec, name: &str) -> bool {
-    client.lists_compact_tool && (client.mcp_server)(name, "compact").is_some_and(|s| s.ends_with("zygo"))
+    client.lists_compact_tool && (client.mcp_server)(name, tools::COMPACT).is_some_and(|s| s.ends_with(tools::SERVER))
 }
 
 /// The compact tool on the Responses route (K§6.4.5): the `name`, joined to its `namespace` by `flat_name` when it has
