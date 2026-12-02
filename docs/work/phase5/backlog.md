@@ -7,7 +7,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | TODO | judgment | P5-38 |
-| SL-13 | Verb `zygo plan`: show, `report`, `clear`; the `plan:` and `report:` lines | FM-24 | TODO | judgment | P5-7 |
 | OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | TODO | implementation | P5-38 |
 | SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | TODO | judgment | P5-3 |
 | SL-16 | The plan lines of `zygo status` | SL-13 | TODO | implementation | P5-9 |
@@ -160,3 +159,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - WS-6 review L6: the cgroup match (`up.rs:1415`) accepts the slice name at any level of the path, so a process in a system-manager `capped.slice` passes although zygo starts with `--user`. This follows WS§6.3 ("a part that equals"); for the spec owner.
 - WS-6 (D65 n): the line references of `docs/specs/2026-12-01-workspace-slice-design.md` also cite `up.rs:1466-1492`, `up.rs:1736-1752` and `down.rs:573-582` (the private `server_pid` is gone); for the spec owner.
 - FM-26: `crates/zygo-core/tests/module_gate.rs` `hostgate_listed_names_keeps_declared_order` leaves out `plan_status` by name (D66 u); when `plan_status` moves to the module `plan`, check the filter again.
+- FM-24 review note: `crates/zygo-core/tests/module_gate.rs:338` `hostgate_session_dir_need` checks only `!starts_with("work_")`, so it does not prove that `plan_status` is absent with no session folder (it passes today because `plan_status` has the `SessionDir` gate). Check at FM-26 with the module `plan`.
