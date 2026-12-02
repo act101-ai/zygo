@@ -648,21 +648,14 @@ impl Default for UsageConfig {
     }
 }
 
-/// `[statusline]` (statusline HUD design §8, OP7, AU1). User config only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `[statusline]` (statusline HUD design §8). User config only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatuslineConfig {
-    /// One of [`STATUSLINE_STYLES`]; `config check` refuses any other value.
-    pub style: String,
-}
-
-/// The values of `statusline.style`; the first is the default.
-pub const STATUSLINE_STYLES: [&str; 2] = ["compact", "verbose"];
-
-impl Default for StatuslineConfig {
-    fn default() -> Self {
-        StatuslineConfig { style: STATUSLINE_STYLES[0].into() }
-    }
+    /// The removed style key (status line design SL§6.2): it loads with any string and has no effect; `config check`
+    /// gives a warning when it is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
 }
 
 /// `[update]` (auto-update design, "Opt-out"). User config only.

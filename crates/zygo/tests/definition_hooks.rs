@@ -670,7 +670,6 @@ mod unix {
             compact_tool: true,
             mail: true,
             repo_root: Some(fx.app.display().to_string()),
-            statusline_style: "verbose".into(),
             trim_threshold_bytes: 16384,
             head_lines: 60,
             tail_lines: 20,

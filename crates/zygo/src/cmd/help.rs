@@ -64,9 +64,9 @@ pub fn now_compact(ctx: &VerbCtx, _: Option<&Merged>, hide: bool) -> Option<Stri
     }
 }
 
-/// `statusline`: in a session the style comes from the session files, so it shows when the config does not load.
-pub fn now_statusline(ctx: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
-    super::statusline::current(ctx, m).map(|(style, _)| super::statusline::name(style).to_string())
+/// `statusline`: `default` (status line design SL§6.2); SL-7 adds `changed (<source>)`.
+pub fn now_statusline(_: &VerbCtx, _: Option<&Merged>, _: bool) -> Option<String> {
+    Some("default".into())
 }
 
 /// `results`: the module toggle and the trim threshold of the config.

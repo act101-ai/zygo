@@ -35,10 +35,6 @@ pub struct SessionView {
     /// `[results] shape` of the launch (output shaping O§9, O§11); `true` for a `view.json` without the field.
     #[serde(default = "default_true")]
     pub shape: bool,
-    /// The status line style the launcher took from the user config (`statusline.style`):
-    /// `compact` or `verbose`. A `view.json` without the field reads as `compact`.
-    #[serde(default = "default_statusline_style")]
-    pub statusline_style: String,
     /// Set by the launcher for a workspace member (AU58, AU72); `None` for every other launch
     /// and for a `view.json` without the field.
     #[serde(default)]
@@ -96,7 +92,6 @@ impl Default for SessionView {
             head_lines: default_head_lines(),
             tail_lines: default_tail_lines(),
             shape: default_true(),
-            statusline_style: default_statusline_style(),
             workspace: None,
             repo_root: None,
             mail: false,
@@ -143,10 +138,6 @@ fn default_head_lines() -> u32 {
 
 fn default_tail_lines() -> u32 {
     20
-}
-
-fn default_statusline_style() -> String {
-    "compact".into()
 }
 
 /// The highest `[limits] lead_edit_lines` (lead quick-edit design L§6.7).
@@ -305,7 +296,10 @@ impl SessionView {
         }
         let mut bytes = Vec::new();
         f.read_to_end(&mut bytes)?;
-        Ok(serde_json::from_slice(&bytes)?)
+        let mut view: SessionView = serde_json::from_slice(&bytes)?;
+        // Status line design SL§6.2: the removed key `statusline_style` is not kept, so a save does not write it.
+        view.extra.0.remove("statusline_style");
+        Ok(view)
     }
 
     /// Unique temp file, then rename.

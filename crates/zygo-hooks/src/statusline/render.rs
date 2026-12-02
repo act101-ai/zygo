@@ -1,5 +1,6 @@
-//! The pure render of the status line HUD (H§6): data in, one or two rows out. It reads no file, no environment and
-//! no clock; `RenderEnv::from_env` is the one place that looks at the environment, through a closure.
+//! The pure render of the status line HUD (H§6; status line design SL§6.2): data in, line 1 and, when it has content,
+//! line 2 out. It reads no file, no environment and no clock; `RenderEnv::from_env` is the one place that looks at the
+//! environment, through a closure.
 
 use std::ffi::OsString;
 
@@ -14,25 +15,6 @@ use super::width::{cells, status_width, truncate, tty_columns};
 use super::{pct, short};
 
 // ---- inputs ----
-
-/// `compact` is one row; `verbose` is two rows (OP7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Style {
-    #[default]
-    Compact,
-    Verbose,
-}
-
-impl Style {
-    /// `compact` or `verbose`; any other text is no style (AU1).
-    pub fn parse(s: &str) -> Option<Style> {
-        match s {
-            "compact" => Some(Style::Compact),
-            "verbose" => Some(Style::Verbose),
-            _ => None,
-        }
-    }
-}
 
 /// The icon set (OP6, H§6.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +60,7 @@ pub struct HudData {
     pub branch: Option<String>,
     /// The profile of `view.json`; the status `profile` is the fallback (AU12).
     pub profile: Option<String>,
-    /// The stdin `effort` (verbose).
+    /// The stdin `effort`: the optional segment `effort` (SL§6.1).
     pub effort: Option<String>,
     pub trimmed_bytes: Option<u64>,
     /// The workspace phase; only `building`, `draining`, `stopping` and `down` show (AU25).
@@ -94,12 +76,15 @@ pub struct HudData {
     /// The pending zygo release (K§6.5.5): `update.json` `latest` when the caller's compare finds it newer than the
     /// view's `zygo_version` and it is not `skip`; never cached.
     pub update: Option<String>,
+    /// Test seam: the content of line 2 after its head (SL§6.2), from `ZYGO_TEST_LINE2`; escaped at the render. `None`
+    /// or empty: no line 2.
+    #[cfg(feature = "test-hooks")]
+    pub test_line2: Option<String>,
 }
 
-/// How to draw: the style, the icon set, the color mode and the assumed width W (H§6.7).
+/// How to draw: the icon set, the color mode and the assumed width W (H§6.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderEnv {
-    pub style: Style,
     pub icons: IconSet,
     pub color: ColorMode,
     pub width: u16,
@@ -112,9 +97,8 @@ impl RenderEnv {
     /// The icon set (`icon_set`), the color mode (`color_mode`) and the width (`status_width` with the terminal
     /// probe `tty_columns`), each read through `env`. Under `test-hooks`, `ZYGO_TEST_RENDER_PANIC=1` sets the
     /// forced-panic seam.
-    pub fn from_env(env: &dyn Fn(&str) -> Option<OsString>, style: Style) -> RenderEnv {
+    pub fn from_env(env: &dyn Fn(&str) -> Option<OsString>) -> RenderEnv {
         RenderEnv {
-            style,
             icons: icon_set(env),
             color: color_mode(env),
             width: status_width(env, &tty_columns),
@@ -455,15 +439,15 @@ pub struct SegRow {
 
 /// The behavior table of the segments: one row for each declared segment, in the order of
 /// `zygo_core::module::segments()` (SL§6.1). The coupled rules belong to the rows (SL§6.1 rule 6): `name` is hidden
-/// while `worktree` shows the same name; `bar` and `percent` go with `ctx`; the verbose `model` holds ` · effort`.
+/// while `worktree` shows the same name; `bar` and `percent` go with `ctx`. Each segment has one text form (rule 5).
 pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "phase", render: |h, _| h.phase() },
     SegRow { name: "work", render: |h, _| h.work() },
     SegRow { name: "worktree", render: |h, _| h.worktree() },
-    SegRow { name: "model", render: |h, drops| h.model(h.verbose() && !drops.contains(&"effort")) },
+    SegRow { name: "model", render: |h, _| h.model() },
     SegRow { name: "profile", render: |h, _| h.profile() },
     SegRow { name: "ctx", render: |h, _| h.ctx() },
-    SegRow { name: "bar", render: |h, drops| if drops.contains(&"ctx") { None } else { h.bar(if h.verbose() { 8 } else { 5 }) } },
+    SegRow { name: "bar", render: |h, drops| if drops.contains(&"ctx") { None } else { h.bar(BAR_CELLS) } },
     SegRow { name: "threshold", render: |h, _| h.threshold() },
     SegRow { name: "tokens", render: |h, _| h.tokens() },
     SegRow { name: "spend", render: |h, _| h.spend() },
@@ -474,8 +458,7 @@ pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "marker", render: |h, _| h.marker().filter(|(_, stale)| !*stale).map(|(r, _)| vec![r]) },
     SegRow { name: "update", render: |h, _| h.update() },
     SegRow { name: "git", render: |h, _| h.git() },
-    // The verbose ` · effort` stays inside `model` until P5-2 (D53 (g)).
-    SegRow { name: "effort", render: |_, _| None },
+    SegRow { name: "effort", render: |h, _| h.effort() },
     SegRow { name: "mode", render: |h, _| h.mode() },
     SegRow { name: "percent", render: |h, drops| if drops.contains(&"ctx") { None } else { h.percent() } },
     SegRow { name: "trimmed", render: |h, _| h.trimmed() },
@@ -483,15 +466,8 @@ pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "mail", render: |h, _| h.mail() },
 ];
 
-/// AU9, verbose: two spaces after the logo or the reflection, three between groups, one inside a group. The verbose
-/// rows and their drop orders stay private id lists until P5-2 (SL§6.1).
-const ROW_1: &[&[&str]] =
-    &[&["phase"], &["name", "mail"], &["work", "worktree", "git"], &["model"], &["profile"], &["mode"], &["runtime"], &["update"]];
-const ROW_2: &[&[&str]] = &[&["ctx", "bar", "percent", "threshold"], &["tokens"], &["spend"], &["cache"], &["trimmed"], &["stale", "marker"]];
-
-/// H§6.7: the segments to remove, first to last, while a verbose row is wider than W.
-const ROW_1_DROPS: &[&str] = &["update", "mode", "runtime", "profile", "effort", "git", "model", "worktree", "work"];
-const ROW_2_DROPS: &[&str] = &["trimmed", "cache", "tokens", "spend", "percent", "threshold", "bar", "stale", "ctx"];
+/// The cells of the context bar (SL§6.1 rule 5).
+const BAR_CELLS: u128 = 5;
 
 /// Maximum widths in cells (H§6.6, AU19).
 const WORK_CELLS: usize = 32;
@@ -543,10 +519,6 @@ impl<'a> Hud<'a> {
             IconSet::Plain => &PLAIN,
         };
         Hud { d, env, g, status, dim: d.stale && status.is_some() }
-    }
-
-    fn verbose(&self) -> bool {
-        self.env.style == Style::Verbose
     }
 
     /// The style of a run of a proxy-derived segment.
@@ -617,15 +589,17 @@ impl<'a> Hud<'a> {
         (!marks.is_empty()).then(|| vec![run(fg(36), marks.join(" "))])
     }
 
-    /// AU10: the served model without a leading `claude-`; `effort` adds ` · <effort>` in the same span.
-    fn model(&self, effort: bool) -> Option<Vec<Run>> {
+    /// AU10: the served model without a leading `claude-`; never the effort (SL§6.1 rule 3).
+    fn model(&self) -> Option<Vec<Run>> {
         let id = present(&self.status?.model)?;
         let short_id = Some(display_model(id)).filter(|s| !s.is_empty())?;
-        let mut text = iconed(self.g.model, &name(short_id, MODEL_CELLS));
-        if let Some(e) = present(&self.d.effort).filter(|_| effort) {
-            text.push_str(&format!(" · {}", name(e, EFFORT_CELLS)));
-        }
-        Some(vec![run(self.proxy(fg(35)), text)])
+        Some(vec![run(self.proxy(fg(35)), iconed(self.g.model, &name(short_id, MODEL_CELLS)))])
+    }
+
+    /// SL§6.1 rule 3: the stdin effort level, escaped and cut to 8 cells, magenta. A local segment: its data is the
+    /// stdin of this run, so `stale` does not dim it.
+    fn effort(&self) -> Option<Vec<Run>> {
+        Some(vec![run(fg(35), name(present(&self.d.effort)?, EFFORT_CELLS))])
     }
 
     /// AU12: `view.json` (local), else the status (proxy-derived).
@@ -711,8 +685,7 @@ impl<'a> Hud<'a> {
     fn tokens(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let (tin, tout) = (short(s.tokens_in?), short(s.tokens_out?));
-        let text = if self.verbose() { format!("{AHEAD} {tin} in  {BEHIND} {tout} out") } else { format!("{AHEAD}{tin} {BEHIND}{tout}") };
-        Some(vec![run(self.proxy(DIM), text)])
+        Some(vec![run(self.proxy(DIM), format!("{AHEAD}{tin} {BEHIND}{tout}"))])
     }
 
     /// AU15: the `≈` is one dim run; the rest of the form is green.
@@ -727,31 +700,27 @@ impl<'a> Hud<'a> {
 
     fn cache(&self) -> Option<Vec<Run>> {
         let share = self.status?.cache_read_share.filter(|s| s.is_finite())?;
-        let label = if self.verbose() { "cache" } else { self.g.cache };
         let sgr = if share < 0.5 { fg(31) } else { DIM };
-        Some(vec![run(self.proxy(sgr), format!("{label} {}", pct(Some(share))))])
+        Some(vec![run(self.proxy(sgr), format!("{} {}", self.g.cache, pct(Some(share))))])
     }
 
     /// OP1: estimated tokens = ceil(bytes ÷ `BYTES_PER_TOKEN`). A local segment.
     fn trimmed(&self) -> Option<Vec<Run>> {
         let tokens = short(self.d.trimmed_bytes?.div_ceil(BYTES_PER_TOKEN));
-        let text = if self.verbose() { format!("trimmed {tokens} tok") } else { format!("{} {tokens}", self.g.trimmed) };
-        Some(vec![run(DIM, text)])
+        Some(vec![run(DIM, format!("{} {tokens}", self.g.trimmed))])
     }
 
-    /// T§2.4: `󰅐 <form>` / `run <form>`, dim, the same text in both styles. A local segment (H AU20): `stale` does
+    /// T§2.4: `󰅐 <form>` / `run <form>`, dim. A local segment (H AU20): `stale` does
     /// not dim it and `ended` does not drop it.
     fn run_time(&self) -> Option<Vec<Run>> {
         Some(vec![run(DIM, iconed(self.g.clock, &run_time_text(self.d.run_time?)))])
     }
 
-    /// K§6.5.5: `update <new>` / `update <new> — run zygo update`, yellow, the same text in both icon sets. The
+    /// K§6.5.5 (one text form, SL§6.1 rule 5): `update <new>`, yellow, the same text in both icon sets. The
     /// version is escaped (H-C6) and not cut: a wide segment is the first one removed for width. A local segment:
     /// `stale` does not dim it and `ended` does not drop it.
     fn update(&self) -> Option<Vec<Run>> {
-        let v = esc(present(&self.d.update)?);
-        let text = if self.verbose() { format!("update {v} — run zygo update") } else { format!("update {v}") };
-        Some(vec![run(fg(33), text)])
+        Some(vec![run(fg(33), format!("update {}", esc(present(&self.d.update)?)))])
     }
 
     /// AU20: the marker and whether it is `stale`, the one marker that width can remove.
@@ -775,8 +744,8 @@ impl<'a> Hud<'a> {
         (row.render)(self, drops)
     }
 
-    /// AU8: the stripe and one space (not with `NO_COLOR`), then the logo, or on verbose row 2 its reflection or
-    /// four spaces.
+    /// AU8, SL-D3: the stripe and one space (not with `NO_COLOR`), then the logo, or on line 2 its reflection or four
+    /// spaces.
     fn head(&self, second_row: bool) -> Vec<Run> {
         let mut runs = Vec::new();
         if self.env.color != ColorMode::Off {
@@ -788,6 +757,13 @@ impl<'a> Hud<'a> {
             (true, true) => gap(4),
         });
         runs
+    }
+
+    /// SL§6.2, SL-D3: the head of line 2, one space, then the line 2 text, escaped (H-C6). Not fitted to W.
+    fn line_2(&self, text: &str) -> String {
+        let mut runs = self.head(true);
+        runs.extend([gap(1), run(EMPTY, esc(text))]);
+        emit(runs, self.env.color != ColorMode::Off)
     }
 
     /// One row: the head, then each group that has a segment. `lead` is the gap after the head when the first
@@ -825,26 +801,32 @@ impl<'a> Hud<'a> {
     }
 }
 
-/// The HUD for `d`: one row (compact), or two rows with `\n` between them (verbose). No newline after the last row
-/// (H§6.4 step 7). Each row is fitted to `env.width` on its own (H§6.7).
+/// The HUD for `d` (SL§6.2): line 1, fitted to `env.width` (H§6.7); then `\n` and line 2 only when line 2 has
+/// content. No newline after the last line (H§6.4 step 7).
 pub fn render(d: &HudData, env: &RenderEnv) -> String {
     #[cfg(feature = "test-hooks")]
     if env.force_panic {
         panic!("forced by ZYGO_TEST_RENDER_PANIC");
     }
     let hud = Hud::new(d, env);
-    match env.style {
-        Style::Compact => {
-            // SL§6.3: the default drop order is `LINE_1_DROPS` without the ids that the layout does not hold.
-            let drops: Vec<&str> = LINE_1_DROPS.iter().copied().filter(|id| LINE_1.iter().any(|g| g.contains(id))).collect();
-            hud.fit(&drops, |drops| hud.row(false, LINE_1, [1, 2], 2, drops))
-        }
-        Style::Verbose => {
-            let first = hud.fit(ROW_1_DROPS, |drops| hud.row(false, ROW_1, [2, 2], 3, drops));
-            let second = hud.fit(ROW_2_DROPS, |drops| hud.row(true, ROW_2, [2, 2], 3, drops));
-            format!("{first}\n{second}")
-        }
+    // SL§6.3: the default drop order is `LINE_1_DROPS` without the ids that the layout does not hold.
+    let drops: Vec<&str> = LINE_1_DROPS.iter().copied().filter(|id| LINE_1.iter().any(|g| g.contains(id))).collect();
+    let line_1 = hud.fit(&drops, |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
+    match line_2_text(d) {
+        Some(text) => format!("{line_1}\n{}", hud.line_2(text)),
+        None => line_1,
     }
+}
+
+/// The content of line 2 (SL§6.2): only the `ZYGO_TEST_LINE2` text until SL-14 gives line 2 its segments.
+#[cfg(feature = "test-hooks")]
+fn line_2_text(d: &HudData) -> Option<&str> {
+    present(&d.test_line2)
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn line_2_text(_: &HudData) -> Option<&str> {
+    None
 }
 
 #[cfg(test)]
@@ -918,7 +900,7 @@ mod tests {
     #[test]
     fn pinned_segment_in_a_drop_list_is_never_removed() {
         let d = HudData { phase: Some("building".into()), work: Some("main".into()), ..HudData::default() };
-        let env = RenderEnv { style: Style::Compact, icons: IconSet::Plain, color: ColorMode::Off, width: 1, force_panic: false };
+        let env = RenderEnv { icons: IconSet::Plain, color: ColorMode::Off, width: 1, force_panic: false };
         let hud = Hud::new(&d, &env);
         let all = hud.fit(&[], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
         assert!(all.contains("ws building") && all.contains("main") && all.contains("offline"), "{all:?}");
@@ -926,5 +908,80 @@ mod tests {
         assert!(fitted.contains("ws building"), "{fitted:?}");
         assert!(fitted.contains("offline"), "{fitted:?}");
         assert!(!fitted.contains("main"), "{fitted:?}");
+    }
+
+    const NERD_TEXT: RenderEnv = RenderEnv { icons: IconSet::Nerd, color: ColorMode::Off, width: 200, force_panic: false };
+
+    /// The runs of the segment `id` for `d`, as (style, text) pairs.
+    fn seg_of(d: &HudData, id: &str, drops: &[&str]) -> Option<Vec<(Sgr, String)>> {
+        Hud::new(d, &NERD_TEXT).seg(id, drops).map(|runs| runs.into_iter().map(|r| (r.sgr, r.text)).collect())
+    }
+
+    fn with_status(s: SessionStatus) -> HudData {
+        HudData { status: Some(s), ..HudData::default() }
+    }
+
+    /// SL§6.1 rule 3, D59 (d): `effort` is its own segment, cut to 8 cells, magenta, local; `model` has no effort.
+    #[test]
+    fn twoline_effort_is_its_own_segment_of_at_most_8_cells() {
+        let effort = |e: Option<&str>, stale: bool| {
+            let d = HudData { effort: e.map(str::to_string), stale, ..with_status(SessionStatus::default()) };
+            seg_of(&d, "effort", &[])
+        };
+        assert_eq!(effort(Some("high"), false), Some(vec![(fg(35), "high".to_string())]));
+        let long = effort(Some("extra-high-plus"), false).unwrap();
+        assert_eq!(long, vec![(fg(35), truncate(&esc("extra-high-plus"), EFFORT_CELLS))]);
+        assert_eq!((cells(&long[0].1), long[0].1.ends_with(TRUNCATION)), (8, true), "{long:?}");
+        assert_eq!(effort(None, false), None);
+        assert_eq!(effort(Some(""), false), None);
+        // Local: stale status data does not dim it.
+        assert_eq!(effort(Some("high"), true), Some(vec![(fg(35), "high".to_string())]));
+        // `model` holds no ` · effort`.
+        let s = SessionStatus { model: Some("claude-opus-4.7".into()), ..SessionStatus::default() };
+        let d = HudData { effort: Some("high".into()), ..with_status(s) };
+        let model = seg_of(&d, "model", &[]).unwrap();
+        assert_eq!(model, vec![(fg(35), format!("{} opus-4.7", NERD.model))]);
+    }
+
+    /// SL§6.1 rule 5, D59 (f): `git`, `mode` and `percent` have one text form; they are not in `LINE_1`.
+    #[test]
+    fn twoline_optional_segments_have_one_text_form() {
+        let git = HudData { ahead: Some(1), behind: Some(2), ..HudData::default() };
+        assert_eq!(seg_of(&git, "git", &[]), Some(vec![(fg(36), "↑1 ↓2".to_string())]));
+        assert_eq!(seg_of(&HudData { behind: Some(0), ..git.clone() }, "git", &[]), Some(vec![(fg(36), "↑1".to_string())]));
+        assert_eq!(seg_of(&HudData::default(), "git", &[]), None);
+
+        let mode = |passthrough: Option<bool>, team: Option<bool>, host: Option<&str>| {
+            let s = SessionStatus { passthrough, team_session: team, ..SessionStatus::default() };
+            seg_of(&HudData { team_host: host.map(str::to_string), ..with_status(s) }, "mode", &[])
+        };
+        assert_eq!(mode(Some(false), Some(false), Some("h")), Some(vec![(DIM, "local".to_string())]));
+        assert_eq!(mode(Some(true), Some(false), None), Some(vec![(DIM, "passthrough".to_string())]));
+        assert_eq!(mode(Some(true), Some(true), Some("h")), Some(vec![(DIM, "passthrough".to_string())]), "first match wins");
+        assert_eq!(mode(Some(false), Some(true), Some("zygo.example.org")), Some(vec![(fg(32), "serve zygo.example.org".to_string())]));
+        assert_eq!(mode(Some(false), Some(true), None), Some(vec![(fg(32), "serve".to_string())]));
+        let long = mode(Some(false), Some(true), Some(&format!("a\x1b{}", "b".repeat(40)))).unwrap();
+        assert_eq!(long[0].1, format!("serve a\\u{{1b}}{}…", "b".repeat(24)));
+        for (p, t) in [(None, Some(true)), (Some(true), None), (None, None)] {
+            assert_eq!(mode(p, t, Some("h")), None, "{p:?} {t:?}");
+        }
+        assert_eq!(seg_of(&HudData::default(), "mode", &[]), None);
+
+        let s = SessionStatus { used_context: Some(200_000), context_window: Some(1_000_000), ..SessionStatus::default() };
+        assert_eq!(seg_of(&with_status(s.clone()), "percent", &[]), Some(vec![(EMPTY, "20%".to_string())]));
+        assert_eq!(seg_of(&with_status(s), "percent", &["ctx"]), None, "percent goes with ctx");
+        for id in ["git", "effort", "mode", "percent"] {
+            assert!(!LINE_1.iter().any(|g| g.contains(&id)), "{id} is not in LINE_1");
+        }
+    }
+
+    /// SL§6.2, SL-D3: line 2 is the head with the reflection, one space and the escaped text; no line 2 without text.
+    #[test]
+    fn twoline_render_adds_line_2_only_with_content() {
+        let d = HudData { test_line2: Some("x\ny".into()), ..HudData::default() };
+        let out = render(&d, &NERD_TEXT);
+        assert_eq!(out.split_once('\n').map(|(_, l2)| l2.to_string()), Some(format!("{} x\\ny", NERD.reflection)));
+        assert!(!render(&HudData::default(), &NERD_TEXT).contains('\n'));
+        assert!(!render(&HudData { test_line2: Some(String::new()), ..HudData::default() }, &NERD_TEXT).contains('\n'));
     }
 }

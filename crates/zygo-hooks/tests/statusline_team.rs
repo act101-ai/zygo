@@ -20,7 +20,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_hooks::statusline::data::collect;
-use zygo_hooks::statusline::render::{render, run_time_text, spend_text, ColorMode, HudData, IconSet, RenderEnv, Style};
+use zygo_hooks::statusline::render::{render, run_time_text, spend_text, ColorMode, HudData, IconSet, RenderEnv};
 use zygo_proxy::client::{SessionClient, SessionStatus};
 use zygo_proxy::serve::{self, ServeHandle, ServeOpts};
 use zygo_proxy::server::{Proxy, StartOpts};
@@ -236,12 +236,12 @@ impl Fx {
     }
 }
 
-fn renv(style: Style, color: ColorMode) -> RenderEnv {
-    RenderEnv { style, icons: IconSet::Nerd, color, width: 200, force_panic: false }
+fn renv(color: ColorMode) -> RenderEnv {
+    RenderEnv { icons: IconSet::Nerd, color, width: 200, force_panic: false }
 }
 
-fn text(d: &HudData, style: Style) -> String {
-    render(d, &renv(style, ColorMode::Off))
+fn text(d: &HudData) -> String {
+    render(d, &renv(ColorMode::Off))
 }
 
 /// The ULID time of `id` in seconds, decoded here and not by the code under test: the first 10 Crockford base32
@@ -252,7 +252,7 @@ fn ulid_secs(id: &str) -> u64 {
     id.chars().take(10).fold(0, |ms, c| ms * 32 + digit(c)) / 1000
 }
 
-/// The run-time segment that ends verbose row 1 (session run time design T§2.4). The session id is a real ULID and
+/// The run-time segment of line 1 (session run time design T§2.4). The session id is a real ULID and
 /// not a member, so the run time is `now` (the `ZYGO_TEST_NOW` of the run) less its ULID time (T§2.2 rule 1, T§2.3).
 fn run_time(d: &HudData, session: &str, now: u64) -> String {
     assert_eq!(ulid_secs("01MCC5RM000000000000000000"), 1_800_000_000);
@@ -261,8 +261,8 @@ fn run_time(d: &HudData, session: &str, now: u64) -> String {
     format!("\u{f0150} {}", run_time_text(want))
 }
 
-fn ansi(d: &HudData, style: Style) -> String {
-    render(d, &renv(style, ColorMode::Ansi256))
+fn ansi(d: &HudData) -> String {
+    render(d, &renv(ColorMode::Ansi256))
 }
 
 /// The last SGR sequence before the first `needle` in `s`.
@@ -325,16 +325,15 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
     let s = d.status.as_ref().expect("the status of the team server");
     assert_eq!((s.team_session, s.spend_notional, s.passthrough), (Some(true), Some(true), Some(false)));
     assert_eq!(d.team_host.as_deref(), Some("127.0.0.1"));
-    for style in [Style::Compact, Style::Verbose] {
-        let (plain, colored) = (text(&d, style), ansi(&d, style));
-        assert!(plain.contains(&format!("{want}  ")), "{want}: {plain}");
-        assert!(!plain.contains(&configured["≈".len()..]), "{configured}: {plain}");
-        assert_eq!(sgr_before(&colored, "≈"), "\x1b[2m", "{colored:?}");
-        assert!(colored.contains(&format!("≈\x1b[0m\x1b[32m{}\x1b[0m", &want["≈".len()..])), "{colored:?}");
-    }
-    // Mode (verbose only): `serve` and the host of `ZYGO_URL`, then the run time (the first run of `fx` is at `T`).
+    let (plain, colored) = (text(&d), ansi(&d));
+    assert!(plain.contains(&format!("{want}  ")), "{want}: {plain}");
+    assert!(!plain.contains(&configured["≈".len()..]), "{configured}: {plain}");
+    assert_eq!(sgr_before(&colored, "≈"), "\x1b[2m", "{colored:?}");
+    assert!(colored.contains(&format!("≈\x1b[0m\x1b[32m{}\x1b[0m", &want["≈".len()..])), "{colored:?}");
+    // The mode data: a team session and the host of `ZYGO_URL` (asserted above); `mode` is not in line 1 (SL§6.1).
+    // The run time is in line 1 (the first run of `fx` is at `T`).
     let rt = run_time(&d, session, T);
-    assert!(text(&d, Style::Verbose).contains(&format!("  serve 127.0.0.1   {rt}\n")), "{}", text(&d, Style::Verbose));
+    assert!(plain.contains(&rt) && !plain.contains("serve"), "{plain}");
 
     // Request 3: a model that the built-in catalog does not have. The server prices it in its own row only.
     up.set_usage(&TokenUsage { input: 40_000, output: 8_000, ..Default::default() });
@@ -342,7 +341,7 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
     let reply = fx.status_after(3);
     assert_eq!((reply.requests_total, reply.requests_priced), (Some(3), Some(2)));
     let d = fx.run(&tunnel);
-    let plain = text(&d, Style::Compact);
+    let plain = text(&d);
     assert!(plain.contains(&format!("{want}+  ")), "{want}+: {plain}");
 
     // A local proxy on the same config: `team_session = false`, mode `local`, no `≈`.
@@ -362,10 +361,10 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
     let mut lfx = Fx::new(&lg.session, &lg.token, local.url().as_str());
     let d = lfx.run(local.url().as_str());
     assert_eq!(d.status.as_ref().and_then(|s| s.team_session), Some(false));
-    let plain = text(&d, Style::Verbose);
+    let plain = text(&d);
     // The first run of `lfx` is at `T`.
     let rt = run_time(&d, &lg.session, T);
-    assert!(plain.contains(&format!("  local   {rt}\n")) && plain.contains("$0.00") && !plain.contains('≈') && !plain.contains("serve"), "{plain}");
+    assert!(plain.contains(&rt) && plain.contains("$0.00") && !plain.contains('≈') && !plain.contains("serve"), "{plain}");
 
     local.shutdown();
     server.shutdown();

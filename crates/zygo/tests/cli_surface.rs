@@ -156,7 +156,7 @@ fn verbs_match_spec() {
         ("marketplace", "[list|add|update|remove …]"),
         ("profile", "[<name>|none]"),
         ("compact-tool", "on|off"),
-        ("statusline", "[compact|verbose]"),
+        ("statusline", ""),
         ("down", "[--now] [--timeout <dur>] [--wait] [--all] [--] [<name>]"),
         ("ls", ""),
         ("workspace", "[approve [--yes] [--digest <hex>]]"),

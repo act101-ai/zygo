@@ -13,7 +13,7 @@ use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_hooks::statusline::data::collect;
 use zygo_hooks::statusline::phase::{member_read, start, MemberRead};
 use zygo_hooks::statusline::phase::{read, valid_ws_id};
-use zygo_hooks::statusline::render::{render, ColorMode, HudData, IconSet, RenderEnv, Style};
+use zygo_hooks::statusline::render::{render, ColorMode, HudData, IconSet, RenderEnv};
 
 const ID: &str = "0123456789abcdef";
 const DRAINING: &[u8] = br#"{"version":1,"phase":"draining"}"#;
@@ -270,8 +270,8 @@ fn hud(fx: &Fx) -> HudData {
 }
 
 /// Nerd icons, with color.
-fn ansi(d: &HudData, style: Style, width: u16) -> String {
-    render(d, &RenderEnv { style, icons: IconSet::Nerd, color: ColorMode::Ansi256, width, force_panic: false })
+fn ansi(d: &HudData, width: u16) -> String {
+    render(d, &RenderEnv { icons: IconSet::Nerd, color: ColorMode::Ansi256, width, force_panic: false })
 }
 
 /// `s` without its SGR sequences.
@@ -295,21 +295,15 @@ fn h14_36_member_session_shows_the_phase_after_the_logo() {
     let d = hud(&fx);
     assert_eq!(d.phase.as_deref(), Some("draining"));
 
-    let compact = ansi(&d, Style::Compact, 200);
+    let compact = ansi(&d, 200);
     assert_eq!(strip(&compact).find(&format!("▌▌▌ {LOGO} ws draining {BRANCH} main")), Some(0), "{compact:?}");
     assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31mws draining\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
-    let verbose = ansi(&d, Style::Verbose, 200);
-    assert_eq!(strip(&verbose).find(&format!("▌▌▌ {LOGO}  ws draining   {BRANCH} main")), Some(0), "{verbose:?}");
-    assert!(verbose.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m  \x1b[31mws draining\x1b[0m   \x1b[1;34m{BRANCH} main")), "{verbose:?}");
 
-    // In both styles, at every `COLUMNS`.
+    // At every `COLUMNS`.
     for width in [200, 115, 100, 80, 60, 40, 30, 20] {
-        let compact = ansi(&d, Style::Compact, width);
+        let compact = ansi(&d, width);
         assert!(strip(&compact).starts_with(&format!("▌▌▌ {LOGO} ws draining")), "{width}: {compact:?}");
         assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[31mws draining")), "{width}: {compact:?}");
-        let verbose = ansi(&d, Style::Verbose, width);
-        assert!(strip(&verbose).starts_with(&format!("▌▌▌ {LOGO}  ws draining")), "{width}: {verbose:?}");
-        assert!(verbose.contains(&format!("{LOGO}\x1b[0m  \x1b[31mws draining")), "{width}: {verbose:?}");
     }
 }
 
@@ -325,10 +319,8 @@ fn h14_36_phase_colors_and_hidden_cases() {
         state(phase);
         let d = hud(&fx);
         assert_eq!(d.phase.as_deref(), Some(phase));
-        let compact = ansi(&d, Style::Compact, 200);
+        let compact = ansi(&d, 200);
         assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[{sgr}mws {phase}")), "{compact:?}");
-        let verbose = ansi(&d, Style::Verbose, 200);
-        assert!(verbose.contains(&format!("{LOGO}\x1b[0m  \x1b[{sgr}mws {phase}")), "{verbose:?}");
     }
 
     // The render of a non-member session: the reference for each hidden case.
@@ -336,12 +328,12 @@ fn h14_36_phase_colors_and_hidden_cases() {
     state("draining");
     let none = hud(&fx);
     assert_eq!(none.phase, None);
-    let reference = (ansi(&none, Style::Compact, 200), ansi(&none, Style::Verbose, 200));
-    assert!(strip(&reference.0).starts_with(&format!("▌▌▌ {LOGO} {BRANCH} main")), "{:?}", reference.0);
-    assert!(!reference.0.contains("ws ") && !reference.1.contains("ws "));
+    let reference = ansi(&none, 200);
+    assert!(strip(&reference).starts_with(&format!("▌▌▌ {LOGO} {BRANCH} main")), "{reference:?}");
+    assert!(!reference.contains("ws "));
     let hidden = |label: &str| {
         let d = hud(&fx);
-        assert_eq!((ansi(&d, Style::Compact, 200), ansi(&d, Style::Verbose, 200)), reference, "{label}");
+        assert_eq!(ansi(&d, 200), reference, "{label}");
         d.phase
     };
 
@@ -563,10 +555,10 @@ fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
     let d = hud_of(&direct);
     assert_eq!(fx.read(), None);
     assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (None, Some("wt-en"), Some(1)));
-    let line = strip(&ansi(&d, Style::Compact, 200));
+    let line = strip(&ansi(&d, 200));
     assert!(!line.contains("ws ") && line.contains("wt-en"), "{line}");
     // The mail segment shows: the line with no unread count is another line.
-    assert_ne!(line, strip(&ansi(&HudData { unread: None, ..d.clone() }, Style::Compact, 200)), "{line}");
+    assert_ne!(line, strip(&ansi(&HudData { unread: None, ..d.clone() }, 200)), "{line}");
 
     // Control: the same member on a pane shows the phase.
     let pane = view(false);
@@ -574,6 +566,6 @@ fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
     let d = hud_of(&pane);
     assert_eq!(fx.read().as_deref(), Some("draining"));
     assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (Some("draining"), Some("wt-en"), Some(1)));
-    let line = strip(&ansi(&d, Style::Compact, 200));
+    let line = strip(&ansi(&d, 200));
     assert!(line.contains("ws draining") && line.contains("wt-en"), "{line}");
 }

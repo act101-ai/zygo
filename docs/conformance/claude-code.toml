@@ -275,7 +275,7 @@ reason = "Windows without Git Bash runs the statusLine command in PowerShell, wh
 [[grade]]
 criterion = "A-9.7"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::run_time_segment_op13_compact_bytes", "test:crates/zygo-hooks/tests/statusline_render.rs::run_time_segment_op13_verbose_bytes", "test:crates/zygo-hooks/tests/statusline_phase.rs::collect_run_time_and_phase_come_from_one_member_read", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "test:crates/zygo-hooks/tests/statusline_phase.rs::start_rule_no_start_when_workspace_json_fails_a_read_check"]
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::run_time_segment_op13_compact_bytes", "test:crates/zygo-hooks/tests/statusline_phase.rs::collect_run_time_and_phase_come_from_one_member_read", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "test:crates/zygo-hooks/tests/statusline_phase.rs::start_rule_no_start_when_workspace_json_fails_a_read_check"]
 
 [[grade]]
 criterion = "A-10.1"

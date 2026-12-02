@@ -1454,13 +1454,13 @@ fn team_key_outside_floors_stays_replaceable() {
 #[test]
 fn statusline_and_update_defaults() {
     let c = Config::default();
-    assert_eq!(c.statusline.style, "compact");
+    assert_eq!(c.statusline.style, None);
     assert!(c.update.check);
     assert_eq!(cfg(""), c);
-    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: "compact".into() });
+    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None });
     assert_eq!(cfg("[update]\n").update, UpdateConfig { check: true });
     let m = load(&ctx(None, None, None)).unwrap();
-    assert_eq!((m.config.statusline.style.as_str(), m.config.update.check), ("compact", true));
+    assert_eq!((m.config.statusline.style.as_deref(), m.config.update.check), (None, true));
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
     assert_eq!(m.source_of("update.check"), Layer::Builtin);
 }
@@ -1468,7 +1468,7 @@ fn statusline_and_update_defaults() {
 #[test]
 fn statusline_and_update_from_user_config() {
     let m = load(&ctx(Some("[statusline]\nstyle = \"verbose\"\n[update]\ncheck = false\n"), None, None)).unwrap();
-    assert_eq!(m.config.statusline.style, "verbose");
+    assert_eq!(m.config.statusline.style.as_deref(), Some("verbose"));
     assert!(!m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::User);
     assert_eq!(m.source_of("update.check"), Layer::User);
@@ -1479,14 +1479,14 @@ fn statusline_and_update_from_user_config() {
 fn team_layer_drops_statusline_and_update_with_one_warning() {
     let team = "[statusline]\nstyle = \"verbose\"\n[update]\ncheck = false\n[guards]\nmin_level = \"notify\"\n";
     let m = load(&team_ctx(team, "")).unwrap();
-    assert_eq!(m.config.statusline.style, "compact");
+    assert_eq!(m.config.statusline.style, None);
     assert!(m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
     assert_eq!(m.source_of("update.check"), Layer::Builtin);
     assert_eq!(m.team_keys, BTreeSet::from(["guards.min_level".to_string()]));
     assert_eq!(m.warnings, ["config: [statusline], [update] in team config ignored; only user config may set them"]);
     let all = m.show(None, &|_| true);
-    assert!(all.contains("statusline.style = \"compact\"  # builtin\n"), "{all}");
+    assert!(!all.contains("statusline.style"), "{all}");
     assert!(all.contains("update.check = true  # builtin\n"), "{all}");
 }
 
@@ -1503,7 +1503,7 @@ fn team_layer_drop_names_only_the_tables_present() {
 fn user_statusline_and_update_hold_in_a_team_session() {
     let team = "[statusline]\nstyle = \"compact\"\n[update]\ncheck = true\n";
     let m = load(&team_ctx(team, "[statusline]\nstyle = \"verbose\"\n[update]\ncheck = false\n")).unwrap();
-    assert_eq!(m.config.statusline.style, "verbose");
+    assert_eq!(m.config.statusline.style.as_deref(), Some("verbose"));
     assert!(!m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::User);
     assert_eq!(m.source_of("update.check"), Layer::User);
@@ -1514,7 +1514,7 @@ fn user_statusline_and_update_hold_in_a_team_session() {
 #[test]
 fn dropped_team_tables_do_not_refuse_the_load() {
     let m = load(&team_ctx("statusline = 3\n[update]\ncheck = \"no\"\n", "")).unwrap();
-    assert_eq!((m.config.statusline.style.as_str(), m.config.update.check), ("compact", true));
+    assert_eq!((m.config.statusline.style.as_deref(), m.config.update.check), (None, true));
     assert_eq!(m.warnings, ["config: [statusline], [update] in team config ignored; only user config may set them"]);
 }
 
@@ -1530,19 +1530,29 @@ fn repo_file_drops_statusline_and_update() {
         other => panic!("{other:?}"),
     }
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
-    assert_eq!(m.config.statusline.style, "compact");
+    assert_eq!(m.config.statusline.style, None);
     assert!(m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
     assert_eq!(m.warnings, [".zygo.toml: [statusline], [update] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
 }
 
+/// SL§6.2, SL§9 row P5-2, SL§13 item 5: the key loads with any string and has no effect; `config check` gives one
+/// warning (exit 0: no error); no key, no violation.
 #[test]
-fn check_statusline_style() {
-    none(&(base() + "[statusline]\nstyle = \"compact\"\n"));
-    none(&(base() + "[statusline]\nstyle = \"verbose\"\n"));
-    for bad in ["wide", "", "Compact", "verbose "] {
-        err(&(base() + &format!("[statusline]\nstyle = \"{bad}\"\n")), "statusline.style: must be \"compact\" or \"verbose\"");
+fn twoline_statusline_style_loads_with_any_string_and_check_warns() {
+    for style in ["verbose", "compact", "wide", ""] {
+        let text = base() + &format!("[statusline]\nstyle = \"{style}\"\n");
+        let m = load(&ctx(Some(&text), None, None)).unwrap();
+        assert_eq!(m.config.statusline.style.as_deref(), Some(style));
+        let v = one(&text);
+        assert_eq!(
+            (v.severity, v.to_string()),
+            (Severity::Warning, "statusline.style: not used; the status line has two lines (remove the key)".to_string()),
+            "{style:?}"
+        );
     }
+    none(&base());
+    none(&(base() + "[statusline]\n"));
 }
 
 // ---- HUD-9: H§14 #34, config part ----
@@ -1564,13 +1574,13 @@ fn h14_34_repo_file_statusline_is_ignored_with_one_note() {
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
     assert_eq!(m.warnings, [note]);
     assert!(!note.contains('\n'));
-    assert_eq!(m.config.statusline.style, "compact");
+    assert_eq!(m.config.statusline.style, None);
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
     // A kept table of the same file still applies; the user's own style holds over the repository file.
     let d = repo_with("hud9b", "[statusline]\nstyle = \"compact\"\n[navigation]\nlines = 50\n");
     let m = load(&ctx(Some("[statusline]\nstyle = \"verbose\"\n"), Some(d.to_path_buf()), None)).unwrap();
     assert_eq!(m.warnings, [note]);
-    assert_eq!((m.config.statusline.style.as_str(), m.source_of("statusline.style")), ("verbose", Layer::User));
+    assert_eq!((m.config.statusline.style.as_deref(), m.source_of("statusline.style")), (Some("verbose"), Layer::User));
     assert_eq!(m.source_of("navigation.lines"), Layer::Repository);
 }
 

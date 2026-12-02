@@ -10,7 +10,6 @@ use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::verbs::{VerbSpec, VERB_SPECS};
-use zygo_hooks::statusline::render::Style;
 use zygo_hooks::workspace::{read_session_file, record_of, start_snapshot_child, verb_member};
 use zygo_launch::serve_client::{from_config, read_team, Unreachable};
 use zygo_plugins::check::esc;
@@ -74,12 +73,7 @@ pub enum Setting {
     Threshold(u64),
     Units(bool),
     RedactionContent(bool),
-    Guard {
-        guard: String,
-        level: String,
-    },
-    /// The status line style, `compact` or `verbose` (statusline HUD design H§8, AU1).
-    Statusline(Style),
+    Guard { guard: String, level: String },
 }
 
 /// The reply reads `<verb> <words> …`.
@@ -100,7 +94,6 @@ impl Setting {
             Setting::Guard { guard, level } => {
                 o.guards.insert(guard.clone(), level.clone());
             }
-            Setting::Statusline(s) => o.statusline = Some(super::statusline::name(*s).to_string()),
         }
     }
 
@@ -111,7 +104,6 @@ impl Setting {
             Setting::Units(b) => set_user_key(config_file, &["features", "work_units"], *b),
             Setting::RedactionContent(b) => set_user_key(config_file, &["features", "redaction", "content"], *b),
             Setting::Guard { guard, level } => set_user_key(config_file, &["guards", guard], level.as_str()),
-            Setting::Statusline(s) => set_user_key(config_file, &["statusline", "style"], super::statusline::name(*s)),
         }
     }
 }

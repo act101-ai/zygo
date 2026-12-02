@@ -9,7 +9,7 @@ use crate::layers::{join, seg};
 use crate::profile::valid_name;
 use crate::schema::{
     kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_passthrough, takes_pool, valid_mail_host, valid_sync_branch,
-    Config, KeyRef, Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT, STATUSLINE_STYLES,
+    Config, KeyRef, Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT,
 };
 
 const MAIL_HOST_FORM: &str = "must match ^[a-z0-9][a-z0-9-]{0,31}$";
@@ -254,12 +254,15 @@ fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     v
 }
 
-/// `[statusline] style`.
+/// `[statusline] style`: not used since the status line has two lines (status line design SL§6.2); a warning when set.
 fn statusline(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
-    if !STATUSLINE_STYLES.contains(&cfg.statusline.style.as_str()) {
-        let [compact, verbose] = STATUSLINE_STYLES;
-        v.push(error("statusline.style".into(), format!("must be \"{compact}\" or \"{verbose}\"")));
+    if cfg.statusline.style.is_some() {
+        v.push(Violation {
+            severity: Severity::Warning,
+            path: "statusline.style".into(),
+            message: "not used; the status line has two lines (remove the key)".into(),
+        });
     }
     v
 }

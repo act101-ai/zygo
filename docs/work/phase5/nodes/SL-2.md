@@ -8,3 +8,52 @@
 **Premises:** the four scanner exceptions for the word `compact` as a style (HC§6.11; the sites `render.rs:28`, `cmd/statusline.rs:19`, `schema.rs:660`, `session_view.rs:133`) are in `docs/conformance/module-boundary-exceptions.toml`: yes → the node removes each entry together with its site; an entry is absent → nothing to remove for that site. A grade file names a verbose test as evidence (found at planning: `run_time_segment_op13_verbose_bytes`, `docs/conformance/claude-code.toml:265`): the node removes that name from the evidence list, keeps the grade, and writes `docs/conformance.md` and `docs/conformance.json` again with `ZYGO_WRITE_CONFORMANCE=1 cargo test -p zygo-core --test conformance conformance_tree`; the criterion then has no evidence left → the node names a line 1 test that stays as the evidence. The stored command file of `statusline` under `crates/zygo-plugins/tests/golden/embedded/` holds the argument text: yes → written again with `ZYGO_BLESS=1`; HC-3 stored no such file → no golden change. A test of the no-change set that this node does not list reads the style: the node changes only the input that the removed name needs and names the file in its pull request (HC§6.10). A base-spec section of SL§12 was changed by an earlier node (UP-3: H§6.2, H§6.7): the node builds on that text. UP-3 built the verbose form of segment 16 (K§6.5.5; the graph order puts UP-3 before SL-1, lead decision D9): the node removes it with the verbose forms of all segments; UP-8 is after SL-15 and builds no verbose form. The executor cannot run `cargo test` → the default is that the node is not done.
 
 ## Plan
+Parent: d191cfce79ea38ee7c08f1f21a0c9d34857eeada
+
+Plan: `SL-2-plan.md` (steps 0-12, RP1-RP3), with D59 (a)-(ff). The Parent is the merge base with `phase-5` at the start of execution (the plan named `50d34022`; `phase-5` moved to `d191cfce` before the start).
+
+Line-1 goldens that must not change (blob ids at the Parent):
+
+- `compact-nerd-color.ansi` b1d0c152b67fe8533761214896e1da1eec39003e
+- `compact-nerd-nocolor.ansi` 536da9aefd06b1b6ccabedc99781e53612d95455
+- `compact-plain-color.ansi` 9754b19ca738748785d9f4204ac5f0b6fb4d62a7
+- `compact-plain-nocolor.ansi` 88a04762ff22dea833a17c85e4b824c6c849c683
+- `example-1-threshold.ansi` 7828e72d9d67de3ecf4cf396ddf870c333144bf0
+- `example-3-stale.ansi` a31fc704ebe819a32dbb0c393313ac8ce034dfef
+
+## Test logic edits
+
+- removed crates/zygo-hooks/tests/statusline_render.rs::h14_21_verbose_rows_fit_separately — the verbose rows go (SL§6.2, D59 a)
+- removed crates/zygo-hooks/tests/statusline_render.rs::run_time_segment_op13_verbose_bytes — the verbose rows go; A-9.7 keeps run_time_segment_op13_compact_bytes (P2)
+- removed crates/zygo-hooks/tests/statusline_render.rs::run_time_width_verbose_row_1_goes_second_after_mode — verbose row 1 goes
+- removed crates/zygo-hooks/tests/statusline_render.rs::update_segment_verbose_is_at_the_end_of_row_1 — verbose row 1 and the verbose text of segment 16 go (K§6.5.5 as amended)
+- removed crates/zygo-hooks/tests/statusline_render.rs::update_segment_is_removed_first_for_width_verbose_row_1 — verbose row 1 goes
+- removed crates/zygo-hooks/tests/statusline_render.rs::h14_29_mode_segment — mode is an optional segment; its text is tested in render.rs twoline_optional_segments_have_one_text_form (D59 f)
+- removed crates/zygo-hooks/tests/statusline_data.rs::style_from_the_overrides_then_the_view_then_the_default — the style is removed (SL§6.2)
+- renamed crates/zygo-hooks/tests/statusline_data.rs::h14_35_view_with_the_verbose_style_renders_two_rows -> twoline_view_json_with_statusline_style_renders_one_line — a view.json with the old key has no effect (SL§6.2)
+- removed crates/zygo/tests/compact_cmd.rs::statusline_style_from_the_overrides_then_the_view — the style is removed
+- removed crates/zygo/tests/statusline_cmd.rs::slash_verbose_in_a_session_sets_the_override_and_the_next_render_has_two_rows — the style is removed
+- removed crates/zygo/tests/statusline_cmd.rs::session_change_keeps_the_other_overrides — the style is removed
+- removed crates/zygo/tests/statusline_cmd.rs::save_in_a_session_also_writes_user_config — the style is removed
+- removed crates/zygo/tests/statusline_cmd.rs::unknown_style_exits_2_and_changes_nothing — the style is removed
+- removed crates/zygo/tests/statusline_cmd.rs::outside_a_session_without_save_exits_2 — the style is removed
+- removed crates/zygo/tests/statusline_cmd.rs::save_outside_a_session_changes_user_config_and_a_running_session_keeps_its_style — the style is removed
+- removed crates/zygo/tests/statusline_cmd.rs::bad_override_is_ignored_and_view_json_gives_the_style — the style is removed
+- removed crates/zygo/tests/statusline_cmd.rs::no_argument_prints_the_style_and_its_source — the style is removed
+- removed crates/zygo/src/cmd/statusline.rs::tests::sets_the_session_style — the style is removed
+- removed crates/zygo/src/cmd/statusline.rs::tests::save_writes_user_config — the style is removed
+- removed crates/zygo/src/cmd/statusline.rs::tests::shows_the_style_and_its_source — the style is removed
+- removed crates/zygo/src/cmd/statusline.rs::tests::config_that_does_not_load_stops_a_change — the style is removed
+- renamed crates/zygo/src/cmd/statusline.rs::tests::usage_errors_change_nothing -> twoline_every_argument_exits_2_with_the_removed_line — SL§6.2 row "zygo statusline compact and verbose" (D59 j)
+- renamed crates/zygo-config/tests/config_layers.rs::check_statusline_style -> twoline_statusline_style_loads_with_any_string_and_check_warns — the style error becomes a warning (SL§9 row P5-2)
+- renamed crates/zygo-core/tests/core_basics.rs::session_view_without_statusline_style_reads_as_compact -> twoline_view_json_with_statusline_style_loads — the field is removed; a reader ignores it (D59 z)
+- removed crates/zygo-launch/tests/launcher.rs::statusline_style_of_the_user_config_reaches_the_view — the view field is removed
+- removed crates/zygo-launch/tests/launcher.rs::h14_35_user_verbose_style_is_written_to_view_json — the view field is removed
+- fixture crates/zygo-hooks/tests/golden/verbose-nerd-color.ansi — removed (SL§9 row P5-2)
+- fixture crates/zygo-hooks/tests/golden/verbose-nerd-nocolor.ansi — removed (SL§9 row P5-2)
+- fixture crates/zygo-hooks/tests/golden/verbose-plain-color.ansi — removed (SL§9 row P5-2)
+- fixture crates/zygo-hooks/tests/golden/verbose-plain-nocolor.ansi — removed (SL§9 row P5-2)
+- fixture crates/zygo/tests/golden/help/verb-help.txt — the value line (SL§9 row P5-2), blessed
+- fixture crates/zygo/tests/golden/help/cli-help.txt — the clap line of statusline (D59 l), blessed
+- fixture crates/zygo-plugins/tests/golden/embedded/commands/statusline.md — argument text (P3), blessed
+- fixture crates/zygo-plugins/tests/golden/embedded/skills/zygo-cli/SKILL.md — the verb line, blessed

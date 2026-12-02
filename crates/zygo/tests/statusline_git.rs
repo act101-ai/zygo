@@ -44,7 +44,7 @@ fn fx() -> Fx {
     let dir = home.path().join("sessions").join("S1");
     let sd = SessionDir::new(dir.clone());
     sd.create().unwrap();
-    SessionView { session: "S1".into(), statusline_style: "verbose".into(), ..Default::default() }.save(&sd).unwrap();
+    SessionView { session: "S1".into(), ..Default::default() }.save(&sd).unwrap();
     Fx { home, dir }
 }
 
@@ -225,12 +225,12 @@ fn h14_25_configured_programs_leave_no_marker_after_a_render() {
     let stdin = serde_json::json!({ "cwd": wt }).to_string();
     let (code, out, err) = fx.hud(&wt, &stdin, &fx.budget());
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
-    assert_eq!(out, format!("{LOGO}  {BRANCH} wt {TREE} wt ↑1\nz\u{28e}\u{183}o  offline"));
+    assert_eq!(out, format!("{LOGO} {BRANCH} wt {TREE} wt  offline"));
     assert_eq!(found(), Vec::<String>::new(), "a HUD git call ran a configured program");
     // A second render in another cwd of the repository (the main worktree) runs git again: still no marker.
     let stdin = serde_json::json!({ "cwd": clone }).to_string();
     let (_, out, _) = fx.hud(&clone, &stdin, &fx.budget());
-    assert_eq!(out, format!("{LOGO}  {BRANCH} main\nz\u{28e}\u{183}o  offline"));
+    assert_eq!(out, format!("{LOGO} {BRANCH} main  offline"));
     assert_eq!(found(), Vec::<String>::new(), "a HUD git call ran a configured program");
 }
 
@@ -261,7 +261,7 @@ fn h14_25_slow_rev_list_keeps_the_worktree_and_the_branch() {
     let (code, out, err) = fx.hud(&wt, &stdin, &vars);
     let took = start.elapsed();
     assert_eq!((code, err.as_str()), (0, ""));
-    assert_eq!(out, format!("{LOGO}  {BRANCH} wt {TREE} wt\nz\u{28e}\u{183}o  offline"));
+    assert_eq!(out, format!("{LOGO} {BRANCH} wt {TREE} wt  offline"));
     assert!(took < Duration::from_millis(3700), "took {took:?}");
     assert_eq!(calls(), 2, "{}", std::fs::read_to_string(&log).unwrap());
 
@@ -287,10 +287,10 @@ fn h14_25_git_worker_panic_writes_one_stderr_line() {
     let now = ("ZYGO_TEST_NOW", OsStr::new("1800000000"));
     let vars = [("ZYGO_TEST_GIT_PANIC", OsStr::new("1")), (BUDGET.0, OsStr::new(BUDGET.1)), now];
     let (code, out, err) = fx.hud(&wt, &stdin, &vars);
-    assert_eq!((code, out, err), (0, format!("{LOGO}\nz\u{28e}\u{183}o  offline"), "zygo hook: statusline git failed\n".to_string()));
+    assert_eq!((code, out, err), (0, format!("{LOGO}  offline"), "zygo hook: statusline git failed\n".to_string()));
     // The failed try is not due for 30 s: the next run has no git segment and no error line.
     let (code, out, err) = fx.hud(&wt, &stdin, &[(BUDGET.0, OsStr::new(BUDGET.1)), now]);
-    assert_eq!((code, out, err), (0, format!("{LOGO}\nz\u{28e}\u{183}o  offline"), String::new()));
+    assert_eq!((code, out, err), (0, format!("{LOGO}  offline"), String::new()));
 }
 
 /// The git worker in the hook's own cwd when stdin names none (H§7.1), and its result without the seam.
@@ -304,7 +304,7 @@ fn git_segments_from_the_hooks_own_cwd() {
     let wt = root.join("wt");
     linked_ahead(&root, &wt);
     let (code, out, err) = fx.hud(&wt, "{}", &fx.budget());
-    assert_eq!((code, out, err), (0, format!("{LOGO}  {BRANCH} wt {TREE} wt ↑1\nz\u{28e}\u{183}o  offline"), String::new()));
+    assert_eq!((code, out, err), (0, format!("{LOGO} {BRANCH} wt {TREE} wt  offline"), String::new()));
 }
 
 /// H§14 #26: a worktree directory whose name holds invalid UTF-8 shows with U+FFFD. Only Linux file systems hold
@@ -322,7 +322,7 @@ fn h14_26_worktree_name_with_invalid_utf8_shows_the_replacement_character() {
     linked_ahead(&root, &wt);
     let (code, out, err) = fx.hud(&wt, "{}", &fx.budget());
     assert_eq!((code, err.as_str()), (0, ""));
-    assert_eq!(out, format!("{LOGO}  {BRANCH} wt {TREE} wt\u{fffd} ↑1\nz\u{28e}\u{183}o  offline"));
+    assert_eq!(out, format!("{LOGO} {BRANCH} wt {TREE} wt\u{fffd}  offline"));
 }
 
 /// H§14 #26: a directory name that holds a newline gives no worktree segment (and no branch); a renamed file
@@ -338,7 +338,7 @@ fn h14_26_newline_in_the_directory_name_gives_no_worktree_segment() {
     let wt = root.join("a\nb");
     linked_ahead(&root, &wt);
     let (code, out, err) = fx.hud(&wt, "{}", &fx.budget());
-    assert_eq!((code, out, err), (0, format!("{LOGO}\nz\u{28e}\u{183}o  offline"), String::new()));
+    assert_eq!((code, out, err), (0, format!("{LOGO}  offline"), String::new()));
 
     let fx = self::fx();
     let root = fx.home.path().join("r");
@@ -347,6 +347,6 @@ fn h14_26_newline_in_the_directory_name_gives_no_worktree_segment() {
     linked_ahead(&root, &wt);
     git(&wt, &["mv", "f.txt", "g.txt"]);
     let (_, out, _) = fx.hud(&wt, "{}", &fx.budget());
-    assert_eq!(out, format!("{LOGO}  {BRANCH} wt {TREE} wt ↑1\nz\u{28e}\u{183}o  offline"));
+    assert_eq!(out, format!("{LOGO} {BRANCH} wt {TREE} wt  offline"));
     assert!(!out.contains('●'));
 }
