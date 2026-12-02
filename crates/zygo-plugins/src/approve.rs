@@ -1,4 +1,5 @@
-//! Code approvals (spec §15.7): `(marketplace, plugin, code digest)` in `approvals.toml`.
+//! Code approvals (spec §15.7): `(marketplace, plugin, code digest)` in `approvals.toml`; a source approval row
+//! (plugin sources design PS§6.11) also has `source`, the source URL of the plugin.
 
 use std::io::Write;
 use std::path::Path;
@@ -28,6 +29,9 @@ struct Entry {
     marketplace: String,
     plugin: String,
     digest: String,
+    /// PS§6.11: the source URL of a source approval; absent in a version approval.
+    #[serde(default)]
+    source: Option<String>,
 }
 
 fn hex64(d: &str) -> bool {
@@ -54,6 +58,39 @@ pub fn is_approved_in(file: &Path, m: &str, p: &str, digest: &str) -> bool {
 /// Adds the triple to `file` (once) under an exclusive lock on `<file>.lock`; temp file plus rename.
 /// An invalid file is an error and is left as it is.
 pub fn approve_in(file: &Path, m: &str, p: &str, digest: &str) -> anyhow::Result<()> {
+    append_row(file, m, p, digest, None)
+}
+
+/// PS§5: the source URL of `origin.repo` (`https://github.com/<owner>/<repo>.git`), by the rule of `clone_url`;
+/// `None` for a `repo` that the rule refuses.
+pub fn source_url(repo: &str) -> Option<String> {
+    crate::sync::clone_url(&format!("github:{repo}")).ok()
+}
+
+/// PS§6.11: the row of `approve_in` with the field `source` (once for the four values); each byte that is in the
+/// file stays. A `source` that is not the source URL of a GitHub repository is an error.
+pub fn approve_source_in(file: &Path, m: &str, p: &str, digest: &str, source: &str) -> anyhow::Result<()> {
+    let repo = source.strip_prefix("https://github.com/").and_then(|r| r.strip_suffix(".git"));
+    if repo.and_then(source_url).as_deref() != Some(source) {
+        bail!("source is not a GitHub repository URL");
+    }
+    append_row(file, m, p, digest, Some(source))
+}
+
+/// PS§6.11: a row with marketplace `m`, plugin `p` and `source` (byte for byte); an unreadable or invalid file gives
+/// `false`.
+pub fn source_approved_in(file: &Path, m: &str, p: &str, source: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(file) else { return false };
+    let Ok(f) = toml::from_str::<File>(&text) else { return false };
+    f.approval.iter().any(|e| e.marketplace == m && e.plugin == p && e.source.as_deref() == Some(source))
+}
+
+fn row_in(f: &File, m: &str, p: &str, digest: &str, source: Option<&str>) -> bool {
+    f.approval.iter().any(|e| e.marketplace == m && e.plugin == p && e.digest == digest && (source.is_none() || e.source.as_deref() == source))
+}
+
+/// The writer of `approve_in` and `approve_source_in`: the row, with `source` when given, appended once.
+fn append_row(file: &Path, m: &str, p: &str, digest: &str, source: Option<&str>) -> anyhow::Result<()> {
     if !hex64(digest) {
         bail!("digest is not 64 lower-case hex characters");
     }
@@ -78,8 +115,8 @@ pub fn approve_in(file: &Path, m: &str, p: &str, digest: &str) -> anyhow::Result
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| file.display().to_string()),
     };
-    toml::from_str::<File>(&text).with_context(|| format!("{}: invalid approvals file", file.display()))?;
-    if is_approved_in(file, m, p, digest) {
+    let f = toml::from_str::<File>(&text).with_context(|| format!("{}: invalid approvals file", file.display()))?;
+    if row_in(&f, m, p, digest, source) {
         return Ok(());
     }
     // Appended as text: every byte already in the file stays.
@@ -92,6 +129,9 @@ pub fn approve_in(file: &Path, m: &str, p: &str, digest: &str) -> anyhow::Result
         out.push('\n');
     }
     out.push_str(&format!("[[approval]]\nmarketplace = {}\nplugin = {}\ndigest = {}\n", q(m), q(p), q(digest)));
+    if let Some(s) = source {
+        out.push_str(&format!("source = {}\n", q(s)));
+    }
     toml::from_str::<File>(&out).with_context(|| format!("{}: approval is not an array of tables", file.display()))?;
 
     let tmp = dir.join(format!(".{name}.{}.tmp", zygo_core::ids::ulid()));

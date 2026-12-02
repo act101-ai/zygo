@@ -23,7 +23,7 @@ use zygo_hooks::statusline::render::{glyphs, icon_set_with, ColorMode, IconSet, 
 use zygo_mail_sync::identity::Stop;
 use zygo_plugins::check::esc;
 use zygo_plugins::select::{selection, PluginId, Selection, DEFAULT_STYLE_PLUGIN};
-use zygo_plugins::snapshot::missing_commands;
+use zygo_plugins::snapshot::{approval_of, missing_commands, Approval};
 use zygo_plugins::store::{state, ManifestState, StoreState};
 use zygo_plugins::style;
 use zygo_work::policy::Policy;
@@ -573,6 +573,10 @@ fn plugin_lines(env: &Env, merged: &Merged, out: &mut Vec<String>) {
             Some(sp) => {
                 for (server, command) in missing_commands(&sp.dir, env.search_path.as_deref()) {
                     out.push(format!("plugin {name}: {} not found (mcp server {})", esc(&command), esc(&server)));
+                }
+                // PS§6.8: a source approval that applies to the selected plugin.
+                if let Approval::Source(url) = approval_of(env.paths, &sel, &sp.entry) {
+                    out.push(format!("plugin {name}: each version from {} is approved", esc(&url)));
                 }
             }
         }

@@ -1,13 +1,16 @@
 //! `zygo plugins sync|enable|disable|approve` (spec §15.2, §15.3, §15.7, §17, §17.1).
 
-use std::io::{BufRead, Write};
-use std::time::Instant;
+use std::io::{BufRead, Read, Write};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
-use zygo_plugins::approve::{approve_in, is_approved_in};
-use zygo_plugins::select::{list, selection, set_enabled, PluginId};
-use zygo_plugins::snapshot::delivered_in;
+use zygo_core::paths::Paths;
+use zygo_launch::ApprovalCallback;
+use zygo_plugins::approve::{approve_in, approve_source_in};
+use zygo_plugins::select::{list, selection, set_enabled, PluginId, Selection};
+use zygo_plugins::snapshot::{approval_of, delivered_in, source_approvable, Approval};
 use zygo_plugins::store::{self, StoredEntry};
 use zygo_plugins::sync::{sync_one_with, sync_with, SyncOpts, TOTAL};
 
@@ -17,7 +20,11 @@ use super::UsageError;
 const USAGE: &str = "zygo plugins: usage: plugins [list|enable|disable|approve <m>:<p>] | sync";
 
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
-    run(ctx, args, super::verbs::team(ctx, "plugins")?, &mut std::io::stdin().lock())
+    use super::update::PromptIo;
+    // PS§6.11: only a person at a terminal, outside a slash command and an agent session, writes a source approval.
+    let tty = !ctx.slash && ctx.session_dir.is_none() && super::terminal().is_tty();
+    let team = super::verbs::team(ctx, "plugins")?;
+    run_term(ctx, args, team, None, &mut std::io::stdin().lock(), &mut std::io::stderr(), &SyncOpts::default(), tty)
 }
 
 /// `team`: the fetched team table (N37); `None` without a server.
@@ -45,6 +52,22 @@ fn run_io(
     input: &mut dyn BufRead,
     prompt: &mut dyn Write,
     opts: &SyncOpts,
+) -> anyhow::Result<String> {
+    run_term(ctx, args, team, builtin, input, prompt, opts, false)
+}
+
+/// `run_io` with the terminal state of the answer (PS§6.11): `tty` is `true` only when a person answers at a
+/// terminal; then the approval of the default style plugin is a source approval.
+#[allow(clippy::too_many_arguments)]
+pub fn run_term(
+    ctx: &VerbCtx,
+    args: &[String],
+    team: Option<toml::Table>,
+    builtin: Option<toml::Table>,
+    input: &mut dyn BufRead,
+    prompt: &mut dyn Write,
+    opts: &SyncOpts,
+    tty: bool,
 ) -> anyhow::Result<String> {
     let yes = args.iter().any(|a| a == "--yes");
     let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--yes").collect();
@@ -102,13 +125,13 @@ fn run_io(
                         failures = r.failures.iter().map(|(scope, why)| format!("  {}: {}", zygo_core::esc(scope), zygo_core::esc(why))).collect();
                         out.extend(failures.iter().cloned());
                     }
-                    match approval(ctx, &cfg, &id, yes, input, prompt) {
+                    match approval_term(ctx, &selection(&cfg, None), &id, yes, tty, input, prompt) {
                         Ok(s) => out.push(s),
                         Err(e) if failures.is_empty() => return Err(e),
                         Err(e) => return Err(super::EscapedLines::new(out.iter().cloned().chain([e.to_string()])).into()),
                     }
                 }
-                _ => out.push(approval(ctx, &cfg, &id, yes, input, prompt)?),
+                _ => out.push(approval_term(ctx, &selection(&cfg, None), &id, yes, tty, input, prompt)?),
             }
             if ctx.slash && *verb != "approve" {
                 out.push("applies at next launch".into());
@@ -142,41 +165,65 @@ fn inspected(ctx: &VerbCtx, id: &PluginId) -> anyhow::Result<Option<(StoredEntry
     Ok(Some((e, r)))
 }
 
-/// D14: show the code of the stored copy and ask; never while holding a lock, never inside an agent session.
-pub(super) fn approval(
+/// What `approve_one` did.
+enum Asked {
+    /// The plugin has no code.
+    NoCode,
+    /// The plugin is approved (a version or a source approval).
+    Already,
+    /// A slash command: the code listing, nothing asked.
+    Shown(String),
+    /// The answer was not yes, or a stop signal came with the answer.
+    Declined,
+    /// The row is written: the output lines.
+    Approved(String),
+}
+
+/// D14, PS§6.11: the one approval function. Shows the code of the stored copy and asks; never while holding a lock,
+/// never inside an agent session. `tty`: a person answers at a terminal; then the default style plugin of the
+/// built-in `act101` gets a source approval (gate rules (a) and (b)); `--yes` and an answer with no terminal give a
+/// version approval. `stop`: a stop signal recorded with the answer writes nothing.
+#[allow(clippy::too_many_arguments)]
+fn approve_one(
     ctx: &VerbCtx,
-    cfg: &Merged,
+    sel: &Selection,
     id: &PluginId,
     yes: bool,
+    tty: bool,
     input: &mut dyn BufRead,
     prompt: &mut dyn Write,
-) -> anyhow::Result<String> {
+    stop: &dyn Fn() -> bool,
+) -> anyhow::Result<Asked> {
     let Some((entry, report)) = inspected(ctx, id)? else {
         bail!("{id} is not in the store; run zygo plugins sync");
     };
-    let Some(digest) = entry.digest.clone() else { return Ok(format!("{id} has no code; nothing to approve")) };
+    let Some(digest) = entry.digest.clone() else { return Ok(Asked::NoCode) };
     let file = &ctx.paths.approvals_file;
-    let pre = selection(cfg, None).pre_approved.iter().any(|a| a.marketplace == id.marketplace && a.plugin == id.plugin && a.digest == digest);
-    if pre || is_approved_in(file, &id.marketplace, &id.plugin, &digest) {
-        return Ok(format!("{id} code already approved"));
+    if matches!(approval_of(&ctx.paths, sel, &entry), Approval::Version | Approval::Source(_)) {
+        return Ok(Asked::Already);
     }
     let shown = report.render().trim_end().to_string();
     if ctx.slash {
-        return Ok(format!("{shown}\nrun: zygo plugins approve {id}"));
+        return Ok(Asked::Shown(shown));
     }
     if ctx.session_dir.is_some() {
         bail!("approval is not available inside an agent session; run it in your own shell: zygo plugins approve {id}");
     }
+    let source = if yes || !tty { None } else { source_approvable(sel, &entry) };
     // With `--yes` the listing is part of the output; with a question it is written once, with the question, to
     // the prompt stream (stderr), so the person answering sees the code before the reply is read.
     let mut out = vec![];
     if yes {
         out.push(shown);
     } else {
-        let _ = write!(prompt, "{shown}\napprove {id}? [y/N] ");
+        let question = match &source {
+            Some(url) => format!("approve {id} and its later versions from {}? [y/N] ", zygo_core::esc(url)),
+            None => format!("approve {id}? [y/N] "),
+        };
+        let _ = write!(prompt, "{shown}\n{question}");
         let _ = prompt.flush();
-        if !confirm(input) {
-            return Ok(format!("not approved; run zygo plugins approve {id}"));
+        if !confirm(input) || stop() {
+            return Ok(Asked::Declined);
         }
     }
     let again = || anyhow!("store changed while waiting; run zygo plugins approve {id} again");
@@ -193,9 +240,162 @@ pub(super) fn approval(
     if fresh.plugins.first().and_then(|p| p.digest.as_deref()) != Some(digest.as_str()) {
         return Err(again());
     }
-    approve_in(file, &id.marketplace, &id.plugin, &digest)?;
-    out.push(format!("approved {id} {digest}"));
-    Ok(out.join("\n"))
+    match &source {
+        Some(url) => {
+            approve_source_in(file, &id.marketplace, &id.plugin, &digest, url)?;
+            out.push(format!("approved {id} {digest} (and its later versions from {})", zygo_core::esc(url)));
+        }
+        None => {
+            approve_in(file, &id.marketplace, &id.plugin, &digest)?;
+            out.push(format!("approved {id} {digest}"));
+        }
+    }
+    Ok(Asked::Approved(out.join("\n")))
+}
+
+/// `approve_one` as the verbs print it.
+#[allow(clippy::too_many_arguments)]
+fn approval_term(
+    ctx: &VerbCtx,
+    sel: &Selection,
+    id: &PluginId,
+    yes: bool,
+    tty: bool,
+    input: &mut dyn BufRead,
+    prompt: &mut dyn Write,
+) -> anyhow::Result<String> {
+    Ok(match approve_one(ctx, sel, id, yes, tty, input, prompt, &|| false)? {
+        Asked::NoCode => format!("{id} has no code; nothing to approve"),
+        Asked::Already => format!("{id} code already approved"),
+        Asked::Shown(shown) => format!("{shown}\nrun: zygo plugins approve {id}"),
+        Asked::Declined => format!("not approved; run zygo plugins approve {id}"),
+        Asked::Approved(lines) => lines,
+    })
+}
+
+/// D14: the approval of `zygo marketplace add` and `update` (no terminal state: a version approval, PS§6.11).
+pub(super) fn approval(
+    ctx: &VerbCtx,
+    cfg: &Merged,
+    id: &PluginId,
+    yes: bool,
+    input: &mut dyn BufRead,
+    prompt: &mut dyn Write,
+) -> anyhow::Result<String> {
+    approval_term(ctx, &selection(cfg, None), id, yes, false, input, prompt)
+}
+
+/// The streams of the approval question of an interactive launch (PS§6.11): the answer, the prompt (code listing and
+/// question), and the stop test.
+pub struct AnswerIo {
+    pub input: Box<dyn BufRead + Send>,
+    pub prompt: Box<dyn Write + Send>,
+    /// `true`: a stop signal is recorded; the read gives the end of the input and nothing more is asked.
+    pub stop: Box<dyn Fn() -> bool + Send>,
+}
+
+impl AnswerIo {
+    /// The process's terminal: the answer from stdin, read so that a stop signal ends the read (PS§10 item 7), the
+    /// prompt to stderr, the stop record of the launcher.
+    pub fn terminal() -> AnswerIo {
+        let stdin_line = || -> LineSource {
+            Box::new(|| {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).map(|_| line)
+            })
+        };
+        let stdin = StopAwareStdin::new(Box::new(stdin_line), Box::new(zygo_launch::stop_recorded));
+        AnswerIo { input: Box::new(std::io::BufReader::new(stdin)), prompt: Box::new(std::io::stderr()), stop: Box::new(zygo_launch::stop_recorded) }
+    }
+}
+
+/// The poll period of the stop record while the answer is read.
+const STOP_POLL: Duration = Duration::from_millis(100);
+
+/// The read of one line of the answer (a blocking read of stdin for the terminal).
+type LineSource = Box<dyn FnOnce() -> std::io::Result<String> + Send>;
+
+/// The answer, one line at a time: a thread runs the line source and the reader waits for it, testing `stop` each
+/// `STOP_POLL`. The launcher's signal handlers restart a blocked read (`SA_RESTART`), so the read itself never ends
+/// at a signal; at a stop this gives the end of the input, and the thread stays blocked until the source returns.
+struct StopAwareStdin {
+    rx: Option<mpsc::Receiver<std::io::Result<String>>>,
+    buf: Vec<u8>,
+    pos: usize,
+    /// Gives the line source of each new line.
+    lines: Box<dyn FnMut() -> LineSource + Send>,
+    stop: Box<dyn Fn() -> bool + Send>,
+}
+
+impl StopAwareStdin {
+    fn new(lines: Box<dyn FnMut() -> LineSource + Send>, stop: Box<dyn Fn() -> bool + Send>) -> StopAwareStdin {
+        StopAwareStdin { rx: None, buf: vec![], pos: 0, lines, stop }
+    }
+}
+
+impl Read for StopAwareStdin {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.buf.len() {
+            let rx = match self.rx.take() {
+                Some(rx) => rx,
+                None => {
+                    let (tx, rx) = mpsc::channel();
+                    let source = (self.lines)();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(source());
+                    });
+                    rx
+                }
+            };
+            loop {
+                if (self.stop)() {
+                    self.rx = Some(rx);
+                    return Ok(0);
+                }
+                match rx.recv_timeout(STOP_POLL) {
+                    Ok(Ok(line)) => {
+                        self.buf = line.into_bytes();
+                        self.pos = 0;
+                        break;
+                    }
+                    Ok(Err(e)) => return Err(e),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
+                }
+            }
+        }
+        let n = out.len().min(self.buf.len() - self.pos);
+        out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+/// PS§6.11, PS-D20 (f): the approval callback of an interactive launch. For each id in order: the question of
+/// `approve_one` at a terminal; "yes" gives the result line, any other answer gives no line (the gate prints its
+/// line), a failure gives one line `zygo: <error>`. A stop signal ends the questions.
+pub fn launch_callback(paths: Paths, io: AnswerIo) -> ApprovalCallback {
+    let io = Mutex::new(io);
+    Box::new(move |ids: &[PluginId], sel: &Selection| {
+        let mut g = io.lock().unwrap_or_else(|e| e.into_inner());
+        let AnswerIo { input, prompt, stop } = &mut *g;
+        let ctx = VerbCtx { slash: false, save: false, session_dir: None, paths: paths.clone() };
+        let mut lines = vec![];
+        for id in ids {
+            if stop() {
+                break;
+            }
+            match approve_one(&ctx, sel, id, false, true, input.as_mut(), prompt.as_mut(), &**stop) {
+                Ok(Asked::Approved(l)) => lines.push(l),
+                Ok(_) => {}
+                Err(e) => lines.push(format!("zygo: {}", zygo_core::esc(&e.to_string()))),
+            }
+            if stop() {
+                break;
+            }
+        }
+        lines
+    })
 }
 
 #[cfg(test)]
@@ -206,6 +406,8 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
     use zygo_core::paths::Paths;
@@ -795,5 +997,250 @@ mod tests {
         let out = super::run_io(&c, &args, None, Some(toml::Table::new()), &mut Cursor::new(String::new()), &mut vec![], &opts).unwrap();
         assert!(out.contains("  team: git failed: fatal: x\\u{1b}[2K forged"), "{out}");
         assert!(out.ends_with("team:demo has no code; nothing to approve") && !out.contains('\u{1b}'), "{out}");
+    }
+
+    // ---- PS-4: the source approval at the verb (PS§6.11; items 36 to 40). The store is staged with no git. ----
+
+    const SD: &str = "act101:structured-dialog";
+    const SD_URL: &str = "https://github.com/act101-ai/structured-dialog.git";
+    const ACT_BUILTIN: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+
+    /// Stages `<mk>:<name>` with one style `style` (a code item), records it with the source `/x/<mk>` and `origin` =
+    /// `repo`; gives its digest.
+    fn stage_one(paths: &Paths, mk: &str, name: &str, style: &str, repo: Option<&str>) -> String {
+        let t = tempfile::tempdir().unwrap();
+        write(t.path(), ".claude-plugin/plugin.json", &format!(r#"{{"name":"{name}","version":"1.0.0"}}"#));
+        write(t.path(), "output-styles/a.md", style);
+        let copied = vec![".claude-plugin/plugin.json".to_string(), "output-styles/a.md".to_string()];
+        let deadline = Instant::now() + WIDE;
+        let staged = store::stage(&paths.plugin_store, mk, t.path(), &copied, &Default::default(), deadline).unwrap();
+        store::swap_in(&paths.plugin_store, &staged).unwrap();
+        let mut e = staged.entry;
+        e.origin = repo.map(|r| store::Origin { repo: r.into(), git_ref: None, sha: None, commit: "a".repeat(40) });
+        if e.origin.is_some() {
+            // An external copy: its digest is the one of the external check, as `store::inspect` checks it.
+            let modes = e.files.keys().map(|k| (k.clone(), "100644".to_string())).collect();
+            let dir = store::entry_dir(&paths.plugin_store, &e);
+            e.digest = zygo_plugins::check::check_external(&dir, deadline, Some(modes)).digest;
+        }
+        let mut m = store::read_manifest(&paths.plugin_store).unwrap().unwrap_or_default();
+        m.marketplaces.insert(mk.into(), store::PinEntry { source: format!("/x/{mk}"), ..Default::default() });
+        m.plugins.retain(|x| !(x.marketplace == e.marketplace && x.plugin == e.plugin));
+        m.plugins.push(e.clone());
+        store::write_manifest(&paths.plugin_store, &m).unwrap();
+        e.digest.unwrap()
+    }
+
+    /// The default fixture in `c.paths`: `act101:structured-dialog` with `origin`; gives the digest.
+    fn default_stored(c: &VerbCtx, style: &str) -> String {
+        stage_one(&c.paths, "act101", "structured-dialog", style, Some("act101-ai/structured-dialog"))
+    }
+
+    fn builtin_act101() -> toml::Table {
+        ACT_BUILTIN.parse().unwrap()
+    }
+
+    /// `run_term` with the built-in `builtin`, the user config `user` and the terminal state `tty`; the result and the
+    /// prompt text.
+    fn term_with(
+        c: &VerbCtx,
+        args: &[&str],
+        input: &str,
+        tty: bool,
+        user: &str,
+        builtin: toml::Table,
+        team: Option<&str>,
+    ) -> (anyhow::Result<String>, String) {
+        std::fs::create_dir_all(c.paths.config_file.parent().unwrap()).unwrap();
+        std::fs::write(&c.paths.config_file, user).unwrap();
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let mut prompt = vec![];
+        let opts = SyncOpts { per_marketplace: WIDE, ..Default::default() };
+        let r =
+            super::run_term(c, &args, team.map(|t| t.parse().unwrap()), Some(builtin), &mut Cursor::new(input.to_string()), &mut prompt, &opts, tty);
+        (r, String::from_utf8(prompt).unwrap())
+    }
+
+    /// `term_with` over the default fixture's built-in layer and an empty user config.
+    fn term(c: &VerbCtx, args: &[&str], input: &str, tty: bool) -> (anyhow::Result<String>, String) {
+        term_with(c, args, input, tty, "", builtin_act101(), None)
+    }
+
+    fn rows(c: &VerbCtx) -> Vec<toml::Table> {
+        let t: toml::Table = std::fs::read_to_string(&c.paths.approvals_file).unwrap().parse().unwrap();
+        t["approval"].as_array().unwrap().iter().map(|r| r.as_table().unwrap().clone()).collect()
+    }
+
+    #[test] // item 36: a terminal answer `y` writes the source row and keeps each earlier byte
+    fn source_approval_terminal_yes_writes_the_source_row() {
+        let (c, _t) = ctx(false, false);
+        let d1 = default_stored(&c, "A.\n");
+        let before = format!("# mine\n[[approval]]\nmarketplace = \"mk\"\nplugin = \"p\"\ndigest = \"{}\"\n", "cd".repeat(32));
+        std::fs::create_dir_all(c.paths.approvals_file.parent().unwrap()).unwrap();
+        std::fs::write(&c.paths.approvals_file, &before).unwrap();
+        let (out, shown) = term(&c, &["approve", SD], "y\n", true);
+        let out = out.unwrap();
+        let q = format!("approve {SD} and its later versions from {SD_URL}? [y/N] ");
+        assert_eq!(shown.matches(&q).count(), 1, "{shown}");
+        assert!(shown.ends_with(&q) && shown.contains("output-styles/a.md"), "{shown}");
+        assert!(out.ends_with(&format!("approved {SD} {d1} (and its later versions from {SD_URL})")), "{out}");
+        assert!(std::fs::read_to_string(&c.paths.approvals_file).unwrap().starts_with(&before));
+        let r = rows(&c);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[1]["digest"].as_str(), Some(d1.as_str()));
+        assert_eq!(r[1]["source"].as_str(), Some(SD_URL));
+    }
+
+    #[test] // item 38: another repository asks again with its URL and adds a second row
+    fn source_approval_another_repository_terminal_yes_adds_a_second_row() {
+        let (c, _t) = ctx(false, false);
+        default_stored(&c, "A.\n");
+        term(&c, &["approve", SD], "y\n", true).0.unwrap();
+        let first = std::fs::read(&c.paths.approvals_file).unwrap();
+        stage_one(&c.paths, "act101", "structured-dialog", "B.\n", Some("other/structured-dialog"));
+        let other = "https://github.com/other/structured-dialog.git";
+        let (out, shown) = term(&c, &["approve", SD], "y\n", true);
+        assert!(shown.ends_with(&format!("approve {SD} and its later versions from {other}? [y/N] ")), "{shown}");
+        assert!(out.unwrap().ends_with(&format!("(and its later versions from {other})")));
+        assert!(std::fs::read(&c.paths.approvals_file).unwrap().starts_with(&first));
+        let r = rows(&c);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0]["source"].as_str(), Some(SD_URL));
+        assert_eq!(r[1]["source"].as_str(), Some(other));
+    }
+
+    #[test] // item 39: each other plugin gets a version approval at a terminal
+    fn source_approval_other_plugins_terminal_yes_writes_a_version_row() {
+        let team_ext = "[[marketplace]]\nname = \"team\"\nsource = \"/x/team\"\nref = \"v1\"\ndefault_on = [\"ext\"]\n";
+        let user_act = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"structured-dialog\"]\n";
+        // (case, user, team, plugin, origin)
+        let cases = [
+            ("i: external", team_ext, None, "team:ext", "o/ext"),
+            ("ii: team default", "", Some(team_ext), "team:ext", "o/ext"),
+            ("iii: user-layer act101", user_act, None, SD, "act101-ai/structured-dialog"),
+        ];
+        for (case, user, team, id, repo) in cases {
+            let (c, _t) = ctx(false, false);
+            let (mk, name) = id.split_once(':').unwrap();
+            stage_one(&c.paths, mk, name, "A.\n", Some(repo));
+            let (out, shown) = term_with(&c, &["approve", id], "y\n", true, user, toml::Table::new(), team);
+            assert!(out.unwrap().contains(&format!("approved {id} ")), "{case}");
+            assert!(shown.ends_with(&format!("approve {id}? [y/N] ")), "{case}: {shown}");
+            let r = rows(&c);
+            assert_eq!(r.len(), 1, "{case}");
+            assert!(r[0].get("source").is_none(), "{case}: {r:?}");
+        }
+    }
+
+    #[test] // item 40, focus 131: only a person at a terminal writes a source row
+    fn source_approval_only_a_person_at_a_terminal() {
+        let cases: [(&str, &[&str], &str, bool); 3] = [
+            ("approve --yes", &["approve", SD, "--yes"], "", true),
+            ("enable --yes", &["enable", SD, "--yes"], "", true),
+            ("no terminal", &["approve", SD], "y\n", false),
+        ];
+        for (case, args, input, tty) in cases {
+            let (c, _t) = ctx(false, false);
+            default_stored(&c, "A.\n");
+            let (out, _) = term(&c, args, input, tty);
+            assert!(out.unwrap().contains(&format!("approved {SD} ")), "{case}");
+            let r = rows(&c);
+            assert_eq!(r.len(), 1, "{case}");
+            assert!(r[0].get("source").is_none(), "{case}: {r:?}");
+            default_stored(&c, "B.\n");
+            let cfg = load_with_builtin(&LoadContext { paths: c.paths.clone(), repo: None, team: None }, builtin_act101()).unwrap();
+            let e = stored_entry(&c.paths, "structured-dialog");
+            assert_eq!(approval_of(&c.paths, &selection(&cfg, None), &e), Approval::Needed, "{case}");
+        }
+        // The public path of the tests (`run_with`): no terminal.
+        let (c, _t) = ctx(false, false);
+        default_stored(&c, "A.\n");
+        std::fs::write(&c.paths.config_file, "").unwrap();
+        let args = vec!["approve".to_string(), SD.to_string()];
+        super::run_with(&c, &args, None, Some(builtin_act101()), &mut Cursor::new("y\n".to_string())).unwrap();
+        assert!(rows(&c)[0].get("source").is_none());
+    }
+
+    #[test] // item 37: a later version from the same source is approved: the verb, `list` and `zygo doctor`
+    fn source_approval_covered_plugin_is_already_approved() {
+        use super::super::doctor::{report, Env, Probe};
+        use zygo_config::keys::MemStore;
+        use zygo_workspace::mux::MuxError;
+        let (c, _t) = ctx(false, false);
+        default_stored(&c, "A.\n");
+        term(&c, &["approve", SD], "y\n", true).0.unwrap();
+        default_stored(&c, "B.\n");
+        let before = std::fs::read(&c.paths.approvals_file).unwrap();
+        let (out, shown) = term(&c, &["approve", SD], "y\n", true);
+        assert_eq!(out.unwrap(), format!("{SD} code already approved"));
+        assert!(shown.is_empty(), "{shown}");
+        assert_eq!(std::fs::read(&c.paths.approvals_file).unwrap(), before);
+        let rows = term(&c, &["list"], "", true).0.unwrap();
+        let row = rows.lines().find(|l| l.starts_with(&format!("{SD} "))).unwrap_or_else(|| panic!("{rows}"));
+        assert!(row.contains(" · code: approved (source) · "), "{row}");
+        let merged = load_with_builtin(&LoadContext { paths: c.paths.clone(), repo: None, team: None }, builtin_act101()).unwrap();
+        let no_env = |_: &str| None;
+        let never = |_: &str| Probe::NotFound;
+        let env = Env {
+            paths: &c.paths,
+            repo: None,
+            search_path: None,
+            claude_config_dir: None,
+            secrets: &MemStore::new(),
+            env: &no_env,
+            probe: &never,
+            server: None,
+            tmux: Err(MuxError::TimedOut),
+            tty: false,
+        };
+        let lines = report(&env, &merged);
+        let want = format!("plugin {SD}: each version from {SD_URL} is approved");
+        assert_eq!(lines.iter().filter(|l| **l == want).count(), 1, "{lines:?}");
+    }
+
+    /// A reader of the answer whose one line source records the stop (after the first stop check of the reader), then
+    /// blocks until the test drops the sender of `hold` (3 s at most), then gives `y`.
+    fn stopping_reader(flag: &Arc<AtomicBool>, hold: mpsc::Receiver<()>) -> StopAwareStdin {
+        let (f, s) = (flag.clone(), flag.clone());
+        let mut hold = Some(hold);
+        let lines = move || -> LineSource {
+            let (f, hold) = (f.clone(), hold.take().expect("one line"));
+            Box::new(move || {
+                f.store(true, Ordering::SeqCst);
+                let _ = hold.recv_timeout(Duration::from_secs(3));
+                Ok("y\n".to_string())
+            })
+        };
+        StopAwareStdin::new(Box::new(lines), Box::new(move || s.load(Ordering::SeqCst)))
+    }
+
+    #[test] // review M1, PS§10 item 7: a stop recorded while the answer is read ends the read; no line, no row
+    fn launch_approval_stop_during_the_read_gives_the_end_of_the_input() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (keep, hold) = mpsc::channel::<()>();
+        let mut out = [0u8; 8];
+        assert_eq!(stopping_reader(&flag, hold).read(&mut out).unwrap(), 0);
+        assert!(flag.load(Ordering::SeqCst));
+
+        let (c, _t) = ctx(false, false);
+        default_stored(&c, "A.\n");
+        std::fs::create_dir_all(c.paths.config_file.parent().unwrap()).unwrap();
+        std::fs::write(&c.paths.config_file, "").unwrap();
+        let cfg = load_with_builtin(&LoadContext { paths: c.paths.clone(), repo: None, team: None }, builtin_act101()).unwrap();
+        let flag2 = Arc::new(AtomicBool::new(false));
+        let (keep2, hold2) = mpsc::channel::<()>();
+        let s = flag2.clone();
+        let io = AnswerIo {
+            input: Box::new(std::io::BufReader::new(stopping_reader(&flag2, hold2))),
+            prompt: Box::new(std::io::sink()),
+            stop: Box::new(move || s.load(Ordering::SeqCst)),
+        };
+        let ask = launch_callback(c.paths.clone(), io);
+        let id = PluginId { marketplace: "act101".into(), plugin: "structured-dialog".into() };
+        let lines = ask(&[id], &selection(&cfg, None));
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(flag2.load(Ordering::SeqCst), "the answer was read");
+        assert!(!c.paths.approvals_file.exists());
+        drop((keep, keep2));
     }
 }

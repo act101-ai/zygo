@@ -1,4 +1,5 @@
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::SystemTime;
 use zygo_core::exit::ExitCode;
@@ -520,16 +521,40 @@ fn slash(verb: &str, args: &str) -> anyhow::Result<String> {
     run_verb(verb, args.split_whitespace().map(str::to_owned).collect(), true)
 }
 
+/// The process's terminal (`ZYGO_TEST_ASSUME_TTY=1` counts it as a terminal under `test-hooks`): the update check and
+/// the approval question (PS§6.11) read its state.
+pub(crate) fn terminal() -> update::Terminal {
+    #[cfg(feature = "test-hooks")]
+    let assume_tty = std::env::var_os("ZYGO_TEST_ASSUME_TTY").is_some_and(|v| v == "1");
+    #[cfg(not(feature = "test-hooks"))]
+    let assume_tty = false;
+    update::Terminal::new(assume_tty)
+}
+
+/// PS§6.11: a launch asks the approval question only when stdin and stderr are a terminal (`tty`), `args` hold no
+/// `-p` and no `--print`, and neither `ZYGO_SESSION` nor `ZYGO_WORKSPACE` is set (any value, an empty one too).
+pub fn interactive_launch(args: &[String], env: &dyn Fn(&str) -> Option<OsString>, tty: bool) -> bool {
+    tty && !args.iter().any(|a| a == "-p" || a == "--print") && env("ZYGO_SESSION").is_none() && env("ZYGO_WORKSPACE").is_none()
+}
+
+/// PS§6.11: the approval callback of a launch; `None` for a launch that is not interactive, and then `io` is not
+/// called (no stream is made, no byte is read or written).
+pub fn approval_callback(
+    args: &[String],
+    env: &dyn Fn(&str) -> Option<OsString>,
+    tty: bool,
+    paths: Paths,
+    io: impl FnOnce() -> plugins::AnswerIo,
+) -> Option<zygo_launch::ApprovalCallback> {
+    interactive_launch(args, env, tty).then(|| plugins::launch_callback(paths, io()))
+}
+
 /// The update check before an agent launch (auto-update design), with the process's own environment, binary and
 /// terminal. `rest` holds the arguments passed to the agent. `Some(code)`: exit with `code` and do not launch.
 /// A user config that does not load gives no check: the launch reports the error.
 fn start_check(rest: &[String]) -> Option<i32> {
     let env = |k: &str| std::env::var_os(k);
-    #[cfg(feature = "test-hooks")]
-    let assume_tty = env("ZYGO_TEST_ASSUME_TTY").is_some_and(|v| v == "1");
-    #[cfg(not(feature = "test-hooks"))]
-    let assume_tty = false;
-    let mut io = update::Terminal::new(assume_tty);
+    let mut io = terminal();
     let paths = Paths::from_env();
     // `[update]` comes from user config only: no repository and no team layer.
     let cfg = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).ok()?.config;
