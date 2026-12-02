@@ -122,7 +122,10 @@ pub fn responses_compact_tool(client: &ClientSpec, namespace: Option<&str>, name
         Some(ns) => Cow::Owned(flat_name(ns, name)),
         None => Cow::Borrowed(name),
     };
-    name.strip_suffix("__compact").and_then(|ns| ns.strip_prefix("mcp__")).is_some_and(|s| s.ends_with("zygo"))
+    name.strip_suffix(tools::COMPACT)
+        .and_then(|n| n.strip_suffix("__"))
+        .and_then(|ns| ns.strip_prefix("mcp__"))
+        .is_some_and(|s| s.ends_with(tools::SERVER))
 }
 
 /// The compact tool in a tool name of the model's answer to a request on `route`, read as Messages lines: on the
@@ -454,5 +457,42 @@ mod tests {
             assert_eq!((w.view().soft_context_window, context_window(&w.view())), (r.soft_context_window, context_window(&r)), "{}", r.id);
         }
         assert_eq!(agent_window(&RequestWindows::of(&row("claude-t-1", None, 200_000), 200_000).view()), 200_000);
+    }
+
+    /// The string literals of `src`, outside comments; char literals are skipped (FM§13 item 11).
+    fn string_literals(src: &str) -> Vec<String> {
+        let (b, mut i, mut out) = (src.as_bytes(), 0, Vec::new());
+        while i < b.len() {
+            match b[i] {
+                b'/' if b.get(i + 1) == Some(&b'/') => i = src[i..].find('\n').map_or(b.len(), |n| i + n),
+                b'/' if b.get(i + 1) == Some(&b'*') => i = src[i + 2..].find("*/").map_or(b.len(), |n| i + 2 + n + 2),
+                b'\'' if b.get(i + 1) == Some(&b'\\') => i = src[i + 2..].find('\'').map_or(b.len(), |n| i + 2 + n + 1),
+                b'\'' if b.get(i + 2) == Some(&b'\'') => i += 3,
+                b'"' => {
+                    let mut s = String::new();
+                    i += 1;
+                    while i < b.len() && b[i] != b'"' {
+                        let n = if b[i] == b'\\' { 2 } else { 1 };
+                        s.push_str(&src[i..(i + n).min(b.len())]);
+                        i += n;
+                    }
+                    out.push(s);
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn window_names_the_tool_by_its_constant() {
+        // FM§13 item 11: outside this module, no literal is the `compact` tool; the parse reads `tools::COMPACT`
+        let src = include_str!("window.rs");
+        let code = &src[..src.rfind(concat!("#[cfg", "(test)]")).expect("the test module")];
+        let lits = string_literals(code);
+        assert!(lits.iter().any(|l| l == "usage"), "the scan finds the literals of the file");
+        let bad: Vec<_> = lits.iter().filter(|l| *l == tools::COMPACT || l.ends_with(&format!("__{}", tools::COMPACT))).collect();
+        assert!(bad.is_empty(), "{bad:?}");
     }
 }
