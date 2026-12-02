@@ -6,9 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| WS-5 | A workspace with a slice: own socket, checks before a write, server start through `systemd-run` | OC-8 | TODO | judgment | P5-43 |
-| SL-3 | Settings path: the `statusline` object in user config, `view.json` and `overrides.json`; the key `line2` | OC-8 | TODO | judgment | P5-2 |
-| SL-12 | MCP tool `plan_status` as a module contribution; the `status` event of the `work` hook; the Claude Code matcher | SL-11, FM-28, FM-5, FM-23, OC-8 | TODO | judgment | P5-7 |
 | WS-6 | The cgroup check of a workspace with a slice: after the start, and at each `up` on a live session | WS-5 | TODO | judgment | P5-43 |
 | SL-4 | Premise PS2: the row count changes between refreshes; the live script part; the latch only on "false" | UP-5, SL-3 | TODO | implementation | P5-2 |
 | FM-24 | Module `workspace`: hook, verbs, doctor checks and config checks leave `base` | SL-12 | TODO | implementation | P5-28 |
