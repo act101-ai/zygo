@@ -142,3 +142,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - FM-10: a node that adds a plugin call of a `NOT_CALLED` hook (`token`, `statusline`, `prompt`) makes the `opencode_hook_lists_…` tests fail; it must move the hook to `CALLED` in `crates/zygo-launch/src/client/opencode/mod.rs` and add that file to its Files line (D58 n).
 - SL-2 for the SL-PS2 live run: the `ZYGO_TEST_LINE2` seam is fixed for a whole session, so it cannot switch line 2 on and off between refreshes, as the live PS2 run needs. Give that run its own seam (D59 bb).
 - SL-2: the HC spec text at `docs/specs/2026-11-30-host-contract-design.md:477-481` still lists the status-line style sites that SL-2 removes. Correct it (D59 cc).
+- FM-23 for SL-8: SL-8 adds the doctor check `preview` after `icons` in the `statusline` module, but its Files line lacks `crates/zygo-core/src/module/statusline.rs` and `crates/zygo-core/src/module/order.rs` (D60 c).
