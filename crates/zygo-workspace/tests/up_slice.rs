@@ -3,7 +3,7 @@
 //!
 //! CI tests (WS-C4, WS§10): a stand-in tmux script and a stand-in `systemd-run` script; no `PrivateServer`, no tmux
 //! server, no sleep and no clock. The tmux stand-in is the build stand-in of WS-2 (`tests/up.rs`, WS-2 plan D-e) with
-//! one change: `#{socket_path}` prints the `-S` value of the call. The `systemd-run` stand-in records its argument list
+//! two changes: `#{socket_path}` prints the `-S` value of the call, and `new-session` writes its environment. The `systemd-run` stand-in records its argument list
 //! and its environment, drops its options up to `--` and runs the rest. Every test takes `serial()`, so no test writes
 //! a script while another test forks (ETXTBSY).
 #![cfg(unix)]
@@ -95,8 +95,8 @@ fn folder(p: &Path, mode: u32) -> PathBuf {
 }
 
 /// The build stand-in of WS-2 (`tests/up.rs` `BUILD_BODY`): a tmux with no server that answers each call of a full
-/// `up`. One change: `#{socket_path}` prints the `-S` value of the call (`@D/sock/s` when the call has none), so step
-/// 9 stores the socket that it asked.
+/// `up`. Two changes: `#{socket_path}` prints the `-S` value of the call (`@D/sock/s` when the call has none), so
+/// step 9 stores the socket that it asked; `new-session` writes its environment to `@D/tmux.env`.
 const BUILD_BODY: &str = r##"d='@D'
 printf '%s\036' "$*" >> "$d/tmux.log"
 gone() { echo 'no server running on /tmp/zygo-none/s' >&2; exit 1; }
@@ -122,7 +122,7 @@ for a in "$@"; do
 done
 if [ "$sub" = new-session ]; then s=$name; else s=${tgt#=}; s=${s%%:*}; fi
 case "$sub" in
-  new-session) printf '%s' "$id" > "$d/ws-$s"; : > "$d/up-$s"; echo 0 ;;
+  new-session) env > "$d/tmux.env"; printf '%s' "$id" > "$d/ws-$s"; : > "$d/up-$s"; echo 0 ;;
   has-session) [ -f "$d/up-$s" ] || gone ;;
   show-options) [ -f "$d/up-$s" ] || gone; cat "$d/ws-$s" ;;
   display-message)
@@ -719,7 +719,10 @@ fn slice_start_failed_start_of_another_owner_prints_the_slice_line() {
 #[test] // item 15: with no slice there is no wrapper, also when `systemd-run` is found; tmux gets the arguments of today
 fn slice_start_no_slice_has_no_wrapper() {
     let _g = serial();
-    let f = fx(None);
+    let mut f = fx(None);
+    // WS§6.3 item 6: `TMUX` and `TMUX_PANE` are removed only from a start through the wrapper.
+    f.o.vars.insert("TMUX".into(), "/nonexistent/zygo-ws5/s,1,0".into());
+    f.o.vars.insert("TMUX_PANE".into(), "%3".into());
     let (code, _, err) = f.run();
     assert_eq!(code, 0, "{err}");
     assert!(f.sr_log().is_empty());
@@ -730,6 +733,10 @@ fn slice_start_no_slice_has_no_wrapper() {
     let ws = f.state();
     assert_eq!(ws.slice, None);
     assert_eq!(ws.tmux_socket, Some(f.bt().join("sock/s")));
+    let env = fs::read_to_string(f.bt().join("tmux.env")).unwrap();
+    let env: Vec<&str> = env.lines().collect();
+    assert!(env.contains(&"TMUX=/nonexistent/zygo-ws5/s,1,0"), "{env:?}");
+    assert!(env.contains(&"TMUX_PANE=%3"), "{env:?}");
 }
 
 #[test] // WS§6.3 item 6: only `new_session` goes through the wrapper; each other call starts the tmux program

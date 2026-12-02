@@ -1339,7 +1339,6 @@ pub fn direct_name_clash(_store: &Store, ws: &Workspace, names: &[String]) -> Op
     })
 }
 
-/// The plan-time checks of D31.
 /// WS§6.3 item 3: the longest own socket path, in bytes.
 const OWN_SOCKET_MAX: usize = 100;
 
@@ -1392,6 +1391,7 @@ fn slice_checks(opts: &UpOpts, name: &str, id: &str, plan: &Plan) -> Result<Opti
     Ok(Some(Slice { name: slice.clone(), wrapper: start_wrapper(systemd_run, slice), socket }))
 }
 
+/// The plan-time checks of D31.
 fn check_plan(plan: &Plan) -> Result<(), Exit> {
     for (w, idx) in plan.windows.iter().zip(&plan.indexes) {
         if let Some(n) = &w.name

@@ -1,7 +1,7 @@
 //! `zygo up [<name>] [--loadout <l>] [--reset] [--no-attach] [--all]` (W§12, W§8).
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use zygo_config::{Config, Layer, LoadContext, Merged};
 use zygo_core::paths::Paths;
@@ -157,7 +157,7 @@ fn opts(a: &UpArgs, cwd: PathBuf, zygo: PathBuf, paths: Paths, config: Config, e
 /// search when the platform is not Linux.
 #[cfg(target_os = "linux")]
 pub fn find_systemd_run() -> Option<PathBuf> {
-    find_in(std::env::var_os("PATH").as_deref())
+    find_in(std::env::var_os("PATH").as_deref(), &std::env::current_dir().unwrap_or_default())
 }
 
 /// Not Linux: no `systemd-run`, and no search.
@@ -166,12 +166,12 @@ pub fn find_systemd_run() -> Option<PathBuf> {
     None
 }
 
-/// The first `systemd-run` in the absolute entries of the search path `path` (the test seam of
-/// [`find_systemd_run`]).
+/// The first `systemd-run` in the absolute entries of the search path `path`; `cwd` is the current folder, against
+/// which a relative entry would resolve (the test seam of [`find_systemd_run`]).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn find_in(path: Option<&OsStr>) -> Option<PathBuf> {
+fn find_in(path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
     let entries = super::doctor::absolute_entries(path)?;
-    which::which_in("systemd-run", Some(entries), std::env::current_dir().unwrap_or_default()).ok()
+    which::which_in("systemd-run", Some(entries), cwd).ok()
 }
 
 #[cfg(test)]
@@ -458,28 +458,28 @@ mod systemd_run_tests {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         put(b.path());
         let path = std::env::join_paths([a.path(), b.path()]).unwrap();
-        let found = find_in(Some(&path)).map(|p| p.canonicalize().unwrap());
+        let found = find_in(Some(&path), a.path()).map(|p| p.canonicalize().unwrap());
         assert_eq!(found, Some(b.path().join("systemd-run").canonicalize().unwrap()));
         #[cfg(not(target_os = "linux"))]
         assert_eq!(super::find_systemd_run(), None);
     }
 
-    /// A relative or empty entry of `PATH` is not searched (it would resolve inside the current folder).
+    /// A relative or empty entry of `PATH` is not searched: with the folder that holds `systemd-run` as the current
+    /// folder, the entries `.` and `""` would find it.
     #[test]
     fn systemd_run_skips_relative_path_entries() {
         let a = tempfile::tempdir().unwrap();
         put(a.path());
-        let rel = Path::new(".").join(a.path().file_name().unwrap());
-        assert_eq!(find_in(Some(rel.as_os_str())), None);
-        assert_eq!(find_in(Some(OsStr::new(""))), None);
-        assert_eq!(find_in(None), None);
+        assert_eq!(find_in(Some(OsStr::new(".")), a.path()), None);
+        assert_eq!(find_in(Some(OsStr::new("")), a.path()), None);
+        assert_eq!(find_in(None, a.path()), None);
     }
 
     #[test]
     fn systemd_run_none_when_no_entry_has_it() {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let path = std::env::join_paths([a.path(), b.path()]).unwrap();
-        assert_eq!(find_in(Some(&path)), None);
+        assert_eq!(find_in(Some(&path), a.path()), None);
     }
 
     /// D62 (l): `runtime_dir` is `XDG_RUNTIME_DIR` as given (an empty value too, which `up` refuses as relative);
