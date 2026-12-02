@@ -91,6 +91,10 @@ capability = "A-22"
 url = "https://opencode.ai/docs/cli/"
 
 [[cell]]
+capability = "A-23"
+url = "https://opencode.ai/docs/plugins/"
+
+[[cell]]
 capability = "WA-1"
 url = "https://opencode.ai/docs/cli/"
 
@@ -462,6 +466,11 @@ evidence = ["premise:docs/premises.md#PU2", "test:crates/zygo-core/tests/client.
 criterion = "A-22.3"
 status = "met"
 evidence = ["premise:docs/premises.md#PU2", "test:crates/zygo-config/tests/update_clients.rs::upclients_default_flag_is_not_the_fact_for_each_client", "test:crates/zygo-config/tests/update_clients.rs::upclients_announce_true_with_no_release_source_is_a_config_check_error", "test:crates/zygo/tests/update.rs::client_update_line_a_client_with_no_release_source_gives_none"]
+
+[[grade]]
+criterion = "A-23.1"
+status = "not-met"
+reason = "zygo has no prompt hook for OpenCode (base spec 17.1)"
 
 [[grade]]
 criterion = "WA-1.1"

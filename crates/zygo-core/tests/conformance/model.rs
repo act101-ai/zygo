@@ -1,11 +1,11 @@
-//! The conformance input model (K§6.2.1, K§6.2.3) and check items 1-9 (K§6.2.5).
+//! The conformance input model (K§6.2.1, K§6.2.3), check items 1-9 (K§6.2.5) and item 12 (FM§6.14).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Deserialize;
-use zygo_core::module::{Clients, Gate, Module, ToolDecl};
+use zygo_core::module::{Clients, Gate, Module, ModuleSpec, ToolDecl};
 use zygo_core::{Agent, ClientSpec};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1406,4 +1406,50 @@ pub fn listed_faults(reg: &Registry, grades: &[GradeFile], listings: &[Listing])
         }
     }
     faults
+}
+
+/// One declaration that names the capability that grades its client support (FM§6.14).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeclCap {
+    /// `hook`, `verb`, `segment`, `sentence` or `guard`.
+    pub kind: &'static str,
+    pub module: &'static str,
+    pub name: &'static str,
+    pub capability: &'static str,
+}
+
+/// The declarations of `spec` that name a capability: hooks, verbs, segments, sentences, guards, in that order.
+/// Every field is named, so a new kind does not compile here until it is read. A tool names a criterion (`listed`,
+/// item 11); a doctor check, a config check and a metric name nothing. A new field of an existing declaration type is
+/// not seen here.
+pub fn decl_caps(spec: &ModuleSpec) -> Vec<DeclCap> {
+    let ModuleSpec { id, toggle: _, gate: _, tools: _, hooks, verbs, segments, sentences, doctor_checks: _, config_checks: _, guards, metrics: _ } =
+        spec;
+    let one = |kind: &'static str, name: &'static str, capability: &'static str| DeclCap { kind, module: id, name, capability };
+    let mut out = Vec::new();
+    out.extend(hooks.iter().map(|d| one("hook", d.name, d.capability)));
+    out.extend(verbs.iter().map(|d| one("verb", d.name, d.capability)));
+    out.extend(segments.iter().map(|d| one("segment", d.name, d.capability)));
+    out.extend(sentences.iter().map(|d| one("sentence", d.name, d.capability)));
+    out.extend(guards.iter().map(|d| one("guard", d.name, d.capability)));
+    out
+}
+
+/// `decl_caps` of each module of `Module::ALL`, in that order.
+pub fn declared_caps() -> Vec<DeclCap> {
+    Module::ALL.iter().flat_map(|m| decl_caps(m.spec())).collect()
+}
+
+/// Item 12 (FM§6.14): each `capability` is a capability id of the registry (not a criterion id). It reads no grade:
+/// no check compares a hook, a verb, a sentence, a guard or a segment with a grade.
+pub fn capability_faults(reg: &Registry, decls: &[DeclCap]) -> Vec<Fault> {
+    let ids: BTreeSet<&str> = reg.capability.iter().map(|c| c.id.as_str()).collect();
+    decls
+        .iter()
+        .filter(|d| !ids.contains(d.capability))
+        .map(|d| Fault {
+            item: 12,
+            text: format!("{} `{}` of module `{}`: capability `{}` is not a capability id of the registry", d.kind, d.name, d.module, d.capability),
+        })
+        .collect()
 }

@@ -1,11 +1,11 @@
 //! The declaration types of the module registry (feature modules design FM§6.2, FM§6.7 to FM§6.10, FM§6.14): the
 //! `before` of each tool, the four order lists, the owner, the gate and the `capability` of each sentence and each
-//! guard, the `listed` of each tool, the `capability` of each hook and each verb, and the faults of `spec_faults` for a
-//! `before` and for a check gate (acceptance items 3 and 23).
+//! guard, the `listed` of each tool, the `capability` of each hook, each verb and each segment, and the faults of
+//! `spec_faults` for a `before` and for a check gate (acceptance items 3 and 23).
 
 use zygo_core::module::{
-    declared, gate_of, order, owner, spec_faults, tool_decl, Clients, Contribution, Decl, Gate, GuardDecl, HookCall, HookDecl, Listed, Module,
-    ModuleSpec, Need, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN,
+    declared, gate_of, order, owner, segments, spec_faults, tool_decl, Clients, Contribution, Decl, Gate, GuardDecl, HookCall, HookDecl, Listed,
+    Module, ModuleSpec, Need, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN,
 };
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::ClientSpec;
@@ -312,6 +312,17 @@ fn decl_verb_capability_is_a_23() {
     assert_eq!(verbs.len(), declared(Contribution::Verb).len());
     for v in verbs {
         assert_eq!(v.capability, "A-23", "capability of verb {}", v.name);
+    }
+}
+
+#[test]
+fn decl_segment_capability_is_a_9() {
+    // FM§6.14: each segment is graded by A-9.
+    let segs = segments();
+    assert!(!segs.is_empty());
+    assert_eq!(segs.len(), declared(Contribution::Segment).len());
+    for (_, d) in segs {
+        assert_eq!(d.capability, "A-9", "capability of segment {}", d.name);
     }
 }
 

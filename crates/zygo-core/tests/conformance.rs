@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 
 use derive::{Bar, Cell, Counts, Grade, Scores, Unmet};
 use model::*;
-use zygo_core::module::{declared, Clients, Contribution, Gate, ToolDecl, OPEN};
+use zygo_core::module::{
+    declared, Clients, Contribution, Gate, GuardDecl, HookDecl, Line, ModuleSpec, SegDecl, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN,
+};
 use zygo_core::{Agent, ClientSpec};
 
 fn fx() -> PathBuf {
@@ -1148,6 +1150,130 @@ fn check_listed_client_without_grade_file_fails() {
     assert_eq!(want.len(), declared(Contribution::Tool).len());
     assert_eq!(faults.iter().map(|f| f.text.clone()).collect::<Vec<_>>(), want, "{}", shown(&faults));
     assert!(faults.iter().all(|f| f.item == 11));
+}
+
+/// Item 12 (FM§6.14): the `capability` of each hook, verb, segment, sentence and guard is a capability id of the
+/// registry, and the `listed` of each tool is a criterion id of the registry (the FM-7 check, item 11).
+#[test]
+fn check_each_declared_capability_is_in_the_registry() {
+    let (reg, grades) = listed_inputs();
+    let decls = declared_caps();
+    let kinds = [Contribution::Hook, Contribution::Verb, Contribution::Segment, Contribution::Sentence, Contribution::Guard];
+    assert_eq!(decls.len(), kinds.iter().map(|k| declared(*k).len()).sum::<usize>());
+    let faults = capability_faults(&reg, &decls);
+    assert!(faults.is_empty(), "{}", shown(&faults));
+    let listed = listed_faults(&reg, &grades, &tool_listings());
+    let bad: Vec<&Fault> = listed.iter().filter(|f| f.text.contains("is not a criterion id of the registry")).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// A planted module with one declaration of each kind that names a capability, each with an id outside the registry.
+static PLANT: ModuleSpec = ModuleSpec {
+    id: "planted",
+    toggle: Toggle::Always,
+    gate: OPEN,
+    tools: &[],
+    hooks: &[HookDecl { name: "planted-hook", gate: OPEN, reads_stdin: false, deadline: None, capability: "A-99" }],
+    verbs: &[VerbDecl { name: "planted-verb", gate: OPEN, capability: "A-98" }],
+    segments: &[SegDecl { name: "planted-seg", gate: OPEN, line: Line::One, pinned: false, slots: &[], capability: "A-97" }],
+    sentences: &[SentenceDecl { name: "planted-sentence", gate: OPEN, capability: "A-96" }],
+    doctor_checks: &[],
+    config_checks: &[],
+    guards: &[GuardDecl { name: "planted-guard", gate: OPEN, capability: "WA-99" }],
+    metrics: &[],
+};
+
+/// The planted module with a bad id on the hook only.
+static PLANT_HOOK: ModuleSpec = ModuleSpec {
+    hooks: &[HookDecl { name: "planted-hook", gate: OPEN, reads_stdin: false, deadline: None, capability: "A-99" }],
+    verbs: &[VerbDecl { name: "planted-verb", gate: OPEN, capability: "A-23" }],
+    segments: &[SegDecl { name: "planted-seg", gate: OPEN, line: Line::One, pinned: false, slots: &[], capability: "A-9" }],
+    sentences: &[SentenceDecl { name: "planted-sentence", gate: OPEN, capability: "A-8" }],
+    guards: &[GuardDecl { name: "planted-guard", gate: OPEN, capability: "A-19" }],
+    ..PLANT
+};
+
+/// Item 31: a planted `capability` id that is not in the registry fails the check and names the declaration.
+#[test]
+fn check_capability_planted_id_not_in_the_registry_fails() {
+    let (reg, _) = listed_inputs();
+    let faults = capability_faults(&reg, &decl_caps(&PLANT));
+    let texts: Vec<&str> = faults.iter().map(|f| f.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "hook `planted-hook` of module `planted`: capability `A-99` is not a capability id of the registry",
+            "verb `planted-verb` of module `planted`: capability `A-98` is not a capability id of the registry",
+            "segment `planted-seg` of module `planted`: capability `A-97` is not a capability id of the registry",
+            "sentence `planted-sentence` of module `planted`: capability `A-96` is not a capability id of the registry",
+            "guard `planted-guard` of module `planted`: capability `WA-99` is not a capability id of the registry",
+        ],
+        "{}",
+        shown(&faults)
+    );
+    assert!(faults.iter().all(|f| f.item == 12), "{}", shown(&faults));
+    let mut decls = declared_caps();
+    decls.extend(decl_caps(&PLANT_HOOK));
+    let faults = capability_faults(&reg, &decls);
+    assert_eq!(faults.len(), 1, "{}", shown(&faults));
+    assert_eq!(faults[0].item, 12);
+    assert!(faults[0].text.starts_with("hook `planted-hook` of module `planted`: "), "{}", faults[0].text);
+}
+
+/// The planted module with one segment that names a criterion id, not a capability id.
+static PLANT_CRITERION: ModuleSpec = ModuleSpec {
+    hooks: &[],
+    verbs: &[],
+    segments: &[SegDecl { name: "planted-seg", gate: OPEN, line: Line::One, pinned: false, slots: &[], capability: "A-9.1" }],
+    sentences: &[],
+    guards: &[],
+    ..PLANT
+};
+
+/// A capability is graded by its id, not by one criterion: a criterion id is refused (FM§6.14, D95 R7).
+#[test]
+fn check_capability_criterion_id_is_refused() {
+    let (reg, _) = listed_inputs();
+    let faults = capability_faults(&reg, &decl_caps(&PLANT_CRITERION));
+    assert_eq!(faults.len(), 1, "{}", shown(&faults));
+    assert_eq!(faults[0].item, 12);
+    for want in ["`planted-seg`", "`A-9.1`"] {
+        assert!(faults[0].text.contains(want), "{want}: {}", faults[0].text);
+    }
+}
+
+/// FM§6.14, FM§13 item 30: A-23 "Slash verbs" follows A-22 with the texts of FM§6.14 and the one criterion A-23.1.
+/// Claude Code is `met` with the slash test of FM§6.14 and with two slash tests that count (K§6.2.3); OpenCode is
+/// `not-met` with the reason of FM§6.14.
+#[test]
+fn check_capability_a_23_has_the_fm_6_14_text_and_grades() {
+    const SLASH: &str = "test:crates/zygo/tests/slash_parity.rs::";
+    let (reg, grades) = listed_inputs();
+    let at = reg.capability.iter().position(|c| c.id == "A-23").expect("A-23");
+    assert_eq!(reg.capability[at - 1].id, "A-22");
+    let a23 = &reg.capability[at];
+    assert_eq!(a23.name, "Slash verbs");
+    assert_eq!(a23.tier, Tier::Extra);
+    assert_eq!(a23.standard, "A typed `/zygo:<verb>` line runs the verb (§17.1).");
+    let ids: Vec<&str> = a23.criterion.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids, ["A-23.1"]);
+    assert_eq!(a23.criterion[0].text, "A typed `/zygo:<verb>` line runs the verb, and the line does not reach the model.");
+    let sub: Vec<GradeFile> =
+        grades.iter().map(|g| GradeFile { grade: g.grade.iter().filter(|e| e.criterion == "A-23.1").cloned().collect(), ..g.clone() }).collect();
+    let cc = grade_of(&sub, "claude-code", "A-23.1");
+    assert_eq!(cc.status, Status::Met);
+    let spec_test = format!("{SLASH}slash_and_cli_same_reply_and_effect_for_every_verb");
+    assert!(cc.evidence.contains(&spec_test), "{:?}", cc.evidence);
+    let resolved = resolve(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &sub);
+    let r = resolved.get("claude-code", "A-23.1").expect("claude-code: A-23.1");
+    assert!(r.evidence.iter().any(|e| e.result.is_ok()), "{:?}", r.evidence);
+    for name in ["slverb_slash_and_cli_same_reply_and_files", "lead_edit_slash_form_only"] {
+        let text = format!("{SLASH}{name}");
+        let e = r.evidence.iter().find(|e| e.text == text).unwrap_or_else(|| panic!("no {text}"));
+        assert!(e.result.is_ok(), "{text}: {:?}", e.result);
+    }
+    let oc = grade_of(&sub, "opencode", "A-23.1");
+    assert_eq!((oc.status, oc.reason.as_deref()), (Status::NotMet, Some("zygo has no prompt hook for OpenCode (base spec 17.1)")));
 }
 
 #[test]

@@ -253,6 +253,14 @@
           "missing": [],
           "na": []
         },
+        "A-23": {
+          "tier": "extra",
+          "grade": "full",
+          "value": 1.0,
+          "url": "https://code.claude.com/docs/en/hooks",
+          "missing": [],
+          "na": []
+        },
         "WA-4": {
           "tier": "extra",
           "grade": "full",
@@ -280,20 +288,20 @@
           "applicable": 44
         },
         "extra": {
-          "full": 4,
+          "full": 5,
           "partial": 1,
           "none": 0,
           "na": 0,
-          "met": 18,
-          "applicable": 19
+          "met": 19,
+          "applicable": 20
         },
         "total": {
-          "full": 22,
+          "full": 23,
           "partial": 4,
           "none": 0,
           "na": 0,
-          "met": 78,
-          "applicable": 83
+          "met": 79,
+          "applicable": 84
         },
         "bar": {
           "verdict": "meets bar",
@@ -664,6 +672,20 @@
           "missing": [],
           "na": []
         },
+        "A-23": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://opencode.ai/docs/plugins/",
+          "missing": [
+            {
+              "criterion": "A-23.1",
+              "text": "A typed `/zygo:<verb>` line runs the verb, and the line does not reach the model.",
+              "reason": "zygo has no prompt hook for OpenCode (base spec 17.1)"
+            }
+          ],
+          "na": []
+        },
         "WA-4": {
           "tier": "extra",
           "grade": "full",
@@ -693,18 +715,18 @@
         "extra": {
           "full": 3,
           "partial": 1,
-          "none": 1,
+          "none": 2,
           "na": 0,
           "met": 15,
-          "applicable": 18
+          "applicable": 19
         },
         "total": {
           "full": 16,
           "partial": 9,
-          "none": 1,
+          "none": 2,
           "na": 0,
           "met": 64,
-          "applicable": 81
+          "applicable": 82
         },
         "bar": {
           "verdict": "meets bar",
@@ -716,10 +738,10 @@
         "release": "supported"
       },
       "score": {
-        "total": 87,
+        "total": 84,
         "core": 96,
         "standard": 76,
-        "extra": 78
+        "extra": 65
       }
     }
   ]

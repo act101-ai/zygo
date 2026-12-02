@@ -91,6 +91,10 @@ capability = "A-22"
 url = "https://code.claude.com/docs/en/statusline"
 
 [[cell]]
+capability = "A-23"
+url = "https://code.claude.com/docs/en/hooks"
+
+[[cell]]
 capability = "WA-1"
 url = "https://code.claude.com/docs/en/cli-reference"
 
@@ -457,6 +461,11 @@ evidence = ["premise:docs/premises.md#PU1", "test:crates/zygo-core/tests/client.
 criterion = "A-22.3"
 status = "met"
 evidence = ["premise:docs/premises.md#PU1", "test:crates/zygo-config/tests/update_clients.rs::upclients_default_flag_is_not_the_fact_for_each_client", "test:crates/zygo-hooks/tests/statusline_data.rs::client_update_data_flag_off_gives_nothing", "test:crates/zygo/src/cmd/status.rs::client_update_zygo_status_prints_the_line_with_the_flag_on_only"]
+
+[[grade]]
+criterion = "A-23.1"
+status = "met"
+evidence = ["test:crates/zygo/tests/slash_parity.rs::slash_and_cli_same_reply_and_effect_for_every_verb", "test:crates/zygo/tests/slash_parity.rs::slverb_slash_and_cli_same_reply_and_files", "test:crates/zygo/tests/slash_parity.rs::lead_edit_slash_form_only"]
 
 [[grade]]
 criterion = "WA-1.1"
