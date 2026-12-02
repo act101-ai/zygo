@@ -564,8 +564,10 @@ fn skips_sweep(c: &Cmd) -> bool {
 /// Entry point of the binary; returns the process exit code.
 pub fn run() -> i32 {
     set_slash_dispatch(slash);
-    let cli = match cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map_err(|e| e.format(&mut cli_command()))) {
-        Ok(cli) => cli,
+    let parsed =
+        cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map(|cli| (cli, m)).map_err(|e| e.format(&mut cli_command())));
+    let (cli, matches) = match parsed {
+        Ok(parsed) => parsed,
         Err(e) => {
             use clap::error::ErrorKind;
             let is_hook = std::env::args_os().nth(1).is_some_and(|a| a == "hook");
@@ -580,12 +582,6 @@ pub fn run() -> i32 {
     // K§6.2.7: a refused `zygo <verb>` ends here, before any sweep (its file deletes) and any other step.
     if let Some(code) = verb_gate(&cli.command) {
         return code;
-    }
-    // Lead quick-edit design L§6.11: the shell form is refused in each place, before any sweep and any other step;
-    // only `/zygo:lead-edit reset` resets.
-    if let Cmd::LeadEdit { .. } = cli.command {
-        print_err(&format!("{}\n", lead_edit::SHELL_REFUSED));
-        return ExitCode::Usage as i32;
     }
     // §10.1 and its N71 note: results of ended sessions are swept at the next `zygo` command, except hooks,
     // `zygo mcp` (time-bounded; C6), `zygo ws` and `zygo mail sync --background` (AU71; mail sync design S§17).
@@ -603,7 +599,10 @@ pub fn run() -> i32 {
         Cmd::Mail(a) => return mail::run(a),
         c => c,
     };
-    let verb = match &command {
+    // FM§6.7: an arm only for a command that is not a verb and for the verbs with a shell path of their own (`down`,
+    // `ls`, `decision`; `mail` above). Each other verb is found by the name of the parsed subcommand; the shell form
+    // of `lead-edit` is refused in its handler (L§6.11).
+    match &command {
         Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| client::claude_code::run(l)),
         Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| client::opencode::run(a)),
         Cmd::Serve { .. } => return serve::run(),
@@ -620,25 +619,10 @@ pub fn run() -> i32 {
         Cmd::Attach(a) => return attach::run(a),
         Cmd::Loadout(a) => return loadout::run(a),
         Cmd::Decision { args } => return decision::run(args),
-        Cmd::Ws(_) => unreachable!("taken above"),
-        Cmd::Mail(_) => unreachable!("taken above"),
-        Cmd::LeadEdit { .. } => unreachable!("taken above"),
-        Cmd::Workspace(_) => "workspace",
-        Cmd::Status => "status",
-        Cmd::Compact { .. } => "compact",
-        Cmd::Profile { .. } => "profile",
-        Cmd::Work { .. } => "work",
-        Cmd::Usage { .. } => "usage",
-        Cmd::Marketplace { .. } => "marketplace",
-        Cmd::Plugins { .. } => "plugins",
-        Cmd::Help { .. } => "help",
-        Cmd::Results(_) => "results",
-        Cmd::Redaction(_) => "redaction",
-        Cmd::Guards(_) => "guards",
-        Cmd::Units(_) => "units",
-        Cmd::CompactTool(_) => "compact-tool",
-        Cmd::Statusline(_) => "statusline",
-    };
+        _ => {}
+    }
+    // `Cmd` is required, so clap always gives a name; an empty one would be `unknown verb`, not a panic.
+    let verb = matches.subcommand_name().unwrap_or_default();
     let raw: Vec<String> = std::env::args().skip(2).collect();
     finish(run_verb(verb, raw, false))
 }
