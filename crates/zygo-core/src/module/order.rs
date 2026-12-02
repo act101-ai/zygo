@@ -67,6 +67,7 @@ pub const CONFIG: &[&str] = &[
     "loadouts",
     "provider-flags",
     "redaction",
+    "update-clients",
 ];
 
 /// The default layout of status line 1, as groups (SL§6.1, SL§6.3). The optional segments `git`, `effort`, `mode` and

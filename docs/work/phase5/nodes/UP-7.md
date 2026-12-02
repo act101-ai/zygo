@@ -8,3 +8,55 @@
 **Premises:** the PU1 record of UP-5 and the PU2 record of UP-6, for each client: `announces_own_updates: true` → the fact is `true` and the flag is off by default; `announces_own_updates: false` → the fact is `false` and the flag is on by default; the row `PU<n>` of `docs/live-checks.md` with `not run:` → the fact is the expected value `true` of K§6.5.4. `release_source: <url> <field>` → the descriptor declares it; `release_source: none` → the descriptor declares no release source, and a flag that is on for that client is the `config check` error of K§6.5.4
 
 ## Plan
+Parent: 1da29047217cfae551ff17974054b9e3d6616385
+
+Plan `UP-7-plan.md`, lead decision D81 (a)-(m): each plan risk R1-R12 is the plan's recommendation. OpenCode declares no release source (PU2 `release_source: none`), so `[update.clients.opencode] announce = true` is a `config check` error (new `CONFIG_CHECKS` row `update-clients` of `base`, last in `order::CONFIG`) and no OpenCode GET happens. Claude Code declares `https://registry.npmjs.org/@anthropic-ai/claude-code/latest`, field `version` (PU1). A key of `[update.clients]` that is not a client id is a warning `unknown client`. The client GET sends `User-Agent: zygo`; the wire also has `Host` and the `Accept: */*` that reqwest always sends. Under `test-hooks`, `tick_client` requests only `http://127.0.0.1:` sources. The backlog lines of plan Step 5 (`:69` closes) are left to the lead: the brief forbids edits of `backlog.md`.
+
+Test edit with no checker offence (review round 1, L6): `crates/zygo-config/tests/config_layers.rs:1462`, the expected `UpdateConfig` gets the new field `clients` (`clients: BTreeMap::new()`); no literal and no rule change. It is noted here, not under `## Test logic edits`: the checker gives no offence for it, and an entry that matches no offence fails the check (`not found`).
+
+## Test logic edits
+
+- literals crates/zygo-config/tests/check_table.rs: +"[update.clients.opencode]\nannounce = true\n" x1, +"cfg.update" x1, +"update-clients" x2, +"update.clients.opencode.announce" x1, +"{FAULTS}{UPDATE_FAULT}" x1, +"{off}{FAULTS}{UPDATE_FAULT}" x1, +12 x1, -"{off}{FAULTS}" x1, -11 x1 — the new `CONFIG_CHECKS` row `update-clients` (K§6.5.4 "Release source", FM§6.9): its fault (a flag on for a client with no release source) joins the fault config as `UPDATE_FAULT`, its row joins `EXPECTED` (11 → 12) and the rule-block marks; `FAULTS` does not change
+- literals crates/zygo-core/tests/client.rs: +"../.." x1, +"CARGO_MANIFEST_DIR" x1, +"announces_own_updates:" x1, +"fixtures" x1, +"none" x1, +"release_source:" x1, +"update/summary.txt" x1, +"{} {}" x1, +"{}" x2, +"{}: no {key}" x1 — the new test `client_update_facts_match_the_pu_records`: each descriptor holds the fact and the release source of its PU record (UP-7 Acceptance); no test of today changes
+- literals crates/zygo-core/tests/module_decl.rs: +"update-clients" x1 — `order::CONFIG` gets the config check `update-clients` of `base` (K§6.5.4, FM§6.9)
+- literals crates/zygo-launch/src/update_check.rs: +"http://127.0.0.1:1/latest" x1, +"http://127.0.0.1:1@example.com/" x1, +"http://localhost:1/latest" x1, +"http://user@127.0.0.1:1/latest" x1, +"https://127.0.0.1:1/latest" x1, +"test-hooks" x1, +"{url}" x1 — review round 1 (L3): the new unit test `only_a_loopback_source_is_a_test_source` of the `test-hooks` source guard; no test of today changes
+- literals crates/zygo-launch/tests/update_check.rs: +"" x2, +"/latest" x1, +"1.0.0" x5, +"127.0.0.1:0" x1, +"200 OK" x1, +"302 Found" x1, +"7.7.7" x1, +"8.8.8" x2, +"9.9.9" x6, +"GET /latest HTTP/1.1" x1, +"HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n" x1, +"Location: /moved\r\n" x1, +"[update.clients.{id}]\nannounce = false\n" x1, +"[update.clients.{id}]\nannounce = true\n" x1, +"a" x16, +"accept: */*" x1, +"b" x4, +"host: {}" x1, +"http://" x1, +"http://127.0.0.1:{port}/latest" x1, +"http://localhost:1/latest" x1, +"not-a-version" x1, +"update check: a: failed: " x2, +"update-clients.json" x2, +"update.json" x1, +"user-agent: zygo" x1, +"version" x2, +"{\"version\": \"7.7.7\", \"pad\": \"" x1, +"{id}" x2, +"{lines:?}" x4, +"{{\"name\": \"x\", \"version\": \"{v}\"}}" x1, +-2 x2, +0 x6, +0u8 x1, +1 x12, +1024 x3, +2 x1, +3600 x2, +4 x1, +64 x2, +b"\"}" x1, +b"\r\n\r\n" x1, +b'x' x1 — the five new `client_` tests of item 48 and K§6.7 and their loopback source `Source` (any status and extra headers since review round 1); review round 1: `tick_all_makes_the_client_gets_of_the_check` (M1) and `client_redirect_is_a_failure_and_is_not_followed` (L2); the helper `check` gets `clients: Vec::new()`; no test of today changes
+- literals crates/zygo/src/cmd/member.rs: +"ZYGO_RELEASE_BASE" x1, +"[update.clients.{}]\nannounce = true\n" x1, +"http://127.0.0.1:1" x1 — the new unit test of the one call site: the check of a launch carries the client checks of the user config (K§6.5.4 "Check"); no test of today changes
+- fixture crates/zygo-launch/src/update_check.rs — the module of the client checks; the test `the_check_module_writes_nothing_to_the_terminal` reads its text (`include_str!`) and still finds no terminal sink
+
+## Test runs
+
+Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARGO_TARGET_DIR=/home/kagemartin/.cache/zygo-test-tmp/target-OC-10`. Each command ran one time. "Longest single test": the test binary's `finished in` time, an upper bound of each test in it.
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| Build (not a test run): `cargo build --tests --locked -p zygo-core -p zygo-config -p zygo-launch -p zygo`, before any edit | ok | 4 min 44 s | — |
+| R-a `cargo test --locked -p zygo-core --test client client_update_facts` | red: compile error E0609 (no field `announces_own_updates`, `release_source`) | 4.7 s | — |
+| R-b `cargo test --locked -p zygo-config --test update_clients` | red: compile error E0425 (no `announce_client_updates`) | 41.1 s (dependency rebuild) | — |
+| R-c `cargo test --locked -p zygo-launch --test update_check client_` | red: compile error E0432, E0560 (no `client_checks`, `tick_client`, `ClientCheck`, `Check.clients`) | 35.5 s | — |
+| Build (not a test run): `cargo build --tests --locked --quiet -p zygo-core -p zygo-config -p zygo-launch -p zygo`, after the code | ok, no warning | 3 min 14 s | — |
+| C1 `cargo test --locked --no-fail-fast -p zygo-launch -p zygo-config -p zygo-core --test update_check --test update_clients --test client` (the Acceptance) | `update_clients` 5 passed; `client` 11 passed; `update_check` 15 passed (5 `client_`) | 26.4 s (compile 25.5 s) | 0.75 s (`update_check` binary) |
+| C2 `cargo test --locked --no-fail-fast -p zygo-core --test module_decl --test client_boundary --test agent_doc_pairs` | 16 + 28 + 19 passed | 3.2 s (compile 2.5 s) | 0.72 s (`client_boundary` binary) |
+| C3 `cargo test --locked -p zygo-config --test check_table` | 5 passed | 9.3 s (compile 9.3 s) | 0.00 s |
+| C4 `cargo test --locked -p zygo-config --test config_layers update` | 4 passed, 1 ignored (timing), 120 filtered out | 1.7 s | 0.01 s |
+| C5 `cargo test --locked -p zygo-launch --lib -- update_check::tests` | 7 passed, 2 ignored (timing), 31 filtered out | 12.3 s (compile 12.2 s) | 0.00 s |
+| C6 `cargo test --locked -p zygo --lib -- cmd::member::tests::the_update_check_of_a_launch` | 2 passed, 327 filtered out | 25.9 s (compile 25.8 s) | 0.02 s |
+| `cargo fmt --all --check` | exit 1: one missing space in `check_table.rs:125` (hand edit); fixed by hand | 1 s | — |
+| RP1 `CLIENT_BODY_MAX` → `usize::MAX`; `cargo test --locked -p zygo-launch --test update_check client_answer_above_64_kib` | fails as expected: `latest` is `Some("7.7.7")`, not `Some("1.0.0")`; change undone | 2.6 s | 0.03 s |
+| RP2 `announce_client_updates` without the NOT; `cargo test --locked -p zygo-config --test update_clients upclients_default_flag` | fails as expected: `claude-code`, `left: true, right: false`; change undone | 3.5 s | 0.00 s |
+| RP3 `update_clients` gives `Vec::new()` (an always-true early return); `cargo test --locked -p zygo-config --test update_clients upclients_announce_true_with_no_release_source` | fails as expected: `opencode`, `left: [], right: [Error]`; change undone | 2.6 s | 0.00 s |
+| Test-edit check: `sh scripts/check-test-edits.sh 1da29047217cfae551ff17974054b9e3d6616385 docs/work/phase5/nodes/UP-7.md` | exit 0, `check-test-edits: ok (395 units)` | 4.3 s | — |
+
+Test time of the node (red, green and revert runs, wall time): 2 min 49 s, most of it compile; run time of the tests below 2 s.
+
+Review round 1 (M1, L2-L6), each command one time:
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| Red of M1: `cargo test --locked -p zygo-launch --test update_check tick_all` (test written, no `tick_all` yet) | red: compile error E0432 (no `tick_all` in `update_check`) | 6.6 s | — |
+| `cargo test --locked -p zygo-launch --test update_check` | 17 passed (new: `tick_all_makes_the_client_gets_of_the_check`, `client_redirect_is_a_failure_and_is_not_followed`) | 2.2 s (compile 1.9 s) | 0.24 s (binary) |
+| C5 `cargo test --locked -p zygo-launch --lib -- update_check::tests` | 8 passed (new: `only_a_loopback_source_is_a_test_source`), 2 ignored (timing), 31 filtered out | 1.7 s (compile 1.6 s) | 0.00 s |
+| `cargo fmt --all --check`, run 1 | exit 1: the client builder chain in `update_check.rs` goes on one line after `let builder =`; fixed by hand | 1 s | — |
+| `cargo fmt --all --check`, run 2 (after the hand fix) | exit 0 | 1 s | — |
+| Test-edit check, run 1: `sh scripts/check-test-edits.sh 1da29047217cfae551ff17974054b9e3d6616385 docs/work/phase5/nodes/UP-7.md` | exit 1: new offence `literals crates/zygo-launch/src/update_check.rs` (the L3 unit test) and changed `literals crates/zygo-launch/tests/update_check.rs`; the printed lines copied as entries | 5.1 s | — |
+| Test-edit check, run 2 (same command) | exit 0, `check-test-edits: ok (395 units)` | 4.2 s | — |

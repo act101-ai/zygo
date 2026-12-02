@@ -153,3 +153,18 @@ fn dialect_keeps_its_serde_names() {
 fn oc2_folder_env_set_is_the_inline_config_only() {
     assert_eq!("opencode".parse::<Agent>().unwrap().spec().env_set, ["OPENCODE_CONFIG_CONTENT"]);
 }
+
+/// UP-7, K§6.5.4 "Fact" and "Release source", K§6.1.2 concern 1: each descriptor holds the `announces_own_updates` fact
+/// and the release source of its PU record (`fixtures/<id>/update/summary.txt`, the record of UP-5 and UP-6).
+#[test]
+fn client_update_facts_match_the_pu_records() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for a in Agent::ALL {
+        let s = a.spec();
+        let text = std::fs::read_to_string(root.join("fixtures").join(s.id).join("update/summary.txt")).unwrap();
+        let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(str::trim).unwrap_or_else(|| panic!("{}: no {key}", s.id));
+        assert_eq!(value("announces_own_updates:"), s.announces_own_updates.to_string(), "{}", s.id);
+        let source = s.release_source.map_or("none".to_string(), |r| format!("{} {}", r.url, r.field));
+        assert_eq!(value("release_source:"), source, "{}", s.id);
+    }
+}

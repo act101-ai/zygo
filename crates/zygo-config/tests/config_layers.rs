@@ -1459,7 +1459,7 @@ fn statusline_and_update_defaults() {
     assert!(c.update.check);
     assert_eq!(cfg(""), c);
     assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None, line1: None, drop: None, icons: None, line2: None, colors: None });
-    assert_eq!(cfg("[update]\n").update, UpdateConfig { check: true });
+    assert_eq!(cfg("[update]\n").update, UpdateConfig { check: true, clients: BTreeMap::new() });
     let m = load(&ctx(None, None, None)).unwrap();
     assert_eq!((m.config.statusline.style.as_deref(), m.config.update.check), (None, true));
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);

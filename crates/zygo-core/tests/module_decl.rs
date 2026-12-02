@@ -171,6 +171,7 @@ fn decl_order_config_holds_each_declared_config_check_once() {
             "loadouts",
             "provider-flags",
             "redaction",
+            "update-clients",
         ],
     );
 }

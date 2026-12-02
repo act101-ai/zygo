@@ -4,12 +4,20 @@
 //! `zygo update` use [`check_latest`] and [`latest`]; the launcher process runs [`spawn`]: one background thread that
 //! calls [`tick`] 60 s after the call and then each hour. A tick writes `checked_at` and `latest` of `update.json`
 //! and nothing else: no prompt, no install, no output to the terminal. Its only output is the `log` of its [`Check`].
+//!
+//! The client checks (K§6.5.4 "Check", K§6.7; node UP-7): each tick also runs [`tick_client`] for each client of
+//! [`Check::clients`] (the clients whose flag `[update.clients.<id>] announce` is on and that have a release source).
+//! A client check makes one GET of the client's release source each 24 h, by the client's own `checked_at` in
+//! `update-clients.json`, and sends no header but a generic `User-Agent`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+use zygo_core::client::ReleaseSource;
+use zygo_core::Agent;
 
 /// The release repository.
 const RELEASE_REPO: &str = "act101-ai/zygo";
@@ -25,6 +33,20 @@ const FIRST_TICK: Duration = Duration::from_secs(60);
 
 /// The time between two ticks.
 const TICK_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// The most bytes of a client release source answer that a client check reads (K§6.7).
+const CLIENT_BODY_MAX: usize = 64 * 1024;
+
+/// The one header of a client check that zygo chooses (K§6.5.4 "Check"): generic, with no version and no system.
+const CLIENT_USER_AGENT: &str = "zygo";
+
+/// Under `test-hooks`, the only client sources that a client check requests: the loopback stubs of the tests (scheme
+/// `http`, host `127.0.0.1`, no user part), so no test reaches a real release source.
+#[cfg(feature = "test-hooks")]
+fn loopback_source(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .is_ok_and(|u| u.scheme() == "http" && u.host_str() == Some("127.0.0.1") && u.username().is_empty() && u.password().is_none())
+}
 
 /// A runtime and a client for the release downloads. The runtime ends in the background: a name lookup that hangs
 /// in its blocking thread does not hold the caller past the request's time limit.
@@ -84,15 +106,55 @@ type Found = Result<(String, semver::Version), String>;
 /// was made). The request runs on its own thread, so the 2 s limit also covers the client set-up and the name lookup;
 /// the request has the same limit, so the thread ends by itself.
 fn latest_or_reason(base: String) -> Option<Found> {
+    on_request_thread(move || Http::new(CHECK_LIMIT, CHECK_LIMIT, Some(CHECK_LIMIT)).and_then(|h| latest(&h, &base)))
+}
+
+/// Runs `request` on its own thread and waits for its answer at most 2 s; `None` when the thread did not start.
+fn on_request_thread(request: impl FnOnce() -> Found + Send + 'static) -> Option<Found> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("update-check".into())
         .spawn(move || {
-            let found = Http::new(CHECK_LIMIT, CHECK_LIMIT, Some(CHECK_LIMIT)).and_then(|h| latest(&h, &base));
-            let _ = tx.send(found);
+            let _ = tx.send(request());
         })
         .ok()?;
     Some(answer(rx.recv_timeout(CHECK_LIMIT)))
+}
+
+/// The latest release of a client at its release source (K§6.7): one GET with no header but the generic
+/// `User-Agent`, no system proxy, no redirect followed, HTTPS only (not under `test-hooks`: the test stubs are plain
+/// HTTP), 2 s in total; a redirect answer, an answer above 64 KiB, a body that is not JSON and a field that is not a
+/// version are failures.
+fn client_latest(source: ReleaseSource) -> Found {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!("cannot start runtime: {e}"))?;
+    let builder =
+        client_builder(CHECK_LIMIT, CHECK_LIMIT).timeout(CHECK_LIMIT).user_agent(CLIENT_USER_AGENT).redirect(reqwest::redirect::Policy::none());
+    #[cfg(not(feature = "test-hooks"))]
+    let builder = builder.https_only(true);
+    let client = build(builder)?;
+    let body = rt.block_on(fetch_bounded(&client, source.url, CLIENT_BODY_MAX));
+    // A name lookup that hangs in a blocking thread does not hold this thread.
+    rt.shutdown_background();
+    let body = body?;
+    let doc: serde_json::Value = serde_json::from_slice(&body).map_err(|_| format!("bad answer from {}", source.url))?;
+    doc.get(source.field).and_then(serde_json::Value::as_str).and_then(parsed).ok_or_else(|| format!("bad version from {}", source.url))
+}
+
+/// The body at `url`, read chunk by chunk; more than `max` bytes is a failure, so a large answer is not read whole.
+async fn fetch_bounded(client: &reqwest::Client, url: &str, max: usize) -> Result<Vec<u8>, String> {
+    let mut resp = client.get(url).send().await.map_err(|e| format!("cannot download {url}: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("cannot download {url}: HTTP {status}"));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("cannot download {url}: {e}"))? {
+        if body.len() + chunk.len() > max {
+            return Err(format!("answer from {url} is larger than {max} bytes"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// The answer of the request thread, or the reason that there is none.
@@ -154,6 +216,8 @@ pub struct Check {
     pub release_base: String,
     /// `false`: no tick reads, requests or writes anything ([`enabled`]).
     pub enabled: bool,
+    /// The client checks of each tick ([`client_checks`]).
+    pub clients: Vec<ClientCheck>,
     /// The one sink of the check: a failure line goes here.
     pub log: Arc<dyn Fn(&str) + Send + Sync>,
 }
@@ -198,6 +262,60 @@ fn tick_with(check: &Check, now: u64, request: &dyn Fn(String) -> Option<Found>)
     true
 }
 
+/// One client check (K§6.5.4 "Check"): the client id and its release source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientCheck {
+    /// The client id: the key of its record in `update-clients.json`.
+    pub id: &'static str,
+    /// The release source of the client's descriptor.
+    pub source: ReleaseSource,
+}
+
+/// The client checks of `cfg`: each client whose flag `[update.clients.<id>] announce` is on
+/// ([`zygo_config::announce_client_updates`]) and that has a release source, in `Agent::ALL` order. A flag that is on
+/// for a client with no release source gives no check (`zygo config check` reports it).
+pub fn client_checks(cfg: &zygo_config::Config) -> Vec<ClientCheck> {
+    Agent::ALL
+        .iter()
+        .map(|a| a.spec())
+        .filter(|s| zygo_config::announce_client_updates(cfg, s))
+        .filter_map(|s| s.release_source.map(|source| ClientCheck { id: s.id, source }))
+        .collect()
+}
+
+/// One client check at the time `now` (Unix seconds). `true`: one GET was made. No GET when `check.enabled` is false
+/// or the client's last check is less than 24 h before `now` (its own `checked_at` in `update-clients.json`; a check
+/// time after `now` does not count). After the GET, the client's `checked_at` is `now` and `latest` is the found
+/// version; a failure keeps `latest` and gives one line `update check: <id>: failed: <reason>` to `check.log`. Under
+/// `test-hooks` a source that is not on the loopback address is not requested.
+pub fn tick_client(check: &Check, client: &ClientCheck, now: u64) -> bool {
+    if !check.enabled {
+        return false;
+    }
+    #[cfg(feature = "test-hooks")]
+    if !loopback_source(client.source.url) {
+        return false;
+    }
+    let state = zygo_core::update_state::read_client(&check.cache_dir, client.id);
+    if state.checked_at.is_some_and(|t| t <= now && now - t < CHECK_EVERY) {
+        return false;
+    }
+    let source = client.source;
+    let Some(found) = on_request_thread(move || client_latest(source)) else { return false };
+    let version = found.as_ref().ok().map(|(v, _)| v.clone());
+    // A write that does not get the lock is silent: the next tick makes the GET again (D35).
+    zygo_core::update_state::write_client(&check.cache_dir, client.id, &|r| {
+        r.checked_at = Some(now);
+        if let Some(v) = &version {
+            r.latest = Some(v.clone());
+        }
+    });
+    if let Err(reason) = found {
+        (check.log)(&format!("update check: {}: failed: {}", zygo_core::esc(client.id), zygo_core::esc(&reason)));
+    }
+    true
+}
+
 /// Set by the first [`spawn`] of the process.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -223,9 +341,19 @@ fn run(check: &Check) {
     std::thread::sleep(FIRST_TICK);
     loop {
         if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-            tick(check, d.as_secs());
+            tick_all(check, d.as_secs());
         }
         std::thread::sleep(TICK_EVERY);
+    }
+}
+
+/// One tick of the background thread at the time `now`: the check of zygo's own releases ([`tick`]), then each client
+/// check of [`Check::clients`] ([`tick_client`]).
+#[doc(hidden)]
+pub fn tick_all(check: &Check, now: u64) {
+    tick(check, now);
+    for c in &check.clients {
+        tick_client(check, c, now);
     }
 }
 
@@ -322,6 +450,21 @@ mod tests {
         }
     }
 
+    /// Review round 1 (L3): under `test-hooks` a client source must be plain HTTP on 127.0.0.1 with no user part.
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn only_a_loopback_source_is_a_test_source() {
+        for (url, ok) in [
+            ("http://127.0.0.1:1/latest", true),
+            ("http://127.0.0.1:1@example.com/", false),
+            ("http://localhost:1/latest", false),
+            ("https://127.0.0.1:1/latest", false),
+            ("http://user@127.0.0.1:1/latest", false),
+        ] {
+            assert_eq!(loopback_source(url), ok, "{url}");
+        }
+    }
+
     #[test]
     fn the_timing_is_the_decided_values() {
         assert_eq!(CHECK_EVERY, 24 * 60 * 60);
@@ -349,6 +492,7 @@ mod tests {
             cache_dir: dir.path().to_path_buf(),
             release_base: "http://127.0.0.1:1".to_string(),
             enabled: true,
+            clients: Vec::new(),
             log: Arc::new(move |l: &str| sink.lock().unwrap().push(l.to_string())),
         };
         assert!(!tick_with(&c, 1_800_000_000, &|_| None));
@@ -384,7 +528,7 @@ mod tests {
     /// started thread never reads or writes.
     #[test]
     fn the_second_start_starts_nothing() {
-        let off = Check { cache_dir: PathBuf::new(), release_base: String::new(), enabled: false, log: Arc::new(|_: &str| {}) };
+        let off = Check { cache_dir: PathBuf::new(), release_base: String::new(), enabled: false, clients: Vec::new(), log: Arc::new(|_: &str| {}) };
         let flag = AtomicBool::new(false);
         assert!(start(off.clone(), &flag));
         assert!(!start(off, &flag));
