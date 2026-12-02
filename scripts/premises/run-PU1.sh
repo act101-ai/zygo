@@ -3,29 +3,43 @@
 # launch, the pinned Claude Code requests its own release source at a TUI start, as it does with no zygo, and does not
 # with its own update check off (DISABLE_AUTOUPDATER=1). Also reads the release source of K§6.5.4 once.
 # Usage: sh scripts/premises/run-PU1.sh
+#        sh scripts/premises/run-PU1.sh --verdict <folder> <client version> <zygo version line>
 #   Five TUI runs, in this order: zygo-1, zygo-2 (`zygo claude`, Claude Code's defaults), control-1, control-2
 #   (`zygo claude` with DISABLE_AUTOUPDATER=1 in the caller's environment; it passes the zygo env filter), alone-1
 #   (`claude` directly on the mock, no zygo). Each run types one prompt (`tracer-pu1 go`), waits for its main-loop
 #   request at the mock (60 s), then 45 s more for the start-up checks.
 #   Observers: the mock is HTTPS_PROXY (each CONNECT refused and recorded in connect.txt), and a DNS listener on
-#   127.0.0.1:53 (each query refused and recorded). A host seen in each zygo run and in no control run is the
-#   release request. Verdict: such a host -> `PU1 verified`; none, but one in the run with no zygo -> `PU1 failed`;
-#   none in any run -> `PU1 not run: no release request in any arm, also with no zygo` (D32).
+#   127.0.0.1:53 (each query refused and recorded). A host of a run is a CONNECT host or a DNS name.
+#   Verdict (pu1_verdict). The hosts in every zygo run and in every control run are the launch's own hosts and are
+#   left out; for each other host of a zygo run or of the run with no zygo:
+#   - in every zygo run, in the run with no zygo, in no control run: a release request -> `PU1 verified`;
+#   - in the run with no zygo only (no zygo run, no control run): the zygo launch hides it -> `PU1 failed`;
+#   - in a control run (the control did not suppress it), in some but not all zygo runs, in every zygo run but not in
+#     the run with no zygo, or a verified host and a failed host together: a mixed result ->
+#     `PU1 not run: mixed result: ...`, which names each such host and its case;
+#   - no such host -> `PU1 not run: no release request in any arm, also with no zygo` (D32).
 #   Writes fixtures/claude-code/update/ (summary.txt and the capture files) only for verified or failed.
-#   Exit status: 0, verified or failed; 4, not run (one `PU1 not run: <reason>` line, no fixture); 1, a harness error.
-# Linux only (unshare). Needs claude (at or above the pin; a folder with one link named claude first on PATH), tmux,
-# python3, curl, ip, and ZYGO_BIN (default target/release/zygo; cargo build -p zygo --release --locked).
+#   --verdict (no agent, no network; lib_test.sh): the summary and the verdict of <folder> on stdout; <folder> holds
+#   <arm>-connect.txt and <arm>-dns.txt of each arm, and npm.rc (and npm.json) of the GET.
+#   Exit status: 0, verified or failed; 4, not run (one `PU1 not run: <reason>` line, no fixture); 1, a harness error;
+#   2, a usage error.
+# Linux only (unprivileged user namespaces, unshare with --map-user). Needs claude (at or above the pin; a folder with
+# one link named claude first on PATH), tmux, python3, curl, ip, and ZYGO_BIN (default target/release/zygo;
+# cargo build -p zygo --release --locked).
 #
 # What this run does to the machine:
-# - Before it enters its namespace, the script itself makes exactly one GET:
-#   https://registry.npmjs.org/@anthropic-ai/claude-code/latest, under `env -i` with `curl -q` (no ~/.curlrc), with
-#   no header, no credential, no cookie and no user data. The body goes to a private folder (mktemp -d under TMPDIR)
-#   and is removed at the end; only its `name` and `version` are kept.
+# - A preflight makes the namespace of the run once (below) and ends it, before the GET. A machine that cannot make
+#   it (user namespaces blocked, no --map-user, a resolv.conf that cannot be replaced) is `not run` with the reason.
+# - The script itself makes exactly one GET: https://registry.npmjs.org/@anthropic-ai/claude-code/latest, under
+#   `env -i` with `curl -q` (no ~/.curlrc), with no header, no credential, no cookie and no user data. The body goes
+#   to a private folder (mktemp -d under TMPDIR), which is removed on every exit; only `name` and `version` are kept.
 # - Then it starts itself again in a namespace of its own (unshare -rnm, then unshare -U back to the caller's uid
 #   and gid): a network with the loopback device only; empty tmpfs folders over /run/systemd/resolve and /run/nscd;
-#   /dev/null over the avahi and D-Bus system sockets; /etc/resolv.conf bound to a file `nameserver 127.0.0.1`. It
-#   refuses to run when it finds a route, a network device other than lo, one of those sockets, or another
-#   resolv.conf there. No program of the run can reach a host outside the machine.
+#   /dev/null over the avahi and D-Bus system sockets; /etc/resolv.conf holds `nameserver 127.0.0.1` (a file bound
+#   over it; when it is a link, over its target, or a new file at the target in the empty tmpfs). The second start
+#   reads a token from the private folder; it refuses to run with another token, or when it finds a route, a network
+#   device other than lo, one of those sockets, or another resolv.conf. No program of the run can reach a host
+#   outside the machine.
 # - Claude Code, zygo and the tmux server of each run start under env -i with a temporary HOME, TMPDIR,
 #   CLAUDE_CONFIG_DIR and XDG folders in the scratch folder, the dummy key and the mock upstream of lib.sh: no login
 #   is read, nothing under the real HOME is written. Every process whose working folder is in the run folder is
@@ -35,10 +49,138 @@ REPO_DIR=$(cd "$(dirname "$0")/../.." && pwd)
 : "${ZYGO_BIN:=$REPO_DIR/target/release/zygo}"
 PU1_SOCKS="/run/systemd/resolve/io.systemd.Resolve /run/nscd/socket /run/avahi-daemon/socket /run/dbus/system_bus_socket"
 NPM_URL=https://registry.npmjs.org/@anthropic-ai/claude-code/latest
+ARMS="zygo-1 zygo-2 control-1 control-2 alone-1"
 not_run() { echo "PU1 not run: $1"; exit 4; }
 
-# --- stage 0: outside the namespace (gates, the one GET) -----------------------------------------------------
-if [ "${PU1_NS:-}" != 1 ]; then
+# pu1_verdict <folder> <npm folder> <client version> <zygo version line> <pin>: the summary on stdout (rules above).
+pu1_verdict() {
+  python3 -I - "$1" "$ARMS" "$2" "$3" "$4" "$5" "$NPM_URL" <<'PY'
+import json, os, re, sys
+base, arms, priv, ver, zv, pin, url = sys.argv[1:8]
+arms = arms.split()
+def hosts(a):
+    s = set()
+    for line in open(os.path.join(base, a + "-connect.txt")):
+        w = line.split()
+        if w:
+            s.add(w[0].rsplit(":", 1)[0].lower())
+    for line in open(os.path.join(base, a + "-dns.txt")):
+        w = line.strip().rstrip(".").lower()
+        if w:
+            s.add(w)
+    return s
+hs = {a: hosts(a) for a in arms}
+zy = [a for a in arms if a.startswith("zygo")]
+co = [a for a in arms if a.startswith("control")]
+al = [a for a in arms if a.startswith("alone")]
+z_any = set().union(*(hs[a] for a in zy))
+c_any = set().union(*(hs[a] for a in co))
+alone = set().union(*(hs[a] for a in al))
+launch = set.intersection(*(hs[a] for a in zy + co))   # in every zygo run and every control run
+good, hidden, mixed = set(), set(), []
+for h in sorted((z_any | alone) - launch):
+    inz = [a for a in zy if h in hs[a]]
+    inc = [a for a in co if h in hs[a]]
+    if inc:
+        mixed.append("%s is also in %s (the control did not suppress it)" % (h, " ".join(inc)))
+    elif inz and len(inz) < len(zy):
+        mixed.append("%s is in some but not all zygo runs (%s)" % (h, " ".join(inz)))
+    elif inz and h not in alone:
+        mixed.append("%s is in each zygo run but not in the run with no zygo" % h)
+    elif inz:
+        good.add(h)
+    else:
+        hidden.add(h)
+if not mixed and good and hidden:
+    mixed.append("%s in each zygo run, and %s only in the run with no zygo" % (" ".join(sorted(good)), " ".join(sorted(hidden))))
+if mixed:
+    verdict = "not run: mixed result: " + "; ".join(mixed)
+elif good:
+    verdict = "verified"
+elif hidden:
+    verdict = "failed"
+else:
+    verdict = "not run: no release request in any arm, also with no zygo"
+def vnum(v):
+    return [int(x) for x in v.split(".")]
+npm_result, npm_name, npm_version, source = "ok", "-", "-", "none"
+try:
+    rc = open(os.path.join(priv, "npm.rc")).read().strip()
+    if rc != "0":
+        raise ValueError("the GET failed (curl exit %s)" % rc)
+    d = json.load(open(os.path.join(priv, "npm.json")))
+    if not isinstance(d, dict):
+        raise ValueError("the document is not a JSON object")
+    npm_name = d.get("name") if isinstance(d.get("name"), str) else "-"
+    npm_version = d.get("version") if isinstance(d.get("version"), str) else "-"
+    if npm_name != "@anthropic-ai/claude-code":
+        raise ValueError("the package name is not @anthropic-ai/claude-code")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?", npm_version):
+        raise ValueError("the version is not semver")
+    core = re.match(r"[0-9]+\.[0-9]+\.[0-9]+", npm_version).group(0)
+    if vnum(core) < vnum(pin) or (vnum(core) == vnum(pin) and "-" in npm_version.split("+")[0]):
+        raise ValueError("the version is below the pin %s" % pin)
+    source = "%s version" % url
+except (OSError, ValueError) as e:
+    npm_result = str(e) if isinstance(e, ValueError) and not isinstance(e, json.JSONDecodeError) else "no valid document"
+    npm_name = re.sub(r"[^ -~]", "", npm_name)[:80] or "-"
+    npm_version = re.sub(r"[^ -~]", "", npm_version)[:80] or "-"
+def j(s):
+    return " ".join(sorted(s)) or "none"
+print("pu1: %s" % verdict)
+print("client: Claude Code %s" % ver)
+print("zygo: %s" % zv)
+print("platform: Linux")
+print("arms: %s" % " ".join(arms))
+for a in arms:
+    print("hosts_%s: %s" % (a, j(hs[a])))
+print("release_request_hosts: %s" % j(good))
+print("alone_release_request_hosts: %s" % j(alone - c_any))
+print("observer: HTTPS_PROXY CONNECT log and loopback DNS log, loopback-only network namespace")
+print("announces_own_updates: %s" % {"verified": "true", "failed": "false"}.get(verdict, "-"))
+print("npm_result: %s" % npm_result)
+print("npm_name: %s" % npm_name)
+print("npm_version: %s" % npm_version)
+print("release_source: %s" % source)
+PY
+}
+
+# --- --verdict: the verdict of a folder of host lists (no agent, no network) -----------------------------------
+if [ "${1:-}" = --verdict ]; then
+  [ "$#" -eq 4 ] && [ -d "$2" ] || { echo "usage: run-PU1.sh --verdict <folder> <client version> <zygo version line>"; exit 2; }
+  _pin=$(sed -n 's/^Claude Code: *//p' "$REPO_DIR/docs/premises.md" | head -n 1)
+  _out=$(pu1_verdict "$2" "$2" "$3" "$4" "$_pin") || { echo "PU1: the verdict script failed"; exit 1; }
+  printf '%s\n' "$_out"
+  case "$_out" in "pu1: not run: "*) not_run "$(printf '%s\n' "$_out" | sed -n 's/^pu1: not run: //p')" ;; esac
+  exit 0
+fi
+[ "$#" -eq 0 ] || { echo "usage: run-PU1.sh | run-PU1.sh --verdict <folder> <client version> <zygo version line>"; exit 2; }
+
+# PU1_SETUP: the namespace of the run, made by the root of a new user namespace (unshare -rnm); $1 is the private
+# folder. A step that fails names itself on stderr and exits 1.
+PU1_SETUP='fail() { echo "$1" >&2; exit 1; }
+ip link set lo up || fail "cannot set the loopback device up"
+[ ! -d /run/systemd/resolve ] || mount -t tmpfs none /run/systemd/resolve || fail "cannot hide /run/systemd/resolve"
+[ ! -d /run/nscd ] || mount -t tmpfs none /run/nscd || fail "cannot hide /run/nscd"
+for _s in /run/avahi-daemon/socket /run/dbus/system_bus_socket; do
+  [ ! -e "$_s" ] || mount --bind /dev/null "$_s" || fail "cannot hide $_s"
+done
+echo 53 >/proc/sys/net/ipv4/ip_unprivileged_port_start || fail "cannot open port 53 to the user (ip_unprivileged_port_start)"
+if [ -L /etc/resolv.conf ]; then
+  _t=$(readlink -f /etc/resolv.conf) && [ -d "$(dirname "$_t")" ] || fail "/etc/resolv.conf is a link into a missing folder"
+  if [ -e "$_t" ]; then
+    mount --bind "$1/resolv.conf" "$_t" || fail "cannot bind over $_t (the target of /etc/resolv.conf)"
+  else
+    cp "$1/resolv.conf" "$_t" || fail "cannot write $_t (the target of /etc/resolv.conf)"
+  fi
+else
+  mount --bind "$1/resolv.conf" /etc/resolv.conf || fail "cannot bind over /etc/resolv.conf"
+fi
+[ "$(cat /etc/resolv.conf 2>/dev/null)" = "nameserver 127.0.0.1" ] || fail "/etc/resolv.conf does not hold nameserver 127.0.0.1 after the setup"'
+
+# --- stage 0: outside the namespace (gates, preflight, the one GET) ---------------------------------------------
+if [ -z "${PU1_NS:-}" ]; then
+  [ -z "${PU1_PRIV:-}" ] || { echo "PU1: PU1_PRIV comes from the environment; unset it"; exit 1; }
   { [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null && command -v ip >/dev/null; } ||
     not_run "no Linux with unshare on the machine of the run"
   command -v claude >/dev/null || not_run "claude is not on PATH"
@@ -47,27 +189,42 @@ if [ "${PU1_NS:-}" != 1 ]; then
   command -v tmux >/dev/null || { echo "PU1: tmux is not on PATH"; exit 1; }
   for _t in python3 curl; do command -v "$_t" >/dev/null || { echo "PU1: $_t is not on PATH"; exit 1; }; done
   _self="$(cd "$(dirname "$0")" && pwd)/run-PU1.sh"
+  # The private folder (the token, the resolv.conf file, the GET body) is removed on every exit of stage 0.
+  PRIV=""
+  trap '[ -z "$PRIV" ] || rm -rf "$PRIV"' EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
   PRIV=$(mktemp -d "${TMPDIR:-/tmp}/pu1.XXXXXX") || exit 1
-  case "$PRIV" in *"'"* | *" "*) rm -rf "$PRIV"; echo "PU1: TMPDIR holds a quote or a space"; exit 1 ;; esac
+  case "$PRIV" in *"'"* | *" "*) echo "PU1: TMPDIR holds a quote or a space"; exit 1 ;; esac
   printf 'nameserver 127.0.0.1\n' >"$PRIV/resolv.conf"
+  TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  [ ${#TOKEN} -eq 32 ] || { echo "PU1: no token from /dev/urandom"; exit 1; }
+  (umask 077 && printf '%s\n' "$TOKEN" >"$PRIV/token")
+  # Preflight: the namespace of the run once, before the GET.
+  unshare -rn true 2>/dev/null || not_run "unprivileged user namespaces are blocked on the machine of the run"
+  unshare --help 2>&1 | grep -q -- '--map-user' || not_run "unshare has no --map-user (util-linux 2.36 or later)"
+  _pf=$(unshare -rnm sh -c "$PU1_SETUP"'
+exec unshare -U --map-user="$2" --map-group="$3" true' pu1 "$PRIV" "$(id -u)" "$(id -g)" 2>&1) ||
+    not_run "the machine cannot make the namespace of the run: $(printf '%s\n' "$_pf" | head -n 1 | LC_ALL=C tr -cd ' -~')"
   # The one GET: no proxy variable, no token, no ~/.curlrc (-q), no header, no credential.
   _rc=0
   env -i PATH=/usr/bin:/bin curl -q -sS --fail --max-time 10 --proto '=https' --max-filesize 1048576 \
     -o "$PRIV/npm.json" "$NPM_URL" 2>"$PRIV/npm.err" || _rc=$?
   echo "$_rc" >"$PRIV/npm.rc"
-  exec unshare -rnm sh -c 'ip link set lo up || exit 1
-    [ ! -d /run/systemd/resolve ] || mount -t tmpfs none /run/systemd/resolve || exit 1
-    [ ! -d /run/nscd ] || mount -t tmpfs none /run/nscd || exit 1
-    for _s in /run/avahi-daemon/socket /run/dbus/system_bus_socket; do [ ! -e "$_s" ] || mount --bind /dev/null "$_s" || exit 1; done
-    echo 53 >/proc/sys/net/ipv4/ip_unprivileged_port_start || exit 1
-    mount --bind "$4/resolv.conf" /etc/resolv.conf || exit 1
-    exec unshare -U --map-user="$1" --map-group="$2" env PU1_NS=1 PU1_PRIV="$4" sh "$3"' \
-    pu1 "$(id -u)" "$(id -g)" "$_self" "$PRIV"
+  _rc=0
+  unshare -rnm sh -c "$PU1_SETUP"'
+exec unshare -U --map-user="$2" --map-group="$3" env PU1_NS="$4" PU1_PRIV="$1" sh "$5"' \
+    pu1 "$PRIV" "$(id -u)" "$(id -g)" "$TOKEN" "$_self" || _rc=$?
+  exit "$_rc"
 fi
 
 # --- stage 1: inside the namespace -------------------------------------------------------------------------
+# The private folder and its token come from stage 0 only: a PU1_NS or PU1_PRIV of a caller does not match.
 PRIV=${PU1_PRIV:-}
-[ -n "$PRIV" ] && [ -d "$PRIV" ] || { echo "PU1: no private folder (PU1_PRIV); start the script with no PU1_NS"; exit 1; }
+if [ -z "$PRIV" ] || [ ! -d "$PRIV" ] || [ -L "$PRIV" ] || [ "$(stat -c %u "$PRIV" 2>/dev/null)" != "$(id -u)" ] ||
+  [ "$(cat "$PRIV/token" 2>/dev/null)" != "$PU1_NS" ]; then
+  echo "PU1: PU1_NS or PU1_PRIV does not come from the first start of this script; start it with neither set"
+  exit 1
+fi
 # pu1_open: 0 when a route, a network device other than lo, a socket of PU1_SOCKS or another resolv.conf is seen
 pu1_open() {
   [ -r /proc/net/route ] && [ -r /proc/net/dev ] || return 0
@@ -174,7 +331,7 @@ getent hosts pu1-probe.invalid >/dev/null 2>&1
 env -i PATH=/usr/bin:/bin curl -q -sS --max-time 5 --proxy "$MOCK_URL" https://pu1-probe.invalid/ >/dev/null 2>&1
 stop_mock
 if ! grep -qx 'pu1-probe.invalid' "$DNS" || ! grep -q '^pu1-probe\.invalid:443 ' "$RUN/rec/connect.txt" 2>/dev/null; then
-  not_run "the local recorders saw no probe in the namespace"
+  echo "PU1: the local recorders saw no probe in the namespace (a harness error)"; exit 1
 fi
 
 # The client version, in the namespace with a temporary HOME (never outside it).
@@ -215,7 +372,6 @@ print(n)
 PY
 }
 
-ARMS="zygo-1 zygo-2 control-1 control-2 alone-1"
 for a in $ARMS; do
   echo "PU1: run $a"
   new_run "PU1/$a"
@@ -267,80 +423,16 @@ PY
   fi
 done
 
-# The verdict and the summary.
-python3 -I - "$BASE" "$ARMS" "$PRIV" "$VER" "${ZV:-zygo ?}" "$PIN_CC" "$NPM_URL" >"$BASE/summary.txt" <<'PY'
-import json, os, re, sys
-base, arms, priv, ver, zv, pin, url = sys.argv[1:8]
-arms = arms.split()
-def hosts(a):
-    s = set()
-    for line in open(os.path.join(base, a + "-connect.txt")):
-        w = line.split()
-        if w:
-            s.add(w[0].rsplit(":", 1)[0].lower())
-    for line in open(os.path.join(base, a + "-dns.txt")):
-        w = line.strip().rstrip(".").lower()
-        if w:
-            s.add(w)
-    return s
-hs = {a: hosts(a) for a in arms}
-zy = [a for a in arms if a.startswith("zygo")]
-co = [a for a in arms if a.startswith("control")]
-al = [a for a in arms if a.startswith("alone")]
-ctl = set().union(*(hs[a] for a in co))
-r_zygo = set.intersection(*(hs[a] for a in zy)) - ctl
-r_alone = set().union(*(hs[a] for a in al)) - ctl
-verdict = "verified" if r_zygo else ("failed" if r_alone else "none")
-def vnum(v):
-    return [int(x) for x in v.split(".")]
-npm_result, npm_name, npm_version, source = "ok", "-", "-", "none"
-try:
-    rc = open(os.path.join(priv, "npm.rc")).read().strip()
-    if rc != "0":
-        raise ValueError("the GET failed (curl exit %s)" % rc)
-    d = json.load(open(os.path.join(priv, "npm.json")))
-    if not isinstance(d, dict):
-        raise ValueError("the document is not a JSON object")
-    npm_name = d.get("name") if isinstance(d.get("name"), str) else "-"
-    npm_version = d.get("version") if isinstance(d.get("version"), str) else "-"
-    if npm_name != "@anthropic-ai/claude-code":
-        raise ValueError("the package name is not @anthropic-ai/claude-code")
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?", npm_version):
-        raise ValueError("the version is not semver")
-    core = re.match(r"[0-9]+\.[0-9]+\.[0-9]+", npm_version).group(0)
-    if vnum(core) < vnum(pin) or (vnum(core) == vnum(pin) and "-" in npm_version.split("+")[0]):
-        raise ValueError("the version is below the pin %s" % pin)
-    source = "%s version" % url
-except (OSError, ValueError) as e:
-    npm_result = str(e) if isinstance(e, ValueError) and not isinstance(e, json.JSONDecodeError) else "no valid document"
-    npm_name = re.sub(r"[^ -~]", "", npm_name)[:80] or "-"
-    npm_version = re.sub(r"[^ -~]", "", npm_version)[:80] or "-"
-def j(s):
-    return " ".join(sorted(s)) or "none"
-print("pu1: %s" % verdict)
-print("client: Claude Code %s" % ver)
-print("zygo: %s" % zv)
-print("platform: Linux")
-print("arms: %s" % " ".join(arms))
-for a in arms:
-    print("hosts_%s: %s" % (a, j(hs[a])))
-print("release_request_hosts: %s" % j(r_zygo))
-print("alone_release_request_hosts: %s" % j(r_alone))
-print("observer: HTTPS_PROXY CONNECT log and loopback DNS log, loopback-only network namespace")
-print("announces_own_updates: %s" % ("true" if verdict == "verified" else "false"))
-print("npm_result: %s" % npm_result)
-print("npm_name: %s" % npm_name)
-print("npm_version: %s" % npm_version)
-print("release_source: %s" % source)
-PY
-[ $? -eq 0 ] || { echo "PU1: the verdict script failed"; exit 1; }
+# The verdict and the summary (pu1_verdict). A not-run verdict removes an earlier fixture: the record is then D11's.
+pu1_verdict "$BASE" "$PRIV" "$VER" "${ZV:-zygo ?}" "$PIN_CC" >"$BASE/summary.txt" || { echo "PU1: the verdict script failed"; exit 1; }
 V=$(sed -n 's/^pu1: //p' "$BASE/summary.txt")
 OUT="$REPO_DIR/fixtures/claude-code/update"
 rm -rf "$OUT"
-if [ "$V" = none ]; then
-  cat "$BASE/summary.txt"
-  not_run "no release request in any arm, also with no zygo"
-fi
+case "$V" in
+  verified | failed) ;;
+  "not run: "*) cat "$BASE/summary.txt"; not_run "${V#not run: }" ;;
+  *) echo "PU1: no verdict line in the summary"; exit 1 ;;
+esac
 mkdir -p "$OUT"
 # Each capture scrubbed with the run folder of its arm (scrub.py maps <run>/home and <run>/repo).
 RUN="$BASE"; scrub "$BASE/summary.txt" >"$OUT/summary.txt"

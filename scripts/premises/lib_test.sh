@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests of the scratch dir that scripts/premises/lib.sh makes (node PRB-2): removed after exit 0,
 # kept and named after an error or a signal, never inherited and never exported; with live.sh's
-# live_traps and live_end, and under run-all.sh; the Codex helpers and run-codex.sh (node PC-2).
+# live_traps and live_end, and under run-all.sh; the Codex helpers and run-codex.sh (node PC-2); the verdict of
+# run-PU1.sh --verdict (node UP-5).
 # Usage: sh scripts/premises/lib_test.sh   ->  "lib tests: ok (<n>)", exit 0
 # LIB_TEST_SH: the shell the children run under (default dash when installed, else sh).
 # No agent, no network; CI runs it on ubuntu and macOS. Each child runs with PATH = a dir of stub
@@ -1646,6 +1647,76 @@ g5() {
 }
 res "G5 daemon mode still names a skipped app-server (another uid, cwd not readable)" 0 g5
 kill "$GP" 2>/dev/null; rm -f "$T/G5.dpid"
+
+# --- U: run-PU1.sh --verdict (node UP-5): the verdict of host lists; no agent, no network --------------------------
+UFX="$REPO/fixtures/claude-code/update"
+# uprep <case>: a folder with the committed host lists of each arm and the GET result of the record (its version).
+uprep() {
+  mkdir -p "$T/$1-v"
+  for a in zygo-1 zygo-2 control-1 control-2 alone-1; do cp "$UFX/$a-connect.txt" "$UFX/$a-dns.txt" "$T/$1-v/"; done
+  echo 0 >"$T/$1-v/npm.rc"
+  printf '{"name": "@anthropic-ai/claude-code", "version": "%s"}\n' "$(sed -n 's/^npm_version: //p' "$UFX/summary.txt")" >"$T/$1-v/npm.json"
+}
+# urun <case>: the verdict of the folder, with the client and zygo lines of the record.
+urun() {
+  NR=0 ERR=$T/$1.err rc=0
+  "$SH" "$HERE/run-PU1.sh" --verdict "$T/$1-v" "$(sed -n 's/^client: Claude Code //p' "$UFX/summary.txt")" \
+    "$(sed -n 's/^zygo: //p' "$UFX/summary.txt")" >"$T/$1.out" 2>"$ERR" || rc=$?
+}
+# udrop <case> <arm> <host>: the host leaves the arm's CONNECT and DNS lists. uplant <case> <arm> <host> [dns]: one
+# refused CONNECT line (or one DNS line) of the host is added.
+udrop() {
+  f="$T/$1-v/$2"
+  { grep -v "^$3:" "$f-connect.txt" || true; } >"$f.tmp" && mv "$f.tmp" "$f-connect.txt"
+  { grep -vx "$3" "$f-dns.txt" || true; } >"$f.tmp" && mv "$f.tmp" "$f-dns.txt"
+}
+uplant() { if [ "${4:-}" = dns ]; then echo "$3" >>"$T/$1-v/$2-dns.txt"; else echo "$3:443 refused" >>"$T/$1-v/$2-connect.txt"; fi; }
+# uline <case> <line>...: each line is a whole line of stdout.
+uline() {
+  c=$1; shift
+  for l in "$@"; do grep -qxF -- "$l" "$T/$c.out" || { why="no line '$l'; stdout: $(tr '\n' '|' <"$T/$c.out")"; return 1; }; done
+}
+DL=downloads.claude.ai
+
+c=U1; uprep $c; urun $c
+u1() { cmp -s "$T/U1.out" "$UFX/summary.txt" || { why="the summary differs: $(diff "$UFX/summary.txt" "$T/U1.out" | tr '\n' '|')"; return 1; }; }
+res "U1 the committed host lists give the committed summary (verified, the same lines)" 0 u1
+
+c=U2; uprep $c; udrop $c zygo-1 $DL; udrop $c zygo-2 $DL; urun $c
+u2() { uline U2 "pu1: failed" "announces_own_updates: false" "release_request_hosts: none" "alone_release_request_hosts: $DL"; }
+res "U2 the host in the run with no zygo only: failed" 0 u2
+
+c=U3; uprep $c; udrop $c zygo-2 $DL; urun $c
+u3() { uline U3 "PU1 not run: mixed result: $DL is in some but not all zygo runs (zygo-1)"; }
+res "U3 the host in one of two zygo runs: not run, mixed" 4 u3
+
+c=U4; uprep $c; uplant $c control-1 $DL; urun $c
+u4() { uline U4 "PU1 not run: mixed result: $DL is also in control-1 (the control did not suppress it)"; }
+res "U4 the host also in a control run: not run, mixed" 4 u4
+
+c=U5; uprep $c; for a in zygo-1 zygo-2 alone-1; do udrop $c $a $DL; done; urun $c
+u5() { uline U5 "PU1 not run: no release request in any arm, also with no zygo"; }
+res "U5 no release host in any run: not run, no release request" 4 u5
+
+c=U6; uprep $c; udrop $c alone-1 $DL; urun $c
+u6() { uline U6 "PU1 not run: mixed result: $DL is in each zygo run but not in the run with no zygo"; }
+res "U6 the host in each zygo run but not with no zygo: not run, mixed" 4 u6
+
+c=U7; uprep $c; uplant $c alone-1 other.invalid; urun $c
+u7() { uline U7 "PU1 not run: mixed result: $DL in each zygo run, and other.invalid only in the run with no zygo"; }
+res "U7 a verified host and a failed host together: not run, mixed" 4 u7
+
+c=U8; uprep $c; for a in zygo-1 zygo-2 alone-1; do udrop $c $a $DL; uplant $c $a upd.invalid dns; done; urun $c
+u8() { uline U8 "pu1: verified" "release_request_hosts: upd.invalid" "announces_own_updates: true"; }
+res "U8 a DNS name in each zygo run and with no zygo, in no control run: verified" 0 u8
+
+c=U9; uprep $c; udrop $c zygo-1 github.com; urun $c
+u9() { uline U9 "PU1 not run: mixed result: github.com is also in control-1 control-2 (the control did not suppress it)"; }
+res "U9 a launch host missing from one zygo run is no longer the launch's own: not run, mixed" 4 u9
+
+c=U10; uprep $c; echo '{"name": "other", "version": "9.9.9"}' >"$T/$c-v/npm.json"; urun $c
+u10() { uline U10 "pu1: verified" "npm_result: the package name is not @anthropic-ai/claude-code" "release_source: none"; }
+res "U10 a GET document of another package: release_source none" 0 u10
 
 if [ "$bad" -eq 0 ]; then echo "lib tests: ok ($n)"; exit 0; fi
 echo "lib tests: $bad failed"

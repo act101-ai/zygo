@@ -75,6 +75,10 @@ else
 fi
 
 # (3) K§11 item 52: the launcher source sets no update option of a client.
+if [ ! -d crates/zygo-launch/src ]; then
+	echo "UP-5: crates/zygo-launch/src does not exist"
+	exit 1
+fi
 n=$(grep -rnE 'autoupdate|DISABLE_AUTOUPDATER|check_for_update_on_startup' crates/zygo-launch/src | wc -l | tr -d ' ')
 if [ "$n" -ne 0 ]; then
 	echo "UP-5: crates/zygo-launch/src has $n line(s) with a client update option"
