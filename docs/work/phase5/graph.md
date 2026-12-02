@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-2 | Native inline config (`providers`, `policies`, `agents`, `mcp.servers`, `commands`) and the edit deny rule | OC-1, NP-2 | DONE | judgment | P5-37; #379, 861ed15a; Acceptance 11 oc2_config passed, 0 failed |
 | FM-1 | A toggle is read and written by its key: `toggle` and `set_toggle` of `Features`, `SessionView`, `Overrides`; the widened toggle test | HC-7, UP-3 | DONE | judgment | P5-19, P5-11; #377, 8ba92394; Acceptance 0 failed, module_toggles 11 passed |
 | FM-6 | The Responses parse of `compact` reads the constant of the registry | HC-8 | DONE | mechanical | P5-13; #378, c38c42cc; Acceptance 684 passed, 0 failed |
 | FM-3 | Declaration types and declarations of each kind in `zygo_core::module`: `ToolDecl`, `HookCall`, `VerbDecl`, `SentenceDecl`, `GuardDecl`, `HookDecl.capability`, four order lists, `gate_of`, `tool_decl` | HC-8, FM-1 | DONE | judgment | P5-10, P5-16, P5-17, P5-18, P5-20, P5-21; #380, cacb3d63; Acceptance 5575 passed |
@@ -302,7 +301,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-15 | Doctor checks table `DOCTOR_CHECKS` | UP-4, FM-3 | DONE | implementation | P5-20; kept f20fbf9e; Acceptance target-level T1-T8 passed, doctor_table 10 passed (D57 j) |
 | FM-10 | OpenCode adapter lists `CALLED` and `NOT_CALLED`, checked against the V2 plugin text | OC-7 | DONE | implementation | P5-16; kept b1448c46; Acceptance target-level C1, C2, A2 (150 passed) (D58 i) |
 | SL-2 | Two lines: line 1 and the line 2 slot with its head; the compact/verbose style is removed; base-spec text | FM-11, FM-2, FM-12, SL-1, FM-7, FM-16, OC-7 | IN-PROGRESS | judgment | P5-2; .worktrees/phase5/SL-2; phase-5--SL-2 |
-| FM-23 | Module `statusline`: hook, verb, doctor check, config check and line 1 segments leave `base` | SL-1, FM-9, FM-13, FM-15, FM-16 | IN-PROGRESS | implementation | P5-28; .worktrees/phase5/FM-23; phase-5--FM-23 |
+| FM-23 | Module `statusline`: hook, verb, doctor check, config check and line 1 segments leave `base` | SL-1, FM-9, FM-13, FM-15, FM-16 | DONE | implementation | P5-28; kept 35ee055e; Acceptance target-level T1-T18 passed (D60 l) |
 | UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | DONE | implementation | P5-31; kept 8ced37f2; Acceptance target-level A1 12 passed, A2 passed (D52 n) |
 
 ## Log
