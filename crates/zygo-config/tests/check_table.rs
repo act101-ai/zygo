@@ -111,6 +111,16 @@ fn checktable_mail_off_still_gets_the_mail_violations() {
     assert_eq!(off, on);
 }
 
+#[test] // FM§6.9 "The gate": each check is of an `Always` module, so no module toggle stops one
+fn checktable_all_module_toggles_off_still_give_each_check() {
+    let off = "[features]\nresults = false\nwork_units = false\ncompact_tool = false\nworkspace_tool = false\nmail = false\n";
+    let found: Vec<(Severity, String)> =
+        check_with(&cfg(&format!("{off}{FAULTS}")), RepositoryLoadout::NotAdded).into_iter().map(|v| (v.severity, v.path)).collect();
+    let want: Vec<(Severity, String)> =
+        EXPECTED.iter().map(|(n, p)| (if *n == "provider-flags" { Severity::Warning } else { Severity::Error }, p.to_string())).collect();
+    assert_eq!(found, want);
+}
+
 #[test] // FM§6.9: `check_with` runs the table; it holds no rule block of its own
 fn checktable_check_with_holds_no_rule_block() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/check.rs")).unwrap();
@@ -133,4 +143,9 @@ fn checktable_check_with_holds_no_rule_block() {
         assert!(!body.contains(mark), "check_with holds a rule block of {name} ({mark})");
     }
     assert!(body.contains("CONFIG_CHECKS"), "check_with does not run CONFIG_CHECKS");
+    let code: Vec<&str> = body.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
+    for rule in ["if ", "for ", "push("] {
+        let found: Vec<&&str> = code.iter().filter(|l| l.contains(rule)).collect();
+        assert!(found.is_empty(), "check_with holds a rule ({rule:?}): {found:?}");
+    }
 }
