@@ -2224,3 +2224,20 @@ fn repo_file_lowers_but_does_not_raise_lead_edit() {
         assert_eq!(check(&m.config), vec![], "{bad}");
     }
 }
+
+// ---- SL-7: the layers that can set the status line (status line design SL§6.5 "Layers", SL-D9; SL§13 item 17) ----
+
+/// SL§13 item 17: `[statusline]` in the team config and in `.zygo.toml` is ignored with today's warnings; only the
+/// user's keys give the settings.
+#[test]
+fn slverb_team_and_repo_statusline_keys_are_ignored() {
+    let keys = "[statusline]\nline1 = [[\"model\"]]\nicons = \"plain\"\n[statusline.colors]\nctx = \"red\"\n";
+    let m = with_lead_repo_file("[statusline]\nline2 = false\n", Some(keys), keys);
+    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false), ..Default::default() }, vec![]));
+    for w in [
+        "config: [statusline] in team config ignored; only user config may set them",
+        ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work]",
+    ] {
+        assert!(m.warnings.iter().any(|x| x == w), "{:?}", m.warnings);
+    }
+}

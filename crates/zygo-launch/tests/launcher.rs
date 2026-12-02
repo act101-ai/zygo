@@ -1832,3 +1832,19 @@ fn exit_update_line_printed_after_the_child_exits() {
     assert_eq!(code, 0, "{err}");
     assert!(!err.contains("is available"), "{err}");
 }
+
+// ---- SL-7: a profile does not set the status line (status line design SL§6.5 "Layers", SL-D9; SL§13 item 17) ----
+
+/// SL§13 item 17: a profile with a `statusline` table does not change the view; the view has the keys of user config.
+#[test]
+fn slverb_profile_statusline_table_does_not_change_the_view() {
+    let fx = fx();
+    fx.config("[statusline]\nline2 = false\n[profile.p]\nprompt = \"P\"\n[profile.p.statusline]\nline2 = true\nicons = \"plain\"\n");
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None);
+    o.profile = Some("p".into());
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().view.expect("view.json was written").statusline, Some(serde_json::json!({ "line2": false })));
+}

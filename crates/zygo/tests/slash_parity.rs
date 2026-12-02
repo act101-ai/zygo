@@ -325,10 +325,20 @@ const SAME: &[(&str, &str, bool, i32, &str, bool)] = &[
     ),
     ("compact-tool", "off", false, 0, "compact-tool off (applies at next launch)", true),
     ("compact-tool", "on", false, 0, "compact-tool on (applies at next launch)", true),
-    ("statusline", "", false, 0, "statusline default", false),
-    ("statusline", "", true, 0, "statusline default", false),
+    ("statusline", "", false, 0, STATUSLINE_SHOW, false),
+    ("statusline", "", true, 0, STATUSLINE_SHOW, false),
     ("statusline", "verbose", true, 2, STATUSLINE_REMOVED, false),
     ("statusline", "verbose --save", false, 2, STATUSLINE_REMOVED, false),
+    ("statusline", "line1 work,worktree model", true, 0, "statusline line1 set for this session", true),
+    ("statusline", "drop model bar", true, 0, "statusline drop set for this session", true),
+    ("statusline", "icons plain --save", true, 0, "statusline icons set for this session; saved to user config", true),
+    ("statusline", "line2 off", true, 0, "statusline line2 set for this session", true),
+    ("statusline", "color ctx bold blue", true, 0, "statusline color ctx set for this session", true),
+    ("statusline", "line2 reset", true, 0, "statusline line2 reset for this session", true),
+    ("statusline", "line2 off --save", false, 0, "statusline line2 saved to user config", true),
+    ("statusline", "line2 off", false, 2, "zygo statusline: not in a zygo session; add --save to change user config", false),
+    ("statusline", "color nope red", true, 2, "zygo statusline: unknown slot", false),
+    ("statusline", "wide", true, 2, STATUSLINE_USAGE, false),
     ("ls", "", false, if cfg!(windows) { 2 } else { 0 }, if cfg!(windows) { OP5 } else { "no workspaces" }, false),
     ("workspace", "", false, if cfg!(windows) { 2 } else { 1 }, if cfg!(windows) { OP5 } else { "no workspace for this session or folder" }, false),
     ("mail", "", false, if cfg!(windows) { 2 } else { 1 }, if cfg!(windows) { OP5 } else { "zygo: no workspace for this session or folder" }, false),
@@ -392,6 +402,36 @@ const PLAN_USAGE: &str = "zygo plan: usage: plan [report <text> [--program <p>] 
 
 /// The line of status line design SL§6.2 for an argument of `statusline`.
 const STATUSLINE_REMOVED: &str = "zygo statusline: the compact and verbose styles are removed; type zygo statusline for the settings";
+
+/// Status line design SL§6.5: the first line of the no-argument form of `statusline` when no layer sets a key.
+const STATUSLINE_SHOW: &str =
+    "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend cache trimmed runtime stale,marker update (default)\n";
+
+/// Status line design SL§6.5: the usage line of `statusline`.
+const STATUSLINE_USAGE: &str =
+    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>]";
+
+/// SL§13 item 16, the slash form: each form gives the same reply and the same files (`overrides.json`, user config)
+/// as the command, in a session with and without `--save` and outside one. Not ignored: no form calls the proxy, git
+/// or a workspace, and the reply comes before any hook bound.
+#[test]
+fn slverb_slash_and_cli_same_reply_and_files() {
+    for (session, line, want) in [
+        (true, "statusline line1 work,worktree model", "statusline line1 set for this session"),
+        (true, "statusline drop model bar --save", "statusline drop set for this session; saved to user config"),
+        (true, "statusline icons nerd", "statusline icons set for this session"),
+        (true, "statusline line2 off", "statusline line2 set for this session"),
+        (true, "statusline color ctx default", "statusline color ctx set for this session"),
+        (true, "statusline color ctx reset --save", "statusline color ctx reset for this session; saved to user config"),
+        (false, "statusline line1 model --save", "statusline line1 saved to user config"),
+        (true, "statusline icons fancy", "zygo statusline: expected auto, nerd or plain"),
+    ] {
+        let (a, b) = (Arm::new(session, "", None), Arm::new(session, "", None));
+        assert_eq!(a.slash(line), want, "{line}");
+        assert_eq!(b.reply(false, line).1, want, "{line}");
+        assert_eq!(a.effect(), b.effect(), "{line}");
+    }
+}
 
 /// SL§6.2, SL§13 item 5: `zygo statusline verbose` exits 2 with the line of SL§6.2, and `/zygo:statusline compact`
 /// gives the same line. Neither form changes an effect. Not ignored: the argument is refused before any hook bound.
