@@ -20,7 +20,7 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::statusline::Settings;
-use zygo_hooks::statusline::data::{collect, fetch_cap, log_width, width_source};
+use zygo_hooks::statusline::data::{collect, fetch_cap, line2_seam, log_width, width_source, LINE2_RUNS_FILE};
 use zygo_hooks::statusline::render::{color_mode, ColorMode, HudData, IconSet, Outcome, RenderEnv};
 use zygo_proxy::client::SessionStatus;
 use zygo_usage::{Store, TrimRow};
@@ -909,7 +909,7 @@ fn h14_24_old_temp_files_are_removed_after_a_write() {
         f.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
         path
     };
-    let gone = [aged("statusline.json.123.tmp", 120), aged("statusline-9.tmp", 120)];
+    let gone = [aged("statusline.json.123.tmp", 120), aged("statusline-9.tmp", 120), aged("statusline.line2-runs.7.tmp", 120)];
     let kept = [aged("statusline.json.456.tmp", 5), aged("other.tmp", 120), aged("statusline.jsonx", 120)];
     fx.run(&[], T);
     assert_eq!(server.hits(), 1);
@@ -1260,6 +1260,34 @@ fn twoline_collect_reads_zygo_test_line2() {
     assert_eq!(fx.run(&[("ZYGO_TEST_LINE2", "x")], T).test_line2.as_deref(), Some("x"));
     assert_eq!(fx.run(&[("ZYGO_TEST_LINE2", "")], T).test_line2, None);
     assert_eq!(fx.run(&[], T).test_line2, None);
+}
+
+// ---- premise SL-PS2 (status line design SL§11) ----
+
+/// SL-PS2, D67 (a): `ZYGO_TEST_LINE2_EVERY=n` gives the `ZYGO_TEST_LINE2` text only on each n-th run in one session
+/// directory; the count is the file `LINE2_RUNS_FILE` of that directory. A value that is not a whole number of 2 or
+/// more gives the text on each run and keeps no count; no text keeps no count.
+#[test]
+fn ps2_seam_gives_content_on_each_nth_run() {
+    let env = |every: &'static str| {
+        move |key: &str| {
+            [("ZYGO_TEST_LINE2", "plan x"), ("ZYGO_TEST_LINE2_EVERY", every)].into_iter().find(|(k, _)| *k == key).map(|(_, v)| OsString::from(v))
+        }
+    };
+    let fx = Fx::new();
+    let two: Vec<Option<String>> = (0..4).map(|_| line2_seam(&env("2"), &fx.dir)).collect();
+    assert_eq!(two, [None, Some("plan x".to_string()), None, Some("plan x".to_string())]);
+    assert_eq!(std::fs::read_to_string(fx.dir.join(LINE2_RUNS_FILE)).unwrap(), "4");
+    let fx3 = Fx::new();
+    let three: Vec<bool> = (0..6).map(|_| line2_seam(&env("3"), &fx3.dir).is_some()).collect();
+    assert_eq!(three, [false, false, true, false, false, true]);
+    for bad in ["1", "0", "x", ""] {
+        let fx = Fx::new();
+        assert_eq!(line2_seam(&env(bad), &fx.dir).as_deref(), Some("plan x"), "{bad}");
+        assert!(!fx.dir.join(LINE2_RUNS_FILE).exists(), "{bad}");
+    }
+    assert_eq!(line2_seam(&|_: &str| None, &fx.dir), None);
+    assert_eq!(std::fs::read_to_string(fx.dir.join(LINE2_RUNS_FILE)).unwrap(), "4");
 }
 
 // ---- the P-HUD-1 seams ----

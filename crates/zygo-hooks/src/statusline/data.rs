@@ -262,13 +262,15 @@ fn write_atomic(target: &Path, bytes: &[u8]) {
     }
 }
 
-/// Removes `statusline-*.tmp` and `statusline.json.*.tmp` files older than 60 s (H§7.7).
+/// Removes `statusline-*.tmp`, `statusline.json.*.tmp` and `statusline.line2-runs.*.tmp` (the SL-PS2 run count)
+/// files older than 60 s (H§7.7).
 fn sweep_tmp(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
-        if !(name.ends_with(".tmp") && (name.starts_with("statusline-") || name.starts_with("statusline.json."))) {
+        let ours = ["statusline-", "statusline.json.", "statusline.line2-runs."].iter().any(|p| name.starts_with(p));
+        if !(name.ends_with(".tmp") && ours) {
             continue;
         }
         let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|age| age > TMP_MAX_AGE));
@@ -574,6 +576,10 @@ struct Seams {
     /// `ZYGO_TEST_LINE2`: the content of line 2 (SL§6.2), the one source of line 2 content until SL-14.
     #[cfg(feature = "test-hooks")]
     test_line2: Option<String>,
+    /// `ZYGO_TEST_LINE2_EVERY`: `ZYGO_TEST_LINE2` gives its text only on each n-th run in one session directory
+    /// (premise SL-PS2, SL§11; D67 a). A whole number of 2 or more; any other value, or an empty one, is ignored.
+    #[cfg(feature = "test-hooks")]
+    line2_every: Option<u64>,
 }
 
 impl Seams {
@@ -591,6 +597,7 @@ impl Seams {
             git_budget: millis("ZYGO_TEST_GIT_BUDGET_MS"),
             dump: set("ZYGO_TEST_HUD_DUMP").map(PathBuf::from),
             test_line2: set("ZYGO_TEST_LINE2").map(|v| v.to_string_lossy().into_owned()),
+            line2_every: number("ZYGO_TEST_LINE2_EVERY").filter(|n| *n >= 2),
         }
     }
 
@@ -598,6 +605,33 @@ impl Seams {
     fn read(_env: &dyn Fn(&str) -> Option<OsString>) -> Seams {
         Seams::default()
     }
+}
+
+/// The run count of the seam `ZYGO_TEST_LINE2_EVERY`, in the session directory: a decimal number, the hook runs
+/// that read both seams so far (premise SL-PS2).
+#[cfg(feature = "test-hooks")]
+pub const LINE2_RUNS_FILE: &str = "statusline.line2-runs";
+
+/// The line 2 content of this run from the seams `ZYGO_TEST_LINE2` and `ZYGO_TEST_LINE2_EVERY` (premise SL-PS2):
+/// the testable form of the step that `collect` takes. Each call with both seams set is one run of the count.
+#[cfg(feature = "test-hooks")]
+pub fn line2_seam(env: &dyn Fn(&str) -> Option<OsString>, session_dir: &Path) -> Option<String> {
+    let seams = Seams::read(env);
+    nth_run(seams.test_line2, seams.line2_every, session_dir)
+}
+
+/// `text` on each `every`-th run (run k, k from 1, when `k % every == 0`); `text` on each run without `every`. The
+/// count is `LINE2_RUNS_FILE` of `session_dir`, a missing or bad file counts as 0. It is a read, then a write: two
+/// overlapping runs can lose one step (a test seam; D67 a).
+#[cfg(feature = "test-hooks")]
+fn nth_run(text: Option<String>, every: Option<u64>, session_dir: &Path) -> Option<String> {
+    let text = text?;
+    let Some(every) = every else { return Some(text) };
+    let path = session_dir.join(LINE2_RUNS_FILE);
+    let count = std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
+    let k = count.saturating_add(1);
+    write_atomic(&path, k.to_string().as_bytes());
+    (k % every == 0).then_some(text)
 }
 
 /// The environment variables of H§7 that `dump` records (P-HUD-1). `TERM_PROGRAM` is read by no HUD rule since AU2
@@ -693,7 +727,8 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 /// (a load that is not in leaves the served model), `view.json`,
 /// `ZYGO_WORK` and `ZYGO_URL` through `env`, the trimmed count from `paths.usage_db` for the session of
 /// `view.json`, the workspace phase and the run-time start from one read of `paths.workspaces_dir()` (AU25, session run time design T§2.6; never cached), and the member name and the unread count (M§9a, never cached). From the cache `statusline.json` in `session_dir`, refreshed under the lease `statusline.lock` when a
-/// part is due: the status part and the git part. The call writes the cache before it returns and nothing after.
+/// part is due: the status part and the git part. The call writes the cache before it returns and nothing after
+/// (with `test-hooks`: the SL-PS2 run count, after the cache).
 /// It never fails: a source that gives no answer drops only its own segments (H§6.8, C6).
 ///
 /// The pending zygo release (K§6.5.5, never cached): `<paths.cache_dir>/update.json`, read on a worker by the work
@@ -850,7 +885,7 @@ pub fn collect(
         team_host: var(env, "ZYGO_URL").and_then(|u| zygo_proxy::Url::parse(&u).ok()?.host_str().map(str::to_string)),
         update,
         #[cfg(feature = "test-hooks")]
-        test_line2: seams.test_line2,
+        test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
     }
 }
 
