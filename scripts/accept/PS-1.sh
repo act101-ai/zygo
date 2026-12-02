@@ -7,9 +7,9 @@ log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 tests=crates/zygo-plugins/tests/sync_external.rs
 
-# An `#[ignore` in the target must give the project reason `timing: …`.
-if grep -n '#\[ignore' "$tests" | grep -v '#\[ignore = "timing: '; then
-	echo "PS-1: $tests has an #[ignore] without a timing reason"
+# An `#[ignore` in the target must give the project reason `timing: …` or `network: …` (the `live_` tests, PS-2).
+if grep -n '#\[ignore' "$tests" | grep -v -e '#\[ignore = "timing: ' -e '#\[ignore = "network: '; then
+	echo "PS-1: $tests has an #[ignore] without a timing or network reason"
 	exit 1
 fi
 
@@ -34,7 +34,8 @@ if [ "$n" -ne 3 ]; then
 	exit 1
 fi
 
-cargo test -p zygo-plugins --locked --test sync_external -- --include-ignored >"$log" 2>&1 || {
+# The `live_` tests reach GitHub; they run only by name, never here.
+cargo test -p zygo-plugins --locked --test sync_external -- --include-ignored --skip live_ >"$log" 2>&1 || {
 	cat "$log"
 	exit 1
 }

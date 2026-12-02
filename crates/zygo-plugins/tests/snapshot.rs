@@ -503,8 +503,8 @@ fn list_line_format() {
     let cfg = merged(&fx, &user(&fx, &["demo", "plain"]), None);
     // `.mcp.json` servers are code (§15.7), so demo needs approval; plain has none.
     let want = [
-        "team:demo 1.0.0 (default) skills: hello · mcp: a, b · code: needs approval · missing: -",
-        "team:plain 1.0.0 (default) skills: hello · mcp: - · code: none · missing: -",
+        "team:demo 1.0.0 (default) skills: hello · styles: - · mcp: a, b · code: needs approval · missing: -",
+        "team:plain 1.0.0 (default) skills: hello · styles: - · mcp: - · code: none · missing: -",
     ];
     assert_eq!(list(&cfg, None, &paths, p), want);
     let cfg = merged(&fx, &(user(&fx, &["demo", "plain"]) + "[plugins]\nenable = [\"team:ghost\"]\n"), None);
@@ -518,8 +518,8 @@ fn list_shows_needs_approval_changed_missing_and_details() {
     let (paths, cfg) = stored(&fx, &[demo, PluginSpec::new("other")], "");
     let empty = empty_dir(&fx, "empty");
     let p = Some(empty.as_os_str());
-    let row = |code: &str| format!("team:demo 1.0.0 (default) skills: hello · mcp: nav · code: {code} · missing: zygo-no-such-cmd");
-    let other = "team:other 1.0.0 (optional) skills: hello · mcp: - · code: none · missing: -";
+    let row = |code: &str| format!("team:demo 1.0.0 (default) skills: hello · styles: - · mcp: nav · code: {code} · missing: zygo-no-such-cmd");
+    let other = "team:other 1.0.0 (optional) skills: hello · styles: - · mcp: - · code: none · missing: -";
     let cfg_demo = merged(&fx, &user(&fx, &["demo"]), None);
     assert_eq!(list(&cfg, None, &paths, p).first().unwrap(), &row("needs approval"));
 
@@ -580,7 +580,10 @@ fn list_escapes_server_names_and_missing_commands() {
     let (paths, cfg) = stored(&fx, &[forged_demo()], "");
     let empty = empty_dir(&fx, "empty");
     let l = list(&cfg, None, &paths, Some(empty.as_os_str()));
-    assert!(l[0].ends_with(&format!("skills: hello · mcp: nav{FORGED_ESC} · code: needs approval · missing: zygo-no-such-cmd{FORGED_ESC}")), "{l:?}");
+    assert!(
+        l[0].ends_with(&format!("skills: hello · styles: - · mcp: nav{FORGED_ESC} · code: needs approval · missing: zygo-no-such-cmd{FORGED_ESC}")),
+        "{l:?}"
+    );
     assert!(!l.iter().any(|x| x.contains('\u{1b}') || x.contains('\n')), "{l:?}");
 }
 
@@ -666,7 +669,7 @@ fn list_and_snapshot_read_mcp_only_from_the_manifest() {
     std::fs::write(paths.plugin_store.join("team/demo/1.0.0/.mcp.json"), mcp(serde_json::json!({"x": {"command": "zygo-no-such-cmd"}}))).unwrap();
     let empty = empty_dir(&fx, "empty");
     let p = Some(empty.as_os_str());
-    assert_eq!(list(&cfg, None, &paths, p), ["team:demo 1.0.0 (default) skills: hello · mcp: - · code: none · missing: -"]);
+    assert_eq!(list(&cfg, None, &paths, p), ["team:demo 1.0.0 (default) skills: hello · styles: - · mcp: - · code: none · missing: -"]);
     let s = snap(&paths, &fx.path("session"), "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), p).unwrap();
     assert!(s.lines.is_empty() && s.details.is_empty(), "{:?} {:?}", s.lines, s.details);
     assert!(!fx.path("session/plugins/demo/.mcp.json").exists());

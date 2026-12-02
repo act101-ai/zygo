@@ -6,4 +6,5 @@ pub mod marketplace;
 pub mod select;
 pub mod snapshot;
 pub mod store;
+pub mod style;
 pub mod sync;

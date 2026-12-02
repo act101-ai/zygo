@@ -472,6 +472,31 @@ fn digest_known_answer() {
     assert_eq!(digest(&fx.check()), "b697e4793e8915f7d0964e4fb98c7301e4212b6f8e903f4594d47d8fae6925bc");
 }
 
+// PS§6.4, PS§6.5, PS§13 item 12: each file under `output-styles/`, at any depth and with any suffix, is an
+// `output-style` item, and it is copied; one changed byte changes the digest.
+#[test]
+fn output_style_files_are_code_and_change_the_digest() {
+    let fx = Fx::new();
+    plugin(&fx, "", "demo", "1.0.0");
+    fx.write("output-styles/a.md", "---\nname: a\n---\nBe short.\n");
+    fx.write("output-styles/sub/b.txt", "notes\n");
+    let r = fx.check();
+    assert!(r.ok(), "{}", r.render());
+    assert_eq!(
+        items(&r),
+        vec![
+            (CodeKind::OutputStyle, "output-styles/a.md".to_string(), "---\nname: a\n---\nBe short.\n".to_string()),
+            (CodeKind::OutputStyle, "output-styles/sub/b.txt".to_string(), "notes\n".to_string()),
+        ]
+    );
+    assert!(r.render().lines().any(|l| l == "  code output-style output-styles/a.md: 26 bytes"), "{}", r.render());
+    assert_eq!(CodeKind::OutputStyle.as_str(), "output-style");
+    assert_eq!(r.plugins[0].copied, vec![".claude-plugin/plugin.json", "output-styles/a.md", "output-styles/sub/b.txt", "skills/hello/SKILL.md"]);
+    let d1 = digest(&r);
+    fx.write("output-styles/a.md", "---\nname: a\n---\nBe shorT.\n");
+    assert_ne!(digest(&fx.check()), d1);
+}
+
 #[cfg(unix)]
 #[test]
 fn executable_bit_is_code() {

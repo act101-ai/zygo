@@ -9,7 +9,7 @@ use zygo_config::{load_with_builtin, LoadContext, Merged};
 use zygo_core::paths::Paths;
 use zygo_plugins::check::{check_dir, check_external, CodeKind};
 use zygo_plugins::marketplace::{update_in, Env, UpdateReport};
-use zygo_plugins::select::{selection, PluginId};
+use zygo_plugins::select::{list, selection, PluginId};
 use zygo_plugins::snapshot::delivered_in;
 use zygo_plugins::store::{self, Origin, StoredEntry};
 use zygo_plugins::sync::{sync_one_with, sync_with, SyncOpts, SyncReport};
@@ -139,6 +139,27 @@ fn external_sync_stores_layout_parts_records_origin_and_uses_the_source_cache() 
     assert!(e.digest.is_some());
     assert!(p.marketplaces_dir.join("team.src/ext/.git").is_dir());
     assert!(!p.marketplaces_dir.join("team.src/ext/.claude-plugin/marketplace.json").exists());
+}
+
+// PS§6.8, PS§13 item 2: the `plugins list` row of an external plugin ends with its source and the first 7 characters
+// of its pin; the row of a relative plugin has no such field.
+#[test]
+fn external_list_row_ends_with_the_source_and_the_pin() {
+    let fx = Fx::new();
+    let src = source_repo(&fx, "ext", "ext", "1.0.0");
+    let head = git(&src.dir, &["rev-parse", "HEAD"]);
+    let m = market_with(&fx, &[ext("")]);
+    let cfg = cfg_on(&fx, &m, &["demo", "ext"]);
+    let r = sync(&fx, &cfg);
+    assert!(r.failures.is_empty(), "{r:?}");
+    let want = [
+        "team:demo 1.0.0 (default) skills: hello · styles: - · mcp: - · code: none · missing: -".to_string(),
+        format!(
+            "team:ext 1.0.0 (default) skills: hello · styles: - · mcp: - · code: needs approval · missing: - · source: github:o/ext@{}",
+            &head[..7]
+        ),
+    ];
+    assert_eq!(list(&cfg, None, &paths(&fx), None), want);
 }
 
 // ---- the pin (item 3) ----
@@ -662,4 +683,23 @@ fn external_enable_syncs_one_plugin_and_lists_its_external_files() {
     assert_eq!(r.synced, [id("team:ext")]);
     let shown = store::inspect(&p.plugin_store, &ext_entry(&p).unwrap()).unwrap().render();
     assert!(shown.contains("  code external-file skills/hello/SKILL.md: "), "{shown}");
+}
+
+// PS§13 item 24: the built-in marketplace and the source of `act101:structured-dialog` from GitHub (network). The
+// paths and the global git config are of the test, never of the user. Run it only by name.
+#[test]
+#[ignore = "network: clones github.com/act101-ai/act101 and github.com/act101-ai/structured-dialog"]
+fn live_structured_dialog_is_stored() {
+    let fx = Fx::new();
+    let p = paths(&fx);
+    fx.write("home/config.toml", "[plugins]\nenable = [\"act101:structured-dialog\"]\n");
+    let cfg = zygo_config::load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
+    let o = SyncOpts { per_marketplace: std::time::Duration::from_secs(60), ..opts(&fx) };
+    let r = sync_with(&cfg, &p, std::time::Duration::from_secs(120), &o);
+    let e = store::read_manifest(&p.plugin_store)
+        .unwrap()
+        .and_then(|m| m.plugins.into_iter().find(|e| e.marketplace == "act101" && e.plugin == "structured-dialog"))
+        .unwrap_or_else(|| panic!("{r:?}"));
+    assert!(e.files.contains_key("output-styles/structured-dialog.md"), "{:?}", e.files.keys());
+    assert_eq!(e.origin.map(|o| o.repo).as_deref(), Some("act101-ai/structured-dialog"));
 }

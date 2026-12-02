@@ -8,3 +8,44 @@
 **Premises:** the network test of item 24 (`live_structured_dialog_is_stored`, `#[ignore]`): the executor has network access to GitHub and the test passes → no more action; the test fails because the store lacks the style file or the `origin` record → the node is not done, and the executor corrects the code; the executor has no network access, or GitHub does not answer → the test stays in the file with `#[ignore]`, the node is done by its other tests, and the node file gets one line that says that the test was not run
 
 ## Plan
+Parent: ec2927a47070956fda42c567c9919b5b36e13625
+
+Plan: PS-2-plan.md (lead decision D89; R1 to R12 option A).
+
+- `CodeKind::OutputStyle` (last variant, `as_str` = `output-style`, render `<n> bytes`): each file under `output-styles/`, at any depth and with any suffix, is one item. `PARTS` has `output-styles` after `bin`. A style file of an external plugin gets `output-style` and not `external-file` (R7).
+- `style::styles` (new `src/style.rs`): the `.md` files under `output-styles/` by path order, read with `store::read_verified`; name = frontmatter `name` (one line, not empty), else the file name; the first file keeps a name; empty when `plugin.json` has `outputStyles`. Forced = a frontmatter line that, in lower case with `-`, `_`, both quotes and whitespace removed, holds `forceforplugin`, with a value after the first `:` that is not `false` (R3, R4). `style::forced_files` gives each forced file under `output-styles/` (any suffix, also with `outputStyles`, also a merged-away file; R5, R6).
+- Snapshot: `SnapshotPlugin.styles`; `write_plugin` leaves out the forced files.
+- `zygo plugins list`: ` · styles: ` after `skills:` (` (forced, not delivered)` for a forced style; `-` for none or a copy that is not intact); ` · source: github:<repo>@<7>` at the end for an entry with `origin`.
+- OpenCode: no code change; the new target `zygo-launch/tests/output_style.rs` guards it (RP3).
+- `scripts/accept/PS-1.sh` (R1 option A): the `#[ignore` filter accepts `network: `; the `--include-ignored` run of `sync_external` has `--skip live_`.
+- Base spec §15.1, §15.3 (Claude Code, `zygo plugins list`), §15.7, item 38.
+- `live_structured_dialog_is_stored`: not run (operator rule: no test reaches a network host).
+- Not run in the node (operator rule, D89 k): the package-wide Acceptance, `forbidden_content`, `pin_check_passes_on_the_checked_in_data`, `scripts/accept/PS-1.sh`.
+
+## Test logic edits
+
+- literals crates/zygo-plugins/tests/check.rs: +"  code output-style output-styles/a.md: 26 bytes" x1, +"" x1, +"---\nname: a\n---\nBe shorT.\n" x1, +"---\nname: a\n---\nBe short.\n" x2, +".claude-plugin/plugin.json" x1, +"1.0.0" x1, +"demo" x1, +"notes\n" x2, +"output-style" x1, +"output-styles/a.md" x4, +"output-styles/sub/b.txt" x3, +"skills/hello/SKILL.md" x1, +"{}" x2 — PS§6.4, PS§6.5, PS§13 item 12: the new test output_style_files_are_code_and_change_the_digest (each file under output-styles/ is an output-style item and is copied; one changed byte changes the digest)
+- literals crates/zygo-plugins/tests/snapshot.rs: +"skills: hello · styles: - · mcp: nav{FORGED_ESC} · code: needs approval · missing: zygo-no-such-cmd{FORGED_ESC}" x1, +"team:demo 1.0.0 (default) skills: hello · styles: - · mcp: - · code: none · missing: -" x1, +"team:demo 1.0.0 (default) skills: hello · styles: - · mcp: a, b · code: needs approval · missing: -" x1, +"team:demo 1.0.0 (default) skills: hello · styles: - · mcp: nav · code: {code} · missing: zygo-no-such-cmd" x1, +"team:other 1.0.0 (optional) skills: hello · styles: - · mcp: - · code: none · missing: -" x1, +"team:plain 1.0.0 (default) skills: hello · styles: - · mcp: - · code: none · missing: -" x1, -"skills: hello · mcp: nav{FORGED_ESC} · code: needs approval · missing: zygo-no-such-cmd{FORGED_ESC}" x1, -"team:demo 1.0.0 (default) skills: hello · mcp: - · code: none · missing: -" x1, -"team:demo 1.0.0 (default) skills: hello · mcp: a, b · code: needs approval · missing: -" x1, -"team:demo 1.0.0 (default) skills: hello · mcp: nav · code: {code} · missing: zygo-no-such-cmd" x1, -"team:other 1.0.0 (optional) skills: hello · mcp: - · code: none · missing: -" x1, -"team:plain 1.0.0 (default) skills: hello · mcp: - · code: none · missing: -" x1 — PS§6.8, PS§13 item 15: the `plugins list` row has the field `styles:` after `skills:`; these plugins have no style file, so each expected row gets ` · styles: -`
+- literals crates/zygo-plugins/tests/sync_external.rs: +"" x1, +"1.0.0" x1, +"HEAD" x1, +"[plugins]\nenable = [\"act101:structured-dialog\"]\n" x1, +"act101" x1, +"act101-ai/structured-dialog" x1, +"demo" x1, +"ext" x3, +"home/config.toml" x1, +"network: clones github.com/act101-ai/act101 and github.com/act101-ai/structured-dialog" x1, +"output-styles/structured-dialog.md" x1, +"rev-parse" x1, +"structured-dialog" x1, +"team:demo 1.0.0 (default) skills: hello · styles: - · mcp: - · code: none · missing: -" x1, +"team:ext 1.0.0 (default) skills: hello · styles: - · mcp: - · code: needs approval · missing: - · source: github:o/ext@{}" x1, +"{:?}" x1, +"{r:?}" x2, +120 x1, +60 x1, +7 x1 — PS§6.8, PS§13 items 2 and 24: the new test external_list_row_ends_with_the_source_and_the_pin (the `source:` field of `plugins list`), and the new network test live_structured_dialog_is_stored with #[ignore] (not run in the node: operator rule, no test reaches a network host)
+- literals crates/zygo/src/cmd/plugins.rs: +"team:demo 1.0.0 (default) skills: hello · styles: - · mcp: - · code: none · missing: -" x1, -"team:demo 1.0.0 (default) skills: hello · mcp: - · code: none · missing: -" x1 — PS§6.8, PS§13 item 15: the `plugins list` row has the field `styles:`; demo has no style file
+
+## Test runs
+
+Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARGO_TARGET_DIR=/home/kagemartin/.cache/zygo-test-tmp/target-OC-10`, run as `env -C <PS-2 checkout> <prefix> cargo …` (the agent shell resets its working folder for each call).
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| R1 `cargo test --locked -p zygo-plugins --test check output_style_files` (test written; variant named `OutputStyleRed` for this run) | red: 3 compile errors E0599 (no variant `OutputStyle`) | 7.4 s | — |
+| R2 `cargo test --locked -p zygo-plugins --test style` (module `style` private for this run) | red: 2 compile errors E0603 (module `style` is private) | 2.0 s | — |
+| Build (not a test run): `cargo build --tests --locked -p zygo-plugins -p zygo-launch -p zygo` | failed: infrastructure, `/home` full ("No space left on device", linker); no Rust compile error | 3 min (background) | — |
+| C1 `cargo test --locked -p zygo-plugins --test style` | 12 passed (all `style_`) | 3.5 s | 0.32 s (binary) |
+| C2 `cargo test --locked -p zygo-plugins --test check` | 46 passed, 3 ignored (timing tests of today) | 1.2 s | 0.29 s (binary) |
+| C3 `cargo test --locked -p zygo-plugins --test snapshot` | 44 passed | 2.2 s | 1.13 s (binary) |
+| C4 `cargo test --locked -p zygo-plugins --test sync_external` | 31 passed, 2 ignored (`external_fetch_timeout_then_a_normal_sync_stores` timing; `live_structured_dialog_is_stored` network, not run) | 7.8 s | 6.86 s (binary) |
+| Build rerun (lead: disk free again), one time | ok | 16.7 s | — |
+| C5 `cargo test --locked -p zygo-plugins --lib` | 5 passed | 4.2 s | 0.15 s (binary) |
+| C6 `cargo test --locked --no-fail-fast -p zygo-launch --test claude_code --test output_style` | `claude_code` 70 passed, 2 ignored (timing); `output_style` 1 passed (`no_style_file_in_the_opencode_session_folder`) | 28.0 s (compile 23.8 s) | 3.85 s (`claude_code` binary) |
+| C7 `cargo test --locked -p zygo --lib -- --include-ignored --exact cmd::plugins::tests::list_prints_the_lines_or_no_plugins cmd::plugins::tests::slash_list_is_allowed` | 2 passed, 339 filtered out | 29.3 s (compile 28.1 s) | 1.12 s (binary) |
+| C8 `cargo test --locked -p zygo-plugins --test builtin -- --exact approved_data_is_what_render_writes_for_the_fixture fixture_commit_lists_act_lite_with_code` | 2 passed, 53 filtered out | 4.2 s | 0.02 s (binary) |
+| `sh -n scripts/accept/PS-1.sh` | exit 0 (the script is not run) | 0 s | — |
+| `cargo fmt --all --check` | exit 1: 5 places (`check.rs` `PARTS`; `snapshot.rs` `write_plugin` head; `style.rs` `flat`; `tests/snapshot.rs` the `ends_with` assert; `tests/sync_external.rs` the `format!` row); fixed by hand as the diff showed | — | — |

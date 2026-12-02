@@ -686,7 +686,7 @@ mod tests {
         }
     }
 
-    const DEMO_ROW: &str = "team:demo 1.0.0 (default) skills: hello · mcp: - · code: none · missing: -";
+    const DEMO_ROW: &str = "team:demo 1.0.0 (default) skills: hello · styles: - · mcp: - · code: none · missing: -";
 
     #[test]
     #[ignore = "timing: git sync inside the 20 s plugins TOTAL bound"]
