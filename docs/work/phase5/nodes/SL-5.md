@@ -46,3 +46,11 @@ Golden check: `git diff --exit-code cef0d23a -- crates/zygo-hooks/tests/golden/`
 Format: `cargo fmt --all --check` → exit 1 (three long lines of the plan's test code); `cargo fmt --all` was run one time (line wraps only, no literal changed).
 
 Test-edit check: `sh scripts/check-test-edits.sh cef0d23af7c1cca709327863e5df221e21991d9f docs/work/phase5/nodes/SL-5.md` → exit 0, `check-test-edits: ok (393 units)`. One run.
+
+Review round 1 (no High or Medium):
+
+| Run | Command | Counts | Test time | Wall time | Longest single test |
+|---|---|---|---|---|---|
+| L3 timing | `time TMPDIR=… CARGO_TARGET_DIR=…/target-SL-4 cargo test --locked -p zygo-launch --test launcher -- --exact layout_each_fault_prints_one_line_and_writes_no_key --test-threads=1` | 1 passed | 0.49 s | 6.0 s | 0.49 s (5 s or less: the test stays as one test) |
+
+The C3 time of 24.80 s came from the parallel runs, not from this test. L1: AU1 text changed (`line1`, `drop` and `line2` until row P5-4) and AU1 added to the change-log row. `cargo fmt --all --check` → exit 0. No test-edit check (no test file changed).
