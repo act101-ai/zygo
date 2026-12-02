@@ -6,8 +6,9 @@ use zygo_core::module::{declared, order, Contribution, Module};
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::verbs::VERB_SPECS;
 
-/// The words of the hook table (HC§6.7 rule 3): `hook <name>: no row in the hook table`, `hook row <row>: no hook of
-/// the declared hooks has this id` (FM§6.6).
+/// The words of the hook table. The fault texts are the templates of HC§6.7 rule 3 with these words, which node FM-8
+/// chose (no spec fixes them): `hook <name>: no row in the hook table`, `hook row <row>: no hook of the declared hooks
+/// has this id`.
 const HOOK_WORDS: Words = Words { entry: "hook", table: "hook", set: "the declared hooks" };
 
 /// The row names of `TABLE`, in table order.
