@@ -1,4 +1,5 @@
 //! N35: `zygo usage` and `zygo doctor` (spec §10.7, §17, §8.1 A-13, §10.5, §15.3).
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Cursor;
@@ -16,8 +17,14 @@ use zygo::cmd::verbs::VerbCtx;
 use zygo::cmd::UsageError;
 use zygo_config::keys::{Auto, Backend, FileStore, MemStore, Secret, SecretStore};
 use zygo_config::{load, LoadContext};
+use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
+use zygo_core::session_dir::SessionDir;
+use zygo_core::session_view::SessionView;
+use zygo_core::statusline::Settings;
 use zygo_core::{Agent, ClientSpec};
+use zygo_hooks::statusline::preview::lines as preview_lines;
+use zygo_hooks::statusline::render::{ColorMode, RenderEnv};
 use zygo_plugins::sync::SyncOpts;
 use zygo_usage::{ReadbackRow, RedactionCount, RequestRow, Store, TrimRow, WorkUnitRow};
 use zygo_work::policy::Policy;
@@ -564,6 +571,7 @@ fn lines_with(p: &Paths, secrets: &dyn SecretStore, probe: &dyn Fn(&str) -> Prob
             probe,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     )
@@ -869,6 +877,7 @@ fn doctor_keys_per_provider_and_no_value_printed() {
                 probe: &never,
                 server: None,
                 tmux: Err(MuxError::TimedOut),
+                tty: false,
             },
             &m,
         )
@@ -958,6 +967,7 @@ fn plug_lines(p: &Paths, search: Option<&Path>, claude: Option<&Path>) -> Vec<St
             probe: &never,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     )
@@ -1030,6 +1040,7 @@ fn doctor_plugins_echoed_fields_are_escaped() {
         "plugin ",
         "claude config:",
         "icons:",
+        "preview: ",
         "repo policy:",
     ];
     let sane = |l: &[String]| {
@@ -1087,6 +1098,7 @@ fn with_server(p: &Paths, server: Option<&str>) -> Vec<String> {
             probe: &never,
             server: server.map(str::to_string),
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     )
@@ -1128,6 +1140,7 @@ fn doctor_report_repo_policy_line() {
             probe: &never,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     );
@@ -1161,6 +1174,7 @@ fn doctor_report_policy_line_is_escaped() {
             probe: &never,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     );
@@ -1183,6 +1197,7 @@ fn icon_lines(p: &Paths, vars: &[(&str, &str)]) -> Vec<String> {
             probe: &never,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     );
@@ -1282,6 +1297,7 @@ fn doctor_tmux_line() {
                 probe: &never,
                 server: None,
                 tmux,
+                tty: false,
             },
             &m,
         );
@@ -1534,4 +1550,128 @@ fn doctor_and_status_never_print_a_marketplace_source() {
         .unwrap();
     let (out, err) = (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned());
     assert!(!out.contains(&tk) && !err.contains(&tk), "status: {out}{err}");
+}
+
+/// The `report` lines with `config.toml` = `config`, the variables `vars`, and output to a terminal or not (`tty`).
+fn preview_report(p: &Paths, config: &str, vars: &[(&str, &str)], tty: bool) -> Vec<String> {
+    std::fs::write(&p.config_file, config).unwrap();
+    let m = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
+    let env = |n: &str| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| OsString::from(v));
+    doctor_report(
+        &Env {
+            paths: p,
+            repo: None,
+            search_path: None,
+            claude_config_dir: None,
+            secrets: &MemStore::new(),
+            env: &env,
+            probe: &never,
+            server: None,
+            tmux: Err(MuxError::TimedOut),
+            tty,
+        },
+        &m,
+    )
+}
+
+/// The `preview: ` lines of `settings` under `vars`; with no terminal (`tty` false) the color mode is off (SL§6.5).
+fn want_preview(settings: &Settings, vars: &[(&str, &str)], tty: bool) -> Vec<String> {
+    let env = |n: &str| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| OsString::from(v));
+    let mut r = RenderEnv::from_env(&env, settings);
+    if !tty {
+        r.color = ColorMode::Off;
+    }
+    preview_lines(&r, settings).into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}")).collect()
+}
+
+/// The lines of `l` that start with `preview: `.
+fn previews(l: &[String]) -> Vec<&str> {
+    l.iter().filter(|x| x.starts_with("preview: ")).map(String::as_str).collect()
+}
+
+/// A user config with a custom layout and one changed color (SL§13 item 19).
+const CUSTOM: &str = "[statusline]\nline1 = [[\"model\"], [\"ctx\"]]\n[statusline.colors]\nmodel = \"208\"\n";
+/// A terminal with 256 colors (H AU23).
+const RICH: [(&str, &str); 1] = [("TERM", "xterm-256color")];
+
+#[test] // SL§6.5, SL§13 item 19: two `preview: ` lines directly after the icon line, with the custom layout and color
+fn preview_doctor_prints_two_lines_after_the_icon_line() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let l = preview_report(&p, CUSTOM, &RICH, true);
+    let at = l.iter().position(|x| x.starts_with("icons: ")).unwrap();
+    let s = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap().config.statusline.settings().0;
+    assert_eq!(l[at + 1..at + 3], want_preview(&s, &RICH, true)[..], "{l:?}");
+    assert!(l[at + 1].contains("38;5;208"), "{l:?}");
+    assert!(l[at + 3].starts_with("repo policy: "), "{l:?}");
+}
+
+#[test] // SL§6.5, SL§13 item 19: no escape character when the output is not a terminal, and with `NO_COLOR`
+fn preview_doctor_lines_hold_no_escape_off_a_terminal_and_with_no_color() {
+    let _g = forks();
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let no_color = [("TERM", "xterm-256color"), ("NO_COLOR", "1")];
+    for (vars, tty, escape) in [(&RICH[..], true, true), (&RICH[..], false, false), (&no_color[..], true, false)] {
+        let l = preview_report(&p, CUSTOM, vars, tty);
+        let pv = previews(&l);
+        assert_eq!(pv.len(), 2, "{l:?}");
+        assert!(pv.iter().all(|x| x.contains('\u{1b}') == escape), "{vars:?} {tty}: {l:?}");
+    }
+    let o = doctor_cmd(d.path(), CUSTOM).env("TERM", "xterm-256color").env_remove("NO_COLOR").output().unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(out.lines().filter(|x| x.starts_with("preview: ")).count(), 2, "{out}");
+    assert!(!out.contains('\u{1b}'), "{out}");
+}
+
+#[test] // SL§6.5, SL§13 item 19: in a session the preview follows `overrides.json` over `view.json`, whatever user config holds
+fn preview_doctor_in_a_session_follows_the_view_and_the_overrides() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let sd = SessionDir::new(d.path().join("session"));
+    sd.create().unwrap();
+    SessionView { session: "S1".into(), statusline: Some(json!({ "line1": [["model"], ["ctx"]] })), ..Default::default() }.save(&sd).unwrap();
+    std::fs::write(sd.overrides_json(), r#"{"statusline":{"colors":{"model":"208"}}}"#).unwrap();
+    let vars = [("TERM", "xterm-256color"), ("ZYGO_SESSION_DIR", sd.root.to_str().unwrap())];
+    let s = zygo_hooks::statusline::settings(&Overrides::load(&sd), SessionView::load(&sd).ok().as_ref());
+    let want = want_preview(&s, &vars, true);
+    assert!(want.len() == 2 && want[0].contains("38;5;208"), "{want:?}");
+    for config in ["", "[statusline]\nline1 = [[\"tokens\"]]\nline2 = false\nicons = \"fancy\"\n"] {
+        let l = preview_report(&p, config, &vars, true);
+        assert_eq!(previews(&l), want, "{config}: {l:?}");
+        assert!(!l.iter().any(|x| x.starts_with("statusline: ")), "{l:?}");
+    }
+}
+
+#[test] // SL§6.5: outside a session a fault of user config is one line before the preview, and the preview uses the default
+fn preview_doctor_names_a_user_config_fault_and_uses_the_default() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let l = preview_report(&p, "[statusline]\nicons = \"fancy\"\n", &RICH, true);
+    let at = l.iter().position(|x| x.starts_with("icons: ")).unwrap();
+    assert_eq!(l[at + 1], "statusline: icons ignored: expected auto, nerd or plain", "{l:?}");
+    assert_eq!(l[at + 2..at + 4], want_preview(&Settings::default(), &RICH, true)[..], "{l:?}");
+}
+
+#[test] // SL§6.5, SL-D15: `line2 = false` gives one `preview: ` line, line 1
+fn preview_doctor_with_line2_false_prints_line_1_only() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let l = preview_report(&p, "[statusline]\nline2 = false\n", &RICH, true);
+    let want = want_preview(&Settings { line2: Some(false), ..Settings::default() }, &RICH, true);
+    assert_eq!(want.len(), 1, "{want:?}");
+    assert_eq!(previews(&l), want, "{l:?}");
+}
+
+#[test] // SL§6.5, H-C6: a fault key of user config with a control character is escaped in the doctor fault line
+fn preview_doctor_fault_line_escapes_a_control_key() {
+    let _g = forks();
+    let d = TempDir::new().unwrap();
+    let o = doctor_cmd(d.path(), "[statusline.colors]\n\"a\\u001bb\" = \"red\"\n").output().unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let faults: Vec<&str> = out.lines().filter(|x| x.starts_with("statusline: ")).collect();
+    assert_eq!(faults, [r"statusline: colors.a\u{1b}b ignored: unknown slot"], "{out}");
+    assert!(!out.contains('\u{1b}'), "{out}");
 }

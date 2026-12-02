@@ -1,6 +1,6 @@
-//! The module `statusline`: the status line hook and verb, the doctor check `icons`, the config check `statusline` and
-//! each line 1 segment of SL§6.1 that is not of `results` or `mail` (FM§6.1). It cannot be turned off (FM§6.3);
-//! `preview` comes with P5-5.
+//! The module `statusline`: the status line hook and verb, the doctor checks `icons` and `preview` (P5-5), the config
+//! check `statusline` and each line 1 segment of SL§6.1 that is not of `results` or `mail` (FM§6.1). It cannot be
+//! turned off (FM§6.3).
 
 use std::time::Duration;
 
@@ -52,7 +52,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         seg("percent", &[slot("percent", "default")]),
     ],
     sentences: &[],
-    doctor_checks: &[Decl { name: "icons", gate: OPEN }],
+    doctor_checks: &[Decl { name: "icons", gate: OPEN }, Decl { name: "preview", gate: OPEN }],
     config_checks: &[Decl { name: "statusline", gate: OPEN }],
     guards: &[],
     metrics: &[],

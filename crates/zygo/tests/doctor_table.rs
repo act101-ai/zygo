@@ -111,8 +111,8 @@ fn never(_: &str) -> Probe {
 
 const WORDS: Words = Words { entry: "doctor check", table: "DOCTOR_CHECKS", set: "the module registry" };
 
-/// The rows of `report` today (FM§6.9; `preview` does not exist on the branch, D57 (c)).
-const IN_REPORT: [&str; 9] = ["agents", "act-lite", "tmux", "secret-store", "providers", "server", "plugins", "icons", "repo-policy"];
+/// The rows of `report` (FM§6.9 "the first ten": `preview` directly after `icons`, D57 (c), D82 (a)).
+const IN_REPORT: [&str; 10] = ["agents", "act-lite", "tmux", "secret-store", "providers", "server", "plugins", "icons", "preview", "repo-policy"];
 
 fn rows() -> Vec<&'static str> {
     DOCTOR_CHECKS.iter().map(|c| c.name).collect()
@@ -134,7 +134,18 @@ const ONE_PROVIDER: &str = "[[model]]\nid = \"m1\"\n[model.facts]\nreasoning = \
 const ALL_OFF: &str = "[features]\nresults = false\nwork_units = false\ncompact_tool = false\nworkspace_tool = false\nmail = false\n";
 
 fn stub_env<'a>(p: &'a Paths, secrets: &'a MemStore, env: &'a dyn Fn(&str) -> Option<OsString>) -> Env<'a> {
-    Env { paths: p, repo: None, search_path: None, claude_config_dir: None, secrets, env, probe: &never, server: None, tmux: Err(MuxError::TimedOut) }
+    Env {
+        paths: p,
+        repo: None,
+        search_path: None,
+        claude_config_dir: None,
+        secrets,
+        env,
+        probe: &never,
+        server: None,
+        tmux: Err(MuxError::TimedOut),
+        tty: false,
+    }
 }
 
 /// A `GitRunner` that fails each call and spawns nothing.
