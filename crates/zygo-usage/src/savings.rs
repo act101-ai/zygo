@@ -58,7 +58,7 @@ fn dash(v: Option<String>) -> String {
     v.unwrap_or_else(|| "-".into())
 }
 
-fn has_table(tx: &Transaction<'_>, name: &str) -> Result<bool> {
+pub(crate) fn has_table(tx: &Transaction<'_>, name: &str) -> Result<bool> {
     Ok(tx.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [name], |r| r.get::<_, i64>(0))? == 1)
 }
 
@@ -195,7 +195,7 @@ impl Store {
 }
 
 /// O§6.6: the savings of `f`, read through `tx` (one snapshot); the filter selects events only.
-fn savings_in(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<Savings> {
+pub(crate) fn savings_in(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<Savings> {
     let cols = tx.prepare("PRAGMA table_info(trims)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut events = trim_events(tx, f, &cols)?;
     if has_table(tx, "readbacks")? {

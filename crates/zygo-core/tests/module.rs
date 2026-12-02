@@ -131,7 +131,7 @@ fn module_id_text_debug_and_parse() {
 
 #[test]
 fn module_declarations_match_rule_4() {
-    // HC§6.2 rule 4: (id, tools, hooks, verbs).
+    // HC§6.2 rule 4: (id, tools, hooks, verbs); the metrics of HC§6.9 (HC-12).
     let table: [(&str, &[&str], &[&str], &[&str]); 10] = [
         (
             "base",
@@ -154,7 +154,12 @@ fn module_declarations_match_rule_4() {
         assert_eq!(names(s.tools), tools, "tools of {id}");
         assert_eq!(hook_names(s.hooks), hooks, "hooks of {id}");
         assert_eq!(verb_names(s.verbs), verbs, "verbs of {id}");
-        assert!(s.metrics.is_empty(), "metrics of {id}");
+        let metrics: &[&str] = match id {
+            "results" => &["kept_out", "spend_avoided"],
+            "work_units" => &["units", "guard_events"],
+            _ => &[],
+        };
+        assert_eq!(kind_names(s, Contribution::Metric), metrics, "metrics of {id}");
     }
 }
 

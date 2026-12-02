@@ -1,7 +1,8 @@
 //! The module `results`: result trimming and the result tools (HC§6.2 rules 2 and 4).
 
 use super::{
-    Gate, GuardDecl, HookDecl, Line, Listed, ModuleSpec, Need, SegDecl, SentenceDecl, Slot, Toggle, ToggleKey, ToolDecl, VerbDecl, ViewUse, OPEN,
+    Gate, GuardDecl, HookDecl, Line, Listed, MetricDecl, ModuleSpec, Need, SegDecl, SentenceDecl, Slot, Toggle, ToggleKey, ToolDecl, Unit, VerbDecl,
+    ViewUse, OPEN,
 };
 
 /// The gate of the result tools: a session folder.
@@ -24,5 +25,8 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
     doctor_checks: &[],
     config_checks: &[],
     guards: &[GuardDecl { name: "output", gate: Gate { needs: &[Need::View], also: &["work_units"], ..OPEN }, capability: "A-19" }],
-    metrics: &[],
+    metrics: &[
+        MetricDecl { name: "kept_out", label: "tokens kept out of context (estimate)", unit: Unit::Tokens },
+        MetricDecl { name: "spend_avoided", label: "estimated spend avoided", unit: Unit::Usd },
+    ],
 };

@@ -1,6 +1,8 @@
 //! The module `work_units`: work units and their tools (HC§6.2 rules 2 and 4).
 
-use super::{Gate, GuardDecl, HookCall, HookDecl, ModuleSpec, Need, SentenceDecl, Toggle, ToggleKey, ToolDecl, VerbDecl, ViewUse, OPEN};
+use super::{
+    Gate, GuardDecl, HookCall, HookDecl, MetricDecl, ModuleSpec, Need, SentenceDecl, Toggle, ToggleKey, ToolDecl, Unit, VerbDecl, ViewUse, OPEN,
+};
 
 /// The gate of the work tools: a session folder.
 const TOOL: Gate = Gate { needs: &[Need::SessionDir], ..OPEN };
@@ -27,5 +29,8 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
     doctor_checks: &[],
     config_checks: &[],
     guards: &[guard("scope"), guard("trailers"), guard("claims"), guard("repeat"), guard("dispositions")],
-    metrics: &[],
+    metrics: &[
+        MetricDecl { name: "units", label: "work units", unit: Unit::Count },
+        MetricDecl { name: "guard_events", label: "guard events", unit: Unit::Count },
+    ],
 };
