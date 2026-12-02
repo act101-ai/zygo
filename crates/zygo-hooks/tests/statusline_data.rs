@@ -19,10 +19,16 @@ use tempfile::TempDir;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
+use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::{collect, fetch_cap, log_width, width_source};
-use zygo_hooks::statusline::render::{color_mode, render, ColorMode, HudData, IconSet, Outcome, RenderEnv};
+use zygo_hooks::statusline::render::{color_mode, ColorMode, HudData, IconSet, Outcome, RenderEnv};
 use zygo_proxy::client::SessionStatus;
 use zygo_usage::{Store, TrimRow};
+
+/// SL-3: the render with the default settings, the form that the tests of SL-2 call.
+fn render(d: &HudData, env: &RenderEnv) -> String {
+    zygo_hooks::statusline::render::render(d, env, &Settings::default())
+}
 
 const LOGO: &str = "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}";
 const BRANCH: &str = "\u{e0a0}";

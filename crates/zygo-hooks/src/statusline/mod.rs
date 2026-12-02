@@ -14,10 +14,23 @@ pub mod width;
 use std::path::Path;
 use std::time::Duration;
 
+use zygo_core::overrides::Overrides;
+use zygo_core::session_view::SessionView;
+use zygo_core::statusline::Settings;
 use zygo_usage::{Filter, Store};
 
 /// The whole run of the hook (H-C2, §17).
 pub const BOUND: Duration = Duration::from_secs(3);
+
+/// The status line settings of the hook (status line design SL§6.5): each key from `overrides.json`, then from
+/// `view.json`, then the default. Each layer is read by `Settings::read`; a value that is not an object, or a key with
+/// a bad value, is ignored alone and its fault is dropped (SL-D6 rule 4: the hook is silent). Pure: it loads no config
+/// (SL-C4) and reads no file.
+pub fn settings(overrides: &Overrides, view: Option<&SessionView>) -> Settings {
+    let layer = |v: Option<&serde_json::Value>| v.map(|v| Settings::read(v).0).unwrap_or_default();
+    let (top, below) = (layer(overrides.statusline.as_ref()), layer(view.and_then(|v| v.statusline.as_ref())));
+    top.over(&below)
+}
 
 /// `999`, `412k` (floor), `1m`, `1.2m`, `1b`, `1.2b` (tenths, floor; H§6.6).
 pub fn short(n: u64) -> String {

@@ -61,6 +61,12 @@ pub struct SessionView {
     /// the probe gave no version and for a `view.json` without the field; writes no key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_version: Option<String>,
+    /// The `statusline` object of the launch (status line design SL§6.5 "Session form"): only the valid keys of user
+    /// config `[statusline]`, written by the launcher. `None` when user config sets no valid key, and for a `view.json`
+    /// without the field; writes no key. Any JSON value loads; the hook reads it through
+    /// `crate::statusline::Settings::read`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statusline: Option<serde_json::Value>,
     /// The top-level fields of `view.json` that this zygo does not know; a save puts them back, so a read, change and
     /// save of the view (the member hooks, H1) keeps the fields of a newer zygo (the AU78 pattern of `workspace.json`).
     /// `workspace`, its `member`, its `resume_note` and each `interrupted` entry keep theirs the same way (R5).
@@ -99,6 +105,7 @@ impl Default for SessionView {
             lead_edit_files: default_lead_edit_files(),
             zygo_version: None,
             agent_version: None,
+            statusline: None,
             extra: UnknownFields::default(),
         }
     }

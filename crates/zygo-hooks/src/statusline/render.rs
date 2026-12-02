@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use zygo_core::esc;
 use zygo_core::module::order::{LINE_1, LINE_1_DROPS};
 use zygo_core::module::segment;
+use zygo_core::statusline::Settings;
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_proxy::client::{SessionStatus, WindowArg};
 
@@ -802,8 +803,8 @@ impl<'a> Hud<'a> {
 }
 
 /// The HUD for `d` (SL§6.2): line 1, fitted to `env.width` (H§6.7); then `\n` and line 2 only when line 2 has
-/// content. No newline after the last line (H§6.4 step 7).
-pub fn render(d: &HudData, env: &RenderEnv) -> String {
+/// content and `settings.line2` is not `false` (SL§6.5, SL-D15). No newline after the last line (H§6.4 step 7).
+pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     #[cfg(feature = "test-hooks")]
     if env.force_panic {
         panic!("forced by ZYGO_TEST_RENDER_PANIC");
@@ -813,8 +814,8 @@ pub fn render(d: &HudData, env: &RenderEnv) -> String {
     let drops: Vec<&str> = LINE_1_DROPS.iter().copied().filter(|id| LINE_1.iter().any(|g| g.contains(id))).collect();
     let line_1 = hud.fit(&drops, |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
     match line_2_text(d) {
-        Some(text) => format!("{line_1}\n{}", hud.line_2(text)),
-        None => line_1,
+        Some(text) if settings.line2 != Some(false) => format!("{line_1}\n{}", hud.line_2(text)),
+        _ => line_1,
     }
 }
 
@@ -979,9 +980,9 @@ mod tests {
     #[test]
     fn twoline_render_adds_line_2_only_with_content() {
         let d = HudData { test_line2: Some("x\ny".into()), ..HudData::default() };
-        let out = render(&d, &NERD_TEXT);
+        let out = render(&d, &NERD_TEXT, &Settings::default());
         assert_eq!(out.split_once('\n').map(|(_, l2)| l2.to_string()), Some(format!("{} x\\ny", NERD.reflection)));
-        assert!(!render(&HudData::default(), &NERD_TEXT).contains('\n'));
-        assert!(!render(&HudData { test_line2: Some(String::new()), ..HudData::default() }, &NERD_TEXT).contains('\n'));
+        assert!(!render(&HudData::default(), &NERD_TEXT, &Settings::default()).contains('\n'));
+        assert!(!render(&HudData { test_line2: Some(String::new()), ..HudData::default() }, &NERD_TEXT, &Settings::default()).contains('\n'));
     }
 }

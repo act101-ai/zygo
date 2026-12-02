@@ -9,6 +9,7 @@ pub mod paths;
 pub mod registry;
 pub mod session_dir;
 pub mod session_view;
+pub mod statusline;
 pub mod text;
 pub mod tokens;
 pub mod update_state;

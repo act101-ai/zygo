@@ -6,6 +6,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use zygo_core::statusline::{self, Fault, Settings};
 use zygo_core::{Agent, ClientSpec};
 
 use crate::features::Features;
@@ -649,13 +650,56 @@ impl Default for UsageConfig {
 }
 
 /// `[statusline]` (statusline HUD design §8). User config only.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatuslineConfig {
     /// The removed style key (status line design SL§6.2): it loads with any string and has no effect; `config check`
     /// gives a warning when it is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
+    /// `line2` (status line design SL§6.5): `false` gives line 1 only. Any TOML value loads; `settings` checks it
+    /// (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line2: Option<toml::Value>,
+}
+
+impl StatuslineConfig {
+    /// The settings of the `[statusline]` keys and the faults of the keys left out, in key order (SL-D6). The one read
+    /// of `[statusline]` for `config check`, the launcher, the verb and doctor. A value with no JSON form (a datetime,
+    /// a non-finite float, alone or inside an array or table) is the fault `not a JSON value`; every other value is
+    /// checked by `zygo_core::statusline::Settings::read`.
+    pub fn settings(&self) -> (Settings, Vec<Fault>) {
+        let mut obj = serde_json::Map::new();
+        let mut faults = Vec::new();
+        for (key, value) in [("line2", &self.line2)] {
+            let Some(value) = value else { continue };
+            match json_of(value) {
+                Some(j) => {
+                    obj.insert(key.into(), j);
+                }
+                None => faults.push(Fault { key: key.into(), reason: statusline::NOT_JSON.into() }),
+            }
+        }
+        let (settings, read_faults) = Settings::read(&serde_json::Value::Object(obj));
+        faults.extend(read_faults);
+        let order = |f: &Fault| ["line2"].iter().position(|k| f.key == *k).unwrap_or(usize::MAX);
+        faults.sort_by_key(order);
+        (settings, faults)
+    }
+}
+
+/// The JSON form of a TOML value; `None` for a datetime or a non-finite float, alone or inside an array or table.
+fn json_of(v: &toml::Value) -> Option<serde_json::Value> {
+    use serde_json::Value as J;
+    Some(match v {
+        toml::Value::String(s) => J::String(s.clone()),
+        toml::Value::Integer(i) => J::from(*i),
+        toml::Value::Float(f) => J::Number(serde_json::Number::from_f64(*f)?),
+        toml::Value::Boolean(b) => J::Bool(*b),
+        toml::Value::Datetime(_) => return None,
+        toml::Value::Array(a) => J::Array(a.iter().map(json_of).collect::<Option<_>>()?),
+        toml::Value::Table(t) => J::Object(t.iter().map(|(k, x)| Some((k.clone(), json_of(x)?))).collect::<Option<_>>()?),
+    })
 }
 
 /// `[update]` (auto-update design, "Opt-out"). User config only.

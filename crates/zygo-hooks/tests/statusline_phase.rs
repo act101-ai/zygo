@@ -10,10 +10,16 @@ use tempfile::TempDir;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
+use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::collect;
 use zygo_hooks::statusline::phase::{member_read, start, MemberRead};
 use zygo_hooks::statusline::phase::{read, valid_ws_id};
-use zygo_hooks::statusline::render::{render, ColorMode, HudData, IconSet, RenderEnv};
+use zygo_hooks::statusline::render::{ColorMode, HudData, IconSet, RenderEnv};
+
+/// SL-3: the render with the default settings, the form that the tests of SL-2 call.
+fn render(d: &HudData, env: &RenderEnv) -> String {
+    zygo_hooks::statusline::render::render(d, env, &Settings::default())
+}
 
 const ID: &str = "0123456789abcdef";
 const DRAINING: &[u8] = br#"{"version":1,"phase":"draining"}"#;

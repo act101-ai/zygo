@@ -756,6 +756,12 @@ impl Session<'_> {
         // A user `--settings` does not change the member (AU59): its settings are merged into zygo's file (§8.5 Flags).
         // The member is none after a `NotMember` callback (AU34).
         let member = opts.member.clone();
+        // The `statusline` object of the view holds only the valid keys of `[statusline]`; each key with a bad value
+        // gives one line and the launch continues (status line design SL§6.5, SL-D6 rule 2).
+        let (statusline, faults) = c.statusline.settings();
+        for f in &faults {
+            out.line(&format!("zygo: [statusline] {} ignored: {}", f.key, f.reason));
+        }
         // The base gives the module toggle copies, which the loop below sets from the registry (FM§6.3), and a later
         // field until the launcher sets it (statusline HUD design H§17 note 1).
         let mut view = SessionView {
@@ -782,6 +788,7 @@ impl Session<'_> {
             repo_root: self.top.as_deref().and_then(Path::to_str).map(String::from),
             zygo_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             agent_version: known_version(&self.agent_version),
+            statusline: (!statusline.is_empty()).then(|| statusline.to_value()),
             ..Default::default()
         };
         // The view holds a copy of each module toggle whose `view` is not `No` (FM§6.3).

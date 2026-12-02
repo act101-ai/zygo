@@ -51,6 +51,11 @@ const OUT_OPENCODE: At = At { session: false, agent: Some("opencode") };
 
 impl Fx {
     fn run(&self, args: &[&str], at: At, stdin: &[u8]) -> (i32, String, String) {
+        self.run_env(args, at, stdin, &[])
+    }
+
+    /// `run` with the extra environment variables `vars`.
+    fn run_env(&self, args: &[&str], at: At, stdin: &[u8], vars: &[(&str, &str)]) -> (i32, String, String) {
         let home = self.home.path();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
         for (k, _) in std::env::vars_os() {
@@ -70,6 +75,9 @@ impl Fx {
         }
         if let Some(agent) = at.agent {
             cmd.env("ZYGO_AGENT", agent);
+        }
+        for (k, v) in vars {
+            cmd.env(k, v);
         }
         let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         common::write_stdin(child.stdin.take().unwrap(), stdin);
@@ -209,5 +217,31 @@ fn update_segment_hook_uses_the_semver_compare() {
         assert_eq!((code, err.as_str()), (0, ""), "{latest} vs {running}");
         assert_eq!(out.contains(&format!("update {latest}")), shown, "{latest} vs {running}: {out:?}");
         assert!(out.contains("zygo"), "no HUD: {out:?}");
+    }
+}
+
+/// SL-D6 rule 1 (SL-3): `line2 = "no"` gives the `config check` error with the path `statusline.line2`.
+#[test]
+fn slset_config_check_gives_the_statusline_line2_error() {
+    let f = fx("[statusline]\nline2 = \"no\"\n", false);
+    let (code, out, _) = f.cli("config check", OUT);
+    assert_eq!(code, zygo_core::exit::ExitCode::ConfigInvalid as i32, "{out}");
+    assert!(out.lines().any(|l| l == "error: statusline.line2: expected a boolean"), "{out}");
+}
+
+/// SL§13 item 34 through the binary (SL-3): `line2` false in `view.json` gives one line; `line2` true in
+/// `overrides.json` over it gives two; no stderr line.
+#[test]
+#[ignore = "timing: the 3 s statusline hook bound in the zygo binary"]
+fn hook_statusline_takes_line2_from_the_overrides_then_the_view() {
+    let f = fx("", false);
+    let sd = SessionDir::new(f.dir.clone());
+    SessionView { session: "S1".into(), statusline: Some(json!({ "line2": false })), ..Default::default() }.save(&sd).unwrap();
+    for (overrides, lines) in [(None, 1), (Some(json!({ "statusline": { "line2": true } })), 2)] {
+        if let Some(o) = overrides {
+            std::fs::write(sd.overrides_json(), o.to_string()).unwrap();
+        }
+        let (code, out, err) = f.run_env(&["hook", "statusline"], IN, b"{}", &[("ZYGO_TEST_LINE2", "plan x")]);
+        assert_eq!((code, err.as_str(), out.lines().count()), (0, "", lines), "{out:?}");
     }
 }
