@@ -1,6 +1,7 @@
 //! §8.6 session text and the mechanics text shared with the subagent prompts.
 
 use zygo_core::client::AliasRole;
+use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::session_view::SessionView;
 use zygo_work::hooks::NAV_SERVERS;
 
@@ -15,29 +16,56 @@ const ALIAS_MID: &str = "When a skill still names a model, use the subagent inst
 const ALIAS_TAIL: &str = "Do not set a model on the subagent call.";
 const TEXT_ROLES: [&str; 3] = ["plan", "triage", "review"];
 
-/// §8.6 item 7: reads only the view; the attribution sentence is always in.
+/// One sentence of the mechanics text (FM§6.8): the row of a declared sentence of the module registry.
+pub struct Sentence {
+    /// The declared name (`zygo_core::module::Contribution::Sentence`).
+    pub name: &'static str,
+    /// The words, a constant: the text that a report with no session reads (HC§6.9).
+    pub text: &'static str,
+    /// The text for a view when it differs from `text`; `None` gives `text`. Only `nav` sets it (NP§6.3).
+    pub text_for: Option<fn(&SessionView) -> Option<String>>,
+    /// A condition on the view in addition to the gate; `None` is no condition.
+    pub also: Option<fn(&SessionView) -> bool>,
+}
+
+/// The sentences of the mechanics text, one row for each declared sentence (FM§6.8, HC§6.7 rule 3). `mechanics` walks
+/// them in `order::SENTENCES` order.
+pub const SENTENCES: &[Sentence] = &[
+    Sentence { name: "redact", text: REDACT, text_for: None, also: None },
+    Sentence { name: "attribution", text: ATTRIBUTION, text_for: None, also: None },
+    Sentence { name: "store", text: STORE, text_for: None, also: None },
+    // Navigation is switched by a plugin selection, not by a module toggle (FM§6.8, §15.4).
+    Sentence { name: "nav", text: NAV, text_for: Some(nav_text), also: Some(|v| v.navigation) },
+    Sentence { name: "trailer", text: TRAILER, text_for: None, also: None },
+];
+
+/// §8.6 item 7 (FM§6.8): reads only the view; the attribution sentence is always in. The gate is made from the view
+/// (the client of the view; `Toggles` with the view as its one source); each sentence of `order::SENTENCES` that is
+/// `active` and whose `also` holds gives its text, joined with one space.
 pub fn mechanics(v: &SessionView) -> String {
-    let mut parts: Vec<String> = vec![REDACT.into(), ATTRIBUTION.into()];
-    if v.results {
-        parts.push(STORE.into());
-    }
-    if let Some(nav) = nav_sentence(v) {
-        parts.push(nav);
-    }
-    if v.work_units {
-        parts.push(TRAILER.into());
-    }
-    parts.join(" ")
+    // Each caller gives a view with the overrides applied (`build` through `session_start::text_of`,
+    // `session_start::mechanics_with_overrides`) or the view of the launch (the launcher). The view is the one source: the toggle of each sentence module is `Always` or a view value
+    // (`ViewUse::Replaces`), so the empty config and overrides are not read; no sentence gate needs a session folder,
+    // so `true` is not read. The test `sentences_gates_read_only_the_view` fails when a declaration breaks this.
+    let config = |_: &str| None;
+    let view = || Some(v);
+    let overrides = || None;
+    let ctx = HostCtx::new(v.agent, true, Toggles::new(&config, &view, &overrides));
+    order::SENTENCES
+        .iter()
+        .filter_map(|name| SENTENCES.iter().find(|s| s.name == *name))
+        .filter(|s| gate_of(Contribution::Sentence, s.name).is_some_and(|(m, g)| ctx.active(m, g)))
+        .filter(|s| s.also.is_none_or(|f| f(v)))
+        .map(|s| s.text_for.and_then(|f| f(v)).unwrap_or_else(|| s.text.into()))
+        .collect::<Vec<String>>()
+        .join(" ")
 }
 
 /// §8.6 item 7 (navigation plugin choice design NP§6.3): the navigation sentence names the delivered navigation
-/// plugin; a view with navigation and no name reads as act-lite (NP-C3), which gives the text `NAV`. Only a known
-/// navigation plugin name (`zygo_work::hooks::NAV_SERVERS`) goes into the text; any other value of `view.json` (hand
-/// edited or corrupt) also gives `NAV`, so the file cannot put its own text into the session.
-fn nav_sentence(v: &SessionView) -> Option<String> {
-    if !v.navigation {
-        return None;
-    }
+/// plugin; a view with no name reads as act-lite (NP-C3), which gives the text `NAV`. Only a known navigation plugin
+/// name (`zygo_work::hooks::NAV_SERVERS`) goes into the text; any other value of `view.json` (hand edited or corrupt)
+/// also gives `NAV`, so the file cannot put its own text into the session.
+fn nav_text(v: &SessionView) -> Option<String> {
     let name = v.navigation_plugin.as_deref().filter(|n| NAV_SERVERS.contains(n)).unwrap_or("act-lite");
     Some(NAV.replace("act-lite", name))
 }
