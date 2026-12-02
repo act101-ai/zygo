@@ -137,7 +137,7 @@ pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m
     };
     opts.on_session = Some(Box::new(move |sd, session, program, _member, env| cb.run(sd, session, program, env)));
     gate("launch");
-    let o = Launcher::run(adapter, opts);
+    let o = launch(adapter, opts);
     gate("returned");
     let exit = classify(&o, resumed.is_some());
     let session = seen.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -198,6 +198,49 @@ pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m
         }
     }
     (o, exit)
+}
+
+/// The one call of `Launcher::run` (K§10; phase 5 D35): the v1 launch and the member launch both start here, and only
+/// here starts the background check of zygo's own releases ([`zygo_launch::update_check::spawn`]). Its log lines go
+/// to the session log of this launch while the launch runs; a line before the session directory exists or after the
+/// launch is dropped.
+fn launch(adapter: &dyn AgentAdapter, mut opts: LaunchOpts) -> LaunchOutcome {
+    let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+    opts.on_session = Some(fill_slot(slot.clone(), opts.on_session.take()));
+    if let Some(c) = update_check_of(&opts.paths, &opts.env, slot.clone()) {
+        zygo_launch::update_check::spawn(c);
+    }
+    let o = Launcher::run(adapter, opts);
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    o
+}
+
+/// A session callback that puts the session directory in `slot`, then runs `inner` (if any) and gives its result.
+fn fill_slot(slot: Arc<Mutex<Option<SessionDir>>>, inner: Option<zygo_launch::launcher::SessionCallback>) -> zygo_launch::launcher::SessionCallback {
+    Box::new(move |sd, session, program, member, env| {
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(sd.clone());
+        match inner {
+            Some(f) => f(sd, session, program, member, env),
+            None => Ok(()),
+        }
+    })
+}
+
+/// The background check of a launch with `paths` and the launch environment `env`, or `None` when the user config
+/// does not load (the launch reports it). Under `test-hooks` a launch environment with no `ZYGO_RELEASE_BASE` starts
+/// no check, so no test reaches the release server (D35).
+fn update_check_of(paths: &Paths, env: &Env, slot: Arc<Mutex<Option<SessionDir>>>) -> Option<zygo_launch::update_check::Check> {
+    use zygo_launch::update_check::{enabled, release_base, Check};
+    let env = |k: &str| env.get(k).map(OsStr::to_os_string);
+    #[cfg(feature = "test-hooks")]
+    env("ZYGO_RELEASE_BASE")?;
+    let cfg = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).ok()?.config;
+    let log = move |line: &str| {
+        if let Some(sd) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            sd.append_log(line);
+        }
+    };
+    Some(Check { cache_dir: paths.cache_dir.clone(), release_base: release_base(&env), enabled: enabled(cfg.update.check, &env), log: Arc::new(log) })
 }
 
 /// [`run_classified`] with no exit class.
@@ -1158,7 +1201,7 @@ pub(crate) fn launch_hand(
                     }
                 }
             }
-            Launcher::run(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
+            self::launch(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
         }
         HandStart::Member(m) => {
             opts.definition = m.launch.definition.clone();
@@ -2324,5 +2367,64 @@ mod tests {
         let e = up::Exit { code: 2, message: "not a git repository".into() };
         assert_eq!(direct_failure(&e, true), Direct::Stop(zygo_workspace::enlist::NAME_NEEDS_REPO.to_string()));
         assert_eq!(direct_failure(&e, false), Direct::Plain);
+    }
+
+    /// The session callback of [`launch`] fills the slot of the update check's log, then runs the callback it wraps
+    /// once and gives back its result (D35).
+    #[test]
+    fn the_session_callback_wrapper_fills_the_slot_and_calls_the_old_one() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let t = tempfile::tempdir().unwrap();
+        let sd = SessionDir::new(t.path().join("s1"));
+        let env = Env(Vec::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+        let cb = fill_slot(
+            slot.clone(),
+            Some(Box::new(move |_, _, _, _, _| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                anyhow::bail!("inner failed")
+            })),
+        );
+        let e = cb(&sd, "s1", Path::new("agent"), None, &env).unwrap_err();
+        assert_eq!(e.to_string(), "inner failed");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(slot.lock().unwrap().as_ref().map(|d| d.root.clone()), Some(sd.root.clone()));
+
+        let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+        fill_slot(slot.clone(), None)(&sd, "s1", Path::new("agent"), None, &env).unwrap();
+        assert!(slot.lock().unwrap().is_some());
+    }
+
+    /// Under `test-hooks` a launch with no `ZYGO_RELEASE_BASE` starts no update check (D35); with it, the check has the
+    /// fixture base, follows the opt-out, and logs only while the slot holds a session directory.
+    #[test]
+    fn the_update_check_of_a_launch_needs_a_release_base_under_test_hooks() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = scratch_paths(t.path());
+        let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+        assert!(update_check_of(&paths, &Env(Vec::new()), slot.clone()).is_none());
+
+        let base = |extra: &[(&str, &str)]| {
+            let mut v = vec![(OsString::from("ZYGO_RELEASE_BASE"), OsString::from("http://127.0.0.1:1"))];
+            v.extend(extra.iter().map(|(k, x)| (OsString::from(k), OsString::from(x))));
+            Env(v)
+        };
+        let c = update_check_of(&paths, &base(&[]), slot.clone()).unwrap();
+        assert_eq!(c.release_base, "http://127.0.0.1:1");
+        assert_eq!(c.cache_dir, paths.cache_dir);
+        assert!(c.enabled);
+        assert!(!update_check_of(&paths, &base(&[("ZYGO_NO_UPDATE_CHECK", "1")]), slot.clone()).unwrap().enabled);
+
+        (c.log)("update check: failed: before");
+        let sd = SessionDir::new(t.path().join("s1"));
+        sd.create().unwrap();
+        assert!(!sd.log().exists());
+        *slot.lock().unwrap() = Some(sd.clone());
+        (c.log)("update check: failed: during");
+        let text = std::fs::read_to_string(sd.log()).unwrap();
+        assert!(text.contains("update check: failed: during"), "{text}");
+        assert!(!text.contains("before"), "{text}");
     }
 }
