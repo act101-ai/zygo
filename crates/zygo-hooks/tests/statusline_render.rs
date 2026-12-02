@@ -961,10 +961,10 @@ fn h14_18_trimmed_bytes_show_as_estimated_tokens() {
     for (bytes, want) in cases {
         let d = trimmed(bytes);
         assert!(compact_text(&d).ends_with(&format!("  ✂ {want}")), "{bytes}: {}", compact_text(&d));
-        assert!(plain(&d).ends_with(&format!("  trim {want}")), "{bytes}: {}", plain(&d));
+        assert!(plain(&d).ends_with(&format!("  ✂ {want}")), "{bytes}: {}", plain(&d));
     }
     let none = HudData { trimmed_bytes: None, ..op13() };
-    assert!(!plain(&none).contains("trim"), "{}", plain(&none));
+    assert!(!plain(&none).contains('✂'), "{}", plain(&none));
 }
 
 #[test]
