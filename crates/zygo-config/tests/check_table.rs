@@ -59,8 +59,11 @@ default_loadout = "nope"
 replacement = ""
 "#;
 
-/// The check of each fault of [`FAULTS`] and the path of its violation, in `order::CONFIG` order.
-const EXPECTED: [(&str, &str); 11] = [
+/// The fault of the `update-clients` check: a client flag that is on for a client with no release source (K§6.5.4).
+const UPDATE_FAULT: &str = "[update.clients.opencode]\nannounce = true\n";
+
+/// The check of each fault of [`FAULTS`] and [`UPDATE_FAULT`] and the path of its violation, in `order::CONFIG` order.
+const EXPECTED: [(&str, &str); 12] = [
     ("catalog", "model[0].provider[0].base_url"),
     ("server-token", "server.token"),
     ("roles", "role.lead.model"),
@@ -72,6 +75,7 @@ const EXPECTED: [(&str, &str); 11] = [
     ("loadouts", "workspace.default_loadout"),
     ("provider-flags", "model[0].provider[0].flags.fast"),
     ("redaction", "redaction.content.replacement"),
+    ("update-clients", "update.clients.opencode.announce"),
 ];
 
 /// The checks whose violation is a warning: `statusline.style` is not used since SL-2 (status line design SL§6.2).
@@ -93,7 +97,7 @@ fn checktable_rows_match_the_declared_config_checks() {
 
 #[test] // acceptance item 22: the violations of each check, in order::CONFIG order
 fn checktable_one_fault_in_each_check_gives_the_violations_in_order_config() {
-    let c = cfg(FAULTS);
+    let c = cfg(&format!("{FAULTS}{UPDATE_FAULT}"));
     let names: Vec<&str> = EXPECTED.iter().map(|(n, _)| *n).collect();
     assert_eq!(names, order::CONFIG);
     let found: Vec<(Severity, String)> = check(&c).into_iter().map(|v| (v.severity, v.path)).collect();
@@ -118,7 +122,7 @@ fn checktable_mail_off_still_gets_the_mail_violations() {
 fn checktable_all_module_toggles_off_still_give_each_check() {
     let off = "[features]\nresults = false\nwork_units = false\ncompact_tool = false\nworkspace_tool = false\nmail = false\n";
     let found: Vec<(Severity, String)> =
-        check_with(&cfg(&format!("{off}{FAULTS}")), RepositoryLoadout::NotAdded).into_iter().map(|v| (v.severity, v.path)).collect();
+        check_with(&cfg(&format!("{off}{FAULTS}{UPDATE_FAULT}")), RepositoryLoadout::NotAdded).into_iter().map(|v| (v.severity, v.path)).collect();
     let want: Vec<(Severity, String)> =
         EXPECTED.iter().map(|(n, p)| (if WARNINGS.contains(n) { Severity::Warning } else { Severity::Error }, p.to_string())).collect();
     assert_eq!(found, want);
@@ -141,6 +145,7 @@ fn checktable_check_with_holds_no_rule_block() {
         ("loadouts", "loadout_violations"),
         ("provider-flags", "flags.other"),
         ("redaction", "cfg.redaction"),
+        ("update-clients", "cfg.update"),
     ];
     for (name, mark) in marks {
         assert!(!body.contains(mark), "check_with holds a rule block of {name} ({mark})");

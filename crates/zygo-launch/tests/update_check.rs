@@ -7,8 +7,10 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use zygo_core::update_state::{read_zygo, write_zygo};
-use zygo_launch::update_check::{check_latest, enabled, release_base, tick, Check};
+use zygo_core::client::ReleaseSource;
+use zygo_core::update_state::{read_client, read_zygo, write_client, write_zygo};
+use zygo_core::Agent;
+use zygo_launch::update_check::{check_latest, client_checks, enabled, release_base, tick, tick_client, Check, ClientCheck};
 
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 24 * 60 * 60;
@@ -78,6 +80,7 @@ fn check(cache_dir: &Path, base: String, enabled: bool) -> (Check, Lines) {
         cache_dir: cache_dir.to_path_buf(),
         release_base: base,
         enabled,
+        clients: Vec::new(),
         log: Arc::new(move |l: &str| sink.lock().unwrap().push(l.to_string())),
     };
     (c, lines)
@@ -249,4 +252,166 @@ fn the_version_parse_matches_the_version_rule() {
         let fx = Fixture::version(&format!("{bad}\n"));
         assert_eq!(check_latest(fx.base()), None, "{bad}");
     }
+}
+
+// ---- K§6.5.4 "Check", K§6.7 "Release sources", K§11 item 48: the client checks (UP-7) ----
+
+/// A loopback release source: each request answers 200 with `body` and logs its head (request line and headers).
+struct Source {
+    url: &'static str,
+    heads: Lines,
+}
+
+impl Source {
+    fn serve(body: Vec<u8>) -> Source {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let heads: Lines = Arc::default();
+        let log = heads.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                log.lock().unwrap().push(String::from_utf8_lossy(&buf).to_string());
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(&body);
+                let _ = s.flush();
+            }
+        });
+        let url: &'static str = Box::leak(format!("http://127.0.0.1:{port}/latest").into_boxed_str());
+        Source { url, heads }
+    }
+
+    fn version(v: &str) -> Source {
+        Source::serve(format!("{{\"name\": \"x\", \"version\": \"{v}\"}}").into_bytes())
+    }
+
+    fn client(&self, id: &'static str) -> ClientCheck {
+        ClientCheck { id, source: ReleaseSource { url: self.url, field: "version" } }
+    }
+
+    fn gets(&self) -> usize {
+        self.heads.lock().unwrap().len()
+    }
+}
+
+/// Item 48: with a client's flag on, one GET for each 24 h for each client, by its own `checked_at` in
+/// `update-clients.json`; `update.json` is not written.
+#[test]
+fn client_checks_make_one_get_per_24_hours_by_their_own_checked_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (Source::version("9.9.9"), Source::version("8.8.8"));
+    let (ca, cb) = (a.client("a"), b.client("b"));
+    assert!(write_client(dir.path(), "b", &|r| r.checked_at = Some(NOW - DAY + 1)));
+    let (c, lines) = check(dir.path(), String::new(), true);
+    assert!(tick_client(&c, &ca, NOW));
+    assert!(!tick_client(&c, &cb, NOW));
+    assert_eq!((a.gets(), b.gets()), (1, 0));
+    assert_eq!(read_client(dir.path(), "a").checked_at, Some(NOW));
+    assert_eq!(read_client(dir.path(), "a").latest.as_deref(), Some("9.9.9"));
+    assert_eq!(read_client(dir.path(), "b").latest, None);
+    assert!(!tick_client(&c, &ca, NOW + 3600));
+    assert!(tick_client(&c, &ca, NOW + DAY));
+    assert!(tick_client(&c, &cb, NOW + 1));
+    assert_eq!((a.gets(), b.gets()), (2, 1));
+    assert_eq!(read_client(dir.path(), "b").latest.as_deref(), Some("8.8.8"));
+    assert!(!dir.path().join("update.json").exists());
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+/// Item 48, K§6.5.6: with the flag off, no GET. With each fact `true`, the default flags and `announce = false` give no
+/// client check; `announce = true` gives the client's descriptor source (no test ticks it: no real network). A check
+/// that is off makes no GET for a client.
+#[test]
+fn client_flag_off_makes_no_get() {
+    let cfg = |t: &str| toml::from_str::<zygo_config::Config>(t).unwrap();
+    assert!(Agent::ALL.iter().all(|a| a.spec().announces_own_updates));
+    assert!(client_checks(&cfg("")).is_empty());
+    for a in Agent::ALL {
+        let id = a.spec().id;
+        assert!(client_checks(&cfg(&format!("[update.clients.{id}]\nannounce = false\n"))).is_empty(), "{id}");
+        let on = client_checks(&cfg(&format!("[update.clients.{id}]\nannounce = true\n")));
+        let want: Vec<ClientCheck> = a.spec().release_source.map(|source| ClientCheck { id, source }).into_iter().collect();
+        assert_eq!(on, want, "{id}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let src = Source::version("9.9.9");
+    let (c, lines) = check(dir.path(), String::new(), false);
+    assert!(!tick_client(&c, &src.client("a"), NOW));
+    assert_eq!(src.gets(), 0);
+    assert!(!dir.path().join("update-clients.json").exists());
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+/// Item 48, K§6.7: an answer above 64 KiB and a version that is not semver are ignored and logged: `checked_at` is
+/// written, `latest` stays, one log line names the client. An answer of exactly 64 KiB is read.
+#[test]
+fn client_answer_above_64_kib_or_not_semver_is_ignored_and_logged() {
+    let pad = |n: usize| {
+        let head = "{\"version\": \"7.7.7\", \"pad\": \"";
+        let mut b = head.as_bytes().to_vec();
+        b.resize(n - 2, b'x');
+        b.extend_from_slice(b"\"}");
+        b
+    };
+    let big = Source::serve(pad(64 * 1024 + 1));
+    let bad = Source::version("not-a-version");
+    for src in [big, bad] {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(write_client(dir.path(), "a", &|r| {
+            r.checked_at = Some(NOW - 2 * DAY);
+            r.latest = Some("1.0.0".to_string());
+        }));
+        let (c, lines) = check(dir.path(), String::new(), true);
+        assert!(tick_client(&c, &src.client("a"), NOW));
+        assert_eq!(src.gets(), 1);
+        let r = read_client(dir.path(), "a");
+        assert_eq!((r.checked_at, r.latest.as_deref()), (Some(NOW), Some("1.0.0")));
+        let lines = lines.lock().unwrap().clone();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("update check: a: failed: "), "{lines:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let full = Source::serve(pad(64 * 1024));
+    let (c, lines) = check(dir.path(), String::new(), true);
+    assert!(tick_client(&c, &full.client("a"), NOW));
+    assert_eq!(read_client(dir.path(), "a").latest.as_deref(), Some("7.7.7"));
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+/// K§6.5.4 "Check", K§6.7: the request of a client check has no header but a generic `User-Agent`, with the HTTP/1.1
+/// `Host` and the `Accept: */*` that the HTTP client always sends; no cookie, no credential, no version.
+#[test]
+fn client_request_has_no_header_but_a_generic_user_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = Source::version("9.9.9");
+    let (c, _) = check(dir.path(), String::new(), true);
+    assert!(tick_client(&c, &src.client("a"), NOW));
+    let heads = src.heads.lock().unwrap().clone();
+    assert_eq!(heads.len(), 1);
+    let mut lines = heads[0].lines();
+    assert_eq!(lines.next(), Some("GET /latest HTTP/1.1"));
+    let mut headers: Vec<String> = lines.filter(|l| !l.is_empty()).map(|l| l.to_ascii_lowercase()).collect();
+    headers.sort();
+    let host = format!("host: {}", &src.url["http://".len()..src.url.len() - "/latest".len()]);
+    assert_eq!(headers, vec!["accept: */*".to_string(), host, "user-agent: zygo".to_string()]);
+}
+
+/// No test reaches a real release source: under `test-hooks` a client source that is not on the loopback address is
+/// not requested, and nothing is written or logged.
+#[test]
+fn client_source_off_the_loopback_address_is_not_requested_under_test_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (c, lines) = check(dir.path(), String::new(), true);
+    let off = ClientCheck { id: "a", source: ReleaseSource { url: "http://localhost:1/latest", field: "version" } };
+    assert!(!tick_client(&c, &off, NOW));
+    assert!(!dir.path().join("update-clients.json").exists());
+    assert!(lines.lock().unwrap().is_empty());
 }

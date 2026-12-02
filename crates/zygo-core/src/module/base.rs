@@ -63,7 +63,15 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         check("plugins"),
         check("repo-policy"),
     ],
-    config_checks: &[check("catalog"), check("server-token"), check("roles"), check("schema-rules"), check("provider-flags"), check("redaction")],
+    config_checks: &[
+        check("catalog"),
+        check("server-token"),
+        check("roles"),
+        check("schema-rules"),
+        check("provider-flags"),
+        check("redaction"),
+        check("update-clients"),
+    ],
     guards: &[
         GuardDecl { name: "redaction", gate: OPEN, capability: "A-19" },
         GuardDecl { name: "attribution", gate: OPEN, capability: "A-19" },

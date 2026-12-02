@@ -16,6 +16,10 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     // A 1.x client does not load the V2 plugin, so a session would run with no guard (V§6.5, V-D15).
     refuse_below: Some("2.0.0"),
     supported: true,
+    // Premise PU2 (UP-6, `fixtures/opencode/update/summary.txt`): the client announces its own updates. No release
+    // source: npm `opencode-ai` is below the pin, and the host that OpenCode itself asks is not verified as a source.
+    announces_own_updates: true,
+    release_source: None,
     status_line: false,
     // The V2 plugin runs `role-guard` for the lead's file edits (OpenCode 2 design V§6.4.5 step 3, L§6.9; P5-35).
     lead_quick_edit: true,

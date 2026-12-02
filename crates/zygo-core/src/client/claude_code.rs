@@ -3,7 +3,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, LiveWindow, ModelAlias, PluginForm, ResumeKind, SessionText, TurnEnd,
+    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, LiveWindow, ModelAlias, PluginForm, ReleaseSource, ResumeKind,
+    SessionText, TurnEnd,
 };
 use crate::hook::HookReply;
 
@@ -18,6 +19,10 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     max_version: None,
     refuse_below: None,
     supported: true,
+    // Premise PU1 (UP-5, `fixtures/claude-code/update/summary.txt`): the client announces its own updates, and the npm
+    // registry `latest` document of its package is its release source.
+    announces_own_updates: true,
+    release_source: Some(ReleaseSource { url: "https://registry.npmjs.org/@anthropic-ai/claude-code/latest", field: "version" }),
     status_line: true,
     lead_quick_edit: true,
     hook_input,

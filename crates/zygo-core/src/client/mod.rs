@@ -205,6 +205,16 @@ static IDS: [&str; Agent::COUNT] = {
     ids
 };
 
+/// A client's release source (K§6.5.4 "Release source", K§6.7): one GET of `url` gives a JSON document whose string
+/// field `field` is the latest version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleaseSource {
+    /// The URL of the JSON document.
+    pub url: &'static str,
+    /// The top-level field that holds the version.
+    pub field: &'static str,
+}
+
 /// The facts of one client that do not need a behavior (K§6.1.2): concern 1 (identity and updates),
 /// concern 2 (hook input), concern 3 (hook output), concern 4 (session text delivery), concern 5 (MCP tool naming),
 /// concern 6 (plugin delivery form), concern 7 (argument grammar and session flags), concern 8 (workspace resume and
@@ -236,6 +246,12 @@ pub struct ClientSpec {
     pub refuse_below: Option<&'static str>,
     /// A supported client must meet the conformance bar (K-D9).
     pub supported: bool,
+    /// The client tells its user of its own new releases (K§6.5.4 "Fact"; premise PU<n>). The default of the flag
+    /// `[update.clients.<id>] announce` is NOT this fact.
+    pub announces_own_updates: bool,
+    /// Where zygo reads the client's latest release (K§6.5.4 "Release source"; premise PU<n>); `None`: the client has
+    /// no verified source, and a flag that is on for it is a `zygo config check` error.
+    pub release_source: Option<ReleaseSource>,
     /// The status surface: the client runs a `statusLine` command.
     pub status_line: bool,
     /// The lead guard measures a file edit of the lead against the lead edit limit (lead quick-edit design L§6.8).

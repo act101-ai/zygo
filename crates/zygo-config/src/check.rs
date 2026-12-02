@@ -145,6 +145,7 @@ pub const CONFIG_CHECKS: &[ConfigCheck] = &[
     ConfigCheck { name: "loadouts", run: loadouts },
     ConfigCheck { name: "provider-flags", run: provider_flags },
     ConfigCheck { name: "redaction", run: redaction },
+    ConfigCheck { name: "update-clients", run: update_clients },
 ];
 
 /// `zygo config check` with what the read of the workspace files gave for their `repository` loadout (R§10): the
@@ -358,6 +359,26 @@ fn provider_flags(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
                 let path = format!("model[{mi}].provider[{pi}].flags.{}", seg(k));
                 v.push(Violation { severity: Severity::Warning, path, message: "unknown flag".into() });
             }
+        }
+    }
+    v
+}
+
+/// The message of a client flag that is on for a client with no release source (K§6.5.4 "Release source").
+const NO_RELEASE_SOURCE: &str = "this client has no release source";
+
+/// `[update.clients.<id>]` (K§6.5.4): an error for each client whose flag is on and that has no release source; a
+/// warning for each key that is not a client id.
+fn update_clients(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
+    for spec in Agent::ALL.iter().map(|a| a.spec()) {
+        if spec.release_source.is_none() && crate::schema::announce_client_updates(cfg, spec) {
+            v.push(error(format!("update.clients.{}.announce", seg(spec.id)), NO_RELEASE_SOURCE.into()));
+        }
+    }
+    for id in cfg.update.clients.keys() {
+        if id.parse::<Agent>().is_err() {
+            v.push(Violation { severity: Severity::Warning, path: format!("update.clients.{}", seg(id)), message: "unknown client".into() });
         }
     }
     v

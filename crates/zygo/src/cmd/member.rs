@@ -201,7 +201,8 @@ pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m
 }
 
 /// The one call of `Launcher::run` (K§10; phase 5 D35): the v1 launch and the member launch both start here, and only
-/// here starts the background check of zygo's own releases ([`zygo_launch::update_check::spawn`]). Its log lines go
+/// here starts the background check of zygo's own releases ([`zygo_launch::update_check::spawn`]), with the client
+/// checks of the user config ([`zygo_launch::update_check::client_checks`], K§6.5.4 "Check"). Its log lines go
 /// to the session log of this launch while the launch runs; a line before the session directory exists or after the
 /// launch is dropped.
 fn launch(adapter: &dyn AgentAdapter, mut opts: LaunchOpts) -> LaunchOutcome {
@@ -232,7 +233,7 @@ fn fill_slot(slot: Arc<Mutex<Option<SessionDir>>>, inner: Option<zygo_launch::la
 /// does not load (the launch reports it). Under `test-hooks` a launch environment with no `ZYGO_RELEASE_BASE` starts
 /// no check, so no test reaches the release server (D35).
 fn update_check_of(paths: &Paths, env: &Env, slot: Arc<Mutex<Option<SessionDir>>>) -> Option<zygo_launch::update_check::Check> {
-    use zygo_launch::update_check::{enabled, release_base, Check};
+    use zygo_launch::update_check::{client_checks, enabled, release_base, Check};
     let env = |k: &str| env.get(k).map(OsStr::to_os_string);
     #[cfg(feature = "test-hooks")]
     env("ZYGO_RELEASE_BASE")?;
@@ -242,7 +243,13 @@ fn update_check_of(paths: &Paths, env: &Env, slot: Arc<Mutex<Option<SessionDir>>
             sd.append_log(line);
         }
     };
-    Some(Check { cache_dir: paths.cache_dir.clone(), release_base: release_base(&env), enabled: enabled(cfg.update.check, &env), log: Arc::new(log) })
+    Some(Check {
+        cache_dir: paths.cache_dir.clone(),
+        release_base: release_base(&env),
+        enabled: enabled(cfg.update.check, &env),
+        clients: client_checks(&cfg),
+        log: Arc::new(log),
+    })
 }
 
 /// [`run_classified`] with no exit class.
@@ -2398,6 +2405,23 @@ mod tests {
         let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
         fill_slot(slot.clone(), None)(&sd, "s1", Path::new("agent"), None, &env).unwrap();
         assert!(slot.lock().unwrap().is_some());
+    }
+
+    /// UP-7, K§6.5.4 "Check": the check of a launch carries the client checks of the user config: none by default (each
+    /// fact `true`), and `client_checks` of the loaded config when a user sets `announce = true` for each client.
+    #[test]
+    fn the_update_check_of_a_launch_carries_the_client_checks_of_the_user_config() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = scratch_paths(t.path());
+        let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+        let env = Env(vec![(OsString::from("ZYGO_RELEASE_BASE"), OsString::from("http://127.0.0.1:1"))]);
+        assert!(update_check_of(&paths, &env, slot.clone()).unwrap().clients.is_empty());
+        let text: String = Agent::ALL.iter().map(|a| format!("[update.clients.{}]\nannounce = true\n", a.spec().id)).collect();
+        std::fs::write(&paths.config_file, text).unwrap();
+        let cfg = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).unwrap().config;
+        let c = update_check_of(&paths, &env, slot).unwrap();
+        assert!(!c.clients.is_empty());
+        assert_eq!(c.clients, zygo_launch::update_check::client_checks(&cfg));
     }
 
     /// Under `test-hooks` a launch with no `ZYGO_RELEASE_BASE` starts no update check (D35); with it, the check has the

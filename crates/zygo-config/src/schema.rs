@@ -750,12 +750,30 @@ fn json_of(v: &toml::Value) -> Option<serde_json::Value> {
 pub struct UpdateConfig {
     /// `false` turns the update check off.
     pub check: bool,
+    /// `[update.clients.<id>]`: the per-client update keys (client model design K§6.5.4 "Flag").
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub clients: BTreeMap<String, UpdateClient>,
 }
 
 impl Default for UpdateConfig {
     fn default() -> Self {
-        UpdateConfig { check: true }
+        UpdateConfig { check: true, clients: BTreeMap::new() }
     }
+}
+
+/// `[update.clients.<id>]` (K§6.5.4 "Flag"). `announce` turns zygo's notice of the client's new releases on or off;
+/// unset, the default is NOT the client's `announces_own_updates` fact ([`announce_client_updates`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateClient {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub announce: Option<bool>,
+}
+
+/// The flag `[update.clients.<id>] announce` of the client `spec` (K§6.5.4 "Flag"): the user key, else NOT the
+/// client's `announces_own_updates` fact. Only user config sets the key (`[update]` is user-only).
+pub fn announce_client_updates(cfg: &Config, spec: &ClientSpec) -> bool {
+    cfg.update.clients.get(spec.id).and_then(|c| c.announce).unwrap_or(!spec.announces_own_updates)
 }
 
 /// `[mail.workspace.<name>]` (mail sync design S§11): the per-workspace mail sync keys. `sync` turns sync on for that

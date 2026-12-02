@@ -64,7 +64,7 @@ The first six keep the order of HC§6.2. The four new modules have `Toggle::Alwa
 
 | Module | Tools | Hooks | Verbs | Sentences | Guards | Doctor checks | Config checks | Segments |
 |---|---|---|---|---|---|---|---|---|
-| `base` | | `token`, `session-start`, `prompt`, `pre-compact`, `guard` | `help`, `status`, `usage`, `compact`, `redaction`, `guards`, `work`, `plugins`, `marketplace`, `profile`, `decision` | `redact`, `attribution`, `nav` | `redaction`, `attribution`, `navigation` | `agents`, `act-lite`, `secret-store`, `providers`, `server`, `plugins`, `repo-policy` | `catalog`, `server-token`, `roles`, `schema-rules`, `provider-flags`, `redaction` | |
+| `base` | | `token`, `session-start`, `prompt`, `pre-compact`, `guard` | `help`, `status`, `usage`, `compact`, `redaction`, `guards`, `work`, `plugins`, `marketplace`, `profile`, `decision` | `redact`, `attribution`, `nav` | `redaction`, `attribution`, `navigation` | `agents`, `act-lite`, `secret-store`, `providers`, `server`, `plugins`, `repo-policy` | `catalog`, `server-token`, `roles`, `schema-rules`, `provider-flags`, `redaction`, `update-clients` | |
 | `results` | `result_view`, `result_search`, `result_tree` | `trim` | `results` | `store` | `output` | | | `trimmed` (SL§6.1) |
 | `work_units` | `work_begin`, `work_verdict` | `work` | `units` | `trailer` | `scope`, `trailers`, `claims`, `repeat`, `dispositions` | | | |
 | `compact_tool` | `compact` | | `compact-tool` | | | | | |
@@ -355,7 +355,7 @@ pub const DOCTOR_CHECKS: &[DoctorCheck];       // crates/zygo/src/cmd/doctor.rs
 - `report(env, merged)` keeps its signature and gives the lines of the checks with `in_report: true` (the first ten). `run` prints the lines of all checks. The exit code rules do not change (`:451-476`).
 - `workspace-files` gives the lines of `definition_lines` (`:277-377`), the pool lines included.
 
-**Config check.** `order::CONFIG` is `catalog`, `server-token`, `roles`, `statusline`, `limits-members`, `limits-lead-edit`, `mail`, `schema-rules`, `loadouts`, `provider-flags`, `redaction`. This is today's order of the rule blocks of `check_with` (`crates/zygo-config/src/check.rs:111-262`).
+**Config check.** `order::CONFIG` is `catalog`, `server-token`, `roles`, `statusline`, `limits-members`, `limits-lead-edit`, `mail`, `schema-rules`, `loadouts`, `provider-flags`, `redaction`, `update-clients` (node UP-7, client model design K§6.5.4). This is today's order of the rule blocks of `check_with` (`crates/zygo-config/src/check.rs:111-262`).
 
 ```rust
 pub struct ConfigCheck { pub name: &'static str, pub run: fn(&Config, RepositoryLoadout) -> Vec<Violation> }
