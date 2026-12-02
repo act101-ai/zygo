@@ -656,20 +656,31 @@ fn opencode_child_environment_flags_and_inline_config_match_the_spec() {
     let url = e["ZYGO_URL"].trim_end_matches('/');
     let token = r.cap.session["token"].trim();
     assert_eq!(cfg["model"], "zygo/lead");
-    assert_eq!(cfg["provider"]["zygo"]["npm"], "@ai-sdk/anthropic");
-    assert_eq!(cfg["provider"]["zygo"]["options"]["baseURL"], format!("{url}/anthropic/v1"));
-    let key = cfg["provider"]["zygo"]["options"]["apiKey"].as_str().unwrap();
+    assert_eq!(cfg["providers"]["zygo"]["package"], "aisdk:@ai-sdk/anthropic");
+    assert_eq!(cfg["providers"]["zygo"]["settings"]["baseURL"], format!("{url}/anthropic/v1"));
+    let key = cfg["providers"]["zygo"]["settings"]["apiKey"].as_str().unwrap();
     if cfg!(windows) {
         assert!(key.starts_with("{file:") && key.ends_with("/token}") && !key.contains('\\'), "{key}");
     } else {
         assert_eq!(key, format!("{{file:{}/token}}", e["ZYGO_SESSION_DIR"]));
     }
-    assert_eq!(cfg["enabled_providers"], json!(["zygo"]));
-    assert_eq!(cfg["disabled_providers"], json!([])); // the rig has no OpenCode config file (§8.7)
+    // V§6.2.1: `policies` in place of `enabled_providers` and `disabled_providers`.
+    assert_eq!(
+        cfg["policies"],
+        json!([{"action": "provider.use", "resource": "*", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}])
+    );
+    assert!(cfg.get("enabled_providers").is_none() && cfg.get("disabled_providers").is_none());
     let roles = zygo_config::builtin::defaults().role;
-    assert_eq!(cfg["provider"]["zygo"]["models"].as_object().unwrap().keys().collect::<Vec<_>>(), roles.keys().collect::<Vec<_>>());
-    assert_eq!(cfg["agent"]["build"]["permission"], json!({"edit": "deny"})); // lead guard, §8.3: build maps to main_role lead
-    assert_eq!(cfg["mcp"]["zygo"], json!({"type": "local", "command": [rig.zygo.to_string_lossy(), "mcp", "--agent", "opencode"]}));
+    assert_eq!(cfg["providers"]["zygo"]["models"].as_object().unwrap().keys().collect::<Vec<_>>(), roles.keys().collect::<Vec<_>>());
+    // Lead guard, §8.3, V§6.2.2: build maps to main_role lead and gets the edit deny rule when the session's lead quick
+    // edit is off (D39: the assertion follows the session's `view.json`, not a fixed value).
+    let view: zygo_core::session_view::SessionView = serde_json::from_str(&r.cap.session["view.json"]).unwrap();
+    let deny = json!([{"action": "edit", "resource": "*", "effect": "deny"}]);
+    assert_eq!(cfg["agents"]["build"].get("permissions"), (!view.lead_quick_edit()).then_some(&deny));
+    assert_eq!(
+        cfg["mcp"]["servers"]["zygo"],
+        json!({"type": "local", "command": [rig.zygo.to_string_lossy(), "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})
+    );
     assert!(r.cap.ocdir.contains_key("plugins/zygo.js") && r.cap.ocdir.contains_key("skills/zygo-zygo-cli/SKILL.md"));
     // C3, A-10.2: the token is only in the `token` file of the session dir
     let leaks: Vec<&String> = r.cap.session.iter().filter(|(k, v)| *k != "token" && v.contains(token)).map(|(k, _)| k).collect();
@@ -689,7 +700,7 @@ fn opencode_inline_config_headers_match_the_spec() {
     let e = &r.cap.env;
     let cfg: Value = serde_json::from_str(&e["OPENCODE_CONFIG_CONTENT"]).unwrap();
     assert_eq!(
-        cfg["provider"]["zygo"]["options"]["headers"],
+        cfg["providers"]["zygo"]["headers"],
         json!({"X-Zygo-Session": e["ZYGO_SESSION"], "X-Zygo-Agent-Version": "1.18.16", "X-Zygo-Repo": "example.com/acme/widgets", "X-Zygo-Work": "branch:main"})
     );
 }

@@ -63,7 +63,7 @@ struct Delivery {
     partial: bool,
 }
 
-/// The agent names zygo writes, and those that get `permission.edit = "deny"`.
+/// The agent names zygo writes, and those that get the edit deny rule (V§6.2.2).
 struct AgentNames {
     all: BTreeSet<String>,
     edit_deny: BTreeSet<String>,
@@ -75,7 +75,7 @@ fn agent_names(ctx: &LaunchCtx) -> AgentNames {
     for (name, role, _) in BUILTIN {
         if ctx.config.roles.contains_key(role) {
             n.all.insert(name.into());
-            if role == main && ctx.effective_role.as_deref() == Some(main.as_str()) {
+            if role == main && main_edit_denied(ctx, ctx.view.lead_quick_edit()) {
                 n.edit_deny.insert(name.into());
             }
         }
@@ -97,6 +97,18 @@ fn agent_names(ctx: &LaunchCtx) -> AgentNames {
         }
     }
     n
+}
+
+/// V§6.2.2, L§6.9 input 1: `true` when the built-in agent of `main_role` gets the edit deny rule: a built-in agent maps
+/// to `main_role`, the effective role is `main_role`, and lead quick edit is off for the session (`quick_edit`, from
+/// `SessionView::lead_quick_edit`, D39). With quick edit on, zygo writes no `permissions` key for that agent.
+fn main_edit_denied(ctx: &LaunchCtx, quick_edit: bool) -> bool {
+    main_agent(ctx).is_some() && ctx.effective_role.as_deref() == Some(ctx.config.main_role.as_str()) && !quick_edit
+}
+
+/// The edit deny rule of V§6.2.2: one native `permissions` rule set.
+fn edit_deny() -> Value {
+    json!([{ "action": "edit", "resource": "*", "effect": "deny" }])
 }
 
 /// The built-in agent mapped to `main_role` and whether it is primary.
@@ -138,7 +150,8 @@ fn token_ref(t: &Path) -> anyhow::Result<String> {
     Ok(format!("{{file:{p}}}"))
 }
 
-fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, disabled: &[String]) -> Value {
+/// The inline config in OpenCode 2's native keys (V§6.2.1): `providers`, `policies`, `agents`, `mcp.servers`, `commands`.
+fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str) -> Value {
     let c = &ctx.config;
     let mut headers = Map::new();
     headers.insert("X-Zygo-Session".into(), json!(ctx.session));
@@ -156,7 +169,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, disabled:
         .iter()
         .map(|(k, r)| (k, &r.model))
         .chain(c.custom_roles.iter().map(|(k, r)| (k, &r.model)))
-        .map(|(k, m)| (k.clone(), json!({ "limit": limit(ctx, m) })))
+        .map(|(k, m)| (k.clone(), json!({ "name": k, "limit": limit(ctx, m) })))
         .collect();
     let names = agent_names(ctx);
     let mut agent = Map::new();
@@ -164,50 +177,57 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, disabled:
         if c.roles.contains_key(role) {
             let mut a = json!({ "model": format!("zygo/{role}") });
             if names.edit_deny.contains(name) {
-                a["permission"] = json!({ "edit": "deny" });
+                a["permissions"] = edit_deny();
             }
             agent.insert(name.into(), a);
         }
     }
-    // ST4 verified (`docs/premises.md`, session text design T§7.2 item 3): the prompt is the role prompt only; the
+    let title = if c.roles.contains_key("read") { "read" } else { &c.main_role };
+    agent.insert("title".into(), json!({ "model": format!("zygo/{title}") }));
+    // ST4 verified (`docs/premises.md`, session text design T§7.2 item 3): `system` is the role prompt only; the
     // plugin's system-prompt transform gives the mechanics text (`--event subagent`).
     let roles = c.roles.iter().map(|(k, r)| (k, &r.description, &r.prompt)).chain(c.custom_roles.iter().map(|(k, r)| (k, &r.description, &r.prompt)));
     for (role, description, prompt) in roles.filter(|(k, _, _)| **k != c.main_role) {
         let key = format!("zygo-{role}");
-        let mut a = json!({ "mode": "subagent", "description": description, "prompt": prompt, "model": format!("zygo/{role}") });
+        let mut a = json!({ "mode": "subagent", "description": description, "system": prompt, "model": format!("zygo/{role}") });
         if names.edit_deny.contains(&key) {
-            a["permission"] = json!({ "edit": "deny" });
+            a["permissions"] = edit_deny();
         }
         agent.insert(key, a);
     }
     agent.extend(d.agents.clone());
-    let mut mcp = Map::new();
-    mcp.insert("zygo".into(), json!({ "type": "local", "command": [zygo, "mcp", "--agent", this_client().spec().id] }));
-    mcp.extend(d.mcp.clone());
-    let small = if c.roles.contains_key("read") { "read" } else { &c.main_role };
+    // V-D8: `codemode: false` keeps each MCP tool in the request as `<server>_<tool>`.
+    let mut servers = Map::new();
+    servers.insert(
+        "zygo".into(),
+        json!({ "type": "local", "command": [zygo, "mcp", "--agent", this_client().spec().id], "codemode": false, "protocol": "legacy" }),
+    );
+    servers.extend(d.mcp.clone());
     let mut cfg = json!({
         "$schema": "https://opencode.ai/config.json",
         "model": format!("zygo/{}", c.main_role),
-        "small_model": format!("zygo/{small}"),
-        "enabled_providers": ["zygo"],
-        "disabled_providers": disabled,
-        "provider": { "zygo": {
-            "npm": "@ai-sdk/anthropic",
-            "options": {
+        "policies": [
+            { "action": "provider.use", "resource": "*", "effect": "deny" },
+            { "action": "provider.use", "resource": "zygo", "effect": "allow" },
+        ],
+        "providers": { "zygo": {
+            "package": "aisdk:@ai-sdk/anthropic",
+            "name": "zygo",
+            "settings": {
                 "baseURL": format!("{}/anthropic/v1", ctx.proxy_url.as_str().trim_end_matches('/')),
                 "apiKey": key,
-                "headers": headers,
             },
+            "headers": headers,
             "models": models,
         } },
-        "agent": agent,
-        "mcp": mcp,
+        "agents": agent,
+        "mcp": { "servers": servers },
     });
     if let Some((name, true)) = main_agent(ctx) {
         cfg["default_agent"] = json!(name);
     }
     if !d.commands.is_empty() {
-        cfg["command"] = Value::Object(d.commands.clone());
+        cfg["commands"] = Value::Object(d.commands.clone());
     }
     cfg
 }
@@ -397,7 +417,7 @@ fn install_plugin(
             if let Some(x) = description {
                 v.insert("description".into(), json!(x));
             }
-            v.insert(if kind == "agent" { "prompt" } else { "template" }.into(), json!(body));
+            v.insert(if kind == "agent" { "system" } else { "template" }.into(), json!(body));
             if kind == "agent" { &mut d.agents } else { &mut d.commands }.insert(key, Value::Object(v));
         }
     }
@@ -436,6 +456,7 @@ fn install_plugin(
             ("type".to_string(), json!("local")),
             ("command".to_string(), json!(std::iter::once(command).chain(args).map(&sub).collect::<Vec<_>>())),
         ]);
+        e.insert("codemode".into(), json!(false));
         let env: Map<String, Value> =
             s.get("env").and_then(Value::as_object).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), json!(sub(v.as_str()?))))).collect();
         if !env.is_empty() {
@@ -485,6 +506,8 @@ impl AgentAdapter for OpenCode {
         }
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
+        // `main_edit_denied` reads `config.main_role` and the view's quick edit reads `view.main_role`: one value.
+        debug_assert_eq!(ctx.view.main_role, ctx.config.main_role, "the view and the session config name one main_role");
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the running zygo binary"))?;
         ctx.session_dir.root.to_str().ok_or_else(|| anyhow!("cannot use the session directory path: it is not valid UTF-8"))?;
         let key = token_ref(&ctx.session_dir.token())?;
@@ -505,7 +528,7 @@ impl AgentAdapter for OpenCode {
         if d.partial {
             lines.push("plugins: partial".into());
         }
-        let cfg = inline_config(ctx, zygo, &d, &key, &user_disabled(ctx));
+        let cfg = inline_config(ctx, zygo, &d, &key);
         let mut args = ctx.args.clone();
         if ctx.yolo
             && let Some(name) = place_auto(&mut args)
@@ -641,29 +664,9 @@ fn config_files(ctx: &LaunchCtx) -> Vec<PathBuf> {
     files
 }
 
-/// `file` as JSONC; `None` when it cannot be read or parsed (the preflight and the disabled list skip it).
+/// `file` as JSONC; `None` when it cannot be read or parsed (the preflight skips it).
 fn read_json(file: &Path) -> Option<Value> {
     serde_json::from_str(&strip_jsonc(&std::fs::read_to_string(file).ok()?)).ok()
-}
-
-/// The legacy TOML `config` of OpenCode's global folder (`config/config.ts:262-276`) as a JSON value.
-fn legacy_toml(ctx: &LaunchCtx) -> Option<Value> {
-    let text = std::fs::read_to_string(user_dir(ctx)?.join("config")).ok()?;
-    serde_json::to_value(toml::from_str::<toml::Table>(&text).ok()?).ok()
-}
-
-/// The names in every `disabled_providers` that OpenCode merges before the inline config: the files of
-/// `config_files`, then the legacy TOML `config`; in that order, each name once, without `zygo` (§8.7).
-fn user_disabled(ctx: &LaunchCtx) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for v in config_files(ctx).iter().filter_map(|f| read_json(f)).chain(legacy_toml(ctx)) {
-        for p in v.get("disabled_providers").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-            if p != "zygo" && !out.iter().any(|o| o == p) {
-                out.push(p.to_string());
-            }
-        }
-    }
-    out
 }
 
 /// The first key of `v` that zygo sets (§8.7 preflight).
