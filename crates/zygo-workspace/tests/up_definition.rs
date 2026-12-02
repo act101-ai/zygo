@@ -365,7 +365,7 @@ impl Fx {
 
 fn one_pane(kind: &str, name: Option<&str>) -> Loadout {
     let pane = LoadoutPane { kind: kind.into(), name: name.map(String::from), ..LoadoutPane::default() };
-    Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane] }] }
+    Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane] }] }
 }
 
 fn gone() -> (i32, String, String) {
@@ -963,12 +963,12 @@ fn pool_user_loadout_job_and_pool_errors_refuse() {
         (vec![pane("claude-code", None, true, Some("/c"))], "loadout.pair.window[0].pane[0].pool: not with config_dir"),
     ];
     for (panes, line) in refused {
-        f.o.config.loadout.insert("pair".into(), Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: panes }] });
+        f.o.config.loadout.insert("pair".into(), Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: None, pane: panes }] });
         assert_eq!(f.up(), (1, String::new(), format!("zygo: {}; nothing started\n", esc(line))), "{line}");
         assert!(!f.state_file().exists(), "{line}");
     }
     let ok = vec![pane("claude-code", Some("worker"), false, None)];
-    f.o.config.loadout.insert("pair".into(), Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: ok }] });
+    f.o.config.loadout.insert("pair".into(), Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: None, pane: ok }] });
     assert_eq!(f.up(), gone());
 }
 
@@ -982,7 +982,7 @@ fn pool_pane(kind: &str, name: Option<&str>, pool: bool, profile: Option<&str>) 
 fn pool_user(window: Option<&str>, panes: Vec<LoadoutPane>) -> (Fx, PathBuf) {
     let mut f = fx(&[]);
     let w = LoadoutWindow { name: window.map(String::from), layout: None, pane: panes };
-    f.o.config.loadout.insert("pair".into(), Loadout { window: vec![w] });
+    f.o.config.loadout.insert("pair".into(), Loadout { slice: None, window: vec![w] });
     f.o.config.workspace.pool = Some("~/pool".into());
     let p = pool_dirs(&f.t.join("home"), "pool", &["a", "b"]);
     (f, p)
@@ -1088,7 +1088,7 @@ fn pool_line_escapes_control_characters() {
     let _g = serial();
     let panes = vec![pool_pane("claude-code", Some("a\u{1}"), true, Some("r\u{7}x")), pool_pane("claude-code", Some("b"), true, None)];
     let mut f = fx(&[]);
-    f.o.config.loadout.insert("pair".into(), Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: panes }] });
+    f.o.config.loadout.insert("pair".into(), Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: None, pane: panes }] });
     let p = pool_dirs(&f.t, "p\u{1b}ool", &["a", "b"]);
     f.o.config.workspace.pool = Some(p.to_str().unwrap().into());
     f.o.loadout = Some("pair".into());

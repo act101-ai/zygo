@@ -31,7 +31,8 @@ pub fn repository_loadout(def: &Definition) -> Option<Loadout> {
     pane.sort_by_key(|p| p.job.as_deref() != Some("orchestrator"));
     let orchestrator = pane.first().is_some_and(|p| p.job.as_deref() == Some("orchestrator"));
     let layout = ws.layout.clone().unwrap_or_else(|| (if orchestrator { "main-vertical" } else { "tiled" }).into());
-    Some(Loadout { window: vec![LoadoutWindow { name: None, layout: Some(layout), pane }] })
+    // WS-D11: a repository workspace file has no `slice` (the R§6.2 allow-list refuses the key).
+    Some(Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: Some(layout), pane }] })
 }
 
 /// R§9.2: `orchestrator` and `worker-1` to `worker-4`, each a member of the default client (`Agent::DEFAULT`) with a pool directory.
