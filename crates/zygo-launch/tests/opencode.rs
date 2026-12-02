@@ -648,11 +648,11 @@ fn env_rows_and_args() {
     let (spec, cfg) = built(&c);
     let get = |k: &str| spec.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     assert_eq!(get("OPENCODE_CONFIG_DIR"), None); // OC-4, V§6.1.4
-    assert_eq!(spec.args, ["run", "--auto"]);
+    assert_eq!(spec.args, ["run", "--standalone", "--auto"]);
     assert_eq!(spec.lines, ["plugins: partial"]);
     assert_eq!(cfg["model"], "zygo/lead");
     let c = ctx(&fx, |c| c.args = vec!["run".into(), "x".into()]);
-    assert_eq!(oc().build(&c).unwrap().args, c.args);
+    assert_eq!(oc().build(&c).unwrap().args, ["run", "--standalone", "x"]);
 }
 
 fn yolo_args(args: &[&str]) -> ChildSpec {
@@ -671,32 +671,39 @@ fn skipped(spec: &ChildSpec, why: &str) {
 
 #[test]
 fn yolo_after_run() {
-    assert_eq!(yolo_args(&["run", "x"]).args, ["run", "--auto", "x"]);
+    assert_eq!(yolo_args(&["run", "x"]).args, ["run", "--standalone", "--auto", "x"]);
 }
 
 #[test]
 fn yolo_tui_no_args() {
     let spec = yolo_args(&[]);
-    assert_eq!(spec.args, ["--auto"]);
+    assert_eq!(spec.args, ["--standalone", "--auto"]);
     assert!(!spec.log.iter().any(|l| l.contains("--yolo")), "{:?}", spec.log);
 }
 
 #[test]
 fn yolo_user_flags_before_run() {
     // Position only: OpenCode 1.18.16 rejects any flag before a subcommand, so this layout does not run there.
-    assert_eq!(yolo_args(&["-m", "zygo/lead", "run", "hi"]).args, ["-m", "zygo/lead", "run", "--auto", "hi"]);
+    assert_eq!(yolo_args(&["-m", "zygo/lead", "run", "hi"]).args, ["-m", "zygo/lead", "run", "--standalone", "--auto", "hi"]);
 }
 
 #[test]
 fn yolo_tui_with_flags_or_project() {
-    assert_eq!(yolo_args(&["-c", "proj"]).args, ["--auto", "-c", "proj"]);
+    assert_eq!(yolo_args(&["-c", "proj"]).args, ["--standalone", "--auto", "-c", "proj"]);
 }
 
 #[test]
 fn yolo_other_subcommand_skipped() {
-    for name in ["serve", "attach", "models", "plug"] {
+    // OC-7: `attach` and `plug` are not OpenCode 2 subcommands, so they are directories of a TUI launch and get
+    // `--standalone` first; `place_auto` (1.x, OC-8) still skips them.
+    for (name, want) in [
+        ("serve", &["serve", "x"][..]),
+        ("attach", &["--standalone", "attach", "x"][..]),
+        ("models", &["models", "--standalone", "x"][..]),
+        ("plug", &["--standalone", "plug", "x"][..]),
+    ] {
         let spec = yolo_args(&[name, "x"]);
-        assert_eq!(spec.args, [name, "x"]);
+        assert_eq!(spec.args, want);
         skipped(&spec, &format!("opencode {name} has no --auto"));
         assert!(spec.lines.contains(&format!("zygo: --yolo has no effect for opencode {name}")), "{:?}", spec.lines);
     }
@@ -704,15 +711,91 @@ fn yolo_other_subcommand_skipped() {
 
 #[test]
 fn yolo_first_subcommand_wins() {
-    assert_eq!(yolo_args(&["run", "serve"]).args, ["run", "--auto", "serve"]);
+    assert_eq!(yolo_args(&["run", "serve"]).args, ["run", "--standalone", "--auto", "serve"]);
 }
 
 #[test]
 fn yolo_scan_stops_at_double_dash() {
-    assert_eq!(yolo_args(&["run", "--", "serve"]).args, ["run", "--auto", "--", "serve"]);
+    assert_eq!(yolo_args(&["run", "--", "serve"]).args, ["run", "--standalone", "--auto", "--", "serve"]);
     let spec = yolo_args(&["--", "run", "x"]);
-    assert_eq!(spec.args, ["--", "run", "x"]);
+    assert_eq!(spec.args, ["--standalone", "--", "run", "x"]);
     skipped(&spec, "after --");
+}
+
+fn oc2_ctx_args(fx: &Fx, args: &[&str], yolo: bool) -> LaunchCtx {
+    ctx(fx, |c| {
+        c.yolo = yolo;
+        c.args = args.iter().map(|s| s.to_string()).collect();
+    })
+}
+
+/// The arguments `build` gives for `args` (V§6.1.2), with or without `--yolo`.
+fn oc2_built(args: &[&str], yolo: bool) -> Vec<String> {
+    let fx = fx();
+    oc().build(&oc2_ctx_args(&fx, args, yolo)).unwrap().args
+}
+
+/// The refusal line for `args` (V§6.1.3).
+fn oc2_refused(args: &[&str]) -> Option<String> {
+    let fx = fx();
+    oc().refusal(&oc2_ctx_args(&fx, args, false))
+}
+
+#[test]
+fn oc2_path_tui_gets_standalone_first() {
+    assert_eq!(oc2_built(&[], false), ["--standalone"]);
+    assert_eq!(oc2_built(&["./proj"], false), ["--standalone", "./proj"]);
+    assert_eq!(oc2_built(&["--", "run"], false), ["--standalone", "--", "run"]);
+}
+
+#[test]
+fn oc2_path_command_paths_get_standalone_after_the_last_word() {
+    assert_eq!(oc2_built(&["run", "x"], false), ["run", "--standalone", "x"]);
+    assert_eq!(oc2_built(&["debug", "config"], false), ["debug", "config", "--standalone"]);
+    assert_eq!(oc2_built(&["mcp", "list", "--print-logs"], false), ["mcp", "list", "--standalone", "--print-logs"]);
+    assert_eq!(oc2_built(&["session", "list"], false), ["session", "--standalone", "list"]);
+}
+
+#[test]
+fn oc2_path_other_subcommands_pass_as_typed() {
+    for args in [&["upgrade"][..], &["update"], &["uninstall"], &["serve"], &["debug", "paths"], &["mcp", "add"], &["plugin"]] {
+        assert_eq!(oc2_built(args, false), args, "{args:?}");
+    }
+}
+
+#[test]
+fn oc2_path_a_users_own_standalone_is_not_doubled() {
+    for args in [&["--standalone", "run"][..], &["run", "--standalone", "x"], &["--standalone=true"]] {
+        assert_eq!(oc2_built(args, false), args, "{args:?}");
+    }
+    assert_eq!(oc2_built(&["--", "--standalone"], false), ["--standalone", "--", "--standalone"]);
+}
+
+#[test]
+fn oc2_path_yolo_order_is_standalone_then_auto() {
+    assert_eq!(oc2_built(&[], true), ["--standalone", "--auto"]);
+    assert_eq!(oc2_built(&["run", "x"], true), ["run", "--standalone", "--auto", "x"]);
+}
+
+#[test]
+fn oc2_path_refusal_lines() {
+    let server = Some("--server is not supported; zygo starts OpenCode with its own server".to_string());
+    let service = |sub: &str| Some(format!("opencode {sub} manages the shared OpenCode service; run it without zygo"));
+    for args in [&["--server", "http://x"][..], &["--server=http://x"], &["run", "--server=http://x"]] {
+        assert_eq!(oc2_refused(args), server, "{args:?}");
+    }
+    assert_eq!(oc2_refused(&["serve", "--service"]), service("serve"));
+    assert_eq!(oc2_refused(&["service", "status"]), service("service"));
+    assert_eq!(oc2_refused(&["pair"]), service("pair"));
+    // PV6 did not run; its default branch `fails` refuses `acp`
+    assert_eq!(oc2_refused(&["acp"]), service("acp"));
+    assert_eq!(oc2_refused(&["--service"]), service("--service"), "no subcommand: the flag names the line");
+    for args in [&["serve"][..], &["run", "--", "--server"], &["--", "--service"], &["./service"], &[]] {
+        assert_eq!(oc2_refused(args), None, "{args:?}");
+    }
+    // the table order of V§6.1.3: the first match gives the line
+    assert_eq!(oc2_refused(&["serve", "--service", "--server", "http://x"]), server);
+    assert_eq!(oc2_refused(&["pair", "--server=http://x"]), server);
 }
 
 #[test]
@@ -3509,7 +3592,8 @@ fn launch(l: &Launch, extra: &[(&str, &str)]) -> (i32, String) {
     o.builtin = Some(builtin());
     let buf: Arc<Mutex<Vec<u8>>> = Arc::default();
     o.stderr = Some(buf.clone());
-    o.args = ["--exact", "stub_child", "--ignored", "--nocapture", "--test-threads=1"].map(String::from).to_vec();
+    // OC-7, D55 (h): the first token `serve` gets no `--standalone`; libtest reads it as a second exact filter.
+    o.args = ["serve", "--exact", "stub_child", "--ignored", "--nocapture", "--test-threads=1"].map(String::from).to_vec();
     let code = Launcher::run(&OpenCode::default(), o).code;
     let err = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
     (code, err)

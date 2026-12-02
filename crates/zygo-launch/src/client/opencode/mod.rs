@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context};
 use serde_json::{json, Map, Value};
+use zygo_core::client::opencode;
 use zygo_core::Agent;
 use zygo_plugins::snapshot::{command_found, Delivered};
 use zygo_plugins::{embedded, store};
@@ -576,6 +577,8 @@ impl AgentAdapter for OpenCode {
             log.push(format!("degraded: --yolo ({why})"));
             lines.push(line);
         }
+        // After `place_auto`, so zygo writes `--standalone --auto` (V§6.3.3).
+        place_standalone(&mut args);
         Ok(ChildSpec {
             args,
             // V§6.1.4, V-D5, V-G4: no `OPENCODE_CONFIG_DIR`, so OpenCode keeps the user's own config folder.
@@ -586,6 +589,27 @@ impl AgentAdapter for OpenCode {
     }
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
         self.preflight_in(ctx, Path::new("/"))
+    }
+    /// The refusals of V§6.1.3, in the order of its table; the first match gives the line (the launcher adds `zygo: `
+    /// and exits 2). Only the tokens before `--` count; a token that starts with `-` is a flag, named by its text
+    /// before any `=`.
+    fn refusal(&self, ctx: &LaunchCtx) -> Option<String> {
+        let args = &ctx.args;
+        let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        let has = |n: &str| args[..end].iter().any(|t| t.starts_with('-') && t.split('=').next() == Some(n));
+        let sub = opencode::subcommand(args).map(|(_, s)| s);
+        let service = |s: &str| format!("opencode {s} manages the shared OpenCode service; run it without zygo");
+        if has("--server") {
+            return Some("--server is not supported; zygo starts OpenCode with its own server".into());
+        }
+        if has("--service") {
+            return Some(service(sub.unwrap_or("--service")));
+        }
+        match sub {
+            Some(s @ ("service" | "pair")) => Some(service(s)),
+            Some("acp") if !PV6_HOLDS => Some(service("acp")),
+            _ => None,
+        }
     }
     fn has_session_arg(&self, args: &[String]) -> bool {
         zygo_workspace::args::has_session_arg(this_client(), args)
@@ -637,6 +661,28 @@ fn place_auto(args: &mut Vec<String>) -> Option<Option<String>> {
         None => args.insert(0, "--auto".into()),
     }
     None
+}
+
+/// Premise PV6 (`fixtures/opencode-v2/result.json`, `v_premises.PV6`): `acp` reaches only a private server. The entry
+/// is `not-run` with the default branch `fails`, so `refusal` refuses `acp`; the value and the stub launch test that
+/// reads the entry change together.
+const PV6_HOLDS: bool = false;
+
+/// Puts `--standalone` where V§6.1.2 says: first for a TUI launch (no subcommand, also when the first token is `--`);
+/// directly after the last word of a command path of `STANDALONE`; nowhere for any other subcommand, or when a token
+/// before `--` is already named `--standalone` (its text before any `=`).
+fn place_standalone(args: &mut Vec<String>) {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    if args[..end].iter().any(|t| t.starts_with('-') && t.split('=').next() == Some("--standalone")) {
+        return;
+    }
+    let path = opencode::command_path(args);
+    let words: Vec<&str> = path.iter().map(|(_, w)| *w).collect();
+    match path.last() {
+        None => args.insert(0, "--standalone".into()),
+        Some((at, _)) if opencode::STANDALONE.contains(&words.as_slice()) => args.insert(at + 1, "--standalone".into()),
+        Some(_) => {}
+    }
 }
 
 /// Writes `rel` (`/`-separated) under `dest`, creating parents; mode 0755 or 0644 on unix.

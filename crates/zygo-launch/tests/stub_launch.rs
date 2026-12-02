@@ -312,15 +312,16 @@ fn agent_session_args_go_before_the_users_args_and_after_opencode_run() {
     }
     let resume = AgentSession::Resume("ses_1".into());
     for (args, want) in [
-        (s(&["run", "hello"]), s(&["run", "--session=ses_1", "hello"])),
-        (s(&["--model", "zygo/lead", "run", "hi"]), s(&["--model", "zygo/lead", "run", "--session=ses_1", "hi"])),
-        (s(&["--model", "zygo/lead"]), s(&["--session=ses_1", "--model", "zygo/lead"])),
-        (s(&["--", "run"]), s(&["--session=ses_1", "--", "run"])),
+        // OC-7 (V§6.1.2, D55 (e)): `--standalone` right after `run`, and first for a TUI launch
+        (s(&["run", "hello"]), s(&["run", "--standalone", "--session=ses_1", "hello"])),
+        (s(&["--model", "zygo/lead", "run", "hi"]), s(&["--model", "zygo/lead", "run", "--standalone", "--session=ses_1", "hi"])),
+        (s(&["--model", "zygo/lead"]), s(&["--standalone", "--session=ses_1", "--model", "zygo/lead"])),
+        (s(&["--", "run"]), s(&["--standalone", "--session=ses_1", "--", "run"])),
         // FIX-24 diff review round 3, finding 5: the walk of `events_off` (OpenCode 1.19.6 gives an unlisted flag the
         // next token)
-        (s(&["--zzunknown", "X", "run", "msg"]), s(&["--zzunknown", "X", "run", "--session=ses_1", "msg"])),
-        (s(&["--zzunknown", "run", "msg"]), s(&["--session=ses_1", "--zzunknown", "run", "msg"])),
-        (s(&[]), s(&["--session=ses_1"])),
+        (s(&["--zzunknown", "X", "run", "msg"]), s(&["--zzunknown", "X", "run", "--standalone", "--session=ses_1", "msg"])),
+        (s(&["--zzunknown", "run", "msg"]), s(&["--standalone", "--session=ses_1", "--zzunknown", "run", "msg"])),
+        (s(&[]), s(&["--standalone", "--session=ses_1"])),
     ] {
         let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| {
             o.agent_session = Some(resume.clone());
@@ -334,7 +335,7 @@ fn agent_session_args_go_before_the_users_args_and_after_opencode_run() {
         o.agent_session = Some(AgentSession::Preassign("U1".into()));
         o.args = s(&["run", "hello"]);
     });
-    assert_eq!(r.cap.argv, s(&["run", "hello"]));
+    assert_eq!(r.cap.argv, s(&["run", "--standalone", "hello"]));
 }
 
 #[test]
@@ -646,7 +647,7 @@ fn opencode_child_environment_flags_and_inline_config_match_the_spec() {
     let r = opencode_spec_launch(&rig);
     assert_eq!(r.code, 0, "{}", r.stderr);
     let e = &r.cap.env;
-    assert_eq!(r.cap.argv, ["run", "--auto", "hello"]);
+    assert_eq!(r.cap.argv, ["run", "--standalone", "--auto", "hello"]);
     assert_eq!(e["ZYGO_AGENT"], "opencode");
     assert_eq!(e["GH_TOKEN"], "gh-launch-1");
     assert_no_denied(e, &[]); // OpenCode gets no ANTHROPIC_* row: the parent's ANTHROPIC_BASE_URL is removed too
@@ -746,4 +747,68 @@ fn opencode_2_is_refused_before_any_session_file() {
     assert!(r.cap.argv.is_empty(), "the agent ran: {:?}", r.cap.argv);
     let sessions = std::fs::read_dir(&rig.paths.sessions_dir).map(|d| d.count()).unwrap_or(0);
     assert_eq!(sessions, 0, "a session directory was written");
+}
+
+#[test]
+fn oc2_path_launch_places_standalone() {
+    // OpenCode 2 design acceptance item 4 (V§6.1.2)
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let rig = rig();
+    for (args, want) in [
+        (&[][..], &["--standalone"][..]),
+        (&["./proj"], &["--standalone", "./proj"]),
+        (&["run", "x"], &["run", "--standalone", "x"]),
+        (&["debug", "config"], &["debug", "config", "--standalone"]),
+        (&["upgrade"], &["upgrade"]),
+        (&["--standalone", "run", "x"], &["--standalone", "run", "x"]),
+    ] {
+        let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(args));
+        assert_eq!(r.code, 0, "{args:?}: {}", r.stderr);
+        assert_eq!(r.cap.argv, s(want), "{args:?}");
+    }
+}
+
+#[test]
+fn oc2_path_refused_launch_exits_2_and_the_agent_does_not_start() {
+    // OpenCode 2 design acceptance item 5 (V§6.1.3)
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let server = "zygo: --server is not supported; zygo starts OpenCode with its own server".to_string();
+    let service = |sub: &str| format!("zygo: opencode {sub} manages the shared OpenCode service; run it without zygo");
+    let rig = rig();
+    for (args, line) in [
+        (&["--server", "http://x"][..], server),
+        (&["serve", "--service"], service("serve")),
+        (&["service"], service("service")),
+        (&["pair"], service("pair")),
+    ] {
+        let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(args));
+        assert_eq!(r.code, 2, "{args:?}: {}", r.stderr);
+        assert!(r.stderr.contains(&line), "{args:?}: {}", r.stderr);
+        assert!(!r.outcome.spawned, "{args:?}: the agent was spawned");
+        assert!(r.cap.argv.is_empty(), "{args:?}: the agent ran: {:?}", r.cap.argv);
+    }
+}
+
+#[test]
+fn oc2_path_acp_follows_the_pv6_entry() {
+    // OpenCode 2 design acceptance item 5, premise PV6: `holds` passes `acp`; `fails` (the default) refuses it
+    let result: Value = serde_json::from_str(
+        &std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2/result.json")).unwrap(),
+    )
+    .unwrap();
+    let branch = result["v_premises"]["PV6"]["branch"].as_str().unwrap();
+    let rig = rig();
+    let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = vec!["acp".into()]);
+    match branch {
+        "holds" => {
+            assert_eq!(r.code, 0, "{}", r.stderr);
+            assert_eq!(r.cap.argv, ["acp"]);
+        }
+        "fails" => {
+            assert_eq!(r.code, 2, "{}", r.stderr);
+            assert!(r.stderr.contains("zygo: opencode acp manages the shared OpenCode service; run it without zygo"), "{}", r.stderr);
+            assert!(!r.outcome.spawned && r.cap.argv.is_empty(), "the agent ran: {:?}", r.cap.argv);
+        }
+        b => panic!("PV6 branch {b:?}"),
+    }
 }

@@ -216,12 +216,18 @@ fn opencode_inline_config_keys_flags_and_env_are_in_the_pinned_schema() {
             assert!(names.contains(k.as_str()), "{what}: {k}");
         }
     }
+    // OC-7 (V§6.6): the flags zygo writes are in the OpenCode 2 root help; `--model` and `--agent` stay checked in the
+    // 1.x help until OC-8.
     let help = fx("opencode/help.txt");
-    for f in ["--auto", "--model", "--agent"] {
+    for f in ["--model", "--agent"] {
         assert!(help_has_flag(&help, f), "{f}");
     }
+    let help2 = fx("opencode-v2/help/opencode.txt");
+    for f in ["--standalone", "--auto"] {
+        assert!(help_has_flag(&help2, f), "{f}");
+    }
     let flags: Vec<&str> = r.cap.argv.iter().map(String::as_str).filter(|a| a.starts_with('-')).collect();
-    assert_eq!(flags, ["--auto"]);
+    assert_eq!(flags, ["--standalone", "--auto"]);
     let binary = fx("opencode/binary-names.txt");
     assert!(r.cap.env.contains_key("OPENCODE_CONFIG_CONTENT") && binary.contains("OPENCODE_CONFIG_CONTENT"));
     // OC-4, V§6.1.4: zygo sets no `OPENCODE_CONFIG_DIR`; the preflight reads the user's own value (V§6.2.3 item 2).
@@ -925,4 +931,22 @@ fn oc2_member_pv5_and_pv8_entries_decide_the_plugin() {
         Some("fails") => panic!("the plugin has no PV5/PV8 `fails` branch"),
         other => panic!("PV8 branch {other:?}"),
     }
+}
+
+#[test]
+fn oc2_path_pv6_and_probe_entries_are_in_the_record() {
+    // OpenCode 2 design acceptance item 8: the PV6 entry and the three probe entries of V§11
+    let result: Value = serde_json::from_str(&fx("opencode-v2/result.json")).unwrap();
+    let v = &result["v_premises"];
+    for id in ["PV6", "probe-config-dir", "probe-server-socket", "probe-inline-paths"] {
+        let e = &v[id];
+        assert!(e.is_object(), "{id}: no entry in v_premises");
+        let r = e["result"].as_str().unwrap_or_default();
+        assert!(["holds", "fails", "not-run"].contains(&r), "{id}: result {r:?}");
+        if id.starts_with("probe-") {
+            assert_ne!(r, "fails", "{id} fails: record it in §8.7 of the base spec");
+        }
+    }
+    let branch = v["PV6"]["branch"].as_str().unwrap_or_default();
+    assert!(["holds", "fails"].contains(&branch), "PV6 branch {branch:?}");
 }
