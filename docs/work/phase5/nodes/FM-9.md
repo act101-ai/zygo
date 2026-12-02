@@ -8,3 +8,22 @@
 **Premises:** the settings of a launch kind of HC-2 differ from its golden after the change: no → done; yes → the table or the walk is wrong (HC-7 proved the gate of each hook against the same goldens): the node corrects it and changes no golden. A row of the table of FM§6.6 differs from the code of the branch (an entry that the code has and the table does not, or the reverse; found at planning: none, `mod.rs:504-568`): the code of the branch is the authority (HC-C1); `WIRING` holds the entries of the code, and the node records the difference in its pull request. The tool `plan_status` is not declared when this node runs (the graph order puts SL-12 after this node, lead decision D5, 2026-12-01): no part of this node names it, and its `PreToolUse` entry comes later from rule 2 with no row of `WIRING`. The planted cases need declarations that are not in `Module::ALL`: the walk takes the declarations as an argument in a private function, and `hooks` gives it the registry. The executor cannot run `cargo test` → the default is that the node is not done.
 
 ## Plan
+
+Parent: `e7c91a20e5a0f1d8363f7fdf622e2526b8d6b046`. Decision: D47 (a) to (i).
+
+1. New target `crates/zygo-launch/tests/wiring_table.rs`: `wiring_source_names_no_tool` (red first: `mod.rs` imported `WORK_BEGIN`, `WORK_VERDICT`) and `wiring_tool_entries_follow_the_declarations` (a pin of the four stored settings files; green before the change).
+2. Unit tests `wiring_…` in `claude_code/mod.rs` (red first: compile failure, no `WIRING`, `wire`, `NOT_CALLED`).
+3. `WIRING` (20 rows, today's event key order, D47 (c)), `When`, `TOOL_CALLS_AFTER`, `OWN_KEY`, `NOT_CALLED`, `registry_tools`, the walk `wire` (D47 (a), (d)); `hooks` builds `HostCtx` with the gate view (D47 (b)) and `member = ctx.view.workspace.is_some()` (D47 (e)). `settings` is not changed (D47 (f)).
+4. No golden change; `claude_code` and `module_hooks` pass; no diff under `tests/fixtures`.
+5. Revert proofs M1, M4, M5, M6.
+6. Acceptance, format, test-edit check.
+
+Line corrections (the code of the parent is the authority, HC-C1): the contract cites `hooks` at `mod.rs:504-568`; at the parent it is at `:505-572`. The entry form at `:506-512` is at `:507-513`; the tool-bound entries at `:525-526` are at `:529-530`; the key of an event with no entry at `:542-547` is at `:546-551`; `statusLine` at `:581` is at `:585`; `apiKeyHelper` is at `:607`. The FM§6.6 table lists the events in another order (it starts with `PreToolUse`); `WIRING` keeps the key order of the code (Stop, StopFailure, SessionEnd, PostToolUseFailure, SubagentStop, PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart, PreCompact), D47 (c). The entries of the table and of the code are the same.
+
+## Review round 1
+
+0 High, 0 Medium, 3 Low. One new commit.
+
+- L1: `wiring_source_names_no_tool` makes the refused identifiers from `declared(Contribution::Tool)` in upper case, not from a fixed list. Revert proof: a planted `const MAIL_SEND` in `mod.rs` fails the test (`names tools: ["MAIL_SEND"]`).
+- L2: the 9 `workspace` rows stay `When::Always` (FM§6.6). New unit test `wiring_workspace_rows_follow_the_member_gate`: a direct member gets each of the 9 entries, a launch that is not a member gets none. Revert proof: the gate of the hook `workspace` with `Need::PaneMember` (scratch edit of `crates/zygo-core/src/module/base.rs`) fails the test (`Stop Z hook workspace --event stop (member: true)`).
+- L3: `OWN_KEY` and `NOT_CALLED` keep the `cfg_attr`; each has one doc line that cites D47 (f).
