@@ -19,9 +19,7 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
 use zygo_core::update_state::{read_client, read_zygo, ClientResult, Zygo};
-use zygo_core::Agent;
-#[cfg(feature = "test-hooks")]
-use zygo_core::ClientSpec;
+use zygo_core::{Agent, ClientSpec};
 use zygo_plugins::select::{known_plugins, selection, PluginId, Selection};
 use zygo_plugins::snapshot::needs_approval;
 use zygo_plugins::sync::{sync_all_in, TOTAL};
