@@ -16,6 +16,7 @@ mod compact_tool;
 mod gate;
 mod lead_edit;
 mod mail;
+mod plan;
 mod results;
 mod statusline;
 mod work_units;
@@ -50,12 +51,12 @@ pub use gate::{HostCtx, Toggles};
 /// ```
 /// use zygo_core::module::Module;
 ///
-/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "workspace", "lead_edit"]);
+/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "plan", "workspace", "lead_edit"]);
 /// assert_eq!(Module::ALL.map(|m| m.as_str().parse::<Module>().unwrap()), Module::ALL);
 /// assert_ne!(Module::ALL[0], Module::ALL[1]);
 /// assert_eq!(
 ///     Module::ALL.map(|m| format!("{m:?}")),
-///     ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline", "Workspace", "LeadEdit"]
+///     ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline", "Plan", "Workspace", "LeadEdit"]
 /// );
 /// ```
 ///
@@ -198,7 +199,7 @@ macro_rules! modules {
     };
 }
 
-modules! { Base, Results, WorkUnits, CompactTool, WorkspaceTool, Mail, Statusline, Workspace, LeadEdit }
+modules! { Base, Results, WorkUnits, CompactTool, WorkspaceTool, Mail, Statusline, Plan, Workspace, LeadEdit }
 
 /// The id of each module of `Module::ALL`, in that order, read from the descriptors when the crate compiles.
 static IDS: [&str; Module::COUNT] = {
@@ -222,6 +223,7 @@ impl Module {
             Kind::WorkspaceTool => &workspace_tool::SPEC,
             Kind::Mail => &mail::SPEC,
             Kind::Statusline => &statusline::SPEC,
+            Kind::Plan => &plan::SPEC,
             Kind::Workspace => &workspace::SPEC,
             Kind::LeadEdit => &lead_edit::SPEC,
         }
@@ -237,8 +239,9 @@ impl Module {
             Kind::WorkspaceTool => 4,
             Kind::Mail => 5,
             Kind::Statusline => 6,
-            Kind::Workspace => 7,
-            Kind::LeadEdit => 8,
+            Kind::Plan => 7,
+            Kind::Workspace => 8,
+            Kind::LeadEdit => 9,
         }
     }
 
@@ -262,7 +265,7 @@ const _: () = {
     }
 };
 
-/// The kind's name (`Base`, `Results`, `WorkUnits`, `CompactTool`, `WorkspaceTool`, `Mail`, `Statusline`, `Workspace`, `LeadEdit`).
+/// The kind's name (`Base`, `Results`, `WorkUnits`, `CompactTool`, `WorkspaceTool`, `Mail`, `Statusline`, `Plan`, `Workspace`, `LeadEdit`).
 impl fmt::Debug for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, f)
@@ -535,7 +538,7 @@ pub mod tools {
     pub const WORK_BEGIN: &str = "work_begin";
     /// The second tool of the `work_units` module.
     pub const WORK_VERDICT: &str = "work_verdict";
-    /// The third tool of the `work_units` module (SL-D11); FM-26 moves it to `plan`.
+    /// The tool of the `plan` module (SL-D11, FM-D2).
     pub const PLAN_STATUS: &str = "plan_status";
 }
 
@@ -750,8 +753,9 @@ mod tests {
                 Kind::WorkspaceTool => 4,
                 Kind::Mail => 5,
                 Kind::Statusline => 6,
-                Kind::Workspace => 7,
-                Kind::LeadEdit => 8,
+                Kind::Plan => 7,
+                Kind::Workspace => 8,
+                Kind::LeadEdit => 9,
             }
         }
         for (i, m) in Module::ALL.iter().enumerate() {
@@ -763,7 +767,7 @@ mod tests {
     #[test]
     fn module_all_len_is_the_variant_count() {
         assert_eq!(Module::ALL.len(), Module::COUNT);
-        assert_eq!(Module::COUNT, 9);
+        assert_eq!(Module::COUNT, 10);
         let mut seen = [false; Module::COUNT];
         for m in Module::ALL {
             assert!(!seen[m.index()], "{m:?} seen twice");

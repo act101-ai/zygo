@@ -495,16 +495,6 @@ pub struct SegRow {
 /// while `worktree` shows the same name; `bar` and `percent` go with `ctx`; `plan.age` goes with `plan.report`. Each
 /// segment has one text form (rule 5).
 pub const SEGMENTS: &[SegRow] = &[
-    // Line 2 (SL§6.8): of `base` until FM-26, so first in the order of `segments()`.
-    SegRow { name: "plan.program", render: |h, _| h.plan_program() },
-    SegRow { name: "plan.bar", render: |h, _| h.plan_bar() },
-    SegRow { name: "plan.count", render: |h, _| h.plan_count() },
-    SegRow { name: "plan.running", render: |h, _| h.plan_ids(h.g.running, |p| &p.running, "plan.running") },
-    SegRow { name: "plan.blocked", render: |h, _| h.plan_ids(h.g.blocked, |p| &p.blocked, "plan.blocked") },
-    SegRow { name: "plan.round", render: |h, _| h.plan_round() },
-    SegRow { name: "plan.ready", render: |h, _| h.plan_ids(h.g.ready, |p| &p.ready, "plan.ready") },
-    SegRow { name: "plan.report", render: |h, _| h.plan_report() },
-    SegRow { name: "plan.age", render: |h, drops| if drops.contains(&"plan.report") { None } else { h.plan_age() } },
     SegRow { name: "trimmed", render: |h, _| h.trimmed() },
     SegRow { name: "name", render: |h, drops| h.member_name(h.holds("worktree") && !drops.contains(&"worktree")) },
     SegRow { name: "mail", render: |h, _| h.mail() },
@@ -528,6 +518,16 @@ pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "effort", render: |h, _| h.effort() },
     SegRow { name: "mode", render: |h, _| h.mode() },
     SegRow { name: "percent", render: |h, drops| if drops.contains(&"ctx") { None } else { h.percent() } },
+    // Line 2 (SL§6.8): of the module `plan`, after `statusline` in `Module::ALL`, so last in the order of `segments()`.
+    SegRow { name: "plan.program", render: |h, _| h.plan_program() },
+    SegRow { name: "plan.bar", render: |h, _| h.plan_bar() },
+    SegRow { name: "plan.count", render: |h, _| h.plan_count() },
+    SegRow { name: "plan.running", render: |h, _| h.plan_ids(h.g.running, |p| &p.running, "plan.running") },
+    SegRow { name: "plan.blocked", render: |h, _| h.plan_ids(h.g.blocked, |p| &p.blocked, "plan.blocked") },
+    SegRow { name: "plan.round", render: |h, _| h.plan_round() },
+    SegRow { name: "plan.ready", render: |h, _| h.plan_ids(h.g.ready, |p| &p.ready, "plan.ready") },
+    SegRow { name: "plan.report", render: |h, _| h.plan_report() },
+    SegRow { name: "plan.age", render: |h, drops| if drops.contains(&"plan.report") { None } else { h.plan_age() } },
 ];
 
 /// The cells of the context bar (SL§6.1 rule 5).
