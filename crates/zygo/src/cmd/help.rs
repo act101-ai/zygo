@@ -64,9 +64,9 @@ pub fn now_compact(ctx: &VerbCtx, _: Option<&Merged>, hide: bool) -> Option<Stri
     }
 }
 
-/// `statusline`: `default` (status line design SL§6.2); SL-7 adds `changed (<source>)`.
-pub fn now_statusline(_: &VerbCtx, _: Option<&Merged>, _: bool) -> Option<String> {
-    Some("default".into())
+/// `statusline`: `default`, or `changed (<source>)` when a layer sets a key (status line design SL§6.2).
+pub fn now_statusline(ctx: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
+    super::statusline::now(ctx, m)
 }
 
 /// `results`: the module toggle and the trim threshold of the config.
@@ -194,5 +194,25 @@ mod tests {
         let e = run(&c, &v(&["frob"]), None, false).unwrap_err();
         assert!(e.downcast_ref::<UsageError>().is_some());
         assert_eq!(e.to_string(), "zygo help: unknown verb `frob`");
+    }
+
+    /// Status line design SL§6.2, the `zygo help` row (SL-7): `default`, then `changed` with the source: `launch`
+    /// (view.json), `session` (overrides.json), and outside a session `user config`.
+    #[test]
+    fn slverb_now_is_default_then_changed_with_the_source() {
+        let d = TempDir::new().unwrap();
+        let sd = SessionDir::new(d.path().join("s"));
+        sd.create().unwrap();
+        let now = |c: &VerbCtx| line(&run(c, &[], None, false).unwrap(), "statusline").to_string();
+        let inside = ctx(d.path(), Some(&sd.root));
+        assert!(now(&inside).ends_with("(now: default)"), "{}", now(&inside));
+        let launch = serde_json::json!({ "icons": "plain" });
+        zygo_core::session_view::SessionView { session: "S1".into(), statusline: Some(launch), ..Default::default() }.save(&sd).unwrap();
+        assert!(now(&inside).ends_with("(now: changed (launch))"), "{}", now(&inside));
+        std::fs::write(sd.overrides_json(), r#"{"statusline":{"line2":false}}"#).unwrap();
+        assert!(now(&inside).ends_with("(now: changed (session))"), "{}", now(&inside));
+        assert!(now(&ctx(d.path(), None)).ends_with("(now: default)"));
+        std::fs::write(d.path().join("config.toml"), "[statusline]\nline2 = false\n").unwrap();
+        assert!(now(&ctx(d.path(), None)).ends_with("(now: changed (user config))"));
     }
 }

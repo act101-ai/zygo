@@ -562,6 +562,20 @@ fn slset_member_copy_keeps_statusline_and_the_other_overrides() {
     }
 }
 
+/// SL§13 item 16, the member record copy (SL-7): a `statusline` change in a member session is mirrored into the
+/// member record, as each session setting is (AU105).
+#[cfg(unix)]
+#[test]
+fn slverb_member_copy_takes_the_statusline_change() {
+    let d = home();
+    let h = d.path();
+    let (s, store) = member(h);
+    let env = Env { session: Some(mf::SID), dir: Some(&s), ..Default::default() };
+    assert_eq!(cli(h, &env, "statusline line2 off"), (0, "statusline line2 set for this session\n".into(), String::new()));
+    let copy = mf::record(&store, mf::WS_KEY).overrides.expect("the mirror wrote the copy");
+    assert_eq!(copy["statusline"], json!({ "line2": false }));
+}
+
 /// AU105: `; not saved for the workspace` goes at the end of the reply or error text, CLI and slash. The mirror fails
 /// because the record belongs to another zygo session. The lost-PATCH detail is the system's text, so that case
 /// checks the exact start and end; the failed `--save` write names the lock file, so that case is exact.

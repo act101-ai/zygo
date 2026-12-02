@@ -222,6 +222,42 @@ pub fn set_user_key(config_file: &Path, path: &[&str], v: impl Into<toml_edit::V
     })
 }
 
+/// Removes the key at `path` from the user config by the file rules of [`set_user_key`]; each parent table on the path
+/// that the removal leaves empty is removed too, deepest first. A missing parent or a missing key changes nothing.
+/// A comment attached to the removed key (the lines above it and the text after it on its line) goes with it, and a
+/// comment above the header of a removed table goes with that table; no comment is moved.
+pub fn remove_user_key(config_file: &Path, path: &[&str]) -> anyhow::Result<()> {
+    let (last, parents) = path.split_last().ok_or_else(|| anyhow!("user config: empty key"))?;
+    edit_user_config(config_file, |doc| {
+        remove_in(doc.as_table_mut(), parents, last, 0)?;
+        Ok(())
+    })
+}
+
+/// Removes `last` below the tables `parents[depth..]` of `t`; true when `t` is then empty. `parents` names the whole
+/// path, for the error text.
+fn remove_in(t: &mut dyn toml_edit::TableLike, parents: &[&str], last: &str, depth: usize) -> anyhow::Result<bool> {
+    let Some(seg) = parents.get(depth) else {
+        return Ok(t.remove(last).is_some() && t.is_empty());
+    };
+    let Some(item) = t.get_mut(seg) else { return Ok(false) };
+    let child = item.as_table_like_mut().ok_or_else(|| anyhow!("user config: {} is not a table", parents[..=depth].join(".")))?;
+    if remove_in(child, parents, last, depth + 1)? {
+        t.remove(seg);
+    }
+    Ok(t.is_empty())
+}
+
+/// A TOML array of the strings `items` (the value of `[statusline] drop`).
+pub fn str_array(items: &[String]) -> toml_edit::Value {
+    toml_edit::Value::Array(items.iter().map(String::as_str).collect())
+}
+
+/// A TOML array of string arrays (the value of `[statusline] line1`).
+pub fn str_arrays(groups: &[Vec<String>]) -> toml_edit::Value {
+    toml_edit::Value::Array(groups.iter().map(|g| str_array(g)).collect())
+}
+
 /// `f` applied to the parsed user config at `config_file` (every other byte kept); exclusive lock on
 /// `<file>.lock`, temp file plus rename. Nothing is written when `f` fails.
 pub(crate) fn edit_user_config<T>(config_file: &Path, f: impl FnOnce(&mut toml_edit::DocumentMut) -> anyhow::Result<T>) -> anyhow::Result<T> {

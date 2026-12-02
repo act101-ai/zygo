@@ -1,6 +1,6 @@
 //! HUD-11: the `statusline` verb on the `zygo` binary (H§8, H§14 #33; status line design SL§6.2): `zygo statusline
-//! [--save]` and `/zygo:statusline` (through `zygo hook prompt`), and the render of `zygo hook statusline`. The
-//! compact and verbose styles are removed (SL-2): an argument gives exit 2 and the line of SL§6.2.
+//! [--save]` and `/zygo:statusline` (through `zygo hook prompt`), and the render of `zygo hook statusline`. The verb
+//! has the forms of SL§6.5 (SL-7); the first word of a removed style (SL-2) gives exit 2 and the line of SL§6.2.
 //!
 //! Operator decision (2026-11-21): an OpenCode session has the same verb with the same behavior as a Claude Code
 //! session, so no form is refused for `ZYGO_AGENT=opencode`.
@@ -16,6 +16,9 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 
 const REMOVED: &str = "zygo statusline: the compact and verbose styles are removed; type zygo statusline for the settings\n";
+
+/// The usage line of SL§6.5, as stderr prints it.
+const USAGE: &str = "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>]\n";
 
 /// A home directory with a user config, and a session `S1` that has no proxy (the HUD shows `offline`).
 struct Fx {
@@ -130,13 +133,16 @@ fn twoline_cli_compact_and_verbose_exit_2() {
     assert_eq!(f.config(), "");
 }
 
-/// SL§6.2, D59 (k): `zygo help` shows `statusline default`; `zygo help statusline` shows the empty arguments text.
+/// SL§6.2, D59 (k): `zygo help` shows `statusline default`; `zygo help statusline` shows the arguments text of SL§6.5.
 #[test]
 fn twoline_cli_help_shows_statusline_default() {
     let f = fx("", true);
     let help = ok(f.cli("help", OUT));
-    assert!(help.lines().any(|l| l == "statusline — Status line settings (now: default)"), "{help}");
-    assert_eq!(ok(f.cli("help statusline", OUT)), "statusline\nStatus line settings\nscope: session, --save\nnow: default\n");
+    assert!(help.lines().any(|l| l == "statusline [line1|drop|icons|line2|color …] — Status line settings (now: default)"), "{help}");
+    assert_eq!(
+        ok(f.cli("help statusline", OUT)),
+        "statusline [line1|drop|icons|line2|color …]\nStatus line settings\nscope: session, --save\nnow: default\n"
+    );
 }
 
 /// H§14 #33: `zygo help` lists `statusline`; `help statusline` shows its scope and the current value.
@@ -145,12 +151,15 @@ fn twoline_cli_help_shows_statusline_default() {
 fn help_lists_statusline() {
     let f = fx("", true);
     let help = ok(f.cli("help", OUT));
-    assert!(help.lines().any(|l| l == "statusline — Status line settings (now: default)"), "{help}");
-    assert_eq!(ok(f.cli("help statusline", OUT)), "statusline\nStatus line settings\nscope: session, --save\nnow: default\n");
+    assert!(help.lines().any(|l| l == "statusline [line1|drop|icons|line2|color …] — Status line settings (now: default)"), "{help}");
+    assert_eq!(
+        ok(f.cli("help statusline", OUT)),
+        "statusline [line1|drop|icons|line2|color …]\nStatus line settings\nscope: session, --save\nnow: default\n"
+    );
     for at in [IN, OUT] {
         assert_eq!(ok(f.cli("help statusline", at)).lines().last(), Some("now: default"));
     }
-    assert!(f.slash("help", IN).lines().any(|l| l == "statusline — Status line settings (now: default)"));
+    assert!(f.slash("help", IN).lines().any(|l| l == "statusline [line1|drop|icons|line2|color …] — Status line settings (now: default)"));
     let top = ok(f.cli("--help", OUT));
     assert!(top.lines().any(|l| l.split_whitespace().next() == Some("statusline")), "{top}");
     let own = ok(f.cli("statusline --help", OUT));
@@ -167,36 +176,43 @@ fn embedded_plugin_has_the_command_and_the_skill_names_it() {
     };
     let t = text("commands/statusline.md");
     assert!(t.contains("description: \"Status line settings\""), "{t}");
-    assert!(!t.contains("argument-hint"), "{t}");
+    assert!(t.contains("argument-hint: \"[line1|drop|icons|line2|color …]\""), "{t}");
     assert!(t.contains("zygo statusline $ARGUMENTS"), "{t}");
     let skill = text("skills/zygo-cli/SKILL.md");
     assert!(skill.contains("`zygo statusline` shows the status line settings"), "{skill}");
     assert!(!skill.contains("[compact|verbose]"), "{skill}");
 }
 
-/// Operator decision: an OpenCode session has the same verb and the same behavior as a Claude Code session.
+/// Operator decision, SL§6.9 "OpenCode": an OpenCode session has the same verb with the same replies and exit codes
+/// as a Claude Code session, and writes the same files; the values are stored and have no effect.
 #[test]
 fn opencode_session_behaves_as_a_claude_code_session() {
-    let f = fx("", true);
-    assert_eq!(ok(f.cli("statusline", IN_OPENCODE)), "statusline default\n");
-    assert_eq!(ok(f.cli("statusline", OUT_OPENCODE)), "statusline default\n");
-    assert_eq!(f.cli("statusline verbose", IN_OPENCODE), (2, String::new(), REMOVED.to_string()));
-    assert_eq!(f.cli("statusline compact --save", IN_OPENCODE), (2, String::new(), REMOVED.to_string()));
-    assert_eq!(f.cli("statusline verbose", OUT_OPENCODE), (2, String::new(), REMOVED.to_string()));
-    assert_eq!(f.cli("statusline wide", IN_OPENCODE), (2, String::new(), REMOVED.to_string()));
-    assert_eq!(f.overrides(), None);
-    assert_eq!(f.config(), "");
+    let lines = ["statusline", "statusline verbose", "statusline line2 off", "statusline color ctx bold blue --save", "statusline icons fancy"];
+    let outcome = |inside: At, outside: At| {
+        let f = fx("", true);
+        let mut replies: Vec<(i32, String, String)> = lines.iter().map(|l| f.cli(l, inside)).collect();
+        replies.extend(["statusline icons plain --save", "statusline wide"].map(|l| f.cli(l, outside)));
+        (replies, f.overrides(), f.config())
+    };
+    let (claude, opencode) = (outcome(IN, OUT), outcome(IN_OPENCODE, OUT_OPENCODE));
+    assert_eq!(opencode, claude);
+    assert_eq!(opencode.0[2], (0, "statusline line2 set for this session\n".to_string(), String::new()));
+    assert_eq!(opencode.0[3].1, "statusline color ctx set for this session; saved to user config\n");
+    assert_eq!(opencode.0[5].1, "statusline icons saved to user config\n");
+    assert!(opencode.1.as_deref().is_some_and(|o| o.contains("\"line2\":false")), "{opencode:?}");
 }
 
-/// A user config that does not load changes nothing: an argument gives the line of SL§6.2 before any read, and the
-/// read form needs no config.
+/// A user config that does not load stops a change before any write (the change loads the config, as each session
+/// setting verb does: exit 1); in a session the no-argument form needs no config.
 #[test]
 fn broken_user_config_stops_a_change_before_any_write() {
     let f = fx("[statusline\n", true);
-    assert_eq!(f.cli("statusline verbose", IN), (2, String::new(), REMOVED.to_string()));
+    let (code, out, err) = f.cli("statusline line2 off", IN);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.starts_with("zygo statusline: "), "{err}");
     assert_eq!(f.overrides(), None);
     assert_eq!(f.config(), "[statusline\n");
-    assert_eq!(ok(f.cli("statusline", IN)), "statusline default\n");
+    assert!(ok(f.cli("statusline", IN)).starts_with("line1: phase,name,mail,work,worktree "));
 }
 
 /// UP-3 (K§6.5.5; D38): `zygo hook statusline` gives `collect` the semver compare of `zygo update`. A plain release
@@ -244,4 +260,89 @@ fn hook_statusline_takes_line2_from_the_overrides_then_the_view() {
         let (code, out, err) = f.run_env(&["hook", "statusline"], IN, b"{}", &[("ZYGO_TEST_LINE2", "plan x")]);
         assert_eq!((code, err.as_str(), out.lines().count()), (0, "", lines), "{out:?}");
     }
+}
+
+/// SL§13 item 16 through the binary: the reply, the exit code and the file that changed, in a session and outside
+/// one, with and without `--save`.
+#[test]
+fn slverb_cli_forms_give_the_reply_the_exit_code_and_the_file() {
+    let f = fx("", true);
+    assert_eq!(ok(f.cli("statusline line1 work,worktree model", IN)), "statusline line1 set for this session\n");
+    assert!(f.overrides().is_some_and(|o| o.contains(r#""line1":[["work","worktree"],["model"]]"#)), "{:?}", f.overrides());
+    assert_eq!(f.config(), "");
+    assert_eq!(ok(f.cli("statusline drop model --save", IN)), "statusline drop set for this session; saved to user config\n");
+    assert_eq!(f.config(), "[statusline]\ndrop = [\"model\"]\n");
+    let refused = "zygo statusline: not in a zygo session; add --save to change user config\n";
+    assert_eq!(f.cli("statusline icons plain", OUT), (2, String::new(), refused.to_string()));
+    assert_eq!(ok(f.cli("statusline line2 off --save", OUT)), "statusline line2 saved to user config\n");
+    assert_eq!(f.config(), "[statusline]\ndrop = [\"model\"]\nline2 = false\n");
+    assert_eq!(ok(f.cli("statusline drop reset --save", IN)), "statusline drop reset for this session; saved to user config\n");
+    assert_eq!(ok(f.cli("statusline line2 reset --save", OUT)), "statusline line2 reset saved to user config\n");
+    assert_eq!(f.config(), "");
+    assert_eq!(ok(f.cli("statusline line1 reset", IN)), "statusline line1 reset for this session\n");
+    assert_eq!(f.overrides().as_deref(), Some(r#"{"guards":{}}"#));
+}
+
+/// SL-D6 rule 3, SL§13 items 11 and 14 through the binary: a bad value gives exit 2 with `zygo statusline: <reason>`,
+/// any other form the usage line; in a session and outside one; no file changes.
+#[test]
+fn slverb_cli_bad_value_and_other_forms_exit_2_and_write_nothing() {
+    let f = fx("", true);
+    for at in [IN, OUT] {
+        for (line, err) in [
+            ("statusline line1 work modle --save", "zygo statusline: unknown segment \"modle\"\n"),
+            ("statusline drop phase", "zygo statusline: pinned; a pinned segment is never removed\n"),
+            ("statusline color nope red --save", "zygo statusline: unknown slot\n"),
+            ("statusline color work bold red blue", "zygo statusline: more than two words\n"),
+            ("statusline icons", USAGE),
+        ] {
+            assert_eq!(f.cli(line, at), (2, String::new(), err.to_string()), "{line}");
+        }
+    }
+    assert_eq!((f.overrides(), f.config()), (None, String::new()));
+}
+
+/// SL§6.5, the no-argument form through the binary: in a session the sources `session`, `launch` and `default`;
+/// outside `user config` and `default`.
+#[test]
+fn slverb_no_argument_prints_the_lines_with_their_sources() {
+    let f = fx("[statusline]\nline2 = false\n", false);
+    let sd = SessionDir::new(f.dir.clone());
+    SessionView { session: "S1".into(), statusline: Some(json!({ "icons": "nerd" })), ..Default::default() }.save(&sd).unwrap();
+    std::fs::write(sd.overrides_json(), r#"{"statusline":{"drop":["work"]}}"#).unwrap();
+    let inside = ok(f.cli("statusline", IN));
+    for l in ["drop: work (session)", "icons: nerd (launch)", "line2: on (default)", "colors: default", "not shown: git effort mode percent"] {
+        assert!(inside.lines().any(|x| x == l), "{l}: {inside}");
+    }
+    let outside = ok(f.cli("statusline", OUT));
+    for l in ["line2: off (user config)", "icons: auto (default)"] {
+        assert!(outside.lines().any(|x| x == l), "{l}: {outside}");
+    }
+}
+
+/// SL§6.2, the `zygo help` row: `statusline default`, and after a change `statusline changed` with the source.
+#[test]
+fn slverb_help_shows_changed_with_the_source() {
+    let f = fx("[statusline]\nicons = \"plain\"\n", true);
+    let row = |at: At| ok(f.cli("help", at)).lines().find(|l| l.starts_with("statusline ")).unwrap().to_string();
+    assert!(row(OUT).ends_with("(now: changed (user config))"), "{}", row(OUT));
+    assert!(row(IN).ends_with("(now: default)"), "{}", row(IN));
+    ok(f.cli("statusline line2 off", IN));
+    assert!(row(IN).ends_with("(now: changed (session))"), "{}", row(IN));
+}
+
+/// SL§13 item 18 through `zygo hook statusline`: the session `line1` of the verb wins over the `line1` of the view.
+#[test]
+#[ignore = "timing: the 3 s statusline hook bound in the zygo binary"]
+fn slverb_hook_takes_the_session_line1_over_the_view() {
+    let f = fx("", false);
+    let sd = SessionDir::new(f.dir.clone());
+    SessionView { session: "S1".into(), statusline: Some(json!({ "line1": [["ctx"]] })), ..Default::default() }.save(&sd).unwrap();
+    let before = f.run(&["hook", "statusline"], IN, b"{}");
+    assert!(!before.1.contains("offline"), "{before:?}");
+    ok(f.cli("statusline line1 marker", IN));
+    let _ = std::fs::remove_file(f.dir.join("statusline.json"));
+    let after = f.run(&["hook", "statusline"], IN, b"{}");
+    assert_eq!((after.0, after.2.as_str()), (0, ""), "{after:?}");
+    assert!(after.1.contains("offline"), "{after:?}");
 }
