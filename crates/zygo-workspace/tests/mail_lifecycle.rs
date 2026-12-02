@@ -748,6 +748,9 @@ fn opts(t: &Path, cwd: &Path, tmux: &Path, zygo: &Path) -> UpOpts {
         config: Config::default(),
         default_loadout_set: false,
         git: None,
+        runtime_dir: None,
+        systemd_run: None,
+        proc_dir: None,
     }
 }
 
