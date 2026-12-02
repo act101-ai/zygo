@@ -90,7 +90,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-7: the OpenCode 2 spec gives no `<sub>` text for a refusal when `--service` has no subcommand; OC-7 writes `--service` (D55 f). Add it to the spec.
 - OC-7 for OC-9: PV6 is `not-run`, so `acp` stays refused until a clean premise run (D55 i).
 - FM-7 for FM-32: the `listed` check gives its faults item 11; K§6.2.5 lists items 1 to 10. Add item 11 to the base-spec text (D56 b).
-- FM-7 for FM-31: FM-31's contract also names the `listed` id check; FM-31 reuses the FM-7 check in `crates/zygo-core/tests/conformance/model.rs` and does not add a second one (D56 d).
 - FM-15 for FM-23: the `zygo doctor` update line (UP-4) has no declared doctor check; FM-15 prints it as the last line of the `mail-twin` row. If the `workspace` module gets a toggle, turning it off would also remove the update line. Declare an `update` check (D57 b).
 - OC-7: `crates/zygo-launch/tests/serve_client.rs` `team_and_session_tokens_stay_where_the_spec_puts_them` took 18.6 s at OC-7 (the stub agent inside it took 0.00 s), over the 10 s test rule, and it has no `#[ignore]`. Find the slow step (a guess: `files_with` reads the copied test binary) and fix it or mark it.
 - OC-7: the module comment of `crates/zygo-core/src/client/mod.rs` says the per-client files are private; `opencode` is `pub` since OC-7 (D55 a). Correct the comment.
