@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-23 | Module `statusline`: hook, verb, doctor check, config check and line 1 segments leave `base` | SL-1, FM-9, FM-13, FM-15, FM-16 | DONE | implementation | P5-28; kept 35ee055e; Acceptance target-level T1-T18 passed (D60 l) |
 | UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | DONE | implementation | P5-31; kept 8ced37f2; Acceptance target-level A1 12 passed, A2 passed (D52 n) |
 | OC-8 | OpenCode 2 command line: flag tables, the TUI pick, `--yolo`, resume, `events_off` | SL-2, FM-10 | DONE | implementation | P5-36; kept cf004626; Acceptance target-level F1-F7 passed (D61 q) |
 | WS-5 | A workspace with a slice: own socket, checks before a write, server start through `systemd-run` | OC-8 | DONE | judgment | P5-43; kept eda36839; Acceptance target-level T-green, T-files and review round 1 run passed (D62) |
@@ -296,7 +295,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | SL-7 | Verb `zygo statusline`: five forms, `reset`, `--save`, the print form; the layers | OC-10, SL-6 | DONE | implementation | P5-5; kept 346de666; Acceptance target-level C1-C10 and review round 1 passed (D78) |
 | SL-14 | Line 2 content and width: nine plan segments, `LINE_2`, the sentence and its age, four golden files | FM-25, SL-10 | DONE | judgment | P5-8; kept 4a2576ce; Acceptance target-level C1-C4 and review round 1 passed (D80 u) |
 | UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | DONE | judgment | P5-32; kept 5c508e43; Acceptance target-level C1-C6 and review round 1 passed (D81 h) |
-| SL-8 | Status line preview in `zygo doctor` | SL-7, SL-14 | IN-PROGRESS | implementation | P5-5; .worktrees/phase5/SL-8; phase-5--SL-8 |
+| SL-8 | Status line preview in `zygo doctor` | SL-7, SL-14 | DONE | implementation | P5-5; kept 5e904ca4; Acceptance C1 6, C2 16, C3 1, C4 81, C5 1 passed; RP1-RP3; merge check module 67 passed (D82) |
 | SL-15 | Premise PS1: the four glyphs of line 2 have a width of 1 cell; the probe part; a plain word only on "false" | UP-6, SL-14 | DONE | implementation | P5-8; kept a0be3e5f; Acceptance C1 hud_probe_test ok (25), C2 line2_ 16 passed, C3 check-premises ok; SL-PS1 verified (D83) |
 | FM-26 | Module `plan`: tool `plan_status`, verb `plan` and the nine line 2 segments; `Module::ALL` has the ten modules | SL-14 | DONE | judgment | P5-28; kept c1ba70e7; Acceptance C1-C9 target runs passed (113+4+9+6+10+64+6+73+20); RP1, RP2 (D84) |
 | PS-1 | External plugin sources: the GitHub object form and each refused form with its line, the recorded pin, the source cache, the check of the tree, approval of each file; `zygo marketplace add` and `update`; base-spec §15.1, §15.3, §15.7, §15.8, A20, item 39a | UP-7 | IN-PROGRESS | judgment | P5-45; .worktrees/phase5/PS-1; phase-5--PS-1 |

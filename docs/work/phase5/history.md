@@ -70,6 +70,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-15 | Doctor checks table `DOCTOR_CHECKS` | UP-4, FM-3 | DONE | implementation | P5-20; kept f20fbf9e; Acceptance target-level T1-T8 passed, doctor_table 10 passed (D57 j) |
 | FM-10 | OpenCode adapter lists `CALLED` and `NOT_CALLED`, checked against the V2 plugin text | OC-7 | DONE | implementation | P5-16; kept b1448c46; Acceptance target-level C1, C2, A2 (150 passed) (D58 i) |
 | SL-2 | Two lines: line 1 and the line 2 slot with its head; the compact/verbose style is removed; base-spec text | FM-11, FM-2, FM-12, SL-1, FM-7, FM-16, OC-7 | DONE | judgment | P5-2; kept 527d71bc; Acceptance target-level plan commands passed, six line-1 goldens unchanged (D59) |
+| FM-23 | Module `statusline`: hook, verb, doctor check, config check and line 1 segments leave `base` | SL-1, FM-9, FM-13, FM-15, FM-16 | DONE | implementation | P5-28; kept 35ee055e; Acceptance target-level T1-T18 passed (D60 l) |
 
 ## Log
 
