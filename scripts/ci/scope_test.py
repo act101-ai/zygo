@@ -1366,8 +1366,9 @@ class OutsideReads(unittest.TestCase):
               "zygo-workspace", "zygo-launch", "zygo"}),
             ("fixtures/opencode/help.txt", {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work"}),
-            ("fixtures/opencode-v2/result.json", {"zygo-launch"},
-             {"zygo", "zygo-core", "zygo-config", "zygo-hooks", "zygo-proxy", "zygo-workspace"}),
+            # A unit test in crates/zygo-launch/src reads it, so zygo (which needs zygo-launch) gets it too.
+            ("fixtures/opencode-v2/result.json", {"zygo", "zygo-launch"},
+             {"zygo-core", "zygo-config", "zygo-hooks", "zygo-proxy", "zygo-workspace"}),
             ("fixtures/shaping/clean/c/stdout", {"zygo-hooks", "zygo-results"},
              {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-work", "zygo-workspace"}),
         ]
