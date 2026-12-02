@@ -11,6 +11,7 @@ use zygo_config::keys::{default_store, error_kind, resolve_with, SecretStore};
 use zygo_config::repo_def::{repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
 use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, BUILTIN_LOADOUT};
 use zygo_core::exit::ExitCode;
+use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
@@ -220,25 +221,92 @@ pub fn agent_lines(specs: &[&ClientSpec], probe: &dyn Fn(&str) -> Probe) -> Vec<
     out
 }
 
+/// What each doctor check gets (FM§6.9, FM§10): the probe environment, the merged config, the current folder of
+/// `run` (`None` for `report`) and the git of the workspace-files lookup. The paths are `env.paths`.
+pub struct DoctorCtx<'a> {
+    pub env: &'a Env<'a>,
+    pub merged: &'a Merged,
+    pub cwd: Option<PathBuf>,
+    pub git: &'a dyn GitRunner,
+}
+
+/// One `zygo doctor` check (FM§6.9): its declared name, its lines, and whether `report` gives them.
+pub struct DoctorCheck {
+    pub name: &'static str,
+    pub lines: fn(&DoctorCtx) -> Vec<String>,
+    pub in_report: bool,
+}
+
+/// The doctor checks, one row for each name of `order::DOCTOR`, in that order (FM§6.9; `table_faults`, HC§6.7 rule 3).
+pub const DOCTOR_CHECKS: &[DoctorCheck] = &[
+    DoctorCheck { name: "agents", lines: agents, in_report: true },
+    DoctorCheck { name: "act-lite", lines: act_lite, in_report: true },
+    DoctorCheck { name: "tmux", lines: tmux, in_report: true },
+    DoctorCheck { name: "secret-store", lines: secret_store, in_report: true },
+    DoctorCheck { name: "providers", lines: providers, in_report: true },
+    DoctorCheck { name: "server", lines: server, in_report: true },
+    DoctorCheck { name: "plugins", lines: plugins, in_report: true },
+    DoctorCheck { name: "icons", lines: icons, in_report: true },
+    DoctorCheck { name: "repo-policy", lines: repo_policy, in_report: true },
+    DoctorCheck { name: "workspace-files", lines: workspace_files, in_report: false },
+    DoctorCheck { name: "mail-twin", lines: mail_twin, in_report: false },
+];
+
+/// The lines of each check of [`DOCTOR_CHECKS`] that `keep` accepts and whose gate is active, in `order::DOCTOR`
+/// order (FM§6.9 "The gate"). A check has `clients: All` and no need, so the client and the session folder do not
+/// change the result; the toggles come from the merged config only (as `check_with`, FM-16).
+fn check_lines(ctx: &DoctorCtx, keep: fn(&DoctorCheck) -> bool) -> Vec<String> {
+    let config = |k: &str| ctx.merged.config.features.toggle(k);
+    let view = || None;
+    let overrides = || None;
+    let host = HostCtx::new(Agent::DEFAULT, false, Toggles::new(&config, &view, &overrides));
+    order::DOCTOR
+        .iter()
+        .filter(|name| gate_of(Contribution::DoctorCheck, name).is_some_and(|(m, g)| host.active(m, g)))
+        .filter_map(|name| DOCTOR_CHECKS.iter().find(|c| c.name == *name))
+        .filter(|c| keep(c))
+        .flat_map(|c| (c.lines)(ctx))
+        .collect()
+}
+
+/// The lines of the checks with `in_report` (FM§6.9): no current folder, so no workspace-files or twin line.
 pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
-    let mut out = agent_lines(&Agent::ALL.map(Agent::spec), env.probe);
+    check_lines(&DoctorCtx { env, merged, cwd: None, git: &SystemGit }, |c| c.in_report)
+}
+
+fn agents(ctx: &DoctorCtx) -> Vec<String> {
+    agent_lines(&Agent::ALL.map(Agent::spec), ctx.env.probe)
+}
+
+fn act_lite(ctx: &DoctorCtx) -> Vec<String> {
     let compiled = compiled_act_lite_version();
-    let probe = (env.probe)("act-lite");
-    out.push(match (&probe, parsed_version(&probe)) {
+    let probe = (ctx.env.probe)("act-lite");
+    vec![match (&probe, parsed_version(&probe)) {
         (Probe::NotFound, _) => "act-lite: not found".to_string(),
         (_, None) => "act-lite: unknown".to_string(),
         (_, Some(v)) if v.to_string() != compiled => format!("act-lite: {v} (list compiled for {compiled}; version mismatch)"),
         (_, Some(v)) => format!("act-lite: {v} (list compiled for {compiled})"),
-    });
+    }]
+}
+
+fn tmux(ctx: &DoctorCtx) -> Vec<String> {
     let (min_major, min_minor) = MIN_VERSION;
-    out.push(match &env.tmux {
+    vec![match &ctx.env.tmux {
         Ok(v) if *v < MIN_VERSION => format!("tmux: {}.{} (minimum {min_major}.{min_minor}; below minimum)", v.0, v.1),
         Ok(v) => format!("tmux: {}.{} (minimum {min_major}.{min_minor})", v.0, v.1),
         Err(MuxError::Spawn { message }) if spawn_not_found(message) => "tmux: not found".to_string(),
         Err(MuxError::Spawn { message }) => format!("tmux: cannot run: {}", esc(message)),
         Err(_) => format!("tmux: unknown (minimum {min_major}.{min_minor})"),
-    });
-    out.push(format!("secret store: {}", env.secrets.backend()));
+    }]
+}
+
+fn secret_store(ctx: &DoctorCtx) -> Vec<String> {
+    vec![format!("secret store: {}", ctx.env.secrets.backend())]
+}
+
+fn providers(ctx: &DoctorCtx) -> Vec<String> {
+    let (env, merged) = (ctx.env, ctx.merged);
+    let mut out = Vec::new();
     // The value is read to learn that it is present and is never printed.
     let keys: BTreeMap<(String, String), Option<&KeyRef>> = merged
         .config
@@ -260,14 +328,51 @@ pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
         };
         out.push(format!("provider {}: {state}", esc(&name)));
     }
-    out.push(match &env.server {
+    out
+}
+
+fn server(ctx: &DoctorCtx) -> Vec<String> {
+    vec![match &ctx.env.server {
         None => "server: local mode".to_string(),
         Some(url) => format!("server: {}", esc(url)),
-    });
-    plugin_lines(env, merged, &mut out);
-    out.push(icon_line(icon_set(env.env)));
+    }]
+}
+
+fn plugins(ctx: &DoctorCtx) -> Vec<String> {
+    let mut out = Vec::new();
+    plugin_lines(ctx.env, ctx.merged, &mut out);
+    out
+}
+
+fn icons(ctx: &DoctorCtx) -> Vec<String> {
+    vec![icon_line(icon_set(ctx.env.env))]
+}
+
+fn repo_policy(ctx: &DoctorCtx) -> Vec<String> {
     // `describe` prints the repo path as is; every line of it is escaped (D10).
-    out.push(esc(&Policy::resolve(merged, env.repo.unwrap_or(Path::new(""))).describe()));
+    vec![esc(&Policy::resolve(ctx.merged, ctx.env.repo.unwrap_or(Path::new(""))).describe())]
+}
+
+/// R§10: the [`definition_lines`] of the current folder; none with no current folder.
+fn workspace_files(ctx: &DoctorCtx) -> Vec<String> {
+    let Some(cwd) = &ctx.cwd else { return Vec::new() };
+    let paths = ctx.env.paths;
+    definition_lines(cwd, ctx.merged, &paths.approvals_file, &paths.workspace_cache_dir(), ctx.git)
+}
+
+/// S§7.5: the twin line of the workspace of the mail verbs (`ZYGO_WORKSPACE`, else the checkout of the current folder;
+/// none: no line). Then the update line (K§6.5.5, phase 5 D52 (a), (b), (g)): it has no declared check, so it is the
+/// last line of the check that prints directly before it (FM-15 D57 (b)); it prints with or without a current folder.
+fn mail_twin(ctx: &DoctorCtx) -> Vec<String> {
+    let paths = ctx.env.paths;
+    let mut out = Vec::new();
+    if let Some(cwd) = &ctx.cwd {
+        if let Ok(ws) = super::mail::workspace_of(paths, cwd, (ctx.env.env)("ZYGO_WORKSPACE").as_deref(), GIT_BOUND) {
+            out.extend(twin_line(paths, &ws.id));
+        }
+    }
+    // K§6.5.5, phase 5 D52 (a), (b), (g): the binary on disk against the last check; the last line.
+    out.extend(super::status::update_line(&zygo_core::update_state::read_zygo(&paths.cache_dir), env!("CARGO_PKG_VERSION")));
     out
 }
 
@@ -484,32 +589,22 @@ pub fn run() -> i32 {
             .or_else(|| std::env::home_dir().map(|h| h.join(s.config_dir)))
     });
     let probe_path = search_path.clone();
-    let mut lines = report(
-        &Env {
-            paths: &paths,
-            repo: repo.as_deref(),
-            search_path,
-            claude_config_dir,
-            secrets: &secrets,
-            env: &|n| std::env::var_os(n),
-            probe: &|prog| probe_version(prog, probe_path.as_deref(), PROBE_BOUND),
-            server: merged.config.server.url.as_deref().map(zygo_launch::serve_client::reachability),
-            tmux: match super::find_tmux() {
-                Some(p) => Tmux::new(p, None).version(),
-                None => Err(MuxError::Spawn { message: std::io::Error::from(std::io::ErrorKind::NotFound).to_string() }),
-            },
+    let env = Env {
+        paths: &paths,
+        repo: repo.as_deref(),
+        search_path,
+        claude_config_dir,
+        secrets: &secrets,
+        env: &|n| std::env::var_os(n),
+        probe: &|prog| probe_version(prog, probe_path.as_deref(), PROBE_BOUND),
+        server: merged.config.server.url.as_deref().map(zygo_launch::serve_client::reachability),
+        tmux: match super::find_tmux() {
+            Some(p) => Tmux::new(p, None).version(),
+            None => Err(MuxError::Spawn { message: std::io::Error::from(std::io::ErrorKind::NotFound).to_string() }),
         },
-        &merged,
-    );
-    if let Ok(cwd) = std::env::current_dir() {
-        lines.extend(definition_lines(&cwd, &merged, &paths.approvals_file, &paths.workspace_cache_dir(), &SystemGit));
-        // S§7.5: the workspace of the mail verbs (`ZYGO_WORKSPACE`, else the checkout of this folder); none: no line.
-        if let Ok(ws) = super::mail::workspace_of(&paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), GIT_BOUND) {
-            lines.extend(twin_line(&paths, &ws.id));
-        }
-    }
-    // K§6.5.5, phase 5 D52 (a), (b), (g): the binary on disk against the last check; the last line.
-    lines.extend(super::status::update_line(&zygo_core::update_state::read_zygo(&paths.cache_dir), env!("CARGO_PKG_VERSION")));
+    };
+    let ctx = DoctorCtx { env: &env, merged: &merged, cwd: std::env::current_dir().ok(), git: &SystemGit };
+    let lines = check_lines(&ctx, |_| true);
     print_out(&(lines.join("\n") + "\n"));
     0
 }
