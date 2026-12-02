@@ -34,3 +34,25 @@ Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARG
 C4 (narrowed, D85 q), written before it ran: `cargo test --locked --no-fail-fast -p zygo-plugins --test marketplace --test builtin -- --include-ignored adding::an_external_plugin_is_listed_and_enable_all_leaves_it_out adding::an_enable_name_with_an_external_source_is_refused_and_nothing_is_written adding::enable_all_leaves_out_violations_and_the_reserved_name fixture_commit_lists_act_lite_with_code`. No `updating::` test of `marketplace.rs` is added or changed (the `update` tests are in `sync_external.rs`).
 
 C5 (narrowed, D85 q), written before it ran: `cargo test --locked -p zygo --lib -- --include-ignored cmd::marketplace::tests::add_escapes_a_skipped_plugin_name cmd::marketplace::tests::add_lists_an_external_plugin_and_refuses_to_enable_it`.
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| Build (not a test run): `cargo build --tests --locked -p zygo-plugins -p zygo`, before any edit | ok | not timed (background) | — |
+| R1 `cargo test --locked -p zygo-plugins --test check source_forms` (test written, no code) | red: 6 compile errors, E0422 (no `ExternalSource`, `Skipped`), E0609 (no field `external`) | 7.3 s | — |
+| Build (not a test run): `cargo build --tests --locked -p zygo-plugins -p zygo --message-format short`, after the code | ok, no warning | 1 min 38 s | — |
+| R2 `cargo test --locked -p zygo-plugins --test sync_external` (the four library files at their parent text) | red: 12 compile errors, E0432 (no `check_external`, `Origin`), E0609 and E0560 (no field `origin`), E0599 (no `CodeKind::ExternalFile`) | 9.6 s | — |
+| C1 `cargo test --locked -p zygo-plugins --test sync_external -- --include-ignored` | 27 run (the timing test included): 25 passed, 2 failed (test defects: `origin` key order of `serde_json`; a moved tag that the record does not follow) | 6.6 s | 2.78 s (binary) |
+| C1 rerun of the 2 failed tests by name: `cargo test --locked -p zygo-plugins --test sync_external -- external_origin_is_optional_in_the_manifest external_fetch_fails_after_a_good_sync_keeps_and_delivers_the_store` | 2 passed, 25 filtered out | 1.1 s | 0.42 s (binary) |
+| C2 `cargo test --locked -p zygo-plugins --test check` | 45 passed, 3 ignored (timing tests of today, not in this command) | 1.1 s | 0.30 s (binary) |
+| C3 `cargo test --locked -p zygo-plugins --test sync` | 95 passed, 9 ignored (timing tests of today, not in this command) | 9.0 s | 7.69 s (binary) |
+| C4 (command above) | `builtin` 1 passed, 54 filtered out; `marketplace` 3 passed, 46 filtered out | 1.2 s | 0.10 s (`marketplace` binary) |
+| C5 (command above) | 2 passed, 339 filtered out | 5.1 s (compile 4.7 s) | 0.27 s (binary) |
+| C7 `cargo test --locked -p zygo-plugins --lib` | 5 passed | 1.3 s | 0.01 s |
+| `sh -n scripts/accept/PS-1.sh` | exit 0 (not run: package-wide, D85 k) | 0 s | — |
+| `cargo fmt --all --check` | exit 1: 4 places (`marketplace.rs` the `recorded` chain; `sync.rs` the `pins` condition and `entry_versions`; `tests/check.rs` the last `assert_eq!`); fixed by hand as the diff showed | 3.4 s | — |
+| RP1 `stage_by` checks the copy with `check_dir_modes` for an external plugin; `cargo test --locked -p zygo-plugins --test sync_external external_trust_skill_only` | fails as expected: `assertion failed: e.digest.is_some()`; change undone | 1.6 s | 0.24 s |
+| RP2 `sync_external` without the record rule; `cargo test --locked -p zygo-plugins --test sync_external external_pin_stays` | fails as expected: the trace has calls in `team.src/ext` (fetch, `remote set-head origin --auto`, checkout of the new commit); change undone | 1.5 s | 0.52 s |
+| RP3 `check_marketplace` accepts a `sha` of any length of hex; `cargo test --locked -p zygo-plugins --test check source_forms` | fails as expected: `"skipped b-sha-39: source is not a valid GitHub source (sha)" not in` the render; change undone | 1.5 s | 0.02 s |
+| Test-edit check: `sh scripts/check-test-edits.sh 41260ee9258e6384666da046662a75c003fbd09e docs/work/phase5/nodes/PS-1.md` | exit 0, `check-test-edits: ok (396 units)` | 8.0 s | — |
+
+Test time of the node (red, green, rerun and revert runs, wall time): 47 s. No single test is over 10 s (the largest binary time is 7.69 s, for 95 tests of `sync.rs`).
