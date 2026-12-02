@@ -22,7 +22,8 @@ use zygo_core::update_state::{read_client, read_zygo, ClientResult, Zygo};
 use zygo_core::Agent;
 #[cfg(feature = "test-hooks")]
 use zygo_core::ClientSpec;
-use zygo_plugins::select::{known_plugins, selection};
+use zygo_plugins::select::{known_plugins, selection, PluginId, Selection};
+use zygo_plugins::snapshot::needs_approval;
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
 use zygo_proxy::server::StartOpts;
@@ -88,6 +89,16 @@ impl Drop for Handling<'_> {
 /// (`child_env(&opts.env, &cfg, &[])`): what the agent gets apart from the names zygo sets (FIX-24 diff review round 3,
 /// finding 3).
 pub type SessionCallback = Box<dyn FnOnce(&SessionDir, &str, &Path, Option<&Member>, &Env) -> anyhow::Result<()> + Send>;
+
+/// The approval question of an interactive launch (plugin sources design PS§6.11, PS-D20 (f)): called once, after the
+/// plugin sync and before the delivery, with no store lock held, with the ids that the gate holds back for approval
+/// (in id order) and the selection of the launch. It gives the lines that the launch prints.
+pub type ApprovalCallback = Box<dyn Fn(&[PluginId], &Selection) -> Vec<String> + Send>;
+
+/// A stop signal is recorded (§8.2 step 2 note 2026-11-19): the launch ends at its next check.
+pub fn stop_recorded() -> bool {
+    signals::stopped().is_some()
+}
 
 /// The error a session callback returns to make the launch a v1 launch (workspaces design AU34, W§8.4): the launcher
 /// logs it as any callback error, then sets `member` and `resume_note` to none before it builds the view, the settings
@@ -170,6 +181,9 @@ pub struct LaunchOpts {
     /// the profile (`profile_warning`, serve mode); never set by a pinned launch. The member callback reads it before
     /// its start write.
     pub definition_out: Option<Arc<Mutex<Option<Pin>>>>,
+    /// PS§6.11: `Some` for an interactive launch: the launcher calls it when a selected plugin needs approval. `None`:
+    /// the launcher makes no call.
+    pub approve: Option<ApprovalCallback>,
     /// `Some`: the built-in layer is this table (`load_with_builtin`).
     #[cfg(feature = "test-hooks")]
     pub builtin: Option<toml::Table>,
@@ -221,6 +235,7 @@ impl LaunchOpts {
             definition: None,
             definition_root: None,
             definition_out: None,
+            approve: None,
             #[cfg(feature = "test-hooks")]
             builtin: None,
             #[cfg(feature = "test-hooks")]
@@ -728,6 +743,19 @@ impl Session<'_> {
             return 128 + s;
         }
         let sel = selection(&self.cfg, self.profile.as_ref());
+        // PS§6.11: the question of an interactive launch, with no store lock held; a stop recorded at its return ends
+        // the launch. The wait has no time limit: the delivery deadline starts after it.
+        if let Some(ask) = &opts.approve {
+            let ids = needs_approval(paths, &sel, Instant::now() + TOTAL);
+            if !ids.is_empty() {
+                for l in ask(&ids, &sel) {
+                    out.line(&l);
+                }
+                if let Some(s) = signals::stopped() {
+                    return 128 + s;
+                }
+            }
+        }
         let deadline = Instant::now() + TOTAL;
         let search = self.search.as_deref();
         let delivery = adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline });

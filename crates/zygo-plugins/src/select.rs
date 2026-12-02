@@ -16,7 +16,7 @@ use zygo_core::paths::Paths;
 
 use crate::approve::PreApproval;
 use crate::check::valid_name;
-use crate::snapshot::{code_approved, deliver_from, filter_mcp, lock_failed, parts, server_names, BUSY};
+use crate::snapshot::{approval_of, deliver_from, filter_mcp, lock_failed, parts, server_names, Approval, BUSY};
 use crate::store::{self, StoreState};
 use crate::style;
 
@@ -95,6 +95,9 @@ pub struct Selection {
     pub sources: BTreeMap<String, String>,
     /// The output style request of the launch (PS§6.6).
     pub output_style: StyleRequest,
+    /// The default style plugin that this selection added for the built-in `act101` (PS§6.6); gate rule (a) of
+    /// PS§6.11.
+    pub default_style: Option<PluginId>,
 }
 
 impl Selection {
@@ -148,7 +151,9 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
             s.pre_approved.extend(crate::builtin::approved().into_iter().filter(|a| a.marketplace == m.name));
             // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `act101` only.
             if m.name == DEFAULT_STYLE_PLUGIN.0 {
-                s.default_on.insert(PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() });
+                let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
+                s.default_on.insert(id.clone());
+                s.default_style = Some(id);
             }
         }
     }
@@ -383,14 +388,16 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
                 }
             }
         }
+        // PS§6.8: the value of the one test of "approved" (PS§6.11).
         let code = if !sp.intact {
             "changed"
-        } else if e.digest.is_none() {
-            "none"
-        } else if code_approved(paths, &sel, &id, e.digest.as_deref()) {
-            "approved"
         } else {
-            "needs approval"
+            match approval_of(paths, &sel, e) {
+                Approval::None => "none",
+                Approval::Version => "approved",
+                Approval::Source(_) => "approved (source)",
+                Approval::Needed => "needs approval",
+            }
         };
         let dash = |v: Vec<String>| if v.is_empty() { "-".to_string() } else { v.iter().map(|s| zygo_core::esc(s)).collect::<Vec<_>>().join(", ") };
         // PS§6.8: the styles of an intact copy; a forced one is marked, as it is not delivered.

@@ -8,3 +8,61 @@
 **Premises:** (1) The nodes PS-1, PS-2 and PS-3, read in the node table: each is `DONE` → build PS§6.11 as written; one of them is `DROPPED` → the default style plugin does not exist: build the question of an interactive launch for a version approval only (PS-D17; items 41 to 44 and 46 with a relative plugin that has code), build no field `source` and no change of `zygo plugins list` and `zygo doctor`, leave out the tests of items 36 to 40 and 45 and the two base-spec sentences on the source approval, and say so in the Log entry of the node and in its pull request. (2) The seam of the update question (`PromptIo` and `ZYGO_TEST_ASSUME_TTY`, `crates/zygo/src/cmd/update.rs` at execution; UP-1 and UP-2 change that file before this node): it gives the terminal state and the answer to a caller outside `update.rs` → use it for the approval function and for the callback, with no change of `update.rs`; it does not, or it is gone → the approval function and the callback get the terminal state and the answer reader as parameters of their own, in `plugins.rs`, and `update.rs` does not change. (3) The read of the answer at a stop signal (PS§6.11 step 6; the handlers of the launcher restart a read, `crates/zygo-launch/src/signals.rs:156`), measured by the executor with a launch in a real terminal and Ctrl-C at the question: the launch ends with 128 + the signal and writes no row → keep the read as built; the launch stays at the question → read the answer in a way that a stop signal ends (PS§10 item 7), and measure again; the executor has no real terminal → build the read so that a stop signal ends it, keep the test of item 46 for the state after the answer returns, and write `signal at the question: not measured: <reason>` in the commit message and in the pull request of the node. (4) The place of the functions at execution (FM-15 and other nodes move checks and declarations before this node): `approval` is in `crates/zygo/src/cmd/plugins.rs`, the plugin lines of `zygo doctor` are in `crates/zygo/src/cmd/doctor.rs`, and the update question is called in `crates/zygo/src/cmd/mod.rs` → change them there; one of them moved → change it at its new place, and name the new file in the Log entry of the node. (5) The marketplace entry `structured-dialog` at the pinned tag, read in the marketplace cache when the executor has network access: it has a GitHub object source → as written; it is absent or has a relative source → no change of the code of this node (a plugin with no `origin` gets a version approval by gate rule (b)), and the pull request of the node says what the executor found; no network access → as written.
 
 ## Plan
+Parent: 5ac74e7818b15955c6a699b02cae6b1329f6fb63
+
+Plan: PS-4-plan.md (lead decision D97; each item option A).
+
+- Premise (1): PS-1, PS-2 and PS-3 are `DONE` → PS§6.11 as written.
+- Premise (2): the seam of `update.rs` (`PromptIo`, `ZYGO_TEST_ASSUME_TTY`) is used; `update.rs` does not change.
+- Premise (3): measured one time (S11), see below.
+- Premise (4): no function moved. Files of this node that the contract does not name: `crates/zygo/src/cmd/client/claude_code.rs`, `crates/zygo/src/cmd/client/opencode.rs` (the callback of the launch), `crates/zygo-plugins/src/style.rs` (`doctor_line` calls `approval_of`), `crates/zygo-launch/src/lib.rs` (re-exports), `docs/specs/2026-12-01-plugin-sources-design.md` (notes in PS§6.11, PS§10, PS§14 and the change log). No change of `crates/zygo-launch/tests/claude_code.rs`, `launcher.rs`, `serve_client.rs`: `LaunchOpts::new` sets `approve` to `None`.
+- Premise (5): the entry `structured-dialog` was not read (no network access); as written.
+- `approve.rs`: `Entry.source`, `source_url`, `approve_source_in`, `source_approved_in`; one private `append_row` for both kinds of row.
+- `snapshot.rs`: `Approval`, `source_approvable`, `approval_of`, `needs_approval`; the gate maps the verdicts of one private function.
+- `select.rs`: `Selection.default_style` (gate rule (a), set only at the insert of the built-in `act101`); `zygo plugins list` gives `code:` from `approval_of`.
+- `launcher.rs`: `ApprovalCallback`, `LaunchOpts.approve`, `stop_recorded`; the call after the selection and before the delivery; a stop recorded at the return ends the launch with 128 + the signal.
+- `plugins.rs`: `approve_one` (the question, `--yes`, the source row only for a person at a terminal), `AnswerIo`, `StopAwareStdin` (a reader thread; the stop record is polled each 100 ms), `launch_callback`. `mod.rs`: `terminal`, `interactive_launch`, `approval_callback`. `doctor.rs`: the source approval line.
+- F1, F2: false. T4 and T8 were green when written (the code of an earlier step held them).
+- S11 (one run, 2026-12-02): scratch folder under `/tmp`, private tmux server `tmux -L zygo-ps4`, a stub agent as `claude`, temporary `HOME`, stub key, `url.insteadOf` and the closed proxy `127.0.0.1:9`. The question `approve team:demo? [y/N]` appeared; Ctrl-C at the question. Result: signal at the question: measured: the launch ends with 130 and writes no row. The agent did not start. The scratch folder and the tmux server were removed.
+- `scripts/accept/PS-4.sh`: written; its `docs` part ran (C15); the full script did not run (package-wide).
+
+## Test logic edits
+
+## Test runs
+
+Prefix of each cargo command: `env -u ZYGO_SESSION_DIR -u ZYGO_AGENT -u ZYGO_WORK -u ZYGO_SESSION -u ZYGO_WORKSPACE HOME=/home/kagemartin/.cache/zygo-test-tmp/ps4-home CARGO_HOME=/home/kagemartin/.cargo RUSTUP_HOME=/home/kagemartin/.rustup GIT_CONFIG_NOSYSTEM=1 TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARGO_TARGET_DIR=/home/kagemartin/Work/zygo/.claude/worktrees/phase-5/target` (D97 m), with `--manifest-path <PS-4 checkout>/Cargo.toml`. Each command is the C-command of the plan.
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| C1 red (S1) `cargo test --locked -p zygo-plugins --test source_approval` | red: compile error | 8.5 s | — |
+| C1 (S1) | 3 passed | 2.6 s | — |
+| C1 red (S2) | red: compile error | 0.38 s | — |
+| C1 (S2) | 7 passed | 2.1 s | — |
+| C6 `cargo test --locked -p zygo-plugins --test snapshot` | 44 passed | 1.8 s | — |
+| C7 `cargo test --locked -p zygo-plugins --test style` | 28 passed | 1.1 s | — |
+| C8 `cargo test --locked -p zygo-plugins --test approve_lock`, then `--test approve_shared` | 1 + 2 passed | 0.67 s | — |
+| C1 (S3; T4 green when written) | 9 passed | 1.1 s | — |
+| C9 `cargo test --locked -p zygo-plugins --test builtin` | 61 passed | 3.5 s | — |
+| C1 red (S4) | red: 1 failed (`code: needs approval`) | 1.1 s | — |
+| C1 (S4) | 9 passed | 1.5 s | — |
+| C7 (second run, plan S4) | 28 passed | 0.78 s | — |
+| C4 red `cargo test --locked -p zygo-launch --test launch_approval` | red: compile error | 18.8 s | — |
+| C4 | 7 passed | 5.0 s | 2.87 s (binary) |
+| C10 `cargo test --locked -p zygo-launch --test launch_plugin_lines` | 3 passed | 1.7 s | — |
+| C11 `cargo test --locked -p zygo-launch --test output_style` | 16 passed | 1.3 s | — |
+| C2 red `cargo test --locked -p zygo --lib source_approval_` | red: compile error | 21.5 s | — |
+| C2 (first green run) | 4 failed: "store copy differs from its manifest" (fixture digest; `inspect` uses `check_external` when `origin` is set); fixtures corrected | 7.6 s | — |
+| C2 | 4 passed | 3.0 s | — |
+| C3 `cargo test --locked -p zygo --lib cmd::plugins::` | 9 passed, 21 ignored | 0.39 s | — |
+| C2 red (S7) | red: 1 failed (doctor line absent) | 3.4 s | — |
+| C2 (S7) | 5 passed | 2.7 s | — |
+| C12 `cargo test --locked -p zygo --test usage_doctor default_style_` | 2 passed | 1.9 s | — |
+| C5 red `cargo test --locked -p zygo --test launch_approval` | red: compile error | 0.38 s | — |
+| C5 | 5 passed | 2.9 s | — |
+| C13 `cargo test --locked -p zygo --lib cmd::tests::` | 10 passed | 2.2 s | — |
+| C14 `cargo test --locked -p zygo --lib cmd::client::` | 14 passed | 2.8 s | — |
+| `cargo build --locked -p zygo --bin zygo` (for S11) | fails: `ClientSpec` not in scope in `launcher.rs` (defect at the parent; the import is behind `test-hooks`) | 14.2 s | — |
+| `cargo build --locked -p zygo --bin zygo --features test-hooks` (for S11) | ok | 4.0 s | — |
+| C15 `sh scripts/accept/PS-4.sh docs` | `PS-4: docs ok` | 0.01 s | — |
+| `cargo fmt --all --check` (first run) | exit 1: 4 hunks (`claude_code.rs`, `opencode.rs`, `plugins.rs` two); fixed by hand | — | — |
+| `cargo fmt --all --check` (second run) | exit 0 | — | — |

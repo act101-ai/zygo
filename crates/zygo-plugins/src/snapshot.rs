@@ -13,7 +13,7 @@ use zygo_core::client::PluginForm;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 
-use crate::approve::is_approved_in;
+use crate::approve::{is_approved_in, source_approved_in, source_url};
 use crate::embedded;
 use crate::select::{PluginId, Selection, NAV_PLUGINS};
 use crate::store::{self, ManifestState, StoreLock, StoreState, StoredEntry};
@@ -83,6 +83,100 @@ pub(crate) fn code_approved(paths: &Paths, sel: &Selection, id: &PluginId, diges
     })
 }
 
+/// The approval state of a stored plugin (PS§6.11): the one test of "approved".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Approval {
+    /// The plugin has no code.
+    None,
+    /// Its digest is in the approvals file or pre-approved.
+    Version,
+    /// A source approval row with this source URL covers it.
+    Source(String),
+    /// It needs approval.
+    Needed,
+}
+
+/// PS§6.11 gate rules (a) and (b): the source URL when `entry` is the default style plugin that `sel` added for the
+/// built-in `act101`, is selected by default, and has an `origin`; else `None`.
+pub fn source_approvable(sel: &Selection, entry: &StoredEntry) -> Option<String> {
+    let id = PluginId { marketplace: entry.marketplace.clone(), plugin: entry.plugin.clone() };
+    if sel.default_style.as_ref() != Some(&id) || !sel.default_on.contains(&id) {
+        return None;
+    }
+    source_url(&entry.origin.as_ref()?.repo)
+}
+
+/// PS§6.11: the approval state of `entry`. No digest → `None`; a source approval row for its source URL (rule (c)) →
+/// `Source`; the digest approved or pre-approved → `Version`; else `Needed`.
+pub fn approval_of(paths: &Paths, sel: &Selection, entry: &StoredEntry) -> Approval {
+    let id = PluginId { marketplace: entry.marketplace.clone(), plugin: entry.plugin.clone() };
+    let Some(digest) = entry.digest.as_deref() else { return Approval::None };
+    if let Some(url) = source_approvable(sel, entry)
+        && source_approved_in(&paths.approvals_file, &id.marketplace, &id.plugin, &url)
+    {
+        return Approval::Source(url);
+    }
+    if code_approved(paths, sel, &id, Some(digest)) {
+        Approval::Version
+    } else {
+        Approval::Needed
+    }
+}
+
+/// PS§6.11 step 1: the selected plugins that the gate holds back for approval, in id order. Empty when the shared
+/// store lock is not obtained before `deadline`; the lock is dropped before the return.
+pub fn needs_approval(paths: &Paths, sel: &Selection, deadline: Instant) -> Vec<PluginId> {
+    let Ok(Some(lock)) = store::lock_until(&paths.plugin_store, false, deadline) else { return vec![] };
+    let state = store::state(&paths.plugin_store);
+    let out = verdicts(paths, sel, &state)
+        .into_iter()
+        .filter_map(|v| match v {
+            Verdict::NeedsApproval(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    drop(lock);
+    out
+}
+
+/// The gate result for one selected plugin.
+enum Verdict {
+    Deliver(DeliveredPlugin),
+    Detail(String),
+    NeedsApproval(PluginId),
+}
+
+/// D1 over `state`, in `sel.selected` order (id order).
+fn verdicts(paths: &Paths, sel: &Selection, state: &StoreState) -> Vec<Verdict> {
+    let mut out = vec![];
+    let mut names: Vec<(String, String)> = vec![];
+    for id in &sel.selected {
+        let Some(p) = state.plugins.iter().find(|p| p.entry.marketplace == id.marketplace && p.entry.plugin == id.plugin) else { continue };
+        if sel.sources.get(&id.marketplace) != Some(&p.source) {
+            continue;
+        }
+        if !p.intact {
+            out.push(Verdict::Detail(format!("plugin {id}: store copy differs from its manifest; run zygo plugins sync")));
+            continue;
+        }
+        if id.plugin == embedded::NAME {
+            out.push(Verdict::Detail(format!("plugin {id}: name {} is reserved", embedded::NAME)));
+            continue;
+        }
+        if let Some((m, _)) = names.iter().find(|(_, n)| *n == id.plugin) {
+            out.push(Verdict::Detail(format!("plugin {id}: name already delivered from {m}")));
+            continue;
+        }
+        if approval_of(paths, sel, &p.entry) == Approval::Needed {
+            out.push(Verdict::NeedsApproval(id.clone()));
+            continue;
+        }
+        names.push((id.marketplace.clone(), id.plugin.clone()));
+        out.push(Verdict::Deliver(DeliveredPlugin { id: id.clone(), entry: p.entry.clone(), dir: p.dir.clone() }));
+    }
+    out
+}
+
 /// The detail for a store-lock error: the I/O error kind, without paths.
 pub(crate) fn lock_failed(e: &anyhow::Error) -> String {
     let kind = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>()).map_or(std::io::ErrorKind::Other, std::io::Error::kind);
@@ -103,30 +197,12 @@ pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, l
     if matches!(state.manifest, ManifestState::Invalid(_)) {
         d.details.push(MANIFEST_INVALID.into());
     }
-    let mut names: Vec<(String, String)> = vec![];
-    for id in &sel.selected {
-        let Some(p) = state.plugins.iter().find(|p| p.entry.marketplace == id.marketplace && p.entry.plugin == id.plugin) else { continue };
-        if sel.sources.get(&id.marketplace) != Some(&p.source) {
-            continue;
+    for v in verdicts(paths, sel, state) {
+        match v {
+            Verdict::Deliver(p) => d.plugins.push(p),
+            Verdict::Detail(t) => d.details.push(t),
+            Verdict::NeedsApproval(id) => d.lines.push(format!("plugin {id}: code needs approval; run zygo plugins approve {id}")),
         }
-        if !p.intact {
-            d.details.push(format!("plugin {id}: store copy differs from its manifest; run zygo plugins sync"));
-            continue;
-        }
-        if id.plugin == embedded::NAME {
-            d.details.push(format!("plugin {id}: name {} is reserved", embedded::NAME));
-            continue;
-        }
-        if let Some((m, _)) = names.iter().find(|(_, n)| *n == id.plugin) {
-            d.details.push(format!("plugin {id}: name already delivered from {m}"));
-            continue;
-        }
-        if !code_approved(paths, sel, id, p.entry.digest.as_deref()) {
-            d.lines.push(format!("plugin {id}: code needs approval; run zygo plugins approve {id}"));
-            continue;
-        }
-        names.push((id.marketplace.clone(), id.plugin.clone()));
-        d.plugins.push(DeliveredPlugin { id: id.clone(), entry: p.entry.clone(), dir: p.dir.clone() });
     }
     choose_navigation(paths, &mut d, search_path);
     d

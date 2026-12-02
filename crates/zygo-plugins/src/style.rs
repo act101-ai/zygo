@@ -11,7 +11,7 @@ use zygo_core::paths::Paths;
 use crate::check::{frontmatter, frontmatter_lines};
 use crate::embedded;
 use crate::select::{PluginId, Selection, StyleRequest, DEFAULT_STYLE_PLUGIN};
-use crate::snapshot::{code_approved, SnapshotPlugin};
+use crate::snapshot::{approval_of, Approval, SnapshotPlugin};
 use crate::store::{self, StoreState, StoredEntry};
 
 const DIR: &str = "output-styles/";
@@ -201,7 +201,7 @@ pub fn doctor_line(label: &str, name: &StyleName, sel: &Selection, paths: &Paths
         if !p.intact || sel.sources.get(&id.marketplace) != Some(&p.source) || id.plugin == embedded::NAME {
             return Err(format!("plugin {id} is not delivered"));
         }
-        if !code_approved(paths, sel, &id, p.entry.digest.as_deref()) {
+        if approval_of(paths, sel, &p.entry) == Approval::Needed {
             return Err(format!("plugin {id} needs approval; run zygo plugins approve {id}"));
         }
         pick(name, &id.to_string(), &styles(&paths.plugin_store, &p.entry)).map(|_| ())
