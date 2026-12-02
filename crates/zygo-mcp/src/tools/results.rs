@@ -98,14 +98,40 @@ struct ResultView {
     rb: Option<Arc<Readbacks>>,
 }
 
+/// The definitions of the row, with no session (FM§6.15). The member kind does not change them.
+pub fn defs(_direct: bool) -> Vec<ToolDef> {
+    vec![view_def(), search_def(), tree_def()]
+}
+
+fn view_def() -> ToolDef {
+    ToolDef {
+        name: "result_view".to_string(),
+        description: "Read lines of a stored tool output. `lines` is a range such as \"61-120\" (at most 400 lines per call; default \"1-400\")."
+            .to_string(),
+        input_schema: schema(json!({"id": {"type": "string"}, "lines": {"type": "string"}}), &["id"]),
+    }
+}
+
+fn search_def() -> ToolDef {
+    ToolDef {
+        name: "result_search".to_string(),
+        description: "Search a stored tool output with a Rust regex. Returns at most 50 matches, each with its line number and one line of context."
+            .to_string(),
+        input_schema: schema(json!({"id": {"type": "string"}, "pattern": {"type": "string"}}), &["id", "pattern"]),
+    }
+}
+
+fn tree_def() -> ToolDef {
+    ToolDef {
+        name: "result_tree".to_string(),
+        description: "Outline of a stored tool output: JSON keys to depth 3 with array lengths, the files of a diff, the directories of a tree, the headings of text; nothing for a log.".to_string(),
+        input_schema: schema(json!({"id": {"type": "string"}}), &["id"]),
+    }
+}
+
 impl Tool for ResultView {
     fn def(&self) -> ToolDef {
-        ToolDef {
-            name: "result_view".to_string(),
-            description: "Read lines of a stored tool output. `lines` is a range such as \"61-120\" (at most 400 lines per call; default \"1-400\")."
-                .to_string(),
-            input_schema: schema(json!({"id": {"type": "string"}, "lines": {"type": "string"}}), &["id"]),
-        }
+        view_def()
     }
     fn call(&self, args: Value) -> Result<Value, ToolError> {
         let stored = load(&self.dir, &args)?;
@@ -127,13 +153,7 @@ struct ResultSearch {
 
 impl Tool for ResultSearch {
     fn def(&self) -> ToolDef {
-        ToolDef {
-            name: "result_search".to_string(),
-            description:
-                "Search a stored tool output with a Rust regex. Returns at most 50 matches, each with its line number and one line of context."
-                    .to_string(),
-            input_schema: schema(json!({"id": {"type": "string"}, "pattern": {"type": "string"}}), &["id", "pattern"]),
-        }
+        search_def()
     }
     fn call(&self, args: Value) -> Result<Value, ToolError> {
         let pattern = args.get("pattern").and_then(Value::as_str).ok_or_else(|| ToolError::InvalidParams("pattern must be a string".to_string()));
@@ -150,11 +170,7 @@ struct ResultTree {
 
 impl Tool for ResultTree {
     fn def(&self) -> ToolDef {
-        ToolDef {
-            name: "result_tree".to_string(),
-            description: "Outline of a stored tool output: JSON keys to depth 3 with array lengths, the files of a diff, the directories of a tree, the headings of text; nothing for a log.".to_string(),
-            input_schema: schema(json!({"id": {"type": "string"}}), &["id"]),
-        }
+        tree_def()
     }
     fn call(&self, args: Value) -> Result<Value, ToolError> {
         let stored = load(&self.dir, &args)?;

@@ -106,12 +106,8 @@ fn tooltable_make_gives_the_defs_of_its_member_kind() {
                 if g.names == ["workspace_down"] && direct {
                     // A direct member gets no `workspace_down` from `make` (premise P4): the public constructor.
                     assert!(got.is_empty(), "{agent}/{kind}: workspace_down for a direct member");
-                    got = vec![Box::new(WorkspaceDown::new(
-                        PathBuf::from("/nonexistent/zygo"),
-                        s.paths.clone(),
-                        "0123456789abcdef".into(),
-                        "s".into(),
-                    )) as Box<dyn Tool>];
+                    let down = WorkspaceDown::new(PathBuf::from("/nonexistent/zygo"), s.paths.clone(), "0123456789abcdef".into(), "s".into());
+                    got = vec![Box::new(down) as Box<dyn Tool>];
                 }
                 let defs = (g.defs)(direct);
                 let got_defs: Vec<ToolDef> = got.iter().map(|t| t.def()).collect();

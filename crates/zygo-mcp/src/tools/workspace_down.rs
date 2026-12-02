@@ -88,13 +88,23 @@ fn parse_now(args: &Value) -> Result<bool, ToolError> {
     }
 }
 
+/// The definitions of the row, with no session (FM§6.15). The same definition for each member kind: `tools` gates a
+/// direct member, `defs` does not.
+pub fn defs(_direct: bool) -> Vec<ToolDef> {
+    vec![down_def()]
+}
+
+fn down_def() -> ToolDef {
+    ToolDef {
+        name: "workspace_down".into(),
+        description: DESCRIPTION.into(),
+        input_schema: json!({"type": "object", "properties": {"now": {"type": "boolean"}}, "additionalProperties": false}),
+    }
+}
+
 impl Tool for WorkspaceDown {
     fn def(&self) -> ToolDef {
-        ToolDef {
-            name: "workspace_down".into(),
-            description: DESCRIPTION.into(),
-            input_schema: json!({"type": "object", "properties": {"now": {"type": "boolean"}}, "additionalProperties": false}),
-        }
+        down_def()
     }
 
     fn call(&self, args: Value) -> Result<Value, ToolError> {
