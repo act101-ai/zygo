@@ -2130,6 +2130,22 @@ res.threw = await before(tool("zygo_plan_status", "C", "c1", { text: "x" }));"#;
     assert!(!r.calls.contains("--event pre-tool"), "{}", r.calls);
 }
 
+/// D77 (t), V§6.4.5 step 4: the check fails open. When `zygo hook work --event status` exits with an error, or its
+/// reply is not JSON, a child's `zygo_plan_status` call does not throw and goes on to `guard`.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_child_call_goes_on_to_guard_when_the_status_hook_fails() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = await before(tool("zygo_plan_status", "C", "c1", { text: "x" }));"#;
+    let deny = status_reply(&status_payload("C"));
+    for (reply, env) in [(deny.as_str(), vec![LEAD, ("STUB_MODE", "fail")]), ("not json", vec![LEAD])] {
+        let r = v2_run_status(&fx, reply, script, &env);
+        assert_eq!(r.result["threw"], Value::Null, "{reply}");
+        assert_eq!(r.calls(), [WORK_STATUS, GUARD], "{reply}");
+    }
+}
+
 /// V§6.4.2: the `execute.before` payload of the recorded event.
 #[cfg(unix)]
 #[test]
@@ -2598,7 +2614,7 @@ await advance(10000);"#,
 }
 
 /// V§6.4.5 step 1: a member's `subagent` call waits for `pre-tool` with `tool_name` `Agent`; then the guards run, and
-/// the call enters `pending` (step 5).
+/// the call enters `pending` (step 6).
 #[cfg(unix)]
 #[test]
 fn oc2_member_before_subagent_waits_for_pre_tool_then_guards() {
@@ -2703,7 +2719,8 @@ await after(ended(s));"#,
 
 /// Item 13, V§6.4.5: the steps of `execute.before` in order. An `edit` in a top session queues `pre-tool` and runs
 /// `role-guard`, then `guard`, while the chain hangs; a `subagent` call waits for its `pre-tool` behind the queued
-/// calls, and only then runs `guard` and enters `pending`.
+/// calls, and only then runs `guard` and enters `pending`. Step 4 runs only for a child session; its place is proven by
+/// `oc2_planstatus_steps_run_in_order` and `oc2_planstatus_plugin_names_the_descriptor_tool`.
 #[cfg(unix)]
 #[test]
 fn oc2_member_six_steps_in_order() {
