@@ -12,7 +12,7 @@ use clap::{Args, Subcommand};
 use zygo_config::{Config, SyncOff};
 use zygo_core::esc;
 use zygo_core::paths::Paths;
-use zygo_core::verbs::MAIL_SLASH_ARGS;
+use zygo_core::verbs::VERB_SPECS;
 use zygo_mail_sync::address::{resolve_to, To};
 use zygo_mail_sync::env::{Env, NoSeam, SystemClock, TmuxWake};
 use zygo_mail_sync::ops;
@@ -365,7 +365,11 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
         [] => None,
         [l] if l == "ls" => None,
         [l, n] if l == "ls" => Some(n.as_str()),
-        _ => return Err(UsageError(format!("usage: /zygo:mail {MAIL_SLASH_ARGS}")).into()),
+        _ => {
+            // The slash arguments of the `mail` row (FM§6.7, D37).
+            let hint = VERB_SPECS.iter().find(|s| s.name == "mail").and_then(|s| s.slash_args).unwrap_or_default();
+            return Err(UsageError(format!("usage: /zygo:mail {hint}")).into());
+        }
     };
     let cwd = std::env::current_dir().map_err(|e| anyhow!(cwd_error(&e)))?;
     let ws = workspace_of(&ctx.paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), SLASH_GIT_BOUND)?;
