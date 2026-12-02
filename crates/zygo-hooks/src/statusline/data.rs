@@ -584,7 +584,8 @@ struct Seams {
     plan_budget: Option<Duration>,
     /// `ZYGO_TEST_HUD_DUMP`: the file that gets the parsed stdin keys and the HUD environment (P-HUD-1).
     dump: Option<PathBuf>,
-    /// `ZYGO_TEST_LINE2`: the content of line 2 (SL§6.2), the one source of line 2 content until SL-14.
+    /// `ZYGO_TEST_LINE2`: the content of line 2 (SL§6.2); with the seam set, its text takes the place of the plan
+    /// content (SL-14).
     #[cfg(feature = "test-hooks")]
     test_line2: Option<String>,
     /// `ZYGO_TEST_LINE2_EVERY`: `ZYGO_TEST_LINE2` gives its text only on each n-th run in one session directory
@@ -764,7 +765,8 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 /// (this crate has none).
 ///
 /// The plan of SL§6.6 (never cached): from the `common_dir` of the git part of this render, on a worker by `BUDGET`
-/// or the work end, the earlier; it starts no git process.
+/// or the work end, the earlier; it starts no git process. A run with no git try starts it before the waits. The
+/// plan report of the session folder (SL§6.7, never cached) is read on this thread; its program is rule 1 of SL-D10.
 pub fn collect(
     stdin: Box<dyn Read + Send + 'static>,
     session_dir: &Path,
@@ -781,6 +783,10 @@ pub fn collect(
     }
     let input = Input::of(&object);
     let now = seams.now.unwrap_or_else(unix_now);
+    // The plan report (SL§6.7 "Read"), on this thread: at most 4 KiB, no link followed, no wait. Its program is
+    // rule 1 of the plan selection (SL-D10).
+    let report = zygo_work::plan_report::load(&SessionDir::new(session_dir.to_path_buf()), now);
+    let reported = report.as_ref().and_then(|r| r.program.clone());
     let view = SessionView::load(&SessionDir::new(session_dir.to_path_buf())).ok();
     // One `workspace.json` read gives the phase and the run-time start (T§2.6, H§7.6).
     let member = view.as_ref().map(|v| super::phase::member_read(paths, v)).unwrap_or_default();
@@ -828,6 +834,17 @@ pub fn collect(
         });
         (rx, work_end.min(Instant::now() + budget + GIT_GRACE))
     });
+
+    // The plan (SL§6.6): no git process; the root is the parent of the `common_dir` of the git part, named `.git`.
+    let start_plan = |git: &GitPart| {
+        let root = git.common_dir.as_deref().and_then(|c| root_of(Path::new(c)))?;
+        let until = plan_until(Instant::now(), work_end, plan_budget(&seams), seams.plan_delay)?;
+        let (work, reported) = (var(env, "ZYGO_WORK"), reported.clone());
+        Some((worker("plan", move || select(&root, reported.as_deref(), work.as_deref(), until)), until))
+    };
+    // With no git try in this run, the git part of this render is the cached one of this cwd: the plan read starts
+    // now, before the waits, so a status fetch that hangs does not take its time (SL-10 review L2).
+    let early_plan = if git_run.is_none() { cache.git.as_ref().filter(|g| g.cwd == cwd_key).map(start_plan) } else { None };
 
     // Worker 1: the status fetch, by the holder of the lease only.
     let fetch = (holder && status_due).then(|| {
@@ -882,12 +899,7 @@ pub fn collect(
     }
     // The git data of this render: the new try, else the cached part of this cwd.
     let git = git_new.clone().or_else(|| cache.git.clone().filter(|g| g.cwd == cwd_key)).unwrap_or_default();
-    // The plan (SL§6.6): no git process; the root is the parent of this render's `common_dir` named `.git`.
-    let plan_run = git.common_dir.as_deref().and_then(|c| root_of(Path::new(c))).and_then(|root| {
-        let until = plan_until(Instant::now(), work_end, plan_budget(&seams), seams.plan_delay)?;
-        let work = var(env, "ZYGO_WORK");
-        Some((worker("plan", move || select(&root, None, work.as_deref(), until)), until))
-    });
+    let plan_run = early_plan.unwrap_or_else(|| start_plan(&git));
     let plan = plan_run.and_then(|(rx, until)| wait(&rx, until).flatten());
     if holder {
         if git_new.is_some() {
@@ -923,6 +935,8 @@ pub fn collect(
         team_host: var(env, "ZYGO_URL").and_then(|u| zygo_proxy::Url::parse(&u).ok()?.host_str().map(str::to_string)),
         update,
         plan,
+        report,
+        now,
         #[cfg(feature = "test-hooks")]
         test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
     }

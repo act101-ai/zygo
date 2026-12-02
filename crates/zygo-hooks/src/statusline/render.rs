@@ -2,14 +2,18 @@
 //! line 2 out. It reads no file, no environment and no clock; `RenderEnv::from_env` is the one place that looks at the
 //! environment, through a closure.
 
+use std::cell::Cell;
 use std::ffi::OsString;
 
 use serde::{Deserialize, Serialize};
 use zygo_core::esc;
+use zygo_core::module::order::{LINE_2, LINE_2_DROPS};
 use zygo_core::module::segment;
 use zygo_core::statusline::{Color, Fg as ColorFg, Icons, Settings, Weight};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_proxy::client::{SessionStatus, WindowArg};
+use zygo_work::plan::Plan;
+use zygo_work::plan_report::{age, old};
 
 use super::width::{cells, status_width, truncate, tty_columns};
 use super::{pct, short};
@@ -77,8 +81,13 @@ pub struct HudData {
     /// view's `zygo_version` and it is not `skip`; never cached.
     pub update: Option<String>,
     /// The derived part of the plan (status line design SL§6.6); `None` with no git part, a `common_dir` whose final
-    /// name is not `.git`, no plan, or when the budget ends. The render does not show it (line 2 content is SL-14).
+    /// name is not `.git`, no plan, or when the budget ends. Line 2 shows it (SL§6.8).
     pub plan: Option<zygo_work::plan::Plan>,
+    /// The plan report of the session (SL§6.7), read in `collect`, new on each run; its `program` is the argument
+    /// `reported` of the plan selection (rule 1 of SL-D10).
+    pub report: Option<zygo_work::plan_report::Report>,
+    /// Unix seconds of the run, from the clock of `collect`; the age of the report is `now − at`.
+    pub now: u64,
     /// Test seam: the content of line 2 after its head (SL§6.2), from `ZYGO_TEST_LINE2`; escaped at the render. `None`
     /// or empty: no line 2.
     #[cfg(feature = "test-hooks")]
@@ -188,6 +197,10 @@ struct Glyphs {
     mail: &'static str,
     /// The run time (T§2.4).
     clock: &'static str,
+    /// The running, blocked and ready ids of line 2 (SL§6.8); not in the `glyphs()` table.
+    running: &'static str,
+    blocked: &'static str,
+    ready: &'static str,
 }
 
 const STRIPE: &str = "▌";
@@ -213,6 +226,9 @@ const NERD: Glyphs = Glyphs {
     trimmed: "✂",
     mail: "\u{2709}",
     clock: "\u{f0150}",
+    running: "▶",
+    blocked: "✖",
+    ready: "▷",
 };
 
 const PLAIN: Glyphs = Glyphs {
@@ -232,6 +248,9 @@ const PLAIN: Glyphs = Glyphs {
     trimmed: "trim",
     mail: "mail",
     clock: "run",
+    running: "run",
+    blocked: "blocked",
+    ready: "next",
 };
 
 const fn table(g: &Glyphs) -> [(&'static str, &'static str); 21] {
@@ -473,8 +492,19 @@ pub struct SegRow {
 
 /// The behavior table of the segments: one row for each declared segment, in the order of
 /// `zygo_core::module::segments()` (SL§6.1). The coupled rules belong to the rows (SL§6.1 rule 6): `name` is hidden
-/// while `worktree` shows the same name; `bar` and `percent` go with `ctx`. Each segment has one text form (rule 5).
+/// while `worktree` shows the same name; `bar` and `percent` go with `ctx`; `plan.age` goes with `plan.report`. Each
+/// segment has one text form (rule 5).
 pub const SEGMENTS: &[SegRow] = &[
+    // Line 2 (SL§6.8): of `base` until FM-26, so first in the order of `segments()`.
+    SegRow { name: "plan.program", render: |h, _| h.plan_program() },
+    SegRow { name: "plan.bar", render: |h, _| h.plan_bar() },
+    SegRow { name: "plan.count", render: |h, _| h.plan_count() },
+    SegRow { name: "plan.running", render: |h, _| h.plan_ids(h.g.running, |p| &p.running, "plan.running") },
+    SegRow { name: "plan.blocked", render: |h, _| h.plan_ids(h.g.blocked, |p| &p.blocked, "plan.blocked") },
+    SegRow { name: "plan.round", render: |h, _| h.plan_round() },
+    SegRow { name: "plan.ready", render: |h, _| h.plan_ids(h.g.ready, |p| &p.ready, "plan.ready") },
+    SegRow { name: "plan.report", render: |h, _| h.plan_report() },
+    SegRow { name: "plan.age", render: |h, drops| if drops.contains(&"plan.report") { None } else { h.plan_age() } },
     SegRow { name: "trimmed", render: |h, _| h.trimmed() },
     SegRow { name: "name", render: |h, drops| h.member_name(h.holds("worktree") && !drops.contains(&"worktree")) },
     SegRow { name: "mail", render: |h, _| h.mail() },
@@ -512,6 +542,14 @@ const EFFORT_CELLS: usize = 8;
 const HOST_CELLS: usize = 32;
 const MEMBER_CELLS: usize = 32;
 
+/// Line 2 (SL§6.8): the cells of the plan bar, the most cells of the program, the ids shown of each list, the floor
+/// of the sentence cut while segments go, and the fewest cells of a sentence that stays.
+const PLAN_BAR_CELLS: u64 = 5;
+const PROGRAM_CELLS: usize = 24;
+const IDS_SHOWN: usize = 3;
+const SENTENCE_FLOOR: usize = 20;
+const SENTENCE_MIN: usize = 8;
+
 /// Text from outside zygo: escaped (H-C6), then cut (AU19).
 fn name(text: &str, max: usize) -> String {
     truncate(&esc(text), max)
@@ -547,6 +585,8 @@ struct Hud<'a> {
     layout: &'a [&'a [&'a str]],
     /// The settings that give the color of each slot (SL§6.4).
     settings: &'a Settings,
+    /// The cells of the line 2 sentence, set by the line 2 fitter (SL§6.8); `None`: no cut.
+    cut: Cell<Option<usize>>,
 }
 
 impl<'a> Hud<'a> {
@@ -556,7 +596,7 @@ impl<'a> Hud<'a> {
             IconSet::Nerd => &NERD,
             IconSet::Plain => &PLAIN,
         };
-        Hud { d, env, g, status, dim: d.stale && status.is_some(), layout, settings }
+        Hud { d, env, g, status, dim: d.stale && status.is_some(), layout, settings, cut: Cell::new(None) }
     }
 
     /// True when the layout of line 1 holds the segment `id`.
@@ -774,6 +814,76 @@ impl<'a> Hud<'a> {
         Some(vec![run(self.slot("update"), format!("update {}", esc(present(&self.d.update)?)))])
     }
 
+    // ---- line 2 (SL§6.8): local segments, so each run takes its slot color and stale data does not dim it ----
+
+    /// `◆ <program>`: the program escaped, then cut to 24 cells (SL§6.7 "Read").
+    fn plan_program(&self) -> Option<Vec<Run>> {
+        let p = self.d.plan.as_ref()?;
+        Some(vec![run(self.slot("plan.program"), iconed(self.g.graph, &name(&p.program, PROGRAM_CELLS)))])
+    }
+
+    /// The plan with at least one row (SL§6.8: a total of 0 gives no bar and no count).
+    fn counted(&self) -> Option<&Plan> {
+        self.d.plan.as_ref().filter(|p| p.total >= 1)
+    }
+
+    /// floor(5 × done ÷ total) filled cells in the slot `plan.bar`; the empty cells have the fixed style `2` (SL§6.4).
+    fn plan_bar(&self) -> Option<Vec<Run>> {
+        let p = self.counted()?;
+        let filled = (PLAN_BAR_CELLS * u64::from(p.done) / u64::from(p.total)).min(PLAN_BAR_CELLS) as usize;
+        let cells = PLAN_BAR_CELLS as usize;
+        let mut runs = Vec::new();
+        if filled > 0 {
+            runs.push(run(self.slot("plan.bar"), self.g.filled.repeat(filled)));
+        }
+        if filled < cells {
+            runs.push(run(DIM, self.g.empty.repeat(cells - filled)));
+        }
+        Some(runs)
+    }
+
+    /// `<done>/<total>`.
+    fn plan_count(&self) -> Option<Vec<Run>> {
+        let p = self.counted()?;
+        Some(vec![run(self.slot("plan.count"), format!("{}/{}", p.done, p.total))])
+    }
+
+    /// The icon, the first 3 ids of `list`, each escaped, then `+<n>` for the rest; nothing for an empty list.
+    fn plan_ids(&self, icon: &str, list: fn(&Plan) -> &Vec<String>, slot: &str) -> Option<Vec<Run>> {
+        let ids = list(self.d.plan.as_ref()?);
+        if ids.is_empty() {
+            return None;
+        }
+        let mut text = ids.iter().take(IDS_SHOWN).map(|id| esc(id)).collect::<Vec<_>>().join(" ");
+        if ids.len() > IDS_SHOWN {
+            text.push_str(&format!(" +{}", ids.len() - IDS_SHOWN));
+        }
+        Some(vec![run(self.slot(slot), iconed(icon, &text))])
+    }
+
+    /// `r<n>`, the round of the report.
+    fn plan_round(&self) -> Option<Vec<Run>> {
+        let round = self.d.report.as_ref()?.round?;
+        Some(vec![run(self.slot("plan.round"), format!("r{round}"))])
+    }
+
+    /// The sentence of the report: escaped, then cut to the cells that the fitter set.
+    fn plan_report(&self) -> Option<Vec<Run>> {
+        let text = esc(&self.d.report.as_ref()?.text);
+        let text = match self.cut.get() {
+            Some(max) => truncate(&text, max),
+            None => text,
+        };
+        Some(vec![run(self.slot("plan.report"), text)])
+    }
+
+    /// The age of the report from `now` (SL§6.7 "Age"); above 30 minutes the slot `plan.age.old`.
+    fn plan_age(&self) -> Option<Vec<Run>> {
+        let r = self.d.report.as_ref()?;
+        let slot = if old(r.at, self.d.now) { "plan.age.old" } else { "plan.age" };
+        Some(vec![run(self.slot(slot), age(r.at, self.d.now))])
+    }
+
     /// AU20: the marker and whether it is `stale`, the one marker that width can remove.
     fn marker(&self) -> Option<(Run, bool)> {
         match self.d.outcome {
@@ -810,11 +920,44 @@ impl<'a> Hud<'a> {
         runs
     }
 
-    /// SL§6.2, SL-D3: the head of line 2, one space, then the line 2 text, escaped (H-C6). Not fitted to W.
-    fn line_2(&self, text: &str) -> String {
-        let mut runs = self.head(true);
-        runs.extend([gap(1), run(EMPTY, esc(text))]);
-        emit(runs, self.env.color != ColorMode::Off)
+    /// SL§6.2: line 2, or `None` when it has no content. Under `test-hooks` a `ZYGO_TEST_LINE2` text takes the place
+    /// of the plan content: the head, one space, then the text, escaped (H-C6) and not fitted to W. Else the plan
+    /// line of SL§6.8 when there is a plan or a report.
+    fn line_2(&self) -> Option<String> {
+        #[cfg(feature = "test-hooks")]
+        if let Some(text) = present(&self.d.test_line2) {
+            let mut runs = self.head(true);
+            runs.extend([gap(1), run(EMPTY, esc(text))]);
+            return Some(emit(runs, self.env.color != ColorMode::Off));
+        }
+        (self.d.plan.is_some() || self.d.report.is_some()).then(|| self.line_2_plan())
+    }
+
+    /// SL§6.8 "Width": the line 2 row fitted to W. `left(D)` is W less the row with the drops D and no sentence text
+    /// (D80 t). For D = the first k whole drops of `LINE_2_DROPS` (ranks 1 to 5), k = 0 to 5: the sentence is cut
+    /// to max(left, min(20, its cells)), and the first row that fits is printed. Then, below 8 cells left, `plan.report`
+    /// and `plan.age` go; else the sentence is cut to what is left. A row that still does not fit is printed as it is.
+    fn line_2_plan(&self) -> String {
+        let color = self.env.color != ColorMode::Off;
+        let w = usize::from(self.env.width);
+        let width = |runs: &[Run]| runs.iter().map(|r| cells(&r.text)).sum::<usize>();
+        let build = |drops: &[&str], cut: Option<usize>| {
+            self.cut.set(cut);
+            self.row(true, LINE_2, [1, 1], 2, drops)
+        };
+        let sentence = self.d.report.as_ref().map_or(0, |r| cells(&esc(&r.text)));
+        let left = |drops: &[&str]| w as isize - (width(&build(drops, None)) - sentence) as isize;
+        let whole = &LINE_2_DROPS[..LINE_2_DROPS.iter().position(|id| *id == "plan.report").unwrap_or(LINE_2_DROPS.len())];
+        for k in 0..=whole.len() {
+            let cut = left(&whole[..k]).max(sentence.min(SENTENCE_FLOOR) as isize) as usize;
+            let row = build(&whole[..k], Some(cut));
+            if width(&row) <= w {
+                return emit(row, color);
+            }
+        }
+        let rest = left(whole);
+        let row = if rest < SENTENCE_MIN as isize { build(LINE_2_DROPS, None) } else { build(whole, Some(rest as usize)) };
+        emit(row, color)
     }
 
     /// One row: the head, then each group that has a segment. `lead` is the gap after the head when the first
@@ -868,21 +1011,13 @@ pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     let drops: Vec<&str> = order.iter().map(String::as_str).filter(|id| refs.iter().any(|g| g.contains(id))).collect();
     let hud = Hud::new(d, env, &refs, settings);
     let line_1 = hud.fit(&drops, |drops| hud.row(false, &refs, [1, 2], 2, drops));
-    match line_2_text(d) {
-        Some(text) if settings.line2 != Some(false) => format!("{line_1}\n{}", hud.line_2(text)),
-        _ => line_1,
+    if settings.line2 == Some(false) {
+        return line_1;
     }
-}
-
-/// The content of line 2 (SL§6.2): only the `ZYGO_TEST_LINE2` text until SL-14 gives line 2 its segments.
-#[cfg(feature = "test-hooks")]
-fn line_2_text(d: &HudData) -> Option<&str> {
-    present(&d.test_line2)
-}
-
-#[cfg(not(feature = "test-hooks"))]
-fn line_2_text(_: &HudData) -> Option<&str> {
-    None
+    match hud.line_2() {
+        Some(line_2) => format!("{line_1}\n{line_2}"),
+        None => line_1,
+    }
 }
 
 #[cfg(test)]

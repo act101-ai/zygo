@@ -107,11 +107,20 @@ pub const LINE_1_DROPS: &[&str] = &[
     "work",
 ];
 
-/// The fixed layout of status line 2 (SL§6.1): empty until SL-14 fills it.
-pub const LINE_2: &[&[&str]] = &[];
+/// The fixed layout of status line 2 (SL§6.1, SL§6.8): the groups of the plan segments.
+pub const LINE_2: &[&[&str]] = &[
+    &["plan.program"],
+    &["plan.bar", "plan.count"],
+    &["plan.running"],
+    &["plan.blocked"],
+    &["plan.round"],
+    &["plan.ready"],
+    &["plan.report", "plan.age"],
+];
 
-/// The drop order of status line 2 (SL§6.1): empty until SL-14 fills it.
-pub const LINE_2_DROPS: &[&str] = &[];
+/// The drop order of status line 2 (SL§6.1, SL§6.8). Ranks 1 to 5 are whole-segment drops; `plan.report` and
+/// `plan.age` (rank 6) go only in step 4 of SL§6.8, after the sentence is cut to below 8 cells.
+pub const LINE_2_DROPS: &[&str] = &["plan.ready", "plan.round", "plan.running", "plan.blocked", "plan.bar", "plan.report", "plan.age"];
 
 /// The faults of the order-list test of SL§6.1, in rule order, each `<list>: <id>: <reason>`: (1) a name of a list
 /// that is not a declared segment of that list's line; (2) a name two times in one list (groups flattened); (3) a

@@ -20,6 +20,7 @@ use zygo_hooks::statusline::data::collect;
 use zygo_hooks::statusline::render::{render, ColorMode, HudData, IconSet, Outcome, RenderEnv};
 use zygo_proxy::client::SessionStatus;
 use zygo_work::plan::{self, Plan};
+use zygo_work::plan_report::Report;
 use zygo_work::repo;
 
 /// The clock of the child runs (`ZYGO_TEST_NOW`).
@@ -56,6 +57,8 @@ fn hud_child() {
     let d = collect(Box::new(Cursor::new(b"{}".to_vec())), &dir, &paths, &|k| std::env::var_os(k), deadline, &|_, _| false);
     let in_time = Instant::now() < deadline;
     println!("\n@@plan={:?}", d.plan);
+    println!("\n@@report={:?}", d.report);
+    println!("\n@@now={}", d.now);
     println!("\n@@rest={:?}", HudData { plan: None, ..d });
     println!("\n@@in_time={in_time}");
 }
@@ -76,6 +79,10 @@ struct Run {
     plan: String,
     /// `{:?}` of the `HudData` with `plan: None`.
     rest: String,
+    /// `{:?}` of `HudData.report`.
+    report: String,
+    /// `HudData.now`.
+    now: String,
 }
 
 /// Runs `hud_child` for `session` in `cwd` at `now`, with `vars`, and a stub folder first on `PATH` when given.
@@ -109,7 +116,7 @@ fn child(t: &Path, session: &Path, cwd: &Path, now: u64, vars: &[(&str, &str)], 
     assert!(out.status.success(), "child failed: {text}\n{}", String::from_utf8_lossy(&out.stderr));
     let field = |key: &str| text.lines().find_map(|l| l.split_once(key).map(|(_, v)| v.to_string())).unwrap_or_else(|| panic!("no {key} in {text}"));
     assert_eq!(field("@@in_time="), "true", "collect returned after its deadline");
-    Run { plan: field("@@plan="), rest: field("@@rest=") }
+    Run { plan: field("@@plan="), rest: field("@@rest="), report: field("@@report="), now: field("@@now=") }
 }
 
 /// `{:?}` of `Some(p)`, the form of `Run.plan`.
@@ -369,9 +376,9 @@ fn planhud_no_git_part_gives_no_plan() {
 
 // ---- the render ----
 
-/// The render output does not change with a plan: line 2 has no content until SL-14.
+/// Line 1 of the render does not change with a plan; the plan adds line 2 (SL§6.8, SL-14).
 #[test]
-fn planhud_render_does_not_change_with_a_plan() {
+fn planhud_render_line_1_does_not_change_with_a_plan() {
     const REPLY: &str = r#"{"session":"S1","profile":"p1","work":"ENG-42","used_context":412345,"effective_window":600000,"compact":600000,"cache_read_share":0.6,"expires_at":"2026-11-21T00:00:00Z","usage_note":null}"#;
     let status: SessionStatus = serde_json::from_str(REPLY).unwrap();
     let without = HudData { status: Some(status), outcome: Outcome::Ok, branch: Some("main".into()), ..Default::default() };
@@ -383,9 +390,92 @@ fn planhud_render_does_not_change_with_a_plan() {
             for width in 1..=200u16 {
                 let env = RenderEnv { icons, color, width, force_panic: false };
                 let a = render(&with, &env, &settings);
-                assert_eq!(a, render(&without, &env, &settings), "{icons:?} {color:?} {width}");
-                assert!(!a.contains('\n'), "{icons:?} {color:?} {width}: {a:?}");
+                let (line_1, _) = a.split_once('\n').unwrap_or_else(|| panic!("{icons:?} {color:?} {width}: {a:?}"));
+                assert_eq!(line_1, render(&without, &env, &settings), "{icons:?} {color:?} {width}");
+                assert_eq!(a.matches('\n').count(), 1, "{icons:?} {color:?} {width}: {a:?}");
             }
         }
     }
+}
+
+// ---- SL-14: the plan report in `collect` (status line design SL§6.7, SL§6.8, SL-D10) ----
+
+/// Writes the report `{"v":1,"at":at,"text":"waiting on CI","program":program}` to the session folder.
+fn report_file(session: &Path, at: u64, program: &str) {
+    let v = serde_json::json!({ "v": 1, "at": at, "text": "waiting on CI", "program": program });
+    std::fs::write(session.join(zygo_work::plan_report::FILE), v.to_string()).unwrap();
+}
+
+/// SL§6.7 "Read": `collect` reads the report of the session folder and gives the clock of the run; in a folder that is
+/// not a repository the report is there and the plan is not.
+#[test]
+fn line2_collect_reads_the_report_and_now() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    graph(&m, "fx", "F-1");
+    let s = session(t.path(), "a");
+    report_file(&s, T, "fx");
+    let run = child(t.path(), &s, &m, T, &[], None);
+    let want = Report { at: T, text: "waiting on CI".into(), program: Some("fx".into()), round: None };
+    assert_eq!(run.report, format!("{:?}", Some(want.clone())));
+    assert_eq!(run.now, T.to_string());
+    assert_eq!(run.plan, some(expect(&m, "fx")));
+
+    let plain = t.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let s = session(t.path(), "b");
+    report_file(&s, T, "fx");
+    let run = child(t.path(), &s, &plain, T, &[], None);
+    assert_eq!(run.report, format!("{:?}", Some(want)));
+    assert_eq!(run.plan, "None");
+}
+
+/// Rule 1 of SL-D10: the program of the report comes before the program of `ZYGO_WORK`.
+#[test]
+fn line2_report_program_is_rule_1() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    graph(&m, "fx", "F-1");
+    graph(&m, "gx", "G-1");
+    let work = [("ZYGO_WORK", "work-graph:gx/G-1")];
+    assert_eq!(child(t.path(), &session(t.path(), "a"), &m, T, &work, None).plan, some(expect(&m, "gx")));
+    let s = session(t.path(), "b");
+    report_file(&s, T, "fx");
+    assert_eq!(child(t.path(), &s, &m, T, &work, None).plan, some(expect(&m, "fx")));
+}
+
+/// Rules 2 and 3 of SL-D10: a report program with no graph gives the program of `ZYGO_WORK`, else the one open program.
+#[test]
+fn line2_report_program_with_no_graph_gives_rule_2_or_3() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    graph(&m, "fx", "F-1");
+    graph(&m, "gx", "G-1");
+    let s = session(t.path(), "a");
+    report_file(&s, T, "hx");
+    assert_eq!(child(t.path(), &s, &m, T, &[("ZYGO_WORK", "work-graph:gx/G-1")], None).plan, some(expect(&m, "gx")));
+
+    let n = repo_at(t.path(), "n");
+    graph(&n, "fx", "F-1");
+    let s = session(t.path(), "b");
+    report_file(&s, T, "hx");
+    assert_eq!(child(t.path(), &s, &n, T, &[], None).plan, some(expect(&n, "fx")));
+}
+
+/// SL-10 review L2: with the git part from the cache, the plan read starts before the wait for the status fetch, so a
+/// fetch that hangs to the work end still gives the plan.
+#[test]
+fn line2_cached_git_part_starts_the_plan_read_before_the_status_fetch() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    graph(&m, "fx", "F-1");
+    let s = session(t.path(), "a");
+    let cwd = m.canonicalize().unwrap();
+    let cached = serde_json::json!({
+        "v": 2, "at": T, "outcome": "ok", "retry_at": 0,
+        "git": { "at": T, "cwd": cwd, "branch": "main", "linked": false, "common_dir": cwd.join(".git") },
+    });
+    std::fs::write(s.join("statusline.json"), cached.to_string()).unwrap();
+    let run = child(t.path(), &s, &m, T + 1, &[("ZYGO_TEST_STATUSLINE_BLOCK", "1")], None);
+    assert_eq!(run.plan, some(expect(&m, "fx")));
 }
