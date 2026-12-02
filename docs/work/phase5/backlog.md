@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| WS-6 | The cgroup check of a workspace with a slice: after the start, and at each `up` on a live session | WS-5 | TODO | judgment | P5-43 |
 | SL-4 | Premise PS2: the row count changes between refreshes; the live script part; the latch only on "false" | UP-5, SL-3 | TODO | implementation | P5-2 |
 | FM-24 | Module `workspace`: hook, verbs, doctor checks and config checks leave `base` | SL-12 | TODO | implementation | P5-28 |
 | OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | TODO | judgment | P5-38 |
@@ -83,7 +82,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - HC-8 plan D-c (2026-12-01): the `mcpServers` key `"zygo"` in `crates/zygo-launch/src/claude_code/mod.rs:661` and the OpenCode adapter should read `tools::SERVER`, with a test that ties the two adapters together (FM-6 or P5-13).
 - NP-2 review note (2026-12-01, from NP-1): the two client forms find the navigation plugin by different tests: Claude Code needs one or more servers kept (`crates/zygo-launch/src/adapter.rs:161`), OpenCode needs no missing command (`:168-171`). An act101 with two servers and one command missing gives different results. NP§10 allows it; the pinned plugin has one server.
 - WS-4 review L1 (2026-12-01): `slice_key_absent_is_not_serialized` (`crates/zygo-config/tests/loadout_slice.rs:44-46`) cannot fail: toml always skips a `None` field, so removing `skip_serializing_if` on `Loadout.slice` still passes. Matters only if `Loadout` is written to JSON.
-- WS-4 review L2 (2026-12-01, for WS-5): doc comments at `crates/zygo-workspace/src/loadout.rs:108-110` and `state.rs:37-41` and the W§7.2 state row say `up` checks and writes `slice`; WS-5 must do it, and `up --reset` with a loadout that has no slice must clear a stale `Workspace.slice`.
 - UP-2 plan D-g (2026-12-01, for UP-7): the 64 KiB body limit of K§6.7 for a release-source GET is not built; the 2 s limit bounds the body today.
 - UP-3 plan D-b (2026-12-01, for UP-1): `update_state` opens `update.json` with a plain `File::open`, which blocks on a FIFO; open with `O_NONBLOCK` and refuse a file that is not regular.
 - UP-2 review L1 (2026-12-01, for UP-7): panes that `zygo up` starts in the same second tick at the same offset; when the throttle expires each makes a GET. Add jitter to the first tick, or read `checked_at` again under the lock before the GET.

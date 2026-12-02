@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-3 | Declaration types and declarations of each kind in `zygo_core::module`: `ToolDecl`, `HookCall`, `VerbDecl`, `SentenceDecl`, `GuardDecl`, `HookDecl.capability`, four order lists, `gate_of`, `tool_decl` | HC-8, FM-1 | DONE | judgment | P5-10, P5-16, P5-17, P5-18, P5-20, P5-21; #380, cacb3d63; Acceptance 5575 passed |
 | FM-12 | `Verb.now`: the `now:` text of `zygo help` comes from the verb row, with the toggle read through `Toggles` | HC-4, LQ-2, FM-1 | DONE | implementation | P5-17, P5-28; #381, f5e40344; Acceptance 822 passed, 0 failed |
 | OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | DONE | judgment | P5-37; #382, d47c8189; Acceptance 25 oc2_preflight passed, 0 failed |
 | FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | DONE | judgment | P5-28; #383, 8dd93808; Acceptance 1940 passed, 0 failed |
@@ -302,9 +301,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-23 | Module `statusline`: hook, verb, doctor check, config check and line 1 segments leave `base` | SL-1, FM-9, FM-13, FM-15, FM-16 | DONE | implementation | P5-28; kept 35ee055e; Acceptance target-level T1-T18 passed (D60 l) |
 | UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | DONE | implementation | P5-31; kept 8ced37f2; Acceptance target-level A1 12 passed, A2 passed (D52 n) |
 | OC-8 | OpenCode 2 command line: flag tables, the TUI pick, `--yolo`, resume, `events_off` | SL-2, FM-10 | DONE | implementation | P5-36; kept cf004626; Acceptance target-level F1-F7 passed (D61 q) |
-| WS-5 | A workspace with a slice: own socket, checks before a write, server start through `systemd-run` | OC-8 | IN-PROGRESS | judgment | P5-43; .worktrees/phase5/WS-5; phase-5--WS-5 |
+| WS-5 | A workspace with a slice: own socket, checks before a write, server start through `systemd-run` | OC-8 | DONE | judgment | P5-43; kept eda36839; Acceptance target-level T-green, T-files and review round 1 run passed (D62) |
 | SL-3 | Settings path: the `statusline` object in user config, `view.json` and `overrides.json`; the key `line2` | OC-8 | IN-PROGRESS | judgment | P5-2; .worktrees/phase5/SL-3; phase-5--SL-3 |
 | SL-12 | MCP tool `plan_status` as a module contribution; the `status` event of the `work` hook; the Claude Code matcher | SL-11, FM-28, FM-5, FM-23, OC-8 | IN-PROGRESS | judgment | P5-7; .worktrees/phase5/SL-12; phase-5--SL-12 |
+| WS-6 | The cgroup check of a workspace with a slice: after the start, and at each `up` on a live session | WS-5 | IN-PROGRESS | judgment | P5-43; .worktrees/phase5/WS-6; phase-5--WS-6 |
 
 ## Log
 

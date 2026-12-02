@@ -48,6 +48,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | OC-2 | Native inline config (`providers`, `policies`, `agents`, `mcp.servers`, `commands`) and the edit deny rule | OC-1, NP-2 | DONE | judgment | P5-37; #379, 861ed15a; Acceptance 11 oc2_config passed, 0 failed |
 | FM-1 | A toggle is read and written by its key: `toggle` and `set_toggle` of `Features`, `SessionView`, `Overrides`; the widened toggle test | HC-7, UP-3 | DONE | judgment | P5-19, P5-11; #377, 8ba92394; Acceptance 0 failed, module_toggles 11 passed |
 | FM-6 | The Responses parse of `compact` reads the constant of the registry | HC-8 | DONE | mechanical | P5-13; #378, c38c42cc; Acceptance 684 passed, 0 failed |
+| FM-3 | Declaration types and declarations of each kind in `zygo_core::module`: `ToolDecl`, `HookCall`, `VerbDecl`, `SentenceDecl`, `GuardDecl`, `HookDecl.capability`, four order lists, `gate_of`, `tool_decl` | HC-8, FM-1 | DONE | judgment | P5-10, P5-16, P5-17, P5-18, P5-20, P5-21; #380, cacb3d63; Acceptance 5575 passed |
 
 ## Log
 
