@@ -89,6 +89,9 @@ pub struct HudData {
     pub run_time: Option<u64>,
     /// The host of `ZYGO_URL`, for the mode `serve <host>` (AU13).
     pub team_host: Option<String>,
+    /// The pending zygo release (K§6.5.5): `update.json` `latest` when the caller's compare finds it newer than the
+    /// view's `zygo_version` and it is not `skip`; never cached.
+    pub update: Option<String>,
 }
 
 /// How to draw: the style, the icon set, the color mode and the assumed width W (H§6.7).
@@ -465,6 +468,8 @@ enum Seg {
     RunTime,
     /// `stale`, `offline`, `suspended` or `ended`; only `stale` can be removed for width.
     Marker,
+    /// HUD segment 16 (K§6.5.5): a pending zygo release; a local segment.
+    Update,
 }
 
 /// AU9, compact: one space inside a group, two between groups; the first group follows the logo after one space.
@@ -478,15 +483,25 @@ const COMPACT: &[&[Seg]] = &[
     &[Seg::Trimmed],
     &[Seg::RunTime],
     &[Seg::Marker],
+    &[Seg::Update],
 ];
 /// AU9, verbose: two spaces after the logo or the reflection, three between groups, one inside a group.
-const ROW_1: &[&[Seg]] =
-    &[&[Seg::Phase], &[Seg::Name, Seg::Mail], &[Seg::Work, Seg::Worktree, Seg::Git], &[Seg::Model], &[Seg::Profile], &[Seg::Mode], &[Seg::RunTime]];
+const ROW_1: &[&[Seg]] = &[
+    &[Seg::Phase],
+    &[Seg::Name, Seg::Mail],
+    &[Seg::Work, Seg::Worktree, Seg::Git],
+    &[Seg::Model],
+    &[Seg::Profile],
+    &[Seg::Mode],
+    &[Seg::RunTime],
+    &[Seg::Update],
+];
 const ROW_2: &[&[Seg]] =
     &[&[Seg::Ctx, Seg::Bar, Seg::Percent, Seg::Threshold], &[Seg::Tokens], &[Seg::Spend], &[Seg::Cache], &[Seg::Trimmed], &[Seg::Marker]];
 
 /// H§6.7: the segments to remove, first to last, while a row is wider than W.
 const COMPACT_DROPS: &[Seg] = &[
+    Seg::Update,
     Seg::Trimmed,
     Seg::Cache,
     Seg::RunTime,
@@ -501,7 +516,7 @@ const COMPACT_DROPS: &[Seg] = &[
     Seg::Ctx,
     Seg::Work,
 ];
-const ROW_1_DROPS: &[Seg] = &[Seg::Mode, Seg::RunTime, Seg::Profile, Seg::Effort, Seg::Git, Seg::Model, Seg::Worktree, Seg::Work];
+const ROW_1_DROPS: &[Seg] = &[Seg::Update, Seg::Mode, Seg::RunTime, Seg::Profile, Seg::Effort, Seg::Git, Seg::Model, Seg::Worktree, Seg::Work];
 const ROW_2_DROPS: &[Seg] = &[Seg::Trimmed, Seg::Cache, Seg::Tokens, Seg::Spend, Seg::Percent, Seg::Threshold, Seg::Bar, Seg::Marker, Seg::Ctx];
 
 /// Maximum widths in cells (H§6.6, AU19).
@@ -756,6 +771,15 @@ impl<'a> Hud<'a> {
         Some(vec![run(DIM, iconed(self.g.clock, &run_time_text(self.d.run_time?)))])
     }
 
+    /// K§6.5.5: `update <new>` / `update <new> — run zygo update`, yellow, the same text in both icon sets. The
+    /// version is escaped (H-C6) and not cut: a wide segment is the first one removed for width. A local segment:
+    /// `stale` does not dim it and `ended` does not drop it.
+    fn update(&self) -> Option<Vec<Run>> {
+        let v = esc(present(&self.d.update)?);
+        let text = if self.verbose() { format!("update {v} — run zygo update") } else { format!("update {v}") };
+        Some(vec![run(fg(33), text)])
+    }
+
     /// AU20: the marker and whether it is `stale`, the one marker that width can remove.
     fn marker(&self) -> Option<(Run, bool)> {
         match self.d.outcome {
@@ -795,6 +819,7 @@ impl<'a> Hud<'a> {
             Seg::Cache => self.cache(),
             Seg::Trimmed => self.trimmed(),
             Seg::RunTime => self.run_time(),
+            Seg::Update => self.update(),
         }
     }
 

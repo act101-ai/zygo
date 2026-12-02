@@ -39,7 +39,8 @@ const STATUSLINE: &str = "statusline";
 
 /// `zygo hook statusline` (H§7): the HUD on stdout, one row or two, with no final newline. Without
 /// `ZYGO_SESSION_DIR` it prints nothing (H§6.8). This is the one place that reads the real environment, the real
-/// stdin and the terminal for the HUD. The style comes from `overrides.json`, then `view.json` (AU1).
+/// stdin and the terminal for the HUD. The style comes from `overrides.json`, then `view.json` (AU1). The version
+/// compare of segment 16 (K§6.5.5) is `update::newer`, the semver compare of `zygo update`.
 fn statusline_hud(_input: &HookInput) -> anyhow::Result<HookOutput> {
     let start = Instant::now();
     let env = |key: &str| std::env::var_os(key);
@@ -51,7 +52,8 @@ fn statusline_hud(_input: &HookInput) -> anyhow::Result<HookOutput> {
     let render_env = statusline::render::RenderEnv::from_env(&env, style);
     let (source, width) = statusline::data::width_source(&env, &statusline::width::tty_columns);
     statusline::data::log_width(&dir, source, width);
-    let data = statusline::data::collect(Box::new(std::io::stdin()), &dir.root, &Paths::from_env(), &env, start + statusline::BOUND);
+    let data =
+        statusline::data::collect(Box::new(std::io::stdin()), &dir.root, &Paths::from_env(), &env, start + statusline::BOUND, &super::update::newer);
     Ok(HookOutput::Text(statusline::render::render(&data, &render_env)))
 }
 

@@ -152,6 +152,9 @@ Order is fixed (AU9). "C" = shown in compact. "V" = shown in verbose (row).
 | 14 | Trimmed | usage store, bytes ÷ 4 (OP1), session id from `view.json` (H§7.4) | `2` | `✂ 23k` | row 2, `trimmed 23k tok` |
 | 14a | Run time | `workspace.json` `members.<pane>.first_started_at`, else `pending.started_at`, else the ULID time of `view.session` (session run time design T§2.2) | `2` | yes, `󰅐 5h12m` | row 1, `󰅐 5h12m` |
 | 15 | `stale` / `offline` / `suspended` / `ended` | cache `outcome` and status age (AU20) | `2` / `31` / `33` / `31` | yes, when it applies | row 2 (row 2 always exists: it holds the reflection) |
+| 16 | Update `update <new>` (client model design K§6.5.5) | `update.json` `latest` through `zygo_core::update_state`, compared by the caller with the view's `zygo_version`; not the `skip` version | `33` | yes, last group, when pending | row 1, last group, `update <new> — run zygo update` |
+
+Segment 16 (UP-3) is a local segment: `stale` does not dim it and `ended` does not drop it. The version passes `zygo_core::esc` (H-C6) and is not cut. It is read on each call and never cached. The client part of K§6.5.5 is added later (UP-8); SL-2 removes the verbose form with the verbose forms of all segments.
 
 Member name and unread mail (M§9a) follow the workspace phase rules (AU25): shown only for a workspace member, read fresh on each call, never cached, hidden on any read error, and never removed for width. The member name passes `zygo_core::esc` (H-C6) and is cut at 32 cells (AU19). The hook never opens a message and reads no message text (M-C2).
 
@@ -357,9 +360,9 @@ Width counting uses Unicode East Asian width (the `unicode-width` crate). The lo
 
 When a row is wider than W, the HUD removes whole segments, first to last in this order, until the row fits:
 
-- **Compact:** trimmed → cache → run time → tokens → threshold `⇣` → spend → profile → model → bar cells (the numbers stay) → `stale` → worktree → ctx numbers → work item.
-- **Verbose row 1:** mode → run time → profile → effort → ahead/behind → model → worktree → work item. When row 1 drops a segment, row 2 does not change: the logo and the reflection keep their column.
-- **Verbose row 2:** trimmed → cache → tokens → spend → percent → threshold → bar cells → `stale` → ctx numbers.
+- **Compact:** update → trimmed → cache → run time → tokens → threshold `⇣` → spend → profile → model → bar cells (the numbers stay) → `stale` → worktree → ctx numbers → work item.
+- **Verbose row 1:** update → mode → run time → profile → effort → ahead/behind → model → worktree → work item. When row 1 drops a segment, row 2 does not change: the logo and the reflection keep their column.
+- **Verbose row 2:** trimmed → cache → tokens → spend → percent → threshold → bar cells → `stale` → ctx numbers. Row 2 never holds the update segment.
 
 The stripe, the logo and its reflection, the workspace phase, the member name, the unread mail count and `offline`/`suspended`/`ended` are never removed. A row that still does not fit is printed as it is; Claude Code then cuts or wraps it (premise PH3).
 
@@ -772,3 +775,4 @@ Author's calls for the planner. WS node ids and HUD node ids refer to `docs/work
 | 2026-11-29 | AU10, H§7.1, H§7.2, H§15 item 5 | author's call (CC-21b review round 2) | A blocked name: with `redaction.secrets` on the request is refused and the status keeps the old model, with it off the status has no `model`; H§7.1 and H§15 item 5 say the served form, cut to 128 bytes; the cost is one config load (user file read, merge with the built-in layer, pattern compile); after a switch the model segment takes the stale dimming of the status part. |
 | 2026-11-29 | AU10, H§7.1, H§7.2, H§7.7 | author's call (CC-21 re-plan 2) | AU10 gives the secret-pass cases as the code does them: a matched row whose `id` differs from the name stores the row `id`, so a change, or a block with `redaction.secrets` off, shows no switch; AU10 records the premise that the stdin `model.id` equals the main-loop `body.model`, and its effect if not; H§7.1 and H§7.2 `context_window` take the window of the row whose `id` is the full resolved name, before the cut; H§7.7 lists the config read among the render inputs, for a passthrough switch only. |
 | 2026-11-29 | AU4, AU10, H§7.2 row `model`, H§14 #22 | author's call (CC-21c review round 1) | H§7.2 `model` gives the three secret-pass cases of AU10: the pass's output is stored when the resolved name is the requested name (an unmatched name or a row whose `id` is the name), a row whose `id` differs keeps it, and nothing shows raw then; `zygo_redaction_unavailable` refuses as a block does, and with `redaction.secrets` off `row_name` gives none on a panic; AU10 states that after any switch every run loads the config until a status fetch names the new model; AU4 lists the config read as a fresh input for a passthrough switch only; H§14 #22 names the two CC-21c tests (commit `9a803da9`). |
+| 2026-12-01 | H§6.2 (row 16 and the note below the table), H§6.7 (compact and row 1 lists) | K§6.5.5 (author; lead ruling M17), built by UP-3 | HUD segment 16 for a zygo update. |

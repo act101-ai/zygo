@@ -1625,3 +1625,49 @@ fn view_carries_lead_edit_limits() {
     let old: SessionView = serde_json::from_value(raw).unwrap();
     assert_eq!((old.lead_edit_lines, old.lead_edit_files), (40, 5));
 }
+
+// ---- UP-3: the launcher writes the running versions into view.json (K§6.5.5, K§6.6) ----
+// The program is this test binary: its `--version` prints no version line, so `agent_version` is `None` with or
+// without the 2 s bound of the probe (no timing). A unit test of `known_version` covers the `Some` form (D36).
+
+#[test]
+fn view_versions_the_launcher_writes_its_own_version_and_no_unknown_client_version() {
+    let fx = fx();
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    let v = st.last().view.expect("view.json was written");
+    assert_eq!(v.zygo_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(v.agent_version, None);
+    let raw = serde_json::to_value(&v).unwrap();
+    let fields = raw.as_object().unwrap();
+    assert_eq!(fields.get("zygo_version"), Some(&serde_json::json!(env!("CARGO_PKG_VERSION"))));
+    assert!(!fields.contains_key("agent_version"), "a `None` writes no key: {raw}");
+}
+
+#[test]
+fn view_versions_a_view_without_the_fields_loads() {
+    let fx = fx();
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None);
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    let v = st.last().view.expect("view.json was written");
+    let mut raw = serde_json::to_value(&v).unwrap();
+    let fields = raw.as_object_mut().unwrap();
+    assert!(fields.remove("zygo_version").is_some());
+    fields.remove("agent_version");
+    let old: SessionView = serde_json::from_value(raw).unwrap();
+    assert_eq!((old.zygo_version, old.agent_version), (None, None));
+    // A `view.json` that an older launcher wrote: no key of the two; it loads with both `None`.
+    let sd = zygo_core::session_dir::SessionDir::new(fx.root.join("old-session"));
+    sd.create().unwrap();
+    SessionView { session: "old".into(), ..Default::default() }.save(&sd).unwrap();
+    let text = std::fs::read_to_string(sd.view_json()).unwrap();
+    assert!(!text.contains("zygo_version") && !text.contains("agent_version"), "{text}");
+    let loaded = SessionView::load(&sd).unwrap();
+    assert_eq!((loaded.zygo_version, loaded.agent_version), (None, None));
+}

@@ -767,6 +767,8 @@ impl Session<'_> {
             lead_edit_files: c.limits.lead_edit_files,
             workspace: member.clone().map(|member| ViewWorkspace { member, resume_note: opts.resume_note.clone(), ..Default::default() }),
             repo_root: self.top.as_deref().and_then(Path::to_str).map(String::from),
+            zygo_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            agent_version: known_version(&self.agent_version),
             ..Default::default()
         };
         if let Err(e) = view.save(sd) {
@@ -1174,6 +1176,11 @@ fn agent_version(program: &Path, env: &Env, cwd: &Path) -> String {
     version_within_bound(program, env, cwd).unwrap_or_default()
 }
 
+/// The client version for `view.json` (K§6.6): `None` for the `""` of a probe that gave no version.
+fn known_version(v: &str) -> Option<String> {
+    (!v.is_empty()).then(|| v.to_string())
+}
+
 /// `<program> --version` within `BOUND` (§10.5): the first stdout line, read until its end, EOF or the bound. Then the
 /// probe is stopped and reaped; on unix it runs in its own process group and the whole group is killed, so a
 /// background child it started does not outlive it. No line within the bound: no version.
@@ -1213,7 +1220,7 @@ fn compiled_act_lite() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{unreachable_line, version_refusal};
+    use super::{known_version, unreachable_line, version_refusal};
     use zygo_core::Agent;
 
     const REFUSED_243: &str = "zygo: OpenCode 2.4.3 is not supported; zygo supports OpenCode 1.18.16 up to but not \
@@ -1253,5 +1260,11 @@ mod tests {
     fn unreachable_text_is_escaped() {
         // N70: launcher.rs:164, :267
         assert_eq!(unreachable_line("name one\ntwo\u{1b}[31m"), "zygo: server unreachable: name one\\ntwo\\u{1b}[31m");
+    }
+
+    #[test]
+    fn view_versions_an_empty_probe_is_none_and_a_version_is_kept() {
+        assert_eq!(known_version(""), None);
+        assert_eq!(known_version("2.1.328").as_deref(), Some("2.1.328"));
     }
 }

@@ -266,7 +266,7 @@ fn hud(fx: &Fx) -> HudData {
         "ZYGO_WORK" => Some(OsString::from("branch:main")),
         _ => None,
     };
-    collect(Box::new(Cursor::new(stdin)), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10))
+    collect(Box::new(Cursor::new(stdin)), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10), &|_, _| false)
 }
 
 /// Nerd icons, with color.
@@ -493,7 +493,7 @@ fn collect_run_time_and_phase_come_from_one_member_read() {
     let sd = SessionDir::new(fx.dir.clone());
     let at = |now: u64| {
         let env = move |key: &str| (key == "ZYGO_TEST_NOW").then(|| OsString::from(now.to_string()));
-        let d = collect(Box::new(Cursor::new(Vec::new())), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10));
+        let d = collect(Box::new(Cursor::new(Vec::new())), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10), &|_, _| false);
         (d.phase, d.run_time)
     };
     // A member whose record names this session: `first_started_at`.
@@ -555,7 +555,7 @@ fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
     let env = |key: &str| (key == "ZYGO_TEST_NOW").then(|| OsString::from("1700000100"));
     let hud_of = |v: &SessionView| {
         v.save(&sd).unwrap();
-        collect(Box::new(Cursor::new(Vec::new())), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10))
+        collect(Box::new(Cursor::new(Vec::new())), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10), &|_, _| false)
     };
 
     let direct = view(true);

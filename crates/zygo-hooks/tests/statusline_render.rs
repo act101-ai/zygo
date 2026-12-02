@@ -92,6 +92,7 @@ fn data(v: &Value) -> HudData {
         unread: None,
         run_time: None,
         team_host: None,
+        update: None,
     }
 }
 
@@ -1263,7 +1264,7 @@ fn collected_run_time(now: u64) -> Option<u64> {
     let stdin = serde_json::json!({ "cwd": t.path() }).to_string().into_bytes();
     let env = move |key: &str| (key == "ZYGO_TEST_NOW").then(|| OsString::from(now.to_string()));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    collect(Box::new(std::io::Cursor::new(stdin)), &dir, &paths, &env, deadline).run_time
+    collect(Box::new(std::io::Cursor::new(stdin)), &dir, &paths, &env, deadline, &|_, _| false).run_time
 }
 
 /// The cells of the run-time run on row `row` of `s`: the clock, the space and `5h12m`.
@@ -1408,4 +1409,132 @@ fn run_time_width_verbose_row_1_goes_second_after_mode() {
     let w = cells(&row1[1].1) - 1;
     assert_eq!(at(&d, w)[0], row1[2].1);
     assert!(at(&d, w)[0].ends_with(&profile));
+}
+
+// ---- UP-3: HUD segment 16, a zygo update (K§6.5.5; K§11 items 45, 46) ----
+
+/// The data with a pending zygo release `0.5.0`.
+fn updated(d: HudData) -> HudData {
+    HudData { update: Some("0.5.0".into()), ..d }
+}
+
+#[test] // K§6.5.5: compact `update <new>`, yellow, the last group, after the marker
+fn update_segment_compact_shows_update_new_last_in_yellow() {
+    assert_eq!(render(&updated(op13()), &nerd(C)), format!("{}  \x1b[33mupdate 0.5.0\x1b[0m", op13_compact()));
+    let stale = render(&updated(stale_case()), &nerd(C));
+    assert!(stale.ends_with("stale\x1b[0m  \x1b[33mupdate 0.5.0\x1b[0m"), "{stale:?}");
+}
+
+#[test] // K§6.5.5: verbose `update <new> — run zygo update` at the end of row 1; row 2 does not change
+fn update_segment_verbose_is_at_the_end_of_row_1() {
+    let reference = op13_verbose();
+    let (row_1, row_2) = reference.split_once('\n').unwrap();
+    assert_eq!(render(&updated(op13()), &nerd(V)), format!("{row_1}   \x1b[33mupdate 0.5.0 — run zygo update\x1b[0m\n{row_2}"));
+    let timed = render(&HudData { run_time: Some(18_720), ..updated(op13()) }, &nerd(V));
+    let first = timed.split('\n').next().unwrap();
+    assert!(first.ends_with(&format!("{CLOCK} 5h12m\x1b[0m   \x1b[33mupdate 0.5.0 — run zygo update\x1b[0m")), "{first:?}");
+}
+
+#[test] // K§11 item 46: compact removes the update first, then the H§6.7 order
+fn update_segment_is_removed_first_for_width_compact() {
+    let d = updated(width_all());
+    let at = |w: usize| strip(&render(&d, &renv(C, IconSet::Nerd, ColorMode::Ansi256, w as u16)));
+    let head = format!("▌▌▌ {LOGO}");
+    let (work, tree) = (format!(" {BRANCH} main"), format!(" {TREE} hud-work"));
+    let (model, profile) = (format!("{CPU} opus-4.7"), format!("{PROFILE} fast"));
+    let (ctx, bar, mark, tokens, spend) = ("ctx 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
+    let (cache, trimmed) = (format!("{DB} 92%"), "✂ 23k");
+    let steps = [
+        ("all", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale  update 0.5.0")),
+        ("update", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale")),
+        ("trimmed", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  stale")),
+    ];
+    assert_eq!(at(200), steps[0].1);
+    for pair in steps.windows(2) {
+        let (before, (name, after)) = (&pair[0].1, &pair[1]);
+        assert_eq!(&at(cells(before)), before, "before {name}");
+        assert_eq!(&at(cells(before) - 1), after, "{name}");
+    }
+}
+
+#[test] // K§11 item 46: verbose row 1 removes the update first, then mode; row 2 never holds it
+fn update_segment_is_removed_first_for_width_verbose_row_1() {
+    let d = updated(width_all());
+    let at = |d: &HudData, w: usize| -> Vec<String> {
+        strip(&render(d, &renv(V, IconSet::Nerd, ColorMode::Ansi256, w as u16))).split('\n').map(str::to_string).collect()
+    };
+    let (work, tree) = (format!("{BRANCH} main"), format!("{TREE} hud-work"));
+    let (model, profile) = (format!("{CPU} opus-4.7"), format!("{PROFILE} fast"));
+    let h1 = format!("▌▌▌ {LOGO}");
+    let row1 = [
+        ("all", format!("{h1}  {work} {tree} ↑1   {model} · high   {profile}   local   update 0.5.0 — run zygo update")),
+        ("update", format!("{h1}  {work} {tree} ↑1   {model} · high   {profile}   local")),
+        ("mode", format!("{h1}  {work} {tree} ↑1   {model} · high   {profile}")),
+    ];
+    assert_eq!(at(&d, 200)[0], row1[0].1);
+    for pair in row1.windows(2) {
+        let (before, (name, after)) = (&pair[0].1, &pair[1]);
+        for w in [cells(before), cells(before) - 1] {
+            // Row 2 is the row of the data without the update at each width.
+            assert_eq!(at(&d, w)[1], at(&width_all(), w)[1], "row 2 at {w}");
+        }
+        assert_eq!(&at(&d, cells(before))[0], before, "before {name}");
+        assert_eq!(&at(&d, cells(before) - 1)[0], after, "{name}");
+    }
+}
+
+#[test] // K§6.7, H-C6: the version text is escaped and not cut
+fn update_segment_escapes_a_control_character() {
+    let raw = "1.0.0\u{1b}[31m\n\u{202e}x";
+    let escaped = "1.0.0\\u{1b}[31m\\n\\u{202e}x";
+    let d = HudData { update: Some(raw.into()), ..op13() };
+    let compact = render(&d, &text_env(C));
+    assert!(compact.ends_with(&format!("  update {escaped}")), "{compact:?}");
+    assert!(!compact.contains('\x1b') && !compact.contains('\n') && !compact.contains('\u{202e}'), "{compact:?}");
+    let verbose = render(&d, &text_env(V));
+    assert_eq!(verbose.matches('\n').count(), 1, "{verbose:?}");
+    assert!(verbose.contains(&format!("update {escaped} — run zygo update\n")), "{verbose:?}");
+    let colored = render(&d, &nerd(C));
+    assert!(colored.ends_with(&format!("\x1b[33mupdate {escaped}\x1b[0m")), "{colored:?}");
+}
+
+#[test] // the golden files do not change: with no update each render is the golden render
+fn update_segment_none_keeps_every_golden_render() {
+    let v = fixture_json("fixture");
+    let d = HudData { update: None, ..data(&v) };
+    let mut seen = 0;
+    for (style, style_name) in [(C, "compact"), (V, "verbose")] {
+        for (font, icons_name) in [("1", "nerd"), ("0", "plain")] {
+            for (no_color, color_name) in [("", "color"), ("1", "nocolor")] {
+                let env = env_of(&v, &[("ZYGO_NERD_FONT", font), ("NO_COLOR", no_color)]);
+                let name = format!("{style_name}-{icons_name}-{color_name}");
+                assert_eq!(render(&d, &renv_from(&env, style)), golden(&name), "{name}");
+                seen += 1;
+            }
+        }
+    }
+    assert_eq!(seen, 8);
+}
+
+#[test] // a local segment: `stale` does not dim it, `ended` does not drop it; no icon, so the plain set is the same
+fn update_segment_is_local_stale_does_not_dim_it_and_ended_keeps_it() {
+    // The cells of the word `update`: the six cells from the first `u` that a `p` follows.
+    let word = |s: &str| -> Vec<(usize, usize, char, Sty)> {
+        let g = grid(s);
+        let at = g.windows(2).position(|w| w[0].2 == 'u' && w[1].2 == 'p').unwrap_or_else(|| panic!("no `update` in {s:?}"));
+        g[at..at + 6].to_vec()
+    };
+    let stale = render(&updated(stale_case()), &nerd(C));
+    let cells_of = word(&stale);
+    assert_eq!(cells_of.iter().map(|c| c.2).collect::<String>(), "update");
+    assert!(cells_of.iter().all(|c| c.3 == (0, Some(33))), "{cells_of:?}");
+    let ended = render(&HudData { outcome: Outcome::Ended, status: None, ..updated(op13()) }, &nerd(C));
+    assert!(ended.ends_with("\x1b[31mended\x1b[0m  \x1b[33mupdate 0.5.0\x1b[0m"), "{ended:?}");
+    for style in [C, V] {
+        let plain = render(&updated(op13()), &renv(style, IconSet::Plain, ColorMode::Off, 200));
+        let nerd_text = render(&updated(op13()), &text_env(style));
+        let tail = |s: &str| s.split('\n').next().unwrap().rsplit("   ").next().unwrap().rsplit("  ").next().unwrap().to_string();
+        assert_eq!(tail(&plain), tail(&nerd_text), "{style:?}");
+        assert!(plain.split('\n').next().unwrap().contains("update 0.5.0"), "{plain:?}");
+    }
 }

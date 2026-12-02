@@ -209,7 +209,7 @@ impl Fx {
         let mut all: Vec<(String, String)> = vec![("ZYGO_TEST_NOW".into(), now.to_string())];
         all.extend(vars.iter().map(|(k, v)| (k.to_string(), v.to_string())));
         let env = move |key: &str| all.iter().rev().find(|(k, _)| k == key).map(|(_, v)| OsString::from(v));
-        collect(stdin, &self.dir, &self.paths(), &env, Instant::now() + bound)
+        collect(stdin, &self.dir, &self.paths(), &env, Instant::now() + bound, &newer)
     }
 
     fn cache(&self) -> Value {
@@ -1340,4 +1340,126 @@ fn hud_dump_seam_writes_the_stdin_keys_and_the_environment() {
             "TERM_PROGRAM": null, "COLUMNS": "90",
         })
     );
+}
+
+// ---- UP-3: segment 16 data (K§6.5.5, K§6.7; K§11 item 45) ----
+
+/// The compare of these tests, not of the crate: each text split at `.` into `u64` parts; `false` when either does
+/// not parse, else `latest > running`. `zygo-hooks` has no compare of its own: `collect` takes the caller's.
+fn newer(latest: &str, running: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(str::parse::<u64>).collect::<Result<Vec<_>, _>>().ok();
+    match (parts(latest), parts(running)) {
+        (Some(l), Some(r)) => l > r,
+        _ => false,
+    }
+}
+
+/// The view of `Fx::new` with `zygo_version` `0.4.5`, and `<tmp>/cache/update.json` with `body` (none for `None`).
+fn update_fx(body: Option<&[u8]>) -> Fx {
+    let fx = Fx::new();
+    let sd = SessionDir::new(fx.dir.clone());
+    SessionView { session: "S1".into(), profile: Some("fast".into()), zygo_version: Some("0.4.5".into()), ..Default::default() }.save(&sd).unwrap();
+    write_update(&fx, body);
+    fx
+}
+
+fn write_update(fx: &Fx, body: Option<&[u8]>) {
+    if let Some(body) = body {
+        let cache = fx.paths().cache_dir;
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("update.json"), body).unwrap();
+    }
+}
+
+/// One `collect` of the plain directory with the compare `cmp`.
+fn collect_with(fx: &Fx, cmp: &dyn Fn(&str, &str) -> bool) -> HudData {
+    let env = |key: &str| (key == "ZYGO_TEST_NOW").then(|| OsString::from(T.to_string()));
+    let stdin = Box::new(Cursor::new(fx.stdin(&fx.plain).to_string().into_bytes()));
+    collect(stdin, &fx.dir, &fx.paths(), &env, Instant::now() + FAR, cmp)
+}
+
+/// A JSON object with `latest` `9.9.9`, padded with spaces to 5120 bytes.
+fn large_update() -> Vec<u8> {
+    let mut body = br#"{"latest":"9.9.9""#.to_vec();
+    body.resize(5119, b' ');
+    body.push(b'}');
+    body
+}
+
+#[test] // K§11 item 45: `latest` newer than the version of the view is pending
+fn update_segment_data_a_newer_latest_is_pending() {
+    let fx = update_fx(Some(br#"{"latest":"0.5.0"}"#));
+    let d = fx.run(&[], T);
+    assert_eq!(d.update.as_deref(), Some("0.5.0"));
+    assert!(text(&d, C).ends_with("  update 0.5.0"), "{}", text(&d, C));
+}
+
+#[test] // K§11 item 45: no segment for an equal, an older or a skipped version
+fn update_segment_data_equal_older_or_skipped_is_none() {
+    for body in [r#"{"latest":"0.4.5"}"#, r#"{"latest":"0.4.1"}"#, r#"{"latest":"0.5.0","skip":"0.5.0"}"#] {
+        let d = update_fx(Some(body.as_bytes())).run(&[], T);
+        assert_eq!(d.update, None, "{body}");
+        assert!(!text(&d, C).contains("update"), "{body}");
+    }
+}
+
+#[test] // K§11 item 45: no segment for a view with no version, nor without `update.json`
+fn update_segment_data_a_view_without_a_version_is_none() {
+    let fx = Fx::new();
+    write_update(&fx, Some(br#"{"latest":"9.9.9"}"#));
+    assert_eq!(fx.run(&[], T).update, None);
+    assert_eq!(update_fx(None).run(&[], T).update, None);
+}
+
+#[test] // K§11 item 45: no segment for a file of 5 KiB, text that is not JSON, or JSON that is not an object
+fn update_segment_data_a_large_or_not_json_file_is_none() {
+    let large = large_update();
+    assert_eq!(large.len(), 5120);
+    for body in [large.as_slice(), b"not json", br#"["latest","9.9.9"]"#] {
+        assert_eq!(update_fx(Some(body)).run(&[], T).update, None, "{}", String::from_utf8_lossy(&body[..20.min(body.len())]));
+    }
+}
+
+#[test] // the Acceptance: the compare comes from the caller; `zygo-hooks` has none of its own
+fn update_segment_data_the_compare_comes_from_the_caller() {
+    let fx = update_fx(Some(br#"{"latest":"0.4.5"}"#));
+    assert_eq!(collect_with(&fx, &|_, _| true).update.as_deref(), Some("0.4.5"));
+    let fx = update_fx(Some(br#"{"latest":"9.9.9"}"#));
+    assert_eq!(collect_with(&fx, &|_, _| false).update, None);
+    let calls = Mutex::new(Vec::new());
+    let record = |l: &str, r: &str| {
+        calls.lock().unwrap().push((l.to_string(), r.to_string()));
+        false
+    };
+    collect_with(&fx, &record);
+    assert_eq!(*calls.lock().unwrap(), vec![("9.9.9".to_string(), "0.4.5".to_string())]);
+}
+
+/// The case variable of `update_child`: `large` or `text`.
+const UPDATE_CASE: &str = "ZYGO_TEST_UPDATE_CASE";
+
+#[test] // K§11 item 45 "with no error output": the stderr of a process that reads a bad file is empty
+fn update_segment_data_writes_no_error_output() {
+    let exe = std::env::current_exe().unwrap();
+    for case in ["large", "text"] {
+        let out = Command::new(&exe)
+            .args(["--exact", "update_child", "--ignored", "--nocapture", "--test-threads=1"])
+            .env(UPDATE_CASE, case)
+            .output()
+            .unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{case}: {stdout}{stderr}");
+        assert!(stdout.contains("update=None\n"), "{case}: {stdout}");
+        assert_eq!(stderr, "", "{case}");
+    }
+}
+
+/// The child of `update_segment_data_writes_no_error_output`: one `collect` of a bad `update.json`, then the marker.
+#[test]
+#[ignore = "a child process of update_segment_data_writes_no_error_output; it runs only with ZYGO_TEST_UPDATE_CASE"]
+fn update_child() {
+    let Some(case) = std::env::var_os(UPDATE_CASE) else { return };
+    let body = if case == "large" { large_update() } else { b"not json".to_vec() };
+    let d = update_fx(Some(&body)).run(&[], T);
+    println!("update={:?}", d.update);
 }
