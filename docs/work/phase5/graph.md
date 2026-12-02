@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | DONE | judgment | P5-43; #371, 0d72ecd2; Acceptance 0 failed; loadout_slice 9 and 3, slice_key_ 7 |
 | HC-8 | Three tool-name sites read `module::tools`; descriptor fact `ClientSpec.mcp_tool` and `tools::SERVER` | HC-7 | DONE | judgment | P5-29; #370, 60649d83; Acceptance 0 failed |
 | UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | DONE | judgment | P5-31; #372, 31c2fb1d; Acceptance update_check 10 passed, update 20 passed, 0 failed |
 | UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | DONE | judgment | P5-31; #373, 0c776013; Acceptance 13 update_segment_ and 3 view_versions_ passed, 0 failed |
@@ -301,9 +300,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-17 | Guard registry: `GUARDS`, `Guard::ALL`, the chain of `guard_tool` walks `order::GUARDS`; `store_on` removed | FM-3 | DONE | judgment | P5-21; kept c48efaba; Acceptance scoped: guard_table 11, guards 77, policy 6, lead_edit 39, module_boundary 15, client_boundary 28 passed; full run not in budget |
 | OC-5 | V2 plugin, part 1: form, the call to zygo, session kind, tool hooks with the lead rule, session text, compaction | EN-4, WS-4, OC-4 | DONE | judgment | P5-35; kept 285ccae6; Acceptance oc2_plugin 34 passed, then after review fix opencode oc2_plugin 29 passed, plugin_text 1 passed, conformance_tree 1 passed |
 | FM-5 | `build_with` lists the tools through the gate and `TOOLS`; `with_host`, `build_from` | FM-4 | DONE | judgment | P5-12; kept 56399de9; Acceptance scoped: tool_build 9, tool_table 7, mail_tools 21, module_tools 2, mcp_server 43, tools_list_golden 3, work_verdict 18, readbacks 8, client_tools 1, lib 6, zygo mcp_stdio 4 passed |
-| OC-6 | V2 plugin, part 2: the workspace member (main session, turn set, hold, signals, tool events, mail line) | EN-3, OC-5 | IN-PROGRESS | judgment | P5-35; .worktrees/phase5/OC-6; phase-5--OC-6 |
+| OC-6 | V2 plugin, part 2: the workspace member (main session, turn set, hold, signals, tool events, mail line) | EN-3, OC-5 | DONE | judgment | P5-35; kept a3fb2148; Acceptance target-level command 1 97 passed, premise oc2_ 5 passed, hooks 3 passed (D51 t) |
 | SL-1 | Segment registry: `SegDecl`, the four order lists, the table `SEGMENTS`, 22 line 1 entries; no output change | UP-4, FM-3 | IN-PROGRESS | judgment | P5-1; .worktrees/phase5/SL-1; phase-5--SL-1 |
 | FM-2 | The four sites with a hand-written list of toggle keys read the registry: `features_ok`, the two `profile_features`, the view write of the launcher | FM-1, UP-4 | IN-PROGRESS | implementation | P5-11, P5-19; .worktrees/phase5/FM-2; phase-5--FM-2 |
+| OC-7 | The one command path rule, `--standalone`, and the launch refusals | UP-4, OC-6 | IN-PROGRESS | judgment | P5-34; .worktrees/phase5/OC-7; phase-5--OC-7 |
 | UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | DONE | implementation | P5-31; kept 8ced37f2; Acceptance target-level A1 12 passed, A2 passed (D52 n) |
 
 ## Log
