@@ -1,12 +1,12 @@
-//! The module data registry (host contract design HC§6.2): the ids, toggles and declarations of the seven descriptors
+//! The module data registry (host contract design HC§6.2): the ids, toggles and declarations of the eight descriptors
 //! against the tables of rules 2 and 4, the order lists against the declarations, and the faults of `spec_faults`
 //! (rule 5).
 
 use std::time::Duration;
 
 use zygo_core::module::{
-    declared, order, owner, spec_faults, tools, Clients, Contribution, Gate, HookDecl, Listed, Module, ModuleSpec, Need, Toggle, ToggleKey, ToolDecl,
-    VerbDecl, ViewUse,
+    declared, gate_of, order, owner, spec_faults, tools, Clients, Contribution, Gate, HookDecl, Listed, Module, ModuleSpec, Need, Toggle, ToggleKey,
+    ToolDecl, VerbDecl, ViewUse,
 };
 use zygo_core::overrides::Overrides;
 use zygo_core::registry::{table_faults, Words};
@@ -66,7 +66,7 @@ fn hook(name: &str) -> HookDecl {
 #[test]
 fn module_ids_toggles_and_flags_match_rule_2() {
     // HC§6.2 rule 2: (id, (key, default, profile, view, session)).
-    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 7] = [
+    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 8] = [
         ("base", None),
         ("results", Some(("results", true, true, ViewUse::Replaces, true))),
         ("work_units", Some(("work_units", true, true, ViewUse::Replaces, true))),
@@ -74,8 +74,9 @@ fn module_ids_toggles_and_flags_match_rule_2() {
         ("workspace_tool", Some(("workspace_tool", false, false, ViewUse::No, false))),
         ("mail", Some(("mail", true, false, ViewUse::Both, false))),
         ("statusline", None),
+        ("workspace", None),
     ];
-    assert_eq!(Module::COUNT, 7);
+    assert_eq!(Module::COUNT, 8);
     assert_eq!(Module::ALL.map(|m| m.as_str()), table.map(|(id, _)| id));
     for (id, row) in table {
         let want = match row {
@@ -111,43 +112,30 @@ fn module_view_use_matches_a_session_view_field() {
 
 #[test]
 fn module_id_text_debug_and_parse() {
-    let ids = ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline"];
+    let ids = ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "workspace"];
     assert_eq!(Module::ALL.map(|m| m.to_string()), ids);
-    assert_eq!(Module::ALL.map(|m| format!("{m:?}")), ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline"]);
+    assert_eq!(
+        Module::ALL.map(|m| format!("{m:?}")),
+        ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline", "Workspace"]
+    );
     for (i, id) in ids.iter().enumerate() {
         assert!(id.parse::<Module>().unwrap() == Module::ALL[i], "{id}");
     }
     assert_eq!(
         "x".parse::<Module>().unwrap_err().to_string(),
-        "unknown module `x` (base, results, work_units, compact_tool, workspace_tool, mail or statusline)"
+        "unknown module `x` (base, results, work_units, compact_tool, workspace_tool, mail, statusline or workspace)"
     );
 }
 
 #[test]
 fn module_declarations_match_rule_4() {
     // HC§6.2 rule 4: (id, tools, hooks, verbs).
-    let table: [(&str, &[&str], &[&str], &[&str]); 7] = [
+    let table: [(&str, &[&str], &[&str], &[&str]); 8] = [
         (
             "base",
             &[],
-            &["token", "session-start", "role-guard", "prompt", "pre-compact", "guard", "workspace"],
-            &[
-                "help",
-                "status",
-                "usage",
-                "compact",
-                "redaction",
-                "guards",
-                "work",
-                "plugins",
-                "marketplace",
-                "profile",
-                "down",
-                "ls",
-                "workspace",
-                "decision",
-                "lead-edit",
-            ],
+            &["token", "session-start", "role-guard", "prompt", "pre-compact", "guard"],
+            &["help", "status", "usage", "compact", "redaction", "guards", "work", "plugins", "marketplace", "profile", "decision", "lead-edit"],
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
         ("work_units", &["work_begin", "work_verdict", "plan_status"], &["work"], &["units"]),
@@ -155,6 +143,7 @@ fn module_declarations_match_rule_4() {
         ("workspace_tool", &["workspace_down"], &[], &[]),
         ("mail", &["mail_send", "mail_read", "mail_list"], &[], &["mail"]),
         ("statusline", &[], &["statusline"], &["statusline"]),
+        ("workspace", &[], &["workspace"], &["down", "ls", "workspace"]),
     ];
     for (id, tools, hooks, verbs) in table {
         let s = m(id).spec();
@@ -285,7 +274,7 @@ fn module_declared_and_owner() {
             "mail_list",
         ]
     );
-    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline"]));
+    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "workspace"]));
     assert!(owner(Contribution::Verb, "units") == Some(m("work_units")));
     assert!(owner(Contribution::Hook, "units").is_none());
     assert!(owner(Contribution::Tool, "nothing").is_none());
@@ -334,6 +323,40 @@ fn module_statusline_owns_its_row() {
             assert!(owner(kind, name) == Some(m("statusline")), "owner of {kind:?} {name}");
             assert!(!kind_names(base, kind).contains(name), "base holds {kind:?} {name}");
         }
+    }
+}
+
+#[test] // FM§6.1 the row `workspace`, FM§13 item 32, FM-D16: the module `workspace` holds its row, and `base` and `mail` hold none of it
+fn module_workspace_owns_its_row() {
+    let s = m("workspace").spec();
+    assert_eq!(s.toggle, Toggle::Always, "workspace cannot be turned off (FM§6.3)");
+    let row: [(Contribution, &[&str]); 9] = [
+        (Contribution::Tool, &[]),
+        (Contribution::Hook, &["workspace"]),
+        (Contribution::Verb, &["down", "ls", "workspace"]),
+        (Contribution::Segment, &[]),
+        (Contribution::Sentence, &[]),
+        (Contribution::DoctorCheck, &["tmux", "workspace-files", "mail-twin"]),
+        (Contribution::ConfigCheck, &["limits-members", "mail", "loadouts"]),
+        (Contribution::Guard, &[]),
+        (Contribution::Metric, &[]),
+    ];
+    for (kind, want) in row {
+        assert_eq!(kind_names(s, kind), want, "{kind:?} of workspace");
+        for name in want {
+            assert!(owner(kind, name) == Some(m("workspace")), "owner of {kind:?} {name}");
+            for other in ["base", "mail"] {
+                assert!(!kind_names(m(other).spec(), kind).contains(name), "{other} holds {kind:?} {name}");
+            }
+        }
+    }
+    // HC§6.2 rule 4: the hook keeps `Need::Member`. FM-D16: the config check `mail` and the doctor check `mail-twin`
+    // have no gate of the toggle `mail` (no `also`, no need).
+    assert_gate("hook workspace", gate("workspace", "hook", "workspace"), true, &[Need::Member], Listed::WhenActive);
+    for (kind, name) in [(Contribution::ConfigCheck, "mail"), (Contribution::DoctorCheck, "mail-twin")] {
+        let (o, g) = gate_of(kind, name).unwrap();
+        assert!(o == m("workspace"), "gate_of owner of {kind:?} {name}");
+        assert_gate(&format!("{kind:?} {name}"), *g, true, &[], Listed::WhenActive);
     }
 }
 

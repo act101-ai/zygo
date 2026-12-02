@@ -1,5 +1,5 @@
-//! The module `base`: each contribution that no toggle turns off (HC§6.2 rules 2 and 4). A contribution that FM§6.1
-//! gives to `workspace` or `lead_edit` is here until those modules exist, with the gate of its table row.
+//! The module `base`: each contribution that no toggle turns off (HC§6.2 rules 2 and 4).
+//! A contribution that FM§6.1 gives to `lead_edit` is here until that module exists, with the gate of its table row.
 
 use std::time::Duration;
 
@@ -7,8 +7,6 @@ use super::{Decl, Gate, GuardDecl, HookDecl, ModuleSpec, Need, SentenceDecl, Tog
 
 /// The gate of the hook `role-guard` and of the guard `lead`: a lead only.
 const LEAD: Gate = Gate { needs: &[Need::Lead], ..OPEN };
-/// The gate of the hook `workspace`: a workspace member only.
-const MEMBER: Gate = Gate { needs: &[Need::Member], ..OPEN };
 
 /// A hook that reads stdin and has no deadline.
 const fn hook(name: &'static str, gate: Gate, capability: &'static str) -> HookDecl {
@@ -42,7 +40,6 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         HookDecl { deadline: Some(Duration::from_secs(5)), ..hook("prompt", OPEN, "A-23") },
         hook("pre-compact", OPEN, "A-18"),
         hook("guard", OPEN, "A-19"),
-        hook("workspace", MEMBER, "WA-2"),
     ],
     verbs: &[
         verb("help"),
@@ -55,9 +52,6 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         verb("plugins"),
         verb("marketplace"),
         verb("profile"),
-        verb("down"),
-        verb("ls"),
-        verb("workspace"),
         verb("decision"),
         // Lead quick-edit design L§6.11: in no other row of HC§6.2 rule 4.
         verb("lead-edit"),
@@ -67,24 +61,18 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
     doctor_checks: &[
         check("agents"),
         check("act-lite"),
-        check("tmux"),
         check("secret-store"),
         check("providers"),
         check("server"),
         check("plugins"),
         check("repo-policy"),
-        check("workspace-files"),
-        check("mail-twin"),
     ],
     config_checks: &[
         check("catalog"),
         check("server-token"),
         check("roles"),
-        check("limits-members"),
         check("limits-lead-edit"),
-        check("mail"),
         check("schema-rules"),
-        check("loadouts"),
         check("provider-flags"),
         check("redaction"),
     ],

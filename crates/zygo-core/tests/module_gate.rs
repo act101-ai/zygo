@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use zygo_core::module::{declared, Clients, Contribution, Gate, HostCtx, Listed, Module, Need, Toggle, Toggles, ViewUse};
+use zygo_core::module::{declared, owner, Clients, Contribution, Gate, HostCtx, Listed, Module, Need, Toggle, Toggles, ViewUse};
 use zygo_core::overrides::Overrides;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::{Agent, ClientSpec};
@@ -498,7 +498,8 @@ fn hostgate_listed_names_keeps_declared_order() {
     });
     let units_off = Src { config: ALL_ON.to_vec(), view: Some(SessionView { work_units: false, ..member_view(false) }), ..Default::default() };
     units_off.ctx(cc, true, |c| {
-        let want: Vec<&str> = declared(Contribution::Tool).into_iter().filter(|n| !n.starts_with("work_")).collect();
+        // Each tool of `work_units` leaves the list (`plan_status` too, SL-12).
+        let want: Vec<&str> = declared(Contribution::Tool).into_iter().filter(|n| owner(Contribution::Tool, n) != Some(m("work_units"))).collect();
         assert_eq!(c.listed_names(Contribution::Tool), want);
         let want: Vec<&str> = declared(Contribution::Hook).into_iter().filter(|n| *n != "work").collect();
         assert_eq!(c.listed_names(Contribution::Hook), want);
