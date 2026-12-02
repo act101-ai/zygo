@@ -114,9 +114,11 @@ fn tree_without_the_list_fails_on_the_exception_sites_only() {
     assert!(v.iter().all(|v| v.literal == "\"compact\""), "a violation that is not `\"compact\"`:\n{}", render(&v));
 
     // Each entry allows exactly one of the eleven literals: the list less that entry fails on one literal of its file.
+    // An entry can allow a literal only in its own file, so only the files that the list names are scanned here.
+    let listed: Vec<(String, String)> = files.iter().filter(|(p, _)| list.iter().any(|e| e.file == *p)).cloned().collect();
     for (i, e) in list.iter().enumerate() {
         let rest: Vec<Exception> = list.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, e)| e.clone()).collect();
-        let v = scan(&files, &rest);
+        let v = scan(&listed, &rest);
         assert!(v.len() == 1 && v[0].file == e.file, "the list less {} {:?}:\n{}", e.file, e.item, render(&v));
     }
 }
@@ -129,7 +131,15 @@ fn registered_names_are_the_tools_and_their_model_visible_forms() {
     for n in [tools::COMPACT, tools::WORK_BEGIN, tools::WORK_VERDICT, "mcp__zygo__work_begin", "zygo_work_begin"] {
         assert!(names.contains(n), "{n:?} is not a registered name: {names:?}");
     }
-    assert_eq!(names.len(), declared(Contribution::Tool).len() * (1 + Agent::ALL.len()));
+    // Each declared name and, for each client, its model-visible form are in the set. Two clients with the same form
+    // give one name, so the size of the set is not checked.
+    let declared = declared(Contribution::Tool);
+    let mut want: BTreeSet<String> = declared.iter().map(|t| t.to_string()).collect();
+    for a in Agent::ALL {
+        want.extend(declared.iter().map(|t| (a.spec().mcp_tool)(tools::SERVER, t)));
+    }
+    let missing: Vec<&String> = want.iter().filter(|n| !names.contains(*n)).collect();
+    assert!(missing.is_empty(), "not registered: {missing:?}");
 }
 
 #[test]
