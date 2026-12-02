@@ -91,6 +91,9 @@ fn style_forced_value_forms_are_forced_and_false_is_not() {
     }
     assert!(!forced_of(&fx, "f1", "force-for-plugin: false"));
     assert!(!forced_of(&fx, "f2", "force-for-plugin: FALSE"));
+    // A quoted `false` is `false`, and a quoted key gives the same value.
+    assert!(!forced_of(&fx, "f3", "force-for-plugin: \"false\""));
+    assert!(!forced_of(&fx, "f4", "'force-for-plugin': 'false'"));
 }
 
 #[test]
