@@ -773,10 +773,12 @@ const WIRING: &[Wire] = &[
 const TOOL_CALLS_AFTER: &str = "guard";
 
 /// The declared hooks that a settings key calls, not a `hooks` entry: `apiKeyHelper` and `statusLine` (FM§6.6).
+/// Only the table test reads it; `settings` writes the two keys itself (D47 (f)).
 #[cfg_attr(not(test), allow(dead_code))]
 const OWN_KEY: &[&str] = &["token", "statusline"];
 
 /// The declared hooks that Claude Code does not call, with the reason (FM§6.6); none.
+/// Only the table test reads it (D47 (f)).
 #[cfg_attr(not(test), allow(dead_code))]
 const NOT_CALLED: &[(&str, &str)] = &[];
 
@@ -991,6 +993,33 @@ mod tests {
         assert_eq!(entries(&lead, "SessionStart"), [(None, "Z hook session-start".to_string())]);
         for h in [&member, &lead] {
             assert_eq!(entries(h, "SubagentStart")[0], (None, "Z hook session-start".to_string()));
+        }
+    }
+
+    /// The `workspace` rows are `When::Always` (FM§6.6): the gate of the hook decides them. A direct member gets each
+    /// of them; a launch that is not a member gets none.
+    #[test]
+    fn wiring_workspace_rows_follow_the_member_gate() {
+        let registry = registry_tools();
+        let rows: Vec<(&str, String)> = WIRING
+            .iter()
+            .filter(|w| w.hook == "workspace")
+            .map(|w| {
+                assert_eq!(w.when, When::Always, "{w:?}");
+                (w.event, format!("Z hook workspace {}", w.args))
+            })
+            .collect();
+        assert_eq!(rows.len(), 9, "{rows:?}");
+        let mut direct = view("member");
+        if let Some(ws) = direct.workspace.as_mut() {
+            ws.member.direct = true;
+        }
+        for (v, want) in [(direct, true), (view("lead"), false)] {
+            let h = wired(&v, &registry);
+            for (event, command) in &rows {
+                let has = entries(&h, event).iter().any(|(_, c)| c == command);
+                assert_eq!(has, want, "{event} {command} (member: {want})");
+            }
         }
     }
 }

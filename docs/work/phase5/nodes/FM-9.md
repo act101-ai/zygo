@@ -19,3 +19,11 @@ Parent: `e7c91a20e5a0f1d8363f7fdf622e2526b8d6b046`. Decision: D47 (a) to (i).
 6. Acceptance, format, test-edit check.
 
 Line corrections (the code of the parent is the authority, HC-C1): the contract cites `hooks` at `mod.rs:504-568`; at the parent it is at `:505-572`. The entry form at `:506-512` is at `:507-513`; the tool-bound entries at `:525-526` are at `:529-530`; the key of an event with no entry at `:542-547` is at `:546-551`; `statusLine` at `:581` is at `:585`; `apiKeyHelper` is at `:607`. The FM§6.6 table lists the events in another order (it starts with `PreToolUse`); `WIRING` keeps the key order of the code (Stop, StopFailure, SessionEnd, PostToolUseFailure, SubagentStop, PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart, PreCompact), D47 (c). The entries of the table and of the code are the same.
+
+## Review round 1
+
+0 High, 0 Medium, 3 Low. One new commit.
+
+- L1: `wiring_source_names_no_tool` makes the refused identifiers from `declared(Contribution::Tool)` in upper case, not from a fixed list. Revert proof: a planted `const MAIL_SEND` in `mod.rs` fails the test (`names tools: ["MAIL_SEND"]`).
+- L2: the 9 `workspace` rows stay `When::Always` (FM§6.6). New unit test `wiring_workspace_rows_follow_the_member_gate`: a direct member gets each of the 9 entries, a launch that is not a member gets none. Revert proof: the gate of the hook `workspace` with `Need::PaneMember` (scratch edit of `crates/zygo-core/src/module/base.rs`) fails the test (`Stop Z hook workspace --event stop (member: true)`).
+- L3: `OWN_KEY` and `NOT_CALLED` keep the `cfg_attr`; each has one doc line that cites D47 (f).

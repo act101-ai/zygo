@@ -18,20 +18,20 @@ use zygo_core::Agent;
 fn wiring_source_names_no_tool() {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/client/claude_code/mod.rs");
     let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let words: Vec<&str> = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).collect();
     let mut found = vec![];
     for name in declared(Contribution::Tool) {
         if text.contains(&format!("\"{name}\"")) {
             found.push(format!("\"{name}\""));
         }
+        // The constant of a tool name has the name in upper case (`work_begin`: `WORK_BEGIN`).
+        let ident = name.to_ascii_uppercase();
+        if words.contains(&ident.as_str()) {
+            found.push(ident);
+        }
     }
     if text.contains("mcp__") {
         found.push("mcp__".into());
-    }
-    let words: Vec<&str> = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).collect();
-    for ident in ["WORK_BEGIN", "WORK_VERDICT", "COMPACT"] {
-        if words.contains(&ident) {
-            found.push(ident.into());
-        }
     }
     assert!(found.is_empty(), "{} names tools: {found:?}", p.display());
 }
