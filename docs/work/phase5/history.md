@@ -50,6 +50,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-6 | The Responses parse of `compact` reads the constant of the registry | HC-8 | DONE | mechanical | P5-13; #378, c38c42cc; Acceptance 684 passed, 0 failed |
 | FM-3 | Declaration types and declarations of each kind in `zygo_core::module`: `ToolDecl`, `HookCall`, `VerbDecl`, `SentenceDecl`, `GuardDecl`, `HookDecl.capability`, four order lists, `gate_of`, `tool_decl` | HC-8, FM-1 | DONE | judgment | P5-10, P5-16, P5-17, P5-18, P5-20, P5-21; #380, cacb3d63; Acceptance 5575 passed |
 | FM-12 | `Verb.now`: the `now:` text of `zygo help` comes from the verb row, with the toggle read through `Toggles` | HC-4, LQ-2, FM-1 | DONE | implementation | P5-17, P5-28; #381, f5e40344; Acceptance 822 passed, 0 failed |
+| OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | DONE | judgment | P5-37; #382, d47c8189; Acceptance 25 oc2_preflight passed, 0 failed |
 
 ## Log
 
