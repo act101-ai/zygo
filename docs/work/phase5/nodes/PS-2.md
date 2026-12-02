@@ -55,3 +55,6 @@ Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARG
 | RP3 `opencode/mod.rs:358`: `output-styles/` added to `used`; `cargo test --locked -p zygo-launch --test output_style no_style_file_` | did not fail: 1 passed (`used` only reads; the adapter writes only `bin/` and `scripts/` to `plugin-root`, `:496`); change undone | 4.4 s | 0.05 s |
 | RP3 rerun: `output-styles/` added to `used` (`:358`) and to the `plugin-root` write filter (`:496`); same command | fails as expected: `1.18.16: [… opencode/plugin-root/acme/output-styles/sub/f.md, …]`; change undone | 1.6 s | 0.07 s |
 | Test-edit check: `sh scripts/check-test-edits.sh ec2927a47070956fda42c567c9919b5b36e13625 docs/work/phase5/nodes/PS-2.md` | exit 1: the `check.rs` entry lacked `+0 x1` (`r.plugins[0]`); entry corrected as printed | 8.4 s | — |
+| Test-edit check, confirming run (same command) | exit 0, `check-test-edits: ok (399 units)` | 4.2 s | — |
+
+Not run green: the two quoted-`false` asserts added after RP1 (in `style_forced_value_forms_are_forced_and_false_is_not`) ran only against the RP1 change (red); no green run with the committed code (one run per command). By the rule in `style.rs`, both values read `false`, so the asserts hold.
