@@ -480,6 +480,16 @@ fn start_rule_outside_a_workspace() {
     assert!(!fx.paths().workspaces_dir().exists());
 }
 
+#[test] // auto-enlistment E§5.8: no phase segment for a direct member; the start still reads
+fn direct_member_has_no_phase() {
+    let fx = Fx::new();
+    let rec = serde_json::json!({ "zygo_session": SID, "first_started_at": 1_700_000_000u64, "direct": true });
+    fx.state(ID, serde_json::json!({ "version": 1, "phase": "down", "members": { PANE: rec } }).to_string().as_bytes());
+    assert_eq!(member_read(&fx.paths(), &member(SID, ID)), MemberRead { phase: None, start: Some(1_700_000_000) });
+    fx.state(ID, &with_record(serde_json::json!({ "zygo_session": SID, "direct": false })));
+    assert_eq!(member_read(&fx.paths(), &member(SID, ID)).phase.as_deref(), Some("up"));
+}
+
 #[test] // rule 5 needs `pending.zygo_session == session`: a `pending` of another session gives the own start (rule 6)
 fn start_rule_pending_of_another_session_gives_the_own_start() {
     let p = serde_json::json!({ "zygo_session": OTHER, "started_at": 1_750_000_000u64 });
