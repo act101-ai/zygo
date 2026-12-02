@@ -1135,9 +1135,9 @@ mod tests {
         let s = Settings::default();
         let hud = Hud::new(&d, &env, LINE_1, &s);
         let all = hud.fit(&[], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
-        assert!(all.contains("ws building") && all.contains("main") && all.contains("offline"), "{all:?}");
+        assert!(all.contains("▣ building") && all.contains("main") && all.contains("offline"), "{all:?}");
         let fitted = hud.fit(&["phase", "work", "marker"], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
-        assert!(fitted.contains("ws building"), "{fitted:?}");
+        assert!(fitted.contains("▣ building"), "{fitted:?}");
         assert!(fitted.contains("offline"), "{fitted:?}");
         assert!(!fitted.contains("main"), "{fitted:?}");
     }

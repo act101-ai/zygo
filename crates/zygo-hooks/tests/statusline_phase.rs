@@ -260,6 +260,7 @@ fn file_over_64_kib_gives_none() {
 const STRIPE: &str = "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m ";
 const LOGO: &str = "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}";
 const BRANCH: &str = "\u{e0a0}";
+const TMUX: &str = "\u{ebc8}";
 
 /// One `collect`: stdin `cwd` = `<tmp>/plain` (outside every repository), `ZYGO_WORK=branch:main`, no proxy.
 fn hud(fx: &Fx) -> HudData {
@@ -302,14 +303,14 @@ fn h14_36_member_session_shows_the_phase_after_the_logo() {
     assert_eq!(d.phase.as_deref(), Some("draining"));
 
     let compact = ansi(&d, 200);
-    assert_eq!(strip(&compact).find(&format!("▌▌▌ {LOGO} ws draining {BRANCH} main")), Some(0), "{compact:?}");
-    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31mws draining\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
+    assert_eq!(strip(&compact).find(&format!("▌▌▌ {LOGO} {TMUX} draining {BRANCH} main")), Some(0), "{compact:?}");
+    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31m{TMUX} draining\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
 
     // At every `COLUMNS`.
     for width in [200, 115, 100, 80, 60, 40, 30, 20] {
         let compact = ansi(&d, width);
-        assert!(strip(&compact).starts_with(&format!("▌▌▌ {LOGO} ws draining")), "{width}: {compact:?}");
-        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[31mws draining")), "{width}: {compact:?}");
+        assert!(strip(&compact).starts_with(&format!("▌▌▌ {LOGO} {TMUX} draining")), "{width}: {compact:?}");
+        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[31m{TMUX} draining")), "{width}: {compact:?}");
     }
 }
 
@@ -336,7 +337,7 @@ fn h14_36_phase_colors_and_hidden_cases() {
     assert_eq!(none.phase, None);
     let reference = ansi(&none, 200);
     assert!(strip(&reference).starts_with(&format!("▌▌▌ {LOGO} {BRANCH} main")), "{reference:?}");
-    assert!(!reference.contains("ws "));
+    assert!(!reference.contains(TMUX));
     let hidden = |label: &str| {
         let d = hud(&fx);
         assert_eq!(ansi(&d, 200), reference, "{label}");
@@ -562,7 +563,7 @@ fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
     assert_eq!(fx.read(), None);
     assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (None, Some("wt-en"), Some(1)));
     let line = strip(&ansi(&d, 200));
-    assert!(!line.contains("ws ") && line.contains("wt-en"), "{line}");
+    assert!(!line.contains(TMUX) && line.contains("wt-en"), "{line}");
     // The mail segment shows: the line with no unread count is another line.
     assert_ne!(line, strip(&ansi(&HudData { unread: None, ..d.clone() }, 200)), "{line}");
 
@@ -573,5 +574,5 @@ fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
     assert_eq!(fx.read().as_deref(), Some("draining"));
     assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (Some("draining"), Some("wt-en"), Some(1)));
     let line = strip(&ansi(&d, 200));
-    assert!(line.contains("ws draining") && line.contains("wt-en"), "{line}");
+    assert!(line.contains(&format!("{TMUX} draining")) && line.contains("wt-en"), "{line}");
 }

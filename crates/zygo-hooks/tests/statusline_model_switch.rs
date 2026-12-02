@@ -18,6 +18,7 @@ fn render(d: &HudData, env: &RenderEnv) -> String {
 }
 
 const CPU: &str = "\u{f4bc}";
+const CTX: &str = "\u{f035b}";
 const A: Option<Dialect> = Some(Dialect::Anthropic);
 
 fn model_row(id: &str, upstream: &str, dialect: Dialect, window: u64) -> ModelRow {
@@ -75,11 +76,11 @@ fn switch_in_passthrough_shows_the_stdin_model_and_its_catalog_window() {
     assert_eq!((s.context_window, s.threshold, s.effective_window, s.used_context), (Some(200_000), None, None, Some(150_000)));
     let c = hud(&s);
     assert!(
-        c.contains(&format!("{CPU} t-small")) && c.contains("ctx 150k/200k") && !c.contains("t-big") && !c.contains("T small") && !c.contains('⇣'),
+        c.contains(&format!("{CPU} t-small")) && c.contains(&format!("{CTX} 150k/200k")) && !c.contains("t-big") && !c.contains("T small") && !c.contains('⇣'),
         "{c}"
     );
     // 75 % of the window: 4 of 5 cells.
-    assert!(hud(&s).contains("ctx 150k/200k ▰▰▰▰▱"), "{}", hud(&s));
+    assert!(hud(&s).contains(&format!("{CTX} 150k/200k ▰▰▰▰▱")), "{}", hud(&s));
 }
 
 #[test]
@@ -120,7 +121,7 @@ fn stdin_id_not_in_the_catalog_shows_with_no_window() {
     assert_eq!(s.model.as_deref(), Some("claude-t-new"));
     assert_eq!((s.context_window, s.threshold, s.effective_window), (None, None, None));
     let c = hud(&s);
-    assert!(c.contains(&format!("{CPU} t-new")) && c.contains("ctx 150k/-"), "{c}");
+    assert!(c.contains(&format!("{CPU} t-new")) && c.contains(&format!("{CTX} 150k/-")), "{c}");
 }
 
 #[test]
@@ -141,7 +142,7 @@ fn passthrough_before_the_first_request_shows_the_stdin_model() {
     assert!(!hud(&before).contains(CPU));
     let s = follow_stdin_model(before, &stdin(json!({ "model": { "id": "claude-t-small" } })), A, catalog);
     assert_eq!((s.model.as_deref(), s.context_window), (Some("claude-t-small"), Some(200_000)));
-    assert!(hud(&s).contains("ctx -/200k"));
+    assert!(hud(&s).contains(&format!("{CTX} -/200k")));
 }
 
 #[test]
@@ -169,7 +170,7 @@ fn catalog_row_is_matched_by_upstream_model_on_the_dialect() {
     let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &up, A, catalog);
     assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("t-alias"), Some(400_000), None));
     let c = hud(&s);
-    assert!(c.contains(&format!("{CPU} t-alias")) && c.contains("ctx 150k/400k") && !c.contains("alias-up"), "{c}");
+    assert!(c.contains(&format!("{CPU} t-alias")) && c.contains(&format!("{CTX} 150k/400k")) && !c.contains("alias-up"), "{c}");
     // The row is matched only on the client's dialect.
     let chat = stdin(json!({ "model": { "id": "claude-t-chat" } }));
     let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &chat, A, catalog);
@@ -262,7 +263,7 @@ fn long_ids_with_the_same_served_cut_take_the_catalog_path() {
     let before = SessionStatus { context_window: Some(400_000), ..served(Some(&one[..MODEL_NAME_MAX]["claude-".len()..]), Some(true)) };
     let s = follow_stdin_model(before.clone(), &stdin(json!({ "model": { "id": two } })), A, cat);
     assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("t-long-two"), Some(300_000), None));
-    assert!(hud(&s).contains("ctx 150k/300k"));
+    assert!(hud(&s).contains(&format!("{CTX} 150k/300k")));
     // Known limit (AU10): when both long ids are row ids, the proxy stores the same cut name for both, so the hook
     // sees no switch; the old window stays until the next status fetch.
     let both = || Some(Catalog(vec![model_row(&one, &one, Dialect::Anthropic, 400_000), model_row(&two, &two, Dialect::Anthropic, 300_000)]));
@@ -294,7 +295,7 @@ fn window_comes_from_the_id_row_when_its_upstream_name_differs() {
     let a = Catalog(vec![model_row("claude-x", "claude-x-20261001", Dialect::Anthropic, 400_000)]);
     let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &stdin(json!({ "model": { "id": "claude-x" } })), A, || Some(a));
     assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("claude-x"), Some(400_000), None));
-    assert!(hud(&s).contains("ctx 150k/400k"));
+    assert!(hud(&s).contains(&format!("{CTX} 150k/400k")));
 }
 
 #[test]
@@ -303,7 +304,7 @@ fn window_comes_from_the_id_row_when_it_is_on_another_dialect_only() {
     let a2 = Catalog(vec![model_row("claude-y", "anthropic/claude-y", Dialect::Openai, 300_000)]);
     let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &stdin(json!({ "model": { "id": "claude-y" } })), A, || Some(a2));
     assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("claude-y"), Some(300_000), None));
-    assert!(hud(&s).contains("ctx 150k/300k"));
+    assert!(hud(&s).contains(&format!("{CTX} 150k/300k")));
 }
 
 #[test]
