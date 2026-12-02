@@ -96,6 +96,25 @@ fn style_forced_value_forms_are_forced_and_false_is_not() {
     assert!(!forced_of(&fx, "f4", "'force-for-plugin': 'false'"));
 }
 
+// D89, review round 1 (M1 to M3): the forced check errs toward not delivering.
+#[test]
+fn style_forced_check_errs_toward_not_delivering() {
+    let fx = Fx::new();
+    // M1: a frontmatter with no closing `---` line.
+    let e = put(&fx, "open", &[("output-styles/s.md", "---\nforce-for-plugin: true\nBe forced.\n")]);
+    assert_eq!(styles(&fx.path("store"), &e), vec![style("s", "output-styles/s.md", true)]);
+    // M2: a double-quoted key with escapes.
+    assert!(forced_of(&fx, "esc1", "\"force\\x2dfor\\x2dplugin\": true"));
+    assert!(forced_of(&fx, "esc2", "\"force-for-plugin\": true"));
+    // M3: only `false`, with at most one pair of enclosing quotes, in any case, is not forced.
+    for (i, v) in ["fa lse", "fal\"se\"", "'fal''se'"].iter().enumerate() {
+        assert!(forced_of(&fx, &format!("m{i}"), &format!("force-for-plugin: {v}")), "{v}");
+    }
+    for (i, v) in ["false", "\"false\"", "'False'"].iter().enumerate() {
+        assert!(!forced_of(&fx, &format!("n{i}"), &format!("force-for-plugin: {v}")), "{v}");
+    }
+}
+
 #[test]
 fn style_forced_key_forms_are_forced() {
     let fx = Fx::new();

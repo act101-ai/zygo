@@ -23,22 +23,37 @@ pub struct Style {
     pub forced: bool,
 }
 
-/// PS§5: a frontmatter line that, in lower case with each `-`, `_`, quote and whitespace character removed, holds
-/// `forceforplugin`, and whose part after the first `:` is not `false`. A line with no `:` is forced.
+/// PS§5, D89 (errs toward not delivering): a frontmatter line is forced when, in lower case with each `-`, `_`,
+/// quote and whitespace character removed, it holds `forceforplugin`, or when its key (the part before the first `:`)
+/// is quoted and holds a `\` (an escaped key). Such a line is not forced only when its value (the part after the
+/// first `:`), trimmed and with at most one pair of enclosing matching quotes removed, is `false` in any case. A line
+/// with no `:` is forced.
 fn forced_line(line: &str) -> bool {
     let flat: String = line.chars().filter(|c| !matches!(c, '-' | '_' | '"' | '\'') && !c.is_whitespace()).flat_map(char::to_lowercase).collect();
-    if !flat.contains("forceforplugin") {
+    let Some((key, value)) = line.split_once(':') else { return flat.contains("forceforplugin") };
+    let key = key.trim();
+    let escaped = key.starts_with(['"', '\'']) && key.contains('\\');
+    if !flat.contains("forceforplugin") && !escaped {
         return false;
     }
-    match flat.split_once(':') {
-        Some((_, value)) => value != "false",
-        None => true,
-    }
+    let v = value.trim();
+    let b = v.as_bytes();
+    let v = if b.len() >= 2 && (b[0] == b'"' || b[0] == b'\'') && b[b.len() - 1] == b[0] { &v[1..v.len() - 1] } else { v };
+    !v.eq_ignore_ascii_case("false")
 }
 
-/// The file has a frontmatter line that forces its style.
+/// The file has a frontmatter line that forces its style. A file whose first line is `---` with no closing `---`
+/// line has each of its other lines tested (D89, M1).
 fn forced(text: &str) -> bool {
-    frontmatter_lines(text).is_some_and(|lines| lines.iter().any(|l| forced_line(l)))
+    let body = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let mut lines = body.lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return false;
+    }
+    match frontmatter_lines(text) {
+        Some(fm) => fm.iter().any(|l| forced_line(l)),
+        None => lines.any(forced_line),
+    }
 }
 
 /// The style name of a file: a frontmatter `name` of one line that is not empty, else the last path segment
