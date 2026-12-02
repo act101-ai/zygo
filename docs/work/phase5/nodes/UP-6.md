@@ -10,9 +10,28 @@
 ## Plan
 Parent: b2426f296794a658cb3f5b9e1c796cd329338b78
 
-Plan `UP-6-plan.md`, lead decision D76. PU2 result: not run (D11 row in `docs/live-checks.md`, default applied). The live run ended with a harness error in run zygo-2; the node allows no third run. `## Test logic edits` has no entry: no fixture is written for `not run` (plan §6).
+Plan `UP-6-plan.md`, lead decision D76 and its amendment (v) (one more live run). PU2 result: verified (run 3; the PU2 row of `docs/premises.md`, evidence `fixtures/opencode/update/`); `announces_own_updates: true`, `release_source: none` (npm `opencode-ai` 1.19.6 is below the pin; OpenCode 2.4.3 asks `opencode.ai`). Runs 1 and 2 ended with named defects of `run-PU2.sh` (version text; the "Connect an integration" dialog, now closed with Escape before each typed prompt).
 
 ## Test logic edits
+
+- fixture fixtures/opencode/update/alone-1-connect.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/alone-1-dns.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/alone-1-log.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/control-1-connect.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/control-1-dns.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/control-1-log.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/control-1-screen.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/control-2-connect.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/control-2-dns.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/control-2-log.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/summary.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/zygo-1-connect.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/zygo-1-dns.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/zygo-1-log.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/zygo-1-screen.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/zygo-2-connect.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/zygo-2-dns.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
+- fixture fixtures/opencode/update/zygo-2-log.txt — new capture of the PU2 run (`scripts/premises/run-PU2.sh`, 2026-12-02; Files line)
 
 ## Test runs
 
@@ -20,6 +39,7 @@ Plan `UP-6-plan.md`, lead decision D76. PU2 result: not run (D11 row in `docs/li
 |---|---|---|---|
 | Live run L1, attempt 1: `sh scripts/premises/run-PU2.sh` (mock upstream, temporary `HOME`, dummy key, loopback-only namespace) | exit 4, `PU2 not run: no OpenCode 2.x binary (opencode v2.4.3)`: a harness defect (OpenCode 2.x prints `opencode v<version>`; the script read the first word) | 1.9 s | — |
 | Live run L1, attempt 2 (named harness failure: version text; fixed) | exit 1: zygo-1 had its request; in zygo-2 the typed prompt went into OpenCode's "Connect an integration" dialog, no request with `tracer-pu2` in 2 tries; control and alone runs did not start. Seen in zygo-1 and zygo-2: `opencode.ai:443`, `github.com:443` `CONNECT`s, log line `update check failed` | 2 min 17 s | — |
+| Live run 3 (D76 v; the Escape fix in place), same command, output to a file | exit 0, `PU2 verified (OpenCode 2.4.3): announces_own_updates true; release_source none`. Release host `opencode.ai` in zygo-1, zygo-2, alone-1, in no control run; `github.com` only under zygo; no DNS query; log `update check failed` in zygo-1, zygo-2, alone-1, `update check skipped reason=policy-disabled` in control-1, control-2. 18 fixture files; privacy grep: no line | 1 min 4 s | — |
 | T1 `sh scripts/premises/lib_test.sh` | 203 ok, 0 failed (R1, R3, R4 at 15; R6; V1-V7) | 41.7 s | one script; no case waits 10 s (no per-case timer) |
 | T2 `sh scripts/accept/UP-6.sh`, before the record | exit 1, `UP-6: expected exactly one PU2 record, found 0` | 1.1 s | — |
 | T2 `sh scripts/accept/UP-6.sh`, after the record | exit 0, `UP-6: ok` | 0.8 s | — |

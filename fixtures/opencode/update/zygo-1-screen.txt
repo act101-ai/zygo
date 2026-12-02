@@ -1,0 +1,50 @@
+   ok                            +
+
+  ┃                                                                                                                                                             ok
+  ┃  tracer-pu2 go
+  ┃                                                                                                                                                             Context
+                                                                                                                                                                11 tokens
+     ok                                                                                                                                                         0% used
+
+     Build · lead · 99ms · 125.0 tok/s                                                                                                                          MCP
+                                                                                                                                                                • zygo                      Connected
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · lead zygo
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /repo:master                                                                  11 (0%)  ctrl+p commands    /…/zygo-te…/pu2/PU2/zygo-1/repo:master
+

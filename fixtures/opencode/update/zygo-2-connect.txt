@@ -1,0 +1,2 @@
+github.com:443 refused
+opencode.ai:443 refused
