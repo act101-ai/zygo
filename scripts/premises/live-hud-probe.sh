@@ -23,11 +23,30 @@
 #   HOME; OpenCode sends no model request there.
 # - The traps end the private tmux server (and so Claude Code in it), the pseudo-terminal session and the
 #   background processes, and remove the scratch tree.
+#
+# The form `sh scripts/premises/live-hud-probe.sh --only SL-PS1` (node SL-15; status line design SL§11 PS1)
+# runs only the part SL-PS1: does Claude Code count each of the line 2 glyphs U+25B6, U+2716, U+25B7 and
+# U+25C6 (and the plain mark U+2666) as 1 cell, and show it? It needs claude only (no opencode) and prints
+# one line, LIVE SL-PS1 verified|failed|not-run (agent <version>): <text>; on verified or failed it writes
+# fixtures/claude-code/hud/prb-1-sl-ps1.json and no other fixture. What it does to the machine:
+# - Claude Code runs once as `claude --settings <run file>` (no zygo) in the same private tmux server
+#   (200 x 50), with `env -i`, a temporary HOME (CLAUDE_CONFIG_DIR and XDG_* under it; onboarding done,
+#   the run repository trusted), the mock upstream of lib.sh on 127.0.0.1 (ANTHROPIC_BASE_URL) and the
+#   dummy key built at run time, DISABLE_AUTOUPDATER=1. No stored login, no real HOME, no settings file
+#   of the user is read or written; no request leaves the machine. No prompt is typed.
+# - Bounds: 60 s for the session start, 10 s for each phase change, 10 s for the session end.
 
 for t in tmux python3 jq; do command -v "$t" >/dev/null || { echo "live: $t is not on PATH"; exit 1; }; done
-[ $# -eq 0 ] || { echo "usage: sh scripts/premises/live-hud-probe.sh"; exit 1; }
+PRB_ONLY=""
+if [ $# -eq 2 ] && [ "$1" = --only ] && [ "$2" = SL-PS1 ]; then
+  PRB_ONLY=SL-PS1
+elif [ $# -ne 0 ]; then
+  echo "usage: sh scripts/premises/live-hud-probe.sh [--only SL-PS1]"; exit 1
+fi
 PRB_CC_DIR=${CLAUDE_CONFIG_DIR:-}
 unset TMUX TMUX_PANE
+# The SL-PS1 form needs claude only: the runner's own (unexported) N2_AGENTS, read by lib.sh.
+[ -z "$PRB_ONLY" ] || N2_AGENTS=claude
 . "$(dirname "$0")/lib.sh"
 . "$PREMISES_DIR/live.sh"
 live_traps
@@ -56,7 +75,16 @@ trap 'prb_end 130' INT
 trap 'prb_end 141' PIPE
 trap 'prb_end 143' TERM
 
-pinned_agents
+if [ -z "$PRB_ONLY" ]; then
+  pinned_agents
+else
+  # The Claude Code version only, with an empty environment and HOME = the scratch dir (no login read).
+  v=$(env -i PATH="$TOOL_PATH" HOME="$N2_SCRATCH" "$CLAUDE_BIN" --version 2>/dev/null || true)
+  LIVE_CC_VER=$(agent_ver "$v")
+  agent_ok "$LIVE_CC_VER" "$PIN_CC" || {
+    echo "live: claude is $(agent_show "$v"); the minimum is $PIN_CC (docs/premises.md); put a version at or above it first on PATH"; exit 1; }
+  LIVE_VER=$LIVE_CC_VER
+fi
 TMUX_VER=$(command tmux -V | sed 's/^tmux //')
 ver_ge "$(printf '%s' "$TMUX_VER" | sed 's/[^0-9.].*$//')" 3.2 || { echo "live: tmux is $TMUX_VER; the minimum is 3.2"; exit 1; }
 case "$HOME$PRB_CC_DIR$TOOL_PATH$N2_SCRATCH$PREMISES_DIR" in
@@ -72,17 +100,6 @@ TRUST_YES="Yes, I trust"                                                        
 PY="$PREMISES_DIR/hud_probe.py"
 PYTHON=$(command -v python3)
 hp() { python3 -I "$PY" "$@"; }
-
-live_run probe
-P=$RUN
-T="$P/tmux"
-Q="$P/pty"
-mkdir -p "$T/log" "$Q/log" "$P/fx" "$P/oc"
-hp settings "$PYTHON" "$PY" "$T" 2 "$T/settings.json"
-hp settings "$PYTHON" "$PY" "$Q" 2 "$Q/settings.json"
-printf 'verbose\n' >"$T/phase"
-printf 'verbose\n' >"$Q/phase"
-: >"$P/lines.txt"
 
 # line <id> <word> <text>: the LIVE line (live.sh result), also kept for the results fixture; a parenthesis
 # of the text becomes a bracket (round 2, B3).
@@ -144,6 +161,76 @@ phase() { printf '%s\n' "$1" >"$T/phase.tmp" && mv "$T/phase.tmp" "$T/phase"; }
 cap() { hp capture "$PRB_SOCK" t "$T" "$1" "$2" "$3" || true; }
 # note <text>: a line on stderr; the run goes on.
 note() { echo "live-hud-probe: $*" >&2; }
+
+# ---- the form --only SL-PS1 (node SL-15): the line 2 glyphs, on the mock upstream, temporary HOME ----
+if [ "$PRB_ONLY" = SL-PS1 ]; then
+  live_run ps1
+  P=$RUN
+  T="$P/t"
+  mkdir -p "$T/log" "$P/out"
+  : >"$P/lines.txt"
+  printf 'verbose\n' >"$T/phase"
+  hp settings "$PYTHON" "$PY" "$T" 2 "$T/settings.json"
+  tmux_own w
+  tmux new-session -d -s w -x 40 -y 5 "sleep 60"
+  hp widths "$PRB_SOCK" w "$P/tw.json" ps1
+  tmux kill-session -t "=w" 2>/dev/null || true
+  start_mock
+  EXTRA_ENV="LANG=C.UTF-8 DISABLE_AUTOUPDATER=1"
+  tmux_claude ps1 --settings "$T/settings.json"
+  PS1_WHY=""
+  if prb_wait ps1 "$LOGO"; then
+    for x in A E F G H I; do
+      phase "wide$x"
+      wait_until 10 shows ps1 "P|wide$x probe" || note "no wide$x rows within 10 s"
+      sleep 1
+      hp capture "$PRB_SOCK" ps1 "$T" "wide$x" 1 0 || true
+    done
+  else
+    PS1_WHY=$PRB_WHY
+  fi
+  prb_stop ps1
+  stop_mock
+  hp ps1 "$T" 200 "$P/tw.json" >"$P/ps1.json" || echo '{}' >"$P/ps1.json"
+  s() { jq -r "$1" "$P/ps1.json" 2>/dev/null || echo "-"; }
+  W=$(s '.word // "none"')
+  G=$(s '(.glyphs // {}) | to_entries | map(.key + " " + .value.code + " " + (if .value.observed
+        then ((.value.cells // "-" | tostring) + " cell, " + (if .value.shown then "shown" else "not shown" end)
+              + ", " + (.value.diff // "-" | tostring) + " fewer ruler cells")
+        else "not observed: " + (.value.why // "") end)) | join("; ")')
+  B="the ASCII row shows ruler $(s '.base.ruler // "-"'), $(s '.base.class // "-"'); tmux $TMUX_VER cell widths $(s '(.glyphs // {}) | map(.tmux_width // "-" | tostring) | join(" ")')"
+  case "$W" in
+    verified) line SL-PS1 verified "$G; $B; mock upstream, temporary HOME" ;;
+    failed) line SL-PS1 failed "failed: $(s '.failed | join(" ")'); $G; $B; mock upstream, temporary HOME" ;;
+    *)
+      N=$PS1_WHY
+      [ -n "$N" ] || N="$(s '.not_observed // [] | join(" ")'): $G"
+      line SL-PS1 not-run "not observed: $N; mock upstream" ;;
+  esac
+  case "$W" in
+    verified | failed)
+      jq --arg date "$(date +%Y-%m-%d)" --arg cc "$LIVE_CC_VER" --arg tmux "$TMUX_VER" --arg os "$(uname -s)" \
+        '{result: del(.rows), rows: .rows, run: {date: $date, claude_code: $cc, tmux: $tmux, os: $os, pane: "200x50",
+          refresh_interval_s: 2, upstream: "mock", home: "temporary"}}' "$P/ps1.json" >"$P/sl-ps1.json"
+      scrub "$P/sl-ps1.json" >"$P/out/prb-1-sl-ps1.json"
+      # Only this file: the other prb-1-* fixtures belong to the full form.
+      rm -f "$FX/prb-1-sl-ps1.json"
+      cp "$P/out/prb-1-sl-ps1.json" "$FX/"
+      live_done "$FX" ;;
+  esac
+  exit 0
+fi
+
+live_run probe
+P=$RUN
+T="$P/tmux"
+Q="$P/pty"
+mkdir -p "$T/log" "$Q/log" "$P/fx" "$P/oc"
+hp settings "$PYTHON" "$PY" "$T" 2 "$T/settings.json"
+hp settings "$PYTHON" "$PY" "$Q" 2 "$Q/settings.json"
+printf 'verbose\n' >"$T/phase"
+printf 'verbose\n' >"$Q/phase"
+: >"$P/lines.txt"
 
 # ---- tmux's own cell widths of the probe glyphs (session w, no agent) ----
 tmux_own w

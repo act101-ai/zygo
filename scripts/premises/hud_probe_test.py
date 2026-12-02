@@ -71,12 +71,14 @@ def ev(d, rows):
 
 T = tempfile.mkdtemp()
 try:
-    # H1: the probe bytes equal the two printf commands of H§6.3.
+    # H1: the probe's COMPACT bytes equal the one printf command (line 1) of H§6.3. The verbose printf
+    # left H§6.3 with the verbose style (status line design SL§6.2); VERBOSE stays the probe's own
+    # PRB-1 bytes (node SL-15).
     text = open(os.path.join(REPO, "docs/specs/2026-11-21-statusline-hud-design.md"), encoding="utf-8").read()
     sec = text[text.index("### 6.3 Mockups"):text.index("### 6.4 Colors")]
     pf = re.findall(r"^printf '(.*)'$", sec, re.M)
     conv = [p.replace("\\e", E).replace("\\n", "\n").replace("%%", "%") for p in pf]
-    check("H1 VERBOSE and COMPACT equal the H§6.3 printf bytes", len(conv) == 2 and conv[0] == hp.VERBOSE and conv[1] == hp.COMPACT,
+    check("H1 COMPACT equals the H§6.3 printf bytes", len(conv) == 1 and conv[0] == hp.COMPACT,
           f"{len(conv)} printf lines")
 
     # H2: verbose phase: output bytes, stdin logged, env kept and omitted, no terminal.
@@ -355,6 +357,69 @@ elif a[:2] == ["debug", "config"]:
     sj = json.load(open(os.path.join(T, "s.json")))
     check("H14 settings", sj == {"statusLine": {"type": "command", "refreshInterval": 2,
                                                 "command": f"'/usr/bin/python3' -I '{PROBE}' statusline '/tmp/run/t'"}}, str(sj))
+
+    # SL-PS1 (status line SL§11 PS1): the four glyphs of line 2 (phases E-H) and the plain mark (I).
+    PS1 = {"E": "▶", "F": "✖", "G": "▷", "H": "◆", "I": "♦"}
+
+    def guarded(name, fn):
+        try:
+            fn()
+        except Exception as ex:   # a missing analyzer part is a failed check, not a stop of the tests
+            check(name, False, f"{type(ex).__name__}: {ex}")
+
+    # H21: the wide rows of phases E-I: <X>| + 10 glyphs + the 300-cell ruler.
+    def h21():
+        d = rundir()
+        ok = True
+        for x, g in PS1.items():
+            setphase(d, "wide" + x)
+            o = probe("statusline", d, input=b"{}", timeout=10).stdout.decode().split("\n")
+            ok = ok and len(o) == 3 and o[0] == f"P|wide{x} probe" and o[1] == f"{x}|{g * 10}{hp.RULER}" and o[2] == ""
+        check("H21 SL-PS1 wide rows E-I", ok)
+
+    def ps1_run(rows):
+        d = rundir()
+        cap(d, "wideA", [f"x\n  P|wideA probe\n{row('A')}\n  ? for shortcuts\n"])
+        for x, r in rows.items():
+            cap(d, "wide" + x, [f"x\n  P|wide{x} probe\n{r}\n  ? for shortcuts\n"])
+        return hp.an_ps1(d, W, {x: 1 for x in PS1})
+
+    # H22: each glyph counted as 1 cell and shown: verified, cells 1; word verified.
+    def h22():
+        a = ps1_run({x: row(x) for x in PS1})
+        gl = a["glyphs"]
+        check("H22 SL-PS1 four glyphs and ♦ at 1 cell: verified",
+              set(gl) == set(PS1.values()) and all(gl[g]["verdict"] == "verified" and gl[g]["cells"] == 1
+                                                   and gl[g]["shown"] is True and gl[g]["tmux_width"] == 1 for g in gl)
+              and a["word"] == "verified" and a["failed"] == [], json.dumps(a, ensure_ascii=False))
+
+    # H23: ✖ counted as 2 cells: failed for ✖ only (diff 20); the others verified; word failed.
+    def h23():
+        rows = {x: row(x) for x in PS1}
+        rows["F"] = row("F", 2)
+        a = ps1_run(rows)
+        gl = a["glyphs"]
+        check("H23 SL-PS1 a 2-cell glyph fails that glyph only",
+              gl["✖"]["verdict"] == "failed" and gl["✖"]["diff"] == 20 and gl["✖"]["cells"] == 2
+              and all(gl[g]["verdict"] == "verified" for g in ("▶", "▷", "◆", "♦"))
+              and a["word"] == "failed" and a["failed"] == ["✖"], json.dumps(a, ensure_ascii=False))
+
+    # H24: no H| row: ◆ not observed, word not-run; an H| row with other glyphs: ◆ failed, not shown.
+    def h24():
+        rows = {x: row(x) for x in PS1 if x != "H"}
+        a = ps1_run(rows)
+        rows["H"] = f"  H|{'?' * 10}{hp.RULER[:W - 4 - 2 - 10 - 1]}…"
+        b = ps1_run(rows)
+        check("H24 SL-PS1 not observed gives not-run; replaced glyphs give failed",
+              a["glyphs"]["◆"]["verdict"] == "none" and a["glyphs"]["◆"]["observed"] is False and a["word"] == "not-run"
+              and b["glyphs"]["◆"]["verdict"] == "failed" and b["glyphs"]["◆"]["shown"] is False
+              and b["word"] == "failed" and b["failed"] == ["◆"],
+              f"{json.dumps(a, ensure_ascii=False)} {json.dumps(b, ensure_ascii=False)}")
+
+    guarded("H21 SL-PS1 wide rows E-I", h21)
+    guarded("H22 SL-PS1 four glyphs and ♦ at 1 cell: verified", h22)
+    guarded("H23 SL-PS1 a 2-cell glyph fails that glyph only", h23)
+    guarded("H24 SL-PS1 not observed gives not-run; replaced glyphs give failed", h24)
 finally:
     subprocess.run(["rm", "-rf", T])
 
