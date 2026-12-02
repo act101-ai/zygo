@@ -150,6 +150,14 @@ fn attached_value<'a>(agent: Agent, flag: Option<&ArgFlag>, letter: char, rest: 
     (agent.spec().cluster_value)(flag.map(|f| f.arity), letter, rest)
 }
 
+/// Whether the client's walk (`ClientSpec::subcommand`) reads `after` as its subcommand and not as the value of the
+/// flag `token` (OC-12 review L1; OpenCode 2.4.3, oc-parse P7: a name of `SUBCOMMANDS` after a flag that is not in
+/// `ROOT_VALUE_FLAGS`). The filter then gives `after` to no flag; it is the removed positional. A client without
+/// subcommands gives `false`.
+fn yields_to_subcommand(agent: Agent, token: &str, after: Option<&str>) -> bool {
+    after.is_some_and(|w| (agent.spec().subcommand)(&[token.to_string(), w.to_string()]).is_some_and(|(at, _)| at == 1))
+}
+
 fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
     let table = agent.spec().arg_flags;
     let mut out = Walk::default();
@@ -178,7 +186,8 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
             };
             let Some(flag) = lookup(table, name) else {
                 out.kept.push(token.clone());
-                if (agent.spec().unlisted_takes_value)(token, args.get(next).map(String::as_str)) {
+                let after = args.get(next).map(String::as_str);
+                if (agent.spec().unlisted_takes_value)(token, after) && !yields_to_subcommand(agent, token, after) {
                     out.kept.push(args[next].clone());
                     next += 1;
                 }
@@ -189,7 +198,15 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
             // OpenCode boolean takes `true` or `false`), so the filter and the client's walk read one value.
             let bool_value =
                 flag.arity == Arity::None && attached.is_none() && (agent.spec().unlisted_takes_value)(token, args.get(next).map(String::as_str));
-            let read = if bool_value { ArgFlag { arity: Arity::Required, ..*flag } } else { *flag };
+            // OC-12 review L1: a subcommand word is not the value of a flag that is not a root value flag
+            let yields = attached.is_none() && yields_to_subcommand(agent, token, args.get(next).map(String::as_str));
+            let read = if bool_value {
+                ArgFlag { arity: Arity::Required, ..*flag }
+            } else if yields {
+                ArgFlag { arity: Arity::None, ..*flag }
+            } else {
+                *flag
+            };
             let outcome = settle(&read, attached, args, &mut next, base);
             out.occurrences.push(occurrence(flag, attached, &args[start..next], token_at..next));
             match (outcome.flag_kept, &outcome.attached) {
@@ -232,7 +249,14 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
                 let value = attached.map(|(_, v)| v);
                 let start = next;
                 // only the last letter takes the next tokens
-                let outcome = if rest.is_empty() { settle(flag, value, args, &mut next, base) } else { settle(flag, value, &[], &mut 0, base) };
+                // (OC-12 review L1: and not a subcommand word, unless the letter is a root value flag)
+                let outcome = if !rest.is_empty() {
+                    settle(flag, value, &[], &mut 0, base)
+                } else if yields_to_subcommand(agent, token, args.get(next).map(String::as_str)) {
+                    settle(&ArgFlag { arity: Arity::None, ..*flag }, value, args, &mut next, base)
+                } else {
+                    settle(flag, value, args, &mut next, base)
+                };
                 out.occurrences.push(occurrence(flag, value, &args[start..next], token_at..next));
                 if outcome.flag_kept {
                     shape.push(letter);
@@ -251,6 +275,7 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
             let mut taken: Vec<String> = vec![];
             if let Some(letter) = last_unlisted.filter(|_| !ended)
                 && (agent.spec().unlisted_takes_value)(&format!("-{letter}"), args.get(next).map(String::as_str))
+                && !yields_to_subcommand(agent, token, args.get(next).map(String::as_str))
             {
                 taken.push(args[next].clone());
                 next += 1;

@@ -1093,6 +1093,23 @@ fn filter_and_opencode_subcommand_share_one_value_rule() {
         assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "serve"])), None, "{f} X serve: X is the directory");
         assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "serve"])), Some((1, "serve")), "{f} serve");
     }
+    // OC-12 review L1 (oc-parse P7): a name of SUBCOMMANDS after an unknown flag or a flag that is not a root value
+    // flag is not that flag's value: the walk gives the subcommand, the filter removes it as the positional
+    let o = "opencode".parse::<Agent>().unwrap();
+    for f in ["--pure", "--agent", "-x", "-m"] {
+        for w in ["run", "service"] {
+            assert_eq!(oc(&[f, w]).kept, s(&[f]), "{f} {w}: the flag keeps no value");
+            assert_eq!(removable(o, &s(&[f, w])), s(&[w]), "{f} {w}: the subcommand is removed");
+            assert_eq!(subcommand(o, &s(&[f, w])), Some((1, w)), "{f} {w}");
+        }
+    }
+    // a root value flag takes the word in both
+    assert_eq!(oc(&["--log-level", "run"]).kept, s(&["--log-level", "run"]), "--log-level run");
+    assert_eq!(subcommand(o, &s(&["--log-level", "run"])), None, "--log-level run");
+    // the resume of a saved `--pure run hi` is a TUI resume: no `run` is kept
+    let kept = oc(&["--pure", "run", "hi"]).kept;
+    assert_eq!(kept, s(&["--pure"]), "--pure run hi");
+    assert_eq!(zygo_workspace::args::session_args_at(o, &kept), 0, "--pure run hi: TUI resume");
 }
 
 #[test] // FIX-31 D2, AU30: the table is complete for 2.1.331; Claude Code stops at a flag it does not register
