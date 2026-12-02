@@ -49,12 +49,13 @@ fn kebab(variant: &str) -> String {
     out
 }
 
-/// The body of `pub fn run()` in `src/cmd/mod.rs`: the dispatch of the command line.
+/// The body of `pub fn run()` in `src/cmd/mod.rs`: the dispatch of the command line, without its comment lines (the
+/// lines that start with `//` after trim).
 fn dispatch_source() -> String {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/cmd/mod.rs")).unwrap();
     let start = src.find("\npub fn run() -> i32 {\n").expect("pub fn run() in src/cmd/mod.rs");
     let len = src[start + 1..].find("\n}\n").expect("the end of pub fn run()");
-    src[start + 1..start + 1 + len].to_string()
+    src[start + 1..start + 1 + len].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
 }
 
 /// Each `Cmd` variant that the dispatch names, as its subcommand name, in source order, once.
@@ -81,4 +82,25 @@ fn verbtable_dispatch_has_an_arm_only_for_a_non_verb_and_the_four_own_shell_path
     for verb in OWN_SHELL_PATH {
         assert!(commands.iter().any(|c| c == verb), "the verb {verb} has no arm of its own: {commands:?}");
     }
+}
+
+#[test] // FM§6.7: no other path to a verb in the dispatch (a name compare, a glob of `Cmd`)
+fn verbtable_dispatch_names_no_verb_other_than_the_four_own_shell_paths() {
+    let body = dispatch_source();
+    let named: Vec<&str> = rows().into_iter().filter(|v| !OWN_SHELL_PATH.contains(v) && body.contains(&format!("\"{v}\""))).collect();
+    assert_eq!(named, Vec::<&str>::new(), "verb names as string literals in the dispatch of src/cmd/mod.rs");
+    for glob in ["use Cmd::", "Cmd::*"] {
+        assert!(!body.contains(glob), "the dispatch of src/cmd/mod.rs contains `{glob}`");
+    }
+}
+
+#[test] // FM§6.7: each command that is not a verb has an arm, so that it never reaches `run_verb` (`unknown verb`)
+fn verbtable_each_command_that_is_not_a_verb_has_an_arm() {
+    let verbs = rows();
+    let commands = dispatch_commands();
+    let cli = zygo::cmd::cli_command();
+    let not_verbs: Vec<&str> = cli.get_subcommands().map(|c| c.get_name()).filter(|n| !verbs.contains(n)).collect();
+    assert!(not_verbs.contains(&"claude"), "the subcommands were not found: {not_verbs:?}");
+    let missing: Vec<&str> = not_verbs.into_iter().filter(|n| !commands.iter().any(|c| c == n)).collect();
+    assert_eq!(missing, Vec::<&str>::new(), "commands that are not verbs with no arm in the dispatch of src/cmd/mod.rs");
 }

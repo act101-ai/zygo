@@ -552,10 +552,11 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
 }
 
 /// The commands that run no results sweep and no mail sweep at their start: hooks and `zygo mcp` (time-bounded; C6),
-/// `zygo ws` (AU71) and the sync child `zygo mail sync --background` (AU71; mail sync design S§17 row `cmd/mod.rs`).
+/// `zygo ws` (AU71), the sync child `zygo mail sync --background` (AU71; mail sync design S§17 row `cmd/mod.rs`) and
+/// the refused shell form `zygo lead-edit` (L§6.11: its handler refuses it, and it changes no file).
 fn skips_sweep(c: &Cmd) -> bool {
     match c {
-        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) => true,
+        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::LeadEdit { .. } => true,
         Cmd::Mail(mail::MailArgs { sub: Some(mail::MailCmd::Sync(s)) }) => s.background,
         _ => false,
     }
@@ -584,8 +585,8 @@ pub fn run() -> i32 {
         return code;
     }
     // §10.1 and its N71 note: results of ended sessions are swept at the next `zygo` command, except hooks,
-    // `zygo mcp` (time-bounded; C6), `zygo ws` and `zygo mail sync --background` (AU71; mail sync design S§17).
-    // I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
+    // `zygo mcp` (time-bounded; C6), `zygo ws`, `zygo mail sync --background` (AU71; mail sync design S§17) and the
+    // refused `zygo lead-edit` (L§6.11). I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
     if !skips_sweep(&cli.command) {
         let p = Paths::from_env();
         zygo_results::sweep(&p.cache_dir, &p.workspace_cache_dir(), SystemTime::now());
@@ -601,7 +602,8 @@ pub fn run() -> i32 {
     };
     // FM§6.7: an arm only for a command that is not a verb and for the verbs with a shell path of their own (`down`,
     // `ls`, `decision`; `mail` above). Each other verb is found by the name of the parsed subcommand; the shell form
-    // of `lead-edit` is refused in its handler (L§6.11).
+    // of `lead-edit` is refused in its handler (L§6.11), with no sweep before it (`skips_sweep`). A new command that
+    // is not a verb needs an arm here: the test `verb_table` names each one that has none.
     match &command {
         Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| client::claude_code::run(l)),
         Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| client::opencode::run(a)),
@@ -621,8 +623,7 @@ pub fn run() -> i32 {
         Cmd::Decision { args } => return decision::run(args),
         _ => {}
     }
-    // `Cmd` is required, so clap always gives a name; an empty one would be `unknown verb`, not a panic.
-    let verb = matches.subcommand_name().unwrap_or_default();
+    let verb = matches.subcommand_name().expect("clap requires a subcommand");
     let raw: Vec<String> = std::env::args().skip(2).collect();
     finish(run_verb(verb, raw, false))
 }
