@@ -77,6 +77,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | SL-3 | Settings path: the `statusline` object in user config, `view.json` and `overrides.json`; the key `line2` | OC-8 | DONE | judgment | P5-2; kept eb376990; Acceptance target-level C1-C15 and review round 1 runs passed (D63 s) |
 | SL-12 | MCP tool `plan_status` as a module contribution; the `status` event of the `work` hook; the Claude Code matcher | SL-11, FM-28, FM-5, FM-23, OC-8 | DONE | judgment | P5-7; kept 49f94562; Acceptance target-level C1-C16 and review round 1 run passed (D64 m) |
 | WS-6 | The cgroup check of a workspace with a slice: after the start, and at each `up` on a live session | WS-5 | DONE | judgment | P5-43; kept 5bdf1394; Acceptance target-level up_slice, down/up/mux and review round 1 runs passed (D65 h) |
+| FM-24 | Module `workspace`: hook, verbs, doctor checks and config checks leave `base` | SL-12 | DONE | implementation | P5-28; kept 3a1df515; Acceptance target-level C1-C11 and review round 1 run passed (D66 k) |
 
 ## Log
 
