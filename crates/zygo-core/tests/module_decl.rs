@@ -5,7 +5,7 @@
 
 use zygo_core::module::{
     declared, gate_of, order, owner, spec_faults, tool_decl, Clients, Contribution, Decl, Gate, GuardDecl, HookCall, HookDecl, Listed, Module,
-    ModuleSpec, Need, SentenceDecl, Toggle, ToolDecl, VerbDecl,
+    ModuleSpec, Need, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN,
 };
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::ClientSpec;
@@ -17,8 +17,6 @@ fn m(id: &str) -> Module {
 fn specs() -> Vec<&'static ModuleSpec> {
     Module::ALL.iter().map(|m| m.spec()).collect()
 }
-
-const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
 
 fn never(_: &ClientSpec) -> bool {
     false

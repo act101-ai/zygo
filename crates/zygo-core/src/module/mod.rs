@@ -486,7 +486,7 @@ pub enum ViewUse {
 }
 
 /// The open gate: each client, no need, no other module, listed when active.
-const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
+pub const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
 
 /// The tool names and the server name that code outside `crates/zygo-mcp/src/tools/` must name (HC§6.11).
 pub mod tools {
@@ -595,7 +595,8 @@ pub fn owner(kind: Contribution, name: &str) -> Option<Module> {
 }
 
 /// The module of `Module::ALL` that declares `name` of `kind`, and the gate of that declaration. `None` for a metric
-/// (it has no gate) and for a name that is not declared.
+/// (it has no gate) and for a name that is not declared. The gate is the gate of the declaration only: the module gate
+/// and the module toggle are not included (see `Module::spec().gate`).
 pub fn gate_of(kind: Contribution, name: &str) -> Option<(Module, &'static Gate)> {
     Module::ALL.into_iter().find_map(|m| gates(m.spec(), kind).into_iter().find(|(n, _)| *n == name).map(|(_, g)| (m, g)))
 }
