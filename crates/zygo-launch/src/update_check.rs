@@ -77,9 +77,13 @@ pub fn latest(http: &Http, base: &str) -> Result<(String, semver::Version), Stri
     parsed(text.trim()).ok_or_else(|| format!("bad VERSION from {url}"))
 }
 
-/// The latest release at `base`, or the reason of the failure. The request runs on its own thread, so the 2 s limit
-/// also covers the client set-up and the name lookup; the request has the same limit, so the thread ends by itself.
-fn latest_or_reason(base: String) -> Result<(String, semver::Version), String> {
+/// What one request gives: the latest release or the reason of the failure.
+type Found = Result<(String, semver::Version), String>;
+
+/// The latest release at `base`, or the reason of the failure; `None` when the request thread did not start (no GET
+/// was made). The request runs on its own thread, so the 2 s limit also covers the client set-up and the name lookup;
+/// the request has the same limit, so the thread ends by itself.
+fn latest_or_reason(base: String) -> Option<Found> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("update-check".into())
@@ -87,16 +91,22 @@ fn latest_or_reason(base: String) -> Result<(String, semver::Version), String> {
             let found = Http::new(CHECK_LIMIT, CHECK_LIMIT, Some(CHECK_LIMIT)).and_then(|h| latest(&h, &base));
             let _ = tx.send(found);
         })
-        .map_err(|e| format!("cannot start the request thread: {e}"))?;
-    match rx.recv_timeout(CHECK_LIMIT) {
+        .ok()?;
+    Some(answer(rx.recv_timeout(CHECK_LIMIT)))
+}
+
+/// The answer of the request thread, or the reason that there is none.
+fn answer(got: Result<Found, std::sync::mpsc::RecvTimeoutError>) -> Found {
+    match got {
         Ok(found) => found,
-        Err(_) => Err(format!("no answer in {} s", CHECK_LIMIT.as_secs())),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!("no answer in {} s", CHECK_LIMIT.as_secs())),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("the request thread ended with no answer".to_string()),
     }
 }
 
 /// The latest release at `base`, or `None` on any failure or when the 2 s limit ends first.
 pub fn check_latest(base: String) -> Option<(String, semver::Version)> {
-    latest_or_reason(base).ok()
+    latest_or_reason(base).and_then(Result::ok)
 }
 
 /// The release base URL. Under `test-hooks`, `ZYGO_RELEASE_BASE` (read through `env`) replaces it.
@@ -158,8 +168,14 @@ pub fn enabled(cfg_check: bool, env: &dyn Fn(&str) -> Option<OsString>) -> bool 
 /// One check at the time `now` (Unix seconds). `true`: one GET was made. No GET when `check.enabled` is false or the
 /// last check is less than 24 h before `now`; a check time after `now` (the clock went back) does not count. After
 /// the GET, `checked_at` is `now`, and `latest` is the found version; a failure keeps `latest` and gives one line
-/// `update check: failed: <reason>` to `check.log`.
+/// `update check: failed: <reason>` to `check.log`. When the request thread does not start, no GET is made and
+/// nothing is written.
 pub fn tick(check: &Check, now: u64) -> bool {
+    tick_with(check, now, &latest_or_reason)
+}
+
+/// [`tick`] with its request: `request` gives `None` when it made no GET.
+fn tick_with(check: &Check, now: u64, request: &dyn Fn(String) -> Option<Found>) -> bool {
     if !check.enabled {
         return false;
     }
@@ -167,7 +183,7 @@ pub fn tick(check: &Check, now: u64) -> bool {
     if state.checked_at.is_some_and(|t| t <= now && now - t < CHECK_EVERY) {
         return false;
     }
-    let found = latest_or_reason(check.release_base.clone());
+    let Some(found) = request(check.release_base.clone()) else { return false };
     let version = found.as_ref().ok().map(|(v, _)| v.clone());
     // A write that does not get the lock is silent: the next tick makes the GET again (D35).
     zygo_core::update_state::write_zygo(&check.cache_dir, &|z| {
@@ -191,16 +207,19 @@ pub fn spawn(check: Check) {
     start(check, &STARTED);
 }
 
-/// [`spawn`] with its flag. `true`: this call started the thread.
+/// [`spawn`] with its flag. `true`: this call started the thread and gave the caller its signal mask back. The thread
+/// is made while the caller blocks SIGINT, SIGQUIT, SIGTERM and SIGHUP, so it has them blocked from its first
+/// instruction: the launcher's signal handlers run on the other threads only (D35). When the signals cannot be
+/// blocked, no thread starts.
 fn start(check: Check, started: &AtomicBool) -> bool {
     if started.swap(true, Ordering::SeqCst) {
         return false;
     }
-    std::thread::Builder::new().name("update-tick".into()).spawn(move || run(&check)).is_ok()
+    let spawned = with_signals_blocked(move || std::thread::Builder::new().name("update-tick".into()).spawn(move || run(&check)).is_ok());
+    matches!(spawned, Some((true, true)))
 }
 
 fn run(check: &Check) {
-    block_signals();
     std::thread::sleep(FIRST_TICK);
     loop {
         if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
@@ -210,23 +229,35 @@ fn run(check: &Check) {
     }
 }
 
-/// The launcher's signal handlers run on the other threads only (D35).
+/// Runs `f` while the calling thread blocks SIGINT, SIGQUIT, SIGTERM and SIGHUP, then sets the caller's old mask
+/// again. `None`: the signals could not be blocked and `f` did not run. Else the value of `f` and `true` when the old
+/// mask was set again.
 #[cfg(unix)]
-fn block_signals() {
-    // SAFETY: `set` is a local, initialised by `sigemptyset` before any other use; `pthread_sigmask` changes only the
-    // mask of the calling thread.
-    unsafe {
+fn with_signals_blocked<T>(f: impl FnOnce() -> T) -> Option<(T, bool)> {
+    // SAFETY: `set` and `old` are locals; `set` is initialised by `sigemptyset` and `old` is written by the first
+    // `pthread_sigmask` before any read. `pthread_sigmask` changes only the mask of the calling thread.
+    let mut old: libc::sigset_t = unsafe { std::mem::zeroed() };
+    let blocked = unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
         for s in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP] {
             libc::sigaddset(&mut set, s);
         }
-        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut old) == 0
+    };
+    if !blocked {
+        return None;
     }
+    let out = f();
+    // SAFETY: `old` is the mask that the call above gave.
+    let restored = unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut()) } == 0;
+    Some((out, restored))
 }
 
 #[cfg(not(unix))]
-fn block_signals() {}
+fn with_signals_blocked<T>(f: impl FnOnce() -> T) -> Option<(T, bool)> {
+    Some((f(), true))
+}
 
 #[cfg(test)]
 mod tests {
@@ -297,6 +328,56 @@ mod tests {
         assert_eq!(CHECK_LIMIT, Duration::from_secs(2));
         assert_eq!(FIRST_TICK, Duration::from_secs(60));
         assert_eq!(TICK_EVERY, Duration::from_secs(3600));
+    }
+
+    /// A request thread that ends with no answer has its own reason; the 2 s limit has the other one.
+    #[test]
+    fn a_request_thread_with_no_answer_has_its_own_reason() {
+        use std::sync::mpsc::RecvTimeoutError;
+        assert_eq!(answer(Err(RecvTimeoutError::Disconnected)), Err("the request thread ended with no answer".to_string()));
+        assert_eq!(answer(Err(RecvTimeoutError::Timeout)), Err("no answer in 2 s".to_string()));
+        assert_eq!(answer(Ok(Err("x".to_string()))), Err("x".to_string()));
+    }
+
+    /// A request thread that does not start makes no GET: the tick gives `false`, writes nothing and logs nothing.
+    #[test]
+    fn a_tick_whose_request_thread_does_not_start_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let lines: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let sink = lines.clone();
+        let c = Check {
+            cache_dir: dir.path().to_path_buf(),
+            release_base: "http://127.0.0.1:1".to_string(),
+            enabled: true,
+            log: Arc::new(move |l: &str| sink.lock().unwrap().push(l.to_string())),
+        };
+        assert!(!tick_with(&c, 1_800_000_000, &|_| None));
+        assert!(!dir.path().join("update.json").exists());
+        assert!(lines.lock().unwrap().is_empty());
+    }
+
+    /// The tick thread is made with the four signals blocked, so it has them blocked; the caller gets its old mask
+    /// back.
+    #[cfg(unix)]
+    #[test]
+    fn the_tick_thread_has_the_signals_blocked_and_the_caller_keeps_its_mask() {
+        fn blocked_now() -> Vec<bool> {
+            // SAFETY: `cur` is a local that `pthread_sigmask` writes before it is read.
+            unsafe {
+                let mut cur: libc::sigset_t = std::mem::zeroed();
+                assert_eq!(libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &mut cur), 0);
+                [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP].iter().map(|s| libc::sigismember(&cur, *s) == 1).collect()
+            }
+        }
+        std::thread::spawn(|| {
+            assert_eq!(blocked_now(), vec![false; 4]);
+            let (inner, restored) = with_signals_blocked(|| std::thread::spawn(blocked_now).join().unwrap()).unwrap();
+            assert_eq!(inner, vec![true; 4]);
+            assert!(restored);
+            assert_eq!(blocked_now(), vec![false; 4]);
+        })
+        .join()
+        .unwrap();
     }
 
     /// One thread for the process: the second start with the same flag starts nothing. The check is off, so the
