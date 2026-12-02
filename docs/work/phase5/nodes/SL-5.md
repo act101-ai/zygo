@@ -8,3 +8,49 @@
 **Premises:** the default `line1` and the derived `drop` give today's line 1 for each width of `crates/zygo-hooks/tests/golden/width-all.json`: yes → done; a width differs → the layout code is wrong, not the golden: the node corrects the code and changes no stored value. The latch of SL-4 exists (SL-PS2 outcome "false"): the node keeps it with no change; it is about line 2 only. The executor cannot run `cargo test` → the default is that the node is not done.
 
 ## Plan
+Parent: cef0d23af7c1cca709327863e5df221e21991d9f
+
+Plan: `SL-5-plan.md` (lead scratch folder), with D70.
+
+## Test logic edits
+
+- literals crates/zygo-config/tests/config_layers.rs: +"[statusline]\n" x1, +"[statusline]\nline1 = [[\"model\", \"work\"], [\"git\"]]\ndrop = [\"tokens\", \"git\"]\n" x1, +"[statusline]\nline2 = \"no\"\ndrop = [\"phase\"]\nline1 = []\n" x1, +"\n" x1, +"drop = [\"update\", \"phase\"]" x1, +"drop" x1, +"git" x2, +"line1 = [[\"phase\"], [\"work\"], [\"modle\"]]" x1, +"line1 = [[\"work\", \"model\"], [\"model\"]]" x1, +"line1 = [[\"work\"], []]" x1, +"line1 = []" x1, +"line1" x1, +"model" x1, +"statusline.drop[0]: pinned; a pinned segment is never removed" x1, +"statusline.drop[1]: pinned; a pinned segment is never removed" x1, +"statusline.line1: expected at least one group" x2, +"statusline.line1[1]: empty group" x1, +"statusline.line1[1][0]: two times in the list" x1, +"statusline.line1[2][0]: unknown segment \"modle\"" x1, +"statusline.line2: expected a boolean" x1, +"tokens" x1, +"work" x1 — SL-5 layout_ tests of [statusline] line1 and drop (SL§6.3, SL-D6 rule 1; SL§13 item 11)
+- literals crates/zygo-core/tests/statusline_settings.rs: +"a\u{1b}b" x1, +"bar" x1, +"cache" x1, +"ctx" x4, +"drop" x6, +"drop[0]" x3, +"drop[1]" x2, +"drop[2]" x1, +"empty group" x1, +"expected a boolean" x1, +"expected a list of groups" x2, +"expected a list of segment ids" x2, +"expected a segment id" x2, +"expected at least one group" x2, +"git" x10, +"line1" x11, +"line1[0][0]" x1, +"line1[0][1]" x1, +"line1[1]" x2, +"line1[1][0]" x1, +"line1[2][0]" x1, +"line2" x3, +"marker" x2, +"mode" x2, +"model" x13, +"modle" x3, +"no" x1, +"phase" x2, +"pinned; a pinned segment is never removed" x2, +"profile" x1, +"runtime" x1, +"spend" x1, +"stale" x1, +"threshold" x1, +"tokens" x1, +"trimmed" x1, +"two times in the list" x2, +"unknown segment \"a\\u{1b}b\"" x1, +"unknown segment \"modle\"" x3, +"update" x4, +"work" x19, +"worktree" x1, +"{v}" x1, +7 x1 — SL-5 layout_ tests of check_line1, check_drop, read, layout, drop_order, over (SL§6.3, SL§6.5, SL-D6; SL§13 items 11, 11a)
+- literals crates/zygo-hooks/tests/statusline_render.rs: +"  " x1, +"  {CPU} opus-4.7 " x1, +" ↑1  " x1, +"bar" x7, +"building" x1, +"cache" x3, +"ctx" x7, +"drop" x2, +"fixture" x1, +"git" x2, +"hud-work" x1, +"layout-custom" x2, +"line1" x6, +"mail" x1, +"marker" x2, +"model" x5, +"modle" x1, +"name" x4, +"phase" x4, +"profile" x2, +"runtime" x2, +"spend" x3, +"stale" x2, +"statusline" x1, +"threshold" x4, +"tokens" x4, +"trimmed" x2, +"update" x3, +"work" x11, +"worktree" x5, +"{LOGO}  {BRANCH} main" x1, +"{LOGO} $3.41  {DB} 92%" x1, +"{LOGO} ctx 196k/1m {bar}  {BRANCH} main" x1, +"{LOGO} hud-work" x2, +"{LOGO} ws building  offline" x1, +"{LOGO} {BRANCH} main  ctx 196k/1m ▰▰▱▱▱ ⇣600k" x1, +"{LOGO} {BRANCH} main ↑1  ctx 196k/1m ▰▰▱▱▱ ⇣600k  ↑1.2m ↓48k" x1, +"{LOGO} {BRANCH} main ↑1  ctx 196k/1m ▰▰▱▱▱ ⇣600k" x1, +"{LOGO} {CPU} opus-4.7 {BRANCH} main" x1, +"{LOGO} {TREE} hud-work" x1, +"{LOGO} {bar}" x2, +"{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m \x1b[36m↑1  {PROFILE} fast\x1b[0m  ctx 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m" x1, +"{bad}" x2, +"{text}" x2, +"{w}" x2, +"↑1.2m" x1, +"▰▱▱▱▱" x1, +-1 x2, +1 x7, +20 x1, +200 x8, +r#"{"statusline":{"line1":[["work","git"],["ctx","bar","threshold"],["tokens"]]}}"# x1 — SL-5 layout_ tests of the line 1 layout and the golden layout-custom.ansi (SL§6.1 rule 6, SL§6.2, SL§6.3, SL§6.5; SL§13 items 8-11a)
+- literals crates/zygo-launch/tests/launcher.rs: +"[statusline]\nline1 = [[\"model\", \"work\"], [\"git\"]]\n" x1, +"[statusline]\nline2 = false\n{keys}\n" x1, +"drop = [\"update\", \"phase\"]" x1, +"git" x1, +"line1 = [[\"phase\"], [\"work\"], [\"modle\"]]" x1, +"line1 = [[\"work\", \"model\"], [\"model\"]]" x1, +"line1 = [[\"work\"], []]" x1, +"line1 = []" x1, +"line1" x1, +"line2" x1, +"model" x1, +"work" x1, +"zygo: [statusline] drop[1] ignored: pinned; a pinned segment is never removed" x1, +"zygo: [statusline] line1 ignored: expected at least one group" x1, +"zygo: [statusline] line1[1] ignored: empty group" x1, +"zygo: [statusline] line1[1][0] ignored: two times in the list" x1, +"zygo: [statusline] line1[2][0] ignored: unknown segment \"modle\"" x1, +"{err}" x1, +"{keys}" x2 — SL-5 layout_ tests of the view object and the launcher line (SL§6.5, SL-D6 rule 2; SL§13 item 11)
+- fixture crates/zygo-hooks/tests/golden/layout-custom.ansi — new golden of a custom layout (SL§9; SL§13 item 8)
+
+## Test runs
+
+`$E` = `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARGO_TARGET_DIR=/home/kagemartin/.cache/zygo-test-tmp/target-SL-4`. Wall time includes the build of the target; test time is the `finished in` of the harness. The harness gives no time for each test; the longest single test is named where the run shows it.
+
+| Run | Command | Counts | Test time | Wall time | Longest single test |
+|---|---|---|---|---|---|
+| Red C1 | `$E cargo test --locked -p zygo-core --test statusline_settings -- layout_` | compile red (no `check_line1`, `check_drop`, fields) | — | 19.3 s | — |
+| Red C2 | `$E cargo test --locked -p zygo-config --test config_layers -- layout_` | compile red (no `StatuslineConfig.line1`, `drop`) | — | 38.0 s | — |
+| Red C3 | `$E cargo test --locked -p zygo-launch --test launcher -- layout_` | 0 passed, 2 failed | 10.77 s | 1:19 | not shown (2 tests, at most 10.77 s) |
+| Red C4 | `$E cargo test --locked -p zygo-hooks --test statusline_render -- layout_` | compile red (no `Settings.line1`, `drop`, `layout`, `drop_order`) | — | 30.9 s | — |
+| C1 | `$E cargo test --locked -p zygo-core --test statusline_settings` | 11 passed (6 old, 5 `layout_`) | 1.72 s | 17.2 s | at most 1.72 s |
+| C2 | `$E cargo test --locked -p zygo-config --test config_layers -- layout_ slset_ statusline_and_update_defaults` | 9 passed (3 `layout_`, 5 `slset_`, 1) | 0.16 s | 1:55 | at most 0.16 s |
+| C3 | `$E cargo test --locked -p zygo-launch --test launcher -- layout_ slset_` | 5 passed (2 `layout_`, 3 `slset_`) | 24.80 s | 2:18 | not shown; the run was in parallel with the C2, C4 and C5 runs; `layout_each_fault_prints_one_line_and_writes_no_key` (5 launches) is the likely one, possibly above 10 s |
+| C4 | `$E cargo test --locked -p zygo-hooks --test statusline_render` | 55 passed (48 old, 7 `layout_`) | 0.74 s | 58.2 s | at most 0.74 s |
+| C5 | `$E cargo test --locked -p zygo-hooks --lib statusline::render` | 6 passed | 0.00 s | 7.4 s | below 0.01 s |
+| RP1 | `render.rs` row `name` back to `!drops.contains(&"worktree")`; `$E cargo test --locked -p zygo-hooks --test statusline_render layout_coupled_segments_follow_the_segments_shown` | 1 failed as expected: left `"{LOGO}"`, right `"{LOGO} hud-work"` | 0.01 s | 1:27 | — |
+| RP2 | `render.rs` `render`: no filter of the drop order; same command as RP1 | 1 failed as expected: left `"{LOGO}"`, right `"{LOGO} ▰▱▱▱▱"` (width 1, `ctx` in `drop`) | 0.00 s | 46.0 s | — |
+| RP3 | `statusline.rs` `check_drop` without the pinned rule; `$E cargo test --locked -p zygo-core --test statusline_settings layout_check_drop_gives_each_fault_with_its_key` | 1 failed as expected: left `Ok(())`, right `Err(drop[1] pinned …)` | 0.00 s | 6.5 s | — |
+
+Each proof file was restored with `git checkout -- <file>`; `git diff --exit-code` on it gave exit 0.
+
+Golden check: `git diff --exit-code cef0d23a -- crates/zygo-hooks/tests/golden/` → exit 0; `layout-custom.ansi` is the one new file. It was written one time; C4 passed with it at the first green run.
+
+Format: `cargo fmt --all --check` → exit 1 (three long lines of the plan's test code); `cargo fmt --all` was run one time (line wraps only, no literal changed).
+
+Test-edit check: `sh scripts/check-test-edits.sh cef0d23af7c1cca709327863e5df221e21991d9f docs/work/phase5/nodes/SL-5.md` → exit 0, `check-test-edits: ok (393 units)`. One run.
+
+Review round 1 (no High or Medium):
+
+| Run | Command | Counts | Test time | Wall time | Longest single test |
+|---|---|---|---|---|---|
+| L3 timing | `time TMPDIR=… CARGO_TARGET_DIR=…/target-SL-4 cargo test --locked -p zygo-launch --test launcher -- --exact layout_each_fault_prints_one_line_and_writes_no_key --test-threads=1` | 1 passed | 0.49 s | 6.0 s | 0.49 s (5 s or less: the test stays as one test) |
+
+The C3 time of 24.80 s came from the parallel runs, not from this test. L1: AU1 text changed (`line1`, `drop` and `line2` until row P5-4) and AU1 added to the change-log row. `cargo fmt --all --check` → exit 0. No test-edit check (no test file changed).

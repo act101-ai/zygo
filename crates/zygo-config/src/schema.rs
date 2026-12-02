@@ -657,6 +657,13 @@ pub struct StatuslineConfig {
     /// gives a warning when it is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
+    /// `line1` (status line design SL§6.3): the layout of line 1. Any TOML value loads; `settings` checks it (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line1: Option<toml::Value>,
+    /// `drop` (status line design SL§6.3): the drop order of line 1. Any TOML value loads; `settings` checks it
+    /// (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drop: Option<toml::Value>,
     /// `line2` (status line design SL§6.5): `false` gives line 1 only. Any TOML value loads; `settings` checks it
     /// (SL-D6).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -671,7 +678,7 @@ impl StatuslineConfig {
     pub fn settings(&self) -> (Settings, Vec<Fault>) {
         let mut obj = serde_json::Map::new();
         let mut faults = Vec::new();
-        for (key, value) in [("line2", &self.line2)] {
+        for (key, value) in [("line1", &self.line1), ("drop", &self.drop), ("line2", &self.line2)] {
             let Some(value) = value else { continue };
             match json_of(value) {
                 Some(j) => {
@@ -682,7 +689,7 @@ impl StatuslineConfig {
         }
         let (settings, read_faults) = Settings::read(&serde_json::Value::Object(obj));
         faults.extend(read_faults);
-        let order = |f: &Fault| ["line2"].iter().position(|k| f.key == *k).unwrap_or(usize::MAX);
+        let order = |f: &Fault| ["line1", "drop", "line2"].iter().position(|k| f.key.split('[').next() == Some(*k)).unwrap_or(usize::MAX);
         faults.sort_by_key(order);
         (settings, faults)
     }

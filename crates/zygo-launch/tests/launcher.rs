@@ -1632,6 +1632,35 @@ fn slset_unknown_key_prints_no_line_and_line2_reaches_the_view() {
     assert!(!err.contains(TAG), "{err}");
 }
 
+// ---- SL-5: `line1` and `drop` in the view (status line design SL§6.3, SL§6.5, SL-D6 rule 2; SL§13 item 11) ----
+
+/// SL§6.5: a valid `line1` reaches the view as it is, and no derived `drop` is written.
+#[test]
+fn layout_user_config_line1_reaches_the_view_with_no_derived_drop() {
+    let fx = fx();
+    let (view, err) = statusline_of(&fx, Some("[statusline]\nline1 = [[\"model\", \"work\"], [\"git\"]]\n"));
+    assert_eq!(view, Some(serde_json::json!({ "line1": [["model", "work"], ["git"]] })));
+    assert!(!err.contains(TAG), "{err}");
+}
+
+/// SL§13 item 11: each fault of SL§6.3 gives one launcher line, its key is not in the view, and the launch continues
+/// with the other keys.
+#[test]
+fn layout_each_fault_prints_one_line_and_writes_no_key() {
+    let fx = fx();
+    for (keys, line) in [
+        ("line1 = [[\"phase\"], [\"work\"], [\"modle\"]]", "zygo: [statusline] line1[2][0] ignored: unknown segment \"modle\""),
+        ("line1 = [[\"work\", \"model\"], [\"model\"]]", "zygo: [statusline] line1[1][0] ignored: two times in the list"),
+        ("line1 = [[\"work\"], []]", "zygo: [statusline] line1[1] ignored: empty group"),
+        ("line1 = []", "zygo: [statusline] line1 ignored: expected at least one group"),
+        ("drop = [\"update\", \"phase\"]", "zygo: [statusline] drop[1] ignored: pinned; a pinned segment is never removed"),
+    ] {
+        let (view, err) = statusline_of(&fx, Some(&format!("[statusline]\nline2 = false\n{keys}\n")));
+        assert_eq!(view, Some(serde_json::json!({ "line2": false })), "{keys}");
+        assert_eq!(err.lines().filter(|l| l.contains(TAG)).collect::<Vec<_>>(), [line], "{keys}");
+    }
+}
+
 // ---- P5-39: the launcher writes the lead edit limit into view.json (lead quick-edit design L§6.7) ----
 
 #[test]
