@@ -1,7 +1,7 @@
 //! Marketplace sync (spec §15.1, §15.3): one hardened git builder, bounded runs, source forms, pins, and the
 //! fetch → check → stage → swap → manifest sequence into the store.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -14,9 +14,9 @@ use zygo_config::{Layer, Marketplace, Merged};
 use zygo_core::file_lock::FileLock;
 use zygo_core::paths::Paths;
 
-use crate::check::{check_dir_modes, git_modes_by, valid_name, Violation};
+use crate::check::{check_dir_modes, check_external, git_modes_by, valid_name, ExternalSource, Rule, Violation};
 use crate::select::{selection, PluginId};
-use crate::store::{self, Manifest, PinEntry, Staged, StoredEntry, Swapped};
+use crate::store::{self, Manifest, Origin, PinEntry, Staged, StoredEntry, Swapped};
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
@@ -182,11 +182,13 @@ pub struct SyncOpts {
     pub per_marketplace: Duration,
     pub git_program: Option<PathBuf>,
     pub git_config_global: Option<PathBuf>,
+    /// PS§6.8 update: the external pin `zygo marketplace update` showed for a plugin; the sync stores that commit.
+    pub external_pins: BTreeMap<PluginId, String>,
 }
 
 impl Default for SyncOpts {
     fn default() -> Self {
-        SyncOpts { per_marketplace: PER_MARKETPLACE, git_program: None, git_config_global: None }
+        SyncOpts { per_marketplace: PER_MARKETPLACE, git_program: None, git_config_global: None, external_pins: BTreeMap::new() }
     }
 }
 
@@ -300,6 +302,10 @@ struct Ctx<'a> {
     git: Git,
     set: BTreeSet<PluginId>,
     one: Option<&'a PluginId>,
+    /// The end of the total budget, the bound of each source (PS§6.3 item 3) and the update pins.
+    end: Instant,
+    per_marketplace: Duration,
+    pins: &'a BTreeMap<PluginId, String>,
 }
 
 /// The marketplace's `commit` and `ref` checks that need no git (D4).
@@ -317,7 +323,7 @@ fn engine(cfg: &Merged, paths: &Paths, budget: Duration, opts: &SyncOpts, one: O
     if let Some(id) = one {
         set = [id.clone()].into();
     }
-    let ctx = Ctx { paths, git: Git::new(opts), set, one };
+    let ctx = Ctx { paths, git: Git::new(opts), set, one, end, per_marketplace: opts.per_marketplace, pins: &opts.external_pins };
     let mut report = SyncReport::default();
     let mut statuses = vec![];
     for m in &cfg.config.marketplaces {
@@ -393,6 +399,7 @@ fn prune_unconfigured(cfg: &Merged, paths: &Paths, deadline: Instant) {
     drop(lock);
     for k in gone {
         let _ = std::fs::remove_dir_all(paths.marketplaces_dir.join(k));
+        let _ = std::fs::remove_dir_all(paths.marketplaces_dir.join(format!("{k}.src"))); // PS§6.3 item 7
         remove_old_caches(&paths.marketplaces_dir, k); // `held` still holds this name's lock
     }
 }
@@ -578,6 +585,11 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         && same_record.is_some_and(|r| r.commit == pin && r.layer == layer)
         && selected.iter().all(|i| old.plugins.iter().any(|e| mine(&e) && e.plugin == i.plugin && e.commit == pin && store::verify(root, e)))
         && old.plugins.iter().filter(mine).all(|e| selected.iter().any(|i| i.plugin == e.plugin))
+        && ctx
+            .pins
+            .iter()
+            .filter(|(i, _)| i.marketplace == m.name)
+            .all(|(i, c)| old.plugins.iter().any(|e| mine(&e) && e.plugin == i.plugin && e.origin.as_ref().is_some_and(|o| o.commit == *c)))
         && leftovers(root, &m.name, &old, &[]).is_empty()
         && manifest_tmps(root).is_empty()
     {
@@ -625,9 +637,9 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         report.failures.push((m.name.clone(), check_failed(v)));
         status = Status::Partial;
     }
-    for name in &r.skipped {
-        if selected.iter().any(|i| &i.plugin == name) {
-            report.lines.push(format!("plugin {}:{name}: skipped, source is not a relative path", m.name));
+    for s in &r.skipped {
+        if selected.iter().any(|i| i.plugin == s.plugin) {
+            report.lines.push(format!("plugin {}:{}: skipped, {}", m.name, zygo_core::esc(&s.plugin), zygo_core::esc(&s.reason)));
         }
     }
     let mut staged: Vec<Staged> = vec![];
@@ -672,7 +684,23 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
             status = Status::Partial;
         }
     }
+    // PS§6.3: each selected external plugin, with its own bound; not counted in `tried` or `stage_errors`.
+    let mut kept: Vec<StoredEntry> = vec![];
+    let versions = entry_versions(&cache);
+    for x in r.external.iter().filter(|x| selected.iter().any(|i| i.plugin == x.plugin)) {
+        let prior = old.plugins.iter().find(|e| mine(e) && e.plugin == x.plugin);
+        match sync_external(ctx, &m.name, x, prior, versions.get(&x.plugin).map(String::as_str), &cache, &pin) {
+            Ok(Ext::Kept(e)) => kept.push(e),
+            Ok(Ext::Staged(s)) => staged.push(*s),
+            Err(why) => {
+                report.failures.push((format!("{}:{}", m.name, x.plugin), why));
+                failed.insert(x.plugin.clone());
+                status = Status::Partial;
+            }
+        }
+    }
     if tried > 0 && stage_errors == tried {
+        staged.iter().for_each(store::discard);
         return Err("no plugin could be staged".into());
     }
 
@@ -713,7 +741,9 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
             new.marketplaces.insert(m.name.clone(), record);
         }
     }
+    new.plugins.retain(|e| !(mine(&e) && kept.iter().any(|k| k.plugin == e.plugin)));
     new.plugins.extend(staged.iter().map(|s| s.entry.clone()));
+    new.plugins.extend(kept.iter().cloned());
     let mut swapped: Vec<Swapped> = vec![];
     let undo = |swapped: &[Swapped], rest: &[Staged]| {
         swapped.iter().rev().for_each(store::rollback);
@@ -734,8 +764,148 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     }
     store::finish(root, swapped, &old, &new);
     drop(lock);
-    report.synced.extend(staged.iter().map(|s| PluginId { marketplace: m.name.clone(), plugin: s.entry.plugin.clone() }));
+    let done = staged.iter().map(|s| &s.entry).chain(kept.iter());
+    report.synced.extend(done.map(|e| PluginId { marketplace: m.name.clone(), plugin: e.plugin.clone() }));
     Ok(status)
+}
+
+/// How one external plugin ended.
+enum Ext {
+    /// The store entry is current at the pin (no git call); its `commit` is the marketplace pin now.
+    Kept(StoredEntry),
+    Staged(Box<Staged>),
+}
+
+/// The `version` of each entry of the checked-out `marketplace.json` (the check read the same file).
+fn entry_versions(cache: &Path) -> HashMap<String, String> {
+    let v: serde_json::Value =
+        std::fs::read(cache.join(".claude-plugin/marketplace.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let list = v.get("plugins").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    list.iter().filter_map(|e| Some((e.get("name")?.as_str()?.to_string(), e.get("version")?.as_str()?.to_string()))).collect()
+}
+
+/// PS§6.2, PS§6.3: the pin of `x` (sha, update pin, record, ref, default branch), then keep the store entry, or fetch
+/// into `<mdir>/<m>.src/<p>`, check the root as one plugin and stage it with its `origin`. `mpin` is the marketplace pin.
+fn sync_external(
+    ctx: &Ctx,
+    m: &str,
+    x: &ExternalSource,
+    prior: Option<&StoredEntry>,
+    entry_version: Option<&str>,
+    mcache: &Path,
+    mpin: &str,
+) -> Result<Ext, String> {
+    let root = &ctx.paths.plugin_store;
+    let d = (Instant::now() + ctx.per_marketplace).min(ctx.end);
+    let id = PluginId { marketplace: m.to_string(), plugin: x.plugin.clone() };
+    let same = |o: &Origin| o.repo == x.repo && o.git_ref == x.git_ref && o.sha == x.sha;
+    let record = prior.and_then(|e| e.origin.as_ref()).filter(|o| same(o)).map(|o| o.commit.clone());
+    let known = x.sha.clone().or_else(|| ctx.pins.get(&id).cloned()).or(record).filter(|c| hex40(c));
+    if let (Some(k), Some(e)) = (&known, prior)
+        && e.origin.as_ref().is_some_and(|o| same(o) && o.commit == *k)
+        && entry_version.is_none_or(|v| v == e.version)
+        && store::verify(root, e)
+    {
+        return Ok(Ext::Kept(StoredEntry { commit: mpin.to_string(), ..e.clone() }));
+    }
+    if Instant::now() >= d {
+        return Err("git timed out".into());
+    }
+    if !valid_name(&x.plugin) {
+        return Err("unsafe plugin name".into());
+    }
+    let url = clone_url(&format!("github:{}", x.repo)).map_err(|e| e.to_string())?;
+    let sdir = mcache.with_file_name(format!("{m}.src"));
+    std::fs::create_dir_all(&sdir).map_err(|e| format!("cache: {e}"))?;
+    let cache = sdir.join(&x.plugin);
+    let fresh = ensure_cache(ctx, &cache, &url, None, "", d)?;
+    rewrite_config(&cache, &url).map_err(|e| format!("cache config: {e}"))?;
+    if !fresh {
+        ctx.git.run(&cache, &FETCH_ALL, d)?;
+    }
+    let pin = match known {
+        Some(p) => {
+            let present = || ctx.git.run(&cache, &["cat-file", "-e", "--end-of-options", &format!("{p}^{{commit}}")], d).is_ok();
+            if !present() {
+                if let Err(e) = ctx.git.run(&cache, &["fetch", "--quiet", "--no-recurse-submodules", "--", "origin", &p], d)
+                    && e == "git timed out"
+                {
+                    return Err(e);
+                }
+                if !present() {
+                    return Err("pinned commit not found".into());
+                }
+            }
+            p
+        }
+        None => resolve_external(&ctx.git, &cache, x.git_ref.as_deref(), d)?,
+    };
+    ctx.git.checkout_detached(&cache, &pin, d)?;
+    ctx.git.run(&cache, &["clean", "-ffdxq"], d)?;
+    let modes = git_modes_by(ctx.git.command(&cache), d);
+    let rep = check_external(&cache, d, modes.clone());
+    const MJ: &str = ".claude-plugin/marketplace.json";
+    let v = |rule, detail: String| check_failed(&Violation { rule, path: MJ.to_string(), detail });
+    if x.plugin == "zygo" {
+        return Err("plugin name zygo is reserved".into());
+    }
+    if rep.name != x.plugin {
+        return Err(v(Rule::BadName, format!("plugin entry name {:?} is not plugin.json name {:?}", x.plugin, rep.name)));
+    }
+    if let Some(ev) = entry_version.and_then(|s| semver::Version::parse(s).ok())
+        && semver::Version::parse(&rep.version).is_ok_and(|pv| pv != ev)
+    {
+        return Err(v(Rule::VersionMismatch, format!("plugin {}: marketplace version {ev} is not plugin.json version {}", x.plugin, rep.version)));
+    }
+    if let Some(first) = rep.violations.first() {
+        return Err(check_failed(first));
+    }
+    let mut s = store::stage_by(root, m, &cache, &rep.copied, &modes.unwrap_or_default(), d, true).map_err(|v| check_failed(&v))?;
+    s.entry.commit = mpin.to_string();
+    s.entry.origin = Some(Origin { repo: x.repo.clone(), git_ref: x.git_ref.clone(), sha: x.sha.clone(), commit: pin });
+    Ok(Ext::Staged(Box::new(s)))
+}
+
+/// The fetch of a reused cache: each branch and each tag.
+const FETCH_ALL: [&str; 10] = [
+    "fetch",
+    "--quiet",
+    "--force",
+    "--prune",
+    "--prune-tags",
+    "--no-recurse-submodules",
+    "--",
+    "origin",
+    "+refs/heads/*:refs/remotes/origin/*",
+    "+refs/tags/*:refs/tags/*",
+];
+
+/// PS§6.2 items 3 and 4 in a source clone: the tag `refs/tags/<ref>`, else the branch `<ref>`; with no `ref`, the
+/// head of the default branch (after `remote set-head origin --auto`).
+pub(crate) fn resolve_external(git: &Git, cache: &Path, git_ref: Option<&str>, d: Instant) -> Result<String, String> {
+    let found = |spec: String| match git.run(cache, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec], d) {
+        Ok(c) if hex40(&c) => Ok(Some(c)),
+        Err(e) if e == "git timed out" => Err(e),
+        _ => Ok(None),
+    };
+    match git_ref {
+        Some(r) => {
+            for spec in [format!("refs/tags/{r}^{{commit}}"), format!("refs/remotes/origin/{r}^{{commit}}")] {
+                if let Some(c) = found(spec)? {
+                    return Ok(c);
+                }
+            }
+            Err("ref is not a tag or a branch".into())
+        }
+        None => {
+            if let Err(e) = git.run(cache, &["remote", "set-head", "origin", "--auto"], d)
+                && e == "git timed out"
+            {
+                return Err(e);
+            }
+            found("refs/remotes/origin/HEAD^{commit}".into())?.ok_or_else(|| "no default branch".into())
+        }
+    }
 }
 
 /// A git error other than a timeout becomes `why`.

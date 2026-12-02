@@ -1242,12 +1242,15 @@ mod syncing {
     fn skipped_source_prints_the_spec_line() {
         let fx = Fx::new();
         let repo = market_repo(&fx, &[("demo", "1.0.0")]);
-        repo.write(".claude-plugin/marketplace.json", r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"},{"name":"remote","source":{"source":"github","repo":"o/r"},"description":"Remote"}]}"#);
+        repo.write(".claude-plugin/marketplace.json", r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"},{"name":"remote","source":{"source":"url","url":"https://example.invalid/r.git"},"description":"Remote"}]}"#);
         repo.commit("remote");
         repo.tag_force("v1.0.0");
         let p = paths(&fx);
+        // PS§13 item 11: the plugin with a refused source, not selected, gives no line.
+        let r = sync_with(&merged(&fx, &mp("team", &repo.src(), "v1.0.0", None, &["demo"]), None), &p, WIDE_TOTAL, &opts(&fx));
+        assert!(r.lines.is_empty(), "{:?}", r.lines);
         let r = sync_with(&merged(&fx, &mp("team", &repo.src(), "v1.0.0", None, &["demo", "remote"]), None), &p, WIDE_TOTAL, &opts(&fx));
-        assert_eq!(r.lines, ["plugin team:remote: skipped, source is not a relative path"]);
+        assert_eq!(r.lines, ["plugin team:remote: skipped, source type url is not supported"]);
         assert_eq!(r.synced, [id("team:demo")]);
     }
 

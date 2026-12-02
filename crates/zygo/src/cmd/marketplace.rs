@@ -161,7 +161,12 @@ pub fn run_io(
             let r = add_in(&env, &src, &opts)?;
             out.push(format!("marketplace {} {} {}", r.name, r.git_ref, r.commit));
             out.extend(r.plugins.iter().map(|p| render_plugin(p).trim_end().to_string()));
-            out.extend(r.skipped.iter().map(|s| format!("plugin {}:{}: skipped, source is not a relative path", r.name, esc(s))));
+            // PS§6.8 add: an external plugin is listed with its source; `zygo plugins enable` fetches it.
+            out.extend(r.external.iter().map(|x| {
+                let p = esc(&x.plugin);
+                format!("plugin {0}:{p}: source github:{1}; enable it with zygo plugins enable {0}:{p}", r.name, esc(&x.repo))
+            }));
+            out.extend(r.skipped.iter().map(|s| format!("plugin {}:{}: skipped, {}", r.name, esc(&s.plugin), esc(&s.reason))));
             out.push(format!("{} marketplace {} {} {}", if r.replaced { "replaced" } else { "added" }, r.name, r.git_ref, r.commit));
             out.extend(r.enabled.iter().map(|id| format!("enabled {id}")));
             if let Some(s) = &r.sync {
@@ -236,7 +241,9 @@ pub fn run_io(
             let changed = r.changes.iter().filter(|c| c.new_digest.is_some() && c.new_digest != c.old_digest).map(|c| c.id.clone()).collect();
             approve(changed, &mut out)?;
             if !r.failures.is_empty() {
-                out.extend(r.failures.iter().map(|(n, why)| format!("marketplace {}: {}", esc(n), esc(why))));
+                // A scope `<m>:<p>` is an external source that could not be read (PS§6.8 update).
+                let kind = |n: &str| if n.contains(':') { "plugin" } else { "marketplace" };
+                out.extend(r.failures.iter().map(|(n, why)| format!("{} {}: {}", kind(n), esc(n), esc(why))));
                 return Err(super::EscapedLines::new(&out).into());
             }
         }
@@ -692,14 +699,35 @@ mod tests {
         let src = market(&dir, &[("demo", "")]);
         let mj = serde_json::json!({"name": "team", "owner": {"name": "Owner"}, "plugins": [
             {"name": "demo", "source": "./plugins/demo", "description": "Demo", "version": "1.0.0"},
-            {"name": "x\u{1b}[2K\nplugin team:forged: ok", "source": {"source": "github", "repo": "o/r"}}]})
+            {"name": "x\u{1b}[2K\nplugin team:forged: ok", "source": {"source": "url", "url": "https://example.invalid/r.git"}}]})
         .to_string();
         write(&dir, ".claude-plugin/marketplace.json", &mj);
         git(&dir, &["commit", "-qam", "skip"]);
         git(&dir, &["tag", "-f", "v1.0.0"]);
         let out = run(&c, &["add", &src], "").unwrap();
-        assert!(out.contains("plugin team:x\\u{1b}[2K\\nplugin team:forged: ok: skipped, source is not a relative path"), "{out}");
+        assert!(out.contains("plugin team:x\\u{1b}[2K\\nplugin team:forged: ok: skipped, source type url is not supported"), "{out}");
         assert!(!out.contains('\u{1b}') && !out.lines().any(|l| l.starts_with("plugin team:forged")), "{out}");
+    }
+
+    #[test]
+    #[ignore = "timing: git clone/fetch inside the 20 s plugins TOTAL bound"]
+    fn add_lists_an_external_plugin_and_refuses_to_enable_it() {
+        let (c, t) = ctx(false, false);
+        let dir = t.path().join("origin");
+        let src = market(&dir, &[("demo", "")]);
+        let mj = serde_json::json!({"name": "team", "owner": {"name": "Owner"}, "plugins": [
+            {"name": "demo", "source": "./plugins/demo", "description": "Demo", "version": "1.0.0"},
+            {"name": "ext", "source": {"source": "github", "repo": "o/ext"}}]})
+        .to_string();
+        write(&dir, ".claude-plugin/marketplace.json", &mj);
+        git(&dir, &["commit", "-qam", "external"]);
+        git(&dir, &["tag", "-f", "v1.0.0"]);
+        let e = run(&c, &["add", &src, "--enable", "ext"], "").unwrap_err();
+        assert_eq!(e.to_string(), "team: plugin ext has an external source; add the marketplace, then run zygo plugins enable team:ext");
+        assert!(!c.paths.config_file.exists());
+        let out = run(&c, &["add", &src, "--enable", "all"], "").unwrap();
+        assert!(out.lines().any(|l| l == "plugin team:ext: source github:o/ext; enable it with zygo plugins enable team:ext"), "{out}");
+        assert!(out.contains("enabled team:demo") && !out.contains("enabled team:ext"), "{out}");
     }
 
     #[test]

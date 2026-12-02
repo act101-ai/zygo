@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zygo_core::file_lock::{FileLock, Mode, NotLocked};
 
-use crate::check::{check_dir_modes, valid_name, CheckReport, Rule, Violation};
+use crate::check::{check_dir_modes, check_external, valid_name, CheckReport, Rule, Violation};
 
 /// §15.6 limits on raw bytes.
 const FILE_LIMIT: u64 = 1_048_576;
@@ -58,6 +58,20 @@ pub struct StoredEntry {
     pub commit: String,
     pub digest: Option<String>,
     pub files: BTreeMap<String, FileEntry>,
+    /// PS§6.3 item 5: the record of an external plugin; absent for a relative plugin (PS-C5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+}
+
+/// The source of an external plugin as its entry gave it, and the external pin `commit` (PS§6.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub repo: String,
+    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha: Option<String>,
+    pub commit: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,7 +211,13 @@ pub fn inspect(root: &Path, e: &StoredEntry) -> anyhow::Result<CheckReport> {
     if !verify(root, e) {
         return Err(differs());
     }
-    let r = check_dir_modes(&entry_dir(root, e), Instant::now() + Duration::from_secs(2), Some(modes_of(e)));
+    let (dir, deadline) = (entry_dir(root, e), Instant::now() + Duration::from_secs(2));
+    let r = if e.origin.is_some() {
+        let p = check_external(&dir, deadline, Some(modes_of(e)));
+        CheckReport { marketplace: None, violations: vec![], plugins: vec![p], external: vec![], skipped: vec![], warnings: vec![] }
+    } else {
+        check_dir_modes(&dir, deadline, Some(modes_of(e)))
+    };
     let one = r.plugins.len() == 1 && r.plugins[0].name == e.plugin && r.plugins[0].version == e.version;
     if !r.ok() || !one || r.plugins[0].digest != e.digest {
         return Err(differs());
@@ -297,6 +317,19 @@ pub fn stage(
     modes: &HashMap<String, String>,
     deadline: Instant,
 ) -> Result<Staged, Violation> {
+    stage_by(root, marketplace, plugin_dir, copied, modes, deadline, false)
+}
+
+/// `stage`; `external` checks the copy with `check_external` (each copied file is a code item, PS§6.4).
+pub(crate) fn stage_by(
+    root: &Path,
+    marketplace: &str,
+    plugin_dir: &Path,
+    copied: &[String],
+    modes: &HashMap<String, String>,
+    deadline: Instant,
+    external: bool,
+) -> Result<Staged, Violation> {
     const PJ: &str = ".claude-plugin/plugin.json";
     if !valid_name(marketplace) {
         return Err(viol(Rule::BadName, ".", format!("marketplace name {marketplace:?}")));
@@ -366,7 +399,12 @@ pub fn stage(
         files.insert(rel.clone(), FileEntry { sha256: sha(&bytes), exec });
     }
 
-    let r = check_dir_modes(&tmp, deadline, Some(modes.clone()));
+    let r = if external {
+        let p = check_external(&tmp, deadline, Some(modes.clone()));
+        CheckReport { marketplace: None, violations: vec![], plugins: vec![p], external: vec![], skipped: vec![], warnings: vec![] }
+    } else {
+        check_dir_modes(&tmp, deadline, Some(modes.clone()))
+    };
     if let Some(v) = r.violations.iter().chain(r.plugins.iter().flat_map(|p| p.violations.iter())).next() {
         return Err(fail(v.clone()));
     }
