@@ -555,6 +555,28 @@ fn name(text: &str, max: usize) -> String {
     truncate(&esc(text), max)
 }
 
+/// `esc(raw)` cut to `max` cells as `truncate` cuts, with each escape (`\n`, `\u{2028}`, …) as one unit: a cut that
+/// would end inside an escape backs off to its start, and the `…` follows the text before it (SL-14 review round 1
+/// L1). Only the line 2 sentence uses it; `name()` of line 1 keeps `truncate`.
+fn escaped_cut(raw: &str, max: usize) -> String {
+    let escaped = esc(raw);
+    if cells(&escaped) <= max {
+        return escaped;
+    }
+    let (mut out, mut used) = (String::new(), 0);
+    for c in raw.chars() {
+        let unit = esc(c.encode_utf8(&mut [0; 4]));
+        let w = cells(&unit);
+        if used + w + 1 > max {
+            break;
+        }
+        out.push_str(&unit);
+        used += w;
+    }
+    out.push_str(TRUNCATION);
+    out
+}
+
 /// An icon and the space after it are in the run of their text (H§6.4 step 2); a set with no icon has the text alone.
 fn iconed(icon: &str, text: &str) -> String {
     if icon.is_empty() {
@@ -867,12 +889,12 @@ impl<'a> Hud<'a> {
         Some(vec![run(self.slot("plan.round"), format!("r{round}"))])
     }
 
-    /// The sentence of the report: escaped, then cut to the cells that the fitter set.
+    /// The sentence of the report: escaped, then cut to the cells that the fitter set, never inside an escape.
     fn plan_report(&self) -> Option<Vec<Run>> {
-        let text = esc(&self.d.report.as_ref()?.text);
+        let raw = &self.d.report.as_ref()?.text;
         let text = match self.cut.get() {
-            Some(max) => truncate(&text, max),
-            None => text,
+            Some(max) => escaped_cut(raw, max),
+            None => esc(raw),
         };
         Some(vec![run(self.slot("plan.report"), text)])
     }

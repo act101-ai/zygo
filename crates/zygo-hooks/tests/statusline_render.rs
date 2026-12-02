@@ -2053,3 +2053,15 @@ fn line2_seam_text_takes_the_place_of_the_plan() {
     let out = render(&HudData { test_line2: Some(PLAN.into()), ..full() }, &text_env());
     assert_eq!(line2_of(&out), format!("{REFLECTION} plan x"));
 }
+
+/// SL§6.7 "Read", review round 1 L1: the cut of the escaped sentence never ends inside an escape; it backs off to the
+/// start of that escape, and the `…` follows the text before it.
+#[test]
+fn line2_cut_never_ends_inside_an_escape() {
+    let d = HudData { report: Some(Report { text: "waiting on CI\u{2028}x".into(), ..report5() }), ..full() };
+    // W = 97: the sentence (22 cells) is cut to 20, which falls inside `\u{2028}`.
+    let line = line2_at(&d, 97).unwrap();
+    assert!(line.ends_with("  waiting on CI… 3m"), "{line:?}");
+    assert!(!line.contains("\\u{"), "{line:?}");
+    assert!(line2_at(&d, 99).unwrap().ends_with("  waiting on CI\\u{2028}x 3m"));
+}
