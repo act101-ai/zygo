@@ -20,6 +20,13 @@ Parent: 3d932cc182c5d6b0ab3df36f2c96161c19d7f6c8
 - Green run (step 10): `systemd_run_tests` 4 passed; `up_slice` 24 passed, 2 failed (two test defects: the second `up` kept `--loadout team` and printed the `--loadout` ignored line); after the fix, those 2 tests by name: 2 passed. 26 `slice_start_` tests in `up_slice`, none ignored.
 - Changed test files (step 11): `down` 2 passed, 47 ignored; `mail_lifecycle` 17 passed, 8 ignored; `mux` 21 passed, 37 ignored; `up` 23 passed, 82 ignored; `up_all` 0 passed, 7 ignored; `up_definition` 50 passed; 0 failed.
 
+- Test-edit check (step 15, one run): `sh scripts/check-test-edits.sh 3d932cc182c5d6b0ab3df36f2c96161c19d7f6c8 docs/work/phase5/nodes/WS-5.md`: `check-test-edits: ok (387 units)`, exit 0. Not run again after review round 1: the round changes only `up_slice.rs` (not at the parent) and the new module `systemd_run_tests`.
+- Review round 1:
+  - M1: `find_in(path, cwd)` takes the current folder; `find_systemd_run` passes `std::env::current_dir()`. `systemd_run_skips_relative_path_entries` passes the folder that holds the stand-in `systemd-run` as the current folder, with the entries `.` and `""`. Proof: with the `absolute_entries` filter removed, the test FAILED (the entry `.` found the stand-in); 0 passed, 1 failed. The edit was undone.
+  - M2: the tmux stand-in writes its environment on `new-session`; `slice_start_no_slice_has_no_wrapper` puts `TMUX` and `TMUX_PANE` in `vars` and finds both in that environment. Proof: with the `wrapped &&` condition removed from `Tmux::new_session`, the test FAILED (no `TMUX`); 0 passed, 1 failed. Restored with `git checkout`.
+  - L1: `/// The plan-time checks of D31.` is above `fn check_plan` again.
+  - Final run, one piece: `cargo test -p zygo-workspace -p zygo --locked --no-fail-fast --lib --test up_slice -- slice_start_ systemd_run_`: `zygo` lib 4 passed (`systemd_run_tests`); `zygo-workspace` lib 0 tests; `up_slice` 26 passed (26 `slice_start_` tests; M2 changed an existing test, so no test was added); 0 failed, 0 ignored.
+
 ## Test logic edits
 
 None.
