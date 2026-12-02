@@ -16,6 +16,8 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | DONE | judgment | P5-29; #344, a55c53fa; Acceptance 4 passed, 0 failed |
 | HC-5 | Shared table check `zygo_core::registry::table_faults`; the adapter table and the shim table call it | — | DONE | judgment | P5-25; #345, 6d15c58b; Acceptance 4+4+2 passed, 0 failed |
 | OC-1 | OpenCode 2 premise run: PV1 to PV8 and the three probes of V§11, recorded in `fixtures/opencode-v2/result.json` | WS-3 | DONE | judgment | P5-34, P5-35, P5-37; #348, d82c9b9a; Acceptance 2 passed, 0 failed |
+| SL-9 | Plan reader in `zygo-work`: bounded read of `graph.md` and `history.md`, the derived values, the plan selection | — | DONE | judgment | P5-6; #347, 5fe1d2b6; Acceptance 44 passed, 0 failed |
+| EN-5 | Mail to a direct member: the tool text, the tests of the wake and the send report (E§11 step 7) | HC-1 | DONE | implementation | P5-40; #346, b3ac0f2e; Acceptance exit 0 (7 named tests and the golden test) |
 
 ## Log
 

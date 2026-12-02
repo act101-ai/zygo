@@ -277,8 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| SL-9 | Plan reader in `zygo-work`: bounded read of `graph.md` and `history.md`, the derived values, the plan selection | — | DONE | judgment | P5-6; #347, 5fe1d2b6; Acceptance 44 passed, 0 failed |
-| EN-5 | Mail to a direct member: the tool text, the tests of the wake and the send report (E§11 step 7) | HC-1 | DONE | implementation | P5-40; #346, b3ac0f2e; Acceptance exit 0 (7 named tests and the golden test) |
 | EN-6 | The mail sync guard of an enlisted state: the remote-send line, the tests of E§11 step 9 | — | DONE | implementation | P5-40; #350, b79dbdc7; Acceptance 19 passed, 0 failed |
 | HC-10 | Usage store table `tool_calls`: schema, insert, prune, read of the call figures | — | DONE | judgment | P5-27; #351, 8b96bdaa; Acceptance 22 passed, 0 failed |
 | FM-18 | Work-item source registry `SOURCES` | — | DONE | mechanical | P5-22; #349, 490d11e3; Acceptance 5 + 30 passed, 0 failed |
@@ -302,9 +300,11 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | DONE | judgment | P5-43; #371, 0d72ecd2; Acceptance 0 failed; loadout_slice 9 and 3, slice_key_ 7 |
 | HC-8 | Three tool-name sites read `module::tools`; descriptor fact `ClientSpec.mcp_tool` and `tools::SERVER` | HC-7 | DONE | judgment | P5-29; #370, 60649d83; Acceptance 0 failed |
 | UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | DONE | judgment | P5-31; #372, 31c2fb1d; Acceptance update_check 10 passed, update 20 passed, 0 failed |
-| UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | IN-PROGRESS | judgment | P5-31; .worktrees/phase5/UP-3; phase-5--UP-3 |
-| FM-11 | `VerbSpec` holds the slash data (`slash_args`, `slash_body`, `shell_fallback`, `raw_args`); the side lists are removed | HC-3, LQ-2 | IN-PROGRESS | implementation | P5-17; .worktrees/phase5/FM-11; phase-5--FM-11 |
+| UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | DONE | judgment | P5-31; #373, 0c776013; Acceptance 13 update_segment_ and 3 view_versions_ passed, 0 failed |
+| FM-11 | `VerbSpec` holds the slash data (`slash_args`, `slash_body`, `shell_fallback`, `raw_args`); the side lists are removed | HC-3, LQ-2 | DONE | implementation | P5-17; #374, d222cecd; Acceptance 0 failed, 8 verbspec_ passed |
 | FM-27 | Feature `results`: the trim hook reads the toggle through `Toggles` | HC-7 | IN-PROGRESS | implementation | P5-28; .worktrees/phase5/FM-27; phase-5--FM-27 |
+| HC-9 | Module boundary scanner, exception list, shared scan helper, pinned `Module` doc blocks | OC-1, HC-8 | IN-PROGRESS | implementation | P5-29; .worktrees/phase5/HC-9; phase-5--HC-9 |
+| OC-2 | Native inline config (`providers`, `policies`, `agents`, `mcp.servers`, `commands`) and the edit deny rule | OC-1, NP-2 | IN-PROGRESS | judgment | P5-37; .worktrees/phase5/OC-2; phase-5--OC-2 |
 
 ## Log
 

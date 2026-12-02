@@ -6,8 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| HC-9 | Module boundary scanner, exception list, shared scan helper, pinned `Module` doc blocks | OC-1, HC-8 | TODO | implementation | P5-29 |
-| OC-2 | Native inline config (`providers`, `policies`, `agents`, `mcp.servers`, `commands`) and the edit deny rule | OC-1, NP-2 | TODO | judgment | P5-37 |
 | FM-1 | A toggle is read and written by its key: `toggle` and `set_toggle` of `Features`, `SessionView`, `Overrides`; the widened toggle test | HC-7, UP-3 | TODO | judgment | P5-19, P5-11 |
 | FM-6 | The Responses parse of `compact` reads the constant of the registry | HC-8 | TODO | mechanical | P5-13 |
 | OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | TODO | judgment | P5-37 |
