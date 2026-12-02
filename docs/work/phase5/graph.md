@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| WS-2 | Loadout line: `zygo up` names the loadout and its source on stderr | WS-1, EN-7 | DONE | implementation | P5-42; #365, cf25680e; Acceptance 0 failed, 16 loadout_line_ tests |
 | HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | DONE | judgment | P5-15; #364, c930e776; Acceptance 31 passed, 0 failed |
 | UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | DONE | judgment | P5-31; #367, 9c6ad82b; Acceptance update_state 14 passed, update 20 passed, 0 failed |
 | UP-5 | Premise PU1: Claude Code under a zygo launch announces its own updates; its release source | EN-2 | DONE | implementation | P5-32; #368, b33b609d; Acceptance UP-5: ok; PU1 verified |
@@ -301,10 +300,11 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | DONE | implementation | P5-34; #384, 7eb24cd0; Acceptance 8 oc2_folder passed, 0 failed |
 | FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | DONE | judgment | P5-10; #386, 4fbdb759; Acceptance 128 passed, 0 failed |
 | FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | DONE | judgment | P5-16; #388, 46a78810; Acceptance zygo-launch 0 failed |
-| FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | IN-PROGRESS | implementation | P5-17; .worktrees/phase5/FM-13; phase-5--FM-13 |
+| FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | DONE | implementation | P5-17; #387, 43980ec7; Acceptance zygo 0 failed |
 | FM-14 | Mechanics sentences table `SENTENCES`; `mechanics` walks `order::SENTENCES` | FM-3 | DONE | implementation | P5-18; #389, bb8c05c4; Acceptance 955 passed, 0 failed |
 | FM-16 | Config checks table `CONFIG_CHECKS` | WS-4, FM-3 | IN-PROGRESS | implementation | P5-20; .worktrees/phase5/FM-16; phase-5--FM-16 |
 | FM-17 | Guard registry: `GUARDS`, `Guard::ALL`, the chain of `guard_tool` walks `order::GUARDS`; `store_on` removed | FM-3 | IN-PROGRESS | judgment | P5-21; .worktrees/phase5/FM-17; phase-5--FM-17 |
+| OC-5 | V2 plugin, part 1: form, the call to zygo, session kind, tool hooks with the lead rule, session text, compaction | EN-4, WS-4, OC-4 | IN-PROGRESS | judgment | P5-35; .worktrees/phase5/OC-5; phase-5--OC-5 |
 
 ## Log
 

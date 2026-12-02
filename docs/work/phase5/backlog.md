@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-5 | V2 plugin, part 1: form, the call to zygo, session kind, tool hooks with the lead rule, session text, compaction | EN-4, WS-4, OC-4 | TODO | judgment | P5-35 |
 | FM-5 | `build_with` lists the tools through the gate and `TOOLS`; `with_host`, `build_from` | FM-4 | TODO | judgment | P5-12 |
 | OC-6 | V2 plugin, part 2: the workspace member (main session, turn set, hold, signals, tool events, mail line) | EN-3, OC-5 | TODO | judgment | P5-35 |
 | UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | TODO | implementation | P5-31 |
@@ -119,3 +118,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-3 review L4 (2026-12-01): edit rules that are not exact `edit` keys pass the preflight: a native `{"action":"*","effect":"allow"}` and a V1 `agent.<n>.permission: "allow"`. Measure how OpenCode merges the rule arrays, then refuse them or note the limit in V§6.2.3.
 - Flaky test (2026-12-01, seen in the FM-29 lead acceptance run, load average about 50): `crates/zygo/tests/definition_hooks.rs` `unix::h0_the_log_predicate_and_the_tripwire_see_a_definition_read` failed at `:1222` (no `OUTPUT` line in `o.git` of the `zygo doctor` run); it passed when run alone at the same commit. FM-29 does not touch that path. Find why the output capture of the `bin/git` wrapper can miss a line under load.
 - Ignored tmux e2e test (2026-12-01, seen by the OC-4 implementer): `crates/zygo/tests/workspace_session.rs:362` `w18_74_an_opencode_member_commits_at_load_and_gets_the_note` fails: the crash note is not in the system text. It fails the same way at `f3edec44` (before OC-4). Find the cause.
+- FM-13 CI round 1 (2026-12-01): FM-13 removed the `"compact"` literal site in `crates/zygo/src/cmd/mod.rs` (`run`), so `module_boundary.rs`, `module-boundary-exceptions.toml` and the `scope_test.py` count now give nine sites. The HC design spec (HC§6.11) may still list ten sites with `cmd/mod.rs`; correct the spec text (with FM-32 or alone).
