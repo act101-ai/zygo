@@ -1,6 +1,6 @@
 //! `zygo plan` and `/zygo:plan` (status line design SL§6.7, SL-D12): the plan lines of SL§6.9 with no window number
 //! (H-C4), `report <text> [--program <p>] [--round <n>]` (the store of the tool, with its rules and refusal lines) and
-//! `clear`. A verb of the module `base` until FM-26 moves it to the module `plan` (D5); it works with `work_units` off.
+//! `clear`. A verb of the module `plan` (FM§6.1, FM-26); it works with `work_units` off.
 
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
