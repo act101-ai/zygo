@@ -300,6 +300,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | SL-17 | OpenCode: the lead check for `plan_status` in the V2 plugin; the report in `zygo status` | SL-16, OC-10 | DONE | implementation | P5-9; kept e87001fe; Acceptance target-level C1-C8 and review round 1 passed (D77 h) |
 | SL-7 | Verb `zygo statusline`: five forms, `reset`, `--save`, the print form; the layers | OC-10, SL-6 | IN-PROGRESS | implementation | P5-5; .worktrees/phase5/SL-7; phase-5--SL-7 |
 | SL-14 | Line 2 content and width: nine plan segments, `LINE_2`, the sentence and its age, four golden files | FM-25, SL-10 | IN-PROGRESS | judgment | P5-8; .worktrees/phase5/SL-14; phase-5--SL-14 |
+| UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | IN-PROGRESS | judgment | P5-32; .worktrees/phase5/UP-7; phase-5--UP-7 |
 | SL-10 | The hook collects the plan: `common_dir` in the git part of the cache, the 200 ms budget, no process | SL-6 | DONE | judgment | P5-6; kept bb706d2d; Acceptance target-level C1-C7 and review round 1 passed (D79 h) |
 | SL-16 | The plan lines of `zygo status` | SL-13 | DONE | implementation | P5-9; kept 36df82ff; Acceptance target-level C1-C6 and review rounds 1-2 runs passed (D72 h, n) |
 | FM-25 | Module `lead_edit`: `role-guard` hook, guard `lead`, verb and config check leave `base` | FM-17, SL-13 | DONE | implementation | P5-28; kept ac8abcb0; Acceptance target-level C1-C10 passed (D73 h); the review found no code defect |

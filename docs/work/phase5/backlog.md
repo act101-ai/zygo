@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | TODO | judgment | P5-32 |
 | PS-1 | External plugin sources: the GitHub object form and each refused form with its line, the recorded pin, the source cache, the check of the tree, approval of each file; `zygo marketplace add` and `update`; base-spec §15.1, §15.3, §15.7, §15.8, A20, item 39a | UP-7 | TODO | judgment | P5-45 |
 | PS-2 | The `output-styles/` part: store copy, the `output-style` code item, the style list, the Claude Code snapshot with no forced style, the fields `styles:` and `source:` of `zygo plugins list`; base-spec §15.1, §15.3, §15.7 | PS-1, SL-7 | TODO | implementation | P5-45 |
 | SL-8 | Status line preview in `zygo doctor` | SL-7, SL-14 | TODO | implementation | P5-5 |
