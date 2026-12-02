@@ -989,6 +989,18 @@ fn slice_cgroup_file_of_64_kib_passes() {
     assert_eq!((code, out.as_str()), (0, UP), "{err}");
 }
 
+#[test] // review round 1 L1: a cgroup file that is not UTF-8, and a line with fewer than 3 `:` fields, fail the check,
+        // also when the path names the slice
+fn slice_cgroup_bad_file_text_fails() {
+    let _g = serial();
+    let f = fx(Some(SLICE));
+    cgroup_bytes(&f, SERVER_PID, b"0::/user.slice/\xff/capped.slice/run-p1.scope\n");
+    refused_start(&f);
+    let f = fx(Some(SLICE));
+    cgroup(&f, PANE_PID, "0:/user.slice/capped.slice/run-p1.scope\n");
+    refused_start(&f);
+}
+
 #[test] // a pid that is not 1 to 10 ASCII digits fails the check, also when a file in the slice is at its path
 fn slice_cgroup_pid_not_digits_fails() {
     let _g = serial();
@@ -1046,6 +1058,25 @@ fn slice_cgroup_live_session_after_a_building_repair_refuses_and_keeps_it() {
     let log = f.tmux_log();
     let target = format!("display-message -p -t =zygo-app:{}.{} -- #{{pane_pid}}", ws.panes[0].window, ws.panes[0].index);
     assert!(log.iter().any(|l| l.ends_with(&target)), "{log:?}");
+}
+
+#[test] // review round 1 M1 (D65 e): a live session of a state with `slice` and no stored pane fails the check: exit 1,
+        // the item 8 line, the session kept
+fn slice_cgroup_live_session_with_no_stored_pane_refuses_and_keeps_it() {
+    let _g = serial();
+    let mut f = fx(Some(SLICE));
+    assert_eq!(f.run().0, 0);
+    f.store()
+        .update(std::time::Duration::from_secs(5), &mut |c| {
+            c.panes.clear();
+            Ok(())
+        })
+        .unwrap();
+    f.o.loadout = None;
+    let (code, out, err) = f.run();
+    assert_eq!((code, out.as_str(), err.as_str()), (1, "", ITEM8));
+    assert!(alive(&f));
+    assert_eq!(kill_sessions(&f), 0);
 }
 
 #[test] // item 10a control: a live session in the slice goes on, with no start and no kill
