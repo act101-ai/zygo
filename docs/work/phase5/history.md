@@ -41,6 +41,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | DONE | judgment | P5-43; #371, 0d72ecd2; Acceptance 0 failed; loadout_slice 9 and 3, slice_key_ 7 |
 | HC-8 | Three tool-name sites read `module::tools`; descriptor fact `ClientSpec.mcp_tool` and `tools::SERVER` | HC-7 | DONE | judgment | P5-29; #370, 60649d83; Acceptance 0 failed |
 | UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | DONE | judgment | P5-31; #372, 31c2fb1d; Acceptance update_check 10 passed, update 20 passed, 0 failed |
+| UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | DONE | judgment | P5-31; #373, 0c776013; Acceptance 13 update_segment_ and 3 view_versions_ passed, 0 failed |
 
 ## Log
 

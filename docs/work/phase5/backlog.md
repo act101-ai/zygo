@@ -7,7 +7,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | SL-2 | Two lines: line 1 and the line 2 slot with its head; the compact/verbose style is removed; base-spec text | FM-11, FM-2, FM-12, SL-1, FM-7, FM-16, OC-7 | TODO | judgment | P5-2 |
-| FM-10 | OpenCode adapter lists `CALLED` and `NOT_CALLED`, checked against the V2 plugin text | OC-7 | TODO | implementation | P5-16 |
 | FM-23 | Module `statusline`: hook, verb, doctor check, config check and line 1 segments leave `base` | SL-1, FM-9, FM-13, FM-15, FM-16 | TODO | implementation | P5-28 |
 | OC-8 | OpenCode 2 command line: flag tables, the TUI pick, `--yolo`, resume, `events_off` | SL-2, FM-10 | TODO | implementation | P5-36 |
 | WS-5 | A workspace with a slice: own socket, checks before a write, server start through `systemd-run` | OC-8 | TODO | judgment | P5-43 |
