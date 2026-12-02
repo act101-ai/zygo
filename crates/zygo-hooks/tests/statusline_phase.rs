@@ -327,7 +327,7 @@ fn h14_36_phase_colors_and_hidden_cases() {
         let d = hud(&fx);
         assert_eq!(d.phase.as_deref(), Some(phase));
         let compact = ansi(&d, 200);
-        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[{sgr}mws {phase}")), "{compact:?}");
+        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[{sgr}m{TMUX} {phase}")), "{compact:?}");
     }
 
     // The render of a non-member session: the reference for each hidden case.
