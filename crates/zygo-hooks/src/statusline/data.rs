@@ -25,6 +25,7 @@ use zygo_proxy::passthrough::CredentialType;
 use zygo_proxy::session::MODEL_NAME_MAX;
 use zygo_proxy::window::context_window;
 use zygo_usage::Store;
+use zygo_work::plan::{root_of, select, BUDGET};
 use zygo_work::repo::{hud_git, HudGit};
 
 use super::render::{display_model, HudData, Outcome};
@@ -216,6 +217,10 @@ struct GitPart {
     /// The final directory name of the worktree's top-level path.
     #[serde(skip_serializing_if = "Option::is_none")]
     worktree: Option<String>,
+    /// The canonical common git folder (`HudGit.common_dir`); the plan root is its parent when its final name is
+    /// `.git` (SL§6.6). None in a part of an older zygo and for a path that is not UTF-8.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    common_dir: Option<String>,
 }
 
 impl GitPart {
@@ -226,6 +231,7 @@ impl GitPart {
             cwd: cwd.to_string(),
             linked: g.git_dir != g.common_dir,
             worktree: g.top.file_name().map(|n| n.to_string_lossy().into_owned()),
+            common_dir: g.common_dir.to_str().map(str::to_string),
             branch: g.branch,
             ahead: g.ahead,
             behind: g.behind,
@@ -571,6 +577,11 @@ struct Seams {
     git_panic: bool,
     /// `ZYGO_TEST_GIT_BUDGET_MS`: the git worker's budget in place of 400 ms (a loaded test machine).
     git_budget: Option<Duration>,
+    /// `ZYGO_TEST_PLAN_DELAY_MS`: the plan read starts with an `until` moved back this long, as a read that took
+    /// this long (SL§6.6 "Bounds").
+    plan_delay: Option<Duration>,
+    /// `ZYGO_TEST_PLAN_BUDGET_MS`: the plan read's budget in place of 200 ms (a loaded test machine).
+    plan_budget: Option<Duration>,
     /// `ZYGO_TEST_HUD_DUMP`: the file that gets the parsed stdin keys and the HUD environment (P-HUD-1).
     dump: Option<PathBuf>,
     /// `ZYGO_TEST_LINE2`: the content of line 2 (SL§6.2), the one source of line 2 content until SL-14.
@@ -595,6 +606,8 @@ impl Seams {
             git_delay: millis("ZYGO_TEST_GIT_DELAY_MS"),
             git_panic: set("ZYGO_TEST_GIT_PANIC").is_some_and(|v| v == "1"),
             git_budget: millis("ZYGO_TEST_GIT_BUDGET_MS"),
+            plan_delay: millis("ZYGO_TEST_PLAN_DELAY_MS"),
+            plan_budget: millis("ZYGO_TEST_PLAN_BUDGET_MS"),
             dump: set("ZYGO_TEST_HUD_DUMP").map(PathBuf::from),
             test_line2: set("ZYGO_TEST_LINE2").map(|v| v.to_string_lossy().into_owned()),
             line2_every: number("ZYGO_TEST_LINE2_EVERY").filter(|n| *n >= 2),
@@ -713,6 +726,21 @@ fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// The `until` of the plan read that starts at `start` (SL§6.6 "Bounds"): `start + budget`, or `work_end` when that
+/// is earlier; `None` when no time is left. The seam `delay` moves it back, to no earlier than `start`.
+fn plan_until(start: Instant, work_end: Instant, budget: Duration, delay: Option<Duration>) -> Option<Instant> {
+    if start >= work_end {
+        return None;
+    }
+    let until = work_end.min(start + budget);
+    Some(delay.map_or(until, |d| until.checked_sub(d).filter(|u| *u > start).unwrap_or(start)))
+}
+
+/// The budget of the plan read: `BUDGET` (SL§6.6 "Bounds"), or the seam `ZYGO_TEST_PLAN_BUDGET_MS` when it is set.
+fn plan_budget(seams: &Seams) -> Duration {
+    seams.plan_budget.unwrap_or(BUDGET)
+}
+
 /// A variable that is set and not empty.
 fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
     env(key).filter(|v| !v.is_empty()).map(|v| v.to_string_lossy().into_owned())
@@ -734,6 +762,9 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 /// The pending zygo release (K§6.5.5, never cached): `<paths.cache_dir>/update.json`, read on a worker by the work
 /// end or the trimmed cap, the earlier, when the view has a `zygo_version`, and `pending` with `newer(latest, running)`, the caller's version compare
 /// (this crate has none).
+///
+/// The plan of SL§6.6 (never cached): from the `common_dir` of the git part of this render, on a worker by `BUDGET`
+/// or the work end, the earlier; it starts no git process.
 pub fn collect(
     stdin: Box<dyn Read + Send + 'static>,
     session_dir: &Path,
@@ -851,6 +882,13 @@ pub fn collect(
     }
     // The git data of this render: the new try, else the cached part of this cwd.
     let git = git_new.clone().or_else(|| cache.git.clone().filter(|g| g.cwd == cwd_key)).unwrap_or_default();
+    // The plan (SL§6.6): no git process; the root is the parent of this render's `common_dir` named `.git`.
+    let plan_run = git.common_dir.as_deref().and_then(|c| root_of(Path::new(c))).and_then(|root| {
+        let until = plan_until(Instant::now(), work_end, plan_budget(&seams), seams.plan_delay)?;
+        let work = var(env, "ZYGO_WORK");
+        Some((worker("plan", move || select(&root, None, work.as_deref(), until)), until))
+    });
+    let plan = plan_run.and_then(|(rx, until)| wait(&rx, until).flatten());
     if holder {
         if git_new.is_some() {
             cache.git = git_new;
@@ -884,6 +922,7 @@ pub fn collect(
         run_time: member.start.map(|start| now.saturating_sub(start)),
         team_host: var(env, "ZYGO_URL").and_then(|u| zygo_proxy::Url::parse(&u).ok()?.host_str().map(str::to_string)),
         update,
+        plan,
         #[cfg(feature = "test-hooks")]
         test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
     }
@@ -935,6 +974,29 @@ mod tests {
 
     fn view() -> SessionView {
         SessionView { session: "S1".into(), agent: agent(), ..Default::default() }
+    }
+
+    /// SL§6.6 "Bounds", D79 o: the plan read's budget is `BUDGET`; the seam `ZYGO_TEST_PLAN_BUDGET_MS` replaces it.
+    #[test]
+    fn planhud_budget_is_the_default_or_the_seam() {
+        assert_eq!(plan_budget(&Seams::default()), BUDGET);
+        assert_eq!(plan_budget(&Seams { plan_budget: Some(GIT_BUDGET), ..Default::default() }), GIT_BUDGET);
+    }
+
+    /// SL§6.6 "Bounds", D79: the plan read gets its budget, or the time left before the work end when that is less;
+    /// with no time left there is no read. The delay seam moves the `until` back; a delay of the budget or more gives
+    /// an `until` that is past when the read starts. No clock is read after `start`.
+    #[test]
+    fn planhud_until_is_the_budget_or_the_time_left() {
+        let start = Instant::now();
+        let far = start + Duration::from_secs(3600);
+        assert_eq!(plan_until(start, far, BUDGET, None), Some(start + BUDGET));
+        let near = start + BUDGET / 2;
+        assert_eq!(plan_until(start, near, BUDGET, None), Some(near));
+        assert_eq!(plan_until(start, start, BUDGET, None), None);
+        assert_eq!(plan_until(far, start, BUDGET, None), None);
+        assert_eq!(plan_until(start, far, BUDGET, Some(BUDGET / 4)), Some(start + BUDGET - BUDGET / 4));
+        assert_eq!(plan_until(start, far, BUDGET, Some(Duration::from_millis(250))), Some(start));
     }
 
     /// The dialect of the client with a passthrough login.
