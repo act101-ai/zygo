@@ -78,3 +78,4 @@ Prefix of each cargo command: `env -u ZYGO_SESSION_DIR -u ZYGO_AGENT -u ZYGO_WOR
 | RP8 `select.rs` `list`: `code:` from `code_approved` as at the parent; `cargo test --locked -p zygo-plugins --test source_approval source_approval_later_digest_is_approved_by_the_gate` | fails as expected: `code: needs approval`; change undone | 1.1 s | — |
 | Test-edit check: `env GIT_DIR=… GIT_WORK_TREE=… sh scripts/check-test-edits.sh 5ac74e7818b15955c6a699b02cae6b1329f6fb63 docs/work/phase5/nodes/PS-4.md` (first run, before the entries) | exit 1: `literals crates/zygo/src/cmd/plugins.rs` and `fixture crates/zygo-launch/src/launcher.rs`; entries added | 8.7 s | — |
 | `cargo test --locked -p zygo-launch --test toggle_sites togglekeys_view_write_names_no_toggle_key` (the test that reads `launcher.rs`; not in the plan) | 1 passed | 2.5 s | — |
+| Test-edit check, same command (second run, on the commit with the entries) | exit 0, `check-test-edits: ok (407 units)` | 4.2 s | — |
