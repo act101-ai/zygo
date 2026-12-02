@@ -365,6 +365,24 @@ id = "A-21.2"
 text = "A premise test finds each setting key, flag and environment row that zygo writes in the pinned `--help`, schema or capture."
 
 [[capability]]
+id = "A-22"
+name = "Update notices"
+tier = "extra"
+standard = "A newer release of zygo or of the client reaches the user once: on the client's status surface, or in `zygo status` and the launcher's exit line (client model design K§6.5)."
+
+[[capability.criterion]]
+id = "A-22.1"
+text = "A newer zygo release that the background check found shows on the client's status surface, or in `zygo status` and the launcher's exit line when the client has no surface."
+
+[[capability.criterion]]
+id = "A-22.2"
+text = "The descriptor's `announces_own_updates` fact is measured by a premise under a zygo launch."
+
+[[capability.criterion]]
+id = "A-22.3"
+text = "A newer client release reaches the user from exactly one party: the client (fact true) or zygo (flag on)."
+
+[[capability]]
 id = "WA-1"
 name = "Resume"
 tier = "standard"
