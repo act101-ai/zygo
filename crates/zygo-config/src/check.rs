@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use zygo_core::ids::{reserved_member_name, valid_member_name};
-use zygo_core::ClientSpec;
+use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
+use zygo_core::{Agent, ClientSpec};
 
 use crate::layers::{join, seg};
 use crate::profile::valid_name;
@@ -122,10 +123,55 @@ pub fn check(cfg: &Config) -> Vec<Violation> {
     check_with(cfg, RepositoryLoadout::NotAdded)
 }
 
-/// `zygo config check` with what the read of the workspace files gave for their `repository` loadout (R§10).
+/// One config check (FM§6.9): a name of `order::CONFIG` and the function that gives its violations.
+pub struct ConfigCheck {
+    /// The name of the check, as the module registry declares it (`Contribution::ConfigCheck`).
+    pub name: &'static str,
+    /// The violations of the check, in the order of its rules.
+    pub run: fn(&Config, RepositoryLoadout) -> Vec<Violation>,
+}
+
+/// The config checks (FM§6.9): one row for each name of `order::CONFIG`, in that order. The `table_faults` test is
+/// `crates/zygo-config/tests/check_table.rs`.
+pub const CONFIG_CHECKS: &[ConfigCheck] = &[
+    ConfigCheck { name: "catalog", run: catalog },
+    ConfigCheck { name: "server-token", run: server_token },
+    ConfigCheck { name: "roles", run: roles },
+    ConfigCheck { name: "statusline", run: statusline },
+    ConfigCheck { name: "limits-members", run: limits_members },
+    ConfigCheck { name: "limits-lead-edit", run: limits_lead_edit },
+    ConfigCheck { name: "mail", run: mail },
+    ConfigCheck { name: "schema-rules", run: schema_rules },
+    ConfigCheck { name: "loadouts", run: loadouts },
+    ConfigCheck { name: "provider-flags", run: provider_flags },
+    ConfigCheck { name: "redaction", run: redaction },
+];
+
+/// `zygo config check` with what the read of the workspace files gave for their `repository` loadout (R§10): the
+/// violations of each check of [`CONFIG_CHECKS`] whose gate is active, in `order::CONFIG` order (FM§6.9 "The gate").
+/// A check has `clients: All` and no need, so the client and the session folder do not change the result; the toggles
+/// come from the merged config only.
 pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation> {
+    let config = |k: &str| cfg.features.toggle(k);
+    let view = || None;
+    let overrides = || None;
+    let host = HostCtx::new(Agent::DEFAULT, false, Toggles::new(&config, &view, &overrides));
+    order::CONFIG
+        .iter()
+        .filter(|name| gate_of(Contribution::ConfigCheck, name).is_some_and(|(m, g)| host.active(m, g)))
+        .filter_map(|name| CONFIG_CHECKS.iter().find(|c| c.name == *name))
+        .flat_map(|c| (c.run)(cfg, repository))
+        .collect()
+}
+
+fn error(path: String, message: String) -> Violation {
+    Violation { severity: Severity::Error, path, message }
+}
+
+/// The rules of each `[[model]]`: the fields, the providers and their prices, the soft window, the facts.
+fn catalog(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
-    let mut e = |path: String, message: String| v.push((Severity::Error, path, message));
+    let mut e = |path: String, message: String| v.push(error(path, message));
     for (mi, m) in cfg.catalog.0.iter().enumerate() {
         let mp = format!("model[{mi}]");
         if m.id.is_empty() {
@@ -185,26 +231,63 @@ pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation>
             }
         }
     }
+    v
+}
+
+/// `[server] token`.
+fn server_token(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
     if cfg.server.token.as_ref().is_some_and(KeyRef::name_is_empty) {
-        e("server.token".into(), "name must not be empty".into());
+        v.push(error("server.token".into(), "name must not be empty".into()));
     }
+    v
+}
+
+/// The model of each `[role.<name>]`.
+fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
     for (name, r) in &cfg.role {
         if cfg.catalog.get(&r.model).is_none() {
-            e(format!("{}.model", join(&["role", name.as_str()])), "unknown model".into());
+            v.push(error(format!("{}.model", join(&["role", name.as_str()])), "unknown model".into()));
         }
     }
+    v
+}
+
+/// `[statusline] style`.
+fn statusline(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
     if !STATUSLINE_STYLES.contains(&cfg.statusline.style.as_str()) {
         let [compact, verbose] = STATUSLINE_STYLES;
-        e("statusline.style".into(), format!("must be \"{compact}\" or \"{verbose}\""));
+        v.push(error("statusline.style".into(), format!("must be \"{compact}\" or \"{verbose}\"")));
     }
+    v
+}
+
+/// `[limits] max_members`.
+fn limits_members(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
     if !(1..=32).contains(&cfg.limits.max_members) {
-        e("limits.max_members".into(), "must be 1-32".into());
+        v.push(error("limits.max_members".into(), "must be 1-32".into()));
     }
+    v
+}
+
+/// `[limits] lead_edit_lines` and `lead_edit_files`.
+fn limits_lead_edit(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
     for ((key, max, _), value) in crate::schema::LEAD_EDIT_KEYS.into_iter().zip([cfg.limits.lead_edit_lines, cfg.limits.lead_edit_files]) {
         if value > max {
-            e(format!("limits.{key}"), format!("must be 0-{max}"));
+            v.push(error(format!("limits.{key}"), format!("must be 0-{max}")));
         }
     }
+    v
+}
+
+/// The `[mail]` table. It is not of the `mail` module (FM-D16): `[features] mail = false` does not stop it.
+fn mail(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
+    let mut e = |path: String, message: String| v.push(error(path, message));
     for (key, text) in [("keep", &cfg.mail.keep), ("wake_gap", &cfg.mail.wake_gap)] {
         if parse_duration(text).is_none() {
             e(format!("mail.{key}"), "must be <n>s, <n>m, <n>h or <n>d".into());
@@ -235,46 +318,68 @@ pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation>
     if cfg.mail.host.is_none() && sync_without_host {
         e("mail.host".into(), MAIL_NO_HOST.into());
     }
+    v
+}
+
+/// Each `[[schema_rule]]`.
+fn schema_rules(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
     let code_ok = regex::Regex::new("^[a-z0-9_]{1,64}$").expect("static pattern");
     for (i, r) in cfg.schema_rule.iter().enumerate() {
         let rp = format!("schema_rule[{i}]");
         if !code_ok.is_match(&r.code) {
-            e(format!("{rp}.code"), "must be 1-64 of [a-z0-9_]".into());
+            v.push(error(format!("{rp}.code"), "must be 1-64 of [a-z0-9_]".into()));
         }
         if r.limit == Some(0) {
-            e(format!("{rp}.limit"), "must be > 0".into());
+            v.push(error(format!("{rp}.limit"), "must be > 0".into()));
         }
     }
-    v.extend(loadout_violations(cfg, repository));
+    v
+}
+
+/// `[workspace]` and each `[loadout.<name>]`: [`loadout_violations`].
+fn loadouts(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation> {
+    loadout_violations(cfg, repository).into_iter().map(|(severity, path, message)| Violation { severity, path, message }).collect()
+}
+
+/// A warning for each flag of a provider that zygo does not know.
+fn provider_flags(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
     for (mi, m) in cfg.catalog.0.iter().enumerate() {
         for (pi, p) in m.provider.iter().enumerate() {
             for k in p.flags.other.keys() {
-                let pp = format!("model[{mi}].provider[{pi}].flags.{}", seg(k));
-                v.push((Severity::Warning, pp, "unknown flag".into()));
+                let path = format!("model[{mi}].provider[{pi}].flags.{}", seg(k));
+                v.push(Violation { severity: Severity::Warning, path, message: "unknown flag".into() });
             }
         }
     }
+    v
+}
+
+/// `[[redaction.pattern]]` and `[redaction.content]`.
+fn redaction(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut v = Vec::new();
     for (i, p) in cfg.redaction.pattern.iter().enumerate() {
         if let Err(err) = regex::Regex::new(&p.pattern) {
             let path = format!("redaction.pattern[{i}].pattern");
-            v.push((Severity::Error, path, format!("does not compile: {}", regex_error(&p.pattern, &err))));
+            v.push(error(path, format!("does not compile: {}", regex_error(&p.pattern, &err))));
         }
     }
     let c = &cfg.redaction.content;
     if !(1..=64).contains(&c.replacement.len()) {
-        v.push((Severity::Error, "redaction.content.replacement".into(), "must be 1-64 bytes".into()));
+        v.push(error("redaction.content.replacement".into(), "must be 1-64 bytes".into()));
     }
     let word_ok = regex::Regex::new("^[a-z]{3,40}$").expect("static pattern");
     for (list, words) in [("allow", &c.allow), ("deny", &c.deny)] {
         for (i, _) in words.iter().enumerate().filter(|(_, w)| !word_ok.is_match(w)) {
             let path = format!("redaction.content.{list}[{i}]");
-            v.push((Severity::Error, path, "must be 3-40 lower-case letters".into()));
+            v.push(error(path, "must be 3-40 lower-case letters".into()));
         }
     }
     for (i, _) in c.allow.iter().enumerate().filter(|(_, w)| c.deny.contains(w)) {
-        v.push((Severity::Error, format!("redaction.content.allow[{i}]"), "is also in redaction.content.deny".into()));
+        v.push(error(format!("redaction.content.allow[{i}]"), "is also in redaction.content.deny".into()));
     }
-    v.into_iter().map(|(severity, path, message)| Violation { severity, path, message }).collect()
+    v
 }
 
 /// The structural rules of `[workspace]` and `[loadout.<name>]` (workspaces design W§11). The rules that need the
