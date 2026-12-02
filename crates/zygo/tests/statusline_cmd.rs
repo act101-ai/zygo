@@ -334,3 +334,23 @@ fn broken_user_config_stops_a_change_before_any_write() {
     // The read form in a session needs no config.
     assert_eq!(ok(f.cli("statusline", IN)), "statusline compact (launch)\n");
 }
+
+/// UP-3 (K§6.5.5; D38): `zygo hook statusline` gives `collect` the semver compare of `zygo update`. A plain release
+/// newer than the view's version shows; a pre-release of the view's own version is older by semver precedence and
+/// does not show (a compare by number parts only would call it newer or equal, not older).
+#[test]
+fn update_segment_hook_uses_the_semver_compare() {
+    for (latest, running, shown) in [("0.5.0", "0.4.5", true), ("0.5.0-rc.1", "0.5.0", false)] {
+        let f = fx("", None);
+        let sd = SessionDir::new(f.dir.clone());
+        SessionView { session: "S1".into(), zygo_version: Some(running.into()), ..Default::default() }.save(&sd).unwrap();
+        let home = f.home.path();
+        let cache = if cfg!(windows) { home.join("zygo").join("cache") } else { home.join(".cache/zygo") };
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("update.json"), json!({ "latest": latest }).to_string()).unwrap();
+        let (code, out, err) = f.run(&["hook", "statusline"], IN, b"{}");
+        assert_eq!((code, err.as_str()), (0, ""), "{latest} vs {running}");
+        assert_eq!(out.contains(&format!("update {latest}")), shown, "{latest} vs {running}: {out:?}");
+        assert!(out.contains("zygo"), "no HUD: {out:?}");
+    }
+}
