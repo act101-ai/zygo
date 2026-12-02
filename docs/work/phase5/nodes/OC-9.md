@@ -48,6 +48,12 @@ Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARG
 | C13 | `cargo test -p zygo-core --locked --test client_boundary` | 28 passed | 1.9 s | whole file 0.69 s |
 | fmt | `cargo fmt --all --check` (a check) | exit 0 | < 5 s | — |
 | Gone | `grep -rn opencode_2_is_refused_before_any_session_file crates` (not a test) | no match, exit 1 | < 1 s | — |
+| E | `sh scripts/check-test-edits.sh 3904acec677be34c06e5ddf096ebca9b5878163a docs/work/phase5/nodes/OC-9.md` (run 1, on commit `83317351`) | `ok (391 units)`, exit 0; no second run | 8.0 s | — |
+| P1 | `version_refusal` without the `below_refusal` branch; `cargo test -p zygo-launch --locked --test stub_launch oc2_version_1_19_6` | FAILED as expected: code 0, not 1; restored, `git diff` empty | 1.9 s | 0.18 s |
+| P2 | `doctor.rs`: the `below_refusal` arm after the `v < min` arm; `cargo test -p zygo --locked --test usage_doctor oc2_version_doctor_lines` | FAILED as expected at the 1.19.6 assertion (`usage_doctor.rs:622`); restored, `git diff` empty | 3.5 s | 0.01 s |
+| P3 | `below_refusal` with the prerelease dropped; `cargo test -p zygo-config --locked --test client_spec oc2_version_below_refusal` | FAILED as expected: `2.0.0-beta.1` gives `false`; restored, `git diff` empty | 4.2 s | < 0.01 s |
+
+Test time: about 2 minutes in total (builds included, warm-up build excluded). No single test over 10 s.
 
 ## Test logic edits
 
