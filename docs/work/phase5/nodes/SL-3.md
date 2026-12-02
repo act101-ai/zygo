@@ -42,7 +42,7 @@ Review round 1 (L1, L2, L3, L6, L7; L4 and L5 no change, D63 o, k). Own target d
 | `cargo test -p zygo-launch --locked --test launcher -- slset twoline_style view_` | 8 passed (3 slset, 1 of them new) | 1.7 s |
 | Proof: `json_of` converts an array or table with `serde_json::to_value` (recursion commented out); `cargo test -p zygo-config --locked --test config_layers slset_line2_with_a_nested_value_of_no_json_form_is_not_a_json_value` | FAILED (`statusline.line2: expected a boolean` in place of `not a JSON value`); restored with `git checkout`, `git diff --exit-code` 0 | 3.4 s |
 
-`cargo fmt --all --check`: exit 0. The new tests change the `literals` counts of `config_layers.rs` and `launcher.rs`; both entries were recomputed before one test-edit check run.
+`cargo fmt --all --check`: exit 0. The new tests change the `literals` counts of `config_layers.rs` and `launcher.rs`; both entries were recomputed before one test-edit check run: `sh scripts/check-test-edits.sh d136c656… docs/work/phase5/nodes/SL-3.md` → `ok (387 units)`, exit 0 (6.3 s).
 
 ## Test logic edits
 
