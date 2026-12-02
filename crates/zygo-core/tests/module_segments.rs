@@ -171,17 +171,17 @@ fn segreg_a_line_1_name_in_line_2_is_a_fault() {
     assert_eq!(faults(&decls(), LINE_1, LINE_1_DROPS, line_2), ["LINE_2: work: not a declared segment of line 2"]);
 }
 
-/// The nine line 2 entries of SL§6.8, in declaration order; of `base` until FM-26 (D5).
+/// The nine line 2 entries of SL§6.8, in declaration order; of the module `plan` (FM§6.1, FM-D2).
 const LINE2_TABLE: &[Row] = &[
-    ("plan.program", "base", true, &[("plan.program", "bold blue")]),
-    ("plan.bar", "base", false, &[("plan.bar", "green")]),
-    ("plan.count", "base", true, &[("plan.count", "default")]),
-    ("plan.running", "base", false, &[("plan.running", "cyan")]),
-    ("plan.blocked", "base", false, &[("plan.blocked", "red")]),
-    ("plan.round", "base", false, &[("plan.round", "dim")]),
-    ("plan.ready", "base", false, &[("plan.ready", "dim")]),
-    ("plan.report", "base", false, &[("plan.report", "default")]),
-    ("plan.age", "base", false, &[("plan.age", "dim"), ("plan.age.old", "yellow")]),
+    ("plan.program", "plan", true, &[("plan.program", "bold blue")]),
+    ("plan.bar", "plan", false, &[("plan.bar", "green")]),
+    ("plan.count", "plan", true, &[("plan.count", "default")]),
+    ("plan.running", "plan", false, &[("plan.running", "cyan")]),
+    ("plan.blocked", "plan", false, &[("plan.blocked", "red")]),
+    ("plan.round", "plan", false, &[("plan.round", "dim")]),
+    ("plan.ready", "plan", false, &[("plan.ready", "dim")]),
+    ("plan.report", "plan", false, &[("plan.report", "default")]),
+    ("plan.age", "plan", false, &[("plan.age", "dim"), ("plan.age.old", "yellow")]),
 ];
 
 #[test] // SL§6.8: the nine line 2 entries: module, pinned flag, slots and defaults; 22 + 9 declared segments

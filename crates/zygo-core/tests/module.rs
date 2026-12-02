@@ -1,12 +1,12 @@
-//! The module data registry (host contract design HC§6.2): the ids, toggles and declarations of the nine descriptors
+//! The module data registry (host contract design HC§6.2): the ids, toggles and declarations of the ten descriptors
 //! against the tables of rules 2 and 4, the order lists against the declarations, and the faults of `spec_faults`
 //! (rule 5).
 
 use std::time::Duration;
 
 use zygo_core::module::{
-    declared, gate_of, order, owner, spec_faults, tools, Clients, Contribution, Gate, HookDecl, Listed, Module, ModuleSpec, Need, Toggle, ToggleKey,
-    ToolDecl, VerbDecl, ViewUse,
+    declared, gate_of, order, owner, spec_faults, tools, Clients, Contribution, Gate, HookCall, HookDecl, Listed, Module, ModuleSpec, Need, Toggle,
+    ToggleKey, ToolDecl, VerbDecl, ViewUse,
 };
 use zygo_core::overrides::Overrides;
 use zygo_core::registry::{table_faults, Words};
@@ -66,7 +66,7 @@ fn hook(name: &str) -> HookDecl {
 #[test]
 fn module_ids_toggles_and_flags_match_rule_2() {
     // HC§6.2 rule 2: (id, (key, default, profile, view, session)).
-    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 9] = [
+    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 10] = [
         ("base", None),
         ("results", Some(("results", true, true, ViewUse::Replaces, true))),
         ("work_units", Some(("work_units", true, true, ViewUse::Replaces, true))),
@@ -74,10 +74,11 @@ fn module_ids_toggles_and_flags_match_rule_2() {
         ("workspace_tool", Some(("workspace_tool", false, false, ViewUse::No, false))),
         ("mail", Some(("mail", true, false, ViewUse::Both, false))),
         ("statusline", None),
+        ("plan", None),
         ("workspace", None),
         ("lead_edit", None),
     ];
-    assert_eq!(Module::COUNT, 9);
+    assert_eq!(Module::COUNT, 10);
     assert_eq!(Module::ALL.map(|m| m.as_str()), table.map(|(id, _)| id));
     for (id, row) in table {
         let want = match row {
@@ -113,37 +114,38 @@ fn module_view_use_matches_a_session_view_field() {
 
 #[test]
 fn module_id_text_debug_and_parse() {
-    let ids = ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "workspace", "lead_edit"];
+    let ids = ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "plan", "workspace", "lead_edit"];
     assert_eq!(Module::ALL.map(|m| m.to_string()), ids);
     assert_eq!(
         Module::ALL.map(|m| format!("{m:?}")),
-        ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline", "Workspace", "LeadEdit"]
+        ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline", "Plan", "Workspace", "LeadEdit"]
     );
     for (i, id) in ids.iter().enumerate() {
         assert!(id.parse::<Module>().unwrap() == Module::ALL[i], "{id}");
     }
     assert_eq!(
         "x".parse::<Module>().unwrap_err().to_string(),
-        "unknown module `x` (base, results, work_units, compact_tool, workspace_tool, mail, statusline, workspace or lead_edit)"
+        "unknown module `x` (base, results, work_units, compact_tool, workspace_tool, mail, statusline, plan, workspace or lead_edit)"
     );
 }
 
 #[test]
 fn module_declarations_match_rule_4() {
     // HC§6.2 rule 4: (id, tools, hooks, verbs).
-    let table: [(&str, &[&str], &[&str], &[&str]); 9] = [
+    let table: [(&str, &[&str], &[&str], &[&str]); 10] = [
         (
             "base",
             &[],
             &["token", "session-start", "prompt", "pre-compact", "guard"],
-            &["help", "status", "usage", "compact", "redaction", "guards", "work", "plan", "plugins", "marketplace", "profile", "decision"],
+            &["help", "status", "usage", "compact", "redaction", "guards", "work", "plugins", "marketplace", "profile", "decision"],
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
-        ("work_units", &["work_begin", "work_verdict", "plan_status"], &["work"], &["units"]),
+        ("work_units", &["work_begin", "work_verdict"], &["work"], &["units"]),
         ("compact_tool", &["compact"], &[], &["compact-tool"]),
         ("workspace_tool", &["workspace_down"], &[], &[]),
         ("mail", &["mail_send", "mail_read", "mail_list"], &[], &["mail"]),
         ("statusline", &[], &["statusline"], &["statusline"]),
+        ("plan", &["plan_status"], &[], &["plan"]),
         ("workspace", &[], &["workspace"], &["down", "ls", "workspace"]),
         ("lead_edit", &[], &["role-guard"], &["lead-edit"]),
     ];
@@ -179,7 +181,7 @@ fn module_gates_match_rule_4() {
     for t in ["result_view", "result_search", "result_tree"] {
         assert_gate(t, gate("results", "tool", t), true, &[SessionDir], Listed::WhenActive);
     }
-    for t in ["work_begin", "work_verdict", "plan_status"] {
+    for t in ["work_begin", "work_verdict"] {
         assert_gate(t, gate("work_units", "tool", t), true, &[SessionDir], Listed::WhenActive);
     }
     assert_gate("workspace_down", gate("workspace_tool", "tool", "workspace_down"), true, &[SessionDir, View, PaneMember], Listed::WhenActive);
@@ -227,7 +229,7 @@ fn module_tool_constants_name_their_declarations() {
     assert!(owner(Contribution::Tool, tools::COMPACT) == Some(m("compact_tool")));
     assert!(owner(Contribution::Tool, tools::WORK_BEGIN) == Some(m("work_units")));
     assert!(owner(Contribution::Tool, tools::WORK_VERDICT) == Some(m("work_units")));
-    assert!(owner(Contribution::Tool, tools::PLAN_STATUS) == Some(m("work_units")));
+    assert!(owner(Contribution::Tool, tools::PLAN_STATUS) == Some(m("plan")));
 }
 
 #[test]
@@ -268,12 +270,12 @@ fn module_declared_and_owner() {
             "result_tree",
             "work_begin",
             "work_verdict",
-            "plan_status",
             "compact",
             "workspace_down",
             "mail_send",
             "mail_read",
             "mail_list",
+            "plan_status",
         ]
     );
     assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "workspace", "role-guard"]));
@@ -391,6 +393,56 @@ fn module_lead_edit_owns_its_row() {
     assert!(o == m("lead_edit"), "gate_of owner of guard lead");
     assert_gate("guard lead", *g, true, &[Need::Lead], Listed::WhenActive);
     assert_eq!(s.verbs.iter().map(|v| v.capability).collect::<Vec<_>>(), ["A-23"], "capability of verb lead-edit");
+}
+
+#[test] // FM§6.1 the order of `Module::ALL`, FM§13 item 32: the ten modules
+fn module_all_is_the_ten_modules() {
+    assert_eq!(Module::COUNT, 10);
+    assert_eq!(
+        Module::ALL.map(|m| m.as_str()),
+        ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "plan", "workspace", "lead_edit"]
+    );
+}
+
+#[test] // FM§6.1 the row `plan`, FM-D2, FM§13 item 32: the module `plan` holds its row, and `base` and `work_units` hold none of it
+fn module_plan_owns_its_row() {
+    let s = m("plan").spec();
+    assert_eq!(s.toggle, Toggle::Always, "plan cannot be turned off (FM§6.3)");
+    // SL-12, SL-13 and SL-14 are done: each part of the row is built, so no part is absent (node premise).
+    let segments: &[&str] =
+        &["plan.program", "plan.bar", "plan.count", "plan.running", "plan.blocked", "plan.round", "plan.ready", "plan.report", "plan.age"];
+    let row: [(Contribution, &[&str]); 9] = [
+        (Contribution::Tool, &["plan_status"]),
+        (Contribution::Hook, &[]),
+        (Contribution::Verb, &["plan"]),
+        (Contribution::Segment, segments),
+        (Contribution::Sentence, &[]),
+        (Contribution::DoctorCheck, &[]),
+        (Contribution::ConfigCheck, &[]),
+        (Contribution::Guard, &[]),
+        (Contribution::Metric, &[]),
+    ];
+    for (kind, want) in row {
+        assert_eq!(kind_names(s, kind), want, "{kind:?} of plan");
+        for name in want {
+            assert!(owner(kind, name) == Some(m("plan")), "owner of {kind:?} {name}");
+            for other in ["base", "work_units"] {
+                assert!(!kind_names(m(other).spec(), kind).contains(name), "{other} holds {kind:?} {name}");
+            }
+        }
+    }
+    // FM§6.1 note `plan`, FM-D2: the gate of the tool is a session folder and `work_units` on; the tool keeps `before`
+    // `work`/`status` (FM§6.2) and `listed` A-9.11 (FM§6.14); the verb keeps A-23.
+    let t = s.tools[0];
+    assert!(matches!(t.gate.clients, Clients::All), "clients of tool plan_status");
+    assert_eq!(t.gate.needs, [Need::SessionDir], "needs of tool plan_status");
+    assert_eq!(t.gate.also, ["work_units"], "also of tool plan_status");
+    assert_eq!(t.gate.listed, Listed::WhenActive, "listed of tool plan_status");
+    assert_eq!(t.before, Some(HookCall { hook: "work", event: "status" }), "before of tool plan_status");
+    assert_eq!(t.listed, "A-9.11", "listed criterion of tool plan_status");
+    let (o, _) = gate_of(Contribution::Tool, tools::PLAN_STATUS).unwrap();
+    assert!(o == m("plan"), "gate_of owner of tool plan_status");
+    assert_eq!(s.verbs.iter().map(|v| v.capability).collect::<Vec<_>>(), ["A-23"], "capability of verb plan");
 }
 
 #[test]
