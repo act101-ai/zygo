@@ -126,3 +126,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-6: a prompt sent during a turn (`delivery: "steer"`) can get the mail line in the middle of the turn (D51 u).
 - OC-6 for OC-9: WA-2.2 can become `met` now that PV5 holds (D51 u).
 - SL-1 for FM-23: FM-23 moves the `base` segments to the `statusline` module, but its Files line does not list `crates/zygo-core/tests/module_segments.rs`, which checks the module id of each entry (D53).
+- OC-6 (D51 n, 2026-12-02): the comments of `crates/zygo-hooks/src/workspace.rs:513,604,642` still name the 1.x `chat.message` hook; the V2 plugin sends `message` from its prompt hook `ctx.session.hook("prompt")` (V§6.4.8). Correct the comments; no code change.
+- OC-6 (D51 q1, q2, 2026-12-02): OC-6 did not move the ignored e2e test `w18_74` (`crates/zygo/tests/common/e2e.rs` `node_plugin`, `crates/zygo/tests/workspace_session.rs`) to the V2 plugin, and did not add the `oc2_member_` test names to the evidence of WA-1.1, WA-2.1, WA-2.5, WA-3.2, WA-3.4 in `docs/conformance/opencode.toml` (WA-3.1 reason still says "the V2 turn signals come in OC-6"). Both are open for OC-9 or OC-10.
