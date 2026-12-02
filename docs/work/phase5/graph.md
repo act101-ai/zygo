@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-10 | OpenCode adapter lists `CALLED` and `NOT_CALLED`, checked against the V2 plugin text | OC-7 | DONE | implementation | P5-16; kept b1448c46; Acceptance target-level C1, C2, A2 (150 passed) (D58 i) |
 | SL-2 | Two lines: line 1 and the line 2 slot with its head; the compact/verbose style is removed; base-spec text | FM-11, FM-2, FM-12, SL-1, FM-7, FM-16, OC-7 | DONE | judgment | P5-2; kept 527d71bc; Acceptance target-level plan commands passed, six line-1 goldens unchanged (D59) |
 | FM-23 | Module `statusline`: hook, verb, doctor check, config check and line 1 segments leave `base` | SL-1, FM-9, FM-13, FM-15, FM-16 | DONE | implementation | P5-28; kept 35ee055e; Acceptance target-level T1-T18 passed (D60 l) |
 | UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | DONE | implementation | P5-31; kept 8ced37f2; Acceptance target-level A1 12 passed, A2 passed (D52 n) |
@@ -299,7 +298,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | SL-14 | Line 2 content and width: nine plan segments, `LINE_2`, the sentence and its age, four golden files | FM-25, SL-10 | DONE | judgment | P5-8; kept 4a2576ce; Acceptance target-level C1-C4 and review round 1 passed (D80 u) |
 | UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | DONE | judgment | P5-32; kept 5c508e43; Acceptance target-level C1-C6 and review round 1 passed (D81 h) |
 | SL-8 | Status line preview in `zygo doctor` | SL-7, SL-14 | IN-PROGRESS | implementation | P5-5; .worktrees/phase5/SL-8; phase-5--SL-8 |
-| SL-15 | Premise PS1: the four glyphs of line 2 have a width of 1 cell; the probe part; a plain word only on "false" | UP-6, SL-14 | IN-PROGRESS | implementation | P5-8; .worktrees/phase5/SL-15; phase-5--SL-15 |
+| SL-15 | Premise PS1: the four glyphs of line 2 have a width of 1 cell; the probe part; a plain word only on "false" | UP-6, SL-14 | DONE | implementation | P5-8; kept a0be3e5f; Acceptance C1 hud_probe_test ok (25), C2 line2_ 16 passed, C3 check-premises ok; SL-PS1 verified (D83) |
 | FM-26 | Module `plan`: tool `plan_status`, verb `plan` and the nine line 2 segments; `Module::ALL` has the ten modules | SL-14 | IN-PROGRESS | judgment | P5-28; .worktrees/phase5/FM-26; phase-5--FM-26 |
 | PS-1 | External plugin sources: the GitHub object form and each refused form with its line, the recorded pin, the source cache, the check of the tree, approval of each file; `zygo marketplace add` and `update`; base-spec §15.1, §15.3, §15.7, §15.8, A20, item 39a | UP-7 | IN-PROGRESS | judgment | P5-45; .worktrees/phase5/PS-1; phase-5--PS-1 |
 | SL-10 | The hook collects the plan: `common_dir` in the git part of the cache, the 200 ms budget, no process | SL-6 | DONE | judgment | P5-6; kept bb706d2d; Acceptance target-level C1-C7 and review round 1 passed (D79 h) |
