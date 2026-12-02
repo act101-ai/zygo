@@ -68,3 +68,15 @@ Revert proofs (code committed first in `bada40c7`; each proof file restored with
 | RP3 | `verbs.rs` `StatuslineChange::apply`: a new object each time; `$E cargo test --locked -p zygo --lib -- --exact cmd::statusline::tests::slverb_each_form_sets_the_session_value_and_reset_removes_it` | 1 failed as expected: the session settings hold only `colors` (`left != right`) | 0.15 s | 7.3 s |
 
 Test-edit check: `sh scripts/check-test-edits.sh 4b2158ebbef4bbae0365500dc30b480c6e960b63 docs/work/phase5/nodes/SL-7.md` → exit 0, `check-test-edits: ok (395 units)`, 15.1 s wall. One run; the fifteen planned entries matched with no change.
+
+Review round 1 (no High; M1, M2, M3, L1, L2, L3, L5, L6 fixed in `8062e9ec`, format fix `fd645ca1`; M4 done by the lead; L4, L7 are lead backlog lines). M3: a slash reply has no exit code, so each row of `slverb_slash_and_cli_same_reply_and_files` has its exit code and the CLI form is asserted against it. L2: the usage line stays (SL§6.5 gives its text); bare `drop` is pinned by `slverb_bare_drop_sets_the_empty_list`.
+
+| Run | Command | Counts | Test time | Wall time | Longest single test |
+|---|---|---|---|---|---|
+| Changed lib tests | `$E cargo test --locked -p zygo --lib -- --exact cmd::statusline::tests::slverb_other_forms_give_the_usage_line cmd::statusline::tests::slverb_no_argument_prints_each_setting_with_its_source cmd::statusline::tests::slverb_bare_drop_sets_the_empty_list cmd::statusline::tests::slverb_session_value_wins_over_the_view_for_each_key_and_one_slot cmd::verbs::tests::slverb_remove_user_key_takes_the_attached_comments` | 5 passed | 2.57 s | 8.3 s | at most 2.57 s |
+| C3 | `$E cargo test --locked -p zygo --test slash_parity` | 4 passed, 7 ignored | 5.73 s (was 7.28 s) | 6.0 s | at most 5.73 s; the harness shows no time for each test |
+| Timing (ignored) | `$E cargo test --locked -p zygo --test slash_parity -- --ignored --exact slash_and_cli_same_reply_and_effect_for_every_verb` | 1 passed (the 10 new `SAME` rows included) | 12.24 s | 12.4 s | 12.24 s: over 10 s, the one timing run of the round, as the lead asked; the test stays `#[ignore]` |
+
+Each command ran one time and passed; no rerun. Format: `cargo fmt --all --check` → exit 1 (two missing spaces after a comma in `slash_parity.rs`, from the rename of a helper), fixed by hand; second check → exit 0.
+
+Test-edit check, run 1: exit 1; the entries of `statusline.rs`, `verbs.rs` and `slash_parity.rs` missed the literals of this round. The printed lines were copied as the entries (`eb17f30d`). Run 2: exit 0, `check-test-edits: ok (395 units)`, 4.1 s wall.
