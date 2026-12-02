@@ -113,7 +113,7 @@
         "A-7": {
           "tier": "standard",
           "grade": "partial",
-          "value": 0.8571428571428571,
+          "value": 0.875,
           "url": "https://code.claude.com/docs/en/hooks",
           "missing": [
             {
@@ -263,6 +263,14 @@
             }
           ],
           "na": []
+        },
+        "WA-4": {
+          "tier": "extra",
+          "grade": "full",
+          "value": 1.0,
+          "url": "https://code.claude.com/docs/en/mcp",
+          "missing": [],
+          "na": []
         }
       },
       "rollup": {
@@ -279,24 +287,24 @@
           "partial": 2,
           "none": 0,
           "na": 0,
-          "met": 37,
-          "applicable": 40
+          "met": 40,
+          "applicable": 43
         },
         "extra": {
-          "full": 2,
+          "full": 3,
           "partial": 2,
           "none": 0,
           "na": 0,
-          "met": 11,
-          "applicable": 14
+          "met": 12,
+          "applicable": 15
         },
         "total": {
-          "full": 20,
+          "full": 21,
           "partial": 5,
           "none": 0,
           "na": 0,
-          "met": 67,
-          "applicable": 74
+          "met": 71,
+          "applicable": 78
         },
         "bar": {
           "verdict": "meets bar",
@@ -308,10 +316,10 @@
         "release": "supported"
       },
       "score": {
-        "total": 93,
+        "total": 94,
         "core": 96,
         "standard": 95,
-        "extra": 79
+        "extra": 83
       }
     },
     {
@@ -443,7 +451,7 @@
         "A-7": {
           "tier": "standard",
           "grade": "partial",
-          "value": 0.42857142857142855,
+          "value": 0.5,
           "url": "https://opencode.ai/docs/plugins/",
           "missing": [
             {
@@ -535,7 +543,7 @@
         "A-19": {
           "tier": "standard",
           "grade": "partial",
-          "value": 0.5,
+          "value": 0.6,
           "url": "https://opencode.ai/docs/plugins/",
           "missing": [
             {
@@ -600,7 +608,7 @@
         "WA-3": {
           "tier": "standard",
           "grade": "partial",
-          "value": 0.75,
+          "value": 0.8,
           "url": "https://opencode.ai/docs/plugins/",
           "missing": [
             {
@@ -676,6 +684,14 @@
             }
           ],
           "na": []
+        },
+        "WA-4": {
+          "tier": "extra",
+          "grade": "full",
+          "value": 1.0,
+          "url": "https://opencode.ai/docs/mcp-servers/",
+          "missing": [],
+          "na": []
         }
       },
       "rollup": {
@@ -692,24 +708,24 @@
           "partial": 7,
           "none": 0,
           "na": 0,
-          "met": 25,
-          "applicable": 39
+          "met": 28,
+          "applicable": 42
         },
         "extra": {
-          "full": 2,
+          "full": 3,
           "partial": 1,
           "none": 1,
           "na": 0,
-          "met": 9,
-          "applicable": 13
+          "met": 10,
+          "applicable": 14
         },
         "total": {
-          "full": 15,
+          "full": 16,
           "partial": 9,
           "none": 1,
           "na": 0,
-          "met": 53,
-          "applicable": 72
+          "met": 57,
+          "applicable": 76
         },
         "bar": {
           "verdict": "meets bar",
@@ -721,10 +737,10 @@
         "release": "supported"
       },
       "score": {
-        "total": 82,
+        "total": 84,
         "core": 96,
-        "standard": 73,
-        "extra": 58
+        "standard": 75,
+        "extra": 66
       }
     }
   ]

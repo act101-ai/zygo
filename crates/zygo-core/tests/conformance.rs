@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use derive::{Bar, Cell, Counts, Grade, Scores, Unmet};
 use model::*;
+use zygo_core::module::{declared, Clients, Contribution, Gate, ToolDecl, OPEN};
+use zygo_core::{Agent, ClientSpec};
 
 fn fx() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/fixtures")
@@ -824,6 +826,216 @@ fn check_clients_from_agent_all() {
             Client { id: "opencode".into(), name: "OpenCode".into(), version: "1.18.16".into(), supported: true },
         ]
     );
+}
+
+/// The evidence of each `met` grade of a `listed` criterion (FM§6.14, D56 e).
+const TOOLS_LIST_GOLDEN_TEST: &str = "test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens";
+
+/// The registry and the grade files of `docs/conformance/`.
+fn listed_inputs() -> (Registry, Vec<GradeFile>) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/conformance");
+    let reg = Registry::load(&dir.join("capabilities.toml")).unwrap_or_else(|e| panic!("capabilities.toml: {e}"));
+    (reg, grade_files(&dir).unwrap_or_else(|e| panic!("{e}")))
+}
+
+fn shown(faults: &[Fault]) -> String {
+    faults.iter().map(|f| format!("item {}: {}", f.item, f.text)).collect::<Vec<_>>().join("\n")
+}
+
+/// The grade of `criterion` in the grade file of `client`.
+fn grade_of<'a>(grades: &'a [GradeFile], client: &str, criterion: &str) -> &'a GradeEntry {
+    let g = grades.iter().find(|g| g.client == client).unwrap_or_else(|| panic!("no grade file for `{client}`"));
+    g.grade.iter().find(|e| e.criterion == criterion).unwrap_or_else(|| panic!("client `{client}`: no grade for `{criterion}`"))
+}
+
+/// The grade files of a copy of `docs/conformance/` in which `from`, found once in `file`, is replaced by `to`.
+fn planted_grades(file: &str, from: &str, to: &str) -> Vec<GradeFile> {
+    let d = conformance_copy();
+    let path = d.path().join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches(from).count(), 1, "{file}: {from:?}");
+    std::fs::write(&path, text.replace(from, to)).unwrap();
+    grade_files(d.path()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The tool names in the `tools/list` goldens of `client` (HC-1), each file of the client's golden folder.
+fn golden_tool_names(client: &str) -> BTreeSet<String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../zygo-mcp/tests/golden/tools_list").join(client);
+    let mut names = BTreeSet::new();
+    let mut files = 0;
+    for e in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let path = e.unwrap().path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        files += 1;
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for t in v["tools"].as_array().unwrap_or_else(|| panic!("{}: no tools array", path.display())) {
+            names.insert(t["name"].as_str().unwrap().to_string());
+        }
+    }
+    assert!(files > 0, "{}: no golden", dir.display());
+    names
+}
+
+/// FM§6.14: for each declared tool and each client of `Agent::ALL`, the grade of `listed` is `met` exactly when the
+/// gates accept the client; each such `met` grade has the `tools/list` golden test as evidence (item 30).
+#[test]
+fn check_listed_grades_follow_the_tool_gates() {
+    let (reg, grades) = listed_inputs();
+    let listings = tool_listings();
+    let mut tools: Vec<&str> = listings.iter().map(|l| l.tool).collect();
+    tools.dedup();
+    assert_eq!(tools, declared(Contribution::Tool));
+    assert_eq!(listings.len(), tools.len() * Agent::COUNT);
+    let faults = listed_faults(&reg, &grades, &listings);
+    assert!(faults.is_empty(), "{}", shown(&faults));
+    for l in &listings {
+        let e = grade_of(&grades, &l.client, l.listed);
+        if e.status == Status::Met {
+            assert!(e.evidence.iter().any(|x| x == TOOLS_LIST_GOLDEN_TEST), "client `{}`: `{}`: {:?}", l.client, l.listed, e.evidence);
+        }
+    }
+}
+
+/// PF2 as a test: a grade of `listed` is `met` exactly when the tool is in at least one `tools/list` golden of the client.
+#[test]
+fn check_listed_grades_match_the_tools_list_goldens() {
+    let (_, grades) = listed_inputs();
+    for a in Agent::ALL {
+        let names = golden_tool_names(a.as_str());
+        for l in tool_listings().iter().filter(|l| l.client == a.as_str()) {
+            let met = grade_of(&grades, &l.client, l.listed).status == Status::Met;
+            assert_eq!(met, names.contains(l.tool), "client `{}`: tool `{}`: `{}`", l.client, l.tool, l.listed);
+        }
+    }
+}
+
+/// The registry holds the rows of FM§6.14, texts byte for byte, and no capability of the table changes its tier (item 30).
+#[test]
+fn check_listed_registry_holds_the_fm_6_14_rows() {
+    let (reg, _) = listed_inputs();
+    let cap = |id: &str| reg.capability.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("no capability `{id}`"));
+    let rows = [
+        (
+            "A-7",
+            "A-7.8",
+            "The tools `result_view`, `result_search` and `result_tree` are listed to the model of a session with `[features] results` on.",
+        ),
+        ("A-19", "A-19.5", "The tools `work_begin` and `work_verdict` are listed to the model of a session with `[features] work_units` on."),
+        ("WA-3", "WA-3.5", "The tools `mail_send`, `mail_read` and `mail_list` are listed to the model of a member with `[features] mail` on."),
+        ("WA-4", "WA-4.1", "The `workspace_down` tool is listed to the model of a pane member with `[features] workspace_tool` on."),
+        ("A-17", "A-17.1", "The `compact` tool is listed to the model."),
+    ];
+    for (c, id, text) in rows {
+        let x = cap(c).criterion.iter().find(|x| x.id == id).unwrap_or_else(|| panic!("`{c}` has no criterion `{id}`"));
+        assert_eq!(x.text, text, "{id}");
+    }
+    let wa4 = cap("WA-4");
+    assert_eq!(wa4.name, "Workspace stop tool");
+    assert_eq!(wa4.standard, "The `workspace_down` MCP tool (workspaces design AU65).");
+    assert_eq!(wa4.criterion.len(), 1);
+    for (id, tier) in [("A-7", Tier::Standard), ("A-19", Tier::Standard), ("WA-3", Tier::Standard), ("A-17", Tier::Extra), ("WA-4", Tier::Extra)] {
+        assert_eq!(cap(id).tier, tier, "{id}");
+    }
+}
+
+/// Item 31: a planted `met` for `A-17.1` in a copy of `opencode.toml` fails and names the tool and the client.
+#[test]
+fn check_listed_planted_met_for_a_tool_the_client_does_not_get_fails() {
+    let (reg, _) = listed_inputs();
+    let grades = planted_grades("opencode.toml", "criterion = \"A-17.1\"\nstatus = \"not-met\"", "criterion = \"A-17.1\"\nstatus = \"met\"");
+    let faults = listed_faults(&reg, &grades, &tool_listings());
+    assert_eq!(faults.len(), 1, "{}", shown(&faults));
+    assert_eq!(faults[0].item, 11);
+    for want in ["`compact`", "`opencode`", "A-17.1"] {
+        assert!(faults[0].text.contains(want), "{want}: {}", faults[0].text);
+    }
+}
+
+/// A planted `not-met` for a tool that the gates list fails, once for each tool of the criterion.
+#[test]
+fn check_listed_planted_not_met_for_a_listed_tool_fails() {
+    let (reg, _) = listed_inputs();
+    let grades = planted_grades(
+        "claude-code.toml",
+        "criterion = \"A-7.8\"\nstatus = \"met\"\n",
+        "criterion = \"A-7.8\"\nstatus = \"not-met\"\nreason = \"planted\"\n",
+    );
+    let faults = listed_faults(&reg, &grades, &tool_listings());
+    assert_eq!(faults.len(), 3, "{}", shown(&faults));
+    for (f, tool) in faults.iter().zip(["result_view", "result_search", "result_tree"]) {
+        assert_eq!(f.item, 11);
+        assert!(f.text.contains(&format!("`{tool}`")) && f.text.contains("`claude-code`"), "{}", f.text);
+    }
+}
+
+/// The fact of `compact_tool`, for a planted gate.
+fn lists_compact(c: &ClientSpec) -> bool {
+    c.lists_compact_tool
+}
+
+/// A tool that each client gets, graded by `A-7.8`.
+const PLANTED_TOOL: ToolDecl = ToolDecl { name: "planted_tool", gate: OPEN, before: None, listed: "A-7.8" };
+
+/// A `Clients::Fact` on the module gate or on the tool gate, with no change of the grade, fails for the client it refuses.
+#[test]
+fn check_listed_fact_change_without_grade_change_fails() {
+    let (reg, grades) = listed_inputs();
+    let fact = Gate { clients: Clients::Fact(lists_compact), ..OPEN };
+    let on_module = listing(&fact, &PLANTED_TOOL);
+    let on_tool = listing(&OPEN, &ToolDecl { gate: fact, ..PLANTED_TOOL });
+    for listings in [on_module, on_tool] {
+        assert_eq!(listings.len(), Agent::COUNT);
+        let faults = listed_faults(&reg, &grades, &listings);
+        assert_eq!(faults.len(), 1, "{}", shown(&faults));
+        assert_eq!(faults[0].item, 11);
+        assert!(faults[0].text.contains("`planted_tool`") && faults[0].text.contains("`opencode`"), "{}", faults[0].text);
+    }
+}
+
+/// Item 31: a `listed` value that is not a criterion id of the registry fails; a capability id is refused too.
+#[test]
+fn check_listed_value_not_in_the_registry_fails() {
+    let (reg, grades) = listed_inputs();
+    for bad in ["A-99.1", "A-7"] {
+        let decl = ToolDecl { listed: bad, ..PLANTED_TOOL };
+        let faults = listed_faults(&reg, &grades, &listing(&OPEN, &decl));
+        assert_eq!(faults.len(), 1, "{bad}: {}", shown(&faults));
+        assert_eq!(faults[0].item, 11);
+        for want in ["`planted_tool`".to_string(), format!("`{bad}`"), "not a criterion id of the registry".into()] {
+            assert!(faults[0].text.contains(&want), "{want}: {}", faults[0].text);
+        }
+    }
+}
+
+/// A `listed` criterion with no grade row for a client fails once, for that tool and client.
+#[test]
+fn check_listed_missing_grade_row_fails() {
+    let (reg, _) = listed_inputs();
+    let row = format!("\n[[grade]]\ncriterion = \"WA-4.1\"\nstatus = \"met\"\nevidence = [\"{TOOLS_LIST_GOLDEN_TEST}\"]\n");
+    let grades = planted_grades("opencode.toml", &row, "");
+    let faults = listed_faults(&reg, &grades, &tool_listings());
+    let texts: Vec<&str> = faults.iter().map(|f| f.text.as_str()).collect();
+    assert_eq!(texts, ["client `opencode`: tool `workspace_down`: criterion `WA-4.1` has no grade"], "{}", shown(&faults));
+    assert_eq!(faults[0].item, 11);
+}
+
+/// A client of `Agent::ALL` with no grade file has no grade: one fault for each of its tools (D56 b).
+#[test]
+fn check_listed_client_without_grade_file_fails() {
+    let (reg, mut grades) = listed_inputs();
+    grades.retain(|g| g.client != "opencode");
+    let listings = tool_listings();
+    let faults = listed_faults(&reg, &grades, &listings);
+    let want: Vec<String> = listings
+        .iter()
+        .filter(|l| l.client == "opencode")
+        .map(|l| format!("client `opencode`: tool `{}`: criterion `{}` has no grade", l.tool, l.listed))
+        .collect();
+    assert_eq!(want.len(), declared(Contribution::Tool).len());
+    assert_eq!(faults.iter().map(|f| f.text.clone()).collect::<Vec<_>>(), want, "{}", shown(&faults));
+    assert!(faults.iter().all(|f| f.item == 11));
 }
 
 #[test]
