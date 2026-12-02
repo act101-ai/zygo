@@ -52,6 +52,21 @@ Own target directory `/home/kagemartin/.cache/zygo-test-tmp/target-SL-4` (cold b
 
 Test time (C1, C2, C3, C6, the live run, C7, the proofs): about 52 s. No single test over 10 s.
 
+Review round 1 (M1, M2, L1-L5). M1: a stable sample with no status line after the first logo line is `lost`; only one-row and two-row samples are seen counts. M2: the fixture holds every stable sample, `seen_counts` and `max_count`. L1: a blank row below the logo line is `lost` or `left`. L3: "not observed" prints `LIVE SL-PS2 not-run`. L4: the `collect` doc names the run count write. L5: `sweep_tmp` also removes old `statusline.line2-runs.*.tmp` files; the ignored timing test `h14_24_old_temp_files_are_removed_after_a_write` gets that file (it does not run here). Code commit before the runs.
+
+| Command | Result | Wall time |
+|---|---|---|
+| C6 `sh scripts/premises/live-hud.sh --selfcheck` | `live-hud selfcheck: ok (25)` (3 new S8 cases: no status line on odd counts, blank row left behind, misplaced row), exit 0 | 0.9 s |
+| Proof: the M1 change undone (no `none` → `lost`, `none` samples seen); C6 | `AssertionError: ('S8 SL-PS2 no status line on odd counts', 'none', 'lost')`; restored with `git checkout`, `git diff --exit-code` 0 | 0.8 s |
+| C1 `cargo test -p zygo-hooks --locked --test statusline_data` | 11 passed, 33 ignored | 2.5 s (whole file 0.17 s) |
+| `cargo build -p zygo --features test-hooks --locked` (a build) | ok | 2.6 s |
+| Live, one more run: `sh scripts/premises/live-hud.sh --zygo <target-SL-4>/debug/zygo --only SL-PS2` | `LIVE SL-PS2 verified (agent 2.1.334)`; class `shown`; 149 samples, 88 stable (48 one row, 40 two rows), seen counts 1-15, highest count 16; outcome "true"; exit 0. The fixture has no credential-shaped string and no local path; the `SL-PS2` row has the new numbers | 32.7 s |
+| C7 `sh scripts/check-premises.sh` | ok (SL-PS2 in the list), exit 0 | 0.9 s |
+| `cargo fmt --all --check` | exit 0 | 3.7 s |
+| `sh scripts/check-test-edits.sh 4feef83252696e1591eec649078b0560d9f90bc5 docs/work/phase5/nodes/SL-4.md` (run 1; the `literals` entry was extended before it for L5) | `ok (391 units)`, exit 0; no second run | 4.4 s |
+
+Round 1 test time: about 40 s. No single test over 10 s.
+
 ## Test logic edits
 
 - literals crates/zygo-hooks/tests/statusline_data.rs: +"" x1, +"0" x1, +"1" x1, +"2" x1, +"3" x1, +"4" x2, +"ZYGO_TEST_LINE2" x1, +"ZYGO_TEST_LINE2_EVERY" x1, +"plan x" x4, +"statusline.line2-runs.7.tmp" x1, +"x" x1, +"{bad}" x2, +0 x2, +120 x1, +4 x1, +6 x1 — SL-4 seam test ps2_seam_gives_content_on_each_nth_run (SL§11 SL-PS2, D67 a); review round 1 L5: the SL-PS2 temp file in h14_24_old_temp_files_are_removed_after_a_write
