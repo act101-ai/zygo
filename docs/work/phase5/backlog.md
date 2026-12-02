@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-6 | The Responses parse of `compact` reads the constant of the registry | HC-8 | TODO | mechanical | P5-13 |
 | OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | TODO | judgment | P5-37 |
 | FM-3 | Declaration types and declarations of each kind in `zygo_core::module`: `ToolDecl`, `HookCall`, `VerbDecl`, `SentenceDecl`, `GuardDecl`, `HookDecl.capability`, four order lists, `gate_of`, `tool_decl` | HC-8, FM-1 | TODO | judgment | P5-10, P5-16, P5-17, P5-18, P5-20, P5-21 |
 | FM-12 | `Verb.now`: the `now:` text of `zygo help` comes from the verb row, with the toggle read through `Toggles` | HC-4, LQ-2, FM-1 | TODO | implementation | P5-17, P5-28 |

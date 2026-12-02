@@ -19,6 +19,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | SL-9 | Plan reader in `zygo-work`: bounded read of `graph.md` and `history.md`, the derived values, the plan selection | — | DONE | judgment | P5-6; #347, 5fe1d2b6; Acceptance 44 passed, 0 failed |
 | EN-5 | Mail to a direct member: the tool text, the tests of the wake and the send report (E§11 step 7) | HC-1 | DONE | implementation | P5-40; #346, b3ac0f2e; Acceptance exit 0 (7 named tests and the golden test) |
 | EN-6 | The mail sync guard of an enlisted state: the remote-send line, the tests of E§11 step 9 | — | DONE | implementation | P5-40; #350, b79dbdc7; Acceptance 19 passed, 0 failed |
+| HC-10 | Usage store table `tool_calls`: schema, insert, prune, read of the call figures | — | DONE | judgment | P5-27; #351, 8b96bdaa; Acceptance 22 passed, 0 failed |
 
 ## Log
 
