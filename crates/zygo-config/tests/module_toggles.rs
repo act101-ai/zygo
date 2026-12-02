@@ -213,3 +213,53 @@ fn module_toggle_by_key_write_then_read_each_key() {
         }
     }
 }
+
+/// The names of the fields of `value` (a JSON object) whose value is a bool.
+fn bool_field_names(value: serde_json::Value) -> BTreeSet<String> {
+    value.as_object().unwrap().iter().filter(|(_, v)| v.is_boolean()).map(|(k, _)| k.clone()).collect()
+}
+
+#[test]
+fn module_toggle_by_key_no_stray_arm_for_a_field() {
+    let keys = keys();
+    let view_keys: BTreeSet<String> = keys.iter().filter(|k| k.view != ViewUse::No).map(|k| k.key.to_string()).collect();
+    let session_keys: BTreeSet<String> = keys.iter().filter(|k| k.session).map(|k| k.key.to_string()).collect();
+
+    let view = SessionView::default();
+    let view_fields = bool_field_names(serde_json::to_value(&view).unwrap());
+    assert!(view_keys.is_subset(&view_fields), "view keys {view_keys:?}, bool fields {view_fields:?}");
+    for name in &view_fields {
+        assert_eq!(view.toggle(name).is_some(), view_keys.contains(name), "SessionView field {name}");
+    }
+
+    // Each field set, so that each `Option<bool>` field is a bool in the JSON form.
+    let overrides = Overrides {
+        results: Some(true),
+        results_threshold: Some(1),
+        redaction_content: Some(true),
+        guards: BTreeMap::from([("claims".to_string(), "enforce".to_string())]),
+        work_units: Some(true),
+        statusline: Some("compact".to_string()),
+    };
+    let override_fields = bool_field_names(serde_json::to_value(&overrides).unwrap());
+    assert!(session_keys.is_subset(&override_fields), "session keys {session_keys:?}, bool fields {override_fields:?}");
+    for name in &override_fields {
+        assert_eq!(overrides.toggle(name).is_some(), session_keys.contains(name), "Overrides field {name}");
+    }
+}
+
+#[test]
+fn module_toggle_by_key_set_of_a_key_not_held_changes_nothing() {
+    for k in keys() {
+        if k.view == ViewUse::No {
+            let mut view = SessionView::default();
+            assert!(!view.set_toggle(k.key, true), "SessionView {}", k.key);
+            assert_eq!(view, SessionView::default(), "SessionView {}", k.key);
+        }
+        if !k.session {
+            let mut overrides = Overrides::default();
+            assert!(!overrides.set_toggle(k.key, true), "Overrides {}", k.key);
+            assert_eq!(overrides, Overrides::default(), "Overrides {}", k.key);
+        }
+    }
+}
