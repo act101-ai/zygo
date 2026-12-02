@@ -350,7 +350,7 @@ const fn bold(code: u8) -> Sgr {
     Sgr { intensity: Intensity::Bold, fg: Fg::Basic(code) }
 }
 
-/// SL§6.4: the style of a color value. A base color is `30`-`37`, a `bright-` color `90`-`97`; an index is `38;5;n`
+/// SL§6.4: the style of a color value (a color number above 7 is taken modulo 8, so no code overflows). A base color is `30`-`37`, a `bright-` color `90`-`97`; an index is `38;5;n`
 /// in 256-color mode, else its `/<name>` color, else the default foreground. With `NO_COLOR` the emitter prints no
 /// escape.
 fn sgr_of(c: Color, mode: ColorMode) -> Sgr {
@@ -361,10 +361,10 @@ fn sgr_of(c: Color, mode: ColorMode) -> Sgr {
     };
     let fg = match c.fg {
         ColorFg::Default => Fg::Default,
-        ColorFg::Base(k) => Fg::Basic(30 + k),
-        ColorFg::Bright(k) => Fg::Basic(90 + k),
+        ColorFg::Base(k) => Fg::Basic(30 + (k & 7)),
+        ColorFg::Bright(k) => Fg::Basic(90 + (k & 7)),
         ColorFg::Index { n, .. } if mode == ColorMode::Ansi256 => Fg::Indexed(n),
-        ColorFg::Index { fallback: Some(k), .. } => Fg::Basic(30 + k),
+        ColorFg::Index { fallback: Some(k), .. } => Fg::Basic(30 + (k & 7)),
         ColorFg::Index { fallback: None, .. } => Fg::Default,
     };
     Sgr { intensity, fg }

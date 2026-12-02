@@ -620,6 +620,7 @@ pub fn run() -> i32 {
 mod tests {
     use super::*;
     use zygo_config::StatuslineConfig;
+    use zygo_hooks::statusline::render::icon_set;
 
     /// SL-D7, SL§13 item 12: the doctor icon line follows the rule of the hook: `ZYGO_NERD_FONT=1` or `0` first, then
     /// `[statusline] icons` when it is `nerd` or `plain`, then H AU2; a bad value counts as not set.
@@ -642,6 +643,11 @@ mod tests {
             (&[("TERM", "linux")][..], key("fancy"), plain),
         ] {
             assert!(line(pairs, &cfg).starts_with(want), "{pairs:?} {cfg:?}");
+        }
+        // With no `TERM`, `auto` and a bad value give the rule of this build (on Windows the plain set).
+        let env = |_: &str| -> Option<OsString> { None };
+        for cfg in [key("auto"), key("fancy")] {
+            assert_eq!(icon_line(icon_set_of(&env, &cfg)), icon_line(icon_set(&env)), "{cfg:?}");
         }
     }
 }

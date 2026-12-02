@@ -1440,8 +1440,8 @@ fn slset_hook_settings_take_the_overrides_then_the_view() {
     assert_eq!(hook_settings(None, None), Settings::default());
 }
 
-/// SL§13 item 6: a string `statusline`, or an object with a key of a bad value (`icons` before its row), is ignored
-/// alone; `line2` and `results` stay in effect.
+/// SL§13 item 6: a string `statusline`, or an object with a key of a bad value (`ICONS_7`: `icons = 7`, not `auto`,
+/// `nerd` or `plain`), is ignored alone; `line2` and `results` stay in effect.
 #[test]
 fn slset_overrides_json_keeps_the_other_overrides() {
     for (text, line2) in [(VERBOSE, None), (ICONS_7, Some(false))] {

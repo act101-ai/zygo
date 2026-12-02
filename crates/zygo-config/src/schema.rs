@@ -683,21 +683,29 @@ impl StatuslineConfig {
     /// of `[statusline]` for `config check`, the launcher, the verb and doctor. A value with no JSON form (a datetime,
     /// a non-finite float, alone or inside an array or table) is the fault `not a JSON value`; every other value is
     /// checked by `zygo_core::statusline::Settings::read`. A `colors` table is converted slot by slot (SL§6.4): a slot
-    /// with no JSON form is the fault `colors.<slot>` and the other slots stay.
+    /// that is not declared is `unknown slot` before its value, a slot with no JSON form is `not a JSON value`, and the
+    /// other slots stay. The faults of `colors` are in slot order, as `Settings::read` gives them.
     pub fn settings(&self) -> (Settings, Vec<Fault>) {
         let mut obj = serde_json::Map::new();
         let mut faults = Vec::new();
+        let mut slot_keys: Vec<String> = Vec::new();
         let keys = [("line1", &self.line1), ("drop", &self.drop), ("icons", &self.icons), ("line2", &self.line2), ("colors", &self.colors)];
         for (key, value) in keys {
             let Some(value) = value else { continue };
             if let ("colors", toml::Value::Table(slots)) = (key, value) {
                 let mut colors = serde_json::Map::new();
                 for (slot, x) in slots {
+                    let slot_key = format!("colors.{}", zygo_core::esc(slot));
+                    slot_keys.push(slot_key.clone());
+                    if statusline::slot(slot).is_none() {
+                        faults.push(Fault { key: slot_key, reason: statusline::UNKNOWN_SLOT.into() });
+                        continue;
+                    }
                     match json_of(x) {
                         Some(j) => {
                             colors.insert(slot.clone(), j);
                         }
-                        None => faults.push(Fault { key: format!("colors.{}", zygo_core::esc(slot)), reason: statusline::NOT_JSON.into() }),
+                        None => faults.push(Fault { key: slot_key, reason: statusline::NOT_JSON.into() }),
                     }
                 }
                 obj.insert(key.into(), serde_json::Value::Object(colors));
@@ -714,7 +722,8 @@ impl StatuslineConfig {
         faults.extend(read_faults);
         let order = |f: &Fault| {
             let head = f.key.split(['[', '.']).next();
-            ["line1", "drop", "icons", "line2", "colors"].iter().position(|k| head == Some(*k)).unwrap_or(usize::MAX)
+            let key = ["line1", "drop", "icons", "line2", "colors"].iter().position(|k| head == Some(*k)).unwrap_or(usize::MAX);
+            (key, slot_keys.iter().position(|k| *k == f.key).unwrap_or(0))
         };
         faults.sort_by_key(order);
         (settings, faults)

@@ -190,6 +190,11 @@ pub struct Color {
 /// The eight base color names, in SGR order (`30` + index).
 const NAMES: [&str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 
+/// The base color name of `k`; a value above 7 is taken modulo 8, so the call is total.
+fn name(k: u8) -> &'static str {
+    NAMES[usize::from(k & 7)]
+}
+
 /// The index of a base color name.
 fn base(word: &str) -> Option<u8> {
     NAMES.iter().position(|n| *n == word).map(|i| i as u8)
@@ -255,10 +260,10 @@ impl Color {
     pub fn text(&self) -> String {
         let color = match self.fg {
             Fg::Default => "default".to_string(),
-            Fg::Base(k) => NAMES[usize::from(k)].to_string(),
-            Fg::Bright(k) => format!("bright-{}", NAMES[usize::from(k)]),
+            Fg::Base(k) => name(k).to_string(),
+            Fg::Bright(k) => format!("bright-{}", name(k)),
             Fg::Index { n, fallback: None } => n.to_string(),
-            Fg::Index { n, fallback: Some(k) } => format!("{n}/{}", NAMES[usize::from(k)]),
+            Fg::Index { n, fallback: Some(k) } => format!("{n}/{}", name(k)),
         };
         let weight = match self.weight {
             Weight::Normal => return color,

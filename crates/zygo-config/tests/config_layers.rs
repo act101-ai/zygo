@@ -1683,6 +1683,7 @@ fn slcolor_each_bad_slot_gives_the_config_check_error_with_its_path() {
         ("spend = \"1;31\"", "statusline.colors.spend: unknown color word"),
         ("ctx = 7", "statusline.colors.ctx: expected a color value"),
         ("cache = nan", "statusline.colors.cache: not a JSON value"),
+        ("nope = nan", "statusline.colors.nope: unknown slot"),
     ] {
         let text = base() + "[statusline.colors]\nprofile = \"dim\"\n" + line + "\n";
         err(&text, msg);
@@ -1691,6 +1692,10 @@ fn slcolor_each_bad_slot_gives_the_config_check_error_with_its_path() {
     }
     err(&(base() + "[statusline]\nicons = \"fancy\"\n"), "statusline.icons: expected auto, nerd or plain");
     err(&(base() + "[statusline]\ncolors = \"red\"\n"), "statusline.colors: expected an object");
+    // The faults of `colors` are in slot order, a fault of the conversion among them.
+    let text = base() + "[statusline.colors]\ncache = \"1;31\"\nwork = nan\n";
+    let rows: Vec<String> = check(&loaded(&text).config).into_iter().map(|v| v.to_string()).collect();
+    assert_eq!(rows, ["statusline.colors.cache: unknown color word", "statusline.colors.work: not a JSON value"]);
 }
 
 /// SL-D6 rule 1: the errors are in key order (`line1`, `drop`, `icons`, `line2`, `colors`).
