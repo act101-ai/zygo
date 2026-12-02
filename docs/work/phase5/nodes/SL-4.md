@@ -12,6 +12,46 @@ Parent: 4feef83252696e1591eec649078b0560d9f90bc5
 
 Plan: `SL-4-plan.md` (steps 0-10, 2.F only on the outcome "false", RP1-RP3), with D67 (a)-(o). The Parent is `git merge-base HEAD phase-5` at the start of execution (D67 o; the plan named `ad85508d`). The live run is the form `live-hud.sh --zygo <test-hooks build> --only SL-PS2` (D67 e): mock upstream, temporary `HOME`, stub key, one run. The row id is `SL-PS2` (D67 b, k): `scripts/check-premises.sh:190-192` accepts it; `PS1` is at `docs/premises.md:97`.
 
+## Revert proofs
+
+1. RP1, D67 a: `nth_run` gave the text when `k % every == 1`. `cargo test -p zygo-hooks --locked --test statusline_data ps2_`: FAILED at the assert `two` (left `[Some, None, Some, None]`). Restored with `git checkout`; `git diff --exit-code` 0.
+2. RP2, D67 a: `nth_run` wrote no count file. The same command: FAILED at the assert `two` (left `[None, None, None, None]`). Restored; `git diff --exit-code` 0.
+3. RP3, D67 c: `cmd_ps2` without the `lost` and `left` branches. `sh scripts/premises/live-hud.sh --selfcheck`: `AssertionError: ('S8 SL-PS2 lost row', 'shown', 'lost')`. Restored; `git diff --exit-code` 0.
+
+The proofs ran after the work was committed (`83cb4dc6`, `7fc14610`).
+
+## Report
+
+- **Parent:** `4feef83252696e1591eec649078b0560d9f90bc5` (the merge base at the start; the plan named `ad85508d`).
+- **Failing first:** step 1 compile red (E0432: `line2_seam`, `LINE2_RUNS_FILE` unresolved). The selfcheck cases S8 had no own red run (C6 runs one time; RP3 shows that they fail on a wrong analyzer).
+- **Live run (step 9):** `sh scripts/premises/live-hud.sh --zygo <target-SL-4>/debug/zygo --only SL-PS2`, one run, Claude Code 2.1.334, tmux 3.8, Linux, mock upstream, temporary `HOME`, stub key; no credential of the owner. Line: `LIVE SL-PS2 verified (agent 2.1.334): 84 stable samples in 30 s (43 with one row, 41 with two), refreshInterval 2 s, line 2 on each 2nd run: each refresh shows the rows the hook printed (tmux 3.8; mock upstream)`. Class `shown`, outcome "true": SL§6.2 stays as SL-2 built it, no latch (plan step 2.F not built; C9, C10 not run). Record: row `SL-PS2` `verified` in `docs/premises.md`, fixture `fixtures/claude-code/hud/p-hud-1-sl-ps2.json` (144 samples; no credential-shaped string, no local path). No other `p-hud-1-*` fixture changed.
+- **Premises:** P6 fails in the line number only (`PS1` is at `docs/premises.md:97`). P7 fails: `check-premises.sh` accepts `SL-PS2` (C7 lists it), so the row id is `SL-PS2` (D67 b, k).
+- **Files outside the Files line:** `fixtures/claude-code/hud/p-hud-1-sl-ps2.json` (D67 e).
+- **Goldens, conformance:** no change.
+
+## Test runs
+
+Own target directory `/home/kagemartin/.cache/zygo-test-tmp/target-SL-4` (cold build first: `cargo build --tests --locked -p zygo-hooks`, not a test run; `cargo build -p zygo --features test-hooks --locked` for the live run, 18.2 s).
+
+| Id | Command | Result | Wall time | Longest single test |
+|---|---|---|---|---|
+| C1 red | `cargo test -p zygo-hooks --locked --test statusline_data ps2_` | compile error E0432 (red) | 3.8 s | — |
+| C1 green | the same | 1 passed, 43 filtered out | 7.4 s | `ps2_seam_gives_content_on_each_nth_run` 3.29 s (run time of the binary; 0.07 s for the whole file in C3) |
+| C2 | `cargo test -p zygo-hooks --locked --lib statusline::data::` | 10 passed, 26 filtered out | 1.2 s | < 0.01 s |
+| C3 | `cargo test -p zygo-hooks --locked --test statusline_data` | 11 passed (the new test among them), 33 ignored | 0.3 s | whole file 0.07 s |
+| C3 (aborted) | the same with `-- --report-time -Z unstable-options` | 0 tests: the test harness refuses `-Z` on stable | 0.2 s | — |
+| C4 | `cargo check -p zygo-hooks --locked` (a check) | ok, no warning | 31.7 s | — |
+| C5 | `cargo fmt --all --check` (a check) | exit 0 | 4.2 s | — |
+| C6 | `sh scripts/premises/live-hud.sh --selfcheck` | `live-hud selfcheck: ok (22)` (17 old, 5 S8 SL-PS2), exit 0 | 0.8 s | — |
+| Live | `sh scripts/premises/live-hud.sh --zygo <target-SL-4>/debug/zygo --only SL-PS2` (one run) | `LIVE SL-PS2 verified`; class `shown`; outcome "true"; exit 0 | 32.7 s | — |
+| C7 | `sh scripts/check-premises.sh` | ok (SL-PS2 in the list), exit 0 | 1.2 s | — |
+| RP1 | C1 | FAILED as expected | 1.9 s | — |
+| RP2 | C1 | FAILED as expected | 1.5 s | — |
+| RP3 | C6 | AssertionError as expected | 0.6 s | — |
+| C8 | `sh scripts/check-test-edits.sh 4feef83252696e1591eec649078b0560d9f90bc5 docs/work/phase5/nodes/SL-4.md` (run 1) | `ok (391 units)`, exit 0; no second run | 8.3 s | — |
+
+Test time (C1, C2, C3, C6, the live run, C7, the proofs): about 52 s. No single test over 10 s.
+
 ## Test logic edits
 
 - literals crates/zygo-hooks/tests/statusline_data.rs: +"" x1, +"0" x1, +"1" x1, +"2" x1, +"3" x1, +"4" x2, +"ZYGO_TEST_LINE2" x1, +"ZYGO_TEST_LINE2_EVERY" x1, +"plan x" x4, +"x" x1, +"{bad}" x2, +0 x2, +4 x1, +6 x1 — SL-4 seam test ps2_seam_gives_content_on_each_nth_run (SL§11 SL-PS2, D67 a)
