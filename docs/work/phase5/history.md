@@ -69,6 +69,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-7 | Tool conformance: criteria A-7.8, A-19.5, WA-3.5, capability WA-4, grades, the `listed` check | HC-9, UP-4, FM-3 | DONE | judgment | P5-14; kept 30a35eec; Acceptance conformance target 135 passed (D56 m) |
 | FM-15 | Doctor checks table `DOCTOR_CHECKS` | UP-4, FM-3 | DONE | implementation | P5-20; kept f20fbf9e; Acceptance target-level T1-T8 passed, doctor_table 10 passed (D57 j) |
 | FM-10 | OpenCode adapter lists `CALLED` and `NOT_CALLED`, checked against the V2 plugin text | OC-7 | DONE | implementation | P5-16; kept b1448c46; Acceptance target-level C1, C2, A2 (150 passed) (D58 i) |
+| SL-2 | Two lines: line 1 and the line 2 slot with its head; the compact/verbose style is removed; base-spec text | FM-11, FM-2, FM-12, SL-1, FM-7, FM-16, OC-7 | DONE | judgment | P5-2; kept 527d71bc; Acceptance target-level plan commands passed, six line-1 goldens unchanged (D59) |
 
 ## Log
 
