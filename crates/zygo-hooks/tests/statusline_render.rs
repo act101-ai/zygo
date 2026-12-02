@@ -1048,7 +1048,9 @@ fn workspace_phase() {
     d.ahead = None;
     assert_eq!(
         compact_text(&d),
-        format!("{LOGO} {TMUX} draining {BRANCH} main  {CPU} opus-4.7 {PROFILE} fast  {CTX} 512k/1m ▰▰▰▰▱ ⇣600k  ↑9.8m ↓210k  ≈$21.07  {DB} 88%  ✂ 1.1m")
+        format!(
+            "{LOGO} {TMUX} draining {BRANCH} main  {CPU} opus-4.7 {PROFILE} fast  {CTX} 512k/1m ▰▰▰▰▱ ⇣600k  ↑9.8m ↓210k  ≈$21.07  {DB} 88%  ✂ 1.1m"
+        )
     );
     assert!(
         render(&d, &nerd()).contains("\x1b[31m▰▰▰▰\x1b[2m▱\x1b[0m \x1b[2m⇣600k  ↑9.8m ↓210k  ≈\x1b[0m\x1b[32m$21.07\x1b[0m"),

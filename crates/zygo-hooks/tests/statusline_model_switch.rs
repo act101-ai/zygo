@@ -76,7 +76,11 @@ fn switch_in_passthrough_shows_the_stdin_model_and_its_catalog_window() {
     assert_eq!((s.context_window, s.threshold, s.effective_window, s.used_context), (Some(200_000), None, None, Some(150_000)));
     let c = hud(&s);
     assert!(
-        c.contains(&format!("{CPU} t-small")) && c.contains(&format!("{CTX} 150k/200k")) && !c.contains("t-big") && !c.contains("T small") && !c.contains('⇣'),
+        c.contains(&format!("{CPU} t-small"))
+            && c.contains(&format!("{CTX} 150k/200k"))
+            && !c.contains("t-big")
+            && !c.contains("T small")
+            && !c.contains('⇣'),
         "{c}"
     );
     // 75 % of the window: 4 of 5 cells.
