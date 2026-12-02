@@ -130,3 +130,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-7: the OpenCode 2 spec conflicts on the first token of a resumed TUI launch: `--session=<id>` (V§6.3.4) or `--standalone` (V§6.1.2). OC-7 puts `--standalone` first (D55 e). Correct the spec text.
 - OC-7: the OpenCode 2 spec gives no `<sub>` text for a refusal when `--service` has no subcommand; OC-7 writes `--service` (D55 f). Add it to the spec.
 - OC-7 for OC-9: PV6 is `not-run`, so `acp` stays refused until a clean premise run (D55 i).
+- FM-7 for FM-32: the `listed` check gives its faults item 11; K§6.2.5 lists items 1 to 10. Add item 11 to the base-spec text (D56 b).
+- FM-7 for FM-31: FM-31's contract also names the `listed` id check; FM-31 reuses the FM-7 check in `crates/zygo-core/tests/conformance/model.rs` and does not add a second one (D56 d).
+- FM-7 for SL-12: after FM-7, a new tool fails `check_listed_…` until its criterion rows are in the registry and both grade files; SL-12's rewritten tools/list goldens must agree with the grades (D56 p).
