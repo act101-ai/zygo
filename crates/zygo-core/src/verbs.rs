@@ -114,3 +114,8 @@ static SPECS: [VerbSpec; 20] = [
 ];
 
 pub static VERB_SPECS: &[VerbSpec] = &SPECS;
+
+/// The row of the verb `name`. Panics when no row has that name: a caller names a verb of this table.
+pub fn spec(name: &str) -> &'static VerbSpec {
+    VERB_SPECS.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("no verb row `{name}`"))
+}

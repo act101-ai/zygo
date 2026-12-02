@@ -12,7 +12,6 @@ use clap::{Args, Subcommand};
 use zygo_config::{Config, SyncOff};
 use zygo_core::esc;
 use zygo_core::paths::Paths;
-use zygo_core::verbs::VERB_SPECS;
 use zygo_mail_sync::address::{resolve_to, To};
 use zygo_mail_sync::env::{Env, NoSeam, SystemClock, TmuxWake};
 use zygo_mail_sync::ops;
@@ -367,7 +366,7 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
         [l, n] if l == "ls" => Some(n.as_str()),
         _ => {
             // The slash arguments of the `mail` row (FM§6.7, D37).
-            let hint = VERB_SPECS.iter().find(|s| s.name == "mail").and_then(|s| s.slash_args).unwrap_or_default();
+            let hint = zygo_core::verbs::spec("mail").slash_args.expect("the `mail` row has slash arguments");
             return Err(UsageError(format!("usage: /zygo:mail {hint}")).into());
         }
     };

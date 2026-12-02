@@ -114,7 +114,7 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     op5()?;
     if ctx.save || args.iter().any(|a| a != "--now") {
         // The slash arguments of the `down` row (FM§6.7, D37).
-        let hint = zygo_core::verbs::VERB_SPECS.iter().find(|s| s.name == "down").and_then(|s| s.slash_args).unwrap_or_default();
+        let hint = zygo_core::verbs::spec("down").slash_args.expect("the `down` row has slash arguments");
         return Err(UsageError(format!("usage: /zygo:down {hint}")).into());
     }
     let now = args.iter().any(|a| a == "--now");
