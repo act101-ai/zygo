@@ -916,7 +916,7 @@ Both passes run in stage 6, last before the body leaves, on the body as earlier 
 | `units on\|off` | Work units (§13) | session, `--save` |
 | `statusline` | Status line settings (§17); the same in an OpenCode session (operator decision, HUD-11) *(2026-11-22, HUD design)* *(2026-12-02, status line design)* | session, `--save` |
 | `work [<id>\|clear]` | Current work item (§13.2) | repository; session text at next launch |
-| `plan [report <text>\|clear]` | The plan lines; report <text> stores the status sentence; clear removes it (§17 `zygo plan`; status line design SL§6.7) | session |
+| `plan [report <text>\|clear]` | The plan lines; `report <text>` stores the status sentence; clear removes it (§17 `zygo plan`; status line design SL§6.7) | session |
 | `plugins [list\|enable\|disable\|approve <m>:<p>]` | §15.2, §15.7 (act-lite navigation included) | next launch |
 | `marketplace [list\|add\|update\|remove …]` | §15.8 | user config |
 | `profile [<name>\|none]` | Default profile (§11.2) | next launch |

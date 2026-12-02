@@ -308,11 +308,12 @@ fn planverb_cli_refusals_are_the_tool_lines() {
     let p = Place::new("");
     let long = "a".repeat(201);
     let key = format!("key {}", aws());
-    let cases: [(&[&str], &str); 5] = [
+    let cases: [(&[&str], &str); 6] = [
         (&["report"], "plan_status: the text is empty"),
         (&["report", &long], "plan_status: the text is over 200 bytes"),
         (&["report", "x", "--program", ".x"], "plan_status: the program is not 1 to 48 of [A-Za-z0-9._-] with a first character that is not '.'"),
         (&["report", "x", "--round", "100"], "plan_status: the round is not 1 to 99"),
+        (&["report", "x", "--round", "99999999999999999999"], "plan_status: the round is not 1 to 99"),
         (&["report", &key], SECRET_FOUND),
     ];
     for (args, line) in cases {
@@ -345,6 +346,17 @@ fn planverb_cli_rule_2_from_zygo_work() {
     assert_eq!(p.zygo(&p.repo(), false, work, &["plan"], b""), ok("plan: none"));
 }
 
+#[test] // SL-D10: rule 1 (the reported program) before rule 2 (`ZYGO_WORK`)
+fn planverb_cli_rule_1_before_rule_2() {
+    let p = Place::new("");
+    p.program("fx");
+    p.program("gx");
+    assert_eq!(p.plan(&p.repo(), true, &["report", "x", "--program", "gx"]), ok("noted"));
+    let gx = format!("{}\nreport: x (<1m)", FX.replacen("fx", "gx", 1));
+    assert_eq!(p.plan(&p.repo(), true, &[]), ok(&gx));
+    assert_eq!(p.zygo(&p.repo(), true, Some("work-graph:fx/F-1"), &["plan"], b""), ok(&gx));
+}
+
 #[test] // SL§6.6 "Where": a session in a linked worktree reads the graph of the main worktree
 fn planverb_cli_linked_worktree_reads_the_main_worktree() {
     let p = Place::new("");
@@ -373,6 +385,13 @@ fn planverb_cli_clear_removes_the_report() {
     assert_eq!(p.plan(&p.plain(), true, &["clear"]), ok("plan report cleared"));
 }
 
+#[test] // D68 a: the first `--` is dropped by the shared rule (FM§6.7)
+fn planverb_cli_double_dash_follows_the_shared_rule() {
+    let p = Place::new("");
+    assert_eq!(p.plan(&p.plain(), true, &["report", "a", "--"]), ok("noted"));
+    assert_eq!(p.stored().map(|r| r.text).as_deref(), Some("a"));
+}
+
 #[test] // item 28, the slash forms of `report` and `clear`; no git and no wait on the bound
 fn planverb_slash_report_and_clear_and_outside() {
     let p = Place::new("[features]\nwork_units = false\n");
@@ -382,6 +401,15 @@ fn planverb_slash_report_and_clear_and_outside() {
     assert!(!p.file());
     assert_eq!(p.slash(&p.plain(), false, "plan report waiting on CI"), OUTSIDE);
     assert_eq!(p.slash(&p.plain(), false, "plan clear"), OUTSIDE);
+}
+
+#[test] // item 28, the slash show form and the usage line; not in a repository, so git fails fast and no graph is read
+fn planverb_slash_show_form_outside_a_repository() {
+    let p = Place::new("");
+    assert_eq!(p.plan(&p.plain(), true, &["report", "x", "--round", "2"]), ok("noted"));
+    assert_eq!(p.slash(&p.plain(), true, "plan"), "plan: round 2\nreport: x (<1m)");
+    assert_eq!(p.slash(&p.plain(), false, "plan"), "plan: none");
+    assert_eq!(p.slash(&p.plain(), true, "plan report x --frob"), USAGE);
 }
 
 #[test] // item 28, the slash show form gives the lines of the command

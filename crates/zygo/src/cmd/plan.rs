@@ -38,6 +38,16 @@ fn usage() -> anyhow::Error {
     UsageError(USAGE.to_string()).into()
 }
 
+/// A `--round` value: digits with an optional sign. A whole number that does not fit `i64` is clamped, so `store`
+/// gives the refusal line of the tool (SL§6.7 "the same rules and replies"). `None` for any other text.
+fn whole_number(v: &str) -> Option<i64> {
+    let digits = v.strip_prefix(['+', '-']).unwrap_or(v);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(v.parse::<i64>().unwrap_or(if v.starts_with('-') { i64::MIN } else { i64::MAX }))
+}
+
 /// The arguments (D68 d): `report` takes the other words as the text; `--program <p>` and `--round <n>` can be before
 /// or after it, one time each and only with `report`; any other argument that starts with `--` is a usage error, as
 /// is any word after `clear` and any first word other than `report` or `clear`.
@@ -52,7 +62,7 @@ fn parse(args: &[String]) -> anyhow::Result<Action> {
                     if program.replace(v.clone()).is_some() {
                         return Err(usage());
                     }
-                } else if round.replace(v.parse::<i64>().map_err(|_| usage())?).is_some() {
+                } else if round.replace(whole_number(v).ok_or_else(usage)?).is_some() {
                     return Err(usage());
                 }
             }
