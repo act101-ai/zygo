@@ -36,6 +36,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | DONE | judgment | P5-15; #364, c930e776; Acceptance 31 passed, 0 failed |
 | UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | DONE | judgment | P5-31; #367, 9c6ad82b; Acceptance update_state 14 passed, update 20 passed, 0 failed |
 | UP-5 | Premise PU1: Claude Code under a zygo launch announces its own updates; its release source | EN-2 | DONE | implementation | P5-32; #368, b33b609d; Acceptance UP-5: ok; PU1 verified |
+| FM-8 | The hook table `TABLE` is checked with `table_faults` | HC-6 | DONE | mechanical | P5-16; #366, 5a514773; Acceptance all pass, 0 failed |
 
 ## Log
 
