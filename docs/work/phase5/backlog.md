@@ -6,9 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-11 | Live run of `zygo opencode` on OpenCode 2.4.3 or later, with its record | OC-10 | TODO | implementation | P5-38 |
-| UP-6 | Premise PU2: OpenCode 2.x under a zygo launch announces its own updates; its release source | OC-10 | TODO | implementation | P5-32 |
-| SL-17 | OpenCode: the lead check for `plan_status` in the V2 plugin; the report in `zygo status` | SL-16, OC-10 | TODO | implementation | P5-9 |
 | UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | TODO | judgment | P5-32 |
 | SL-7 | Verb `zygo statusline`: five forms, `reset`, `--save`, the print form; the layers | OC-10, SL-6 | TODO | implementation | P5-5 |
 | SL-10 | The hook collects the plan: `common_dir` in the git part of the cache, the 200 ms budget, no process | SL-6 | TODO | judgment | P5-6 |
