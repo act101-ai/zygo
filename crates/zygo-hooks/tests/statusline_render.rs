@@ -2,7 +2,8 @@
 //!
 //! Acceptance items of H§14 that this node owns: #1, #2, #3, #4, #8 (render part), #9, #10, #12 (render part), #20,
 //! #31. The golden files in `tests/golden/` hold the bytes of the `printf` commands of H§6.3 and H§6.4. The tests
-//! `twoline_*` hold the two-line output of status line design SL§6.2 (SL§13 items 1 and 4).
+//! `twoline_*` hold the two-line output of status line design SL§6.2 (SL§13 items 1 and 4); the tests `line2_*` hold
+//! the line 2 content and width of SL§6.8 (SL§13 items 29 to 34).
 
 use std::ffi::OsString;
 
@@ -23,6 +24,8 @@ use zygo_hooks::statusline::render::{
 use zygo_hooks::statusline::settings;
 use zygo_hooks::statusline::width::{cells, status_width, terminal_width, truncate, STATUS_INDENT, STATUS_RIGHT_GAP};
 use zygo_proxy::client::{SessionStatus, WindowArg};
+use zygo_work::plan::Plan;
+use zygo_work::plan_report::Report;
 
 // ---- the reference bytes of the spec (H§6.3 OP13 as amended by OP14; H§6.4 examples 1 and 3) ----
 
@@ -94,6 +97,8 @@ fn data(v: &Value) -> HudData {
         team_host: None,
         update: None,
         plan: None,
+        report: None,
+        now: 0,
         test_line2: None,
     }
 }
@@ -1735,4 +1740,328 @@ fn slcolor_fixed_colors_do_not_change_with_each_slot_set() {
     assert_eq!(style_of(&out, "▰"), (1, Some(1039)));
     assert_eq!(style_of(&out, "▱▱▱▱"), (2, Some(32)));
     assert_eq!(style_of(&out, &format!("{CPU} opus-4.7")), (1, Some(1039)));
+}
+
+// ---- SL-14: line 2 content and width (status line design SL§6.8; SL§13 items 29-34) ----
+
+/// The clock of the line 2 cases (`HudData.now`).
+const NOW: u64 = 1_800_000_000;
+
+fn ids(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+/// The plan of the SL§6.8 example: 12 of 31 done, two running, one blocked, seven ready.
+fn plan5() -> Plan {
+    Plan {
+        program: "phase5".into(),
+        total: 31,
+        done: 12,
+        running: ids(&["CX-3", "CX-4"]),
+        blocked: ids(&["PR-2"]),
+        ready: ids(&["HC-1", "HC-2", "HC-5", "HC-6", "HC-7", "HC-8", "HC-9"]),
+    }
+}
+
+/// The report of the SL§6.8 example: round 2, 3 minutes old.
+fn report5() -> Report {
+    Report { at: NOW - 180, text: "waiting on CI for CX-3".into(), program: Some("phase5".into()), round: Some(2) }
+}
+
+/// The OP13 data with the plan and the report of the example.
+fn full() -> HudData {
+    HudData { plan: Some(plan5()), report: Some(report5()), now: NOW, ..op13() }
+}
+
+/// The text after the `\n` of `out`.
+fn line2_of(out: &str) -> &str {
+    out.split_once('\n').unwrap_or_else(|| panic!("no line 2 in {out:?}")).1
+}
+
+/// The bytes of line 2 of `full()` in the golden case `name` (a `compact-*` name).
+fn line2_bytes(name: &str) -> &'static str {
+    match name {
+        "compact-nerd-color" => {
+            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[2;37mzʎƃo\x1b[0m \x1b[1;34m◆ phase5\x1b[0m  \x1b[32m▰\x1b[0m\x1b[2m▱▱▱▱\x1b[0m 12/31  \x1b[36m▶ CX-3 CX-4\x1b[0m  \x1b[31m✖ PR-2\x1b[0m  \x1b[2mr2  ▷ HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
+        }
+        "compact-plain-color" => {
+            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m      \x1b[1;34m♦ phase5\x1b[0m  \x1b[32m■\x1b[0m\x1b[2m□□□□\x1b[0m 12/31  \x1b[36mrun CX-3 CX-4\x1b[0m  \x1b[31mblocked PR-2\x1b[0m  \x1b[2mr2  next HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
+        }
+        "compact-nerd-nocolor" => "zʎƃo ◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
+        "compact-plain-nocolor" => "     ♦ phase5  ■□□□□ 12/31  run CX-3 CX-4  blocked PR-2  r2  next HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
+        other => panic!("{other}"),
+    }
+}
+
+/// SL§13 item 29, SL§9: each `line2-*.ansi` file is the render of `full()`: the `compact-*.ansi` line, `\n`, and line
+/// 2 with each of the nine segments.
+#[test]
+fn line2_golden_files_hold_each_segment_in_the_four_cases() {
+    let cases = four_cases();
+    assert_eq!(cases.len(), 4);
+    for (name, env) in cases {
+        let file = name.replace("compact-", "line2-");
+        let out = render(&full(), &env);
+        assert_eq!(out, golden(&file), "{file}");
+        assert_eq!(golden(&file), format!("{}\n{}", golden(&name), line2_bytes(&name)), "{file}");
+        let text = strip(line2_of(&out));
+        let nine = if name.contains("nerd") {
+            ["◆ phase5", "▰▱▱▱▱", "12/31", "▶ CX-3 CX-4", "✖ PR-2", "r2", "▷ HC-1 HC-2 HC-5 +4", "waiting on CI for CX-3", " 3m"]
+        } else {
+            ["♦ phase5", "■□□□□", "12/31", "run CX-3 CX-4", "blocked PR-2", "r2", "next HC-1 HC-2 HC-5 +4", "waiting on CI for CX-3", " 3m"]
+        };
+        for want in nine {
+            assert!(text.contains(want), "{file}: {want:?} in {text:?}");
+        }
+    }
+}
+
+/// Line 2 of `d` after the head `zʎƃo `, with Nerd icons and no color at width `w`; `None` with no line 2.
+fn line2_at(d: &HudData, w: u16) -> Option<String> {
+    let out = render(d, &renv(IconSet::Nerd, ColorMode::Off, w));
+    let head = format!("{REFLECTION} ");
+    out.split_once('\n').map(|(_, l)| l.strip_prefix(head.as_str()).unwrap_or_else(|| panic!("{l:?}")).to_string())
+}
+
+/// The line 2 segments that `text` shows, each found by its mark.
+fn shown(text: &str) -> Vec<&'static str> {
+    let marks = [
+        ("plan.program", "◆ "),
+        ("plan.bar", "▱"),
+        ("plan.count", "/31"),
+        ("plan.running", "▶ "),
+        ("plan.blocked", "✖ "),
+        ("plan.round", "r2"),
+        ("plan.ready", "▷ "),
+        ("plan.report", "waiting"),
+        ("plan.age", " 3m"),
+    ];
+    marks.iter().filter(|(_, mark)| text.contains(mark)).map(|(id, _)| *id).collect()
+}
+
+/// Checks each (W, line 2 text) of `table` for `d`: the exact text, and at most W cells (head included) when W is 20
+/// or more. Then for each W from 120 down to 1: no segment comes back at a smaller W, `plan.program` and `plan.count`
+/// stay, and the segments go in the order `gone`.
+fn width_steps(d: &HudData, table: &[(u16, &str)], gone: &[&str]) {
+    for (w, want) in table {
+        assert_eq!(line2_at(d, *w).as_deref(), Some(*want), "W = {w}");
+        if *w >= 20 {
+            assert!(cells(REFLECTION) + 1 + cells(want) <= usize::from(*w), "W = {w}: {want:?}");
+        }
+    }
+    let (mut before, mut order) = (shown(&line2_at(d, 120).unwrap()), Vec::new());
+    for w in (1..120).rev() {
+        let now = shown(&line2_at(d, w).unwrap());
+        assert!(now.iter().all(|id| before.contains(id)), "W = {w}: {now:?} after {before:?}");
+        assert!(now.contains(&"plan.program") && now.contains(&"plan.count"), "W = {w}: {now:?}");
+        order.extend(before.iter().copied().filter(|id| !now.contains(id)));
+        before = now;
+    }
+    assert_eq!(order, gone);
+}
+
+/// SL§13 item 30, SL§6.8 "Width": from wide to narrow the sentence is cut to 20 cells first; then `plan.ready`,
+/// `plan.round`, `plan.running`, `plan.blocked` and `plan.bar` go in that order, each time with the full sentence
+/// back when it fits; then the sentence is cut more, and below 8 cells `plan.report` and `plan.age` go.
+#[test]
+fn line2_width_steps_from_wide_to_narrow() {
+    let all = "◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4";
+    let no_ready = "◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2";
+    let no_round = "◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2";
+    let no_running = "◆ phase5  ▰▱▱▱▱ 12/31  ✖ PR-2";
+    let no_blocked = "◆ phase5  ▰▱▱▱▱ 12/31";
+    let no_bar = "◆ phase5  12/31";
+    let row_with = |row: &str, sentence: &str| format!("{row}  {sentence} 3m");
+    let (s22, s21, s20) = ("waiting on CI for CX-3", "waiting on CI for CX…", "waiting on CI for C…");
+    let table: Vec<(u16, String)> = vec![
+        (120, row_with(all, s22)),
+        (99, row_with(all, s22)),
+        (98, row_with(all, s21)),
+        (97, row_with(all, s20)),
+        (96, row_with(no_ready, s22)),
+        (78, row_with(no_ready, s22)),
+        (77, row_with(no_ready, s21)),
+        (76, row_with(no_ready, s20)),
+        (75, row_with(no_round, s22)),
+        (74, row_with(no_round, s22)),
+        (73, row_with(no_round, s21)),
+        (72, row_with(no_round, s20)),
+        (71, row_with(no_running, s22)),
+        (61, row_with(no_running, s22)),
+        (60, row_with(no_running, s21)),
+        (59, row_with(no_running, s20)),
+        (58, row_with(no_blocked, s22)),
+        (53, row_with(no_blocked, s22)),
+        (52, row_with(no_blocked, s21)),
+        (51, row_with(no_blocked, s20)),
+        (50, row_with(no_bar, s22)),
+        (47, row_with(no_bar, s22)),
+        (46, row_with(no_bar, s21)),
+        (45, row_with(no_bar, s20)),
+        (44, row_with(no_bar, "waiting on CI for …")),
+        (33, row_with(no_bar, "waiting…")),
+        (32, no_bar.to_string()),
+        (20, no_bar.to_string()),
+        (1, no_bar.to_string()),
+    ];
+    let table: Vec<(u16, &str)> = table.iter().map(|(w, t)| (*w, t.as_str())).collect();
+    let gone = ["plan.ready", "plan.round", "plan.running", "plan.blocked", "plan.bar", "plan.report", "plan.age"];
+    width_steps(&full(), &table, &gone);
+}
+
+/// SL§13 item 30: a sentence of 10 cells is below the floor of 20, so it is not cut while the other segments go; it is
+/// cut only after `plan.bar` is gone.
+#[test]
+fn line2_sentence_of_10_cells_is_not_cut_while_segments_go() {
+    let mut d = full();
+    d.report.as_mut().unwrap().text = "CI for X-1".into();
+    for w in 35..=120 {
+        let line = line2_at(&d, w).unwrap();
+        assert!(line.ends_with("  CI for X-1 3m"), "W = {w}: {line:?}");
+    }
+    assert_eq!(line2_at(&d, 35).unwrap(), "◆ phase5  12/31  CI for X-1 3m");
+    assert_eq!(line2_at(&d, 34).unwrap(), "◆ phase5  12/31  CI for X… 3m");
+    assert_eq!(line2_at(&d, 33).unwrap(), "◆ phase5  12/31  CI for … 3m");
+    assert_eq!(line2_at(&d, 32).unwrap(), "◆ phase5  12/31");
+}
+
+/// SL§13 item 30: with no report (so no round, no sentence and no age), the same drop order applies to the segments
+/// of the plan.
+#[test]
+fn line2_width_steps_with_no_report() {
+    let d = HudData { report: None, ..full() };
+    let all = "◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2  ▷ HC-1 HC-2 HC-5 +4";
+    let no_ready = "◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2";
+    let no_running = "◆ phase5  ▰▱▱▱▱ 12/31  ✖ PR-2";
+    let no_blocked = "◆ phase5  ▰▱▱▱▱ 12/31";
+    let no_bar = "◆ phase5  12/31";
+    let table = [
+        (120, all),
+        (68, all),
+        (67, no_ready),
+        (47, no_ready),
+        (46, no_running),
+        (34, no_running),
+        (33, no_blocked),
+        (26, no_blocked),
+        (25, no_bar),
+        (1, no_bar),
+    ];
+    width_steps(&d, &table, &["plan.ready", "plan.running", "plan.blocked", "plan.bar"]);
+}
+
+/// SL§13 item 31, SL-D14: a report with no graph gives the round, the sentence and the age only; a graph with no
+/// report gives no round, no sentence and no age; the bar has floor(5 × done ÷ total) filled cells; a total of 0
+/// gives no bar and no count; no plan and no report give no line 2.
+#[test]
+fn line2_report_with_no_graph_and_graph_with_no_report() {
+    let line = |d: &HudData| line2_of(&render(d, &text_env())).to_string();
+    assert_eq!(line(&HudData { plan: None, ..full() }), format!("{REFLECTION} r2  waiting on CI for CX-3 3m"));
+    let no_report = line(&HudData { report: None, ..full() });
+    assert_eq!(no_report, format!("{REFLECTION} ◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2  ▷ HC-1 HC-2 HC-5 +4"));
+    for gone in ["waiting", "r2", "3m"] {
+        assert!(!no_report.contains(gone), "{gone:?} in {no_report:?}");
+    }
+    let bar = |done: u32, total: u32| {
+        let d = HudData { plan: Some(Plan { done, total, ..plan5() }), report: None, ..full() };
+        line(&d).split("  ").nth(1).unwrap().to_string()
+    };
+    assert_eq!(bar(12, 31), "▰▱▱▱▱ 12/31");
+    assert_eq!(bar(0, 31), "▱▱▱▱▱ 0/31");
+    assert_eq!(bar(30, 31), "▰▰▰▰▱ 30/31");
+    assert_eq!(bar(31, 31), "▰▰▰▰▰ 31/31");
+    let empty = HudData { plan: Some(Plan { program: "fx".into(), ..Default::default() }), report: None, ..full() };
+    assert_eq!(line(&empty), format!("{REFLECTION} ◆ fx"));
+    let none = HudData { plan: None, report: None, ..full() };
+    for (name, env) in four_cases() {
+        assert_eq!(render(&none, &env), golden(&name), "{name}");
+    }
+}
+
+/// SL§13 item 32, SL§6.7 "Age": the age text comes from `now`; above 30 minutes it takes the slot `plan.age.old`.
+#[test]
+fn line2_age_text_from_now_and_old_color() {
+    let aged = |back: u64| HudData { report: Some(Report { at: NOW - back, ..report5() }), ..full() };
+    for (back, text) in [(20, "<1m"), (3540, "59m"), (10_800, "3h")] {
+        let out = render(&aged(back), &text_env());
+        assert!(line2_of(&out).ends_with(&format!("waiting on CI for CX-3 {text}")), "{back}: {out:?}");
+    }
+    let style = |back: u64| style_of(line2_of(&render(&aged(back), &nerd())), "30m");
+    assert_eq!(style(1800), (2, None));
+    assert_eq!(style(1801), (0, Some(33)));
+}
+
+/// SL§13 item 33, SL§6.7 "Read", H-C6: the sentence and the program are escaped, then cut.
+#[test]
+fn line2_sentence_and_program_are_escaped_then_cut() {
+    let said = |text: &str| HudData { report: Some(Report { text: text.into(), ..report5() }), ..full() };
+    let line = |d: &HudData, w: u16| line2_of(&render(d, &renv(IconSet::Nerd, ColorMode::Off, w))).to_string();
+    let sep = line(&said("a\u{2028}b"), 200);
+    assert!(sep.ends_with("  a\\u{2028}b 3m"), "{sep:?}");
+    let out = render(&said("\x1b[31m"), &text_env());
+    assert!(!out.contains('\x1b'), "{out:?}");
+    assert!(line2_of(&out).ends_with("  \\u{1b}[31m 3m"), "{out:?}");
+    let long = format!("\u{202e}{}", "w".repeat(30));
+    let cut = line(&said(&long), 76);
+    assert!(cut.ends_with(&format!("  \\u{{202e}}{}… 3m", "w".repeat(11))), "{cut:?}");
+    assert!(!cut.contains('\u{202e}'), "{cut:?}");
+    let named = |program: &str| HudData { plan: Some(Plan { program: program.into(), ..plan5() }), ..full() };
+    let wide = line(&named(&"abcdefghij".repeat(3)), 200);
+    assert!(wide.starts_with(&format!("{REFLECTION} ◆ abcdefghijabcdefghijabc…  ")), "{wide:?}");
+    let bidi = line(&named("p\u{202e}x"), 200);
+    assert!(bidi.starts_with(&format!("{REFLECTION} ◆ p\\u{{202e}}x  ")), "{bidi:?}");
+}
+
+/// SL§13 item 33, H-C4: line 2 holds no number of the status (the window and the used context) and does not change
+/// with the status.
+#[test]
+fn line2_holds_no_status_number() {
+    let line = |d: &HudData| line2_of(&render(d, &text_env())).to_string();
+    let full_line = line(&full());
+    assert_eq!(line(&HudData { status: None, outcome: Outcome::Offline, ..full() }), full_line);
+    for number in ["1m", "196k"] {
+        assert!(!full_line.contains(number), "{number:?} in {full_line:?}");
+    }
+}
+
+/// SL§13 item 34: `line2 = false` gives line 1 only, also with a plan and a report.
+#[test]
+fn line2_false_gives_one_line_with_a_plan_and_a_report() {
+    for (name, env) in four_cases() {
+        let out = zygo_hooks::statusline::render::render(&full(), &env, &Settings { line2: Some(false), ..Default::default() });
+        assert_eq!(out, golden(&name), "{name}");
+    }
+}
+
+/// SL§6.4, SL§6.8 "local": a set color of `plan.bar` shows; stale data and the outcome `ended` do not change line 2.
+#[test]
+fn line2_plan_bar_color_shows_and_stale_does_not_dim() {
+    let out = painted(&full(), &colored(&[("plan.bar", "bold 39")]), ColorMode::Ansi256);
+    assert_eq!(style_of(line2_of(&out), "▰"), (1, Some(1039)));
+    let base = render(&full(), &nerd());
+    let stale = render(&HudData { stale: true, ..full() }, &nerd());
+    assert_ne!(stale, base);
+    assert_eq!(line2_of(&stale), line2_of(&base));
+    assert_eq!(style_of(line2_of(&stale), "◆ phase5"), (1, Some(34)));
+    let ended = render(&HudData { outcome: Outcome::Ended, ..full() }, &nerd());
+    assert_eq!(line2_of(&ended), line2_of(&base));
+}
+
+/// SL-2 seam, D67 a: with `ZYGO_TEST_LINE2` set, its text takes the place of the plan content.
+#[test]
+fn line2_seam_text_takes_the_place_of_the_plan() {
+    let out = render(&HudData { test_line2: Some(PLAN.into()), ..full() }, &text_env());
+    assert_eq!(line2_of(&out), format!("{REFLECTION} plan x"));
+}
+
+/// SL§6.7 "Read", review round 1 L1: the cut of the escaped sentence never ends inside an escape; it backs off to the
+/// start of that escape, and the `…` follows the text before it.
+#[test]
+fn line2_cut_never_ends_inside_an_escape() {
+    let d = HudData { report: Some(Report { text: "waiting on CI\u{2028}x".into(), ..report5() }), ..full() };
+    // W = 97: the sentence (22 cells) is cut to 20, which falls inside `\u{2028}`.
+    let line = line2_at(&d, 97).unwrap();
+    assert!(line.ends_with("  waiting on CI… 3m"), "{line:?}");
+    assert!(!line.contains("\\u{"), "{line:?}");
+    assert!(line2_at(&d, 99).unwrap().ends_with("  waiting on CI\\u{2028}x 3m"));
 }

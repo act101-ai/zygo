@@ -1,9 +1,10 @@
 //! The module `base`: each contribution that no toggle turns off (HC§6.2 rules 2 and 4).
-//! A contribution that FM§6.1 gives to `plan` is here until that module exists (FM-26), with the gate of its table row.
+//! A contribution that FM§6.1 gives to `plan` is here until that module exists (FM-26), with the gate of its table row:
+//! the verb `plan` and the nine line 2 segments of status line design SL§6.8 (D5).
 
 use std::time::Duration;
 
-use super::{Decl, Gate, GuardDecl, HookDecl, ModuleSpec, SentenceDecl, Toggle, VerbDecl, OPEN};
+use super::{Decl, Gate, GuardDecl, HookDecl, Line, ModuleSpec, SegDecl, SentenceDecl, Slot, Toggle, VerbDecl, OPEN};
 
 /// A hook that reads stdin and has no deadline.
 const fn hook(name: &'static str, gate: Gate, capability: &'static str) -> HookDecl {
@@ -23,6 +24,16 @@ const fn sentence(name: &'static str) -> SentenceDecl {
 /// A doctor check or a config check: the open gate (FM§6.9).
 const fn check(name: &'static str) -> Decl {
     Decl { name, gate: OPEN }
+}
+
+/// A segment of status line 2 (SL§6.8) with the open gate.
+const fn seg2(name: &'static str, pinned: bool, slots: &'static [Slot]) -> SegDecl {
+    SegDecl { name, gate: OPEN, line: Line::Two, pinned, slots }
+}
+
+/// A color slot and its default text (SL§6.4).
+const fn slot(name: &'static str, default: &'static str) -> Slot {
+    Slot { name, default }
 }
 
 pub(super) static SPEC: ModuleSpec = ModuleSpec {
@@ -52,7 +63,18 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         verb("profile"),
         verb("decision"),
     ],
-    segments: &[],
+    // Status line design SL§6.8, in the order of its table: of `base` until FM-26 moves them to the module `plan` (D5).
+    segments: &[
+        seg2("plan.program", true, &[slot("plan.program", "bold blue")]),
+        seg2("plan.bar", false, &[slot("plan.bar", "green")]),
+        seg2("plan.count", true, &[slot("plan.count", "default")]),
+        seg2("plan.running", false, &[slot("plan.running", "cyan")]),
+        seg2("plan.blocked", false, &[slot("plan.blocked", "red")]),
+        seg2("plan.round", false, &[slot("plan.round", "dim")]),
+        seg2("plan.ready", false, &[slot("plan.ready", "dim")]),
+        seg2("plan.report", false, &[slot("plan.report", "default")]),
+        seg2("plan.age", false, &[slot("plan.age", "dim"), slot("plan.age.old", "yellow")]),
+    ],
     sentences: &[sentence("redact"), sentence("attribution"), sentence("nav")],
     doctor_checks: &[
         check("agents"),
