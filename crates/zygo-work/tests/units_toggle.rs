@@ -190,33 +190,72 @@ fn unitstoggle_config_is_not_called_when_an_override_or_a_view_gives_the_value()
 /// D45 (plan D-b): the view source is lazy. When an override gives the value, `units_on` does not open `view.json`,
 /// as today. The probe is an inotify watch for `IN_OPEN` on `view.json`: the kernel queues the event during the open,
 /// so the event is in the queue when `units_on` returns. The case with no override is the control: there the view
-/// gives the value, and the probe sees the open. Linux only (inotify); CI runs the cargo tests on ubuntu.
+/// gives the value, and the probe sees the open. Linux only (inotify); CI runs the cargo tests on ubuntu. A host at its
+/// inotify limit (EMFILE, ENOSPC) skips the test with one line; any other error fails it.
 #[cfg(target_os = "linux")]
 #[test]
 fn unitstoggle_view_is_not_read_when_an_override_gives_the_value() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
+
+    /// The host is at its inotify limit.
+    fn at_limit(e: &std::io::Error) -> bool {
+        matches!(e.raw_os_error(), Some(libc::EMFILE | libc::ENOSPC))
+    }
 
     let cases = [(Ov::None, View::Off, false, true), (Ov::On, View::Off, true, false), (Ov::Off, View::On, false, false)];
     for (ov, v, want, opened) in cases {
         let (_t, sd) = session(ov, v);
         let path = std::ffi::CString::new(sd.view_json().as_os_str().as_bytes()).unwrap();
-        // SAFETY: a plain libc call; the descriptor is closed below.
-        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        assert!(fd >= 0, "inotify_init1: {}", std::io::Error::last_os_error());
-        // SAFETY: `fd` is the inotify descriptor above; `path` is NUL-terminated and lives for the call.
-        let wd = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), libc::IN_OPEN) };
-        assert!(wd >= 0, "inotify_add_watch: {}", std::io::Error::last_os_error());
+        // SAFETY: a plain libc call with no pointer argument.
+        let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if raw < 0 {
+            let e = std::io::Error::last_os_error();
+            if at_limit(&e) {
+                println!("skip unitstoggle_view_is_not_read_when_an_override_gives_the_value: inotify_init1: {e}");
+                return;
+            }
+            panic!("inotify_init1: {e}");
+        }
+        // SAFETY: `raw` is a new open descriptor that nothing else owns; the `OwnedFd` closes it on each path.
+        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+        // SAFETY: `fd` is the open inotify descriptor; `path` is NUL-terminated and lives for the call.
+        let wd = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), libc::IN_OPEN) };
+        if wd < 0 {
+            let e = std::io::Error::last_os_error();
+            if at_limit(&e) {
+                println!("skip unitstoggle_view_is_not_read_when_an_override_gives_the_value: inotify_add_watch: {e}");
+                return;
+            }
+            panic!("inotify_add_watch: {e}");
+        }
         let config = |_: &Path| None;
         let got = hooks::units_on(&ctx(&sd, &config), Path::new("/"));
+        // The `IN_OPEN` events of the watch `wd` in the queue; the queue is read until it is empty.
+        let mut opens = 0;
         let mut buf = [0u8; 4096];
-        // SAFETY: `buf` is writable for `buf.len()` bytes; `fd` is open.
-        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-        let err = std::io::Error::last_os_error();
-        // SAFETY: `fd` is open and not used after this call.
-        unsafe { libc::close(fd) };
-        assert!(n > 0 || err.raw_os_error() == Some(libc::EAGAIN), "inotify read: {err}");
+        loop {
+            // SAFETY: `buf` is writable for `buf.len()` bytes; `fd` is open.
+            let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            if n < 0 {
+                let e = std::io::Error::last_os_error();
+                assert_eq!(e.raw_os_error(), Some(libc::EAGAIN), "inotify read: {e}");
+                break;
+            }
+            let n = n as usize;
+            // Each event: `wd` (i32), `mask`, `cookie`, `len` (u32), then `len` bytes of name.
+            let mut at = 0;
+            while at + 16 <= n {
+                let field = |o: usize| <[u8; 4]>::try_from(&buf[at + o..at + o + 4]).unwrap();
+                let (ev_wd, mask, len) = (i32::from_ne_bytes(field(0)), u32::from_ne_bytes(field(4)), u32::from_ne_bytes(field(12)));
+                if ev_wd == wd && mask & libc::IN_OPEN != 0 {
+                    opens += 1;
+                }
+                at += 16 + len as usize;
+            }
+        }
         assert_eq!(got, want, "value for ({ov:?}, {v:?})");
-        assert_eq!(n > 0, opened, "view.json opened for ({ov:?}, {v:?})");
+        assert_eq!(opens > 0, opened, "view.json opened for ({ov:?}, {v:?})");
     }
 }
 
