@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| EN-3 | The direct start: the missing rules and lines of E§5.1, E§5.4, E§5.5, E§7.2, E§8; the tests of E§11 steps 4 and 5 | NP-1, WS-1 | DONE | judgment | P5-40; #363, bc5b1157; Acceptance 42 passed, 0 failed |
 | EN-4 | A direct member in the hooks: Stop block in each phase, item 8 tails for each client, HUD phase | NP-1, EN-2 | DONE | implementation | P5-40; #361, 280d08e8; Acceptance 15 passed |
 | WS-2 | Loadout line: `zygo up` names the loadout and its source on stderr | WS-1, EN-7 | DONE | implementation | P5-42; #365, cf25680e; Acceptance 0 failed, 16 loadout_line_ tests |
 | HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | DONE | judgment | P5-15; #364, c930e776; Acceptance 31 passed, 0 failed |
@@ -302,9 +301,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | DONE | implementation | P5-28; #385, 50765ce8; Acceptance 0 failed |
 | OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | DONE | implementation | P5-34; #384, 7eb24cd0; Acceptance 8 oc2_folder passed, 0 failed |
 | FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | DONE | judgment | P5-10; #386, 4fbdb759; Acceptance 128 passed, 0 failed |
-| FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | IN-PROGRESS | judgment | P5-16; .worktrees/phase5/FM-9; phase-5--FM-9 |
+| FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | DONE | judgment | P5-16; #388, 46a78810; Acceptance zygo-launch 0 failed |
 | FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | IN-PROGRESS | implementation | P5-17; .worktrees/phase5/FM-13; phase-5--FM-13 |
 | FM-14 | Mechanics sentences table `SENTENCES`; `mechanics` walks `order::SENTENCES` | FM-3 | IN-PROGRESS | implementation | P5-18; .worktrees/phase5/FM-14; phase-5--FM-14 |
+| FM-16 | Config checks table `CONFIG_CHECKS` | WS-4, FM-3 | IN-PROGRESS | implementation | P5-20; .worktrees/phase5/FM-16; phase-5--FM-16 |
 
 ## Log
 
