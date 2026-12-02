@@ -17,7 +17,7 @@ use zygo_plugins::check::esc;
 use zygo_plugins::select::{remove_user_key, set_user_key, str_array, str_arrays};
 use zygo_proxy::client::{ClientError, SessionClient};
 use zygo_proxy::session::SessionSettings;
-use zygo_workspace::mux::tmux::Tmux;
+use zygo_workspace::mux;
 use zygo_workspace::snapshot;
 use zygo_workspace::state::{CompactOverride, Store};
 
@@ -365,7 +365,7 @@ pub(crate) fn mirror(ctx: &VerbCtx, dir: &SessionDir, value: Mirror) -> anyhow::
             start_snapshot_child(&ctx.paths, &m.ws_id, &zygo, force, &|t| store.log_error(&format!("verb mirror: {t}")));
         }
     } else {
-        let mux = Tmux::new(super::tmux_program(), written.tmux_socket.clone());
+        let mux = mux::open(super::tmux_program(), written.tmux_socket.clone());
         let _ = snapshot::after_write(&ctx.paths, &mux, &m.ws_id, snapshot::HOOK_WAIT);
     }
     Ok(())

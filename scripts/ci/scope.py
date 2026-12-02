@@ -150,7 +150,9 @@ ALONE_READS = (
     (".gitattributes", ("zygo-hooks",)),
     # crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an
     # input of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
-    ("crates", ("zygo-core",)),
+    # crates/zygo-workspace/tests/mux.rs (`mux_one_construction_site`, FM§13 item 29) reads each file under crates/
+    # for the construction text of the tmux type, so the whole of crates/ is an input of zygo-workspace too.
+    ("crates", ("zygo-core", "zygo-workspace")),
     ("crates/zygo-hooks/src/mail.rs", ("zygo-mail-sync",)),
     # crates/zygo/tests/definition_hooks.rs joins `crates` to the repository root and reads `Cargo.toml` and `src/`
     # of the crates that it names (scope_test.py checks these lines). zygo depends on each other member but

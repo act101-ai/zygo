@@ -28,8 +28,7 @@ use zygo_workspace::identity::workspace_id;
 use zygo_workspace::loadout::PlanSource;
 use zygo_workspace::mail::{mail_dir, store as mail_store, Message};
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
-use zygo_workspace::mux::tmux::Tmux;
-use zygo_workspace::mux::{Multiplexer, UnsafePath};
+use zygo_workspace::mux::{self, Multiplexer, Mux, UnsafePath};
 use zygo_workspace::repair;
 use zygo_workspace::state::{BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Pending, Phase, Store, Subagent, Window, Workspace};
 use zygo_workspace::up::{self, preflight, Exit, UpOpts};
@@ -1553,7 +1552,7 @@ fn pending_final_snapshot_uses_the_written_socket() {
 // ---- repair (step 24) ----
 
 /// `up` with `pair`, then the mux of the written state.
-fn up_pair(l: &mut Live) -> Tmux {
+fn up_pair(l: &mut Live) -> Mux {
     l.o.config = pair();
     l.o.loadout = Some("pair".into());
     let (code, _, err) = run(&l.o);
@@ -1772,7 +1771,7 @@ fn repair_refusals() {
     }
     // phases up and down: no tmux call
     let stub = script(l.t.path(), "logtmux", &format!("echo \"$*\" >> '{}'", l.t.path().join("stub.log").display()));
-    let quiet = Tmux::new(stub, None);
+    let quiet = mux::open(stub, None);
     for phase in [Phase::Up, Phase::Down] {
         set(&store, |w| w.phase = phase);
         let before = raw(&store);
@@ -1963,7 +1962,7 @@ fn a_pane_restored_as_a_shell_loses_its_member_and_stays_a_shell() {
     let ws = read(&store);
     assert!(!ws.members.contains_key("kaaaaaaaa"));
     assert_eq!(ws.panes[0].kind, PaneKind::Shell);
-    let mux = Tmux::new(l.o.tmux.clone(), ws.tmux_socket.clone());
+    let mux = mux::open(l.o.tmux.clone(), ws.tmux_socket.clone());
     let r = zygo_workspace::snapshot::run(&l.o.paths, &mux, &l.id, None, true, zygo_workspace::snapshot::OP_WAIT).unwrap();
     assert_eq!(r, zygo_workspace::snapshot::SnapshotOutcome::Written);
     assert_eq!(read(&store).panes[0].kind, PaneKind::Shell);
@@ -2269,7 +2268,7 @@ fn repair_deletes_only_fresh_members_without_an_id() {
         w.fresh_members = vec!["kaaaaaaaa".into(), "kbbbbbbbb".into()];
     });
     let seq = read(&store).snapshot_seq;
-    let quiet = Tmux::new(g.clone(), None);
+    let quiet = mux::open(g.clone(), None);
     let (res, _, err) = repair_run(&store, &quiet, &o.zygo);
     res.unwrap();
     let ws = read(&store);

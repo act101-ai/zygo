@@ -1,6 +1,6 @@
 //! Multiplexer trait and the tmux test gate. Owner: node W3 (W§13).
 
-pub mod tmux;
+pub(crate) mod tmux;
 
 /// The tmux test gate and the private test server (W§19). Only the `test-hooks` feature builds it.
 #[cfg(feature = "test-hooks")]
@@ -11,7 +11,7 @@ pub mod testing {
     #[cfg(unix)]
     use super::Multiplexer;
     #[cfg(unix)]
-    use super::{tmux::Tmux, MuxError, MIN_VERSION};
+    use super::{MuxError, MIN_VERSION};
 
     /// The start of the line that a skipped tmux test writes to stderr.
     pub const SKIP_PREFIX: &str = "tmux tests skipped: ";
@@ -20,7 +20,7 @@ pub mod testing {
     #[cfg(unix)]
     pub fn tmux_gate(program: &Path) -> Result<PathBuf, String> {
         let p = program.display();
-        match Tmux::new(program.to_path_buf(), None).version() {
+        match super::open(program.to_path_buf(), None).version() {
             Ok(v) if v >= MIN_VERSION => Ok(program.to_path_buf()),
             Ok((major, minor)) => Err(format!("{p} is tmux {major}.{minor}; the minimum is {}.{}", MIN_VERSION.0, MIN_VERSION.1)),
             Err(MuxError::Spawn { message }) => Err(format!("{p}: cannot run: {message}")),
@@ -157,9 +157,9 @@ pub mod testing {
             &self.wrapper
         }
 
-        /// `Tmux::new(wrapper, Some(socket))`.
-        pub fn tmux(&self) -> Tmux {
-            Tmux::new(self.wrapper.clone(), Some(self.socket.clone()))
+        /// `open(wrapper, Some(socket))`.
+        pub fn tmux(&self) -> super::Mux {
+            super::open(self.wrapper.clone(), Some(self.socket.clone()))
         }
 
         /// Runs the real program with `-S <socket> -f /dev/null -u` and `LC_ALL=C`, bounded. Exit 0 gives stdout
@@ -199,6 +199,45 @@ pub mod testing {
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The multiplexer of a workspace (OP5: tmux is the only backend). An alias, not a boxed trait value (FM§6.11.5): one
+/// caller needs `run_shell_background` (`mail::wake`), and `after_send_with` needs a `Sync` type. A second backend
+/// makes `Mux` an enum; the callers do not change then.
+pub type Mux = tmux::Tmux;
+
+/// The one construction site of the multiplexer (FM§6.11.5, FM-D14): `program` is the tmux program; `socket` is passed
+/// as `-S` to every call (`None`: no `-S`). The constructor of the tmux type is visible only inside `mux` and the module
+/// `tmux` only inside this crate, so the compiler refuses each other construction.
+///
+/// A construction through `open` compiles:
+///
+/// ```
+/// use std::path::PathBuf;
+/// use zygo_workspace::mux::{self, Mux};
+///
+/// let _m: Mux = mux::open(PathBuf::from("tmux"), None);
+/// ```
+///
+/// The constructor through the alias does not compile outside `mux` (E0624: the function is private):
+///
+/// ```compile_fail,E0624
+/// use std::path::PathBuf;
+/// use zygo_workspace::mux::{self, Mux};
+///
+/// let _m: Mux = Mux::new(PathBuf::from("tmux"), None);
+/// ```
+///
+/// The module path of the type does not compile outside this crate (E0603: the module is private):
+///
+/// ```compile_fail,E0603
+/// use std::path::PathBuf;
+/// use zygo_workspace::mux::{self, Mux};
+///
+/// let _m: zygo_workspace::mux::tmux::Tmux = mux::open(PathBuf::from("tmux"), None);
+/// ```
+pub fn open(program: PathBuf, socket: Option<PathBuf>) -> Mux {
+    tmux::Tmux::new(program, socket)
+}
 
 /// Where `set_hook` puts a hook (W3 D14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

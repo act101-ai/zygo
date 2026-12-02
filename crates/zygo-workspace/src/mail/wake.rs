@@ -14,8 +14,7 @@ use zygo_proxy::client::SessionClient;
 use crate::activity;
 use crate::drain::{self, Idle};
 use crate::identity::valid_pane_key;
-use crate::mux::tmux::Tmux;
-use crate::mux::{check_path, format_escape, parse_pane_line, Multiplexer, MuxError, UnsafePath};
+use crate::mux::{self, check_path, format_escape, parse_pane_line, Multiplexer, MuxError, UnsafePath};
 use crate::state::{lock_file, open_nofollow, Opened, Store, Workspace};
 
 /// The text typed into the pane of an idle member (M§7.3 step 2). It holds no mail text (M-C5).
@@ -215,7 +214,7 @@ impl Defer for TmuxDefer {
             .filter(|p| p.is_absolute() && executable(p))
             .ok_or_else(|| anyhow::anyhow!("the zygo program {} is not an executable file", esc(&self.zygo.to_string_lossy())))?;
         let command = deferred_command(&zygo, session_dir, after, try_no)?;
-        Tmux::new(self.tmux.clone(), ws.tmux_socket.clone()).run_shell_background(&command)?;
+        mux::open(self.tmux.clone(), ws.tmux_socket.clone()).run_shell_background(&command)?;
         Ok(())
     }
 }
@@ -384,7 +383,7 @@ pub fn after_send_at(paths: &Paths, ws: &Workspace, tmux: &Path, keys: &[String]
     if keys.is_empty() {
         return Vec::new();
     }
-    let mux = Tmux::new(tmux.to_path_buf(), ws.tmux_socket.clone());
+    let mux = mux::open(tmux.to_path_buf(), ws.tmux_socket.clone());
     let outs = after_send_with(paths, ws, keys, cfg, &mux, &RealProbe, now);
     let store = Store::open(paths, &ws.id);
     // `after_send_with` wrote the line of a `wake_gap` that does not parse.

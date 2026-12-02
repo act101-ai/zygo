@@ -374,7 +374,7 @@ mod measure {
     /// The reads of the cgroup of a pane: tmux with systemd support moves a pane to a scope of its own after the fork.
     const READS: usize = 40;
     const READ_PAUSE: Duration = Duration::from_millis(50);
-    /// How the measured tmux call differs from the call of `Tmux::new_session`.
+    /// How the measured tmux call differs from the call of `Mux::new_session`.
     const DIFFERENCES: &str = "differences from the call of zygo (crates/zygo-workspace/src/mux/tmux.rs, new_session): -f /dev/null is added; no -u; \
                                no -c <dir>; no -e ZYGO_WORKSPACE=<id>; no chained set-option commands after the pane command; the environment is that of \
                                the test with ZYGO_PW18_PROBE, not a cleared one";

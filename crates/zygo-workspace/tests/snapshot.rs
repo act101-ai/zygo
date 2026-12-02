@@ -17,7 +17,7 @@ use zygo_workspace::identity::valid_pane_key;
 #[cfg(unix)]
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
 #[cfg(unix)]
-use zygo_workspace::mux::tmux::Tmux;
+use zygo_workspace::mux::Mux;
 use zygo_workspace::mux::{HookScope, Multiplexer, MuxError, NewSession, NewWindow, SessionAnswer, Split};
 use zygo_workspace::snapshot;
 use zygo_workspace::snapshot::{after_write, assign_key, queue_pending, run, take_pending, SkipReason, SnapshotOutcome, HOOK_WAIT, OP_WAIT};
@@ -300,7 +300,7 @@ fn os(v: &[&str]) -> Vec<OsString> {
 struct Live {
     _dir: TempDir,
     srv: PrivateServer,
-    tmux: Tmux,
+    tmux: Mux,
     paths: Paths,
     store: Store,
     panes: Vec<String>,

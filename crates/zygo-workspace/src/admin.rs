@@ -20,8 +20,7 @@ use zygo_core::paths::Paths;
 
 use crate::identity::{valid_name, valid_pane_key, valid_ws_id, workspace_id};
 use crate::mail::{self, mail_dir, names, store as mail_store, MAIL_LOCK_WAIT};
-use crate::mux::tmux::Tmux;
-use crate::mux::{check_path, session_target, Multiplexer, MuxError, SessionAnswer, BOUND, UNSAFE_PATH_MESSAGE};
+use crate::mux::{self, check_path, session_target, Multiplexer, MuxError, SessionAnswer, BOUND, UNSAFE_PATH_MESSAGE};
 use crate::repair::check_saved_socket;
 use crate::snapshot;
 use crate::state::{
@@ -224,10 +223,10 @@ fn unsafe_socket(store: &Store, saved: bool) -> ForgetError {
 /// counts toward the 4 s deadline: the deadline runs from the start of `list`.
 pub fn list(paths: &Paths, tmux: &Path) -> Vec<ListRow> {
     let start = Instant::now();
-    let no_tmux = matches!(Tmux::new(tmux.to_path_buf(), None).version(), Err(MuxError::Spawn { .. }));
+    let no_tmux = matches!(mux::open(tmux.to_path_buf(), None).version(), Err(MuxError::Spawn { .. }));
     let first = Cell::new(true);
     let now = || if first.replace(false) { start } else { Instant::now() };
-    list_by(paths, no_tmux, &|s: &Path| Box::new(Tmux::new(tmux.to_path_buf(), Some(s.to_path_buf()))), &now)
+    list_by(paths, no_tmux, &|s: &Path| Box::new(mux::open(tmux.to_path_buf(), Some(s.to_path_buf()))), &now)
 }
 
 /// What tmux said about the session of one row.
@@ -812,7 +811,7 @@ fn forget_link(paths: &Paths, id: &str) -> Result<String, String> {
 
 /// Whether no tmux can run here: then no session exists, and the session check is skipped (D15, D17).
 fn no_tmux(tmux: &Path) -> bool {
-    matches!(Tmux::new(tmux.to_path_buf(), None).version(), Err(MuxError::Spawn { .. }))
+    matches!(mux::open(tmux.to_path_buf(), None).version(), Err(MuxError::Spawn { .. }))
 }
 
 /// The E§5.8 refusal of `ws forget` for the live direct members `live` (keys in key order) of the workspace `name`.
@@ -1014,7 +1013,7 @@ fn rename_run(paths: &Paths, tmux: &Path, workspace: Option<&str>, cwd: &Path, k
     });
     match written {
         Ok(Some(w)) => {
-            let mux = Tmux::new(tmux.to_path_buf(), w.tmux_socket.clone());
+            let mux = mux::open(tmux.to_path_buf(), w.tmux_socket.clone());
             let _ = snapshot::after_write(paths, &mux, &ws.id, snapshot::OP_WAIT);
             Ok(format!("zygo: pane {key} of {label} is now named {new_name}"))
         }
@@ -1124,7 +1123,7 @@ fn forget_pane_run(paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, k
         });
         match written {
             Ok(w) => {
-                let mux = Tmux::new(tmux.to_path_buf(), w.tmux_socket.clone());
+                let mux = mux::open(tmux.to_path_buf(), w.tmux_socket.clone());
                 let _ = snapshot::after_write(paths, &mux, &id, snapshot::OP_WAIT);
             }
             Err(StateError::Refused(_)) if live => {

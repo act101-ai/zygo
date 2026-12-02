@@ -41,8 +41,7 @@ use zygo_workspace::activity::{self, Activity};
 use zygo_workspace::identity::{valid_pane_key, valid_ws_id};
 use zygo_workspace::mail::wake::{self as mail_wake, Defer, Outcome, Probe, Ready, TmuxDefer};
 use zygo_workspace::mail::{mail_dir, store};
-use zygo_workspace::mux::tmux::Tmux;
-use zygo_workspace::mux::Multiplexer;
+use zygo_workspace::mux::{self, Multiplexer};
 use zygo_workspace::snapshot;
 use zygo_workspace::state::Workspace;
 use zygo_workspace::state::{MemberRecord, MemberState, Phase, StateError, Store};
@@ -451,7 +450,7 @@ impl TmuxTurnWake {
 
 impl TurnWake for TmuxTurnWake {
     fn wake(&self, paths: &Paths, ws: &Workspace, key: &str, cfg: &MailConfig, now: SystemTime, try_no: u8) -> Outcome {
-        let mux = Tmux::new(self.tmux.clone(), ws.tmux_socket.clone());
+        let mux = mux::open(self.tmux.clone(), ws.tmux_socket.clone());
         turn_wake_with(paths, ws, key, cfg, now, &mux, &self.defer(), try_no)
     }
 

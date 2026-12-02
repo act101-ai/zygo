@@ -19,7 +19,7 @@ use zygo_workspace::enlist::{self, member_slug, name_candidates, Enlisted, JoinE
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
 use zygo_workspace::mail::wake::{self, Outcome, RealProbe};
 use zygo_workspace::mail::{self, mail_dir, store as mail_store, sync_for_workspace};
-use zygo_workspace::mux::tmux::Tmux;
+use zygo_workspace::mux;
 use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store};
 
 const S5: Duration = Duration::from_secs(5);
@@ -161,7 +161,7 @@ fn enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout() {
     assert!(mail_store::list(&md, &b.key).unwrap().is_empty());
     assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 0));
     // E§5.7: the wake of a direct member is `NoPane` before any tmux call (the program does not exist) and any log line.
-    let mux = Tmux::new(no_tmux(t.path()), None);
+    let mux = mux::open(no_tmux(t.path()), None);
     assert_eq!(wake::wake(&store, &ws, &mux, &a.key, Duration::ZERO, &RealProbe, S5), Outcome::NoPane);
     assert!(!store.dir().join("errors.log").exists());
     // E§5.5: the end of `b`, which has no unread mail: its record and its maildir go.
