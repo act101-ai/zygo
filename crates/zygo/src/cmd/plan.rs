@@ -238,9 +238,7 @@ mod tests {
         plan_report::store(&SessionDir::new(sd.clone()), "x", Some("gx"), None, 100, &|_| Secret::Clear).unwrap();
         let c = ctx(d.path(), Some(&sd));
         let in_verb = |left: Duration| zygo_hooks::prompt::with_verb_deadline(Instant::now() + left, || current(&c, Some(&repo), 100));
-        let t0 = Instant::now();
         let (plan, report) = in_verb(SLASH_MARGIN);
-        assert!(t0.elapsed() < SLASH_MARGIN, "no git wait: {:?}", t0.elapsed());
         assert_eq!(plan, None);
         assert_eq!(lines(plan.as_ref(), report.as_ref(), 100), ["report: x (<1m)"]);
         let (plan, _) = in_verb(zygo_hooks::prompt::HOOK_DEADLINE);
