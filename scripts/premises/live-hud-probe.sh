@@ -32,8 +32,9 @@
 # - Claude Code runs once as `claude --settings <run file>` (no zygo) in the same private tmux server
 #   (200 x 50), with `env -i`, a temporary HOME (CLAUDE_CONFIG_DIR and XDG_* under it; onboarding done,
 #   the run repository trusted), the mock upstream of lib.sh on 127.0.0.1 (ANTHROPIC_BASE_URL) and the
-#   dummy key built at run time, DISABLE_AUTOUPDATER=1. No stored login, no real HOME, no settings file
-#   of the user is read or written; no request leaves the machine. No prompt is typed.
+#   dummy key built at run time, DISABLE_AUTOUPDATER=1, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 and
+#   CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1. No stored login, no real HOME, no settings
+#   file of the user is read or written; the model API goes to the mock. No prompt is typed.
 # - Bounds: 60 s for the session start, 10 s for each phase change, 10 s for the session end.
 
 for t in tmux python3 jq; do command -v "$t" >/dev/null || { echo "live: $t is not on PATH"; exit 1; }; done
@@ -176,7 +177,9 @@ if [ "$PRB_ONLY" = SL-PS1 ]; then
   hp widths "$PRB_SOCK" w "$P/tw.json" ps1
   tmux kill-session -t "=w" 2>/dev/null || true
   start_mock
-  EXTRA_ENV="LANG=C.UTF-8 DISABLE_AUTOUPDATER=1"
+  # The model API goes to the mock; the two CLAUDE_CODE_DISABLE_* names stop Claude Code's other
+  # traffic, as live-sp1.sh does.
+  EXTRA_ENV="LANG=C.UTF-8 DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1"
   tmux_claude ps1 --settings "$T/settings.json"
   PS1_WHY=""
   if prb_wait ps1 "$LOGO"; then

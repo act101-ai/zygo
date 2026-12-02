@@ -72,14 +72,21 @@ def ev(d, rows):
 T = tempfile.mkdtemp()
 try:
     # H1: the probe's COMPACT bytes equal the one printf command (line 1) of H§6.3. The verbose printf
-    # left H§6.3 with the verbose style (status line design SL§6.2); VERBOSE stays the probe's own
-    # PRB-1 bytes (node SL-15).
+    # left H§6.3 with the verbose style (status line design SL§6.2, commit 1b9dd2e4); VERBOSE stays the
+    # probe's own PRB-1 bytes, pinned here to that printf as H§6.3 held it before (node SL-15).
+    verbose_h63 = (
+        "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[1;97m\U0001d607\U0001d606\U0001d5f4\U0001d5fc\x1b[0m  "
+        "\x1b[1;34m main\x1b[0m \x1b[38;5;172m\U000f0645 hud-work\x1b[0m \x1b[36m↑1\x1b[0m   "
+        "\x1b[35m opus-4.7 \xb7 high\x1b[0m   \x1b[36m\U000f0626 fast\x1b[0m   \x1b[2mlocal\x1b[0m\n"
+        "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[2;37mzʎƃo\x1b[0m  ctx 196k/\x1b[2m1m\x1b[0m "
+        "\x1b[32m▰▰\x1b[2m▱▱▱▱▱▱\x1b[0m 20%   "
+        "\x1b[2m↑ 1.2m in  ↓ 48k out\x1b[0m   \x1b[32m$3.41\x1b[0m   \x1b[2mcache 92%   trimmed 23k tok\x1b[0m\n")
     text = open(os.path.join(REPO, "docs/specs/2026-11-21-statusline-hud-design.md"), encoding="utf-8").read()
     sec = text[text.index("### 6.3 Mockups"):text.index("### 6.4 Colors")]
     pf = re.findall(r"^printf '(.*)'$", sec, re.M)
     conv = [p.replace("\\e", E).replace("\\n", "\n").replace("%%", "%") for p in pf]
-    check("H1 COMPACT equals the H§6.3 printf bytes", len(conv) == 1 and conv[0] == hp.COMPACT,
-          f"{len(conv)} printf lines")
+    check("H1 COMPACT equals the H§6.3 printf bytes; VERBOSE equals its earlier verbose printf",
+          len(conv) == 1 and conv[0] == hp.COMPACT and hp.VERBOSE == verbose_h63, f"{len(conv)} printf lines")
 
     # H2: verbose phase: output bytes, stdin logged, env kept and omitted, no terminal.
     d = rundir()
@@ -377,9 +384,9 @@ elif a[:2] == ["debug", "config"]:
             ok = ok and len(o) == 3 and o[0] == f"P|wide{x} probe" and o[1] == f"{x}|{g * 10}{hp.RULER}" and o[2] == ""
         check("H21 SL-PS1 wide rows E-I", ok)
 
-    def ps1_run(rows):
+    def ps1_run(rows, base=None):
         d = rundir()
-        cap(d, "wideA", [f"x\n  P|wideA probe\n{row('A')}\n  ? for shortcuts\n"])
+        cap(d, "wideA", [f"x\n  P|wideA probe\n{row('A') if base is None else base}\n  ? for shortcuts\n"])
         for x, r in rows.items():
             cap(d, "wide" + x, [f"x\n  P|wide{x} probe\n{r}\n  ? for shortcuts\n"])
         return hp.an_ps1(d, W, {x: 1 for x in PS1})
@@ -416,10 +423,29 @@ elif a[:2] == ["debug", "config"]:
               and b["word"] == "failed" and b["failed"] == ["◆"],
               f"{json.dumps(a, ensure_ascii=False)} {json.dumps(b, ensure_ascii=False)}")
 
+    # H25: the ASCII row is not cut (the whole ruler shows): each glyph not observed, word not-run.
+    def h25():
+        a = ps1_run({x: row(x) for x in PS1}, base=f"  A|{hp.RULER}")
+        check("H25 SL-PS1 ASCII row not cut: each glyph none, not-run",
+              a["base"]["class"] == "whole" and all(g["verdict"] == "none" for g in a["glyphs"].values())
+              and a["word"] == "not-run" and a["failed"] == [], json.dumps(a, ensure_ascii=False))
+
+    # H26: a wideF capture with no F| row (the pane shows another row): ✖ not observed, word not-run.
+    def h26():
+        rows = {x: row(x) for x in PS1}
+        rows["F"] = "  PROBE wideF"
+        a = ps1_run(rows)
+        gl = a["glyphs"]
+        check("H26 SL-PS1 a capture with no X| row: not-run",
+              gl["✖"]["verdict"] == "none" and gl["✖"]["why"] == "no F| row in the pane"
+              and a["word"] == "not-run" and a["not_observed"] == ["✖"], json.dumps(a, ensure_ascii=False))
+
     guarded("H21 SL-PS1 wide rows E-I", h21)
     guarded("H22 SL-PS1 four glyphs and ♦ at 1 cell: verified", h22)
     guarded("H23 SL-PS1 a 2-cell glyph fails that glyph only", h23)
     guarded("H24 SL-PS1 not observed gives not-run; replaced glyphs give failed", h24)
+    guarded("H25 SL-PS1 ASCII row not cut: each glyph none, not-run", h25)
+    guarded("H26 SL-PS1 a capture with no X| row: not-run", h26)
 finally:
     subprocess.run(["rm", "-rf", T])
 
