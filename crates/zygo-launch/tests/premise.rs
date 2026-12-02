@@ -903,9 +903,12 @@ fn oc2_member_pv5_and_pv8_entries_decide_the_plugin() {
         Some("holds") => {
             let events = pv5["events"].as_object().expect("PV5.events");
             assert_eq!(events.len(), 2, "{events:?}");
+            // In code: the `TURN_END` list, which the event loop reads; not a comment.
+            let list = plugin.lines().find(|l| l.starts_with("const TURN_END = [")).expect("the TURN_END list");
+            assert!(plugin.contains("TURN_END.includes(type)"));
             for name in events.values() {
                 let name = name.as_str().expect("a PV5 event name");
-                assert!(plugin.contains(&format!("\"{name}\"")), "{name}");
+                assert!(list.contains(&format!("\"{name}\"")), "{name}: {list}");
             }
         }
         Some("fails") => panic!("the plugin has no PV5/PV8 `fails` branch"),
@@ -913,8 +916,10 @@ fn oc2_member_pv5_and_pv8_entries_decide_the_plugin() {
     }
     match pv8["branch"].as_str() {
         Some("holds") => {
+            // One load call in `setup`, with no wait (D51 b).
             let setup = plugin.find("async setup(ctx)").expect("setup");
-            let load = plugin.find("ws(\"session\", {})").expect("the load call");
+            assert_eq!(plugin.matches("ws(\"session\", {})").count(), 1);
+            let load = plugin.find("    if (MEMBER) ws(\"session\", {});\n").expect("the load call, not awaited");
             assert!(setup < load);
         }
         Some("fails") => panic!("the plugin has no PV5/PV8 `fails` branch"),

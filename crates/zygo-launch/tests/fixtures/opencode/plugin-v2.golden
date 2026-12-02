@@ -19,6 +19,11 @@ export default Plugin.define({
   id: "zygo",
   async setup(ctx) {
     const directory = (ctx.location && ctx.location.directory) || process.cwd();
+    // A timer of the plugin does not keep the OpenCode process alive (V-C5).
+    const unref = (t) => {
+      if (t && typeof t.unref === "function") t.unref();
+      return t;
+    };
     // Runs `zygo hook <name> --agent opencode [extra...]` with `payload` and `cwd` on stdin; resolves to stdout on
     // exit 0 and to "" on any failure or after CALL_MS (V§6.4.2).
     const run = (name, payload, extra = []) =>
@@ -26,10 +31,12 @@ export default Plugin.define({
         let out = "";
         let done = false;
         let child;
-        const timer = setTimeout(() => {
-          if (child) child.kill();
-          finish("");
-        }, CALL_MS);
+        const timer = unref(
+          setTimeout(() => {
+            if (child) child.kill();
+            finish("");
+          }, CALL_MS),
+        );
         const finish = (v) => {
           if (done) return;
           done = true;
@@ -62,9 +69,10 @@ export default Plugin.define({
     const MEMBER = typeof process.env.ZYGO_WORKSPACE === "string" && process.env.ZYGO_WORKSPACE !== "";
     // The one member chain (V§6.4.2): `zygo hook workspace --event <event>`, each call after the one before it ended,
     // in decision order; it gives that call's stdout. `run` never rejects, so the chain cannot break. A call with no
-    // `await` is queued; an `await` waits for it.
+    // `await` is queued; an `await` waits for it. After the stop function ran, no queued call starts; each gives "".
     let chain = Promise.resolve("");
-    const ws = (event, payload) => (chain = chain.then(() => run("workspace", payload, ["--event", event])));
+    let stopped = false;
+    const ws = (event, payload) => (chain = chain.then(() => (stopped ? "" : run("workspace", payload, ["--event", event]))));
 
     // Session kind (V§6.4.3). `kinds`: the final K1 kind of each session with a `session.created` event. `seen`: the
     // K3 kind of a session first seen in a hook, with the time of that sight. `pending`: the `event.id` of each open
@@ -160,11 +168,13 @@ export default Plugin.define({
         holdTimer = null;
       }
       if (turn.size === 0 && holds.length > 0 && holdTimer === null) {
-        holdTimer = setTimeout(() => {
-          holdTimer = null;
-          holds = [];
-          signal();
-        }, HOLD_MS);
+        holdTimer = unref(
+          setTimeout(() => {
+            holdTimer = null;
+            holds = [];
+            signal();
+          }, HOLD_MS),
+        );
       }
       const now = turn.size > 0 || holds.length > 0;
       if (now === busy) return;
@@ -320,6 +330,7 @@ export default Plugin.define({
       } catch {}
     })();
     return () => {
+      stopped = true;
       controller.abort();
       if (holdTimer !== null) clearTimeout(holdTimer);
       holdTimer = null;
