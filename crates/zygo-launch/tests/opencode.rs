@@ -333,18 +333,21 @@ fn inline_config_values() {
     let (_, cfg) = built(&c);
     assert_eq!(cfg["model"], "zygo/lead");
     assert_eq!(cfg["$schema"], "https://opencode.ai/config.json");
-    let p = &cfg["provider"]["zygo"];
-    assert_eq!(p["npm"], "@ai-sdk/anthropic");
-    assert_eq!(p["options"]["baseURL"], "http://127.0.0.1:4/anthropic/v1");
-    assert_token_key(&p["options"]["apiKey"], &fx);
-    assert_eq!(p["options"]["headers"], json!({"X-Zygo-Session": "S1", "X-Zygo-Agent-Version": "1.18.16"}));
+    let p = &cfg["providers"]["zygo"];
+    assert_eq!(p["package"], "aisdk:@ai-sdk/anthropic");
+    assert_eq!(p["settings"]["baseURL"], "http://127.0.0.1:4/anthropic/v1");
+    assert_token_key(&p["settings"]["apiKey"], &fx);
+    assert_eq!(p["headers"], json!({"X-Zygo-Session": "S1", "X-Zygo-Agent-Version": "1.18.16"}));
     let roles: BTreeSet<&str> = c.config.roles.keys().map(String::as_str).collect();
     let keys: BTreeSet<&str> = p["models"].as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(keys, roles);
-    assert_eq!(cfg["mcp"]["zygo"], json!({"type": "local", "command": ["/opt/zy go/zygo", "mcp", "--agent", "opencode"]}));
+    assert_eq!(
+        cfg["mcp"]["servers"]["zygo"],
+        json!({"type": "local", "command": ["/opt/zy go/zygo", "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})
+    );
 
     let c = ctx(&fx, |c| c.agent_version = String::new());
-    assert!(built(&c).1["provider"]["zygo"]["options"]["headers"].get("X-Zygo-Agent-Version").is_none());
+    assert!(built(&c).1["providers"]["zygo"]["headers"].get("X-Zygo-Agent-Version").is_none());
 
     let c = ctx(&fx, |c| {
         c.repo = Some("example.invalid/a/b".into());
@@ -359,7 +362,7 @@ fn inline_config_values() {
             lookup_failed: None,
         });
     });
-    let h = built(&c).1["provider"]["zygo"]["options"]["headers"].clone();
+    let h = built(&c).1["providers"]["zygo"]["headers"].clone();
     assert_eq!(h["X-Zygo-Repo"], "example.invalid/a/b");
     assert_eq!(h["X-Zygo-Work"], "src:7");
 }
@@ -369,7 +372,7 @@ fn opencode_token_is_only_a_file_reference() {
     let fx = fx();
     let c = ctx(&fx, |c| c.token = format!("oc1-{}-{}", "probe", 7)); // distinct from any path text
     let (spec, cfg) = built(&c);
-    assert_token_key(&cfg["provider"]["zygo"]["options"]["apiKey"], &fx);
+    assert_token_key(&cfg["providers"]["zygo"]["settings"]["apiKey"], &fx);
     assert!(spec.env.iter().all(|(_, v)| !v.contains(&c.token)), "env");
     assert!(spec.args.iter().all(|a| !a.contains(&c.token)), "args");
     for (rel, text) in files_under(&c.session_dir.root.join("opencode")) {
@@ -381,10 +384,13 @@ fn opencode_token_is_only_a_file_reference() {
 fn inline_config_limits_providers_to_zygo() {
     let fx = fx();
     let (_, cfg) = built(&ctx(&fx, |_| {}));
-    assert_eq!(cfg["enabled_providers"], json!(["zygo"]));
-    // No OpenCode config file: the inline disabled_providers is empty (§8.7).
-    assert_eq!(cfg["disabled_providers"], json!([]));
-    assert_eq!(cfg["provider"].as_object().unwrap().keys().collect::<Vec<_>>(), ["zygo"]);
+    // V§6.2.1: `policies` denies each provider and allows `zygo`; no `enabled_providers`, no `disabled_providers`.
+    assert_eq!(
+        cfg["policies"],
+        json!([{"action": "provider.use", "resource": "*", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}])
+    );
+    assert!(cfg.get("enabled_providers").is_none() && cfg.get("disabled_providers").is_none());
+    assert_eq!(cfg["providers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["zygo"]);
 }
 
 /// The key of the fixture's session `S1`: `{file:<root>/home/cache/sessions/S1/token}`, written out literally on
@@ -448,17 +454,17 @@ fn not_absolute_child() {
 #[test]
 fn small_model_follows_read() {
     let fx = fx();
-    assert_eq!(built(&ctx(&fx, |_| {})).1["small_model"], "zygo/read");
+    assert_eq!(built(&ctx(&fx, |_| {})).1["agents"]["title"]["model"], "zygo/read");
     let c = ctx(&fx, |c| {
         c.config.roles.remove("read");
     });
-    assert_eq!(built(&c).1["small_model"], "zygo/lead");
+    assert_eq!(built(&c).1["agents"]["title"]["model"], "zygo/lead");
 }
 
 #[test]
 fn model_limits() {
     let fx = fx();
-    let limit = |c: &LaunchCtx| built(c).1["provider"]["zygo"]["models"]["lead"]["limit"].clone();
+    let limit = |c: &LaunchCtx| built(c).1["providers"]["zygo"]["models"]["lead"]["limit"].clone();
     let c = ctx(&fx, |c| {
         let m = lead_model(c);
         m.soft_context_window = Some(600_000);
@@ -494,7 +500,7 @@ fn compact_flag_sets_the_window() {
             m.facts.as_mut().unwrap().context_window = 1_000_000;
             c.compact = Some(w);
         }))
-        .1["provider"]["zygo"]["models"]["lead"]["limit"]["context"]
+        .1["providers"]["zygo"]["models"]["lead"]["limit"]["context"]
             .clone()
     };
     assert_eq!(limit(WindowArg::Tokens(500_000)), 500000);
@@ -512,7 +518,7 @@ fn agents_map_to_roles() {
         c.config.custom_roles.insert("rw".into(), rw.clone());
     });
     let (_, cfg) = built(&c);
-    let a = &cfg["agent"];
+    let a = &cfg["agents"];
     for (name, role) in [("build", "lead"), ("plan", "plan"), ("general", "code"), ("explore", "read")] {
         assert_eq!(a[name]["model"], format!("zygo/{role}"), "{name}");
     }
@@ -522,25 +528,25 @@ fn agents_map_to_roles() {
             assert!(a.get(&key).is_none(), "{key}");
             continue;
         }
-        // ST4 verified (SX-10, T§7.2 item 3): the prompt is the role prompt only.
-        let mut want = json!({"mode": "subagent", "description": role.description, "prompt": role.prompt, "model": format!("zygo/{r}")});
+        // ST4 verified (SX-10, T§7.2 item 3): `system` is the role prompt only.
+        let mut want = json!({"mode": "subagent", "description": role.description, "system": role.prompt, "model": format!("zygo/{r}")});
         if !role.writes {
-            want["permission"] = json!({"edit": "deny"});
+            want["permissions"] = deny();
         }
         assert_eq!(a[&key], want, "{key}");
     }
-    assert_eq!(a["zygo-ro"]["permission"]["edit"], "deny");
-    assert!(a["zygo-rw"].get("permission").is_none());
+    assert_eq!(a["zygo-ro"]["permissions"], deny());
+    assert!(a["zygo-rw"].get("permissions").is_none());
     let c = ctx(&fx, |c| {
         c.config.roles.remove("review");
     });
     let (_, cfg) = built(&c);
-    assert!(cfg["agent"].get("zygo-review").is_none());
-    assert!(cfg["provider"]["zygo"]["models"].get("review").is_none());
+    assert!(cfg["agents"].get("zygo-review").is_none());
+    assert!(cfg["providers"]["zygo"]["models"].get("review").is_none());
     let c = ctx(&fx, |c| {
         c.config.roles.remove("read");
     });
-    assert!(built(&c).1["agent"].get("explore").is_none());
+    assert!(built(&c).1["agents"].get("explore").is_none());
 }
 
 /// T§17 check 14, ST4 verified (`docs/premises.md` row ST4, SX-10): each OpenCode `zygo-<role>` prompt, of a built-in
@@ -559,13 +565,13 @@ fn st4_verified_zygo_role_prompt_is_the_role_prompt() {
     let prompts = c.config.roles.iter().map(|(k, r)| (k, &r.prompt)).chain(c.config.custom_roles.iter().map(|(k, r)| (k, &r.prompt)));
     let mut n = 0;
     for (r, prompt) in prompts.filter(|(k, _)| **k != c.config.main_role) {
-        let p = &cfg["agent"][format!("zygo-{r}")]["prompt"];
+        let p = &cfg["agents"][format!("zygo-{r}")]["system"];
         assert_eq!(p, &json!(prompt), "zygo-{r}");
         assert!(!p.as_str().unwrap().contains(&mech), "zygo-{r}");
         n += 1;
     }
     assert!(n >= 2, "{n}");
-    assert_eq!(cfg["agent"]["zygo-cu"]["prompt"], "C");
+    assert_eq!(cfg["agents"]["zygo-cu"]["system"], "C");
 }
 
 #[test]
@@ -580,19 +586,22 @@ fn lead_guard_and_default_agent_follow_main_role() {
         built(&c)
     };
     let denied = |cfg: &Value| -> Vec<String> {
-        ["build", "plan", "general", "explore"].into_iter().filter(|n| cfg["agent"][*n].get("permission").is_some()).map(String::from).collect()
+        ["build", "plan", "general", "explore"].into_iter().filter(|n| cfg["agents"][*n].get("permissions").is_some()).map(String::from).collect()
     };
+    // D39 (D-e): the main agent's deny follows the session's lead quick edit (V§6.2.2). The views here keep the
+    // effective role `lead`, so only `main_role = lead` can turn quick edit on.
+    let quick = |main: &str| ctx(&fx, |c| c.view.main_role = main.into()).view.lead_quick_edit();
     let (_, cfg) = with("lead", Some("lead"));
     assert_eq!(cfg["default_agent"], "build");
-    assert_eq!(cfg["agent"]["build"]["permission"], json!({"edit": "deny"}));
-    assert_eq!(denied(&cfg), ["build"]);
+    assert_eq!(cfg["agents"]["build"].get("permissions"), (!quick("lead")).then(deny).as_ref());
+    assert_eq!(denied(&cfg), if quick("lead") { vec![] } else { vec!["build".to_string()] });
     let (_, cfg) = with("plan", Some("plan"));
     assert_eq!(cfg["default_agent"], "plan");
-    assert_eq!(cfg["agent"]["plan"]["permission"], json!({"edit": "deny"}));
-    assert!(cfg["agent"]["build"].get("permission").is_none());
+    assert_eq!(cfg["agents"]["plan"].get("permissions"), (!quick("plan")).then(deny).as_ref());
+    assert!(cfg["agents"]["build"].get("permissions").is_none());
     let (spec, cfg) = with("code", Some("code"));
     assert!(cfg.get("default_agent").is_none());
-    assert_eq!(cfg["agent"]["general"]["permission"], json!({"edit": "deny"}));
+    assert_eq!(cfg["agents"]["general"].get("permissions"), (!quick("code")).then(deny).as_ref());
     assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role code".to_string()), "{:?}", spec.log);
     let (spec, cfg) = with("design", Some("design"));
     assert!(cfg.get("default_agent").is_none());
@@ -726,35 +735,6 @@ fn has(v: &Value, path: &str) -> bool {
 }
 
 #[test]
-fn inline_config_matches_the_fixture_shape() {
-    let fx = fx();
-    let (_, cfg) = built(&ctx(&fx, |_| {}));
-    let fix = fixture("inline-config.json");
-    for p in [
-        "$schema",
-        "model",
-        "provider.zygo.npm",
-        "provider.zygo.options.baseURL",
-        "provider.zygo.options.apiKey",
-        "provider.zygo.options.headers",
-        "provider.zygo.models.<k>.limit.context",
-        "provider.zygo.models.<k>.limit.output",
-        "agent.build.model",
-        "agent.build.permission.edit",
-        "agent.<k>.mode",
-        "agent.<k>.description",
-        "agent.<k>.prompt",
-        "agent.<k>.model",
-        "agent.<k>.permission.edit",
-        "mcp.zygo.type",
-        "mcp.zygo.command",
-    ] {
-        assert!(has(&fix, p), "fixture lacks {p}");
-        assert!(has(&cfg, p), "config lacks {p}");
-    }
-}
-
-#[test]
 fn inline_config_validates_against_the_pinned_schema() {
     let fx = fx();
     assert_valid(&built(&ctx(&fx, |_| {})).1);
@@ -766,6 +746,313 @@ fn inline_config_validates_against_the_pinned_schema() {
     assert_valid(&built(&c).1);
     let c = ctx(&fx, |c| lead_model(c).facts.as_mut().unwrap().max_output_tokens = 0);
     assert_valid(&built(&c).1);
+    assert_valid(&built(&ctx(&fx, quick_on)).1);
+    assert_valid(&built(&with_plugins(&fx, vec![acme(&fx)], &[], &[])).1);
+}
+
+// ---- OC-2: the native inline config and the edit deny rule (V§6.2.1, V§6.2.2; V§13 items 1 and 2) ----
+
+fn fixture_v2(rel: &str) -> Value {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2").join(rel);
+    serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
+}
+
+/// The edit deny rule of V§6.2.2: one `permissions` rule set.
+fn deny() -> Value {
+    json!([{"action": "edit", "resource": "*", "effect": "deny"}])
+}
+
+/// D39 (D-a): lead quick edit on for the session. The view's client becomes the first client of `Agent::ALL` whose
+/// descriptor has `lead_quick_edit`, with the two limits at their defaults.
+fn quick_on(c: &mut LaunchCtx) {
+    c.view.agent = Agent::ALL.into_iter().find(|a| a.spec().lead_quick_edit).expect("a client with lead quick edit");
+    let d = SessionView::default();
+    c.view.lead_edit_lines = d.lead_edit_lines;
+    c.view.lead_edit_files = d.lead_edit_files;
+    assert!(c.view.lead_quick_edit());
+}
+
+fn ro_role() -> CustomRole {
+    CustomRole { model: "claude-sonnet-5-5".into(), description: "read only".into(), prompt: "P".into(), writes: false }
+}
+
+fn rw_role() -> CustomRole {
+    CustomRole { model: "claude-sonnet-5-5".into(), description: "writer".into(), prompt: "Q".into(), writes: true }
+}
+
+/// The keys of the object `v`.
+fn keyset(v: &Value) -> BTreeSet<String> {
+    v.as_object().expect("an object").keys().cloned().collect()
+}
+
+/// Each role of the launch with its description, prompt and `writes`.
+fn all_roles(c: &LaunchCtx) -> Vec<(String, String, String, bool)> {
+    c.config
+        .roles
+        .iter()
+        .map(|(k, r)| (k.clone(), r.description.clone(), r.prompt.clone(), r.writes))
+        .chain(c.config.custom_roles.iter().map(|(k, r)| (k.clone(), r.description.clone(), r.prompt.clone(), r.writes)))
+        .collect()
+}
+
+#[test]
+fn oc2_config_each_native_key_has_its_value() {
+    let fx = fx();
+    let mut c = with_plugins(&fx, vec![acme(&fx)], &[], &[]);
+    c.config.custom_roles.insert("ro".into(), ro_role());
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg["$schema"], "https://opencode.ai/config.json");
+    assert_eq!(cfg["model"], "zygo/lead");
+    assert_eq!(cfg["default_agent"], "build");
+    let p = &cfg["providers"]["zygo"];
+    assert_eq!(keyset(p), keyset(&json!({"headers": 0, "models": 0, "name": 0, "package": 0, "settings": 0})));
+    assert_eq!(p["package"], "aisdk:@ai-sdk/anthropic");
+    assert_eq!(p["name"], "zygo");
+    assert_eq!(keyset(&p["settings"]), keyset(&json!({"apiKey": 0, "baseURL": 0})));
+    assert_eq!(p["settings"]["baseURL"], "http://127.0.0.1:4/anthropic/v1");
+    assert_token_key(&p["settings"]["apiKey"], &fx);
+    assert_eq!(p["headers"], json!({"X-Zygo-Session": "S1", "X-Zygo-Agent-Version": "1.18.16"}));
+    let roles = all_roles(&c);
+    let models = p["models"].as_object().unwrap();
+    assert_eq!(models.keys().collect::<BTreeSet<_>>(), roles.iter().map(|r| &r.0).collect::<BTreeSet<_>>());
+    for (k, m) in models {
+        assert_eq!(m["name"], json!(k), "{k}");
+        assert_eq!(keyset(m), keyset(&json!({"limit": 0, "name": 0})), "{k}");
+        assert_eq!(keyset(&m["limit"]), keyset(&json!({"context": 0, "output": 0})), "{k}");
+    }
+    assert_eq!(
+        cfg["policies"],
+        json!([{"action": "provider.use", "resource": "*", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}])
+    );
+    let a = &cfg["agents"];
+    assert_eq!(a["build"], json!({"model": "zygo/lead", "permissions": deny()}));
+    for (name, role) in [("plan", "plan"), ("general", "code"), ("explore", "read")] {
+        assert_eq!(a[name], json!({"model": format!("zygo/{role}")}), "{name}");
+    }
+    assert_eq!(a["title"], json!({"model": "zygo/read"}));
+    for (r, description, prompt, writes) in roles.iter().filter(|r| r.0 != c.config.main_role) {
+        let mut want = json!({"mode": "subagent", "description": description, "system": prompt, "model": format!("zygo/{r}")});
+        if !writes {
+            want["permissions"] = deny();
+        }
+        assert_eq!(a[format!("zygo-{r}")], want, "zygo-{r}");
+    }
+    assert_eq!(a["zygo-ro"]["permissions"], deny());
+    assert_eq!(a["acme-helper"], json!({"mode": "subagent", "description": "say \"hi\"", "system": "You help.\n"}));
+    let servers = &cfg["mcp"]["servers"];
+    assert_eq!(
+        servers["zygo"],
+        json!({"type": "local", "command": ["/opt/zy go/zygo", "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})
+    );
+    let r = zygo_core::paths::plain(&c.session_dir.root.join("opencode/plugin-root/acme")).to_string_lossy().into_owned();
+    assert_eq!(
+        servers["acme-srv"],
+        json!({"type": "local", "command": [format!("{r}/bin/srv"), "--root", &r], "environment": {"K": format!("{r}/d")}, "codemode": false})
+    );
+    assert_eq!(cfg["commands"]["acme-ship"], json!({"description": "Ship it", "template": "Ship $ARGUMENTS\n"}));
+}
+
+#[test]
+fn oc2_config_key_paths_match_the_native_fixture() {
+    let fx = fx();
+    let mut c = with_plugins(&fx, vec![acme(&fx)], &[], &[]);
+    c.config.custom_roles.insert("ro".into(), ro_role());
+    let (_, cfg) = built(&c);
+    let fix = fixture_v2("inline-config-native.json");
+    for p in [
+        "$schema",
+        "model",
+        "providers.zygo.package",
+        "providers.zygo.name",
+        "providers.zygo.settings.baseURL",
+        "providers.zygo.settings.apiKey",
+        "providers.zygo.headers",
+        "providers.zygo.models.<k>.name",
+        "providers.zygo.models.<k>.limit.context",
+        "providers.zygo.models.<k>.limit.output",
+        "policies",
+        "agents.build.model",
+        "agents.title.model",
+        "agents.<k>.mode",
+        "agents.<k>.description",
+        "agents.<k>.system",
+        "agents.<k>.model",
+        "agents.<k>.permissions",
+        "commands.<k>.template",
+        "commands.<k>.description",
+        "mcp.servers.zygo.type",
+        "mcp.servers.zygo.command",
+        "mcp.servers.zygo.codemode",
+        "mcp.servers.zygo.protocol",
+    ] {
+        assert!(has(&fix, p), "fixture lacks {p}");
+        assert!(has(&cfg, p), "config lacks {p}");
+    }
+    for p in ["/providers/zygo/package", "/providers/zygo/name", "/policies", "/mcp/servers/zygo/codemode", "/mcp/servers/zygo/protocol"] {
+        assert_eq!(cfg.pointer(p), fix.pointer(p), "{p}");
+    }
+    assert_eq!(cfg["agents"]["zygo-ro"]["permissions"], fix["agents"]["zygo-code"]["permissions"]);
+}
+
+#[test]
+fn oc2_config_has_none_of_the_eight_v1_keys() {
+    let fx = fx();
+    let cases: Vec<(&str, LaunchCtx)> = vec![
+        ("default", ctx(&fx, |_| {})),
+        ("acme", with_plugins(&fx, vec![acme(&fx)], &[], &[])),
+        ("ro", ctx(&fx, |c| drop(c.config.custom_roles.insert("ro".into(), ro_role())))),
+        ("quick edit", ctx(&fx, quick_on)),
+        ("no read", ctx(&fx, |c| drop(c.config.roles.remove("read")))),
+    ];
+    for (what, c) in cases {
+        let (_, cfg) = built(&c);
+        for k in ["provider", "agent", "command", "permission", "plugin", "small_model", "enabled_providers", "disabled_providers"] {
+            assert!(cfg.get(k).is_none(), "{what}: {k}");
+        }
+        for (n, a) in cfg["agents"].as_object().unwrap() {
+            assert!(a.get("permission").is_none() && a.get("prompt").is_none(), "{what}: {n}");
+        }
+        let p = &cfg["providers"]["zygo"];
+        assert!(p.get("npm").is_none() && p.get("options").is_none(), "{what}");
+        assert_eq!(cfg["mcp"].as_object().unwrap().keys().collect::<Vec<_>>(), ["servers"], "{what}");
+    }
+}
+
+#[test]
+fn oc2_config_title_follows_read() {
+    let fx = fx();
+    assert_eq!(built(&ctx(&fx, |_| {})).1["agents"]["title"], json!({"model": "zygo/read"}));
+    let c = ctx(&fx, |c| drop(c.config.roles.remove("read")));
+    assert_eq!(built(&c).1["agents"]["title"]["model"], "zygo/lead");
+    let c = ctx(&fx, |c| {
+        c.config.roles.remove("read");
+        c.config.main_role = "plan".into();
+        c.view.main_role = "plan".into();
+    });
+    assert_eq!(built(&c).1["agents"]["title"]["model"], "zygo/plan");
+}
+
+#[test]
+fn oc2_config_user_disables_are_not_copied() {
+    let fx = fx();
+    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG", fx.root.join("custom/oc.json"))], |_| {});
+    let (_, plain) = built(&c);
+    put(&fx, "home/.config/opencode/opencode.jsonc", "// c\n{\"disabled_providers\":[\"a\",\"zygo\",],}");
+    put(&fx, "home/.config/opencode/config", "disabled_providers = [\"legacy\", \"a\"]\n");
+    put(&fx, "custom/oc.json", r#"{"disabled_providers":["b","a"]}"#);
+    put(&fx, "repo/opencode.json", r#"{ not json "disabled_providers":["bad"]"#);
+    std::fs::create_dir_all(fx.root.join("repo/.opencode/opencode.jsonc")).unwrap(); // unreadable: a directory
+    put(&fx, "repo/sub/opencode.jsonc", r#"{"disabled_providers":["c"]}"#);
+    put(&fx, "home/.opencode/opencode.json", r#"{"disabled_providers":["d","c"]}"#);
+    assert_eq!(oc().preflight(&c), Ok(()));
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg, plain);
+}
+
+#[test]
+fn oc2_config_mcp_entries_have_codemode_off() {
+    let fx = fx();
+    let (_, cfg) = built(&with_plugins(&fx, vec![acme(&fx)], &[], &[]));
+    let servers = cfg["mcp"]["servers"].as_object().unwrap();
+    assert_eq!(keyset(&cfg["mcp"]["servers"]), keyset(&json!({"acme-srv": 0, "zygo": 0})));
+    for (k, s) in servers {
+        assert_eq!(s["codemode"], json!(false), "{k}");
+        assert_eq!(s.get("protocol").is_some(), k == "zygo", "{k}");
+    }
+}
+
+#[test]
+fn oc2_config_quick_edit_on_main_agent_has_no_permissions() {
+    let fx = fx();
+    let (_, cfg) = built(&ctx(&fx, quick_on));
+    assert_eq!(cfg["agents"]["build"], json!({"model": "zygo/lead"}));
+    let c = ctx(&fx, |c| {
+        c.config.main_role = "plan".into();
+        c.view.main_role = "plan".into();
+        c.view.effective_role = Some("plan".into());
+        c.effective_role = Some("plan".into());
+        quick_on(c);
+    });
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg["agents"]["plan"], json!({"model": "zygo/plan"}));
+    assert_eq!(cfg["default_agent"], "plan");
+}
+
+#[test]
+fn oc2_config_limit_zero_main_agent_has_the_deny_rule() {
+    let fx = fx();
+    let cases: [(&str, fn(&mut SessionView)); 3] = [
+        ("lines 0", |v| v.lead_edit_lines = 0),
+        ("files 0", |v| v.lead_edit_files = 0),
+        ("lines above the range", |v| v.lead_edit_lines = zygo_core::session_view::LEAD_EDIT_LINES_MAX + 1),
+    ];
+    for (what, set) in cases {
+        let c = ctx(&fx, |c| {
+            quick_on(c);
+            set(&mut c.view);
+        });
+        assert!(!c.view.lead_quick_edit(), "{what}");
+        let (_, cfg) = built(&c);
+        assert_eq!(cfg["agents"]["build"]["permissions"], deny(), "{what}");
+        for n in ["plan", "general", "explore"] {
+            assert!(cfg["agents"][n].get("permissions").is_none(), "{what}: {n}");
+        }
+    }
+}
+
+#[test]
+fn oc2_config_a_role_without_writes_has_the_deny_rule_in_both_cases() {
+    let fx = fx();
+    let roles = |c: &mut LaunchCtx| {
+        c.config.custom_roles.insert("ro".into(), ro_role());
+        c.config.custom_roles.insert("rw".into(), rw_role());
+    };
+    let on = ctx(&fx, |c| {
+        roles(c);
+        quick_on(c);
+    });
+    let zero = ctx(&fx, |c| {
+        roles(c);
+        quick_on(c);
+        c.view.lead_edit_lines = 0;
+    });
+    for (what, c) in [("quick edit on", on), ("limit 0", zero)] {
+        let (_, cfg) = built(&c);
+        let a = &cfg["agents"];
+        assert_eq!(a["zygo-ro"]["permissions"], deny(), "{what}");
+        assert!(a["zygo-rw"].get("permissions").is_none(), "{what}");
+        let mut n = 0;
+        for (r, _, _, writes) in all_roles(&c).into_iter().filter(|r| r.0 != c.config.main_role) {
+            assert_eq!(a[format!("zygo-{r}")].get("permissions"), (!writes).then(deny).as_ref(), "{what}: zygo-{r}");
+            n += usize::from(!writes);
+        }
+        assert!(n >= 2, "{what}: {n}");
+    }
+}
+
+#[test]
+fn oc2_config_main_deny_follows_the_session_quick_edit() {
+    let fx = fx();
+    let c = ctx(&fx, |_| {});
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg["agents"]["build"].get("permissions"), (!c.view.lead_quick_edit()).then(deny).as_ref());
+    for eff in [Some("code"), None] {
+        let (_, cfg) = built(&ctx(&fx, |c| c.effective_role = eff.map(String::from)));
+        for n in ["build", "plan", "general", "explore"] {
+            assert!(cfg["agents"][n].get("permissions").is_none(), "{eff:?}: {n}");
+        }
+    }
+}
+
+#[test]
+fn oc2_config_main_edit_denied_and_preflight_agree() {
+    let fx = fx();
+    put(&fx, "repo/opencode.json", r#"{"agent":{"build":{"permission":{"edit":"allow"}}}}"#);
+    let c = pf_ctx(&fx, &[], quick_on);
+    assert_eq!(oc().preflight(&c), Ok(()));
+    assert!(built(&c).1["agents"]["build"].get("permissions").is_none());
+    let c = pf_ctx(&fx, &[], |_| {});
+    assert_eq!(oc().preflight(&c), Err(Preflight { file: fx.root.join("repo/opencode.json"), key: "agent.build.permission.edit".into() }));
 }
 
 // ---- Task 3: the plugin file ----
@@ -1694,17 +1981,17 @@ fn delivery_writes_the_opencode_forms() {
         assert!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&p).unwrap().permissions()) & 0o111 != 0, "{f}");
     }
     assert!(!root.join("other/tool").exists());
-    let a = &cfg["agent"];
-    assert_eq!(a["acme-helper"], json!({"mode": "subagent", "description": "say \"hi\"", "prompt": "You help.\n"}));
-    assert_eq!(a["acme-crlf"], json!({"mode": "subagent", "description": "Crlf one", "prompt": "Body\r\n"}));
-    assert_eq!(cfg["command"]["acme-ship"], json!({"description": "Ship it", "template": "Ship $ARGUMENTS\n"}));
+    let a = &cfg["agents"];
+    assert_eq!(a["acme-helper"], json!({"mode": "subagent", "description": "say \"hi\"", "system": "You help.\n"}));
+    assert_eq!(a["acme-crlf"], json!({"mode": "subagent", "description": "Crlf one", "system": "Body\r\n"}));
+    assert_eq!(cfg["commands"]["acme-ship"], json!({"description": "Ship it", "template": "Ship $ARGUMENTS\n"}));
     let r = zygo_core::paths::plain(&root).to_string_lossy().into_owned();
     assert_eq!(
-        cfg["mcp"]["acme-srv"],
-        json!({"type": "local", "command": [format!("{r}/bin/srv"), "--root", &r], "environment": {"K": format!("{r}/d")}})
+        cfg["mcp"]["servers"]["acme-srv"],
+        json!({"type": "local", "command": [format!("{r}/bin/srv"), "--root", &r], "environment": {"K": format!("{r}/d")}, "codemode": false})
     );
-    assert!(cfg["mcp"].get("acme-gone").is_none());
-    assert!(cfg["mcp"].get("acme-far").is_none());
+    assert!(cfg["mcp"]["servers"].get("acme-gone").is_none());
+    assert!(cfg["mcp"]["servers"].get("acme-far").is_none());
     assert_eq!(
         spec.lines,
         [
@@ -1713,7 +2000,7 @@ fn delivery_writes_the_opencode_forms() {
         ]
     );
     assert_eq!(cfg["model"], "zygo/lead");
-    assert!(cfg["agent"].get("zygo-plan").is_some());
+    assert!(cfg["agents"].get("zygo-plan").is_some());
     assert_valid(&cfg);
 }
 
@@ -1724,7 +2011,7 @@ fn embedded_skill_is_delivered_always() {
     let (spec, cfg) = built(&c);
     let skill = text(&c.session_dir.root.join("opencode/skills/zygo-zygo-cli/SKILL.md"));
     assert!(skill.lines().any(|l| l == "name: zygo-zygo-cli"), "{skill}");
-    assert!(cfg.get("command").is_none_or(|m| m.as_object().unwrap().keys().all(|k| !k.starts_with("zygo-"))));
+    assert!(cfg.get("commands").is_none_or(|m| m.as_object().unwrap().keys().all(|k| !k.starts_with("zygo-"))));
     assert_eq!(spec.lines, ["plugins: partial"]);
 }
 
@@ -1773,7 +2060,7 @@ fn duplicate_keys_deliver_the_first_in_id_order() {
     let (spec, cfg) = built(&c);
     assert_eq!(spec.lines, ["skill", "agent", "command", "mcp"].map(|k| format!("plugin mk:a-b: {k} a-b-c already delivered from mk:a")).to_vec());
     assert!(text(&c.session_dir.root.join("opencode/skills/a-b-c/SKILL.md")).ends_with("body of mk:a\n"));
-    assert_eq!(cfg["agent"]["a-b-c"]["prompt"], "A\n");
+    assert_eq!(cfg["agents"]["a-b-c"]["system"], "A\n");
     assert_valid(&cfg);
 }
 
@@ -1818,7 +2105,7 @@ fn a_store_copy_that_differs_is_skipped() {
     assert!(!all.contains("acme-"), "{all}");
     assert_eq!(spec.log, ["plugin mk:acme: store copy differs from its manifest; run zygo plugins sync"]);
     assert_eq!(spec.lines, ["plugins: partial"]);
-    assert_eq!(cfg["command"]["other-go"]["template"], "Go\n");
+    assert_eq!(cfg["commands"]["other-go"]["template"], "Go\n");
 }
 
 #[test]
@@ -1886,32 +2173,19 @@ fn preflight_names_the_file_and_key() {
     assert_eq!(oc().preflight(&c), Err(Preflight { file: f2.root.join("custom/oc.json"), key: "model".into() }));
 }
 
-/// H1: the inline `disabled_providers` keeps every list OpenCode merges before it, without `zygo` (§8.7).
+/// H1, V§6.2.1: the user's own disabled providers are no longer copied; the `policies` rule `deny *` keeps them
+/// refused, and `zygo` stays allowed.
 #[test]
 fn inline_config_keeps_the_user_disables_without_zygo() {
     let fx = fx();
     put(&fx, "home/.config/opencode/config.json", r#"{"disabled_providers":["amazon-bedrock","zygo"]}"#);
     put(&fx, "repo/.opencode/opencode.json", r#"{"disabled_providers":["openai"]}"#);
     let (_, cfg) = built(&pf_ctx(&fx, &[], |_| {}));
-    assert_eq!(cfg["disabled_providers"], json!(["amazon-bedrock", "openai"]));
-}
-
-/// Every source OpenCode merges before the inline config, in a stable order, each name once; an unreadable or
-/// malformed file adds nothing, as the preflight skips it.
-#[test]
-fn inline_disables_come_from_every_earlier_config_source() {
-    let fx = fx();
-    put(&fx, "home/.config/opencode/opencode.jsonc", "// c\n{\"disabled_providers\":[\"a\",\"zygo\",],}");
-    put(&fx, "home/.config/opencode/config", "disabled_providers = [\"legacy\", \"a\"]\n");
-    put(&fx, "custom/oc.json", r#"{"disabled_providers":["b","a"]}"#);
-    put(&fx, "repo/opencode.json", r#"{ not json "disabled_providers":["bad"]"#);
-    std::fs::create_dir_all(fx.root.join("repo/.opencode/opencode.jsonc")).unwrap(); // unreadable: a directory
-    put(&fx, "repo/sub/opencode.jsonc", r#"{"disabled_providers":["c"]}"#);
-    put(&fx, "home/.opencode/opencode.json", r#"{"disabled_providers":["d","c"]}"#);
-    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG", fx.root.join("custom/oc.json"))], |_| {});
-    assert_eq!(oc().preflight(&c), Ok(()));
-    let (_, cfg) = built(&c);
-    assert_eq!(cfg["disabled_providers"], json!(["a", "b", "c", "d", "legacy"]));
+    assert!(cfg.get("disabled_providers").is_none());
+    assert_eq!(
+        cfg["policies"],
+        json!([{"action": "provider.use", "resource": "*", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}])
+    );
 }
 
 #[test]
@@ -1925,7 +2199,7 @@ fn preflight_accepts_what_zygo_does_not_set() {
     ok("repo/opencode.json", r#"{"agent":{"mine":{"model":"a/b"}}}"#);
     ok("repo/opencode.json", r#"{"permission":{"edit":"allow"}}"#);
     ok("repo/opencode.json", r#"{"provider":{"other":{}}}"#);
-    ok("repo/.opencode/opencode.json", r#"{"disabled_providers":["openai","zygo"]}"#); // the inline list drops zygo (§8.7)
+    ok("repo/.opencode/opencode.json", r#"{"disabled_providers":["openai","zygo"]}"#); // zygo sets no `disabled_providers` (V§6.2.1)
     ok("repo/opencode.json", "{ not json");
     ok("opencode.json", r#"{"model":"a/b"}"#);
     ok("repo/opencode.json", r#"{"agent":{"zygo-ro":{"permission":{"edit":"allow"}}}}"#);
@@ -2043,7 +2317,7 @@ fn launch_sets_the_opencode_environment() {
     assert!(tree.contains_key("skills/zygo-zygo-cli/SKILL.md"));
     let cfg: Value = serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
     // OC-1: apiKey is a `{file:}` reference to the session's `token` file, not the token.
-    let key = cfg["provider"]["zygo"]["options"]["apiKey"].as_str().unwrap();
+    let key = cfg["providers"]["zygo"]["settings"]["apiKey"].as_str().unwrap();
     assert_eq!(key, format!("{{file:{}/token}}", env["ZYGO_SESSION_DIR"].replace('\\', "/")));
     // C3: the token lives only in the session's `token` file, never in another file, the environment, argv or stderr.
     let session: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("session.json")).unwrap()).unwrap();

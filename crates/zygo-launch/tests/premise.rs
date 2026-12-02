@@ -185,18 +185,30 @@ fn opencode_inline_config_keys_flags_and_env_are_in_the_pinned_schema() {
     }
     let mut names = BTreeSet::new();
     prop_names(&schema, &mut names);
-    let z = &cfg["provider"]["zygo"];
+    let z = &cfg["providers"]["zygo"];
+    fn rules(v: &Value) -> Vec<&Value> {
+        v.as_array().unwrap().iter().collect()
+    }
     let nested: Vec<(&str, Vec<&String>)> = vec![
-        ("provider.zygo", z.as_object().unwrap().keys().collect()),
-        ("options", z["options"].as_object().unwrap().keys().collect()),
+        ("providers.zygo", z.as_object().unwrap().keys().collect()),
+        ("settings", z["settings"].as_object().unwrap().keys().collect()),
         ("model entry", z["models"].as_object().unwrap().values().flat_map(|m| m.as_object().unwrap().keys()).collect()),
         ("limit", z["models"].as_object().unwrap().values().flat_map(|m| m["limit"].as_object().unwrap().keys()).collect()),
-        ("agent entry", cfg["agent"].as_object().unwrap().values().flat_map(|a| a.as_object().unwrap().keys()).collect()),
+        ("agent entry", cfg["agents"].as_object().unwrap().values().flat_map(|a| a.as_object().unwrap().keys()).collect()),
         (
-            "permission",
-            cfg["agent"].as_object().unwrap().values().filter_map(|a| a.get("permission")).flat_map(|p| p.as_object().unwrap().keys()).collect(),
+            "permissions",
+            cfg["agents"]
+                .as_object()
+                .unwrap()
+                .values()
+                .filter_map(|a| a.get("permissions"))
+                .flat_map(rules)
+                .flat_map(|p| p.as_object().unwrap().keys())
+                .collect(),
         ),
-        ("mcp entry", cfg["mcp"].as_object().unwrap().values().flat_map(|m| m.as_object().unwrap().keys()).collect()),
+        ("mcp", cfg["mcp"].as_object().unwrap().keys().collect()),
+        ("mcp entry", cfg["mcp"]["servers"].as_object().unwrap().values().flat_map(|m| m.as_object().unwrap().keys()).collect()),
+        ("policies", rules(&cfg["policies"]).into_iter().flat_map(|p| p.as_object().unwrap().keys()).collect()),
     ];
     for (what, keys) in nested {
         assert!(!keys.is_empty(), "{what}");
