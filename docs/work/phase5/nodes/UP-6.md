@@ -51,3 +51,5 @@ Plan `UP-6-plan.md`, lead decision D76 and its amendment (v) (one more live run)
 | RP3 `run-PU2.sh --verdict` on the V6 folder: pin comparison dropped / restored | reverted: `release_source: https://registry.npmjs.org/opencode-ai/latest version`; restored: `npm_result: the version is below the pin 2.4.3`, `release_source: none` | 0.03 s each | — |
 | Test-edit check, run 1: `sh scripts/check-test-edits.sh b2426f296794a658cb3f5b9e1c796cd329338b78 docs/work/phase5/nodes/UP-6.md` | exit 1: `unreadable entry` (a prose line under `## Test logic edits`; moved to `## Plan`) | 4.1 s | — |
 | Test-edit check, run 2 (same command, after the fix) | exit 0, `check-test-edits: ok (394 units)` | 4.0 s | — |
+| T2 `sh scripts/accept/UP-6.sh` on the verified record (after run 3) | exit 0, `UP-6: ok` | 0.8 s | — |
+| Test-edit check after run 3 (D76 v), with the 18 fixture entries | exit 0, `check-test-edits: ok (394 units)` | 4.1 s | — |
