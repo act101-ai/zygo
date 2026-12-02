@@ -11,6 +11,8 @@ use zygo::cmd::status::run as status_run;
 use zygo::cmd::verbs::VerbCtx;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
+use zygo_core::session_view::SessionView;
+use zygo_core::Agent;
 use zygo_work::plan::Plan;
 use zygo_work::plan_report::{load, store, Report, Secret, FILE, SECRET_FOUND, SECRET_NOT_RUN};
 
@@ -568,4 +570,19 @@ fn planlines_status_no_root_gives_no_plan_line_and_no_error() {
     std::fs::create_dir_all(p.plain().join("docs/work/fx")).unwrap();
     std::fs::write(p.plain().join("docs/work/fx/graph.md"), GRAPH).unwrap();
     assert_eq!(p.status(false, Some(p.plain()), false), TODAY);
+}
+
+#[test] // item 37, SL§6.9: in an OpenCode session folder with a stored report, `zygo status` of a second process ends with the two lines
+fn oc2_planstatus_status_in_an_opencode_session_shows_the_plan_and_report_lines() {
+    let p = Place::new("");
+    p.program("fx");
+    let sd = SessionDir::new(p.session());
+    SessionView { agent: "opencode".parse::<Agent>().unwrap(), ..SessionView::default() }.save(&sd).unwrap();
+    assert_eq!(p.plan(&p.repo(), true, &["report", "waiting", "on", "CI", "--program", "fx", "--round", "2"]), ok("noted"));
+    let mut cmd = p.child(env!("CARGO_BIN_EXE_zygo"));
+    cmd.current_dir(p.repo()).arg("status").env("ZYGO_SESSION", "S1").env("ZYGO_SESSION_DIR", p.session()).env("ZYGO_AGENT", "opencode");
+    let out = cmd.output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let status = String::from_utf8(out.stdout).unwrap();
+    assert!(status.ends_with(&format!("\n{FX}; round 2\nreport: waiting on CI (<1m)\n")), "{status}");
 }

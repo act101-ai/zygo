@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use zygo_config::schema::CustomRole;
 use zygo_config::{load_with_builtin, LoadContext};
 use zygo_core::hook::{HookInput, HookOutput};
+use zygo_core::module::tools::{PLAN_STATUS, SERVER};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
@@ -1612,7 +1613,7 @@ fn oc2_plugin_is_one_v2_definition() {
     assert!(!t.contains("ZygoPlugin"));
     // Each hook point once, in this order; each `run` name in the section of its hook point, in this order.
     let points = [
-        ("ctx.tool.hook(\"execute.before\"", &["role-guard", "guard"][..]),
+        ("ctx.tool.hook(\"execute.before\"", &["role-guard", "work", "guard"][..]),
         ("ctx.tool.hook(\"execute.after\"", &["trim", "work"][..]),
         ("ctx.session.hook(\"context\"", &["session-start"][..]),
         ("ctx.session.hook(\"compaction\"", &["pre-compact"][..]),
@@ -1883,7 +1884,7 @@ res.e1 = await probe("E");"#,
     assert_eq!([&v["c0"], &v["c1"], &v["e0"], &v["e1"]], [&json!("child"), &json!("top"), &json!("top"), &json!("child")]);
 }
 
-/// V§6.4.5 steps 3 and 4: `role-guard`, then `guard`.
+/// V§6.4.5 steps 3 and 5: `role-guard`, then `guard`.
 #[cfg(unix)]
 #[test]
 fn oc2_plugin_before_runs_role_guard_then_guard() {
@@ -1903,7 +1904,7 @@ fn oc2_plugin_role_guard_deny_throws_the_reason() {
     assert_eq!(r.calls(), [ROLE_GUARD]);
 }
 
-/// V§6.4.5 step 4: a `guard` deny throws its reason.
+/// V§6.4.5 step 5: a `guard` deny throws its reason.
 #[cfg(unix)]
 #[test]
 fn oc2_plugin_guard_deny_throws_the_reason() {
@@ -2006,6 +2007,127 @@ fn oc2_plugin_role_guard_measures_the_v2_edit_payload() {
     assert_eq!(call("write", &out, json!({"path": path(&note), "content": body(500)})), "");
     std::fs::write(&note, body(500)).unwrap();
     assert_eq!(call("edit", &out, json!({"path": path(&note), "oldString": "line 4\n", "newString": body(300)})), "");
+}
+
+// ---- SL-17: the lead check of `plan_status` in `execute.before` (SL§6.7, SL§6.9; V§6.4.5 step 4; item 37) ----
+
+#[cfg(unix)]
+const WORK_STATUS: &str = "hook work --agent opencode --event status";
+
+/// The payload that the plugin sends to `zygo hook work --event status` for the `zygo_plan_status` call `c1` of
+/// session `sid` with the text `x` (V§6.4.2): the tool payload, `agent_id` (the session id) and `cwd`.
+fn status_payload(sid: &str) -> Value {
+    json!({
+        "input": {"tool": "zygo_plan_status", "sessionID": sid, "callID": "c1", "agent": "build"},
+        "output": {"args": {"text": "x"}},
+        "agent_id": sid,
+        "cwd": "/r",
+    })
+}
+
+/// The stdout of `zygo hook work --agent opencode --event status` for the payload `v`: its hook input goes through
+/// the descriptor's `normalize`, as in the binary.
+fn status_reply(v: &Value) -> String {
+    let t = tempfile::tempdir().unwrap();
+    let sd = SessionDir::new(t.path().to_path_buf());
+    let mut input = hook_input(v);
+    input.cli_event = Some("status".into());
+    zygo_work::hooks::run_with(&input, &guard_ctx(&sd, t.path().join("usage.db"), &no_config)).unwrap().to_stdout()
+}
+
+/// [v2_run_with] with [V2_STUB] and one more line: a `work --event status` call prints `reply`.
+#[cfg(unix)]
+fn v2_run_status(fx: &Fx, reply: &str, script: &str, env: &[(&str, &str)]) -> NodeRun {
+    use std::os::unix::fs::PermissionsExt;
+    let stub = fx.root.join("zygo-stub-status");
+    std::fs::write(&stub, format!("{V2_STUB}if [ \"$2 $6\" = \"work status\" ]; then printf '%s' \"$STATUS_REPLY\"; fi\n")).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut env = env.to_vec();
+    env.push(("STATUS_REPLY", reply));
+    v2_run_with(fx, &stub, script, &env)
+}
+
+/// SL§6.9: the plugin's tool name is the descriptor's name of `plan_status`; the check is in `execute.before`, after
+/// the lead rule and before `guard`.
+#[test]
+fn oc2_planstatus_plugin_names_the_descriptor_tool() {
+    let name = ("opencode".parse::<Agent>().unwrap().spec().mcp_tool)(SERVER, PLAN_STATUS);
+    assert_eq!(TEMPLATE.matches(&format!("const PLAN_STATUS = \"{name}\";")).count(), 1);
+    let at = |p: &str| TEMPLATE.find(p).unwrap_or_else(|| panic!("{p}"));
+    let step = at("if (event.tool === PLAN_STATUS && k === \"child\") {");
+    assert!(at("// Step 3: the lead rule.") < step && step < at("// Step 5.") && step < at("ctx.tool.hook(\"execute.after\""));
+}
+
+/// SL§6.7: the `agent_id` key that the plugin adds reaches `zygo hook work --event status` through `normalize`, so the
+/// reply is the lead-only refusal; with no `agent_id` key there is no reply.
+#[test]
+fn oc2_planstatus_agent_id_reaches_the_work_hook() {
+    let reply: Value = serde_json::from_str(&status_reply(&status_payload("C"))).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert_eq!(reply["hookSpecificOutput"]["permissionDecisionReason"], zygo_work::hooks::STATUS_LEAD_ONLY);
+    let mut top = status_payload("T");
+    top.as_object_mut().unwrap().remove("agent_id");
+    assert_eq!(status_reply(&top), "");
+}
+
+/// SL§6.7, V§6.4.5 step 4: a `zygo_plan_status` call of a child session runs `zygo hook work --event status` with the
+/// payload of [status_payload] and throws the reason of the `deny` reply, the text of SL§6.7; `guard` does not run.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_child_call_throws_the_lead_only_text_and_makes_no_guard_call() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = await before(tool("zygo_plan_status", "C", "c1", { text: "x" }));"#;
+    let r = v2_run_status(&fx, &status_reply(&status_payload("C")), script, &[LEAD]);
+    assert_eq!(r.result["threw"], zygo_work::hooks::STATUS_LEAD_ONLY);
+    assert_eq!(r.calls(), [WORK_STATUS]);
+    assert_eq!(r.stdins("work"), [status_payload("C")]);
+}
+
+/// SL§6.7: a `zygo_plan_status` call of a top session (K1, and K3 with no open `subagent` call) makes no
+/// `work --event status` call and reaches `guard`.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_top_call_makes_no_status_call_and_reaches_guard() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "T" });
+res.top = await before(tool("zygo_plan_status", "T", "c1", { text: "x" }));
+res.k3 = await before(tool("zygo_plan_status", "U", "c2", { text: "x" }));"#;
+    let r = v2_run_status(&fx, &status_reply(&status_payload("T")), script, &[LEAD]);
+    assert_eq!((&r.result["top"], &r.result["k3"]), (&Value::Null, &Value::Null));
+    assert_eq!(r.calls(), [GUARD, GUARD]);
+}
+
+/// SL§6.9: in a child session each other tool, also another form of the name, makes no `work --event status` call.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_other_tool_in_a_child_makes_no_status_call() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = [];
+for (const [i, t] of ["shell", "zygo_work_verdict", "plan_status", "mcp__zygo__plan_status", "zygo_plan_status_x"].entries()) {
+  res.threw.push(await before(tool(t, "C", "c" + i, {})));
+}"#;
+    let r = v2_run_status(&fx, &status_reply(&status_payload("C")), script, &[LEAD]);
+    assert_eq!(r.result["threw"], json!([null, null, null, null, null]));
+    assert_eq!(r.calls(), [GUARD; 5]);
+}
+
+/// Item 13, V§6.4.5: the steps of `execute.before` in order with step 4 in its place. A member's child session sends
+/// no `pre-tool` for `zygo_plan_status` (step 2) and runs no `role-guard` (step 3); it runs `work --event status`
+/// (step 4), then `guard` (step 5), because a reply that is not a `deny` does not stop the call.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_steps_run_in_order() {
+    let fx = fx();
+    let script = r#"await until(() => calls().includes("--event session"));
+await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = await before(tool("zygo_plan_status", "C", "c1", { text: "x" }));"#;
+    let r = v2_run_status(&fx, "", script, &[MEMBER, LEAD]);
+    assert_eq!(r.result["threw"], Value::Null);
+    let calls: Vec<&str> = r.calls().into_iter().filter(|l| !l.starts_with("hook workspace")).collect();
+    assert_eq!(calls, [WORK_STATUS, GUARD]);
+    assert!(!r.calls.contains("--event pre-tool"), "{}", r.calls);
 }
 
 /// V§6.4.2: the `execute.before` payload of the recorded event.
@@ -2584,7 +2706,7 @@ await after(ended(s));"#,
 /// calls, and only then runs `guard` and enters `pending`.
 #[cfg(unix)]
 #[test]
-fn oc2_member_five_steps_in_order() {
+fn oc2_member_six_steps_in_order() {
     let fx = fx();
     let r = v2_run(
         &fx,

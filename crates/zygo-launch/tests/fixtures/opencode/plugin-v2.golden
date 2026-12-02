@@ -8,6 +8,9 @@ const CALL_MS = 10000;
 const KIND_MS = 10000;
 // The file-edit tools of the lead rule (V§6.4.5 step 3; premise PV3: the names of `PV3.tools`).
 const FILE_EDIT = ["edit", "write"];
+// The MCP tool `plan_status` in OpenCode's name form `<server>_<tool>` (status line design SL§6.9; the descriptor's
+// `mcp_tool`); its lead check is V§6.4.5 step 4.
+const PLAN_STATUS = "zygo_plan_status";
 // The end of the member hold: 10 s after the last moment at which the turn set had a session (V§6.4.4).
 const HOLD_MS = 10000;
 // The events that end a session's turn (V§6.4.4; premise PV5: the names of `PV5.events`).
@@ -250,10 +253,16 @@ export default Plugin.define({
         const r = hookOutput(await run("role-guard", payload));
         if (denied(r)) throw new Error(r.permissionDecisionReason);
       }
-      // Step 4.
+      // Step 4: the lead check of `plan_status` (SL§6.7). OpenCode gives no `agent_id`; the plugin sets it to the
+      // child's `sessionID`, so `zygo hook work --event status` refuses the call with the text of SL§6.7.
+      if (event.tool === PLAN_STATUS && k === "child") {
+        const r = hookOutput(await run("work", { ...payload, agent_id: event.sessionID }, ["--event", "status"]));
+        if (denied(r)) throw new Error(r.permissionDecisionReason);
+      }
+      // Step 5.
       const g = hookOutput(await run("guard", payload));
       if (denied(g)) throw new Error(g.permissionDecisionReason);
-      // Step 5: no step threw (K2).
+      // Step 6: no step threw (K2).
       if (event.tool === "subagent" && isId(event.id)) {
         pending.add(event.id);
         entered.set(event.id, performance.now());

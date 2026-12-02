@@ -486,7 +486,7 @@ P5-2 makes these changes in the text of the base specs, unless a row is named.
 | HC§6.4 (HUD segment row) | The form is the four order lists of SL§6.1, with the test of SL§6.1 in place of the general test (P5-1). |
 | H§7.7 | The git part of the cache gets `common_dir` (P5-6). |
 | §13.3 (the tool list) | `plan_status` is added (P5-7). |
-| V§6.4.5, V§13 item 13 | `execute.before` gets one more step, the lead check for `plan_status`; "the four steps" becomes five (P5-9). |
+| V§6.4.5, V§13 item 13 | `execute.before` gets one more step, the lead check for `plan_status`; "the four steps" becomes six (P5-9; V§6.4.5 had five steps when SL-17 added the lead check as step 4). |
 
 ## 13. Acceptance
 
