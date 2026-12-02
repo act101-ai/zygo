@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use zygo_config::profile::{validate, Profile};
 use zygo_config::{CustomRole, Features, GuardsConfig, Merged, Role, TokenUsage};
 use zygo_core::ids::ulid;
+use zygo_core::module::{Module, Toggle};
 use zygo_core::Agent;
 use zygo_redact::act_lite_store::{StoredValue, MIN_VALUE_BYTES};
 use zygo_redact::cache::SESSION_CAP_BYTES;
@@ -424,19 +425,22 @@ pub(crate) fn sha256(s: &str) -> [u8; 32] {
     Sha256::digest(s.as_bytes()).into()
 }
 
+/// The toggle keys of the registry that a profile can set, in `Module::ALL` order (FM§6.3).
+pub(crate) fn profile_keys() -> impl Iterator<Item = &'static str> {
+    Module::ALL.into_iter().filter_map(|m| match m.spec().toggle {
+        Toggle::Key(k) if k.profile => Some(k.key),
+        _ => None,
+    })
+}
+
 /// `base` with each feature the profile sets (validated: booleans only) laid over it.
 fn profile_features(base: &Features, p: Option<&Profile>) -> Features {
     let mut f = base.clone();
     let Some(t) = p.and_then(|p| p.features.as_ref()) else { return f };
-    let b = |k: &str| t.get(k).and_then(|v| v.as_bool());
-    if let Some(v) = b("results") {
-        f.results = v;
-    }
-    if let Some(v) = b("work_units") {
-        f.work_units = v;
-    }
-    if let Some(v) = b("compact_tool") {
-        f.compact_tool = v;
+    for k in profile_keys() {
+        if let Some(v) = t.get(k).and_then(|v| v.as_bool()) {
+            f.set_toggle(k, v);
+        }
     }
     if let Some(v) = t.get("redaction").and_then(|r| r.get("content")).and_then(|v| v.as_bool()) {
         f.redaction.content = v;
@@ -651,5 +655,30 @@ mod tests {
         assert_eq!(cache_total_bytes(256), 256 << 20);
         assert_eq!(cache_total_bytes(u64::MAX), usize::MAX);
         assert_eq!(cache_total_bytes(1 << 44), usize::MAX);
+    }
+
+    /// `profile_features` takes a toggle key exactly when its `profile` flag is set (FM-2, D54 d): called directly,
+    /// because `create` runs `validate` first and drops a profile with any other key.
+    #[test]
+    fn togglekeys_profile_features_takes_a_key_exactly_when_the_flag_is_set() {
+        let keys: Vec<_> = Module::ALL
+            .iter()
+            .filter_map(|m| match m.spec().toggle {
+                Toggle::Key(k) => Some(k),
+                Toggle::Always => None,
+            })
+            .collect();
+        assert!(keys.iter().any(|k| k.profile) && keys.iter().any(|k| !k.profile), "both flag values occur: {keys:?}");
+        let base = Features::default();
+        for k in &keys {
+            let features = toml::Table::from_iter([(k.key.to_string(), toml::Value::Boolean(!k.default))]);
+            let p = Profile { name: "p".into(), features: Some(features), ..Default::default() };
+            let f = profile_features(&base, Some(&p));
+            let want = if k.profile { !k.default } else { k.default };
+            assert_eq!(f.toggle(k.key), Some(want), "key {}", k.key);
+            for o in keys.iter().filter(|o| o.key != k.key) {
+                assert_eq!(f.toggle(o.key), Some(o.default), "other key {} with {}", o.key, k.key);
+            }
+        }
     }
 }

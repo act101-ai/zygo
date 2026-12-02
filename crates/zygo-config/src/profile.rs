@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use zygo_core::file_lock::{FileLock, Mode};
+use zygo_core::module::{Module, Toggle};
 
 use crate::check::{Severity, Violation};
 use crate::layers::{ConfigError, Merged};
@@ -172,7 +173,6 @@ fn features_ok(base: &str, f: &toml::Table) -> Result<(), Violation> {
     for (k, v) in f {
         let path = format!("{base}.features.{}", esc(k));
         match k.as_str() {
-            "results" | "work_units" | "compact_tool" => flag(path, v)?,
             "redaction" => {
                 let Some(t) = v.as_table() else {
                     return Err(viol(path, "must be a table"));
@@ -185,10 +185,16 @@ fn features_ok(base: &str, f: &toml::Table) -> Result<(), Violation> {
                     flag(rpath, rv)?;
                 }
             }
+            k if profile_key(k) => flag(path, v)?,
             _ => return Err(viol(path, "not a feature key")),
         }
     }
     Ok(())
+}
+
+/// Whether `k` is the toggle key of a module of the registry that a profile can set (FM§6.3).
+fn profile_key(k: &str) -> bool {
+    Module::ALL.iter().any(|m| matches!(m.spec().toggle, Toggle::Key(t) if t.key == k && t.profile))
 }
 
 const RESERVED: [&str; 8] = ["direct", "subscription", "fable", "best", "opus", "opusplan", "sonnet", "haiku"];

@@ -233,7 +233,7 @@ fn pick(path: &[&str], raw: &toml::Value, typed: &toml::Value) -> Option<toml::V
 /// `profile.<n>.features` is free-form (checked at session creation): only the known toggles, each only as a boolean.
 fn profile_features(typed: &toml::Value) -> Option<toml::Value> {
     let mut out = toml::Table::new();
-    for k in ["results", "work_units", "compact_tool"] {
+    for k in crate::session::profile_keys() {
         if let Some(b) = typed.get(k).filter(|v| v.is_bool()) {
             out.insert(k.into(), b.clone());
         }
