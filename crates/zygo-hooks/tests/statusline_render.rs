@@ -1421,10 +1421,10 @@ fn with_line2(s: &Settings) -> String {
 fn slset_line2_false_gives_line_1_only() {
     let d = HudData { test_line2: Some(PLAN.into()), ..op13() };
     for (name, env) in four_cases() {
-        let out = zygo_hooks::statusline::render::render(&d, &env, &Settings { line2: Some(false) });
+        let out = zygo_hooks::statusline::render::render(&d, &env, &Settings { line2: Some(false), ..Default::default() });
         assert_eq!(out, golden(&name), "{name}");
     }
-    assert!(with_line2(&Settings { line2: Some(true) }).contains('\n'));
+    assert!(with_line2(&Settings { line2: Some(true), ..Default::default() }).contains('\n'));
     assert!(with_line2(&Settings::default()).contains('\n'));
 }
 
@@ -1447,5 +1447,147 @@ fn slset_overrides_json_keeps_the_other_overrides() {
     for (text, line2) in [(VERBOSE, None), (ICONS_7, Some(false))] {
         let o = Overrides::parse(Some(text.as_bytes()));
         assert_eq!((o.results, settings(&o, None).line2), (Some(false), line2), "{text}");
+    }
+}
+
+// ---- SL-5: the line 1 layout (status line design SL§6.1 rule 6, SL§6.2, SL§6.3, SL§6.5; SL§13 items 8-11a) ----
+
+/// Settings with the layout `line1` and, when given, the drop order `drop`.
+fn laid(line1: &[&[&str]], drop: Option<&[&str]>) -> Settings {
+    let ids = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    Settings { line1: Some(line1.iter().map(|g| ids(g)).collect()), drop: drop.map(ids), ..Default::default() }
+}
+
+/// The text of line 1 for `d` with `s`: Nerd icons, no color, fit width `w`.
+fn laid_text(d: &HudData, s: &Settings, w: u16) -> String {
+    zygo_hooks::statusline::render::render(d, &renv(IconSet::Nerd, ColorMode::Off, w), s)
+}
+
+/// SL§13 item 8: `model` before `work`, `tokens` left out, `git` added.
+const CUSTOM: &[&[&str]] = &[
+    &["phase", "name", "mail", "model", "work", "worktree", "git"],
+    &["profile"],
+    &["ctx", "bar", "threshold"],
+    &["spend"],
+    &["cache"],
+    &["trimmed"],
+    &["runtime"],
+    &["stale", "marker"],
+    &["update"],
+];
+
+/// The bytes of `layout-custom.ansi`: the OP13 data with `CUSTOM`, Nerd icons, 256 colors (SL§9).
+fn layout_custom() -> String {
+    format!(
+        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m \x1b[36m↑1  {PROFILE} fast\x1b[0m  ctx 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
+    )
+}
+
+/// SL§13 item 8: the render has that order and those groups; `tokens` is absent; `↑1` shows.
+#[test]
+fn layout_custom_golden_has_the_order_and_the_groups() {
+    let v = fixture_json("fixture");
+    let env = env_of(&v, &[]);
+    let out = zygo_hooks::statusline::render::render(&data(&v), &renv_from(&env), &laid(CUSTOM, None));
+    assert_eq!(golden("layout-custom"), layout_custom());
+    assert_eq!(out, golden("layout-custom"));
+    let text = strip(&out);
+    assert!(text.contains(&format!("{LOGO} {CPU} opus-4.7 {BRANCH} main")) && text.contains(" ↑1  "), "{text}");
+    assert!(!text.contains("↑1.2m"), "{text}");
+}
+
+/// SL§13 item 9: with `line1` set and no `drop`, the order is `LINE_1_DROPS` without the absent ids, so each width
+/// gives the default line of the same data with no tokens; `drop = ["model"]` removes only `model`, and a line that
+/// is still too wide is printed as it is.
+#[test]
+fn layout_drop_order_is_derived_and_a_set_drop_removes_only_its_ids() {
+    let d = width_all();
+    let no_tokens: Vec<&[&str]> = LINE_1.iter().copied().filter(|g| *g != ["tokens"]).collect();
+    let s = laid(&no_tokens, None);
+    let derived: Vec<&str> = LINE_1_DROPS.iter().copied().filter(|id| no_tokens.iter().any(|g| g.contains(id))).collect();
+    assert_eq!(s.drop_order(), derived);
+    let mut quiet = d.clone();
+    status(&mut quiet).tokens_in = None;
+    for w in 1..=200 {
+        assert_eq!(laid_text(&d, &s, w), laid_text(&quiet, &Settings::default(), w), "{w}");
+    }
+    let full = laid_text(&d, &Settings::default(), 200);
+    let one = laid_text(&d, &laid(LINE_1, Some(&["model"])), 1);
+    assert_eq!(one, full.replace(&format!("  {CPU} opus-4.7 "), "  "));
+}
+
+/// SL§13 item 10, SL§6.1 rule 6: a layout with `bar` and no `ctx` shows the bar, also with `ctx` in `drop`; with
+/// both, `bar` goes when `ctx` goes; `name` is hidden only while `worktree` shows the same name.
+#[test]
+fn layout_coupled_segments_follow_the_segments_shown() {
+    let bar = "▰▱▱▱▱";
+    assert_eq!(laid_text(&op13(), &laid(&[&["bar"]], None), 200), format!("{LOGO} {bar}"));
+    assert_eq!(laid_text(&op13(), &laid(&[&["bar"]], Some(&["ctx"])), 1), format!("{LOGO} {bar}"));
+    let both = laid(&[&["ctx", "bar"], &["work"]], Some(&["ctx"]));
+    assert_eq!(laid_text(&op13(), &both, 200), format!("{LOGO} ctx 196k/1m {bar}  {BRANCH} main"));
+    assert_eq!(laid_text(&op13(), &both, 20), format!("{LOGO}  {BRANCH} main"));
+    let named = HudData { member_name: Some("hud-work".into()), ..op13() };
+    assert_eq!(laid_text(&named, &laid(&[&["name", "worktree"]], None), 200), format!("{LOGO} {TREE} hud-work"));
+    assert_eq!(laid_text(&named, &laid(&[&["name"]], None), 200), format!("{LOGO} hud-work"));
+    assert_eq!(laid_text(&named, &laid(&[&["name", "worktree"]], Some(&["worktree"])), 1), format!("{LOGO} hud-work"));
+}
+
+/// SL-D5: a layout of pinned segments only, and one with no pinned segment, render; width removes no pinned one.
+#[test]
+fn layout_of_only_pinned_or_of_no_pinned_segments_renders() {
+    let pinned = HudData { phase: Some("building".into()), status: None, outcome: Outcome::Offline, ..op13() };
+    assert_eq!(laid_text(&pinned, &laid(&[&["phase"], &["marker"]], None), 1), format!("{LOGO} ws building  offline"));
+    let none = laid(&[&["spend"], &["cache"]], None);
+    assert_eq!(laid_text(&op13(), &none, 200), format!("{LOGO} $3.41  {DB} 92%"));
+    assert_eq!(laid_text(&op13(), &none, 1), LOGO);
+}
+
+/// SL§13 item 11, SL-D6 rule 4: each fault, in the view or in `overrides.json`, is ignored alone and the next layer
+/// gives the key. `settings` is pure and has no writer, so the hook prints no line.
+#[test]
+fn layout_hook_uses_the_next_layer_for_a_bad_key() {
+    let good = serde_json::json!({ "line1": [["work"]], "drop": ["work"] });
+    for bad in [
+        serde_json::json!({ "line1": [["phase"], ["work"], ["modle"]] }),
+        serde_json::json!({ "line1": [["work", "model"], ["model"]] }),
+        serde_json::json!({ "line1": [["work"], []] }),
+        serde_json::json!({ "line1": [] }),
+        serde_json::json!({ "drop": ["update", "phase"] }),
+    ] {
+        assert_eq!(hook_settings(None, Some(bad.clone())), Settings::default(), "{bad}");
+        let over = serde_json::json!({ "statusline": bad }).to_string();
+        assert_eq!(hook_settings(Some(&over), Some(good.clone())), hook_settings(None, Some(good.clone())), "{bad}");
+    }
+    assert_eq!(hook_settings(None, Some(good)).layout(), [["work"]]);
+}
+
+/// SL§13 item 11a: with `line1` in the view (user config) and no `drop`, a session `line1` that adds `git` gets `git`
+/// removed for width at its rank of `LINE_1_DROPS`: after `tokens`, before `threshold`.
+#[test]
+fn layout_session_line1_that_adds_git_drops_git_at_its_rank() {
+    let user = serde_json::json!({ "line1": [["work"], ["ctx", "bar", "threshold"], ["tokens"]] });
+    let session = r#"{"statusline":{"line1":[["work","git"],["ctx","bar","threshold"],["tokens"]]}}"#;
+    let s = hook_settings(Some(session), Some(user));
+    assert_eq!(s.drop_order(), ["tokens", "git", "threshold", "bar", "ctx", "work"]);
+    let full = format!("{LOGO} {BRANCH} main ↑1  ctx 196k/1m ▰▰▱▱▱ ⇣600k  ↑1.2m ↓48k");
+    let no_tokens = format!("{LOGO} {BRANCH} main ↑1  ctx 196k/1m ▰▰▱▱▱ ⇣600k");
+    let no_git = format!("{LOGO} {BRANCH} main  ctx 196k/1m ▰▰▱▱▱ ⇣600k");
+    let at = |w: usize| laid_text(&width_all(), &s, w as u16);
+    assert_eq!(at(cells(&full)), full);
+    assert_eq!(at(cells(&full) - 1), no_tokens);
+    assert_eq!(at(cells(&no_tokens) - 1), no_git);
+}
+
+/// SL-5 premise: the default `line1` and the derived `drop`, set as values (the SL§6.3 example), give today's line 1
+/// at each width of `width-all.json` (`h14_20_…` holds the bytes of today).
+#[test]
+fn layout_default_values_give_todays_line_1_at_each_width() {
+    let drop =
+        ["update", "trimmed", "cache", "runtime", "tokens", "threshold", "spend", "profile", "model", "bar", "stale", "worktree", "ctx", "work"];
+    let set = laid(LINE_1, Some(&drop));
+    let d = width_all();
+    for w in 1..=200 {
+        let env = renv(IconSet::Nerd, ColorMode::Ansi256, w);
+        assert_eq!(zygo_hooks::statusline::render::render(&d, &env, &set), render(&d, &env), "{w}");
     }
 }

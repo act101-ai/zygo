@@ -1458,7 +1458,7 @@ fn statusline_and_update_defaults() {
     assert_eq!(c.statusline.style, None);
     assert!(c.update.check);
     assert_eq!(cfg(""), c);
-    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None, line2: None });
+    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None, line1: None, drop: None, line2: None });
     assert_eq!(cfg("[update]\n").update, UpdateConfig { check: true });
     let m = load(&ctx(None, None, None)).unwrap();
     assert_eq!((m.config.statusline.style.as_deref(), m.config.update.check), (None, true));
@@ -1565,7 +1565,7 @@ const LINE2_FALSE: &str = "[statusline]\nline2 = false\n";
 fn slset_line2_in_user_config_gives_the_setting_and_no_violation() {
     let text = base() + LINE2_FALSE;
     let m = load(&ctx(Some(&text), None, None)).unwrap();
-    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false) }, vec![]));
+    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false), ..Default::default() }, vec![]));
     none(&text);
 }
 
@@ -1609,8 +1609,50 @@ fn slset_style_warning_comes_before_the_line2_error() {
 fn slset_unknown_key_is_ignored_and_line2_stays() {
     let text = base() + "[statusline]\nicons = 7\nline2 = false\n";
     let m = load(&ctx(Some(&text), None, None)).unwrap();
-    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false) }, vec![]));
+    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false), ..Default::default() }, vec![]));
     none(&text);
+}
+
+// ---- SL-5: the `[statusline] line1` and `drop` keys (status line design SL§6.3, SL-D6 rule 1; SL§13 item 11) ----
+
+/// SL§6.3: a layout and a drop order in user config load and give the setting; an id of `drop` that the layout does
+/// not hold is accepted; `config check` has no violation.
+#[test]
+fn layout_line1_and_drop_in_user_config_give_the_setting_and_no_violation() {
+    let text = base() + "[statusline]\nline1 = [[\"model\", \"work\"], [\"git\"]]\ndrop = [\"tokens\", \"git\"]\n";
+    let m = load(&ctx(Some(&text), None, None)).unwrap();
+    let (s, faults) = m.config.statusline.settings();
+    assert_eq!((s.to_value(), faults), (serde_json::json!({"line1": [["model", "work"], ["git"]], "drop": ["tokens", "git"]}), vec![]));
+    none(&text);
+}
+
+/// SL§13 item 11: each fault of SL§6.3 gives one `config check` error with its path and its reason.
+#[test]
+fn layout_each_fault_gives_the_config_check_error_with_its_path() {
+    for (keys, msg) in [
+        ("line1 = [[\"phase\"], [\"work\"], [\"modle\"]]", "statusline.line1[2][0]: unknown segment \"modle\""),
+        ("line1 = [[\"work\", \"model\"], [\"model\"]]", "statusline.line1[1][0]: two times in the list"),
+        ("line1 = [[\"work\"], []]", "statusline.line1[1]: empty group"),
+        ("line1 = []", "statusline.line1: expected at least one group"),
+        ("drop = [\"update\", \"phase\"]", "statusline.drop[1]: pinned; a pinned segment is never removed"),
+    ] {
+        err(&(base() + "[statusline]\n" + keys + "\n"), msg);
+    }
+}
+
+/// SL-D6 rule 1: the errors are in key order (`line1`, `drop`, `line2`), one for each key.
+#[test]
+fn layout_faults_of_three_keys_are_in_key_order() {
+    let text = base() + "[statusline]\nline2 = \"no\"\ndrop = [\"phase\"]\nline1 = []\n";
+    let rows: Vec<String> = check(&loaded(&text).config).into_iter().map(|v| v.to_string()).collect();
+    assert_eq!(
+        rows,
+        [
+            "statusline.line1: expected at least one group",
+            "statusline.drop[0]: pinned; a pinned segment is never removed",
+            "statusline.line2: expected a boolean",
+        ]
+    );
 }
 
 // ---- HUD-9: H§14 #34, config part ----

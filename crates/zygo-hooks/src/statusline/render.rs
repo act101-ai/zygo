@@ -6,7 +6,6 @@ use std::ffi::OsString;
 
 use serde::{Deserialize, Serialize};
 use zygo_core::esc;
-use zygo_core::module::order::{LINE_1, LINE_1_DROPS};
 use zygo_core::module::segment;
 use zygo_core::statusline::Settings;
 use zygo_core::tokens::BYTES_PER_TOKEN;
@@ -443,7 +442,7 @@ pub struct SegRow {
 /// while `worktree` shows the same name; `bar` and `percent` go with `ctx`. Each segment has one text form (rule 5).
 pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "trimmed", render: |h, _| h.trimmed() },
-    SegRow { name: "name", render: |h, drops| h.member_name(!drops.contains(&"worktree")) },
+    SegRow { name: "name", render: |h, drops| h.member_name(h.holds("worktree") && !drops.contains(&"worktree")) },
     SegRow { name: "mail", render: |h, _| h.mail() },
     SegRow { name: "phase", render: |h, _| h.phase() },
     SegRow { name: "work", render: |h, _| h.work() },
@@ -510,16 +509,23 @@ struct Hud<'a> {
     status: Option<&'a SessionStatus>,
     /// Stale: every run of a proxy-derived segment is dim, default foreground (AU20).
     dim: bool,
+    /// The layout of line 1 (SL§6.3).
+    layout: &'a [&'a [&'a str]],
 }
 
 impl<'a> Hud<'a> {
-    fn new(d: &'a HudData, env: &'a RenderEnv) -> Hud<'a> {
+    fn new(d: &'a HudData, env: &'a RenderEnv, layout: &'a [&'a [&'a str]]) -> Hud<'a> {
         let status = if d.outcome == Outcome::Ended { None } else { d.status.as_ref() };
         let g = match env.icons {
             IconSet::Nerd => &NERD,
             IconSet::Plain => &PLAIN,
         };
-        Hud { d, env, g, status, dim: d.stale && status.is_some() }
+        Hud { d, env, g, status, dim: d.stale && status.is_some(), layout }
+    }
+
+    /// True when the layout of line 1 holds the segment `id`.
+    fn holds(&self, id: &str) -> bool {
+        self.layout.iter().any(|g| g.contains(&id))
     }
 
     /// The style of a run of a proxy-derived segment.
@@ -809,10 +815,15 @@ pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     if env.force_panic {
         panic!("forced by ZYGO_TEST_RENDER_PANIC");
     }
-    let hud = Hud::new(d, env);
-    // SL§6.3: the default drop order is `LINE_1_DROPS` without the ids that the layout does not hold.
-    let drops: Vec<&str> = LINE_1_DROPS.iter().copied().filter(|id| LINE_1.iter().any(|g| g.contains(id))).collect();
-    let line_1 = hud.fit(&drops, |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
+    let layout = settings.layout();
+    let groups: Vec<Vec<&str>> = layout.iter().map(|g| g.iter().map(String::as_str).collect()).collect();
+    let refs: Vec<&[&str]> = groups.iter().map(Vec::as_slice).collect();
+    // SL§6.3: the drop order (the set `drop`, else `LINE_1_DROPS`) without the ids that the layout does not hold; an id
+    // of a set `drop` that the layout does not hold has no effect.
+    let order = settings.drop_order();
+    let drops: Vec<&str> = order.iter().map(String::as_str).filter(|id| refs.iter().any(|g| g.contains(id))).collect();
+    let hud = Hud::new(d, env, &refs);
+    let line_1 = hud.fit(&drops, |drops| hud.row(false, &refs, [1, 2], 2, drops));
     match line_2_text(d) {
         Some(text) if settings.line2 != Some(false) => format!("{line_1}\n{}", hud.line_2(text)),
         _ => line_1,
@@ -833,6 +844,7 @@ fn line_2_text(_: &HudData) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zygo_core::module::order::LINE_1;
 
     const RED: Sgr = fg(31);
     const GREEN: Sgr = fg(32);
@@ -902,7 +914,7 @@ mod tests {
     fn pinned_segment_in_a_drop_list_is_never_removed() {
         let d = HudData { phase: Some("building".into()), work: Some("main".into()), ..HudData::default() };
         let env = RenderEnv { icons: IconSet::Plain, color: ColorMode::Off, width: 1, force_panic: false };
-        let hud = Hud::new(&d, &env);
+        let hud = Hud::new(&d, &env, LINE_1);
         let all = hud.fit(&[], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
         assert!(all.contains("ws building") && all.contains("main") && all.contains("offline"), "{all:?}");
         let fitted = hud.fit(&["phase", "work", "marker"], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
@@ -915,7 +927,7 @@ mod tests {
 
     /// The runs of the segment `id` for `d`, as (style, text) pairs.
     fn seg_of(d: &HudData, id: &str, drops: &[&str]) -> Option<Vec<(Sgr, String)>> {
-        Hud::new(d, &NERD_TEXT).seg(id, drops).map(|runs| runs.into_iter().map(|r| (r.sgr, r.text)).collect())
+        Hud::new(d, &NERD_TEXT, LINE_1).seg(id, drops).map(|runs| runs.into_iter().map(|r| (r.sgr, r.text)).collect())
     }
 
     fn with_status(s: SessionStatus) -> HudData {
