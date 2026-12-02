@@ -126,3 +126,8 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - SL-1 for FM-23: FM-23 moves the `base` segments to the `statusline` module, but its Files line does not list `crates/zygo-core/tests/module_segments.rs`, which checks the module id of each entry (D53).
 - OC-6 (D51 n, 2026-12-02): the comments of `crates/zygo-hooks/src/workspace.rs:513,604,642` still name the 1.x `chat.message` hook; the V2 plugin sends `message` from its prompt hook `ctx.session.hook("prompt")` (V§6.4.8). Correct the comments; no code change.
 - OC-6 (D51 q1, q2, 2026-12-02): OC-6 did not move the ignored e2e test `w18_74` (`crates/zygo/tests/common/e2e.rs` `node_plugin`, `crates/zygo/tests/workspace_session.rs`) to the V2 plugin, and did not add the `oc2_member_` test names to the evidence of WA-1.1, WA-2.1, WA-2.5, WA-3.2, WA-3.4 in `docs/conformance/opencode.toml` (WA-3.1 reason still says "the V2 turn signals come in OC-6"). Both are open for OC-9 or OC-10.
+- OC-7 for OC-8: until the 2.x flag tables replace the 1.x tables, `-c run x` reads as a TUI launch (the 1.x tables take `run` as the value of `-c`), and `--yolo mini` gives `--auto mini --standalone` (D55 l).
+- OC-7: `session --standalone list` (and the same form for `auth` and `machine`) was never checked against a real OpenCode 2.x. Check it live.
+- OC-7: the OpenCode 2 spec conflicts on the first token of a resumed TUI launch: `--session=<id>` (V§6.3.4) or `--standalone` (V§6.1.2). OC-7 puts `--standalone` first (D55 e). Correct the spec text.
+- OC-7: the OpenCode 2 spec gives no `<sub>` text for a refusal when `--service` has no subcommand; OC-7 writes `--service` (D55 f). Add it to the spec.
+- OC-7 for OC-9: PV6 is `not-run`, so `acp` stays refused until a clean premise run (D55 i).
