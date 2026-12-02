@@ -498,7 +498,8 @@ fn hostgate_listed_names_keeps_declared_order() {
     });
     let units_off = Src { config: ALL_ON.to_vec(), view: Some(SessionView { work_units: false, ..member_view(false) }), ..Default::default() };
     units_off.ctx(cc, true, |c| {
-        let want: Vec<&str> = declared(Contribution::Tool).into_iter().filter(|n| !n.starts_with("work_")).collect();
+        // The tools of `work_units`: `work_begin`, `work_verdict` and `plan_status` (SL-12).
+        let want: Vec<&str> = declared(Contribution::Tool).into_iter().filter(|n| !n.starts_with("work_") && *n != "plan_status").collect();
         assert_eq!(c.listed_names(Contribution::Tool), want);
         let want: Vec<&str> = declared(Contribution::Hook).into_iter().filter(|n| *n != "work").collect();
         assert_eq!(c.listed_names(Contribution::Hook), want);

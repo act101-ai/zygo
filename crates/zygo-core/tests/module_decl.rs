@@ -228,11 +228,14 @@ fn decl_guards_owner_gate_and_capability_match_the_tables() {
 fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
     for (kind, list) in [(Contribution::DoctorCheck, order::DOCTOR), (Contribution::ConfigCheck, order::CONFIG)] {
         for name in list {
-            // FM§6.1: the doctor check `icons` and the config check `statusline` are of the module `statusline`.
-            let id = if matches!((kind, *name), (Contribution::DoctorCheck, "icons") | (Contribution::ConfigCheck, "statusline")) {
-                "statusline"
-            } else {
-                "base"
+            // FM§6.1: the doctor check `icons` and the config check `statusline` are of the module `statusline`; the doctor
+            // checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`, `loadouts` are of
+            // the module `workspace` (FM-D16 for `mail` and `mail-twin`).
+            let id = match (kind, *name) {
+                (Contribution::DoctorCheck, "icons") | (Contribution::ConfigCheck, "statusline") => "statusline",
+                (Contribution::DoctorCheck, "tmux" | "workspace-files" | "mail-twin")
+                | (Contribution::ConfigCheck, "limits-members" | "mail" | "loadouts") => "workspace",
+                _ => "base",
             };
             assert!(owner(kind, name) == Some(m(id)), "owner of {kind:?} {name}");
             let (o, g) = gate_of(kind, name).unwrap();
