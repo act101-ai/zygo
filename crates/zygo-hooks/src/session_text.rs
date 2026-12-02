@@ -43,6 +43,10 @@ pub const SENTENCES: &[Sentence] = &[
 /// (the client of the view; `Toggles` with the view as its one source); each sentence of `order::SENTENCES` that is
 /// `active` and whose `also` holds gives its text, joined with one space.
 pub fn mechanics(v: &SessionView) -> String {
+    // Each caller gives a view with the overrides applied (`build` through `session_start::text_of`,
+    // `session_start::mechanics_with_overrides`) or the view of the launch (the launcher). The view is the one source: the toggle of each sentence module is `Always` or a view value
+    // (`ViewUse::Replaces`), so the empty config and overrides are not read; no sentence gate needs a session folder,
+    // so `true` is not read. The test `sentences_gates_read_only_the_view` fails when a declaration breaks this.
     let config = |_: &str| None;
     let view = || Some(v);
     let overrides = || None;
