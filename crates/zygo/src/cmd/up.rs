@@ -1,6 +1,6 @@
 //! `zygo up [<name>] [--loadout <l>] [--reset] [--no-attach] [--all]` (W§12, W§8).
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use zygo_config::{Config, Layer, LoadContext, Merged};
@@ -147,7 +147,31 @@ fn opts(a: &UpArgs, cwd: PathBuf, zygo: PathBuf, paths: Paths, config: Config, e
         config,
         default_loadout_set: false,
         git: None,
+        runtime_dir: env("XDG_RUNTIME_DIR").map(PathBuf::from),
+        systemd_run: find_systemd_run(),
+        proc_dir: None,
     }
+}
+
+/// WS§6.3 item 1: the first `systemd-run` in the absolute entries of `PATH`, as `find_tmux` finds tmux; `None` with no
+/// search when the platform is not Linux.
+#[cfg(target_os = "linux")]
+pub fn find_systemd_run() -> Option<PathBuf> {
+    find_in(std::env::var_os("PATH").as_deref())
+}
+
+/// Not Linux: no `systemd-run`, and no search.
+#[cfg(not(target_os = "linux"))]
+pub fn find_systemd_run() -> Option<PathBuf> {
+    None
+}
+
+/// The first `systemd-run` in the absolute entries of the search path `path` (the test seam of
+/// [`find_systemd_run`]).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn find_in(path: Option<&OsStr>) -> Option<PathBuf> {
+    let entries = super::doctor::absolute_entries(path)?;
+    which::which_in("systemd-run", Some(entries), std::env::current_dir().unwrap_or_default()).ok()
 }
 
 #[cfg(test)]
@@ -406,5 +430,74 @@ mod tests {
         std::fs::write(&ctx.paths.config_file, format!("[server]\nurl = \"{closed}\"\n")).unwrap();
         assert!(crate::cmd::verbs::team_with(&ctx, "up", &store).is_err());
         assert_eq!(called.get(), 1);
+    }
+}
+
+#[cfg(test)]
+mod systemd_run_tests {
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
+
+    use super::{find_in, opts, UpArgs};
+
+    /// An executable `systemd-run` in `dir`.
+    fn put(dir: &Path) {
+        let f = dir.join("systemd-run");
+        std::fs::write(&f, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// WS§6.3 item 1: the first `systemd-run` in the absolute entries of `PATH`. On a platform that is not Linux,
+    /// `find_systemd_run` gives `None` with no search.
+    #[test]
+    fn systemd_run_is_found_in_an_absolute_path_entry() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        put(b.path());
+        let path = std::env::join_paths([a.path(), b.path()]).unwrap();
+        let found = find_in(Some(&path)).map(|p| p.canonicalize().unwrap());
+        assert_eq!(found, Some(b.path().join("systemd-run").canonicalize().unwrap()));
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(super::find_systemd_run(), None);
+    }
+
+    /// A relative or empty entry of `PATH` is not searched (it would resolve inside the current folder).
+    #[test]
+    fn systemd_run_skips_relative_path_entries() {
+        let a = tempfile::tempdir().unwrap();
+        put(a.path());
+        let rel = Path::new(".").join(a.path().file_name().unwrap());
+        assert_eq!(find_in(Some(rel.as_os_str())), None);
+        assert_eq!(find_in(Some(OsStr::new(""))), None);
+        assert_eq!(find_in(None), None);
+    }
+
+    #[test]
+    fn systemd_run_none_when_no_entry_has_it() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let path = std::env::join_paths([a.path(), b.path()]).unwrap();
+        assert_eq!(find_in(Some(&path)), None);
+    }
+
+    /// D62 (l): `runtime_dir` is `XDG_RUNTIME_DIR` as given (an empty value too, which `up` refuses as relative);
+    /// `proc_dir` is `None`.
+    #[test]
+    fn runtime_dir_is_xdg_runtime_dir_as_given() {
+        let t = tempfile::tempdir().unwrap();
+        let a = UpArgs { name: None, loadout: None, reset: false, no_attach: false, all: false };
+        fn with(v: &'static str) -> impl Fn(&str) -> Option<OsString> {
+            move |k: &str| if k == "XDG_RUNTIME_DIR" { Some(OsString::from(v)) } else { None }
+        }
+        let make = |env: &dyn Fn(&str) -> Option<OsString>| {
+            let paths = crate::cmd::compact::tests::paths(t.path());
+            opts(&a, t.path().into(), t.path().join("zygo"), paths, zygo_config::Config::default(), env)
+        };
+        assert_eq!(make(&with("/run/user/1000")).runtime_dir, Some("/run/user/1000".into()));
+        assert_eq!(make(&with("")).runtime_dir, Some("".into()));
+        assert_eq!(make(&|_: &str| None).runtime_dir, None);
+        assert_eq!(make(&|_: &str| None).proc_dir, None);
     }
 }

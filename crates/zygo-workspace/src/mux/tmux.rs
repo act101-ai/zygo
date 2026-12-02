@@ -200,13 +200,23 @@ fn target_session(target: &str) -> Option<&str> {
 pub struct Tmux {
     program: PathBuf,
     socket: Option<PathBuf>,
+    /// WS§6.3 item 6: the argument list that goes before the tmux program in [`Multiplexer::new_session`], the only
+    /// call that can start a server; empty: none.
+    start_wrapper: Vec<OsString>,
 }
 
 impl Tmux {
     /// `program` is the tmux program. `socket` is passed as `-S` to every call; `None` passes no `-S`, so tmux (or a
     /// wrapper's own `-S`) chooses the server.
     pub fn new(program: PathBuf, socket: Option<PathBuf>) -> Tmux {
-        Tmux { program, socket }
+        Tmux { program, socket, start_wrapper: Vec::new() }
+    }
+
+    /// WS§6.3 item 6: `new_session` starts `wrapper[0]` with the rest of `wrapper`, then the tmux program and its
+    /// arguments, with no `TMUX` and no `TMUX_PANE` in its environment. Every other call starts the tmux program
+    /// directly. An empty list: no wrapper.
+    pub fn with_start_wrapper(self, wrapper: Vec<OsString>) -> Tmux {
+        Tmux { start_wrapper: wrapper, ..self }
     }
 
     pub fn socket(&self) -> Option<&Path> {
@@ -232,6 +242,21 @@ impl Tmux {
         if c_locale {
             c.env("LC_ALL", "C");
         }
+        c
+    }
+
+    /// The command of `new_session` (WS§6.3 item 6): with a start wrapper, `wrapper[0]` with the rest of the wrapper,
+    /// then the tmux program, `-S <socket>` when set and `-u`; with none, [`Tmux::command`] with `-u`.
+    fn start_command(&self) -> Command {
+        let Some((first, rest)) = self.start_wrapper.split_first() else {
+            return self.command(false, true);
+        };
+        let mut c = Command::new(first);
+        c.args(rest).arg(&self.program);
+        if let Some(s) = &self.socket {
+            c.arg("-S").arg(s);
+        }
+        c.arg("-u");
         c
     }
 
@@ -334,8 +359,10 @@ impl Multiplexer for Tmux {
         {
             return Err(MuxError::Failed { message: format!("invalid owner of tmux session {}: {id:?} {key:?}", spec.name) });
         }
-        let mut c = self.command(false, true);
-        c.env_clear().envs(spec.env.iter().map(|(k, v)| (k, v)));
+        let mut c = self.start_command();
+        // WS§6.3 item 6: a server started through the wrapper gets no `TMUX` and no `TMUX_PANE`.
+        let wrapped = !self.start_wrapper.is_empty();
+        c.env_clear().envs(spec.env.iter().filter(|(k, _)| !(wrapped && (k == "TMUX" || k == "TMUX_PANE"))).map(|(k, v)| (k, v)));
         c.args(["new-session", "-d", "-P", "-F", "#{window_index}", "-s", spec.name, "-c", &dir]);
         if let Some((id, _)) = spec.owner {
             // W§8.1 step 9: the first pane starts before step 10 sets the session environment. `-e` sets the id in

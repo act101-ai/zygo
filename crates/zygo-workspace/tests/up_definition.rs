@@ -305,6 +305,9 @@ fn fx(ents: &[(&str, &[u8])]) -> Fx {
         config: Config::default(),
         default_loadout_set: false,
         git: Some(runner),
+        runtime_dir: None,
+        systemd_run: None,
+        proc_dir: None,
     };
     let planned = t.join("planned.json");
     up::testing::hook(store.dir(), "before_undo", Some(Box::new(move || fs::copy(&state, &planned).map(|_| ()).map_err(|e| e.to_string()))));

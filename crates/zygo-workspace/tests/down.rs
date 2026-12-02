@@ -582,6 +582,9 @@ fn live() -> Live {
         config: Config::default(),
         default_loadout_set: false,
         git: None,
+        runtime_dir: None,
+        systemd_run: None,
+        proc_dir: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = up::testing::run_with(&o, &mut out, &mut err);
@@ -711,6 +714,9 @@ fn refusals_change_nothing() {
             config: Config::default(),
             default_loadout_set: false,
             git: None,
+            runtime_dir: None,
+            systemd_run: None,
+            proc_dir: None,
         };
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = up::testing::run_with(&u, &mut out, &mut err);

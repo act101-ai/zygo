@@ -216,6 +216,9 @@ fn opts(t: &Path, tmux: &Path) -> UpOpts {
         config: Config::default(),
         default_loadout_set: false,
         git: None,
+        runtime_dir: None,
+        systemd_run: None,
+        proc_dir: None,
     };
     assert_temp(&o.paths, t);
     o
