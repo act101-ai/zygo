@@ -184,3 +184,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PS-2 review L5: `style::frontmatter` (`crates/zygo-plugins/src/style.rs:48`) does not remove quotes around a key; `"name": Fancy` gives zygo the file-name style name, not `Fancy`; PS-3 selection by name then does not match.
 - PS-2 (D89 R3-R6): the forced check is now wider than PS§5 states (no closing `---` tests every line; a quoted key with `\` is forced; only `false` with at most one pair of quotes is not forced); PS§5 text for the spec owner.
 - PS-2: revert proofs RP1 and RP3 of the plan did not fail on the first run (RP3 changed a read-only list, not the write filter); a plan's revert proof must change the code that writes the output under test.
+- SL-18 (D90 R8): `docs/specs/2026-11-21-statusline-hud-design.md:47` says OpenCode "meets A-9"; after SL-18 the OpenCode A-9 cell is partial (A-9.10 not met); for FM-32.
