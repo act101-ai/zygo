@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| HC-1 | `tools/list` golden files for each client and each session kind (18 files), with the session kind helper | — | DONE | judgment | P5-29; #340, a424e0f6; Acceptance 3 passed, 0 failed |
 | HC-2 | Claude Code hook wiring golden files: member, work units off, not lead, with the launch kind helper | — | DONE | judgment | P5-29; #342, f74577ae; Acceptance 70 passed, 0 failed, 2 ignored |
 | HC-3 | Golden files of the embedded plugin files | — | DONE | judgment | P5-29; #343, f2061e51; Acceptance 3 passed, 0 failed |
 | HC-4 | Golden files of the verb list: `zygo help` and `zygo --help` | — | DONE | judgment | P5-29; #344, a55c53fa; Acceptance 4 passed, 0 failed |
@@ -301,11 +300,11 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | EN-4 | A direct member in the hooks: Stop block in each phase, item 8 tails for each client, HUD phase | NP-1, EN-2 | DONE | implementation | P5-40; #361, 280d08e8; Acceptance 15 passed |
 | WS-2 | Loadout line: `zygo up` names the loadout and its source on stderr | WS-1, EN-7 | DONE | implementation | P5-42; #365, cf25680e; Acceptance 0 failed, 16 loadout_line_ tests |
 | HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | DONE | judgment | P5-15; #364, c930e776; Acceptance 31 passed, 0 failed |
-| UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | IN-PROGRESS | judgment | P5-31; .worktrees/phase5/UP-1; phase-5--UP-1 |
+| UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | DONE | judgment | P5-31; #367, 9c6ad82b; Acceptance update_state 14 passed, update 20 passed, 0 failed |
 | UP-5 | Premise PU1: Claude Code under a zygo launch announces its own updates; its release source | EN-2 | IN-PROGRESS | implementation | P5-32; .worktrees/phase5/UP-5; phase-5--UP-5 |
 | FM-8 | The hook table `TABLE` is checked with `table_faults` | HC-6 | DONE | mechanical | P5-16; #366, 5a514773; Acceptance all pass, 0 failed |
 | NP-2 | The choice at delivery in `deliver_from`: never both navigation plugins, choice lines A and B at launch and in `zygo plugins list`, the `PATH` parameter of `delivered_in`; base-spec §15.2, §15.3, §15.9, O11, item 40a; `docs/install.md`, `README.md` | LQ-2 | IN-PROGRESS | judgment | P5-44; .worktrees/phase5/NP-2; phase-5--NP-2 |
-| WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | TODO | judgment | P5-43 |
+| WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | IN-PROGRESS | judgment | P5-43; .worktrees/phase5/WS-4; phase-5--WS-4 |
 
 ## Log
 

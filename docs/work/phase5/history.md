@@ -10,6 +10,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | EN-1 | Enlistment base: `Store::live_direct`, the sweep as a function, the tests of E§11 steps 1 to 3 | — | DONE | implementation | P5-40; #339, f98131ed; Acceptance 3, 23 and 4 `enlist_` tests passed, 0 failed |
 | WS-1 | Pane line: `zygo ws run` says that the pane is now a shell of a workspace | — | DONE | implementation | P5-42; #338, dfb7e487; `cargo test -p zygo --locked` 0 failed, 6 `pane_line_` tests |
 | WS-3 | Premises PW18 and PW19: measurement of a tmux server started through `systemd-run`, and its record | — | DONE | implementation | P5-43; #341, bb25f50d; PW18 verified (`fixtures/tmux/pw18.txt`), PW19 not run; `sh scripts/accept/WS-3.sh` exit 0 |
+| HC-1 | `tools/list` golden files for each client and each session kind (18 files), with the session kind helper | — | DONE | judgment | P5-29; #340, a424e0f6; Acceptance 3 passed, 0 failed |
 
 ## Log
 
