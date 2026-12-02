@@ -113,7 +113,9 @@ fn cli_opts(
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     op5()?;
     if ctx.save || args.iter().any(|a| a != "--now") {
-        return Err(UsageError(format!("usage: /zygo:down {}", zygo_core::verbs::DOWN_SLASH_ARGS)).into());
+        // The slash arguments of the `down` row (FM§6.7, D37).
+        let hint = zygo_core::verbs::spec("down").slash_args.expect("the `down` row has slash arguments");
+        return Err(UsageError(format!("usage: /zygo:down {hint}")).into());
     }
     let now = args.iter().any(|a| a == "--now");
     let zygo = std::env::current_exe().map_err(|e| anyhow!(exe_error(&e)))?;

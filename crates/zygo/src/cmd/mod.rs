@@ -502,11 +502,11 @@ fn verb_tokens(raw: Vec<String>) -> (bool, Vec<String>) {
     (save, args)
 }
 
-/// Runs a verb: `args` are the raw tokens after the verb, split by `verb_tokens` (not for `decision`).
+/// Runs a verb: `args` are the raw tokens after the verb, split by `verb_tokens` unless the verb has `raw_args`.
 fn run_verb(name: &str, raw: Vec<String>, slash: bool) -> anyhow::Result<String> {
     let verb = VERBS.iter().find(|v| v.spec.name == name).ok_or_else(|| anyhow::anyhow!("unknown verb `{name}`; try help"))?;
-    // D§10.1: the `decision` reply carries `<args>` as given, so its tokens are not split.
-    let (save, args) = if name == "decision" { (false, raw) } else { verb_tokens(raw) };
+    // FM§6.7: a verb with `raw_args` (`decision`, D§10.1) gets its tokens as given, with no `--save` parse.
+    let (save, args) = if verb.spec.raw_args { (false, raw) } else { verb_tokens(raw) };
     let ctx = VerbCtx { slash, save, session_dir: SessionDir::from_env(), paths: Paths::from_env() };
     (verb.handler)(&ctx, &args)
 }

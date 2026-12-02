@@ -16,11 +16,6 @@ use zygo_core::verbs::VERB_SPECS;
 /// The wait for the verb; the hook itself ends within 5 s (§17.1).
 pub const HOOK_DEADLINE: Duration = Duration::from_millis(4500);
 
-/// Verbs whose slow slash form does not send the user to the shell: `down` and `workspace`, whose shell form can name
-/// another workspace than the slash form (OP11; decision 2026-11-23), and `lead-edit`, whose shell form is refused
-/// (lead quick-edit design L§6.11).
-const NO_SHELL_FORM: [&str; 3] = ["down", "workspace", "lead-edit"];
-
 static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/zygo:([a-z][a-z0-9-]*)(?:\s+(.*))?$").expect("valid regex"));
 
 /// `zygo hook prompt` (§17.1, W§9.1 `UserPromptSubmit` row): `run_with` with `dispatch` and `deadline`. The `zygo`
@@ -142,6 +137,10 @@ pub fn run_with(input: &HookInput, dispatch: Option<SlashDispatch>, deadline: Du
     } else {
         ("help".to_string(), String::new())
     };
+    // A verb whose timeout reply names no shell command (FM§6.7 `shell_fallback`): `down` and `workspace`, whose shell
+    // form can name another workspace than the slash form (OP11; decision 2026-11-23), and `lead-edit`, whose shell
+    // form is refused (lead quick-edit design L§6.11).
+    let shell_fallback = VERB_SPECS.iter().find(|s| s.name == verb).is_none_or(|s| s.shell_fallback);
     let (tx, rx) = mpsc::channel();
     let (v, a) = (verb.clone(), args.clone());
     let until = start.checked_add(deadline);
@@ -159,7 +158,7 @@ pub fn run_with(input: &HookInput, dispatch: Option<SlashDispatch>, deadline: Du
         Ok(Ok(reply)) => reply,
         Ok(Err(e)) => zygo_config::display::error_text(&e),
         Err(RecvTimeoutError::Timeout) if verb == "lead-edit" => format!("{verb} did not finish within the hook bound; type it again"),
-        Err(RecvTimeoutError::Timeout) if NO_SHELL_FORM.contains(&verb.as_str()) => format!(
+        Err(RecvTimeoutError::Timeout) if !shell_fallback => format!(
             "{verb} did not finish within the hook bound and may still complete; do not run zygo {verb} in a shell, where it can name another workspace"
         ),
         Err(RecvTimeoutError::Timeout) if args.is_empty() => format!("run in your shell: zygo {verb}"),

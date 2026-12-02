@@ -300,7 +300,7 @@ pub struct VerbSpec {
     pub scope: Scope,
     pub slash_args: Option<&'static str>,    // the argument hint of the slash form, when it differs (down, mail)
     pub slash_body: Option<&'static str>,    // the body of the command file, when it differs (down, mail)
-    pub shell_fallback: bool,                // false: the timeout reply names no shell command (down, workspace)
+    pub shell_fallback: bool,                // false: the timeout reply names no shell command (down, workspace, lead-edit; D37)
     pub raw_args: bool,                      // true: the arguments go to the handler with no --save parse (decision)
 }
 ```
