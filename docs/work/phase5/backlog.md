@@ -165,3 +165,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-10: `docs/conformance/opencode.toml` A-19.4 cites the live check OC-THROW, run on OpenCode 1.18.16; check again on 2.x (OC-11).
 - OC-10 review round 1: the A-1.3 reason in `docs/conformance/opencode.toml` lost the clause "remote wellknown merges earlier (8.7)" to fit 300 characters; the `met` grade for the later config layers now has no stated reason for the remote layer. Option: add it back in a shorter form.
 - SL-17 (D77 p): `crates/zygo/tests/definition_hooks.rs:910-926` lists the `zygo hook` calls of the OpenCode plugin and lacks the new `work --event status` call of SL-17; the test still passes. Option: add the call and run h3.
+- OC-11 (D75 p): `scripts/premises/live.sh:62-67` `agent_ver` takes the first word of the version line, so `opencode v2.4.3` gives `opencode` and `pinned_agents` exits 1 (`:89-90`); OC-11 works around it in `live-opencode.sh` only.
