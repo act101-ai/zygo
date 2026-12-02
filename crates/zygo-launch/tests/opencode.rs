@@ -955,7 +955,7 @@ fn oc2_config_user_disables_are_not_copied() {
     std::fs::create_dir_all(fx.root.join("repo/.opencode/opencode.jsonc")).unwrap(); // unreadable: a directory
     put(&fx, "repo/sub/opencode.jsonc", r#"{"disabled_providers":["c"]}"#);
     put(&fx, "home/.opencode/opencode.json", r#"{"disabled_providers":["d","c"]}"#);
-    assert_eq!(oc().preflight(&c), Ok(()));
+    assert_eq!(oc().preflight(&c), Err(Preflight { file: fx.root.join("home/.config/opencode/opencode.jsonc"), key: "disabled_providers".into() }));
     let (_, cfg) = built(&c);
     assert_eq!(cfg, plain);
 }
@@ -2194,7 +2194,7 @@ fn preflight_names_the_file_and_key() {
 
 /// H1, V§6.2.1: with user files that set `disabled_providers`, zygo copies no user disables (the inline config has no
 /// `disabled_providers` key) and writes the two `policies` rules. The preflight for a `disabled_providers` that names
-/// `zygo` is added by OC-3.
+/// `zygo` is `oc2_preflight_provider_disable_v1`.
 #[test]
 fn inline_config_keeps_the_user_disables_without_zygo() {
     let fx = fx();
@@ -2219,7 +2219,7 @@ fn preflight_accepts_what_zygo_does_not_set() {
     ok("repo/opencode.json", r#"{"agent":{"mine":{"model":"a/b"}}}"#);
     ok("repo/opencode.json", r#"{"permission":{"edit":"allow"}}"#);
     ok("repo/opencode.json", r#"{"provider":{"other":{}}}"#);
-    ok("repo/.opencode/opencode.json", r#"{"disabled_providers":["openai","zygo"]}"#); // zygo sets no `disabled_providers` (V§6.2.1)
+    ok("repo/.opencode/opencode.json", r#"{"disabled_providers":["openai"]}"#); // a disable without `zygo` (V§6.2.3 rule 6 refuses one with `zygo`)
     ok("repo/opencode.json", "{ not json");
     ok("opencode.json", r#"{"model":"a/b"}"#);
     ok("repo/opencode.json", r#"{"agent":{"zygo-ro":{"permission":{"edit":"allow"}}}}"#);
@@ -2231,6 +2231,318 @@ fn preflight_accepts_what_zygo_does_not_set() {
             .insert("ro".into(), CustomRole { model: "claude-sonnet-5-5".into(), description: "d".into(), prompt: "p".into(), writes: false });
     });
     assert_eq!(oc().preflight(&c), Err(Preflight { file: fx.root.join("repo/opencode.json"), key: "agent.zygo-ro.permission.edit".into() }));
+}
+
+// ---- OC-3: the preflight of V§6.2.3 (V-D7; PV1, PV2, PV7; V§13 items 3 and 3a) ----
+
+/// The system config root of the OC-3 tests: a folder in the test root, so these tests do not read the host's system
+/// config.
+fn sys(fx: &Fx) -> PathBuf {
+    fx.root.join("sys")
+}
+
+/// Each rule of V§6.2.3 in the V1 shape and in the native shape: the name, the project file (below `<root>/repo`), its
+/// text, the key the preflight gives.
+const RULES: [(&str, &str, &str, &str); 14] = [
+    ("provider_zygo_v1", ".opencode/opencode.json", r#"{"provider":{"zygo":{}}}"#, "provider.zygo"),
+    ("provider_zygo_native", ".opencode/opencode.json", r#"{"providers":{"zygo":{"package":"x"}}}"#, "providers.zygo"),
+    ("main_model_v1", ".opencode/opencode.json", r#"{"provider":{"other":{}},"model":"a/b"}"#, "model"),
+    ("main_model_native", ".opencode/opencode.json", r#"{"providers":{"other":{}},"model":"a/b"}"#, "model"),
+    ("small_model_v1", ".opencode/opencode.json", r#"{"small_model":"a/b"}"#, "small_model"),
+    ("small_model_native", ".opencode/opencode.json", r#"{"agents":{"title":{"model":"a/b"}}}"#, "agents.title.model"),
+    ("agent_model_v1", "opencode.jsonc", "// c\n{\"agent\":{\"zygo-code\":{\"model\":\"a/b\",},},}", "agent.zygo-code.model"),
+    ("agent_model_native", "opencode.jsonc", "// c\n{\"agents\":{\"zygo-code\":{\"model\":\"a/b\",},},}", "agents.zygo-code.model"),
+    ("agent_edit_rule_v1", "opencode.jsonc", r#"{"agent":{"zygo-review":{"permission":{"edit":"allow"}}}}"#, "agent.zygo-review.permission.edit"),
+    (
+        "agent_edit_rule_native",
+        "opencode.jsonc",
+        r#"{"agents":{"zygo-review":{"permissions":[{"action":"edit","resource":"*","effect":"allow"}]}}}"#,
+        "agents.zygo-review.permissions",
+    ),
+    ("provider_disable_v1", ".opencode/opencode.json", r#"{"disabled_providers":["openai","zygo"]}"#, "disabled_providers"),
+    (
+        "provider_disable_native",
+        ".opencode/opencode.json",
+        r#"{"policies":[{"action":"provider.use","resource":"zygo","effect":"deny"}]}"#,
+        "policies",
+    ),
+    ("allow_list_without_zygo_v1", ".opencode/opencode.json", r#"{"enabled_providers":["other"]}"#, "enabled_providers"),
+    (
+        "allow_list_without_zygo_native",
+        ".opencode/opencode.json",
+        r#"{"policies":[{"action":"provider.use","resource":"*","effect":"deny"}]}"#,
+        "policies",
+    ),
+];
+
+/// The row `name` of `RULES`.
+fn rule(name: &str) -> (&'static str, &'static str, &'static str) {
+    let (_, rel, text, key) = RULES.into_iter().find(|r| r.0 == name).expect("a row of RULES");
+    (rel, text, key)
+}
+
+/// `text` in `rel` (below `<root>`) gives `Err(Preflight)` with that file and `key`, for a launch in `<root>/repo/sub`
+/// that `f` changes.
+fn refused_with(rel: &str, text: &str, key: &str, f: impl FnOnce(&mut LaunchCtx)) {
+    let fx = fx();
+    put(&fx, rel, text);
+    let c = pf_ctx(&fx, &[], f);
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: fx.root.join(rel), key: key.into() }), "{rel} {text}");
+}
+
+/// The row `name` of `RULES`, in its project file, is refused with its key.
+fn refused_rule(name: &str) {
+    let (rel, text, key) = rule(name);
+    refused_with(&format!("repo/{rel}"), text, key, |_| {});
+}
+
+/// `text` in `rel` (below `<root>`) passes the preflight, for a launch in `<root>/repo/sub` that `f` changes.
+fn passes_with(rel: &str, text: &str, f: impl FnOnce(&mut LaunchCtx)) {
+    let fx = fx();
+    put(&fx, rel, text);
+    let c = pf_ctx(&fx, &[], f);
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Ok(()), "{rel} {text}");
+}
+
+#[test]
+fn oc2_preflight_provider_zygo_v1() {
+    refused_rule("provider_zygo_v1");
+}
+
+#[test]
+fn oc2_preflight_provider_zygo_native() {
+    refused_rule("provider_zygo_native");
+}
+
+#[test]
+fn oc2_preflight_main_model_v1() {
+    refused_rule("main_model_v1");
+}
+
+#[test]
+fn oc2_preflight_main_model_native() {
+    refused_rule("main_model_native");
+}
+
+/// D43 (D-b): OpenCode 2.4.3 reads the V1 `agent` as `agents`, so a V1 `agent.title.model` sets the title model that
+/// zygo writes; it is refused as the V1 form of rule 3. `title` is not a name of `AgentNames` (D39).
+#[test]
+fn oc2_preflight_small_model_v1() {
+    refused_rule("small_model_v1");
+    refused_with("repo/opencode.json", r#"{"agent":{"title":{"model":"a/b"}}}"#, "agent.title.model", |_| {});
+}
+
+/// Rule 3 in the native shape does not depend on the role that `title` gets.
+#[test]
+fn oc2_preflight_small_model_native() {
+    refused_rule("small_model_native");
+    let (rel, text, key) = rule("small_model_native");
+    let rel = format!("repo/{rel}");
+    refused_with(&rel, text, key, quick_on);
+    refused_with(&rel, text, key, |c| drop(c.config.roles.remove("read")));
+}
+
+#[test]
+fn oc2_preflight_agent_model_v1() {
+    refused_rule("agent_model_v1");
+}
+
+/// The model of an agent that zygo does not write passes.
+#[test]
+fn oc2_preflight_agent_model_native() {
+    refused_rule("agent_model_native");
+    passes_with("repo/opencode.jsonc", r#"{"agents":{"mine":{"model":"a/b"}}}"#, |_| {});
+}
+
+#[test]
+fn oc2_preflight_agent_edit_rule_v1() {
+    refused_rule("agent_edit_rule_v1");
+}
+
+/// An edit rule of an agent without zygo's deny rule (a role that writes) passes.
+#[test]
+fn oc2_preflight_agent_edit_rule_native() {
+    refused_rule("agent_edit_rule_native");
+    passes_with("repo/opencode.jsonc", r#"{"agents":{"zygo-code":{"permissions":[{"action":"edit","resource":"*","effect":"allow"}]}}}"#, |_| {});
+}
+
+#[test]
+fn oc2_preflight_provider_disable_v1() {
+    refused_rule("provider_disable_v1");
+}
+
+#[test]
+fn oc2_preflight_provider_disable_native() {
+    refused_rule("provider_disable_native");
+}
+
+#[test]
+fn oc2_preflight_allow_list_without_zygo_v1() {
+    refused_rule("allow_list_without_zygo_v1");
+}
+
+/// D43 (D-c): a deny rule for `*` is refused whatever other rules the file has.
+#[test]
+fn oc2_preflight_allow_list_without_zygo_native() {
+    refused_rule("allow_list_without_zygo_native");
+    refused_with(
+        "home/.config/opencode/opencode.json",
+        r#"{"policies":[{"action":"provider.use","resource":"*","effect":"deny"},{"action":"provider.use","resource":"zygo","effect":"allow"}]}"#,
+        "policies",
+        |_| {},
+    );
+}
+
+/// V§13 item 3: a file with none of the keys passes; so do no file and a file that cannot be parsed.
+#[test]
+fn oc2_preflight_a_file_with_none_of_the_keys_passes() {
+    let native = r#"{
+        "$schema": "https://opencode.ai/config.json",
+        "default_agent": "mine",
+        "providers": {"other": {"package": "x"}},
+        "agents": {"mine": {"model": "a/b"}, "zygo-code": {"permissions": [{"action": "edit", "resource": "*", "effect": "allow"}]}},
+        "permissions": [{"action": "edit", "resource": "*", "effect": "allow"}],
+        "policies": [{"action": "provider.use", "resource": "openai", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}],
+        "mcp": {"servers": {"mine": {"type": "local", "command": ["x"]}}},
+        "commands": {"mine": {"template": "t"}}
+    }"#;
+    let v1 = r#"{
+        "$schema": "https://opencode.ai/config.json",
+        "default_agent": "mine",
+        "provider": {"other": {}},
+        "agent": {"mine": {"model": "a/b"}, "zygo-code": {"permission": {"edit": "allow"}}},
+        "permission": {"edit": "allow"},
+        "enabled_providers": ["zygo", "other"],
+        "disabled_providers": ["openai"],
+        "command": {"mine": {"template": "t"}}
+    }"#;
+    let fx = fx();
+    let c = pf_ctx(&fx, &[], |_| {});
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Ok(()));
+    put(&fx, "repo/.opencode/opencode.json", native);
+    put(&fx, "home/.config/opencode/opencode.jsonc", v1);
+    put(&fx, "repo/opencode.json", r#"{ not json "model":"a/b""#);
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Ok(()));
+}
+
+/// V§6.2.3 item 2 (PV1 `holds`, D43 D-d): the user's own `OPENCODE_CONFIG_DIR` folder; a relative value is joined to
+/// the launch folder; an empty value names no folder.
+#[test]
+fn oc2_preflight_reads_the_users_opencode_config_dir() {
+    let fx = fx();
+    put(&fx, "ocdir/opencode.jsonc", r#"{"model":"a/b"}"#);
+    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG_DIR", fx.root.join("ocdir"))], |_| {});
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: fx.root.join("ocdir/opencode.jsonc"), key: "model".into() }));
+    let (_, text, key) = rule("allow_list_without_zygo_native");
+    put(&fx, "repo/sub/ocdir2/opencode.json", text);
+    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG_DIR", PathBuf::from("ocdir2"))], |_| {});
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: fx.root.join("repo/sub/ocdir2/opencode.json"), key: key.into() }));
+    let c = pf_ctx(&crate::fx(), &[("OPENCODE_CONFIG_DIR", PathBuf::new())], |_| {});
+    assert_eq!(oc().preflight_in(&c, Path::new("/nonexistent-zygo-test-root")), Ok(()));
+}
+
+/// The system config paths of `os` in the PV7 entry of `result.json`.
+fn pv7_paths(os: &str) -> Vec<String> {
+    let r = fixture_v2("result.json");
+    let paths = &r["v_premises"]["PV7"]["paths"];
+    paths.get(os).map(|p| p.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect()).unwrap_or_default()
+}
+
+/// `p` (an absolute path of PV7) below the test root `root`.
+fn below(root: &Path, p: &str) -> PathBuf {
+    root.join(p.trim_start_matches('/'))
+}
+
+/// V§6.2.3 item 3 (PV7, D43 D-e, D-h): each system config path of this platform, below a test root, is read; on a
+/// platform with no path, no path of another platform is read. A launch (root `/`) does not read the test root.
+#[test]
+fn oc2_preflight_reads_a_system_config_below_a_test_root() {
+    let paths = pv7_paths(std::env::consts::OS);
+    for p in &paths {
+        let fx = fx();
+        let file = below(&sys(&fx), p);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"model":"a/b"}"#).unwrap();
+        let c = pf_ctx(&fx, &[], |_| {});
+        assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file, key: "model".into() }), "{p}");
+        assert_eq!(oc().preflight(&c), Ok(()), "{p}: the launch root is `/`, not the test root");
+    }
+    if paths.is_empty() {
+        let fx = fx();
+        for os in ["linux", "macos", "windows"] {
+            for p in pv7_paths(os) {
+                let file = below(&sys(&fx), &p);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, r#"{"model":"a/b"}"#).unwrap();
+            }
+        }
+        assert_eq!(oc().preflight_in(&pf_ctx(&fx, &[], |_| {}), &sys(&fx)), Ok(()));
+    }
+}
+
+/// V§13 item 3a: the preflight agrees with the PV1, PV2 and PV7 entries of `result.json` (OC-1). An absent entry
+/// fails this test.
+#[test]
+fn oc2_preflight_agrees_with_the_premise_record() {
+    let r = fixture_v2("result.json");
+    let vp = &r["v_premises"];
+    for id in ["PV1", "PV2", "PV7"] {
+        assert!(vp.get(id).is_some(), "the entry {id} is absent from result.json (OC-1)");
+    }
+    // PV1: the user's own OPENCODE_CONFIG_DIR folder is read only when the branch is `holds`
+    let fx = fx();
+    put(&fx, "ocdir/opencode.json", r#"{"model":"a/b"}"#);
+    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG_DIR", fx.root.join("ocdir"))], |_| {});
+    let got = oc().preflight_in(&c, &sys(&fx));
+    match vp["PV1"]["branch"].as_str() {
+        Some("holds") => assert_eq!(got, Err(Preflight { file: fx.root.join("ocdir/opencode.json"), key: "model".into() })),
+        b => assert_eq!(got, Ok(()), "PV1 branch {b:?}"),
+    }
+    // PV2: each case in its shape and its place
+    let cases = vp["PV2"]["cases"].as_object().expect("PV2 cases");
+    for (case, form, place) in [
+        ("v1-project", "allow_list_without_zygo_v1", "repo/.opencode/opencode.json"),
+        ("v1-user", "allow_list_without_zygo_v1", "home/.config/opencode/opencode.json"),
+        ("native-project", "allow_list_without_zygo_native", "repo/.opencode/opencode.json"),
+        ("native-user", "allow_list_without_zygo_native", "home/.config/opencode/opencode.json"),
+    ] {
+        let (_, text, key) = rule(form);
+        match cases.get(case).and_then(Value::as_str) {
+            Some("zygo-disabled" | "not-run") => refused_with(place, text, key, |_| {}),
+            Some("zygo-enabled") => passes_with(place, text, |_| {}),
+            other => panic!("PV2 case {case}: {other:?}"),
+        }
+    }
+    // PV7: each path of this platform below a test root
+    let fx = crate::fx();
+    let paths = pv7_paths(std::env::consts::OS);
+    let c = pf_ctx(&fx, &[], |_| {});
+    for p in &paths {
+        let file = below(&sys(&fx), p);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"small_model":"a/b"}"#).unwrap();
+        assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: file.clone(), key: "small_model".into() }), "{p}");
+        std::fs::remove_file(&file).unwrap();
+    }
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Ok(()));
+}
+
+/// V§13 item 3: each rule stops the launch with exit 2 and the line, and the child does not start. The launch has no
+/// `HOME`, so only the project file is read. D43 (D-f): the system root of a launch is `/`, so this test (as the older
+/// tests that call `preflight` or launch) reads the host's system config; a host with `/etc/opencode/opencode.json`
+/// that sets a key of V§6.2.3 fails it. The CI runners have no such file.
+#[test]
+fn oc2_preflight_each_rule_stops_the_launch_with_exit_2_and_the_line() {
+    for (name, _, text, key) in RULES {
+        let l = launch_fx();
+        let file = l.fx.root.join("work/.opencode/opencode.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        let (code, err) = launch(&l, &[]);
+        assert_eq!(code, 2, "{name}: {err}");
+        assert!(err.contains(&format!("zygo: {}: sets {key}; zygo cannot launch with it", file.display())), "{name}: {err}");
+        assert!(!l.out.join("env.json").exists(), "{name}");
+    }
 }
 
 // ---- Task 6: the launcher end to end ----

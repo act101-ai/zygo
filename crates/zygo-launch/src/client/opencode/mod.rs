@@ -46,6 +46,22 @@ impl OpenCode {
     }
 }
 
+impl OpenCode {
+    /// The preflight (§8.7, V§6.2.3) with the system config paths below `system_root`. A launch gives `/`
+    /// (`AgentAdapter::preflight`); only a test gives another root (D43, D-a).
+    #[doc(hidden)]
+    pub fn preflight_in(&self, ctx: &LaunchCtx, system_root: &Path) -> Result<(), Preflight> {
+        let names = agent_names(ctx);
+        for file in config_files(ctx, system_root) {
+            let Some(v) = read_json(&file) else { continue };
+            if let Some(key) = conflict(&v, &names) {
+                return Err(Preflight { file, key });
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Default for OpenCode {
     fn default() -> Self {
         OpenCode::new(std::env::current_exe().unwrap_or_default())
@@ -548,14 +564,7 @@ impl AgentAdapter for OpenCode {
         })
     }
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
-        let names = agent_names(ctx);
-        for file in config_files(ctx) {
-            let Some(v) = read_json(&file) else { continue };
-            if let Some(key) = conflict(&v, &names) {
-                return Err(Preflight { file, key });
-            }
-        }
-        Ok(())
+        self.preflight_in(ctx, Path::new("/"))
     }
     fn has_session_arg(&self, args: &[String]) -> bool {
         zygo_workspace::args::has_session_arg(this_client(), args)
@@ -644,12 +653,15 @@ fn user_dir(ctx: &LaunchCtx) -> Option<PathBuf> {
     env_path(ctx, "XDG_CONFIG_HOME").or_else(|| home(ctx).map(|h| h.join(".config"))).map(|c| c.join("opencode"))
 }
 
-/// The OpenCode JSON config files merged before the inline config (OpenCode 1.18.16 `config/config.ts:258-260`,
-/// `:401-410`, `:416-429`, `config/paths.ts` `directories()`): the global folder's `config.json`, `opencode.json` and
-/// `opencode.jsonc`; the `OPENCODE_CONFIG` file; in every directory from `cwd` up to the first one with a `.git`
-/// entry, `opencode.json(c)` and `.opencode/opencode.json(c)`; `~/.opencode/opencode.json(c)`. Not the launch
-/// environment's `OPENCODE_CONFIG_DIR`: zygo replaces it with its own folder (`build`).
-fn config_files(ctx: &LaunchCtx) -> Vec<PathBuf> {
+/// The OpenCode JSON config files that the preflight reads, a lower layer first (V§6.2.3):
+/// 1. the files merged before the inline config (OpenCode 1.18.16 `config/config.ts:258-260`, `:401-410`, `:416-429`,
+///    `config/paths.ts` `directories()`): the global folder's `config.json`, `opencode.json` and `opencode.jsonc`; the
+///    `OPENCODE_CONFIG` file; in every directory from `cwd` up to the first one with a `.git` entry, `opencode.json(c)`
+///    and `.opencode/opencode.json(c)`; `~/.opencode/opencode.json(c)`;
+/// 2. PV1 `holds`: `opencode.json(c)` in the folder of the launch environment's `OPENCODE_CONFIG_DIR` (a relative value
+///    is joined to `cwd`);
+/// 3. PV7: the system config files of this platform, below `system_root` (`/` in a launch).
+fn config_files(ctx: &LaunchCtx, system_root: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> =
         user_dir(ctx).into_iter().flat_map(|d| ["config.json", "opencode.json", "opencode.jsonc"].map(|f| d.join(f))).collect();
     files.extend(env_path(ctx, "OPENCODE_CONFIG").map(|f| ctx.cwd.join(f)));
@@ -661,7 +673,24 @@ fn config_files(ctx: &LaunchCtx) -> Vec<PathBuf> {
         files.extend(["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"].map(|f| dir.join(f)));
     }
     files.extend(home(ctx).into_iter().flat_map(|h| ["opencode.json", "opencode.jsonc"].map(|f| h.join(".opencode").join(f))));
+    let dir = env_path(ctx, "OPENCODE_CONFIG_DIR").map(|d| ctx.cwd.join(d));
+    files.extend(dir.into_iter().flat_map(|d| ["opencode.json", "opencode.jsonc"].map(|f| d.join(f))));
+    files.extend(system_files(system_root, std::env::consts::OS));
     files
+}
+
+/// PV7 (`fixtures/opencode-v2/result.json`, OpenCode 2.4.3): the system config paths of each platform. Windows: no path
+/// is confirmed. A platform not in the table has none (D43, D-h). The managed config is not measured on any platform,
+/// so none is read (D43, D-e).
+const SYSTEM_CONFIG: [(&str, &[&str]); 3] = [
+    ("linux", &["/etc/opencode/opencode.json", "/etc/opencode/opencode.jsonc"]),
+    ("macos", &["/Library/Application Support/opencode/opencode.json", "/Library/Application Support/opencode/opencode.jsonc"]),
+    ("windows", &[]),
+];
+
+/// The system config files of the platform `os` (`std::env::consts::OS`), below `system_root`.
+fn system_files(system_root: &Path, os: &str) -> Vec<PathBuf> {
+    SYSTEM_CONFIG.iter().filter(|(o, _)| *o == os).flat_map(|(_, l)| l.iter()).map(|p| system_root.join(p.trim_start_matches('/'))).collect()
 }
 
 /// `file` as JSONC; `None` when it cannot be read or parsed (the preflight skips it).
@@ -669,23 +698,70 @@ fn read_json(file: &Path) -> Option<Value> {
     serde_json::from_str(&strip_jsonc(&std::fs::read_to_string(file).ok()?)).ok()
 }
 
-/// The first key of `v` that zygo sets (§8.7 preflight).
+/// The value at `path` (object keys) in `v`.
+fn at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    path.iter().try_fold(v, |v, k| v.get(*k))
+}
+
+/// The objects of the array `v[key]`.
+fn rules<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    v.get(key).and_then(Value::as_array).into_iter().flatten()
+}
+
+/// `true` when the rule `r` has `action`, `effect` and `resource` with these values.
+fn rule_is(r: &Value, action: &str, effect: &str, resource: &str) -> bool {
+    r.get("action") == Some(&json!(action)) && r.get("effect") == Some(&json!(effect)) && r.get("resource") == Some(&json!(resource))
+}
+
+/// The first key of `v` that zygo sets or that disables `zygo` (§8.7 preflight; V§6.2.3, V-D7, PV2), each rule in the
+/// V1 shape and then in the native shape; the result is the key as the file has it. A `policies` deny rule for `*` or
+/// `zygo` is refused whatever other rules the file has; a glob resource is not refused (D43, D-c).
 fn conflict(v: &Value, names: &AgentNames) -> Option<String> {
-    if v.pointer("/provider/zygo").is_some() {
-        return Some("provider.zygo".into());
+    // 1 to 3: the provider `zygo`, the main model, the small model (V1 `agent.title.model` too: D43, D-b)
+    let fixed: [(&[&str], &str); 6] = [
+        (&["provider", "zygo"], "provider.zygo"),
+        (&["providers", "zygo"], "providers.zygo"),
+        (&["model"], "model"),
+        (&["small_model"], "small_model"),
+        (&["agent", "title", "model"], "agent.title.model"),
+        (&["agents", "title", "model"], "agents.title.model"),
+    ];
+    if let Some((_, key)) = fixed.iter().find(|(p, _)| at(v, p).is_some()) {
+        return Some((*key).into());
     }
-    for k in ["model", "small_model"] {
-        if v.get(k).is_some() {
-            return Some(k.into());
+    // 4: the model of an agent zygo writes
+    for n in &names.all {
+        for a in ["agent", "agents"] {
+            if at(v, &[a, n, "model"]).is_some() {
+                return Some(format!("{a}.{n}.model"));
+            }
         }
     }
-    let agent = |n: &String, tail: &str| v.pointer(&format!("/agent/{n}{tail}")).is_some();
-    names
-        .all
-        .iter()
-        .find(|n| agent(n, "/model"))
-        .map(|n| format!("agent.{n}.model"))
-        .or_else(|| names.edit_deny.iter().find(|n| agent(n, "/permission/edit")).map(|n| format!("agent.{n}.permission.edit")))
+    // 5: the edit rule of an agent with zygo's deny rule
+    for n in &names.edit_deny {
+        if at(v, &["agent", n, "permission", "edit"]).is_some() {
+            return Some(format!("agent.{n}.permission.edit"));
+        }
+        let native = at(v, &["agents", n]).map(|a| rules(a, "permissions").any(|r| r.get("action") == Some(&json!("edit"))));
+        if native == Some(true) {
+            return Some(format!("agents.{n}.permissions"));
+        }
+    }
+    // 6: a disable of `zygo` by name (V-D7)
+    if rules(v, "disabled_providers").any(|p| p == "zygo") {
+        return Some("disabled_providers".into());
+    }
+    if rules(v, "policies").any(|r| rule_is(r, "provider.use", "deny", "zygo")) {
+        return Some("policies".into());
+    }
+    // 7: an allow list without `zygo` (PV2 `fails`)
+    if v.get("enabled_providers").and_then(Value::as_array).is_some_and(|l| !l.iter().any(|p| p == "zygo")) {
+        return Some("enabled_providers".into());
+    }
+    if rules(v, "policies").any(|r| rule_is(r, "provider.use", "deny", "*")) {
+        return Some("policies".into());
+    }
+    None
 }
 
 /// `text` without `//` and `/* */` comments and trailing commas, both outside strings.
@@ -738,6 +814,24 @@ fn strip_jsonc(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PV7, D43 (D-e, D-h): the system config paths of each platform are those of `result.json`; a root moves them; a
+    /// platform not in the record has none.
+    #[test]
+    fn oc2_preflight_system_paths_match_pv7_for_each_platform() {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/opencode-v2/result.json");
+        let r: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+        for os in ["linux", "macos", "windows"] {
+            let want: Vec<&str> = r["v_premises"]["PV7"]["paths"][os].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect();
+            let got: Vec<&str> = SYSTEM_CONFIG.iter().find(|(o, _)| *o == os).map(|(_, l)| l.to_vec()).unwrap_or_default();
+            assert_eq!(got, want, "{os}");
+        }
+        assert_eq!(SYSTEM_CONFIG.len(), 3);
+        let r = Path::new("/r");
+        assert_eq!(system_files(r, "linux"), vec![r.join("etc/opencode/opencode.json"), r.join("etc/opencode/opencode.jsonc")]);
+        assert_eq!(system_files(r, "freebsd"), Vec::<PathBuf>::new());
+        assert_eq!(system_files(r, "windows"), Vec::<PathBuf>::new());
+    }
 
     #[cfg(windows)]
     #[test]

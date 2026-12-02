@@ -827,3 +827,25 @@ fn oc2_premise_check_refuses_a_record_that_is_false_to_its_evidence() {
     refused(&holds, &|r| r["PV8"]["setup_at"] = "first-prompt".into(), "PV8 holds with first-prompt");
     refused(&defaults, &|r| r["PV8"]["setup_at"] = "start".into(), "PV8 not-run with start");
 }
+
+/// N34, D43 (D-g): each key that the OpenCode preflight reads (V§6.2.3) is a property name of the pinned schema; the V1
+/// top-level ones and the native top-level ones are in the schema record of OpenCode 2.
+#[test]
+fn oc2_preflight_keys_are_in_the_pinned_schema() {
+    let schema: Value = serde_json::from_str::<Value>(&fx("opencode/config-schema.json")).unwrap()["schema"].clone();
+    let mut names = BTreeSet::new();
+    prop_names(&schema, &mut names);
+    let v1 = ["provider", "model", "small_model", "agent", "disabled_providers", "enabled_providers"];
+    let native = ["providers", "agents", "policies"];
+    let nested = ["permission", "permissions", "action", "effect", "resource"];
+    for k in v1.iter().chain(&native).chain(&nested) {
+        assert!(names.contains(*k), "the preflight key {k} is not in the pinned schema");
+    }
+    let q7: Value = serde_json::from_str(&fx("opencode-v2/q7-schema.json")).unwrap();
+    for k in v1 {
+        assert_eq!(q7["top-level keys zygo writes today (V1 names) in the schema"][k], true, "V1 {k}");
+    }
+    for k in native {
+        assert_eq!(q7["V2 names in the schema"][k], true, "native {k}");
+    }
+}
