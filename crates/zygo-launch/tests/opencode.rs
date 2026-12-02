@@ -1132,9 +1132,12 @@ fn plugin_text_matches_the_fixtures() {
         "\"subagent\"",
         "\"session.created\"",
         "parentID",
+        "performance.now()",
     ] {
         assert!(TEMPLATE.contains(t), "{t}");
     }
+    // The K2 and K3 windows read the monotonic clock (review L3), which the driver's fake clock replaces.
+    assert!(!TEMPLATE.contains("Date.now"));
 }
 
 #[test]
@@ -1174,7 +1177,8 @@ impl NodeRun {
 /// The recording stub `zygo` of [v2_run]: it appends its arguments to `$V2_OUT/calls.txt` and its stdin to
 /// `$V2_OUT/stdin-<hook>.json(l)`, and answers by `STUB_MODE`: `fail` exits 1; `rgdeny` denies `role-guard` with
 /// `RG`; `gdeny` denies `guard` with `G`; `ok` gives the `trim` view `VIEW`, the `session-start` text `TEXT` plus its
-/// `--event` value, and the `pre-compact` text `KEEP`; each other case gives no output.
+/// `--event` value, and the `pre-compact` text `KEEP`; `hang` does not return (the plugin's call timer ends it); each
+/// other case gives no output.
 #[cfg(unix)]
 const V2_STUB: &str = r##"#!/bin/sh
 d="$V2_OUT"
@@ -1182,6 +1186,7 @@ echo "$*" >> "$d/calls.txt"
 cat > "$d/stdin-$2.json"
 { cat "$d/stdin-$2.json"; echo; } >> "$d/stdin-$2.jsonl"
 if [ "$STUB_MODE" = fail ]; then exit 1; fi
+if [ "$STUB_MODE" = hang ]; then exec sleep 60; fi
 case "$2:$STUB_MODE" in
   role-guard:rgdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"RG"}}' ;;
   guard:gdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"G"}}' ;;
@@ -1194,13 +1199,29 @@ esac
 /// The driver: a stub `@opencode/plugin` package resolves the plugin's import (D49 a), and a stub `ctx` records each
 /// hook and each `ctx.session.synthetic` call and feeds `ctx.event.subscribe()` from the script. The script runs after
 /// `setup` returned, with these helpers: `before(e)` (the thrown reason or `null`), `after(e)` (the event),
-/// `context(e)` and `compaction(e)` (the pushed `system` list), `emit(type, data)`, `wait(ms)`, `calls()`,
+/// `context(e)` and `compaction(e)` (the pushed `system` list), `emit(type, data)`, `advance(ms)`, `until(f)`, `calls()`,
 /// `fixture(key)` (the `first.event` of `fixtures/opencode-v2/plugin-hooks.json`), `tool(name, sessionID, id, input)`,
 /// `ended(e, status, result)` and `probe(sessionID)` (`"top"` when an `edit` call of the session runs `role-guard`,
 /// else `"child"`; it needs `ZYGO_MAIN_ROLE`). The script writes its findings to `res`.
+///
+/// The clock is fake: `performance.now()`, `setTimeout` and `clearTimeout` are the driver's, and only `advance(ms)`
+/// moves the time and runs the timers that are due. So the K2 and K3 windows (`KIND_MS`) and the call timer
+/// (`CALL_MS`) end only when a test says so; no test depends on real time.
 #[cfg(unix)]
 const V2_DRIVER: &str = r##"import { readFileSync, existsSync } from "node:fs";
 import plugin from "./plugin/index.js";
+let clock = 1000;
+const timers = new Map();
+let timerIds = 0;
+Object.defineProperty(globalThis, "performance", { value: { now: () => clock }, configurable: true, writable: true });
+globalThis.setTimeout = (fn, ms = 0, ...args) => {
+  const id = ++timerIds;
+  timers.set(id, { at: clock + ms, fn, args });
+  return id;
+};
+globalThis.clearTimeout = (id) => {
+  timers.delete(id);
+};
 const res = {};
 const synthetic = [];
 const queue = [];
@@ -1246,7 +1267,16 @@ const emit = async (type, data) => {
   wake();
   for (let i = 0; i < 4; i++) await tick();
 };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const advance = async (ms) => {
+  clock += ms;
+  for (const [id, t] of [...timers].sort((a, b) => a[1].at - b[1].at)) {
+    if (t.at <= clock && timers.delete(id)) t.fn(...t.args);
+  }
+  for (let i = 0; i < 4; i++) await tick();
+};
+const until = async (f) => {
+  while (!f()) await tick();
+};
 const calls = () => (existsSync("calls.txt") ? readFileSync("calls.txt", "utf8") : "");
 const HOOKS = JSON.parse(readFileSync(process.env.V2_HOOKS, "utf8"));
 const fixture = (key) => JSON.parse(JSON.stringify(HOOKS[key].first.event));
@@ -1272,17 +1302,6 @@ wake();
 console.log(JSON.stringify({ ...res, setup, synthetic }));
 "##;
 
-/// `text` with the one line `const <name> = <old>;` given the value `value` (D49 b: the driver changes only the two
-/// named constants, and only when the line is found once).
-#[cfg(unix)]
-fn set_const(text: &str, name: &str, value: &str) -> String {
-    let start = format!("const {name} = ");
-    assert_eq!(text.matches(&start).count(), 1, "the plugin's one {name}");
-    let at = text.find(&start).unwrap() + start.len();
-    let end = at + text[at..].find(';').unwrap();
-    format!("{}{value}{}", &text[..at], &text[end..])
-}
-
 /// [v2_run_with] with the recording stub `zygo` ([V2_STUB]); `STUB_MODE=missing` names a `zygo` that does not exist.
 #[cfg(unix)]
 fn v2_run(fx: &Fx, script: &str, env: &[(&str, &str)]) -> NodeRun {
@@ -1298,8 +1317,8 @@ fn v2_run(fx: &Fx, script: &str, env: &[(&str, &str)]) -> NodeRun {
 
 /// Runs the generated plugin with `zygo` as its `zygo` path under node with [V2_DRIVER] and `script`, in a new folder of
 /// `fx`, with `env` added (`ZYGO_WORKSPACE` and `ZYGO_MAIN_ROLE` are unset unless `env` sets them; `STUB_MODE` is `ok`
-/// unless `env` sets it). The plugin's `CALL_MS` becomes [FAIL_SAFE]; `V2_KIND_MS` in `env` sets its `KIND_MS`. A node
-/// that does not start, or that exits with an error, fails the test: no skip.
+/// unless `env` sets it). The plugin text is written as generated; the driver's fake clock ([V2_DRIVER]) runs its
+/// timers. [FAIL_SAFE] bounds the run. A node that does not start, or that exits with an error, fails the test: no skip.
 #[cfg(unix)]
 fn v2_run_with(fx: &Fx, zygo: &Path, script: &str, env: &[(&str, &str)]) -> NodeRun {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1310,11 +1329,7 @@ fn v2_run_with(fx: &Fx, zygo: &Path, script: &str, env: &[(&str, &str)]) -> Node
     std::fs::write(dir.join("package.json"), r#"{"type":"module"}"#).unwrap();
     std::fs::write(pkg.join("package.json"), r#"{"name":"@opencode/plugin","type":"module","main":"index.js"}"#).unwrap();
     std::fs::write(pkg.join("index.js"), "export const Plugin = { define: (d) => d };\n").unwrap();
-    let mut js = set_const(&plugin_js(&ctx(fx, |_| {}), zygo), "CALL_MS", &FAIL_SAFE.as_millis().to_string());
-    if let Some((_, ms)) = env.iter().find(|(k, _)| *k == "V2_KIND_MS") {
-        js = set_const(&js, "KIND_MS", ms);
-    }
-    std::fs::write(dir.join("plugin/index.js"), js).unwrap();
+    std::fs::write(dir.join("plugin/index.js"), plugin_js(&ctx(fx, |_| {}), zygo)).unwrap();
     std::fs::write(dir.join("driver.mjs"), V2_DRIVER.replace("@@SCRIPT@@", script)).unwrap();
     let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2/plugin-hooks.json");
     let mut cmd = std::process::Command::new("node");
@@ -1527,8 +1542,7 @@ res.e = await probe("E");"#,
     assert_eq!([&r.result["b"], &r.result["d"], &r.result["e"]], [&json!("child"), &json!("top"), &json!("top")]);
 }
 
-/// K2: a call leaves `pending` when the window ends (`KIND_MS`, set short; the wait only makes more time pass, so a
-/// slow machine cannot make the test fail).
+/// K2: a call leaves `pending` when the 10 s window (`KIND_MS`) ends, and not before (fake clock).
 #[cfg(unix)]
 #[test]
 fn oc2_plugin_k2_call_ends_after_the_window() {
@@ -1536,11 +1550,13 @@ fn oc2_plugin_k2_call_ends_after_the_window() {
     let r = v2_run(
         &fx,
         r#"await before(tool("subagent", "T", "s1", {}));
-await wait(300);
+await advance(9999);
+res.a = await probe("A");
+await advance(1);
 res.b = await probe("B");"#,
-        &[LEAD, ("V2_KIND_MS", "200")],
+        &[LEAD],
     );
-    assert_eq!(r.result["b"], "top");
+    assert_eq!((&r.result["a"], &r.result["b"]), (&json!("child"), &json!("top")));
 }
 
 /// K3: the kind of a first sight is kept (here a `context` hook while `pending` is not empty), also after `pending`
@@ -1562,7 +1578,8 @@ res.d = await probe("D");"#,
     assert_eq!((&r.result["c"], &r.result["d"]), (&json!("child"), &json!("top")));
 }
 
-/// K3, item 16a: a K3 child with no `session.created` event becomes a top session when the window ends.
+/// K3, item 16a: a K3 child with no `session.created` event becomes a top session when the 10 s window ends, and not
+/// before (fake clock).
 #[cfg(unix)]
 #[test]
 fn oc2_plugin_k3_child_becomes_top_after_the_window() {
@@ -1571,11 +1588,36 @@ fn oc2_plugin_k3_child_becomes_top_after_the_window() {
         &fx,
         r#"await before(tool("subagent", "T", "s1", {}));
 res.first = await probe("C");
-await wait(300);
+await advance(9999);
+res.mid = await probe("C");
+await advance(1);
 res.later = await probe("C");"#,
-        &[LEAD, ("V2_KIND_MS", "200")],
+        &[LEAD],
     );
-    assert_eq!((&r.result["first"], &r.result["later"]), (&json!("child"), &json!("top")));
+    let v = &r.result;
+    assert_eq!([&v["first"], &v["mid"], &v["later"]], [&json!("child"), &json!("child"), &json!("top")]);
+}
+
+/// V§6.4.2, review M3: a `zygo` that does not return. The call timer (`CALL_MS`, 10 s on the fake clock) kills it and
+/// the call gives the empty string: no throw; the hook ends only when the timer runs.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_run_gives_empty_when_zygo_does_not_return() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"res.order = [];
+const p = before(tool("shell", "T", "c1", { command: "ls" })).then((t) => (res.order.push("settled"), t));
+await until(() => calls().includes("hook guard"));
+await advance(9999);
+res.order.push("advance 9999");
+await advance(1);
+res.threw = await p;"#,
+        &[LEAD, ("STUB_MODE", "hang")],
+    );
+    assert_eq!(r.result["order"], json!(["advance 9999", "settled"]));
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.calls(), [GUARD]);
 }
 
 /// K3: the `session.created` event replaces a K3 kind, in both directions.

@@ -450,6 +450,8 @@ This row has no premise that is not confirmed: Claude Code gives `agent_id`, `cw
 | LQ2 | The `execute.before` hook can know, before the first edit call of a subagent, that the call is a subagent's and not the lead's. Result (OC-5, PV4 `holds`): yes, by the session kind K1 to K3 of OpenCode 2 design V§6.4.3; the child's `session.created` event comes before its first `execute.before` (`fixtures/opencode-v2/v-premises/pv4-order.txt`). |
 | LQ3 | The names and the argument keys of each tool that `permission.edit` covers. Result (OC-5, PV3 `fails`): the tools are `edit` and `write`; the tool schema has `path`, `oldString`, `newString`, `replaceAll` and `content`, and the hook input has `filePath` (`fixtures/opencode-v2/v-premises/pv3-tools.json`); `normalize` maps each of these keys. |
 
+Note (OC-5, review L5): on OpenCode 2 `role-guard` fails open. When the `role-guard` call fails or does not return in the plugin's 10 s timer, the plugin gets an empty reply and the lead's edit goes on to `guard` (main spec §8.7, C6). This is a change from the 1.x launch, where `permission.edit = "deny"` refused each edit of the lead.
+
 ## 13. Risks
 
 - **The lead edits files outside a repository with no limit**, the user's home directory included, when the permission mode of the client allows the edit. Accepted **(operator)**: the guard is not a safety barrier, and zygo adds no second barrier.

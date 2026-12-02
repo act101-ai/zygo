@@ -59,8 +59,8 @@ export default Plugin.define({
 
     // Session kind (V§6.4.3). `kinds`: the final K1 kind of each session with a `session.created` event. `seen`: the
     // K3 kind of a session first seen in a hook, with the time of that sight. `pending`: the `event.id` of each open
-    // `subagent` call (K2), oldest first, with the time it entered in `entered`. The windows end by time stamps that
-    // are read here; the plugin starts no timer for them.
+    // `subagent` call (K2), oldest first, with the time it entered in `entered`. The windows end by time stamps of the
+    // monotonic clock `performance.now()` that are read here; the plugin starts no timer for them.
     const kinds = new Map();
     const seen = new Map();
     const pending = new Set();
@@ -70,7 +70,7 @@ export default Plugin.define({
       entered.delete(id);
     };
     const prune = () => {
-      const now = Date.now();
+      const now = performance.now();
       for (const id of pending) if (now - entered.get(id) >= KIND_MS) leave(id);
     };
     // The kind of a session ("top" or "child"); the first call for a session with no K1 kind records its K3 kind.
@@ -79,12 +79,12 @@ export default Plugin.define({
       if (k1) return k1;
       const s = seen.get(sessionID);
       if (s) {
-        if (s.kind === "child" && Date.now() - s.at >= KIND_MS) s.kind = "top";
+        if (s.kind === "child" && performance.now() - s.at >= KIND_MS) s.kind = "top";
         return s.kind;
       }
       prune();
       const k3 = pending.size > 0 ? "child" : "top";
-      seen.set(sessionID, { kind: k3, at: Date.now() });
+      seen.set(sessionID, { kind: k3, at: performance.now() });
       return k3;
     };
     // Each hook with a `sessionID` records the first sight of the session (K3).
@@ -136,7 +136,7 @@ export default Plugin.define({
       // Step 5: no step threw (K2).
       if (event.tool === "subagent" && isId(event.id)) {
         pending.add(event.id);
-        entered.set(event.id, Date.now());
+        entered.set(event.id, performance.now());
       }
     });
 
