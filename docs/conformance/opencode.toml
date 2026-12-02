@@ -412,7 +412,7 @@ evidence = ["test:crates/zygo-launch/tests/premise.rs::opencode_inline_config_ke
 [[grade]]
 criterion = "A-22.1"
 status = "met"
-evidence = ["test:crates/zygo/tests/update.rs::update_line_a_newer_latest_gives_the_line", "test:crates/zygo-launch/tests/launcher.rs::exit_update_line_text"]
+evidence = ["test:crates/zygo/tests/update.rs::update_line_a_newer_latest_gives_the_line", "test:crates/zygo/src/cmd/status.rs::update_line_zygo_status_prints_it_when_pending", "test:crates/zygo-launch/tests/launcher.rs::exit_update_line_text"]
 
 [[grade]]
 criterion = "A-22.2"

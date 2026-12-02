@@ -680,12 +680,12 @@ impl Launcher {
             }
         }
         drop(guard);
-        // K§6.5.5, D52 (d): the exit line is the last line, after `finish`; the state is read at exit. The signal
-        // handling is still installed here (`_signals` drops at the end), so `received` is read from it directly.
+        // K§6.5.5, D52 (d): the exit line comes after `finish` (the caller can print its own lines after it); the state
+        // is read at exit, and only when the gate is open. The signal handling is still installed here (`_signals`
+        // drops at the end), so `received` is read from it directly.
         let (spawned, received) = (marks.spawned.get(), signals::received());
-        if let Some(l) =
-            exit_notice(stderr_is_tty(&opts), spawned, received, &read_zygo(&opts.paths.cache_dir), env!("CARGO_PKG_VERSION"), opts.newer)
-        {
+        let state = || read_zygo(&opts.paths.cache_dir);
+        if let Some(l) = exit_notice(stderr_is_tty(&opts), spawned, received, state, env!("CARGO_PKG_VERSION"), opts.newer) {
             out.line(&l);
         }
         code
@@ -1238,13 +1238,21 @@ pub fn exit_update_line(state: &Zygo, running: &str, newer: &dyn Fn(&str, &str) 
 }
 
 /// The gate of the exit line (D52 (d)): only after a spawn, on a terminal, with a compare, and when the launcher did not
-/// receive SIGTERM or SIGHUP (no terminal is left to read it).
-fn exit_notice(tty: bool, spawned: bool, received: bool, state: &Zygo, running: &str, newer: Option<fn(&str, &str) -> bool>) -> Option<String> {
+/// receive SIGTERM or SIGHUP (no terminal is left to read it). `state` reads the update state; it is called only when
+/// each other condition holds, so a launch that prints no line reads no file.
+fn exit_notice(
+    tty: bool,
+    spawned: bool,
+    received: bool,
+    state: impl FnOnce() -> Zygo,
+    running: &str,
+    newer: Option<fn(&str, &str) -> bool>,
+) -> Option<String> {
     let newer = newer?;
     if !tty || !spawned || received {
         return None;
     }
-    exit_update_line(state, running, &newer)
+    exit_update_line(&state(), running, &newer)
 }
 
 /// The launch lines go to a terminal (D52 (f)): the test buffer is one only when `stderr_tty` says so.
@@ -1277,12 +1285,37 @@ mod tests {
         let pending = Zygo { checked_at: Some(1), latest: Some("9.9.9".into()), skip: None };
         let yes: Option<fn(&str, &str) -> bool> = Some(|_, _| true);
         let line = "zygo 9.9.9 is available (you have 1.0.0); run zygo update";
-        assert_eq!(exit_notice(true, true, false, &pending, "1.0.0", yes).as_deref(), Some(line), "tty, spawned");
-        assert_eq!(exit_notice(false, true, false, &pending, "1.0.0", yes), None, "not a tty");
-        assert_eq!(exit_notice(true, false, false, &pending, "1.0.0", yes), None, "no spawn");
-        assert_eq!(exit_notice(true, true, true, &pending, "1.0.0", yes), None, "SIGTERM or SIGHUP received");
-        assert_eq!(exit_notice(true, true, false, &pending, "1.0.0", None), None, "no compare");
-        assert_eq!(exit_notice(true, true, false, &Zygo::default(), "1.0.0", yes), None, "nothing pending");
+        let state = || pending.clone();
+        assert_eq!(exit_notice(true, true, false, state, "1.0.0", yes).as_deref(), Some(line), "tty, spawned");
+        assert_eq!(exit_notice(false, true, false, state, "1.0.0", yes), None, "not a tty");
+        assert_eq!(exit_notice(true, false, false, state, "1.0.0", yes), None, "no spawn");
+        assert_eq!(exit_notice(true, true, true, state, "1.0.0", yes), None, "SIGTERM or SIGHUP received");
+        assert_eq!(exit_notice(true, true, false, state, "1.0.0", None), None, "no compare");
+        assert_eq!(exit_notice(true, true, false, Zygo::default, "1.0.0", yes), None, "nothing pending");
+    }
+
+    #[test] // UP-4 review M1: a closed gate reads no update state (a FIFO at `update.json` would block the exit)
+    fn exit_update_line_state_not_read_when_the_gate_is_closed() {
+        use super::exit_notice;
+        use std::cell::Cell;
+        use zygo_core::update_state::Zygo;
+        let yes: Option<fn(&str, &str) -> bool> = Some(|_, _| true);
+        let reads = Cell::new(0);
+        let state = || {
+            reads.set(reads.get() + 1);
+            Zygo { checked_at: Some(1), latest: Some("9.9.9".into()), skip: None }
+        };
+        for (tty, spawned, received, newer, why) in [
+            (false, true, false, yes, "not a tty"),
+            (true, false, false, yes, "no spawn"),
+            (true, true, true, yes, "SIGTERM or SIGHUP received"),
+            (true, true, false, None, "no compare"),
+        ] {
+            assert_eq!(exit_notice(tty, spawned, received, state, "1.0.0", newer), None, "{why}");
+            assert_eq!(reads.get(), 0, "{why}: the state was read");
+        }
+        assert!(exit_notice(true, true, false, state, "1.0.0", yes).is_some(), "an open gate");
+        assert_eq!(reads.get(), 1, "an open gate reads the state once");
     }
 
     #[test]
