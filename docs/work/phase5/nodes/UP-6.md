@@ -28,3 +28,6 @@ No entry: the run gave `not run`, so no fixture is written (plan §6).
 | T3 `cargo test --locked -p zygo-config --test builtin minimum_agent_versions_match_premises` | 1 passed, 12 filtered out | 7.1 s (compile 7.1 s) | 0.00 s |
 | T4 `cargo test --locked -p zygo-hooks --test shaping_hook equals_the_premise_row` | 2 passed, 28 filtered out | 21.4 s (compile 20.9 s) | 0.50 s (both) |
 | T5 `cargo test --locked -p zygo-workspace --test slice_premise pw18_record_is_in_the_premises_document` | 1 passed, 9 filtered out | 4.6 s (compile 4.5 s) | 0.00 s |
+| RP1 `run-all.sh` copies with stubs (`run-PU1.sh` stub exits 4): loop body reverted / fixed | reverted: exit 4, 14 lines (PU2 skipped); fixed: exit 4, 15 lines | 0.03 s each | — |
+| RP2 `run-PU2.sh --verdict` on the V3 folder: control branch dropped / restored | reverted: exit 0, `pu2: verified` (wrong); restored: exit 4, `PU2 not run: mixed result: upd.invalid is also in control-1 (the control did not suppress it)` | 0.03 s each | — |
+| RP3 `run-PU2.sh --verdict` on the V6 folder: pin comparison dropped / restored | reverted: `release_source: https://registry.npmjs.org/opencode-ai/latest version`; restored: `npm_result: the version is below the pin 2.4.3`, `release_source: none` | 0.03 s each | — |
