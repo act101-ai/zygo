@@ -120,3 +120,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - UP-2 review L3 (2026-12-01): no test asserts that `member::launch` reaches `update_check::spawn` on the v1, member and `ws run` paths; add a test-hooks seam.
 - FM-11 review L1 (2026-12-01): `verbs::PLAIN` holds `name`, `args`, `summary` and `scope`, so a row `VerbSpec { name: "x", ..PLAIN }` compiles with an empty summary; put only the four slash fields in the default.
 - FM-11 review L3 (2026-12-01): no `verbspec_` test guards the prompt hook against a new verb-name list; check `verb_names_in` of `run_with` and allow only `lead-edit` and `help`.
+- FM-27 review L3 (2026-12-01): the `trimtoggle_` source test sees only the `.results` field-access form; a destructuring read (`let Overrides { results, .. } = ov;`) passes it.
+- OC-2 plan D-c (2026-12-01, for OC-10): the OC-2 schema test reads `fixtures/opencode/config-schema.json`; when OC-10 deletes `fixtures/opencode/`, move this file and its reader.
