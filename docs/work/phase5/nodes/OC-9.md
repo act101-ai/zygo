@@ -55,6 +55,16 @@ Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARG
 
 Test time: about 2 minutes in total (builds included, warm-up build excluded). No single test over 10 s.
 
+### Review round 1 (L1, L3, L4)
+
+| Id | Command | Result | Wall time | Longest single test |
+|---|---|---|---|---|
+| fmt | `cargo fmt --all --check` (a check) | exit 0 | 3.4 s | — |
+| RR1 | `cargo test -p zygo-launch --locked --test stub_launch oc2_` | 7 passed, 20 filtered out | 9.9 s | whole filter 4.62 s |
+| RR1 proof | the stub reports no version (`""`) in `oc2_version_2_0_0_and_2_4_3_start` only; `cargo test -p zygo-launch --locked --test stub_launch oc2_version_2_0_0_and_2_4_3_start` | FAILED as expected: header `Null`, want `"2.0.0"`; restored with `git checkout`, `git diff` empty | 1.4 s | 0.19 s |
+| E run 1 | `sh scripts/check-test-edits.sh 3904acec677be34c06e5ddf096ebca9b5878163a docs/work/phase5/nodes/OC-9.md` (on commit `2a94a6b0`) | one offence: the `stub_launch.rs` literals entry missed 6 new keys; exit status not kept (a pipe hid it) | 4.1 s | — |
+| E run 2 | the same, after the entry was copied from the printed line (commit `bbce2139`) | `ok (391 units)`, exit 0 | 4.2 s | — |
+
 ## Test logic edits
 
 - renamed crates/zygo-launch/tests/stub_launch.rs::opencode_2_is_refused_before_any_session_file -> oc2_version_1_19_6_is_refused_before_any_session_file — acceptance item 17: OpenCode 1.19.6 is refused before any session file; 2.x is no longer refused (V§6.5)
