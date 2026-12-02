@@ -49,3 +49,4 @@ Golden check: `git diff --exit-code 11f3ae46c892196e2c07fdc01e55a585c4a01027 -- 
 
 Format: `cargo fmt --all --check` → exit 1 (the import order of `statusline_settings.rs`, one `json!` line of `statusline_render.rs`); both lines were fixed by hand, as the check printed them (no literal changed). `cargo fmt --all` was not run.
 
+Test-edit check: `sh scripts/check-test-edits.sh 11f3ae46c892196e2c07fdc01e55a585c4a01027 docs/work/phase5/nodes/SL-6.md` → exit 0, `check-test-edits: ok (393 units)`, 8.8 s wall. One run.
