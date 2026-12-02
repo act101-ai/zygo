@@ -14,6 +14,7 @@ use zygo_config::keys::default_store;
 use zygo_config::profile::{requested, select, valid_name, validate, Profile};
 use zygo_config::repo_def::{check_default, check_pinned, is_workspace_approved_in, short, GitRunner, Pin, PinnedUse, SystemGit, Use};
 use zygo_config::{load, LoadContext, Merged};
+use zygo_core::module::{Module, Toggle, ViewUse};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
@@ -755,10 +756,9 @@ impl Session<'_> {
         // A user `--settings` does not change the member (AU59): its settings are merged into zygo's file (§8.5 Flags).
         // The member is none after a `NotMember` callback (AU34).
         let member = opts.member.clone();
-        // The base stays although every field is named today: a later field then needs no change here
-        // until the launcher sets it (statusline HUD design H§17 note 1).
-        #[allow(clippy::needless_update)]
-        let view = SessionView {
+        // The base gives the module toggle copies, which the loop below sets from the registry (FM§6.3), and a later
+        // field until the launcher sets it (statusline HUD design H§17 note 1).
+        let mut view = SessionView {
             session: self.grant.session.clone(),
             agent: adapter.agent(),
             main_role: c.main_role.clone(),
@@ -770,10 +770,6 @@ impl Session<'_> {
             work_item: self.work.as_ref().map(|w| WorkItemView { unit: w.unit(), title: w.title.clone() }),
             legend,
             disabled_roles: self.profile.as_ref().map(|p| p.disabled.clone()).unwrap_or_default(),
-            work_units: c.features.work_units,
-            results: c.features.results,
-            compact_tool: c.features.compact_tool,
-            mail: c.features.mail,
             navigation,
             navigation_plugin: delivery.navigation_plugin.map(String::from),
             trim_threshold_bytes: c.results.trim_threshold_bytes,
@@ -789,6 +785,15 @@ impl Session<'_> {
             agent_version: known_version(&self.agent_version),
             ..Default::default()
         };
+        // The view holds a copy of each module toggle whose `view` is not `No` (FM§6.3).
+        for m in Module::ALL {
+            if let Toggle::Key(k) = m.spec().toggle
+                && k.view != ViewUse::No
+                && let Some(on) = c.features.toggle(k.key)
+            {
+                view.set_toggle(k.key, on);
+            }
+        }
         if let Err(e) = view.save(sd) {
             out.line(&format!("zygo: cannot write the session view: {e}"));
             return signals::or_stopped(1);
