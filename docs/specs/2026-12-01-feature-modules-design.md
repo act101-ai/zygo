@@ -271,14 +271,14 @@ Rules:
 4. A test in `zygo-launch` calls `table_faults` with the declared hook names and the distinct hook names of `WIRING` and `OWN_KEY`. Thus a new hook fails the test until the adapter wires it or names it as not called (rule 5).
 5. An adapter has a list `NOT_CALLED: &[(&str, &str)]` (hook name, reason) for a hook that the client cannot call. For Claude Code it is empty.
 
-**The wiring of OpenCode.** The V2 plugin of P5-35 is one static file with one substitution, and its conditions run in the plugin from the environment (today: `crates/zygo-launch/src/client/opencode/mod.rs:24`, `:487-495`; V§6.4.1). Its text is in the no-change set (FM-C5). P5-16 does not generate it and does not change it. The adapter gets two lists, which state what the plugin does:
+**The wiring of OpenCode.** The V2 plugin of P5-35 is one static file with one substitution, and its conditions run in the plugin from the environment (today: `crates/zygo-launch/src/client/opencode/mod.rs:26` (`PLUGIN`), `:585` (the substitution); V§6.4.1). Its text is in the no-change set (FM-C5). P5-16 does not generate it and does not change it. The adapter gets two lists, which state what the plugin does:
 
 - `CALLED`: the hooks that the plugin runs. By V§6.4.4 to V§6.4.7 these are `workspace`, `role-guard`, `guard`, `trim`, `work`, `session-start` and `pre-compact`.
-- `NOT_CALLED`: `token`, `statusline` and `prompt`, each with its reason (the client has no key helper hook, no status surface and no prompt hook).
+- `NOT_CALLED`: `token`, `statusline` and `prompt`, each with its reason (the client has no key helper hook, no status surface; for `prompt`: OpenCode gets no `/zygo:<verb>` commands, only the `zygo-cli` skill (base spec §15.5); the plugin's prompt hook point gives the session id only, for the mail line and `ws("prompt")`, and never sends the prompt text to `zygo hook prompt`; `crates/zygo-launch/src/client/opencode/mod.rs:45`). *(changed 2026-12-02, FM-32, D58 f of FM-10.)*
 
 A test calls `table_faults` with the declared hook names and the names of the two lists, and it finds a call of each `CALLED` hook in the plugin text. The lists follow the plugin: when the plugin of P5-35 differs from the list above, the row writes the lists from the plugin.
 
-The plugin runs `work` and `trim` at each tool call with no check of a toggle; the handler decides (`crates/zygo-launch/src/client/opencode/opencode-plugin.js:189-193`). That stays. A gate of the launch in the plugin would change what a session override does on OpenCode.
+The plugin runs `work` and `trim` at each tool call with no check of a toggle; the handler decides (`crates/zygo-launch/src/client/opencode/opencode-plugin.js:281` (`trim`), `:287` (`work`)). That stays. A gate of the launch in the plugin would change what a session override does on OpenCode.
 
 **The client adapter trait** does not change. The tables are private to each adapter.
 
@@ -765,3 +765,4 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 - 2026-12-01: first text.
 - 2026-12-01, after the one audit (11 findings, each confirmed against the code): the two closures of `build_with` keep the toggle rule alone, and the four tool functions keep their checks (FM-D18); `VERB_SPECS` and `VERBS` stay, tied by position, with the side lists in `VerbSpec` (FM-D9); the slash capability is A-23; the two `view.mail` reads stay; the type of `now`; `mcp_tool` is added by P5-16 or the boundary check; `with_overrides` does not change; acceptance items 4, 5, 8, 11, 16 to 18 and 33; the visibility of the module `tmux`; the roadmap text of P5-28.
 - 2026-12-01 (lead): FM§6.8 gets the field `text_for` of `Sentence`, because of NP§6.3 (`docs/specs/2026-12-01-navigation-plugin-choice-design.md`): the sentence `nav` names the navigation plugin of the session. `text` stays a constant with the act-lite wording, and the report of HC§6.9 reads `text`. The work graph puts the navigation row (NP-1) before the sentence row (FM-14).
+- 2026-12-02 (FM-32, phase 5 D58 f, D96): FM§6.6 states the OpenCode reason for `prompt` as FM-10 built it (`NOT_CALLED`, `crates/zygo-launch/src/client/opencode/mod.rs:45`), and its line references name the code of the branch. FM§12 does not change.
