@@ -272,8 +272,31 @@ fn tool_call_rows_without_a_session_id_write_no_row() {
         let out = replies(&both(&tools, &req(Some(1), Some("compact"), json!({})), &c));
         assert_eq!(out[0]["result"]["content"][0]["text"], "ok");
     }
-    assert_eq!(file_bytes(&db), before);
+    let after = file_bytes(&db);
+    assert!(after == before, "the database files changed: {} bytes before, {} after", before.len(), after.len());
     assert_eq!(rows(&db), Vec::<Row>::new());
+}
+
+/// D87 (f): the store is kept across calls. After the first row, the folder of the database is renamed and a new
+/// database is made at the old path. The kept connection writes the second row to the renamed database; a writer that
+/// opens for each call would write it to the new one. Unix only: Windows does not rename a folder with open files.
+#[cfg(unix)]
+#[test]
+fn tool_call_rows_keep_the_store_across_calls() {
+    let t = tempfile::tempdir().unwrap();
+    let (dir, old) = (t.path().join("d"), t.path().join("d-old"));
+    std::fs::create_dir(&dir).unwrap();
+    let db = dir.join("usage.db");
+    drop(zygo_usage::Store::open(&db).unwrap());
+    let tools: Vec<Box<dyn Tool>> = vec![Box::new(Named("compact"))];
+    let c = calls(&db, Some(SESSION));
+    both(&tools, &req(Some(1), Some("compact"), json!({})), &c);
+    std::fs::rename(&dir, &old).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    drop(zygo_usage::Store::open(&db).unwrap());
+    both(&tools, &req(Some(2), Some("compact"), json!({})), &c);
+    assert_eq!(rows(&db), Vec::<Row>::new());
+    assert_eq!(rows(&old.join("usage.db")), [row("compact_tool", "compact", 1), row("compact_tool", "compact", 1)]);
 }
 
 #[test]
@@ -388,6 +411,9 @@ fn tool_call_rows_failed_writes_print_no_message() {
     assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
     assert!(stdout.contains("test result: ok. 1 passed"), "{stdout}");
     assert_eq!(stderr, "");
+    // Only libtest lines: a failed write prints nothing on stdout either.
+    assert!(!stdout.contains("tool call"), "{stdout}");
+    assert!(stdout.lines().all(|l| l.is_empty() || l.starts_with("running ") || l.starts_with("test ")), "{stdout}");
 }
 
 /// Child half of `tool_call_rows_failed_writes_print_no_message`: the busy, no-table, not-a-database and missing cases.

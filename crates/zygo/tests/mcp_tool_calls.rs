@@ -47,6 +47,16 @@ fn run_mcp(home: &Path, session_dir: Option<&Path>) -> (Option<i32>, String, Str
     (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
 }
 
+/// The stdout of one run is exactly the two replies of `INPUT` (ids 1 and 2), each a JSON-RPC line; no other line.
+fn assert_replies(out: &str) {
+    assert!(out.ends_with('\n'), "{out:?}");
+    let lines: Vec<serde_json::Value> =
+        out.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("not a JSON-RPC line ({e}): {l:?}"))).collect();
+    assert_eq!(lines.iter().map(|l| l["id"].clone()).collect::<Vec<_>>(), [1, 2], "{out}");
+    assert!(lines.iter().all(|l| l["jsonrpc"] == "2.0"), "{out}");
+    assert_eq!(lines[1]["result"]["content"][0]["text"], "compaction requested", "{out}");
+}
+
 type Row = (i64, String, String, String, i64, i64); // ts, session, module, tool, ok, latency_ms
 
 fn rows(db: &Path) -> Vec<Row> {
@@ -70,7 +80,7 @@ fn mcp_writes_one_row_in_the_home_usage_db_and_none_without_a_session() {
     let (code, out, err) = run_mcp(home, Some(&sd.root));
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(err, "");
-    assert!(out.contains("compaction requested"), "{out}");
+    assert_replies(&out);
     let r = rows(&db);
     assert_eq!(r.len(), 1, "{r:?}");
     assert_eq!((&r[0].1[..], &r[0].2[..], &r[0].3[..], r[0].4), ("S-bin", "compact_tool", "compact", 1));
@@ -79,6 +89,7 @@ fn mcp_writes_one_row_in_the_home_usage_db_and_none_without_a_session() {
 
     let (code, out, err) = run_mcp(home, None);
     assert_eq!(code, Some(0), "{err}");
-    assert!(out.contains("compaction requested"), "{out}");
+    assert_eq!(err, "");
+    assert_replies(&out);
     assert_eq!(rows(&db).len(), 1);
 }
