@@ -1,4 +1,4 @@
-//! The module data registry (host contract design HC§6.2): the ids, toggles and declarations of the eight descriptors
+//! The module data registry (host contract design HC§6.2): the ids, toggles and declarations of the nine descriptors
 //! against the tables of rules 2 and 4, the order lists against the declarations, and the faults of `spec_faults`
 //! (rule 5).
 
@@ -66,7 +66,7 @@ fn hook(name: &str) -> HookDecl {
 #[test]
 fn module_ids_toggles_and_flags_match_rule_2() {
     // HC§6.2 rule 2: (id, (key, default, profile, view, session)).
-    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 8] = [
+    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 9] = [
         ("base", None),
         ("results", Some(("results", true, true, ViewUse::Replaces, true))),
         ("work_units", Some(("work_units", true, true, ViewUse::Replaces, true))),
@@ -75,8 +75,9 @@ fn module_ids_toggles_and_flags_match_rule_2() {
         ("mail", Some(("mail", true, false, ViewUse::Both, false))),
         ("statusline", None),
         ("workspace", None),
+        ("lead_edit", None),
     ];
-    assert_eq!(Module::COUNT, 8);
+    assert_eq!(Module::COUNT, 9);
     assert_eq!(Module::ALL.map(|m| m.as_str()), table.map(|(id, _)| id));
     for (id, row) in table {
         let want = match row {
@@ -112,44 +113,30 @@ fn module_view_use_matches_a_session_view_field() {
 
 #[test]
 fn module_id_text_debug_and_parse() {
-    let ids = ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "workspace"];
+    let ids = ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "workspace", "lead_edit"];
     assert_eq!(Module::ALL.map(|m| m.to_string()), ids);
     assert_eq!(
         Module::ALL.map(|m| format!("{m:?}")),
-        ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline", "Workspace"]
+        ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline", "Workspace", "LeadEdit"]
     );
     for (i, id) in ids.iter().enumerate() {
         assert!(id.parse::<Module>().unwrap() == Module::ALL[i], "{id}");
     }
     assert_eq!(
         "x".parse::<Module>().unwrap_err().to_string(),
-        "unknown module `x` (base, results, work_units, compact_tool, workspace_tool, mail, statusline or workspace)"
+        "unknown module `x` (base, results, work_units, compact_tool, workspace_tool, mail, statusline, workspace or lead_edit)"
     );
 }
 
 #[test]
 fn module_declarations_match_rule_4() {
     // HC§6.2 rule 4: (id, tools, hooks, verbs).
-    let table: [(&str, &[&str], &[&str], &[&str]); 8] = [
+    let table: [(&str, &[&str], &[&str], &[&str]); 9] = [
         (
             "base",
             &[],
-            &["token", "session-start", "role-guard", "prompt", "pre-compact", "guard"],
-            &[
-                "help",
-                "status",
-                "usage",
-                "compact",
-                "redaction",
-                "guards",
-                "work",
-                "plan",
-                "plugins",
-                "marketplace",
-                "profile",
-                "decision",
-                "lead-edit",
-            ],
+            &["token", "session-start", "prompt", "pre-compact", "guard"],
+            &["help", "status", "usage", "compact", "redaction", "guards", "work", "plan", "plugins", "marketplace", "profile", "decision"],
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
         ("work_units", &["work_begin", "work_verdict", "plan_status"], &["work"], &["units"]),
@@ -158,6 +145,7 @@ fn module_declarations_match_rule_4() {
         ("mail", &["mail_send", "mail_read", "mail_list"], &[], &["mail"]),
         ("statusline", &[], &["statusline"], &["statusline"]),
         ("workspace", &[], &["workspace"], &["down", "ls", "workspace"]),
+        ("lead_edit", &[], &["role-guard"], &["lead-edit"]),
     ];
     for (id, tools, hooks, verbs) in table {
         let s = m(id).spec();
@@ -288,7 +276,7 @@ fn module_declared_and_owner() {
             "mail_list",
         ]
     );
-    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "workspace"]));
+    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "workspace", "role-guard"]));
     assert!(owner(Contribution::Verb, "units") == Some(m("work_units")));
     assert!(owner(Contribution::Hook, "units").is_none());
     assert!(owner(Contribution::Tool, "nothing").is_none());
@@ -372,6 +360,37 @@ fn module_workspace_owns_its_row() {
         assert!(o == m("workspace"), "gate_of owner of {kind:?} {name}");
         assert_gate(&format!("{kind:?} {name}"), *g, true, &[], Listed::WhenActive);
     }
+}
+
+#[test] // FM§6.1 the row `lead_edit`, FM§6.10 the row `lead`, FM§13 item 32: the module `lead_edit` holds its row, and `base` holds none of it
+fn module_lead_edit_owns_its_row() {
+    let (s, base) = (m("lead_edit").spec(), m("base").spec());
+    assert_eq!(s.toggle, Toggle::Always, "lead_edit cannot be turned off (FM§6.3)");
+    // P5-41 is done: the verb is in the row (FM§6.1 note on a row that is not built).
+    let row: [(Contribution, &[&str]); 9] = [
+        (Contribution::Tool, &[]),
+        (Contribution::Hook, &["role-guard"]),
+        (Contribution::Verb, &["lead-edit"]),
+        (Contribution::Segment, &[]),
+        (Contribution::Sentence, &[]),
+        (Contribution::DoctorCheck, &[]),
+        (Contribution::ConfigCheck, &["limits-lead-edit"]),
+        (Contribution::Guard, &["lead"]),
+        (Contribution::Metric, &[]),
+    ];
+    for (kind, want) in row {
+        assert_eq!(kind_names(s, kind), want, "{kind:?} of lead_edit");
+        for name in want {
+            assert!(owner(kind, name) == Some(m("lead_edit")), "owner of {kind:?} {name}");
+            assert!(!kind_names(base, kind).contains(name), "base holds {kind:?} {name}");
+        }
+    }
+    // HC§6.2 rule 4, FM§6.10: the hook and the guard keep `Need::Lead`; the verb keeps A-23 (FM§6.14).
+    assert_gate("hook role-guard", gate("lead_edit", "hook", "role-guard"), true, &[Need::Lead], Listed::WhenActive);
+    let (o, g) = gate_of(Contribution::Guard, "lead").unwrap();
+    assert!(o == m("lead_edit"), "gate_of owner of guard lead");
+    assert_gate("guard lead", *g, true, &[Need::Lead], Listed::WhenActive);
+    assert_eq!(s.verbs.iter().map(|v| v.capability).collect::<Vec<_>>(), ["A-23"], "capability of verb lead-edit");
 }
 
 #[test]

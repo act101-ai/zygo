@@ -200,7 +200,7 @@ fn decl_sentences_owner_gate_and_capability_match_the_tables() {
 #[test]
 fn decl_guards_owner_gate_and_capability_match_the_tables() {
     use Need::*;
-    // FM§6.10, FM§6.14, with `lead` in `base` (HC§6.2): (name, owner, needs, also, capability).
+    // FM§6.10, FM§6.14: (name, owner, needs, also, capability).
     let units: &[&str] = &["work_units"];
     let table: [(&str, &str, &[Need], &[&str], &str); 10] = [
         ("redaction", "base", &[], &[], "A-19"),
@@ -212,7 +212,7 @@ fn decl_guards_owner_gate_and_capability_match_the_tables() {
         ("claims", "work_units", &[], &[], "A-19"),
         ("repeat", "work_units", &[], &[], "A-19"),
         ("dispositions", "work_units", &[], &[], "A-19"),
-        ("lead", "base", &[Lead], &[], "A-15"),
+        ("lead", "lead_edit", &[Lead], &[], "A-15"),
     ];
     assert_eq!(declared(Contribution::Guard).len(), table.len());
     for (name, id, needs, also, capability) in table {
@@ -230,11 +230,13 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
         for name in list {
             // FM§6.1: the doctor check `icons` and the config check `statusline` are of the module `statusline`; the doctor
             // checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`, `loadouts` are of
-            // the module `workspace` (FM-D16 for `mail` and `mail-twin`).
+            // the module `workspace` (FM-D16 for `mail` and `mail-twin`); the config check `limits-lead-edit` is of the module
+            // `lead_edit`.
             let id = match (kind, *name) {
                 (Contribution::DoctorCheck, "icons") | (Contribution::ConfigCheck, "statusline") => "statusline",
                 (Contribution::DoctorCheck, "tmux" | "workspace-files" | "mail-twin")
                 | (Contribution::ConfigCheck, "limits-members" | "mail" | "loadouts") => "workspace",
+                (Contribution::ConfigCheck, "limits-lead-edit") => "lead_edit",
                 _ => "base",
             };
             assert!(owner(kind, name) == Some(m(id)), "owner of {kind:?} {name}");
