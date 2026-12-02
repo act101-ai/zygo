@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use zygo_config::{Merged, GUARDS};
-use zygo_core::module::{owner, Contribution, Toggles};
+use zygo_core::module::{Module, Toggles};
 use zygo_core::verbs::{Scope, VerbSpec};
 use zygo_hooks::statusline::short;
 use zygo_plugins::check::esc;
@@ -40,15 +40,16 @@ fn usage(s: &VerbSpec) -> String {
     }
 }
 
-/// The module toggle of the module that owns the verb `verb` (FM§6.1, HC§6.3), through `Toggles`. D41: the one source
-/// is the merged config, which holds the session overrides that `Merged::with_overrides` accepted (layer 7), so a team
-/// key keeps its value as before; no separate override or view source.
-fn toggle_on(verb: &str, m: &Merged) -> bool {
+/// The toggle of the module with the id `module` (FM§6.1, HC§6.3), through `Toggles`. `Module` is opaque outside the
+/// registry (HC§6.11), so the module is named by its id. D41: the one source is the merged config, which holds the
+/// session overrides that `Merged::with_overrides` accepted (layer 7), so a team key keeps its value as before; no
+/// separate override or view source.
+fn toggle_on(module: &str, m: &Merged) -> bool {
     let config = |k: &str| m.config.features.toggle(k);
     let view = || None;
     let overrides = || None;
     let toggles = Toggles::new(&config, &view, &overrides);
-    owner(Contribution::Verb, verb).is_some_and(|module| toggles.on(module))
+    module.parse::<Module>().is_ok_and(|module| toggles.on(module))
 }
 
 /// `compact`: the session asks the proxy; C7 (`hide`) keeps its number out.
@@ -88,7 +89,7 @@ pub fn now_guards(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
 
 /// `units`: the module toggle.
 pub fn now_units(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
-    Some(on_off(toggle_on("units", m?)).to_string())
+    Some(on_off(toggle_on("work_units", m?)).to_string())
 }
 
 /// `profile`: the default profile of the user.
@@ -98,7 +99,7 @@ pub fn now_profile(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
 
 /// `compact-tool`: the module toggle.
 pub fn now_compact_tool(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
-    Some(on_off(toggle_on("compact-tool", m?)).to_string())
+    Some(on_off(toggle_on("compact_tool", m?)).to_string())
 }
 
 /// The `now:` text of the verb row `v`; `None` for a row with no `now` function.

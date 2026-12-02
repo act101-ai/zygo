@@ -94,6 +94,20 @@ fn helpnow_help_rs_reads_toggles_through_toggles() {
     }
     assert!(src.contains("Toggles::new("), "{HELP_RS} does not read `Toggles`");
     assert!(src.contains(".toggle("), "{HELP_RS} does not give `Toggles` the config source by key");
+    assert!(!src.contains("owner("), "{HELP_RS} finds a module by a verb name; each `now` function names its module");
+}
+
+#[test] // item 33, behaviour: each of the three module toggles of the config gives the `now:` text of its verb
+fn helpnow_config_toggles_give_off_and_on() {
+    for (value, text) in [("false", "off"), ("true", "on")] {
+        let d = tempfile::tempdir().unwrap();
+        let toml = format!("[features]\nresults = {value}\nwork_units = {value}\ncompact_tool = {value}\n");
+        std::fs::write(d.path().join("config.toml"), toml).unwrap();
+        let out = run(&ctx(d.path(), None), &[], None, false).unwrap();
+        assert!(line(&out, "results").contains(&format!("(now: {text}, threshold ")), "{value}: {out}");
+        assert!(line(&out, "units").ends_with(&format!("(now: {text})")), "{value}: {out}");
+        assert!(line(&out, "compact-tool").ends_with(&format!("(now: {text})")), "{value}: {out}");
+    }
 }
 
 #[test] // the contract: `help.rs` loads the config one time

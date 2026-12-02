@@ -467,11 +467,11 @@ The check follows K§6.1.4: the compiler first, then one scanner test.
 
 When the check is built (after P5-15), the tree has literals that equal a registered name outside the allowed folders. The row closes each one in one of two ways:
 
-- **An exception entry**, when the literal is not the tool. The value `compact` is also a verb name, a launch option name, a status line style and a proxy route segment. The eleven sites, each with the reason of its entry:
+- **An exception entry**, when the literal is not the tool. The value `compact` is also a verb name, a launch option name, a status line style and a proxy route segment. The eleven sites (ten since 2026-12-01, see the note below), each with the reason of its entry:
 
   | Site | Reason |
   |---|---|
-  | `crates/zygo-core/src/verbs.rs:23`, `crates/zygo/src/cmd/mod.rs:615`, `crates/zygo/src/cmd/help.rs:44` | `the verb name` |
+  | `crates/zygo-core/src/verbs.rs:23`, `crates/zygo/src/cmd/mod.rs:615`, ~~`crates/zygo/src/cmd/help.rs:44`~~ (removed) | `the verb name` |
   | `crates/zygo/src/cmd/client/claude_code.rs:151`, `crates/zygo/src/cmd/client/opencode.rs:127` | `the launch option name` |
   | `crates/zygo-proxy/src/client.rs:186`, `:192` | `the proxy route segment` |
   | `crates/zygo-hooks/src/statusline/render.rs:28`, `crates/zygo/src/cmd/statusline.rs:19`, `crates/zygo-config/src/schema.rs:660`, `crates/zygo-core/src/session_view.rs:133` | `the status line style` |
