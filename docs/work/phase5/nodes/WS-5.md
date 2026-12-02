@@ -8,3 +8,10 @@
 **Premises:** the PW18 record of WS-3: a Results row `verified` → the wrapper is the `form:` list of `fixtures/tmux/pw18.txt` (the list of WS§6.3 item 6, or the form that the measurement proved); the row `PW18` of `docs/live-checks.md` with `not run:` → the wrapper is the list of WS§6.3 item 6 as written; a Results row `failed` → the state of this node is `DROPPED(PW18 failed)` with the evidence `fixtures/tmux/pw18.txt` (set at the close of WS-3), and no part of the node is built
 
 ## Plan
+
+Parent: 3d932cc182c5d6b0ab3df36f2c96161c19d7f6c8
+
+- Plan: `WS-5-plan.md` (15 steps), with lead decision D62 (items (a)-(w)); D62 overrides the plan where they differ.
+- Code: `UpOpts` gets `runtime_dir`, `systemd_run`, `proc_dir`; the internal `Plan` of `up` gets `slice`; the checks before a write run directly after `check_plan`; step 8 writes the own socket and `slice`, and the undo puts both back; step 9 starts the server through the `systemd-run` wrapper (`Tmux::with_start_wrapper`); the binary finds `systemd-run` (`find_systemd_run`).
+- Tests: the new target `crates/zygo-workspace/tests/up_slice.rs` (`slice_start_…`, tmux and `systemd-run` stand-in scripts, not ignored, D62 (r)) and the new module `systemd_run_tests` in `crates/zygo/src/cmd/up.rs`.
+- The `forbidden_content` scan is not run in this node (D62 (s)).
