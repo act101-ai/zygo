@@ -6,9 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| HC-13 | Report `zygo usage --modules`; base-spec text for §10.7 and §14 | PS-3, HC-11, HC-12 | TODO | implementation | P5-27 |
-| FM-22 | Multiplexer factory: `mux::open` and the alias `Mux` are the one construction site | WS-6, PS-3 | TODO | implementation | P5-26 |
-| FM-31 | Conformance for each contribution kind: capability A-23, the check of each `capability` and `listed` id, `SegDecl.capability` | PS-3, HC-12 | TODO | implementation | P5-30 |
 | FM-32 | Base-spec text follows the code: each change of FM§12 | FM-18, FM-22, FM-31, HC-13 | TODO | mechanical | P5-10 to P5-14, P5-16 to P5-24, P5-26, P5-28, P5-30 |
 | PS-4 | Approval at a launch and the source approval: an interactive launch asks and writes the record of `zygo plugins approve`; the field `source` of the approval row for `act101:structured-dialog` (its later versions from the same source need no new answer); the gate, `zygo plugins list`, `zygo doctor`; base-spec §15.3, §15.7, item 40c; `docs/install.md` (D22) | FM-32 | TODO | judgment | P5-45 |
 | REL-1 | Release 0.5.1: version, tag, release notes that name issue #28, the comment and the close of the issue; then the roadmap rows marked done and the graph files deleted | EN-6, OC-11, FM-6, FM-8, FM-19, FM-20, FM-21, PS-4 | TODO | judgment | P5-42, P5-43; roadmap "Plan of work" items 9, 10 |
@@ -192,3 +189,12 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - UP-8 review L4: no test proves that `SessionView.announce_client_updates` writes no key when `false` (`crates/zygo-core/src/session_view.rs:67`, `skip_serializing_if`).
 - UP-8 review L5: no test checks the client update line of `zygo doctor` with the flag on, or the place of the client lines in the full doctor output (after the zygo line of `mail_twin`).
 - UP-8 review L6: the HUD data tests use Claude Code only; removing `&& v.agent.spec().release_source.is_some()` (`crates/zygo-hooks/src/statusline/data.rs` about `:821`) fails no test.
+- PS-3 review L1: `style::doctor_line` (`crates/zygo-plugins/src/style.rs`) repeats the `deliver_from` checks but not the duplicate-name rule, the navigation choice (`choose_navigation`) or a failed snapshot write; `zygo doctor` prints `output style ...: ok` while each launch prints `... is not delivered`.
+- PS-3 review L2: `crates/zygo/src/cmd/doctor.rs` `style_lines` builds the profile key path with `esc(name)`, while `select.rs` `request` and `check.rs` `output_style` use `seg(name)`; a profile name that needs quotes gives a different key path in doctor.
+- PS-3 review L3: `crates/zygo-launch/src/adapter.rs:169`: when `snapshot_in` fails, delivery prints only `plugins: partial`; an explicit style request gets no not-applied line (PS§6.6 table).
+- PS-3 review L4: no launch test (`crates/zygo-launch/tests/output_style.rs`) requests a style from a copy that is not intact, of another source, or with a reserved name; `usage_doctor.rs` does not test the doctor's "other source" and "reserved name" reasons.
+- PS-3 review L5: `docs/install.md` "Output style" names the default style `structured-dialog`; the marketplace entry was not read (D92 R7), so the name is unconfirmed; a plugin with more than one style gives no default, and install.md does not say so.
+- PS-3: the ignored timing test `slash_and_cli_same_reply_and_effect_for_every_verb` (`crates/zygo/tests/slash_parity.rs`) is the only reader of the two changed `(not synced)` rows; run it in the full floor.
+- PS-3: PP1 measured print mode only; add an interactive (tmux-free) arm.
+- PS-3: premise scripts default `TMPDIR` to a folder under HOME (`/home/kagemartin/.cache/zygo-test-tmp` in briefs); Claude Code then reads each parent-folder `CLAUDE.md` of the owner; `run-PP1.sh` now refuses it; other premise scripts and briefs should use a scratch folder outside HOME.
+- PS-3: the PP1 name pattern of `run-PP1.sh` also matches after an escaped `\n` in JSON (`npp1-plugin:pp1-style` in `fixtures/claude-code/pp1/summary.txt`); start the pattern at a word boundary.

@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| SL-4 | Premise PS2: the row count changes between refreshes; the live script part; the latch only on "false" | UP-5, SL-3 | DONE | implementation | P5-2; kept 455f21ba; Acceptance target-level C1-C8, live SL-PS2 verified, review round 1 runs passed (D67 g) |
 | SL-13 | Verb `zygo plan`: show, `report`, `clear`; the `plan:` and `report:` lines | FM-24 | DONE | judgment | P5-7; kept a8650299; Acceptance target-level C1-C8 and review round 1 runs passed (D68 n) |
 | SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | DONE | judgment | P5-3; kept 0aa14b76; Acceptance target-level C1-C5 and review round 1 passed (D70 i) |
 | OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | DONE | implementation | P5-38; kept 79b9c72d; Acceptance target-level C1-C13 and review round 1 passed (D71) |
@@ -302,7 +301,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | DONE | judgment | P5-38; kept f6f140b2; Acceptance target-level R1-R5, C1-C13, W and review round 1 run passed (D69 j) |
 | SL-18 | Conformance: criteria A-9.8 to A-9.10 and their grades; §8.1 and K§6.2.2 text | SL-17, PS-2, SL-14 | DONE | mechanical | P5-9; kept c4be7faa; Acceptance C1 1, C2-C3 write run, C4 conformance 137 passed; RP1-RP4; review round 1 no fix (D90) |
 | UP-8 | The client update notice and the ungraded notice on each surface; A-22.2 and A-22.3 graded | SL-8, SL-15, SL-18 | DONE | implementation | P5-32; kept 69cb8f68; Acceptance C1-C16 target runs passed (C11 after the exit_client_notice fix); RP1-RP9; review round 1 no fix (D91) |
-| PS-3 | Output style selection: `[plugins] output_style` and the profile key, the default style of `act101:structured-dialog` (on by default by one constant of the selection; one approval), the style name of PS-D10 (short and long form) in one file, premise PP1, `outputStyle` of the session, the not-applied lines for both clients, `zygo doctor`, `zygo config check`, criterion A-11.3; base-spec §11.1, §15.2, §15.3, item 40b; `docs/install.md` | UP-8 | IN-PROGRESS | implementation | P5-45; .worktrees/phase5/PS-3; phase-5--PS-3 |
+| PS-3 | Output style selection: `[plugins] output_style` and the profile key, the default style of `act101:structured-dialog` (on by default by one constant of the selection; one approval), the style name of PS-D10 (short and long form) in one file, premise PP1, `outputStyle` of the session, the not-applied lines for both clients, `zygo doctor`, `zygo config check`, criterion A-11.3; base-spec §11.1, §15.2, §15.3, item 40b; `docs/install.md` | UP-8 | DONE | implementation | P5-45; kept 57588cd9; Acceptance C1-C22 passed; PP1 verified; RP1-RP11; review H1, M1, M2 fixed (D92) |
+| HC-13 | Report `zygo usage --modules`; base-spec text for §10.7 and §14 | PS-3, HC-11, HC-12 | IN-PROGRESS | implementation | P5-27; .worktrees/phase5/HC-13; phase-5--HC-13 |
+| FM-22 | Multiplexer factory: `mux::open` and the alias `Mux` are the one construction site | WS-6, PS-3 | IN-PROGRESS | implementation | P5-26; .worktrees/phase5/FM-22; phase-5--FM-22 |
+| FM-31 | Conformance for each contribution kind: capability A-23, the check of each `capability` and `listed` id, `SegDecl.capability` | PS-3, HC-12 | IN-PROGRESS | implementation | P5-30; .worktrees/phase5/FM-31; phase-5--FM-31 |
 
 ## Log
 
