@@ -71,6 +71,16 @@ fn parsed(v: &str) -> Option<(String, semver::Version)> {
     parse_version(v).and_then(|s| semver::Version::parse(&s).ok().map(|p| (s, p)))
 }
 
+/// The one version compare (client model design K§6.5.3): `true` only when both texts are semver by the version rule
+/// of the start check (a leading `v` is allowed) and `latest` has the higher precedence; build metadata does not
+/// count. The compare that [`zygo_core::update_state::Zygo::pending`] gets.
+pub fn newer(latest: &str, running: &str) -> bool {
+    match (parsed(latest), parsed(running)) {
+        (Some((_, l)), Some((_, r))) => l.cmp_precedence(&r).is_gt(),
+        _ => false,
+    }
+}
+
 /// The version in the release's public VERSION file: the one request of a check.
 fn latest(http: &Http, base: &str) -> Result<(String, semver::Version), Failure> {
     let url = format!("{base}/latest/download/VERSION");
@@ -210,6 +220,13 @@ const CHECK_EVERY: u64 = 24 * 60 * 60;
 /// The total time limit of the check.
 const CHECK_LIMIT: Duration = Duration::from_secs(2);
 
+/// The lock wait of the write after the GET, when the check has used `elapsed` of [`CHECK_LIMIT`]: the time left,
+/// at most [`zygo_core::update_state::LOCK_WAIT`]. `None`: no time is left, so no write.
+fn write_wait(elapsed: Duration) -> Option<Duration> {
+    let left = CHECK_LIMIT.saturating_sub(elapsed);
+    (!left.is_zero()).then(|| left.min(zygo_core::update_state::LOCK_WAIT))
+}
+
 /// The latest release at `base`, or `None` on any failure or when [`CHECK_LIMIT`] ends first. The request runs on its
 /// own thread, so the limit also covers the client set-up and the name lookup; the request has the same limit, so
 /// the thread ends by itself.
@@ -223,52 +240,6 @@ fn check_latest(base: String) -> Option<(String, semver::Version)> {
         })
         .ok()?;
     rx.recv_timeout(CHECK_LIMIT).ok().flatten()
-}
-
-/// `update.json` in the cache directory: `checked_at` (Unix seconds of the last check, failed or not), `latest` (the
-/// version that check found, if it found one) and `skip` (the version the user answered `s` to).
-#[derive(Default)]
-struct Cache {
-    checked_at: Option<u64>,
-    latest: Option<String>,
-    skip: Option<String>,
-}
-
-impl Cache {
-    /// A missing or unreadable file is an empty cache.
-    fn read(file: &Path) -> Cache {
-        let Some(v) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else {
-            return Cache::default();
-        };
-        let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
-        Cache { checked_at: v.get("checked_at").and_then(|x| x.as_u64()), latest: text("latest"), skip: text("skip") }
-    }
-
-    /// Atomic: a temporary file next to `file`, then a rename. Every error is ignored (the check stays silent).
-    fn write(&self, file: &Path) {
-        use std::io::Write;
-        let Some(dir) = file.parent() else { return };
-        let mut b = std::fs::DirBuilder::new();
-        b.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        if b.create(dir).is_err() {
-            return;
-        }
-        let body = serde_json::json!({ "checked_at": self.checked_at, "latest": self.latest, "skip": self.skip });
-        let tmp = dir.join(format!(".update.json.{}", std::process::id()));
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let written = o.open(&tmp).and_then(|mut f| {
-            f.write_all(body.to_string().as_bytes())?;
-            f.sync_all()
-        });
-        if written.and_then(|()| std::fs::rename(&tmp, file)).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-    }
 }
 
 /// The number of live sessions under `sessions_dir` ([`zygo_core::session_dir::live`]).
@@ -306,29 +277,35 @@ pub fn start_check(
     {
         return StartOutcome::Continue;
     }
-    let file = paths.cache_dir.join("update.json");
-    let mut cache = Cache::read(&file);
+    let state = zygo_core::update_state::read_zygo(&paths.cache_dir);
     let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()) else {
         return StartOutcome::Continue;
     };
     // A time in the future (the clock went back) does not count as a check.
-    if cache.checked_at.is_some_and(|t| t <= now && now - t < CHECK_EVERY) {
+    if state.checked_at.is_some_and(|t| t <= now && now - t < CHECK_EVERY) {
         return StartOutcome::Continue;
     }
 
     let base = release_base(env);
+    // The GET runs with no lock held; the write takes the lock after it (K§6.5.3), in the time left of the 2 s
+    // limit only. A failed or skipped write is silent.
+    let started = std::time::Instant::now();
     let found = check_latest(base.clone());
-    cache.checked_at = Some(now);
-    if let Some((v, _)) = &found {
-        cache.latest = Some(v.clone());
+    let latest = found.as_ref().map(|(v, _)| v.clone());
+    if let Some(wait) = write_wait(started.elapsed()) {
+        zygo_core::update_state::write_zygo_within(&paths.cache_dir, wait, &|z| {
+            z.checked_at = Some(now);
+            if let Some(v) = &latest {
+                z.latest = Some(v.clone());
+            }
+        });
     }
-    cache.write(&file);
     let Some((new, new_v)) = found else { return StartOutcome::Continue };
-    let Ok(cur) = semver::Version::parse(CUR) else { return StartOutcome::Continue };
-    if !new_v.cmp_precedence(&cur).is_gt() {
+    if !newer(&new, CUR) {
         return StartOutcome::Continue;
     }
-    let skipped = cache.skip.as_deref().and_then(|s| semver::Version::parse(s).ok());
+    // The skip rule of the auto-update design: no prompt while the new version is not above the skipped one.
+    let skipped = state.skip.as_deref().and_then(|s| semver::Version::parse(s).ok());
     if skipped.is_some_and(|s| !new_v.cmp_precedence(&s).is_gt()) {
         return StartOutcome::Continue;
     }
@@ -354,8 +331,7 @@ pub fn start_check(
             }
         },
         "s" | "skip" => {
-            cache.skip = Some(new);
-            cache.write(&file);
+            zygo_core::update_state::write_zygo(&paths.cache_dir, &|z| z.skip = Some(new.clone()));
             StartOutcome::Continue
         }
         _ => StartOutcome::Continue,
@@ -653,5 +629,18 @@ mod tests {
         assert!(t0.elapsed() >= Duration::from_millis(300), "{:?}", t0.elapsed());
         release.join().unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"bin");
+    }
+
+    /// The write after the GET waits for the lock only in the time left of the 2 s limit (auto-update design,
+    /// "Check"; K§12 row "U"). The elapsed time is an argument: no clock.
+    #[test]
+    fn the_write_after_the_get_waits_only_in_the_time_left() {
+        let ms = Duration::from_millis;
+        assert_eq!(write_wait(Duration::ZERO), Some(zygo_core::update_state::LOCK_WAIT));
+        assert_eq!(write_wait(ms(1500)), Some(zygo_core::update_state::LOCK_WAIT));
+        assert_eq!(write_wait(ms(1800)), Some(ms(200)));
+        assert_eq!(write_wait(ms(1999)), Some(ms(1)));
+        assert_eq!(write_wait(CHECK_LIMIT), None);
+        assert_eq!(write_wait(ms(3000)), None);
     }
 }

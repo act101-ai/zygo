@@ -75,6 +75,37 @@ impl Fixture {
         Fixture { port, log }
     }
 
+    /// A server that answers each request with `version` (as the VERSION file) after one try of the exclusive lock of
+    /// `lock`; the second value records, for each request, whether that try took the lock (then let it go).
+    fn start_probing(version: &str, lock: PathBuf) -> (Fixture, Arc<Mutex<Vec<bool>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (log, probes) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (log2, probes2) = (log.clone(), probes.clone());
+        let body = format!("{version}\n");
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let path = String::from_utf8_lossy(&buf).split_whitespace().nth(1).unwrap_or("").to_string();
+                log2.lock().unwrap().push(path);
+                let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock).unwrap();
+                let taken = zygo_core::file_lock::FileLock::try_lock(file, zygo_core::file_lock::Mode::Exclusive).is_ok();
+                probes2.lock().unwrap().push(taken);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = s.flush();
+            }
+        });
+        (Fixture { port, log }, probes)
+    }
+
     fn base(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
@@ -376,6 +407,40 @@ fn latest_compares_by_precedence() {
     assert_eq!(out(&o), format!("zygo {CUR} is up to date\n"));
     assert_eq!(f.requests(), vec!["/latest/download/VERSION", "/latest/download/VERSION"]);
     assert_unchanged(&s, &before);
+}
+
+// ---- the one version compare (client model design K§6.5.3, K§6.7) ----
+
+#[test]
+fn newer_gives_the_semver_order() {
+    use zygo::cmd::update::newer;
+    assert!(newer("1.2.4", "1.2.3"), "newer");
+    assert!(!newer("1.2.3", "1.2.3"), "equal");
+    assert!(!newer("1.2.2", "1.2.3"), "older");
+    assert!(newer("1.0.0", "1.0.0-rc.1"), "a release is above its pre-release");
+    assert!(!newer("1.0.0-rc.1", "1.0.0"), "a pre-release is below its release");
+    assert!(!newer("1.0.0+b", "1.0.0"), "build metadata does not count");
+    assert!(newer("v1.2.4", "1.2.3"), "a leading v");
+}
+
+#[test]
+fn newer_is_false_when_a_text_is_not_semver() {
+    use zygo::cmd::update::newer;
+    for bad in ["", "1.2", "x.y.z", "1.2.3\u{1b}", " 9.9.9", "9.9.9 "] {
+        assert!(!newer(bad, "1.0.0"), "latest {bad:?}");
+        assert!(!newer("9.9.9", bad), "running {bad:?}");
+    }
+}
+
+#[test] // K§6.7: a version that is not semver is an empty state for the update display
+fn a_state_with_a_version_that_is_not_semver_shows_no_update() {
+    use zygo::cmd::update::newer;
+    use zygo_core::update_state::Zygo;
+    let z = |latest: &str| Zygo { checked_at: Some(1), latest: Some(latest.to_string()), skip: None };
+    for bad in ["1.2", "x.y.z", "9.9.9\u{1b}[31m"] {
+        assert_eq!(z(bad).pending(CUR, &newer), None, "{bad:?}");
+    }
+    assert_eq!(z(NEW).pending(CUR, &newer), Some(NEW));
 }
 
 // ---- the update check at agent start (auto-update design) ----
@@ -779,6 +844,41 @@ mod start {
         assert!(f.requests().is_empty(), "{:?}", f.requests());
         assert!(!dir.path().join(".cache/zygo/update.json").exists());
         common::assert_no_marketplace_sync(dir.path());
+    }
+
+    #[test] // K§6.5.3, K-D36: the start check writes through zygo_core::update_state
+    fn the_start_check_keeps_the_keys_it_does_not_know() {
+        let f = Fixture::start(vec![version_file(NEW)]);
+        let h = home();
+        std::fs::create_dir_all(&h.paths.cache_dir).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let old = serde_json::json!({"checked_at": now - 25 * 60 * 60, "latest": null, "skip": null, "extra": {"kept": 1}});
+        std::fs::write(cache_file(&h), serde_json::to_vec(&old).unwrap()).unwrap();
+        let clients = h.paths.cache_dir.join("update-clients.json");
+        let clients_bytes = br#"{"claude":{"checked_at":1,"latest":"2.0.0"}}"#;
+        std::fs::write(&clients, clients_bytes).unwrap();
+
+        let mut io = FakeIo::tty(&[""]);
+        assert_eq!(check(&h, &f.base(), &mut io), StartOutcome::Continue);
+        assert_eq!(io.asked, vec![prompt(NEW)]);
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(cache_file(&h)).unwrap()).unwrap();
+        assert_eq!(v["extra"], serde_json::json!({"kept": 1}), "{v}");
+        assert_eq!(v["latest"], NEW, "{v}");
+        assert!(v["checked_at"].as_u64().is_some_and(|t| t >= now), "{v}");
+        assert_eq!(std::fs::read(&clients).unwrap(), clients_bytes);
+    }
+
+    #[test] // K§6.5.3: the lock is never held during the GET
+    fn the_start_check_holds_no_lock_during_its_get() {
+        let h = home();
+        std::fs::create_dir_all(&h.paths.cache_dir).unwrap();
+        let (f, probes) = Fixture::start_probing(NEW, h.paths.cache_dir.join("update.lock"));
+        let mut io = FakeIo::tty(&["s"]);
+        assert_eq!(check(&h, &f.base(), &mut io), StartOutcome::Continue);
+        assert_eq!(f.requests(), vec!["/latest/download/VERSION"]);
+        assert_eq!(*probes.lock().unwrap(), vec![true], "the lock was held during the GET");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(cache_file(&h)).unwrap()).unwrap();
+        assert_eq!((&v["latest"], &v["skip"]), (&serde_json::json!(NEW), &serde_json::json!(NEW)), "{v}");
     }
 
     #[test]
