@@ -7,7 +7,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | SL-4 | Premise PS2: the row count changes between refreshes; the live script part; the latch only on "false" | UP-5, SL-3 | TODO | implementation | P5-2 |
-| FM-24 | Module `workspace`: hook, verbs, doctor checks and config checks leave `base` | SL-12 | TODO | implementation | P5-28 |
 | OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | TODO | judgment | P5-38 |
 | SL-13 | Verb `zygo plan`: show, `report`, `clear`; the `plan:` and `report:` lines | FM-24 | TODO | judgment | P5-7 |
 | OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | TODO | implementation | P5-38 |
@@ -96,7 +95,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - FM-12 review L2 (2026-12-01): `helpnow_help_rs_has_no_verb_name_branch` checks only `name ==` and `match name`; `matches!(name, "compact")`, `.eq("…")`, `if let "…" = name` and `match verb` pass it. Check for any `match` or verb-name literal outside the test module of `help.rs`.
 - FM-12 review note (2026-12-01): FM§6.7 asks for a test that calls `table_faults` with the declared verb names and the names of `VERB_SPECS`; no node has built it yet. Find its owner node (FM-3 or later) or add it.
 - FM-3 review L1 (2026-12-01): the check-gate rule in `spec_faults` (`module/mod.rs:672-684`) examines only the declaration gate. A doctor or config check in a module with a toggle (e.g. `mail`) gives no fault, but stops when the toggle is off (HC-C1). Make it a fault when the module is not `Toggle::Always` or its gate is not open.
-- FM-3 review L3 (2026-12-01): the `before` check accepts any declared hook in any module; it does not check `event` or that the hook's module stays on with the tool's module. Check it when SL-12 adds `plan_status` with `work`/`status`.
+- FM-3 review L3 (2026-12-01): the `before` check accepts any declared hook in any module; it does not check `event` or that the hook's module stays on with the tool's module. Check it when SL-12 adds `plan_status` with `work`/`status`. SL-12: holds for `plan_status`; check again at FM-26 (D64 q).
 - OC-3 review L3 (2026-12-01): the preflight does not check `experimental.policies` (pinned schema `properties.experimental.properties.policies`). Measure it in premise PV2 and refuse it in the two rules when it disables `zygo`.
 - OC-3 review L4 (2026-12-01): edit rules that are not exact `edit` keys pass the preflight: a native `{"action":"*","effect":"allow"}` and a V1 `agent.<n>.permission: "allow"`. Measure how OpenCode merges the rule arrays, then refuse them or note the limit in V§6.2.3.
 - Flaky test (2026-12-01, seen in the FM-29 lead acceptance run, load average about 50): `crates/zygo/tests/definition_hooks.rs` `unix::h0_the_log_predicate_and_the_tripwire_see_a_definition_read` failed at `:1222` (no `OUTPUT` line in `o.git` of the `zygo doctor` run); it passed when run alone at the same commit. FM-29 does not touch that path. Find why the output capture of the `bin/git` wrapper can miss a line under load.
@@ -124,7 +123,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-7 for OC-9: PV6 is `not-run`, so `acp` stays refused until a clean premise run (D55 i).
 - FM-7 for FM-32: the `listed` check gives its faults item 11; K§6.2.5 lists items 1 to 10. Add item 11 to the base-spec text (D56 b).
 - FM-7 for FM-31: FM-31's contract also names the `listed` id check; FM-31 reuses the FM-7 check in `crates/zygo-core/tests/conformance/model.rs` and does not add a second one (D56 d).
-- FM-7 for SL-12: after FM-7, a new tool fails `check_listed_…` until its criterion rows are in the registry and both grade files; SL-12's rewritten tools/list goldens must agree with the grades (D56 p).
 - FM-15 for FM-23: the `zygo doctor` update line (UP-4) has no declared doctor check; FM-15 prints it as the last line of the `mail-twin` row. If the `workspace` module gets a toggle, turning it off would also remove the update line. Declare an `update` check (D57 b).
 - FM-15 for SL-8: the doctor report has 9 checks, not the "first ten" of FM§6.9, because `preview` does not exist yet; SL-8 changes the test that pins the 9 names when it adds `preview` (D57 c).
 - OC-7: `crates/zygo-launch/tests/serve_client.rs` `team_and_session_tokens_stay_where_the_spec_puts_them` took 18.6 s at OC-7 (the stub agent inside it took 0.00 s), over the 10 s test rule, and it has no `#[ignore]`. Find the slow step (a guess: `files_with` reads the copied test binary) and fix it or mark it.
@@ -155,3 +153,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - SL-3: `config check` says nothing on `[statusline] icons`, `line1`, `drop` or `colors` until SL-5/SL-6 add their rows (D63 y, SL-D6).
 - Process (SL-3 report, D61 y, D63 u): parallel node checkouts that share one `CARGO_TARGET_DIR` write the same artifact names for path crates; one checkout overwrote `libzygo_core-<hash>.rlib` of another and Cargo treated it as fresh. A test result in a node run can come from another checkout's build. The full floor at graph completion runs from one checkout and is the control; for parallel nodes, give each checkout its own target directory.
 - SL-3 plan C7: the test path is `typed::diff::differential`, not `typed::tests::differential`. A tuple index such as `.0` counts as the integer literal `0` in the test-edit check.
+- WS-6 (D65 n): the line references of `docs/specs/2026-12-01-workspace-slice-design.md` to `up.rs` are old (item 7 now after `up.rs:1873`, item 8 after `up.rs:1569-1572`); for the spec owner.
