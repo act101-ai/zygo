@@ -5,6 +5,7 @@ use std::process::Command;
 use zygo_config::*;
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
+use zygo_core::statusline::{Fault, Settings};
 
 // ---- helpers ----
 
@@ -1457,7 +1458,7 @@ fn statusline_and_update_defaults() {
     assert_eq!(c.statusline.style, None);
     assert!(c.update.check);
     assert_eq!(cfg(""), c);
-    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None });
+    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None, line2: None });
     assert_eq!(cfg("[update]\n").update, UpdateConfig { check: true });
     let m = load(&ctx(None, None, None)).unwrap();
     assert_eq!((m.config.statusline.style.as_deref(), m.config.update.check), (None, true));
@@ -1553,6 +1554,29 @@ fn twoline_statusline_style_loads_with_any_string_and_check_warns() {
     }
     none(&base());
     none(&(base() + "[statusline]\n"));
+}
+
+// ---- SL-3: the `[statusline] line2` key (status line design SL§6.5, SL-D6 rule 1) ----
+
+const LINE2_FALSE: &str = "[statusline]\nline2 = false\n";
+
+/// SL§6.5: `line2 = false` loads and gives the setting; `config check` has no violation for it.
+#[test]
+fn slset_line2_in_user_config_gives_the_setting_and_no_violation() {
+    let text = base() + LINE2_FALSE;
+    let m = load(&ctx(Some(&text), None, None)).unwrap();
+    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false) }, vec![]));
+    none(&text);
+}
+
+/// SL-D6 rule 1: a value of a wrong type loads, and `config check` gives one error with the path and the reason; a
+/// value with no JSON form (a non-finite float; a datetime, which the loader makes a string) is `not a JSON value`.
+#[test]
+fn slset_line2_of_a_bad_type_gives_the_check_error_with_its_path() {
+    err(&(base() + "[statusline]\nline2 = \"no\"\n"), "statusline.line2: expected a boolean");
+    err(&(base() + "[statusline]\nline2 = nan\n"), "statusline.line2: not a JSON value");
+    let date = StatuslineConfig { line2: Some(toml::Value::Datetime("2026-12-02".parse().unwrap())), ..Default::default() };
+    assert_eq!(date.settings(), (Settings::default(), vec![Fault { key: "line2".into(), reason: "not a JSON value".into() }]));
 }
 
 // ---- HUD-9: H§14 #34, config part ----

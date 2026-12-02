@@ -6,10 +6,16 @@ use std::cell::Cell;
 
 use serde_json::{json, Map, Value};
 use zygo_config::{Catalog, Dialect, Facts, ModelRow, Provider};
+use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::follow_stdin_model;
-use zygo_hooks::statusline::render::{render, ColorMode, HudData, IconSet, RenderEnv};
+use zygo_hooks::statusline::render::{ColorMode, HudData, IconSet, RenderEnv};
 use zygo_proxy::client::{SessionStatus, WindowArg};
 use zygo_proxy::session::MODEL_NAME_MAX;
+
+/// SL-3: the render with the default settings, the form that the tests of SL-2 call.
+fn render(d: &HudData, env: &RenderEnv) -> String {
+    zygo_hooks::statusline::render::render(d, env, &Settings::default())
+}
 
 const CPU: &str = "\u{f4bc}";
 const A: Option<Dialect> = Some(Dialect::Anthropic);

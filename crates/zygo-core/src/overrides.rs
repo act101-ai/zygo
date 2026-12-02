@@ -18,9 +18,11 @@ pub struct Overrides {
     pub guards: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_units: Option<bool>,
-    /// The session's status line style. A value other than `compact` or `verbose` is ignored by its reader.
+    /// The session's status line settings (status line design SL§6.5). Any JSON value loads; the status line reads it
+    /// through `crate::statusline::Settings::read`, which ignores a value that is not an object, or a key with a bad
+    /// value, alone. A bad value here does not make the file the default (SL§6.2, SL§13 item 6).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub statusline: Option<String>,
+    pub statusline: Option<serde_json::Value>,
 }
 
 impl Overrides {

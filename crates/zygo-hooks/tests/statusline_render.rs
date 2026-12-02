@@ -9,15 +9,18 @@ use std::ffi::OsString;
 use serde_json::Value;
 use zygo_core::module::order::{LINE_1, LINE_1_DROPS};
 use zygo_core::module::{declared, Contribution};
+use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
+use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::collect;
 use zygo_hooks::statusline::render::run_time_text;
 use zygo_hooks::statusline::render::{
-    color_mode, glyphs, icon_set, icon_set_on, render, spend_text, ColorMode, HudData, IconSet, Outcome, RenderEnv, SEGMENTS,
+    color_mode, glyphs, icon_set, icon_set_on, spend_text, ColorMode, HudData, IconSet, Outcome, RenderEnv, SEGMENTS,
 };
+use zygo_hooks::statusline::settings;
 use zygo_hooks::statusline::width::{cells, status_width, terminal_width, truncate, STATUS_INDENT, STATUS_RIGHT_GAP};
 use zygo_proxy::client::{SessionStatus, WindowArg};
 
@@ -1388,4 +1391,61 @@ fn segreg_update_is_last_and_first_removed() {
     assert_eq!(line, format!("{without}  update 0.5.0"));
     let narrow = strip(&render(&d, &renv(IconSet::Nerd, ColorMode::Off, (cells(&line) - 1) as u16)));
     assert_eq!(narrow, without);
+}
+
+/// SL-3: the render with the default settings, the form that the tests of SL-2 call.
+fn render(d: &HudData, env: &RenderEnv) -> String {
+    zygo_hooks::statusline::render::render(d, env, &Settings::default())
+}
+
+// ---- SL-3: the line2 setting of the hook (status line design SL§6.5, SL-D6 rule 4; SL§13 items 6 and 34) ----
+
+const PLAN: &str = "plan x";
+const LINE2_TRUE: &str = r#"{"statusline":{"line2":true}}"#;
+const VERBOSE: &str = r#"{"statusline":"verbose","results":false}"#;
+const ICONS_7: &str = r#"{"statusline":{"icons":7,"line2":false},"results":false}"#;
+
+/// The settings of the hook for an `overrides.json` text and the `statusline` value of `view.json`.
+fn hook_settings(overrides: Option<&str>, view: Option<Value>) -> Settings {
+    settings(&Overrides::parse(overrides.map(str::as_bytes)), Some(&SessionView { statusline: view, ..Default::default() }))
+}
+
+/// The line 2 text `PLAN` rendered with `s`, nerd icons and color.
+fn with_line2(s: &Settings) -> String {
+    zygo_hooks::statusline::render::render(&HudData { test_line2: Some(PLAN.into()), ..op13() }, &nerd(), s)
+}
+
+/// SL§13 item 34: `line2` false gives line 1 only, byte for byte the golden, in each of the four cases; true or
+/// unset gives two lines.
+#[test]
+fn slset_line2_false_gives_line_1_only() {
+    let d = HudData { test_line2: Some(PLAN.into()), ..op13() };
+    for (name, env) in four_cases() {
+        let out = zygo_hooks::statusline::render::render(&d, &env, &Settings { line2: Some(false) });
+        assert_eq!(out, golden(&name), "{name}");
+    }
+    assert!(with_line2(&Settings { line2: Some(true) }).contains('\n'));
+    assert!(with_line2(&Settings::default()).contains('\n'));
+}
+
+/// SL§6.5, SL-D6 rule 4, SL§13 item 34: `overrides.json`, then `view.json`, then the default; `line2` false in the
+/// view gives one line, and `line2` true in `overrides.json` over it gives two.
+#[test]
+fn slset_hook_settings_take_the_overrides_then_the_view() {
+    let off = || Some(serde_json::json!({ "line2": false }));
+    assert!(!with_line2(&hook_settings(None, off())).contains('\n'));
+    assert!(with_line2(&hook_settings(Some(LINE2_TRUE), off())).contains('\n'));
+    assert_eq!(hook_settings(Some(VERBOSE), off()).line2, Some(false));
+    assert_eq!(hook_settings(None, Some(serde_json::json!(7))), Settings::default());
+    assert_eq!(hook_settings(None, None), Settings::default());
+}
+
+/// SL§13 item 6: a string `statusline`, or an object with a key of a bad value (`icons` before its row), is ignored
+/// alone; `line2` and `results` stay in effect.
+#[test]
+fn slset_overrides_json_keeps_the_other_overrides() {
+    for (text, line2) in [(VERBOSE, None), (ICONS_7, Some(false))] {
+        let o = Overrides::parse(Some(text.as_bytes()));
+        assert_eq!((o.results, settings(&o, None).line2), (Some(false), line2), "{text}");
+    }
 }

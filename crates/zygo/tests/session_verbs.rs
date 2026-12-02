@@ -542,6 +542,26 @@ fn au105_lost_patch_is_mirrored() {
     assert_eq!(mf::record(&store, mf::WS_KEY).overrides, Some(json!({ "redaction_content": false, "guards": {} })));
 }
 
+/// SL§13 item 6, the member copy (SL-3): a string `statusline`, or an object with a key of a bad value, stays in
+/// `overrides.json` and in the member record after the mirror, and is ignored alone: `line2` and `results` stay.
+#[cfg(unix)]
+#[test]
+fn slset_member_copy_keeps_statusline_and_the_other_overrides() {
+    use zygo_core::overrides::Overrides;
+    use zygo_core::statusline::Settings;
+    for (text, line2) in [(r#"{"statusline":"verbose"}"#, None), (r#"{"statusline":{"icons":7,"line2":false}}"#, Some(false))] {
+        let d = home();
+        let h = d.path();
+        let (s, store) = member(h);
+        std::fs::write(s.join("overrides.json"), text).unwrap();
+        let env = Env { session: Some(mf::SID), dir: Some(&s), ..Default::default() };
+        assert_eq!(cli(h, &env, "results off"), (0, "results off for this session\n".into(), String::new()), "{text}");
+        let copy = mf::record(&store, mf::WS_KEY).overrides.expect("the mirror wrote the copy");
+        let o = Overrides::parse(Some(&serde_json::to_vec(&copy).unwrap()));
+        assert_eq!((o.results, Settings::read(&copy["statusline"]).0.line2), (Some(false), line2), "{text}");
+    }
+}
+
 /// AU105: `; not saved for the workspace` goes at the end of the reply or error text, CLI and slash. The mirror fails
 /// because the record belongs to another zygo session. The lost-PATCH detail is the system's text, so that case
 /// checks the exact start and end; the failed `--save` write names the lock file, so that case is exact.

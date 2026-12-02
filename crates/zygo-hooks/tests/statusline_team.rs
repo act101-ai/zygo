@@ -18,14 +18,20 @@ use zygo_config::{load, LoadContext, Prices, TokenUsage};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
+use zygo_core::statusline::Settings;
 use zygo_core::Agent;
 use zygo_hooks::statusline::data::collect;
-use zygo_hooks::statusline::render::{render, run_time_text, spend_text, ColorMode, HudData, IconSet, RenderEnv};
+use zygo_hooks::statusline::render::{run_time_text, spend_text, ColorMode, HudData, IconSet, RenderEnv};
 use zygo_proxy::client::{SessionClient, SessionStatus};
 use zygo_proxy::serve::{self, ServeHandle, ServeOpts};
 use zygo_proxy::server::{Proxy, StartOpts};
 use zygo_proxy::session::SessionRequest;
 use zygo_proxy::team::new_token;
+
+/// SL-3: the render with the default settings, the form that the tests of SL-2 call.
+fn render(d: &HudData, env: &RenderEnv) -> String {
+    zygo_hooks::statusline::render::render(d, env, &Settings::default())
+}
 
 /// The clock of the test: `ZYGO_TEST_NOW`.
 const T: u64 = 1_800_000_000;

@@ -254,7 +254,8 @@ fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     v
 }
 
-/// `[statusline] style`: not used since the status line has two lines (status line design SL§6.2); a warning when set.
+/// `[statusline]`. `style`: not used since the status line has two lines (status line design SL§6.2); a warning when
+/// set. Then one error for each key with a bad value, path `statusline.<key>`, message the reason (SL-D6 rule 1).
 fn statusline(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
     if cfg.statusline.style.is_some() {
@@ -263,6 +264,9 @@ fn statusline(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
             path: "statusline.style".into(),
             message: "not used; the status line has two lines (remove the key)".into(),
         });
+    }
+    for f in cfg.statusline.settings().1 {
+        v.push(error(format!("statusline.{}", f.key), f.reason));
     }
     v
 }

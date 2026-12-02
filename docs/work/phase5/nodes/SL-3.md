@@ -8,3 +8,6 @@
 **Premises:** the member record keeps the whole content of the member's `overrides.json` as a JSON value (`crates/zygo-workspace/src/state.rs:141-143`): yes → the mirror needs no change and the test reads the record through `zygo_core::statusline::Settings::read`; a reader of the copy parses it with `Overrides` and fails on the object → the node changes that reader to the lenient form. A reader of `Overrides.statusline` outside the status line exists (found at planning: none after SL-2): none → done; one exists → it reads through `Settings::read`. `toml::Value` to `serde_json::Value` loses a value form (a date, a non-finite float): such a value is a fault of its key with the reason `not a JSON value`. The executor cannot run `cargo test` → the default is that the node is not done.
 
 ## Plan
+Parent: d136c6568ece21cdf6ae603963fed25caa1eb606
+
+Plan: `SL-3-plan.md` (steps 0-10, RP1-RP3), with D63 (a)-(dd). The Parent is the merge base with `phase-5` at the start of execution (the plan named `f7d752c5`; `phase-5` moved to `d136c656` before the start, D63 aa).
