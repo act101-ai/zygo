@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| EN-7 | The verbs with direct members: `up`, `down`, repair sweep, `ls`, `workspace`, `forget`, `ws name` (E§11 step 8) | EN-1 | DONE | judgment | P5-40; #358, 86479519; Acceptance scripts/accept/EN-7.sh exit 0 |
 | HC-6 | Module data registry: `Module`, `ModuleSpec`, six descriptors, `order::TOOLS`, `order::VERBS`, `module::tools`, uniqueness, `compile_fail` blocks | HC-5 | DONE | judgment | P5-15; #360, 4f37b45c; Acceptance 26 passed, doc tests 11 plain and 9 compile_fail |
 | SL-11 | Plan report store: `plan-status.json`, write rules, secret result, read rules, the 4 h end, the age | SL-9 | DONE | judgment | P5-7; #359, ce412fac; Acceptance 33 passed |
 | LQ-2 | The slash command `/zygo:lead-edit reset`, and the refusal of its shell form | LQ-1, NP-1, HC-3, HC-4 | DONE | judgment | P5-41; #362, 22fa6926; Acceptance 1326 passed, 0 failed |
@@ -302,9 +301,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-3 | Declaration types and declarations of each kind in `zygo_core::module`: `ToolDecl`, `HookCall`, `VerbDecl`, `SentenceDecl`, `GuardDecl`, `HookDecl.capability`, four order lists, `gate_of`, `tool_decl` | HC-8, FM-1 | DONE | judgment | P5-10, P5-16, P5-17, P5-18, P5-20, P5-21; #380, cacb3d63; Acceptance 5575 passed |
 | FM-12 | `Verb.now`: the `now:` text of `zygo help` comes from the verb row, with the toggle read through `Toggles` | HC-4, LQ-2, FM-1 | DONE | implementation | P5-17, P5-28; #381, f5e40344; Acceptance 822 passed, 0 failed |
 | OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | DONE | judgment | P5-37; #382, d47c8189; Acceptance 25 oc2_preflight passed, 0 failed |
-| FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | IN-PROGRESS | judgment | P5-28; .worktrees/phase5/FM-28; phase-5--FM-28 |
+| FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | DONE | judgment | P5-28; #383, 8dd93808; Acceptance 1940 passed, 0 failed |
 | FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | IN-PROGRESS | implementation | P5-28; .worktrees/phase5/FM-29; phase-5--FM-29 |
 | OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | IN-PROGRESS | implementation | P5-34; .worktrees/phase5/OC-4; phase-5--OC-4 |
+| FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | IN-PROGRESS | judgment | P5-10; .worktrees/phase5/FM-4; phase-5--FM-4 |
 
 ## Log
 

@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | TODO | judgment | P5-10 |
 | FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | TODO | judgment | P5-16 |
 | FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | TODO | implementation | P5-17 |
 | FM-14 | Mechanics sentences table `SENTENCES`; `mechanics` walks `order::SENTENCES` | FM-3 | TODO | implementation | P5-18 |
@@ -123,3 +122,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - FM-3 review L3 (2026-12-01): the `before` check accepts any declared hook in any module; it does not check `event` or that the hook's module stays on with the tool's module. Check it when SL-12 adds `plan_status` with `work`/`status`.
 - OC-3 review L3 (2026-12-01): the preflight does not check `experimental.policies` (pinned schema `properties.experimental.properties.policies`). Measure it in premise PV2 and refuse it in the two rules when it disables `zygo`.
 - OC-3 review L4 (2026-12-01): edit rules that are not exact `edit` keys pass the preflight: a native `{"action":"*","effect":"allow"}` and a V1 `agent.<n>.permission: "allow"`. Measure how OpenCode merges the rule arrays, then refuse them or note the limit in V§6.2.3.
+- Flaky test (2026-12-01, seen in the FM-29 lead acceptance run, load average about 50): `crates/zygo/tests/definition_hooks.rs` `unix::h0_the_log_predicate_and_the_tripwire_see_a_definition_read` failed at `:1222` (no `OUTPUT` line in `o.git` of the `zygo doctor` run); it passed when run alone at the same commit. FM-29 does not touch that path. Find why the output capture of the `bin/git` wrapper can miss a line under load.
+- Ignored tmux e2e test (2026-12-01, seen by the OC-4 implementer): `crates/zygo/tests/workspace_session.rs:362` `w18_74_an_opencode_member_commits_at_load_and_gets_the_note` fails: the crash note is not in the system text. It fails the same way at `f3edec44` (before OC-4). Find the cause.

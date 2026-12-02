@@ -26,6 +26,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-21 | Dialect translator registry `TRANSLATORS` | — | DONE | implementation | P5-24; #355, 90d79486; Acceptance 678 passed, 0 failed |
 | NP-1 | Navigation follows the delivered navigation plugin: `NAV_PLUGINS`, `navigation_plugin` in the delivery and in the view, the sentence with the plugin name, the navigation call of an `act101` server; base-spec §8.6, §10.5, §15.4, O12, item 19a | EN-1 | DONE | implementation | P5-44; #356, af0a8bec; Acceptance scripts/accept/NP-1.sh exit 0 |
 | EN-2 | Premise EN1 and the live check of enlistment: measurement and records | WS-3 | DONE | implementation | P5-40; #357, af5fc4ff; Acceptance scripts/accept/EN-2.sh ok |
+| EN-7 | The verbs with direct members: `up`, `down`, repair sweep, `ls`, `workspace`, `forget`, `ws name` (E§11 step 8) | EN-1 | DONE | judgment | P5-40; #358, 86479519; Acceptance scripts/accept/EN-7.sh exit 0 |
 
 ## Log
 
