@@ -161,3 +161,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - SL-13: `crates/zygo/tests/definition_hooks.rs` `h1_claude_code` takes about 9.5 s, near the 10 s per-test limit.
 - SL-13: the `snapshot` target of `zygo-plugins` takes about 16 s for 44 tests; one of its tests may pass the 10 s per-test limit. Time each test in the full floor.
 - SL-13 review L4: the `plan_cmd.rs` tests 8, 11, 15, 16, 17 and `cmd::plan` unit tests 22 and 24 need git to finish in 2 s and the plan read in 200 ms; under load they can give `plan: none` or a missing part. Option: a time seam for tests.
+- SL-5 → SL-14 (D70 o, plan R7): a segment id of line 2 in `[statusline] line1` or `drop` gets `unknown segment "<id>"`; check the reason when SL-14 builds line 2.
