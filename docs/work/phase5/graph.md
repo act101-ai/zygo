@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-1 | OpenCode 2 premise run: PV1 to PV8 and the three probes of V§11, recorded in `fixtures/opencode-v2/result.json` | WS-3 | DONE | judgment | P5-34, P5-35, P5-37; #348, d82c9b9a; Acceptance 2 passed, 0 failed |
 | SL-9 | Plan reader in `zygo-work`: bounded read of `graph.md` and `history.md`, the derived values, the plan selection | — | DONE | judgment | P5-6; #347, 5fe1d2b6; Acceptance 44 passed, 0 failed |
 | EN-5 | Mail to a direct member: the tool text, the tests of the wake and the send report (E§11 step 7) | HC-1 | DONE | implementation | P5-40; #346, b3ac0f2e; Acceptance exit 0 (7 named tests and the golden test) |
 | EN-6 | The mail sync guard of an enlisted state: the remote-send line, the tests of E§11 step 9 | — | DONE | implementation | P5-40; #350, b79dbdc7; Acceptance 19 passed, 0 failed |
@@ -302,10 +301,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | NP-2 | The choice at delivery in `deliver_from`: never both navigation plugins, choice lines A and B at launch and in `zygo plugins list`, the `PATH` parameter of `delivered_in`; base-spec §15.2, §15.3, §15.9, O11, item 40a; `docs/install.md`, `README.md` | LQ-2 | DONE | judgment | P5-44; #369, d9d548a9; Acceptance 18 np_choice passed, 0 failed |
 | WS-4 | The key `slice` of a loadout, its value rule, the state field `slice` | WS-2 | DONE | judgment | P5-43; #371, 0d72ecd2; Acceptance 0 failed; loadout_slice 9 and 3, slice_key_ 7 |
 | HC-8 | Three tool-name sites read `module::tools`; descriptor fact `ClientSpec.mcp_tool` and `tools::SERVER` | HC-7 | DONE | judgment | P5-29; #370, 60649d83; Acceptance 0 failed |
-| UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | IN-PROGRESS | judgment | P5-31; .worktrees/phase5/UP-2; phase-5--UP-2 |
+| UP-2 | The background check of zygo's own releases: one thread in the launcher process | EN-3, UP-1 | DONE | judgment | P5-31; #372, 31c2fb1d; Acceptance update_check 10 passed, update 20 passed, 0 failed |
 | UP-3 | HUD segment 16 for a zygo update, and the running versions in the session view | EN-3, UP-1 | IN-PROGRESS | judgment | P5-31; .worktrees/phase5/UP-3; phase-5--UP-3 |
 | FM-11 | `VerbSpec` holds the slash data (`slash_args`, `slash_body`, `shell_fallback`, `raw_args`); the side lists are removed | HC-3, LQ-2 | IN-PROGRESS | implementation | P5-17; .worktrees/phase5/FM-11; phase-5--FM-11 |
-| FM-27 | Feature `results`: the trim hook reads the toggle through `Toggles` | HC-7 | TODO | implementation | P5-28 |
+| FM-27 | Feature `results`: the trim hook reads the toggle through `Toggles` | HC-7 | IN-PROGRESS | implementation | P5-28; .worktrees/phase5/FM-27; phase-5--FM-27 |
 
 ## Log
 
