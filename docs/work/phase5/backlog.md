@@ -133,3 +133,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - FM-7 for FM-32: the `listed` check gives its faults item 11; K§6.2.5 lists items 1 to 10. Add item 11 to the base-spec text (D56 b).
 - FM-7 for FM-31: FM-31's contract also names the `listed` id check; FM-31 reuses the FM-7 check in `crates/zygo-core/tests/conformance/model.rs` and does not add a second one (D56 d).
 - FM-7 for SL-12: after FM-7, a new tool fails `check_listed_…` until its criterion rows are in the registry and both grade files; SL-12's rewritten tools/list goldens must agree with the grades (D56 p).
+- FM-15 for FM-23: the `zygo doctor` update line (UP-4) has no declared doctor check; FM-15 prints it as the last line of the `mail-twin` row. If the `workspace` module gets a toggle, turning it off would also remove the update line. Declare an `update` check (D57 b).
+- FM-15 for SL-8: the doctor report has 9 checks, not the "first ten" of FM§6.9, because `preview` does not exist yet; SL-8 changes the test that pins the 9 names when it adds `preview` (D57 c).
