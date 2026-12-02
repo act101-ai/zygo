@@ -695,17 +695,17 @@ fn yolo_tui_with_flags_or_project() {
 #[test]
 fn yolo_other_subcommand_skipped() {
     // OC-7: `attach` and `plug` are not OpenCode 2 subcommands, so they are directories of a TUI launch and get
-    // `--standalone` first; `place_auto` (1.x, OC-8) still skips them.
-    for (name, want) in [
-        ("serve", &["serve", "x"][..]),
-        ("attach", &["--standalone", "attach", "x"][..]),
-        ("models", &["models", "--standalone", "x"][..]),
-        ("plug", &["--standalone", "plug", "x"][..]),
-    ] {
+    // `--standalone` first; OC-8 (V§6.3.3): `place_auto` follows the same rule, so they get `--auto` too.
+    for (name, want) in [("serve", &["serve", "x"][..]), ("models", &["models", "--standalone", "x"][..])] {
         let spec = yolo_args(&[name, "x"]);
         assert_eq!(spec.args, want);
         skipped(&spec, &format!("opencode {name} has no --auto"));
         assert!(spec.lines.contains(&format!("zygo: --yolo has no effect for opencode {name}")), "{:?}", spec.lines);
+    }
+    for name in ["attach", "plug"] {
+        let spec = yolo_args(&[name, "x"]);
+        assert_eq!(spec.args, ["--standalone", "--auto", name, "x"]);
+        assert!(!spec.log.iter().any(|l| l.contains("--yolo")), "{:?}", spec.log);
     }
 }
 
@@ -717,9 +717,10 @@ fn yolo_first_subcommand_wins() {
 #[test]
 fn yolo_scan_stops_at_double_dash() {
     assert_eq!(yolo_args(&["run", "--", "serve"]).args, ["run", "--standalone", "--auto", "--", "serve"]);
+    // OC-8 (D61 v, V§6.3.3): no subcommand before `--` is a TUI launch, so `--auto` goes first
     let spec = yolo_args(&["--", "run", "x"]);
-    assert_eq!(spec.args, ["--standalone", "--", "run", "x"]);
-    skipped(&spec, "after --");
+    assert_eq!(spec.args, ["--standalone", "--auto", "--", "run", "x"]);
+    assert!(!spec.log.iter().any(|l| l.contains("--yolo")), "{:?}", spec.log);
 }
 
 fn oc2_ctx_args(fx: &Fx, args: &[&str], yolo: bool) -> LaunchCtx {
@@ -796,6 +797,105 @@ fn oc2_path_refusal_lines() {
     // the table order of V§6.1.3: the first match gives the line
     assert_eq!(oc2_refused(&["serve", "--service", "--server", "http://x"]), server);
     assert_eq!(oc2_refused(&["pair", "--server=http://x"]), server);
+}
+
+/// The arguments and the inline config that `build` gives for `args` (V§6.3.2), with or without `--yolo`.
+fn oc2_cli_built(args: &[&str], yolo: bool) -> (ChildSpec, Value) {
+    let fx = fx();
+    built(&oc2_ctx_args(&fx, args, yolo))
+}
+
+#[test] // item 10, V§6.3.2: a TUI model pick goes into `model` and the model of the default agent
+fn oc2_cli_tui_pick_model_goes_into_the_inline_config() {
+    for (args, want) in [
+        (&["-m", "zygo/code"][..], &["--standalone"][..]),
+        (&["--model=zygo/code"], &["--standalone"]),
+        (&["--model", "zygo/code", "./proj"], &["--standalone", "./proj"]),
+    ] {
+        let (spec, cfg) = oc2_cli_built(args, false);
+        assert_eq!(spec.args, want, "{args:?}");
+        assert_eq!(cfg["model"], "zygo/code", "{args:?}");
+        assert_eq!(cfg["default_agent"], "build", "{args:?}");
+        assert_eq!(cfg["agents"]["build"]["model"], "zygo/code", "{args:?}");
+        assert_eq!(cfg["agents"]["plan"]["model"], "zygo/plan", "{args:?}");
+    }
+}
+
+#[test] // item 10, V§6.3.2: a TUI agent pick sets `default_agent`; the tokens after `--` stay
+fn oc2_cli_tui_pick_agent_sets_default_agent() {
+    let (spec, cfg) = oc2_cli_built(&["--agent", "plan"], false);
+    assert_eq!(spec.args, ["--standalone"]);
+    assert_eq!(cfg["default_agent"], "plan");
+    assert_eq!(cfg["model"], "zygo/lead");
+    assert_eq!(cfg["agents"]["plan"]["model"], "zygo/plan");
+    let (spec, cfg) = oc2_cli_built(&["--agent=plan", "-m", "zygo/code"], false);
+    assert_eq!(spec.args, ["--standalone"]);
+    assert_eq!(cfg["default_agent"], "plan");
+    assert_eq!(cfg["model"], "zygo/code");
+    assert_eq!(cfg["agents"]["plan"]["model"], "zygo/code");
+    assert_eq!(cfg["agents"]["build"]["model"], "zygo/lead");
+    let (spec, cfg) = oc2_cli_built(&["--", "-m", "x"], false);
+    assert_eq!(spec.args, ["--standalone", "--", "-m", "x"]);
+    assert_eq!(cfg["model"], "zygo/lead");
+    assert_eq!(cfg["default_agent"], "build");
+}
+
+#[test] // item 10, V§6.3.2: `run` and `mini` take the pick tokens, so they stay
+fn oc2_cli_run_and_mini_keep_the_pick_tokens() {
+    let (spec, cfg) = oc2_cli_built(&["run", "-m", "zygo/code"], false);
+    assert_eq!(spec.args, ["run", "--standalone", "-m", "zygo/code"]);
+    assert_eq!(cfg["model"], "zygo/lead");
+    assert_eq!(cfg["agents"]["build"]["model"], "zygo/lead");
+    let (spec, cfg) = oc2_cli_built(&["mini", "--agent", "plan"], false);
+    assert_eq!(spec.args, ["mini", "--standalone", "--agent", "plan"]);
+    assert_eq!(cfg["default_agent"], "build");
+}
+
+#[test] // item 11, V§6.3.3 (D61 v); backlog OC-7 for OC-8 (1), (2)
+fn oc2_cli_yolo_places_auto_for_the_tui_and_run_only() {
+    assert_eq!(oc2_built(&[], true), ["--standalone", "--auto"]);
+    assert_eq!(oc2_built(&["run", "x"], true), ["run", "--standalone", "--auto", "x"]);
+    assert_eq!(oc2_built(&["-c", "run", "x"], true), ["-c", "run", "--standalone", "--auto", "x"]);
+    assert_eq!(oc2_built(&["./attach"], true), ["--standalone", "--auto", "./attach"]);
+    assert_eq!(oc2_built(&["attach", "x"], true), ["--standalone", "--auto", "attach", "x"]);
+    // D61 (v): `--auto` first for the TUI also when the arguments hold `--`
+    let (spec, _) = oc2_cli_built(&["--", "run", "x"], true);
+    assert_eq!(spec.args, ["--standalone", "--auto", "--", "run", "x"]);
+    assert!(!spec.log.iter().any(|l| l.contains("--yolo")), "{:?}", spec.log);
+    assert!(spec.lines.iter().all(|l| !l.contains("--yolo")), "{:?}", spec.lines);
+    for (args, name, want) in [
+        (&["mini"][..], "mini", &["mini", "--standalone"][..]),
+        (&["update"], "update", &["update"]),
+        (&["--auto", "pair"], "pair", &["--auto", "pair"]),
+    ] {
+        let (spec, _) = oc2_cli_built(args, true);
+        assert_eq!(spec.args, want, "{args:?}");
+        assert!(spec.lines.contains(&format!("zygo: --yolo has no effect for opencode {name}")), "{:?}", spec.lines);
+        assert!(spec.log.contains(&format!("degraded: --yolo (opencode {name} has no --auto)")), "{:?}", spec.log);
+    }
+}
+
+#[test] // V§6.3.3: the subcommands of SUBCOMMANDS without `run`, in its order
+fn oc2_cli_no_auto_is_the_subcommands_without_run() {
+    use zygo_launch::client::opencode::NO_AUTO;
+    let want: Vec<&str> = zygo_core::client::opencode::SUBCOMMANDS.iter().copied().filter(|s| *s != "run").collect();
+    assert_eq!(NO_AUTO.len(), 18);
+    assert_eq!(NO_AUTO.as_slice(), want.as_slice());
+}
+
+#[test] // backlog OC-7 for OC-8 (3); D61 (t): a root or command boolean before the subcommand does not bypass the refusal
+fn oc2_cli_a_root_boolean_does_not_bypass_the_refusal() {
+    let service = |sub: &str| Some(format!("opencode {sub} manages the shared OpenCode service; run it without zygo"));
+    for (args, sub) in [
+        (&["--standalone", "service", "start"][..], "service"),
+        (&["--auto", "pair"], "pair"),
+        (&["-c", "service"], "service"),
+        (&["--continue", "acp"], "acp"),
+        (&["--fork", "service"], "service"),
+        (&["--thinking", "pair"], "pair"),
+    ] {
+        assert_eq!(oc2_refused(args), service(sub), "{args:?}");
+    }
 }
 
 #[test]
@@ -3646,26 +3746,95 @@ fn a_project_config_that_defines_provider_zygo_stops_the_launch() {
 
 // ---- L2: session arguments and member events ----
 
-fn fixture_text(rel: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode").join(rel)).unwrap()
+/// One flag row of a pinned OpenCode 2 help file: its names (as the help gives them) and whether it takes a value.
+struct HelpRow {
+    names: Vec<String>,
+    typed: bool,
 }
 
-/// Option names of the pinned OpenCode help: after `Options:`, each line whose first non-space character is `-`;
-/// the text before the first run of two spaces, split at `, ` (W4's test parser).
+/// The flag rows of each file of `fixtures/opencode-v2/help/`, with the file name: each line that starts with spaces
+/// and then `--`; the text before the first run of two spaces is the names, split at `, `; a word after the last name
+/// is the value type (`string`, `integer`, `choice`, `key=value`, `<…>`), and `[=name]` takes a value only with `=`.
+fn oc2_help_rows() -> Vec<(String, Vec<HelpRow>)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2/help");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    let mut out = Vec::new();
+    for p in files {
+        let text = std::fs::read_to_string(&p).unwrap();
+        let mut rows = Vec::new();
+        for l in text.lines().filter(|l| l.starts_with(' ') && l.trim_start().starts_with("--")) {
+            let head = l.trim().split("  ").next().unwrap();
+            let mut names = Vec::new();
+            let mut kind = "";
+            for part in head.split(", ") {
+                let (name, rest) = part.split_once(' ').unwrap_or((part, ""));
+                names.push(name.to_string());
+                kind = rest;
+            }
+            rows.push(HelpRow { names, typed: !kind.is_empty() && kind != "[=name]" });
+        }
+        out.push((p.file_name().unwrap().to_string_lossy().into_owned(), rows));
+    }
+    out
+}
+
+/// Option names of the pinned OpenCode 2 help files (W4's test parser, on `fixtures/opencode-v2/help/`).
 fn help_names() -> BTreeSet<String> {
-    fixture_text("help.txt")
-        .lines()
-        .skip_while(|l| *l != "Options:")
-        .skip(1)
-        .map(str::trim_start)
-        .filter(|t| t.starts_with('-'))
-        .flat_map(|t| t.split("  ").next().unwrap().split(", ").map(str::to_string).collect::<Vec<_>>())
-        .collect()
+    oc2_help_rows().into_iter().flat_map(|(_, rows)| rows).flat_map(|r| r.names).collect()
 }
 
-#[test] // W§8.3, AU3, AU30
-fn session_args_follow_w4_and_the_pinned_help() {
+#[test] // item 9, V§6.3.1, AU30 (D61 b-f, u); W§8.3, AU3: the session flags of W4
+fn oc2_cli_flag_tables_follow_the_pinned_help() {
+    use zygo_core::client::opencode::{ARG_FLAGS, COMMAND_BOOLEANS, GLOBAL_BOOLEANS};
+    use zygo_core::client::{ArgClass, Arity};
+    let files = oc2_help_rows();
+    assert_eq!(files.len(), 27);
+    let rows: Vec<&HelpRow> = files.iter().flat_map(|(_, r)| r).collect();
     let help = help_names();
+    // D61 (u): the 1.x rows that carry a secret stay as Remove rows (W-C7); no other row is outside the help.
+    let secret = ["-p", "--password", "-u", "--username", "--token"];
+    let table: BTreeSet<String> = ARG_FLAGS.iter().flat_map(|f| f.names.iter().map(|n| n.to_string())).collect();
+    let mut want = help.clone();
+    want.extend(secret.iter().map(|n| n.to_string()));
+    assert_eq!(table, want);
+    for f in ARG_FLAGS.iter().filter(|f| f.names.iter().any(|n| secret.contains(n))) {
+        assert_eq!((f.arity, f.class), (Arity::Required, ArgClass::Remove), "{:?}", f.names);
+    }
+    let session = ["-c", "--continue", "-s", "--session", "--fork"];
+    let keep = ["-m", "--model", "--agent", "--format", "--thinking", "--auto", "--log-level", "--print-logs", "--replay", "--port", "--hostname"];
+    for r in &rows {
+        let long = r.names[0].as_str();
+        let f = ARG_FLAGS.iter().find(|f| f.names.last() == Some(&long)).unwrap_or_else(|| panic!("{long}: no row"));
+        let arity = if r.typed { Arity::Required } else { Arity::None };
+        let class = if session.contains(&long) {
+            ArgClass::Session
+        } else if keep.contains(&long) {
+            ArgClass::Keep
+        } else {
+            ArgClass::Remove
+        };
+        assert_eq!((f.arity, f.class), (arity, class), "{long}");
+    }
+    // D61 (d): a short letter with two owners is on the row of the V§6.3.1 table
+    let row_of = |n: &str| ARG_FLAGS.iter().find(|f| f.names.contains(&n)).unwrap().names;
+    assert_eq!(row_of("-f"), ["-f", "--file"]);
+    assert_eq!(row_of("-m"), ["-m", "--model"]);
+    assert_eq!(row_of("--force"), ["--force"]);
+    assert_eq!(row_of("--method"), ["--method"]);
+    let booleans =
+        |rows: &mut dyn Iterator<Item = &HelpRow>| -> BTreeSet<String> { rows.filter(|r| !r.typed).flat_map(|r| r.names.clone()).collect() };
+    let root = &files.iter().find(|(n, _)| n == "opencode.txt").unwrap().1;
+    let global: BTreeSet<String> = GLOBAL_BOOLEANS.iter().map(|n| n.to_string()).collect();
+    assert_eq!(global, booleans(&mut root.iter()));
+    assert_eq!(global.len(), GLOBAL_BOOLEANS.len());
+    let mut all = booleans(&mut rows.iter().copied());
+    all.remove("-f");
+    let command: BTreeSet<String> = COMMAND_BOOLEANS.iter().map(|n| n.to_string()).collect();
+    assert_eq!(command, all);
+    assert_eq!(command.len(), COMMAND_BOOLEANS.len());
+    assert!(global.is_subset(&command), "D61 (t): the walk reads COMMAND_BOOLEANS");
+
     let oc = OpenCode::default();
     let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
     let names = zygo_workspace::args::session_flags("opencode".parse::<Agent>().unwrap());

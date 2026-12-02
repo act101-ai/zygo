@@ -119,7 +119,7 @@ impl std::error::Error for StopLaunch {}
 
 /// The agent session that the launcher starts or resumes (W§8.3, AU3). The launcher puts the adapter's
 /// `preassign_args` or `resume_args` before the user's arguments, so before any `--`; for OpenCode, right after a
-/// `run` subcommand.
+/// `run` or a `mini` subcommand (OpenCode 2 design V§6.3.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentSession {
     /// A fresh session with this id (`AgentAdapter::preassign_args`).
@@ -911,8 +911,8 @@ pub fn resume_argv(adapter: &dyn AgentAdapter, args: &[String], id: &str) -> (Ve
 
 /// Inserts the agent session arguments `extra` into `args` (W§8.3, AU3) and gives the range of the inserted tokens.
 /// They go at the client's insertion point (`zygo_workspace::args::session_args_at`): right after the descriptor's
-/// subcommand (`run` for OpenCode) when it is the subcommand of `args`, by the walk that `events_off` uses (FIX-24 diff
-/// review round 3, finding 5); else before the user's arguments, so before any `--`.
+/// subcommands (`run` or `mini` for OpenCode, V§6.3.4) when one is the subcommand of `args`, by the client's subcommand
+/// rule (FIX-24 diff review round 3, finding 5); else before the user's arguments, so before any `--`.
 fn insert_session_args(agent: Agent, args: &mut Vec<String>, extra: Vec<String>) -> std::ops::Range<usize> {
     let at = zygo_workspace::args::session_args_at(agent, args);
     let n = extra.len();

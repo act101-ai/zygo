@@ -335,10 +335,10 @@ pub fn subcommand(agent: Agent, args: &[String]) -> Option<(usize, &str)> {
 }
 
 /// The index in `args` at which the session arguments go (W§8.3, AU3): right after the subcommand of `args`
-/// ([`subcommand`]) when it is the client's `ClientSpec::session_args_after`, else `0`.
+/// ([`subcommand`]) when it is a name of the client's `ClientSpec::session_args_after`, else `0`.
 pub fn session_args_at(agent: Agent, args: &[String]) -> usize {
-    match (subcommand(agent, args), agent.spec().session_args_after) {
-        (Some((at, name)), Some(after)) if name == after => at + 1,
+    match subcommand(agent, args) {
+        Some((at, name)) if agent.spec().session_args_after.contains(&name) => at + 1,
         _ => 0,
     }
 }

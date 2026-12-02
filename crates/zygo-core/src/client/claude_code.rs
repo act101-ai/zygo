@@ -54,7 +54,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     cluster_value,
     unlisted_takes_value,
     subcommand,
-    session_args_after: None,
+    session_args_after: &[],
     session_id_flags: &["--resume", "--session-id"],
     events_off,
     bare_env: Some(BareEnv { name: "CLAUDE_CODE_SIMPLE", is_on: simple_mode }),

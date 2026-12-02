@@ -291,9 +291,9 @@ pub struct ClientSpec {
     /// The subcommand in the arguments and its index; `None` when there is none or zygo reads no subcommand of the
     /// client (concern 7).
     pub subcommand: for<'a> fn(&'a [String]) -> Option<(usize, &'a str)>,
-    /// The subcommand right after which the session arguments go when it is the subcommand of the arguments; else, and
-    /// when `None`, they go first (W§8.3, AU3, concern 7).
-    pub session_args_after: Option<&'static str>,
+    /// The subcommands right after which the session arguments go when one of them is the subcommand of the arguments;
+    /// else, and when the slice is empty, they go first (W§8.3, AU3, concern 7; OpenCode 2 design V§6.3.4).
+    pub session_args_after: &'static [&'static str],
     /// The long names of the flags whose one value is the session id of the launch (AU94, concern 7).
     pub session_id_flags: &'static [&'static str],
     /// Whether the client started with the arguments (1st argument) sends no member events (W§7.2

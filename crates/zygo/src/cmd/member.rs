@@ -2022,9 +2022,10 @@ mod tests {
     #[test] // FIX-24 D1, W§7.2: events_off comes from the arguments of the start that runs, before the AU30 filter
     fn record_start_sets_events_off_from_the_arguments_of_this_start() {
         let cases: [(Agent, &[&str], bool, &[&str]); 6] = [
-            ("opencode".parse::<Agent>().unwrap(), &["attach", "http://h"], true, &[]),
-            ("opencode".parse::<Agent>().unwrap(), &["run", "--attach", "http://h"], true, &[]),
-            ("opencode".parse::<Agent>().unwrap(), &["--pure"], true, &["--pure"]),
+            // OC-8 (V§6.3.5): OpenCode 2 events are never off; `--attach` and `--pure` are unlisted 2.x flags (D61 f)
+            ("opencode".parse::<Agent>().unwrap(), &["attach", "http://h"], false, &[]),
+            ("opencode".parse::<Agent>().unwrap(), &["run", "--attach", "http://h"], false, &["--attach", "http://h"]),
+            ("opencode".parse::<Agent>().unwrap(), &["--pure"], false, &["--pure"]),
             ("opencode".parse::<Agent>().unwrap(), &["--prompt", "attach"], false, &[]),
             ("claude-code".parse::<Agent>().unwrap(), &["--bare"], true, &["--bare"]),
             ("claude-code".parse::<Agent>().unwrap(), &["attach"], false, &[]),
@@ -2043,7 +2044,7 @@ mod tests {
             let saved = r.launch.clone();
             record_start(&mut r, &saved, &start());
             assert_eq!(r.launch.events_off, args::events_off(kind, &saved.args), "ws run start of {kind:?} {a:?}");
-            let want_restart = matches!(a.first().copied(), Some("--pure") | Some("--bare"));
+            let want_restart = matches!(a.first().copied(), Some("--bare"));
             assert_eq!(r.launch.events_off, want_restart, "ws run start of {kind:?} {a:?}");
         }
     }
@@ -2114,14 +2115,14 @@ mod tests {
         let mut w = ws_with(&[(k, oc_saved(&["--model", "m"], false))]);
         hand.args = vec!["--pure".into(), "--session".into(), "ses_1".into()];
         join(&mut w, k, &hand, &Start { agent_session: None, ..start() }, Some("ses_1"), &none).unwrap();
-        assert!(w.members[k].launch.events_off, "typed --pure");
+        assert!(!w.members[k].launch.events_off, "typed --pure: OpenCode 2 events are never off (V§6.3.5)");
         assert_eq!(w.members[k].launch.args, ["--model", "m"], "the saved launch stays");
         // The reverse: a member saved with --pure, resumed by hand without it.
         let mut w = ws_with(&[(k, oc_saved(&["--pure"], true))]);
         hand.args = vec!["--session".into(), "ses_1".into()];
         join(&mut w, k, &hand, &Start { agent_session: None, ..start() }, Some("ses_1"), &none).unwrap();
         assert!(!w.members[k].launch.events_off, "no typed --pure");
-        assert_eq!(w.members[k].launch.args, ["--pure"], "the saved launch stays; a later ws run start computes true from it");
+        assert_eq!(w.members[k].launch.args, ["--pure"], "the saved launch stays");
     }
 
     /// A saved launch with every value that changes a launch (AU45, AU61).

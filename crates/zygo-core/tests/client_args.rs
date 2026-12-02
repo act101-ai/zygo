@@ -26,15 +26,15 @@ fn client_specs_hold_the_concern_7_values() {
     assert_eq!(row(c, "--bare"), (Arity::None, ArgClass::Keep));
     assert_eq!(row(c, "--settings"), (Arity::Required, ArgClass::PathOrInline));
     assert_eq!(row(c, "--mcp-config"), (Arity::Variadic, ArgClass::Content));
-    assert_eq!(c.session_args_after, None);
+    assert!(c.session_args_after.is_empty());
     assert_eq!(c.session_id_flags, ["--resume", "--session-id"]);
     assert_eq!(c.bare_env.map(|b| b.name), Some("CLAUDE_CODE_SIMPLE"));
     let o = spec("opencode");
-    assert_eq!(o.arg_flags.len(), 28);
+    assert_eq!(o.arg_flags.len(), 54);
     assert_eq!(session_class(o), ["-c", "--continue", "-s", "--session", "--fork"]);
-    assert_eq!(row(o, "--cors"), (Arity::Variadic, ArgClass::Keep));
-    assert_eq!(row(o, "--file"), (Arity::Variadic, ArgClass::Remove));
-    assert_eq!(o.session_args_after, Some("run"));
+    assert_eq!(row(o, "--cors"), (Arity::Required, ArgClass::Remove));
+    assert_eq!(row(o, "--file"), (Arity::Required, ArgClass::Remove));
+    assert_eq!(o.session_args_after, ["run", "mini"]);
     assert_eq!(o.session_id_flags, ["--session"]);
     assert_eq!(o.bare_env.map(|b| b.name), None);
 }
@@ -88,8 +88,8 @@ fn unlisted_takes_value_follows_each_parser() {
     let o = spec("opencode").unlisted_takes_value;
     assert!(o("--foo", Some("bar")));
     assert!(o("-ab", Some("c")));
-    assert!(o("--pure", Some("true")));
-    assert!(!o("--pure", Some("x")));
+    assert!(o("--thinking", Some("true")));
+    assert!(!o("--thinking", Some("x")));
     assert!(!o("--foo", Some("-b")));
     assert!(!o("--foo=1", Some("bar")));
     assert!(!o("--no-x", Some("y")));
@@ -108,9 +108,9 @@ fn subcommand_and_events_off_follow_each_client() {
     assert_eq!((o.subcommand)(&s(&["--", "run"])), None);
     // CC-7 review round 1, F2: the OpenCode rule reads only the arguments, so it never runs the AU30 walk
     let no_walk = || -> Vec<&'static str> { panic!("the OpenCode events_off rule ran the walk") };
-    assert!((o.events_off)(&s(&["--pure"]), &no_walk));
-    assert!((o.events_off)(&s(&["attach", "u"]), &no_walk));
-    assert!((o.events_off)(&s(&["run", "--attach", "u"]), &no_walk));
+    assert!(!(o.events_off)(&s(&["--pure"]), &no_walk));
+    assert!(!(o.events_off)(&s(&["attach", "u"]), &no_walk));
+    assert!(!(o.events_off)(&s(&["run", "--attach", "u"]), &no_walk));
     assert!(!(o.events_off)(&s(&["run"]), &no_walk));
     assert!(!(o.events_off)(&s(&["--", "--pure"]), &no_walk));
     assert!(!(o.events_off)(&s(&[]), &no_walk));
@@ -198,4 +198,34 @@ fn oc2_path_command_path_gives_each_word_with_its_index() {
     assert_eq!(command_path(&s(&["run", "x"])), [(0, "run")]);
     assert_eq!(command_path(&s(&["./proj"])), []);
     assert_eq!(command_path(&s(&["debug", "--", "config"])), [(0, "debug")]);
+}
+
+#[test] // backlog OC-7 for OC-8 (1), (3); D61 (c), (t): a root or command boolean does not take the subcommand as its value
+fn oc2_cli_root_booleans_do_not_hide_the_subcommand() {
+    use zygo_core::client::opencode::subcommand;
+    assert_eq!(subcommand(&s(&["-c", "run", "x"])), Some((1, "run")));
+    assert_eq!(subcommand(&s(&["--continue", "run"])), Some((1, "run")));
+    assert_eq!(subcommand(&s(&["--standalone", "service", "start"])), Some((1, "service")));
+    assert_eq!(subcommand(&s(&["--auto", "pair"])), Some((1, "pair")));
+    assert_eq!(subcommand(&s(&["-c", "service"])), Some((1, "service")));
+    assert_eq!(subcommand(&s(&["--fork", "service"])), Some((1, "service")));
+    assert_eq!(subcommand(&s(&["--thinking", "pair"])), Some((1, "pair")));
+    assert_eq!(subcommand(&s(&["--print-logs", "true", "serve"])), Some((2, "serve")));
+    assert_eq!(subcommand(&s(&["--log-level", "X", "run"])), Some((2, "run")));
+    assert_eq!(subcommand(&s(&["./proj", "run"])), None);
+}
+
+#[test] // item 12, V§6.3.5: events_off is false for each case that was true on 1.x
+fn oc2_cli_events_off_is_false_for_each_1x_case() {
+    let o = spec("opencode");
+    let no_walk = || -> Vec<&'static str> { panic!("the OpenCode events_off rule ran the walk") };
+    for a in [&["--pure"][..], &["attach", "u"], &["run", "--attach", "u"], &["--pure=true"], &["run", "--attach=u"], &[]] {
+        assert!(!(o.events_off)(&s(a), &no_walk), "{a:?}");
+    }
+}
+
+#[test] // V§6.3.4: the resume token goes after `run` and after `mini`
+fn oc2_cli_session_args_after_holds_run_and_mini() {
+    assert_eq!(spec("opencode").session_args_after, ["run", "mini"]);
+    assert!(spec("claude-code").session_args_after.is_empty());
 }
