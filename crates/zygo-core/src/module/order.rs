@@ -1,5 +1,7 @@
 //! The order lists of the host (HC§6.4): the host owns the order; a declaration has no rank.
 
+use super::{repeats, Line, SegDecl};
+
 /// The order of `tools/list`, read from `build_with` (`crates/zygo-mcp/src/tools/mod.rs`). HC-7 proves it against
 /// the goldens.
 pub const TOOLS: &[&str] = &[
@@ -64,3 +66,96 @@ pub const CONFIG: &[&str] = &[
     "provider-flags",
     "redaction",
 ];
+
+/// The default layout of status line 1, as groups (SL§6.1, SL§6.3). The optional segments `git`, `effort`, `mode` and
+/// `percent` are declared and not in it.
+pub const LINE_1: &[&[&str]] = &[
+    &["phase", "name", "mail", "work", "worktree"],
+    &["model", "profile"],
+    &["ctx", "bar", "threshold"],
+    &["tokens"],
+    &["spend"],
+    &["cache"],
+    &["trimmed"],
+    &["runtime"],
+    &["stale", "marker"],
+    &["update"],
+];
+
+/// The default drop order of status line 1, first removed first: the drop ranks 1 to 18 of SL§6.1. The render uses it
+/// without the ids that its layout does not hold (SL§6.3).
+pub const LINE_1_DROPS: &[&str] = &[
+    "update",
+    "mode",
+    "trimmed",
+    "cache",
+    "runtime",
+    "tokens",
+    "effort",
+    "git",
+    "percent",
+    "threshold",
+    "spend",
+    "profile",
+    "model",
+    "bar",
+    "stale",
+    "worktree",
+    "ctx",
+    "work",
+];
+
+/// The fixed layout of status line 2 (SL§6.1): empty until SL-14 fills it.
+pub const LINE_2: &[&[&str]] = &[];
+
+/// The drop order of status line 2 (SL§6.1): empty until SL-14 fills it.
+pub const LINE_2_DROPS: &[&str] = &[];
+
+/// The faults of the order-list test of SL§6.1, in rule order, each `<list>: <id>: <reason>`: (1) a name of a list
+/// that is not a declared segment of that list's line; (2) a name two times in one list (groups flattened); (3) a
+/// declared segment that is not pinned and is not in the drop list of its line; (4) a pinned segment in a drop list.
+/// This test takes the place of the general test of HC§6.4 for segments, because `LINE_1` does not hold the optional
+/// segments.
+pub fn segment_faults(decls: &[&SegDecl], line_1: &[&[&str]], line_1_drops: &[&str], line_2: &[&[&str]], line_2_drops: &[&str]) -> Vec<String> {
+    let flat = |groups: &[&[&str]]| -> Vec<String> { groups.iter().flat_map(|g| g.iter().map(|n| n.to_string())).collect() };
+    let names = |list: &[&str]| -> Vec<String> { list.iter().map(|n| n.to_string()).collect() };
+    // (list name, line, names, is a drop list)
+    let lists = [
+        ("LINE_1", Line::One, flat(line_1), false),
+        ("LINE_1_DROPS", Line::One, names(line_1_drops), true),
+        ("LINE_2", Line::Two, flat(line_2), false),
+        ("LINE_2_DROPS", Line::Two, names(line_2_drops), true),
+    ];
+    let number = |line: Line| match line {
+        Line::One => 1,
+        Line::Two => 2,
+    };
+    let mut faults = Vec::new();
+    for (list, line, names, _) in &lists {
+        for name in names {
+            if !decls.iter().any(|d| d.name == name && d.line == *line) {
+                faults.push(format!("{list}: {name}: not a declared segment of line {}", number(*line)));
+            }
+        }
+    }
+    for (list, _, names, _) in &lists {
+        for (name, n) in repeats(names.iter().map(String::as_str)) {
+            faults.push(format!("{list}: {name}: {n} times in the list"));
+        }
+    }
+    for (list, line, names, _) in lists.iter().filter(|l| l.3) {
+        for d in decls.iter().filter(|d| d.line == *line && !d.pinned) {
+            if !names.iter().any(|n| n == d.name) {
+                faults.push(format!("{list}: {}: not pinned and not in the list", d.name));
+            }
+        }
+    }
+    for (list, _, names, _) in lists.iter().filter(|l| l.3) {
+        for name in names {
+            if decls.iter().any(|d| d.name == name && d.pinned) {
+                faults.push(format!("{list}: {name}: pinned, so in no drop list"));
+            }
+        }
+    }
+    faults
+}

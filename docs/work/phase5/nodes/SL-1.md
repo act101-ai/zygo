@@ -8,3 +8,21 @@
 **Premises:** UP-3 built segment 16 as a variant of `enum Seg` with a place in `COMPACT` and `COMPACT_DROPS`: yes → the entry `update` takes its text, color and place, and no byte changes; UP-3 built it in another form (its own function outside the lists) → the node moves it into the registry with the place of SL§6.1 rule 2 (last group, drop rank 1), and the tests of UP-3 pass with no change to an expected value. HC-6 gave `segments` of each descriptor as an empty list: yes → the node adds the declarations to `base.rs`, `results.rs` and `mail.rs` only; a descriptor file that this node does not list needs a text change for the new type → the node changes that file and names it in its pull request. `HC-7` changed `order.rs` or a descriptor file (its premise outcome "the declaration is wrong"): the node builds on that state. The H§6.2 and H§6.7 notes of UP-3 hold the segment 16 row and the drop place already: yes → no second text; no → the node adds them. A default text of a slot cannot give the SGR of today for its segment (found when SL-6 parses the defaults): SL-6 corrects the table value and names it; this node changes no color code of the render. The executor cannot run `cargo test` → the default is that the node is not done.
 
 ## Plan
+
+Parent: 43cbe2397efc0ea63d0d7ba32233bfc17b0d05a2
+
+The plan of the planner (10 steps, `SL-1-plan.md`), with decision D53 (a to m). Premises P1, P3, P4 held at the parent; P2 failed in part (`crates/zygo-core/tests/module.rs` asserts empty segments): D53 (h) adds that file. P5 is SL-6's.
+
+- Deviation from the plan: the parent is the merge base `43cbe239` (the commit of D53), not `b0d1b3b5` of the plan.
+- The HUD spec `docs/specs/2026-11-21-statusline-hud-design.md` does not change (D53 (i)): UP-3 wrote row 16 and the drop place.
+- Failing first: `module_segments` did not compile before the code (no `SegDecl`, `Line`, `Slot`, `segments`, `segment`, `order::LINE_1`, `order::segment_faults`); the two hooks `segreg_` tests did not compile before `SEGMENTS`.
+- Acceptance at target level (D53 (l)): plan commands 1 to 7 passed (module_segments 10, module 16, module_decl 19, module_gate 27, zygo-core lib `module::` 4, statusline_render 46, zygo-hooks lib `statusline::render` 2). `git diff --stat 43cbe239 -- crates/zygo-hooks/tests/golden/` is empty (item 1).
+
+## Revert proofs
+
+1. `segreg_planted_pinned_segment_in_a_drop_list_is_a_fault`: rule 4 of `segment_faults` turned off: FAILED, `left: []`, `right: ["LINE_1_DROPS: phase: pinned, so in no drop list"]`. Restored.
+2. `segreg_update_is_last_and_first_removed` and `update_segment_is_removed_first_for_width_compact`: the compact drop order of the render rotated (`update` last): both FAILED, the other six `update_` tests passed. Restored.
+3. `h14_20_compact_drops_segments_in_order_and_width_sources`: the `stale` row rendered when `stale` is in the drops: FAILED, `stale` kept and `worktree` removed in its place. Restored.
+
+## Test logic edits
+

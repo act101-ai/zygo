@@ -1,8 +1,8 @@
 //! The data registry of the feature modules (host contract design HC§6.1, lower layer; HC§6.2): the module kind
 //! `Module`, `Module::ALL` and `Module::spec()`, which gives each module's descriptor (`ModuleSpec`), the declaration
-//! types, the order lists (`order`), `declared`, `owner` and `spec_faults`, and the gate (HC§6.3): `Toggles` and
-//! `HostCtx`. `FromStr`, `as_str` and `Display` are
-//! built from the descriptors. Only this folder matches on the kind (HC§6.7 rule 4). The per-module files are private:
+//! types (with the segment declaration `SegDecl` of status line design SL§6.1), the order lists (`order`, with the four
+//! segment lists and `segment_faults`), `declared`, `owner`, `segments`, `segment` and `spec_faults`, and the gate
+//! (HC§6.3): `Toggles` and `HostCtx`. `FromStr`, `as_str` and `Display` are built from the descriptors. Only this folder matches on the kind (HC§6.7 rule 4). The per-module files are private:
 //! their descriptors are reached through `Module::spec()`.
 
 use std::fmt;
@@ -295,8 +295,8 @@ pub struct ModuleSpec {
     pub hooks: &'static [HookDecl],
     /// The setting verbs.
     pub verbs: &'static [VerbDecl],
-    /// The status line segments.
-    pub segments: &'static [Decl],
+    /// The status line segments (SL§6.1).
+    pub segments: &'static [SegDecl],
     /// The sentences of the session text.
     pub sentences: &'static [SentenceDecl],
     /// The `zygo doctor` checks.
@@ -374,6 +374,34 @@ pub struct GuardDecl {
     pub capability: &'static str,
 }
 
+/// One declared status line segment (SL§6.1). The hook applies no segment gate (SL-D2); `pinned`: never removed for
+/// width.
+#[derive(Debug, Clone, Copy)]
+pub struct SegDecl {
+    pub name: &'static str,
+    pub gate: Gate,
+    /// The line of the segment.
+    pub line: Line,
+    /// The segment is never removed for width.
+    pub pinned: bool,
+    /// The color slots of the segment, with their default values.
+    pub slots: &'static [Slot],
+}
+
+/// A line of the status line (SL§6.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    One,
+    Two,
+}
+
+/// A color slot of a segment and its default: a color value of SL§6.4, as text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot {
+    pub name: &'static str,
+    pub default: &'static str,
+}
+
 /// A declaration with a name and a gate, of any kind but a metric.
 trait Declared {
     fn name(&self) -> &'static str;
@@ -393,7 +421,7 @@ macro_rules! declared_types {
     };
 }
 
-declared_types! { Decl, ToolDecl, HookDecl, VerbDecl, SentenceDecl, GuardDecl }
+declared_types! { Decl, ToolDecl, HookDecl, VerbDecl, SegDecl, SentenceDecl, GuardDecl }
 
 /// One declared usage metric (HC§6.2).
 #[derive(Debug, Clone, Copy)]
@@ -604,6 +632,16 @@ pub fn gate_of(kind: Contribution, name: &str) -> Option<(Module, &'static Gate)
 /// The declaration of the tool `name` in `Module::ALL`.
 pub fn tool_decl(name: &str) -> Option<&'static ToolDecl> {
     Module::ALL.iter().flat_map(|m| m.spec().tools).find(|t| t.name == name)
+}
+
+/// Each declared segment and its module, in `Module::ALL` order and then in declaration order (SL§6.1).
+pub fn segments() -> Vec<(Module, &'static SegDecl)> {
+    Module::ALL.into_iter().flat_map(|m| m.spec().segments.iter().map(move |d| (m, d))).collect()
+}
+
+/// The declaration of the segment `name` in `Module::ALL`.
+pub fn segment(name: &str) -> Option<&'static SegDecl> {
+    Module::ALL.iter().flat_map(|m| m.spec().segments).find(|d| d.name == name)
 }
 
 /// Each value of `items` that occurs more than one time, in first-seen order, with its count.
