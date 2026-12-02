@@ -21,6 +21,24 @@ Line-1 goldens that must not change (blob ids at the Parent):
 - `example-1-threshold.ansi` 7828e72d9d67de3ecf4cf396ddf870c333144bf0
 - `example-3-stale.ansi` a31fc704ebe819a32dbb0c393313ac8ce034dfef
 
+## Revert proofs
+
+1. RP1, SL§13 item 4: `render` printed `\n` and the line 2 head with no line 2 content. `cargo test -p zygo-hooks --locked --test statusline_render twoline_no_line2`: FAILED. Restored.
+2. RP2, SL§6.1 rule 3: the `model` segment appended ` · <effort>` again. `cargo test -p zygo-hooks --locked --lib -- twoline_effort`: FAILED (the model text holds ` · `). Restored.
+3. RP3, SL§6.2 config row: the `statusline.style` violation given `Severity::Error`. `cargo test -p zygo-config --locked --test config_layers twoline_statusline`: FAILED. Restored to `Warning`.
+
+## Report
+
+- **Parent:** `d191cfce79ea38ee7c08f1f21a0c9d34857eeada` (the merge base at the start; the plan named `50d34022`).
+- **Failing first:** red compile of the `zygo-hooks` tests (E0061, E0063, E0560) and of the `zygo-config` tests (11 errors) before the code; `core_basics twoline` FAILED at run time before the view change. No run-time red for: the `cmd/statusline.rs` unit tests (written with the code), `data.rs` `twoline_seams_read_zygo_test_line2` (compile red only), the launcher test (the schema change broke the launcher compile first) and `check_table.rs` (an expectation change).
+- **Commands (each once unless named):** H1 35 passed, 1 ignored; H2 45 passed; H3 10 passed, 33 ignored; H4 19 passed, 4 ignored; H5 20 passed; H6 compile only; G1 5 passed, 2 ignored; G2 `check_table` 5 passed and G3 1 passed (outside §4: the `check.rs` change touches them); C1 8 passed, 2 ignored (the plan form was not valid and ran no test: a second command); C2 135 passed; C3 15 passed; C4 3 passed; L1 1 passed; L2 8 passed; Z1 37 passed, 2 ignored; Z2 5 passed, 2 ignored; Z3 3 passed; Z4 21 passed, 3 ignored; Z5 4 passed; Z6 compile only; P1 44 passed; P2 3 passed; S1 1 passed. Bless runs: 4 and 3 passed. Conformance write: 1 passed. Sum of the test times: about 10 s; sum of the recorded wall times (build included): about 145 s, plus H1 and H2 (wall time not recorded).
+- **Goldens:** the four `verbose-*.ansi` files removed with `git rm`. The six `compact-*`/`example-*` files: `git diff --exit-code d191cfce` exits 0. The blessed diff equals plan §5.1 (`verb-help.txt:15`, `cli-help.txt:27`, the stored `commands/statusline.md`, the stored `SKILL.md` line 15).
+- **Conformance:** A-9.7 loses `run_time_segment_op13_verbose_bytes`; `docs/conformance.md` changes one line; `docs/conformance.json` does not change.
+- **Files outside the Files line:** the five of D59 (w), and `crates/zygo-config/tests/check_table.rs` (the `statusline` row is a warning row; backlog line).
+- **Boundary scan:** the `cmd/statusline.rs` unit test uses `"compact --save"`, so the file holds no registered tool name; the list keeps five entries.
+- **Base-spec text (Step 10):** H, base spec §6.1/§17/§17.1, K§6.5.4-§6.5.5 and K§11 items 45/49/51, M§9a, T§2.4, each with a change-log row. Remaining `verbose` lines are change-log rows, dated records (OP14, PH premises, P-HUD-1, H§9, H§15, M:187, T§3.1), the exit-2 message, and T§5/T§7 (backlog line).
+- **Test-edit check:** run 1 printed only `literals` deltas and `fixture crates/zygo-launch/src/launcher.rs` (`tests/toggle_sites.rs` includes it). The entries were copied (D59 dd); run 2 exit 0 (`ok (387 units)`). The plan entry for the source `SKILL.md` is left out: it is no offence, and an entry with no offence fails.
+
 ## Test logic edits
 
 - removed crates/zygo-hooks/tests/statusline_render.rs::h14_21_verbose_rows_fit_separately — the verbose rows go (SL§6.2, D59 a)
