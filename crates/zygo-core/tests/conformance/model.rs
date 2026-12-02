@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Deserialize;
-use zygo_core::Agent;
+use zygo_core::module::{Clients, Gate, Module, ToolDecl};
+use zygo_core::{Agent, ClientSpec};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1320,4 +1321,90 @@ pub fn clients() -> Vec<Client> {
             Client { id: s.id.into(), name: s.name.into(), version: s.min_version.into(), supported: s.supported }
         })
         .collect()
+}
+
+/// One declared tool and one client of `Agent::ALL`, for the `listed` check (FM§6.14).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listing {
+    pub tool: &'static str,
+    /// The criterion id of `ToolDecl::listed`.
+    pub listed: &'static str,
+    pub client: String,
+    /// The `clients` of the module gate and of the tool gate accept the descriptor of the client.
+    pub accepted: bool,
+}
+
+/// The client rule of a gate (the client part of `HostCtx::supported`, with no needs); no wildcard, so a new
+/// `Clients` variant does not compile here until the check reads it.
+fn accepts(c: &Clients, spec: &ClientSpec) -> bool {
+    match c {
+        Clients::All => true,
+        Clients::Fact(f) => f(spec),
+    }
+}
+
+/// The listings of `decl` (owned by a module with `module_gate`), one for each client of `Agent::ALL`, in that order:
+/// `accepted` when the `clients` of `module_gate` and of `decl.gate` accept the client's descriptor.
+pub fn listing(module_gate: &Gate, decl: &ToolDecl) -> Vec<Listing> {
+    Agent::ALL
+        .iter()
+        .map(|a| {
+            let spec = a.spec();
+            let accepted = accepts(&module_gate.clients, spec) && accepts(&decl.gate.clients, spec);
+            Listing { tool: decl.name, listed: decl.listed, client: spec.id.into(), accepted }
+        })
+        .collect()
+}
+
+/// The listings of each declared tool: `Module::ALL` order, then declaration order.
+pub fn tool_listings() -> Vec<Listing> {
+    Module::ALL
+        .iter()
+        .flat_map(|m| {
+            let s = m.spec();
+            s.tools.iter().flat_map(move |d| listing(&s.gate, d))
+        })
+        .collect()
+}
+
+/// The text of a grade status in a grade file.
+fn status_word(s: Status) -> &'static str {
+    match s {
+        Status::Met => "met",
+        Status::NotMet => "not-met",
+        Status::Na => "n/a",
+    }
+}
+
+/// The faults of the `listed` check (item 11, FM§6.14): a `listed` value that is not a criterion id of the registry
+/// (one fault for the tool, and no grade fault for it); else, for each listing, a missing grade, or a grade that is
+/// not `met` while the gates accept the client, or `met` while they do not. A client with no grade file is skipped
+/// (item 1 reports it).
+pub fn listed_faults(reg: &Registry, grades: &[GradeFile], listings: &[Listing]) -> Vec<Fault> {
+    let mut faults = Vec::new();
+    let mut fault = |text: String| faults.push(Fault { item: 11, text });
+    let is_criterion = |id: &str| reg.capability.iter().any(|cap| cap.criterion.iter().any(|c| c.id == id));
+    let mut refused: Vec<&str> = Vec::new();
+    for l in listings {
+        if !is_criterion(l.listed) {
+            if !refused.contains(&l.tool) {
+                refused.push(l.tool);
+                fault(format!("tool `{}`: listed `{}` is not a criterion id of the registry", l.tool, l.listed));
+            }
+            continue;
+        }
+        let Some(g) = grades.iter().find(|g| g.client == l.client) else { continue };
+        let Some(e) = g.grade.iter().find(|e| e.criterion == l.listed) else {
+            fault(format!("client `{}`: tool `{}`: criterion `{}` has no grade", l.client, l.tool, l.listed));
+            continue;
+        };
+        if l.accepted && e.status != Status::Met {
+            let s = status_word(e.status);
+            fault(format!("client `{}`: tool `{}`: criterion `{}` is {s}, and the gates accept the client", l.client, l.tool, l.listed));
+        }
+        if !l.accepted && e.status == Status::Met {
+            fault(format!("client `{}`: tool `{}`: criterion `{}` is met, and the gates do not accept the client", l.client, l.tool, l.listed));
+        }
+    }
+    faults
 }
