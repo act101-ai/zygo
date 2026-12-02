@@ -15,6 +15,12 @@
 //! test does not check them:
 //! - `crates/zygo-mcp/src/tool.rs` `McpCtx::resolve_with` (FM§6.4).
 //! - `crates/zygo-config/src/layers.rs` `Merged::with_overrides` (FM§6.3, the session override layer).
+//! - `crates/zygo/src/cmd/verbs.rs` `with_session` (`Overrides { results: o.results, .. }`,
+//!   `Overrides { work_units: o.work_units, .. }`): it gives each session setting alone to `Merged::with_overrides`.
+//!   FM§6.3 keeps `Merged::with_overrides` by name; it does not name `with_session`, which is kept with it.
+//!
+//! The writes of `Setting::apply` in `crates/zygo/src/cmd/verbs.rs` (`o.results = ..`, `o.work_units = ..`) are
+//! writes, not reads, and are outside this list.
 //! - `crates/zygo-mcp/src/tools/workspace_down.rs` `tools` and `crates/zygo-mcp/src/tools/mail.rs` `gate`
 //!   (FM§6.4, FM-D18: the gate code that stays).
 //!
