@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | TODO | judgment | P5-38 |
 | OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | TODO | implementation | P5-38 |
 | SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | TODO | judgment | P5-3 |
 | SL-16 | The plan lines of `zygo status` | SL-13 | TODO | implementation | P5-9 |
@@ -128,7 +127,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - FM-15 (2026-12-02): `crates/zygo/tests/mail_remote_cli.rs` `doctor_prints_the_twin_line*` (2 tests) took 56.24 s in one run, which is more than the 10 s limit for each test. Find the slow step and make the tests fast, or mark them `#[ignore]` for timing.
 - FM-10 for FM-32: FM§6.6 gives the OpenCode `NOT_CALLED` hook `prompt` the reason "no prompt hook". The V2 plugin has a prompt hook point, but it gives the session id only (the mail line and `ws("prompt")`) and never sends the prompt text to `zygo hook prompt`; OpenCode gets no `/zygo:<verb>` commands, only the `zygo-cli` skill (base spec §15.5). Make the FM§6.6 reason say this, and correct its line references (`opencode/mod.rs:26`, `opencode-plugin.js:272`, `:278`) (D58 f, corrected from the FM-10 review H1).
 - FM-10: a node that adds a plugin call of a `NOT_CALLED` hook (`token`, `statusline`, `prompt`) makes the `opencode_hook_lists_…` tests fail; it must move the hook to `CALLED` in `crates/zygo-launch/src/client/opencode/mod.rs` and add that file to its Files line (D58 n).
-- SL-2 for the SL-PS2 live run: the `ZYGO_TEST_LINE2` seam is fixed for a whole session, so it cannot switch line 2 on and off between refreshes, as the live PS2 run needs. Give that run its own seam (D59 bb).
 - SL-2: the HC spec text at `docs/specs/2026-11-30-host-contract-design.md:477-481` still lists the status-line style sites that SL-2 removes. Correct it (D59 cc).
 - SL-2: `crates/zygo-config/tests/check_table.rs` is outside the SL-2 Files line and not in D59 (w). The `statusline` check row became a warning row, so the test got a `WARNINGS` list (`statusline`, `provider-flags`) under the node Premises rule. Add the file to the Files line record, or approve the edit.
 - SL-2: the plan C1 command `cargo test -p zygo-core --locked --test core_basics session_view twoline` is not valid (cargo takes one filter before `--`). The run used `-- session_view twoline`. Correct the command form in later plans.
@@ -160,3 +158,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - WS-6 (D65 n): the line references of `docs/specs/2026-12-01-workspace-slice-design.md` also cite `up.rs:1466-1492`, `up.rs:1736-1752` and `down.rs:573-582` (the private `server_pid` is gone); for the spec owner.
 - FM-26: `crates/zygo-core/tests/module_gate.rs` `hostgate_listed_names_keeps_declared_order` leaves out `plan_status` by name (D66 u); when `plan_status` moves to the module `plan`, check the filter again.
 - FM-24 review note: `crates/zygo-core/tests/module_gate.rs:338` `hostgate_session_dir_need` checks only `!starts_with("work_")`, so it does not prove that `plan_status` is absent with no session folder (it passes today because `plan_status` has the `SessionDir` gate). Check at FM-26 with the module `plan`.
+- SL-4 (review L5): the only `sweep_tmp` test (`h14_24_old_temp_files_are_removed_after_a_write`) is ignored for timing, so the removal of `statusline.line2-runs.*.tmp` has no test that runs in CI.
+- SL-4: the PH2 rows of `docs/live-checks.md` and the fixture `p-hud-1-verbose-200.txt` still record the `verbose` style run of 2026-11-22; they change only when the owner runs the full form of `live-hud.sh`.
