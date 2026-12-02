@@ -1663,3 +1663,15 @@ fn preview_doctor_with_line2_false_prints_line_1_only() {
     assert_eq!(want.len(), 1, "{want:?}");
     assert_eq!(previews(&l), want, "{l:?}");
 }
+
+#[test] // SL§6.5, H-C6: a fault key of user config with a control character is escaped in the doctor fault line
+fn preview_doctor_fault_line_escapes_a_control_key() {
+    let _g = forks();
+    let d = TempDir::new().unwrap();
+    let o = doctor_cmd(d.path(), "[statusline.colors]\n\"a\\u001bb\" = \"red\"\n").output().unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let faults: Vec<&str> = out.lines().filter(|x| x.starts_with("statusline: ")).collect();
+    assert_eq!(faults, [r"statusline: colors.a\u{1b}b ignored: unknown slot"], "{out}");
+    assert!(!out.contains('\u{1b}'), "{out}");
+}
