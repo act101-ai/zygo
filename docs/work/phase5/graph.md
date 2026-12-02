@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| SL-12 | MCP tool `plan_status` as a module contribution; the `status` event of the `work` hook; the Claude Code matcher | SL-11, FM-28, FM-5, FM-23, OC-8 | DONE | judgment | P5-7; kept 49f94562; Acceptance target-level C1-C16 and review round 1 run passed (D64 m) |
 | WS-6 | The cgroup check of a workspace with a slice: after the start, and at each `up` on a live session | WS-5 | DONE | judgment | P5-43; kept 5bdf1394; Acceptance target-level up_slice, down/up/mux and review round 1 runs passed (D65 h) |
 | FM-24 | Module `workspace`: hook, verbs, doctor checks and config checks leave `base` | SL-12 | DONE | implementation | P5-28; kept 3a1df515; Acceptance target-level C1-C11 and review round 1 run passed (D66 k) |
 | SL-4 | Premise PS2: the row count changes between refreshes; the live script part; the latch only on "false" | UP-5, SL-3 | DONE | implementation | P5-2; kept 455f21ba; Acceptance target-level C1-C8, live SL-PS2 verified, review round 1 runs passed (D67 g) |
@@ -297,12 +296,13 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | PS-1 | External plugin sources: the GitHub object form and each refused form with its line, the recorded pin, the source cache, the check of the tree, approval of each file; `zygo marketplace add` and `update`; base-spec §15.1, §15.3, §15.7, §15.8, A20, item 39a | UP-7 | DONE | judgment | P5-45; kept 71b2f110; Acceptance C1 sync_external 31, C2 check 45, C3 sync 95, C4 4, C5 2, C7 5 passed; RP1-RP3; merge check cmd::marketplace 10 passed (D85) |
 | HC-11 | MCP server writes one `tool_calls` row for each call of a declared tool | HC-10, FM-30 | DONE | judgment | P5-27; kept 63a3cf0c; Acceptance C1 tool_call_rows 13, C2 43, C3 8, C4 18, C5 21, C6 4, C7 3, C8 1 passed; RP1-RP3; merge check tool_call_rows 13 + module_metrics 9 passed (D87) |
 | HC-12 | Metric contribution: four `MetricDecl` rows, behavior table `METRICS`, `Store::module_report` | HC-10, FM-30 | DONE | implementation | P5-27; kept 180927a6; Acceptance C1 module_metrics 9, C2 module_table 2, C3 module 21, C4 18, C5 1 passed; RP1-RP3 (D88) |
-| PS-2 | The `output-styles/` part: store copy, the `output-style` code item, the style list, the Claude Code snapshot with no forced style, the fields `styles:` and `source:` of `zygo plugins list`; base-spec §15.1, §15.3, §15.7 | PS-1, SL-7 | IN-PROGRESS | implementation | P5-45; .worktrees/phase5/PS-2; phase-5--PS-2 |
+| PS-2 | The `output-styles/` part: store copy, the `output-style` code item, the style list, the Claude Code snapshot with no forced style, the fields `styles:` and `source:` of `zygo plugins list`; base-spec §15.1, §15.3, §15.7 | PS-1, SL-7 | DONE | implementation | P5-45; kept f4b2e427; Acceptance C1 style 13, C2 46, C3 44, C4 31, C5 5, C6 71, C7 2, C8 2 passed; RP1-RP3; review round 1 M1-M3 fixed, RP M3 (D89) |
 | FM-30 | Close of the feature migration: the ten modules against the table of FM§6.1; no toggle read by a field | FM-27, FM-29, FM-14, FM-26 | DONE | implementation | P5-28; kept 6b36e931; Acceptance C1 module_table 2 passed; C2a-C2d 4 passed; C3 1 passed; RP1-RP3 (D86) |
 | SL-10 | The hook collects the plan: `common_dir` in the git part of the cache, the 200 ms budget, no process | SL-6 | DONE | judgment | P5-6; kept bb706d2d; Acceptance target-level C1-C7 and review round 1 passed (D79 h) |
 | SL-16 | The plan lines of `zygo status` | SL-13 | DONE | implementation | P5-9; kept 36df82ff; Acceptance target-level C1-C6 and review rounds 1-2 runs passed (D72 h, n) |
 | FM-25 | Module `lead_edit`: `role-guard` hook, guard `lead`, verb and config check leave `base` | FM-17, SL-13 | DONE | implementation | P5-28; kept ac8abcb0; Acceptance target-level C1-C10 passed (D73 h); the review found no code defect |
 | OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | DONE | judgment | P5-38; kept f6f140b2; Acceptance target-level R1-R5, C1-C13, W and review round 1 run passed (D69 j) |
+| SL-18 | Conformance: criteria A-9.8 to A-9.10 and their grades; §8.1 and K§6.2.2 text | SL-17, PS-2, SL-14 | IN-PROGRESS | mechanical | P5-9; .worktrees/phase5/SL-18; phase-5--SL-18 |
 
 ## Log
 

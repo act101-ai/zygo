@@ -75,6 +75,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | OC-8 | OpenCode 2 command line: flag tables, the TUI pick, `--yolo`, resume, `events_off` | SL-2, FM-10 | DONE | implementation | P5-36; kept cf004626; Acceptance target-level F1-F7 passed (D61 q) |
 | WS-5 | A workspace with a slice: own socket, checks before a write, server start through `systemd-run` | OC-8 | DONE | judgment | P5-43; kept eda36839; Acceptance target-level T-green, T-files and review round 1 run passed (D62) |
 | SL-3 | Settings path: the `statusline` object in user config, `view.json` and `overrides.json`; the key `line2` | OC-8 | DONE | judgment | P5-2; kept eb376990; Acceptance target-level C1-C15 and review round 1 runs passed (D63 s) |
+| SL-12 | MCP tool `plan_status` as a module contribution; the `status` event of the `work` hook; the Claude Code matcher | SL-11, FM-28, FM-5, FM-23, OC-8 | DONE | judgment | P5-7; kept 49f94562; Acceptance target-level C1-C16 and review round 1 run passed (D64 m) |
 
 ## Log
 
