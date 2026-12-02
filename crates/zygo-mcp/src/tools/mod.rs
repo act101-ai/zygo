@@ -42,10 +42,11 @@ pub fn with_host<R>(ctx: &McpCtx, f: impl FnOnce(&HostCtx<'_>) -> R) -> R {
 }
 
 /// The body of FM§6.4 over `table` (D50 a, c to e; D64 a). A closure row (its owner module is `results`, or it is the
-/// row of `work_begin` and `work_verdict`) calls its closure when the toggle of the module in `ctx.features` is on; the `Need` values are not applied. Each
-/// other row lists a name that `gate_of` and `listed` accept, calls `make` only when it has a listed name, refuses a
-/// tool of `make` whose name is not of the row, and keeps the listed tools. The tools come in `order::TOOLS` order;
-/// a name that is not in the list comes after, in the order the rows gave it. Two tools of one name are refused.
+/// row of `work_begin` and `work_verdict`) calls its closure when the toggle of the module in `ctx.features` is on; the
+/// `Need` values are not applied. Each other row lists a name that `gate_of` and `listed` accept, calls `make` only
+/// when it has a listed name, refuses a tool of `make` whose name is not of the row, and keeps the listed tools. The
+/// tools come in `order::TOOLS` order; a name that is not in the list comes after, in the order the rows gave it. Two
+/// tools of one name are refused.
 #[doc(hidden)]
 pub fn build_from(
     ctx: &McpCtx,

@@ -146,6 +146,42 @@ fn planstatus_secret_redaction_off_gives_clear() {
     assert_eq!(session_secret(&p, &sd)(&format!("key {}", aws())), Secret::Clear);
 }
 
+#[test] // review round 1, M1: a pattern that does not compile: the secret check cannot run
+fn planstatus_secret_pattern_that_does_not_compile_cannot_run() {
+    let d = tempfile::tempdir().unwrap();
+    let sd = session(d.path());
+    let p = paths(d.path(), "[[redaction.pattern]]\nid = \"bad\"\npattern = \"(\"\ndescription = \"d\"\n");
+    assert_eq!(session_secret(&p, &sd)("x"), Secret::CouldNotRun);
+}
+
+#[test] // review round 1, M1: a match of a pattern with the block action is a finding
+fn planstatus_secret_block_pattern_is_a_finding() {
+    let d = tempfile::tempdir().unwrap();
+    let sd = session(d.path());
+    let p = paths(d.path(), "[[redaction.pattern]]\nid = \"t\"\npattern = \"x{3}\"\naction = \"block\"\ndescription = \"d\"\n");
+    assert_eq!(session_secret(&p, &sd)("a xxx b"), Secret::Finding);
+    assert_eq!(session_secret(&p, &sd)("a b"), Secret::Clear);
+}
+
+#[test] // review round 1, M1: one closure loads the session config at each call, not at `make`
+fn planstatus_secret_loads_the_config_at_each_call() {
+    let d = tempfile::tempdir().unwrap();
+    let sd = session(d.path());
+    let p = paths(d.path(), "[features.redaction]\nsecrets = false\n");
+    let check = session_secret(&p, &sd);
+    assert_eq!(check(&format!("key {}", aws())), Secret::Clear);
+    std::fs::write(&p.config_file, "[features.redaction]\nsecrets = true\n").unwrap();
+    assert_eq!(check(&format!("key {}", aws())), Secret::Finding);
+}
+
+#[test] // review round 1, L1: arguments that are not an object, given to the tool directly, are a tool error
+fn planstatus_call_with_a_non_object_is_a_tool_error() {
+    let d = tempfile::tempdir().unwrap();
+    let sd = session(d.path());
+    assert_eq!(tool(&sd, Secret::Clear, 1).call(json!([])), Err(zygo_mcp::ToolError::Failed("plan_status: the arguments are not an object".into())));
+    assert_eq!(report(&sd), None);
+}
+
 #[test] // SL§6.7: the inputs and the description
 fn planstatus_schema_and_description_follow_sl_6_7() {
     assert_eq!(defs(false), defs(true));
