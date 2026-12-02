@@ -442,7 +442,8 @@ else
     grep -q '^LIVE PM1 failed ' "$o" && grep -q '^LIVE PM2 failed ' "$o" && grep -q '^LIVE PM3 failed ' "$o" && t=0
   mcase "ML16 --pm: exit $rc, one LIVE line for each of PM1, PM2, PM3 (failed on stubs)" "$t" "$o"
   t=1; mstubs pm claude && mstubs pm opencode && t=0
-  mcase "ML16 --pm: the agents started were the stub claude and opencode" "$t"
+  # Since OC-10 --pm has no OpenCode part: the stub opencode runs only for the version check of pinned_agents.
+  mcase "ML16 --pm: the agents started were the stub claude, and the stub opencode for the version check only" "$t"
   t=1; mtmux && t=0
   mcase "ML16 --pm: every tmux call is on a private server (-S, -f /dev/null)" "$t" "$TLOG"
   l=$(mleft pm); t=1; [ -z "$l" ] && t=0

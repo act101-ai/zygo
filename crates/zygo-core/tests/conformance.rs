@@ -911,6 +911,15 @@ fn check_listed_grades_match_the_tools_list_goldens() {
     }
 }
 
+/// OC-10 (D71): on OpenCode 2.4.3 the lead edit limit (A-15.3) and the end of an interrupted turn (WA-2.2) are `met`.
+#[test]
+fn check_opencode_lead_edit_limit_and_interrupted_turn_are_met() {
+    let (_, grades) = listed_inputs();
+    for criterion in ["A-15.3", "WA-2.2"] {
+        assert_eq!(grade_of(&grades, "opencode", criterion).status, Status::Met, "{criterion}");
+    }
+}
+
 /// The registry holds the rows of FM§6.14, texts byte for byte, and no capability of the table changes its tier (item 30).
 #[test]
 fn check_listed_registry_holds_the_fm_6_14_rows() {
