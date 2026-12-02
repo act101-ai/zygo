@@ -247,21 +247,10 @@
         },
         "A-22": {
           "tier": "extra",
-          "grade": "partial",
-          "value": 0.3333333333333333,
+          "grade": "full",
+          "value": 1.0,
           "url": "https://code.claude.com/docs/en/statusline",
-          "missing": [
-            {
-              "criterion": "A-22.2",
-              "text": "The descriptor's `announces_own_updates` fact is measured by a premise under a zygo launch.",
-              "reason": "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
-            },
-            {
-              "criterion": "A-22.3",
-              "text": "A newer client release reaches the user from exactly one party: the client (fact true) or zygo (flag on).",
-              "reason": "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
-            }
-          ],
+          "missing": [],
           "na": []
         },
         "WA-4": {
@@ -291,19 +280,19 @@
           "applicable": 43
         },
         "extra": {
-          "full": 3,
-          "partial": 2,
+          "full": 4,
+          "partial": 1,
           "none": 0,
           "na": 0,
-          "met": 16,
+          "met": 18,
           "applicable": 19
         },
         "total": {
-          "full": 21,
-          "partial": 5,
+          "full": 22,
+          "partial": 4,
           "none": 0,
           "na": 0,
-          "met": 75,
+          "met": 77,
           "applicable": 82
         },
         "bar": {
@@ -316,10 +305,10 @@
         "release": "supported"
       },
       "score": {
-        "total": 94,
+        "total": 96,
         "core": 96,
         "standard": 95,
-        "extra": 84
+        "extra": 98
       }
     },
     {
@@ -663,21 +652,10 @@
         },
         "A-22": {
           "tier": "extra",
-          "grade": "partial",
-          "value": 0.3333333333333333,
+          "grade": "full",
+          "value": 1.0,
           "url": "https://opencode.ai/docs/cli/",
-          "missing": [
-            {
-              "criterion": "A-22.2",
-              "text": "The descriptor's `announces_own_updates` fact is measured by a premise under a zygo launch.",
-              "reason": "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
-            },
-            {
-              "criterion": "A-22.3",
-              "text": "A newer client release reaches the user from exactly one party: the client (fact true) or zygo (flag on).",
-              "reason": "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
-            }
-          ],
+          "missing": [],
           "na": []
         },
         "WA-4": {
@@ -707,19 +685,19 @@
           "applicable": 42
         },
         "extra": {
-          "full": 2,
-          "partial": 2,
+          "full": 3,
+          "partial": 1,
           "none": 1,
           "na": 0,
-          "met": 13,
+          "met": 15,
           "applicable": 18
         },
         "total": {
-          "full": 16,
-          "partial": 9,
+          "full": 17,
+          "partial": 8,
           "none": 1,
           "na": 0,
-          "met": 62,
+          "met": 64,
           "applicable": 80
         },
         "bar": {
@@ -732,10 +710,10 @@
         "release": "supported"
       },
       "score": {
-        "total": 85,
+        "total": 87,
         "core": 96,
         "standard": 79,
-        "extra": 64
+        "extra": 78
       }
     }
   ]

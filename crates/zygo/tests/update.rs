@@ -1428,3 +1428,51 @@ fn update_line_a_version_that_is_not_semver_gives_none() {
         assert_eq!(update_line(&z, "1.0.0"), None, "{bad:?}");
     }
 }
+
+// ---- UP-8: the client update and ungraded lines of `zygo status` and `zygo doctor` (K§6.5.4, K§6.5.5, D91) ----
+
+fn client_state(latest: Option<&str>) -> zygo_core::update_state::ClientResult {
+    zygo_core::update_state::ClientResult { checked_at: Some(1), latest: latest.map(Into::into) }
+}
+
+#[test] // K§6.5.4 "Notice": `<client> <new> available (zygo graded <pinned>)`
+fn client_update_line_a_newer_latest_gives_the_line_with_the_pin() {
+    use zygo::cmd::status::client_update_line;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    let line = client_update_line(spec, &client_state(Some("2.2.0")), "2.1.332");
+    assert_eq!(line.as_deref(), Some("update: Claude Code 2.2.0 available (zygo graded 2.1.332)"));
+}
+
+#[test] // the one compare: an equal, an older, a missing or a non-semver `latest` gives no line
+fn client_update_line_equal_older_missing_or_not_semver_gives_none() {
+    use zygo::cmd::status::client_update_line;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    for latest in [Some("2.1.332"), Some("2.1.0"), None, Some("x.y.z")] {
+        assert_eq!(client_update_line(spec, &client_state(latest), "2.1.332"), None, "{latest:?}");
+    }
+}
+
+#[test] // A-22.3: a client with no release source (OpenCode, PU2) never gets zygo's line; the client is the one party
+fn client_update_line_a_client_with_no_release_source_gives_none() {
+    use zygo::cmd::status::client_update_line;
+    let spec = "opencode".parse::<zygo_core::Agent>().unwrap().spec();
+    assert_eq!(spec.release_source, None);
+    assert_eq!(client_update_line(spec, &client_state(Some("9.9.9")), "2.4.3"), None);
+}
+
+#[test] // K§6.5.4 "Ungraded notice": a local compare of the running client version with the pin
+fn ungraded_line_a_version_newer_than_the_pin_gives_the_line() {
+    use zygo::cmd::status::ungraded_line;
+    assert_eq!(ungraded_line(zygo_core::Agent::DEFAULT.spec(), "2.1.400").as_deref(), Some("client: Claude Code 2.1.400 ungraded"));
+    let oc = "opencode".parse::<zygo_core::Agent>().unwrap().spec();
+    assert_eq!(ungraded_line(oc, "2.5.0").as_deref(), Some("client: OpenCode 2.5.0 ungraded"));
+}
+
+#[test] // the pin, an older, a non-semver or an empty version is not ungraded
+fn ungraded_line_the_pin_an_older_or_not_semver_version_gives_none() {
+    use zygo::cmd::status::ungraded_line;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    for running in ["2.1.332", "2.1.0", "x.y.z", ""] {
+        assert_eq!(ungraded_line(spec, running), None, "{running:?}");
+    }
+}

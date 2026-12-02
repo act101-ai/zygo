@@ -974,6 +974,28 @@ fn check_status_plan_criteria_have_the_sl_6_9_texts_and_grades() {
     assert_eq!((oc.status, oc.reason.as_deref()), (Status::NotMet, Some("zygo writes no status surface for OpenCode")));
 }
 
+/// K§11 item 52, K§6.2.2 A-22 (UP-8, D91): A-22.2 and A-22.3 are `met` for each client; each cites the PU row of its
+/// client, and each of its evidence items counts (K§6.2.3).
+#[test]
+fn check_update_notice_grades_cite_the_pu_row_of_their_client() {
+    let (_, grades) = listed_inputs();
+    let sub: Vec<GradeFile> = grades
+        .iter()
+        .map(|g| GradeFile { grade: g.grade.iter().filter(|e| e.criterion.starts_with("A-22.")).cloned().collect(), ..g.clone() })
+        .collect();
+    let resolved = resolve(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &sub);
+    for (client, row) in [("claude-code", "premise:docs/premises.md#PU1"), ("opencode", "premise:docs/premises.md#PU2")] {
+        for id in ["A-22.2", "A-22.3"] {
+            assert_eq!(grade_of(&sub, client, id).status, Status::Met, "{client}: {id}");
+            let r = resolved.get(client, id).unwrap_or_else(|| panic!("{client}: {id}"));
+            assert!(r.evidence.iter().any(|e| e.text == row), "{client}: {id}: no {row}");
+            for e in &r.evidence {
+                assert!(e.result.is_ok(), "{client}: {id}: {}: {:?}", e.text, e.result);
+            }
+        }
+    }
+}
+
 /// The registry holds the rows of FM§6.14, texts byte for byte, and no capability of the table changes its tier (item 30).
 #[test]
 fn check_listed_registry_holds_the_fm_6_14_rows() {

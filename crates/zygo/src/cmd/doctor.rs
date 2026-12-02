@@ -14,6 +14,7 @@ use zygo_core::exit::ExitCode;
 use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
+use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_core::ClientSpec;
 use zygo_hooks::statusline::preview;
@@ -391,6 +392,7 @@ fn workspace_files(ctx: &DoctorCtx) -> Vec<String> {
 /// S§7.5: the twin line of the workspace of the mail verbs (`ZYGO_WORKSPACE`, else the checkout of the current folder;
 /// none: no line). Then the update line (K§6.5.5, phase 5 D52 (a), (b), (g)): it has no declared check, so it is the
 /// last line of the check that prints directly before it (FM-15 D57 (b)); it prints with or without a current folder.
+/// Then the client lines of the session of `ZYGO_SESSION_DIR` (phase 5 D91): those of `zygo status`.
 fn mail_twin(ctx: &DoctorCtx) -> Vec<String> {
     let paths = ctx.env.paths;
     let mut out = Vec::new();
@@ -401,7 +403,14 @@ fn mail_twin(ctx: &DoctorCtx) -> Vec<String> {
     }
     // K§6.5.5, phase 5 D52 (a), (b), (g): the binary on disk against the last check; the last line.
     out.extend(super::status::update_line(&zygo_core::update_state::read_zygo(&paths.cache_dir), env!("CARGO_PKG_VERSION")));
+    out.extend(session_client_lines(ctx.env.env, &paths.cache_dir));
     out
+}
+
+/// The client lines (D91) of the session of `ZYGO_SESSION_DIR` (as the `preview` check reads it): those of `zygo status`.
+fn session_client_lines(env: &dyn Fn(&str) -> Option<OsString>, cache_dir: &Path) -> Vec<String> {
+    let Some(dir) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) else { return Vec::new() };
+    SessionView::load(&SessionDir::new(PathBuf::from(dir))).map(|v| super::status::client_lines(&v, cache_dir)).unwrap_or_default()
 }
 
 /// R§10 `zygo doctor`: the workspace files of the default branch (only where `zygo up` finds a checkout), the member maximum of their
@@ -671,5 +680,19 @@ mod tests {
         for cfg in [key("auto"), key("fancy")] {
             assert_eq!(icon_line(icon_set_of(&env, &cfg)), icon_line(icon_set(&env)), "{cfg:?}");
         }
+    }
+
+    /// K§11 item 51 in `zygo doctor`: the client lines of the session of `ZYGO_SESSION_DIR` are those of `zygo status`;
+    /// with no `ZYGO_SESSION_DIR` there is none.
+    #[test]
+    fn ungraded_zygo_doctor_reads_the_view_of_zygo_session_dir() {
+        let t = tempfile::tempdir().unwrap();
+        let sd = SessionDir::new(t.path().join("s"));
+        sd.create().unwrap();
+        SessionView { session: "S1".into(), agent_version: Some("2.1.400".into()), ..Default::default() }.save(&sd).unwrap();
+        let dir = OsString::from(t.path().join("s"));
+        let env = |k: &str| (k == "ZYGO_SESSION_DIR").then(|| dir.clone());
+        assert_eq!(session_client_lines(&env, t.path()), ["client: Claude Code 2.1.400 ungraded"]);
+        assert_eq!(session_client_lines(&|_| None, t.path()), Vec::<String>::new());
     }
 }

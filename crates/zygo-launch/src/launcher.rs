@@ -18,7 +18,7 @@ use zygo_core::module::{Module, Toggle, ViewUse};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
-use zygo_core::update_state::{read_zygo, Zygo};
+use zygo_core::update_state::{read_client, read_zygo, ClientResult, Zygo};
 use zygo_core::Agent;
 #[cfg(feature = "test-hooks")]
 use zygo_core::ClientSpec;
@@ -665,6 +665,12 @@ impl Launcher {
             sd.append_log(&zygo_plugins::check::esc(n));
         }
         let session = grant.session.clone();
+        // D91 (f): what the client exit line needs, taken before `cfg` and `agent_version` move into the session.
+        let client = ClientExit {
+            spec: adapter.agent().spec(),
+            announce: zygo_config::announce_client_updates(&cfg.config, adapter.agent().spec()),
+            running: known_version(&agent_version),
+        };
         let s = Session { opts: &opts, out: &out, cfg, profile, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
         let code = s.run(adapter, marks);
         // The end of a direct member (E§5.5): after a spawn, its record and its maildir go when it has no unread mail,
@@ -685,8 +691,14 @@ impl Launcher {
         // is read at exit, and only when the gate is open. The signal handling is still installed here (`_signals`
         // drops at the end), so `received` is read from it directly.
         let (spawned, received) = (marks.spawned.get(), signals::received());
+        let tty = stderr_is_tty(&opts);
         let state = || read_zygo(&opts.paths.cache_dir);
-        if let Some(l) = exit_notice(stderr_is_tty(&opts), spawned, received, state, env!("CARGO_PKG_VERSION"), opts.newer) {
+        if let Some(l) = exit_notice(tty, spawned, received, state, env!("CARGO_PKG_VERSION"), opts.newer) {
+            out.line(&l);
+        }
+        // D91 (f): the client exit line after the zygo line, with the same gate, the flag on and a client version.
+        let client_state = || read_client(&opts.paths.cache_dir, client.spec.id);
+        if let Some(l) = exit_client_notice(tty, spawned, received, client_state, &client, opts.newer) {
             out.line(&l);
         }
         code
@@ -788,6 +800,7 @@ impl Session<'_> {
             repo_root: self.top.as_deref().and_then(Path::to_str).map(String::from),
             zygo_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             agent_version: known_version(&self.agent_version),
+            announce_client_updates: zygo_config::announce_client_updates(c, adapter.agent().spec()),
             statusline: (!statusline.is_empty()).then(|| statusline.to_value()),
             ..Default::default()
         };
@@ -1269,6 +1282,39 @@ fn exit_notice(
     exit_update_line(&state(), running, &newer)
 }
 
+/// The launcher exit line of a client update (K§6.5.5, D91): `<client> <new> is available (zygo graded <pinned>)`
+/// when the client has a release source and `newer(latest, running)`; each value through `esc`.
+pub fn exit_client_line(spec: &ClientSpec, state: &ClientResult, running: &str, newer: &dyn Fn(&str, &str) -> bool) -> Option<String> {
+    spec.release_source?;
+    let new = state.pending(running, newer)?;
+    Some(format!("{} {} is available (zygo graded {})", zygo_core::esc(spec.name), zygo_core::esc(new), zygo_core::esc(spec.min_version)))
+}
+
+/// What the client exit line needs of the launch (D91): the descriptor, the flag and the running client version.
+#[derive(Clone)]
+struct ClientExit {
+    spec: &'static ClientSpec,
+    announce: bool,
+    running: Option<String>,
+}
+
+/// The gate of the client exit line: the gate of [`exit_notice`], the flag on and a client version. `state` is
+/// called only when the gate is open.
+fn exit_client_notice(
+    tty: bool,
+    spawned: bool,
+    received: bool,
+    state: impl FnOnce() -> ClientResult,
+    client: &ClientExit,
+    newer: Option<fn(&str, &str) -> bool>,
+) -> Option<String> {
+    let (newer, running) = (newer?, client.running.as_deref()?);
+    if !tty || !spawned || received || !client.announce {
+        return None;
+    }
+    exit_client_line(client.spec, &state(), running, &newer)
+}
+
 /// The launch lines go to a terminal (D52 (f)): the test buffer is one only when `stderr_tty` says so.
 fn stderr_is_tty(#[allow(unused_variables)] opts: &LaunchOpts) -> bool {
     #[cfg(feature = "test-hooks")]
@@ -1327,6 +1373,36 @@ mod tests {
         }
         assert!(exit_notice(true, true, false, state, "1.0.0", yes).is_some(), "an open gate");
         assert_eq!(reads.get(), 1, "an open gate reads the state once");
+    }
+
+    #[test] // UP-8, D91: the gate of the client exit line: a TTY, a spawn, no SIGTERM or SIGHUP, a compare, the flag on and a client version
+    fn exit_client_line_only_with_the_flag_on_a_tty_after_a_spawn() {
+        use super::{exit_client_notice, ClientExit};
+        use std::cell::Cell;
+        use zygo_core::update_state::ClientResult;
+        let yes: Option<fn(&str, &str) -> bool> = Some(|_, _| true);
+        let on = ClientExit { spec: Agent::DEFAULT.spec(), announce: true, running: Some("2.1.332".into()) };
+        let off = ClientExit { announce: false, ..on.clone() };
+        let unknown = ClientExit { running: None, ..on.clone() };
+        let reads = Cell::new(0);
+        let state = || {
+            reads.set(reads.get() + 1);
+            ClientResult { checked_at: Some(1), latest: Some("2.2.0".into()) }
+        };
+        let line = "Claude Code 2.2.0 is available (zygo graded 2.1.332)";
+        assert_eq!(exit_client_notice(true, true, false, state, &on, yes).as_deref(), Some(line), "open");
+        assert_eq!(reads.get(), 1, "an open gate reads the state once");
+        for (tty, spawned, received, client, newer, why) in [
+            (false, true, false, &on, yes, "not a tty"),
+            (true, false, false, &on, yes, "no spawn"),
+            (true, true, true, &on, yes, "SIGTERM or SIGHUP received"),
+            (true, true, false, &on, None, "no compare"),
+            (true, true, false, &off, yes, "flag off"),
+            (true, true, false, &unknown, yes, "no client version"),
+        ] {
+            assert_eq!(exit_client_notice(tty, spawned, received, state, client, newer), None, "{why}");
+        }
+        assert_eq!(reads.get(), 1, "a closed gate reads no state");
     }
 
     #[test] // OC-9, V§6.5 bullets 1 and 3: 2.0.0 and later start, also below the minimum 2.4.3

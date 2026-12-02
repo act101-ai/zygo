@@ -80,6 +80,8 @@ pub struct HudData {
     /// The pending zygo release (K§6.5.5): `update.json` `latest` when the caller's compare finds it newer than the
     /// view's `zygo_version` and it is not `skip`; never cached.
     pub update: Option<String>,
+    /// The pending release of the session's client (K§6.5.5, D91): only with the view's flag on; never cached.
+    pub client_update: Option<ClientUpdate>,
     /// The derived part of the plan (status line design SL§6.6); `None` with no git part, a `common_dir` whose final
     /// name is not `.git`, no plan, or when the budget ends. Line 2 shows it (SL§6.8).
     pub plan: Option<zygo_work::plan::Plan>,
@@ -92,6 +94,15 @@ pub struct HudData {
     /// or empty: no line 2.
     #[cfg(feature = "test-hooks")]
     pub test_line2: Option<String>,
+}
+
+/// A pending release of the session's client (client model design K§6.5.4 "Notice", K§6.5.5): its display name,
+/// the version that the check found, and the pinned version of its descriptor.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClientUpdate {
+    pub client: String,
+    pub latest: String,
+    pub pinned: String,
 }
 
 /// How to draw: the icon set, the color mode and the assumed width W (H§6.7).
@@ -829,11 +840,17 @@ impl<'a> Hud<'a> {
         Some(vec![run(self.slot("runtime"), iconed(self.g.clock, &run_time_text(self.d.run_time?)))])
     }
 
-    /// K§6.5.5 (one text form, SL§6.1 rule 5): `update <new>`, yellow, the same text in both icon sets. The
-    /// version is escaped (H-C6) and not cut: a wide segment is the first one removed for width. A local segment:
-    /// `stale` does not dim it and `ended` does not drop it.
+    /// K§6.5.5 (one text form, SL§6.1 rule 5): `update <new>` for a zygo update; else, with a client update,
+    /// `<client> <new> available (zygo graded <pinned>)`; a zygo update wins (K§11 item 49). Yellow, the same text in
+    /// both icon sets, each value escaped (H-C6) and not cut: a wide segment is the first one removed for width. A local
+    /// segment: `stale` does not dim it and `ended` does not drop it.
     fn update(&self) -> Option<Vec<Run>> {
-        Some(vec![run(self.slot("update"), format!("update {}", esc(present(&self.d.update)?)))])
+        let text = match (present(&self.d.update), &self.d.client_update) {
+            (Some(new), _) => format!("update {}", esc(new)),
+            (None, Some(c)) => format!("{} {} available (zygo graded {})", esc(&c.client), esc(&c.latest), esc(&c.pinned)),
+            (None, None) => return None,
+        };
+        Some(vec![run(self.slot("update"), text)])
     }
 
     // ---- line 2 (SL§6.8): local segments, so each run takes its slot color and stale data does not dim it ----
