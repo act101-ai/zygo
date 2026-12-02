@@ -24,6 +24,9 @@ const DEFAULT_WINDOW: u64 = 200_000;
 /// The generated plugin; `__ZYGO_PATH__` is replaced by the zygo path as a JSON string.
 const PLUGIN: &str = include_str!("opencode-plugin.js");
 
+/// The place of the zygo plugin in the session folder (V§6.4.1); the inline `plugins` list names its folder.
+const PLUGIN_FILE: &str = "plugins/zygo/index.js";
+
 /// The client id of this adapter's row in `client::ADAPTERS` (K§6.1.1); the descriptor's `id`.
 pub const ID: &str = "opencode";
 
@@ -75,6 +78,10 @@ struct Delivery {
     agents: Map<String, Value>,
     commands: Map<String, Value>,
     mcp: Map<String, Value>,
+    /// The absolute path of each plugin folder for the inline `plugins` list, the zygo plugin first (V§6.1.4).
+    plugins: Vec<String>,
+    /// The absolute path of each delivered skill folder for the inline `skills` list (V§6.1.4).
+    skills: Vec<String>,
     lines: Vec<String>,
     log: Vec<String>,
     partial: bool,
@@ -167,7 +174,8 @@ fn token_ref(t: &Path) -> anyhow::Result<String> {
     Ok(format!("{{file:{p}}}"))
 }
 
-/// The inline config in OpenCode 2's native keys (V§6.2.1): `providers`, `policies`, `agents`, `mcp.servers`, `commands`.
+/// The inline config in OpenCode 2's native keys (V§6.2.1): `providers`, `policies`, `agents`, `mcp.servers`, `commands`,
+/// `plugins`, `skills`.
 fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str) -> Value {
     let c = &ctx.config;
     let mut headers = Map::new();
@@ -239,6 +247,9 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str) -> Value 
         } },
         "agents": agent,
         "mcp": { "servers": servers },
+        // V§6.1.4 (PV1 `holds`): the session folder by path, with no `OPENCODE_CONFIG_DIR`.
+        "plugins": d.plugins,
+        "skills": d.skills,
     });
     if let Some((name, true)) = main_agent(ctx) {
         cfg["default_agent"] = json!(name);
@@ -328,21 +339,25 @@ fn homepage(files: &Files) -> Option<String> {
     serde_json::from_slice::<Value>(b).ok()?.get("homepage")?.as_str().map(str::to_string)
 }
 
-/// The skills, agents, commands and MCP servers of the embedded plugin and the delivered plugins in the OpenCode
-/// forms of §15.3, written under `dir`; the first plugin to hold a key keeps it.
-fn deliver(ctx: &LaunchCtx, dir: &Path) -> anyhow::Result<Delivery> {
-    let mut d = Delivery::default();
+/// The absolute path of `rel` (`/`-separated) under `dir`, in its plain form: a verbatim root (`\\?\C:\…`) does not
+/// read `/` as a separator.
+fn abs(dir: &Path, rel: &str) -> String {
+    zygo_core::paths::plain(&rel.split('/').fold(dir.to_path_buf(), |p, s| p.join(s))).to_string_lossy().into_owned()
+}
+
+/// The skills, agents, commands, MCP servers and plugin files of the embedded plugin and the delivered plugins in the
+/// OpenCode forms of §15.3, written under `dir` and added to `d`; the first plugin to hold a key keeps it.
+fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<()> {
     let delivered = ctx.plugins.get::<Delivered>();
     let Some(x) = delivered else {
         d.partial = true;
-        install_embedded(dir, &mut d)?;
-        return Ok(d);
+        return install_embedded(dir, d);
     };
     d.lines.extend(x.lines.iter().cloned());
     d.log.extend(x.details.iter().cloned());
     d.partial = !x.details.is_empty();
     let mut claimed: BTreeMap<(&'static str, String), String> = BTreeMap::new();
-    install_embedded_claiming(dir, &mut d, &mut claimed)?;
+    install_embedded_claiming(dir, d, &mut claimed)?;
     let search = ctx.env.get("PATH");
     for p in &x.plugins {
         let Ok(files) = read_plugin(ctx, p) else {
@@ -350,9 +365,9 @@ fn deliver(ctx: &LaunchCtx, dir: &Path) -> anyhow::Result<Delivery> {
             d.partial = true;
             continue;
         };
-        install_plugin(dir, &p.id.to_string(), &p.id.plugin, &files, search, &mut claimed, &mut d)?;
+        install_plugin(dir, &p.id.to_string(), &p.id.plugin, &files, search, &mut claimed, d)?;
     }
-    Ok(d)
+    Ok(())
 }
 
 fn install_embedded(dir: &Path, d: &mut Delivery) -> anyhow::Result<()> {
@@ -400,6 +415,7 @@ fn install_skills(
             let bytes = if rest == "SKILL.md" { rewrite_skill_name(&String::from_utf8_lossy(bytes), &key).into_bytes() } else { bytes.clone() };
             write_file(dir, &dest, &bytes, *exec)?;
         }
+        d.skills.push(abs(dir, &format!("skills/{key}")));
     }
     Ok(())
 }
@@ -438,8 +454,11 @@ fn install_plugin(
             if kind == "agent" { &mut d.agents } else { &mut d.commands }.insert(key, Value::Object(v));
         }
     }
+    // V§6.4.9: a byte copy, named by its folder in the inline `plugins` list.
     if let Some((_, bytes, exec)) = files.iter().find(|(r, _, _)| r == "opencode/plugin.js") {
-        write_file(dir, &format!("plugins/plugin-{plugin}.js"), bytes, *exec)?;
+        let folder = format!("plugins/plugin-{plugin}");
+        write_file(dir, &format!("{folder}/index.js"), bytes, *exec)?;
+        d.plugins.push(abs(dir, &folder));
     }
     let root = dir.join("plugin-root").join(plugin);
     for (rel, bytes, exec) in files.iter().filter(|(r, _, _)| r.starts_with("bin/") || r.starts_with("scripts/")) {
@@ -531,12 +550,12 @@ impl AgentAdapter for OpenCode {
         let dir = ctx.session_dir.root.join("opencode");
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         let path = serde_json::to_string(zygo)?;
-        let plugins = dir.join("plugins");
-        write_file(&plugins, "zygo.js", PLUGIN.replacen("__ZYGO_PATH__", &path, 1).as_bytes(), false)?;
+        write_file(&dir, PLUGIN_FILE, PLUGIN.replacen("__ZYGO_PATH__", &path, 1).as_bytes(), false)?;
         if !ctx.plugins.is_none() && ctx.plugins.get::<Delivered>().is_none() {
             bail!("OpenCode takes delivered plugins, not a snapshot");
         }
-        let mut d = deliver(ctx, &dir)?;
+        let mut d = Delivery { plugins: vec![abs(&dir, PLUGIN_FILE.trim_end_matches("/index.js"))], ..Delivery::default() };
+        deliver(ctx, &dir, &mut d)?;
         let mut log = std::mem::take(&mut d.log);
         if main_agent(ctx).is_none_or(|(_, primary)| !primary) {
             log.push(format!("lead guard: no primary OpenCode agent maps to main_role {}", zygo_plugins::check::esc(&ctx.config.main_role)));
@@ -559,7 +578,8 @@ impl AgentAdapter for OpenCode {
         }
         Ok(ChildSpec {
             args,
-            env: vec![("OPENCODE_CONFIG_CONTENT".into(), cfg.to_string()), ("OPENCODE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned())],
+            // V§6.1.4, V-D5, V-G4: no `OPENCODE_CONFIG_DIR`, so OpenCode keeps the user's own config folder.
+            env: vec![("OPENCODE_CONFIG_CONTENT".into(), cfg.to_string())],
             lines,
             log,
         })

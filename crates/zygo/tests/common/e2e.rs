@@ -594,16 +594,16 @@ pub fn node_exe() -> PathBuf {
 
 static NODE_RUNS: AtomicUsize = AtomicUsize::new(0);
 
-/// Runs the member's own generated plugin (`<OPENCODE_CONFIG_DIR>/plugins/zygo.js` of the stub of `key`) under `node`
-/// with the stub's environment, as OpenCode would load it: the factory call, then one `event` call per
+/// Runs the member's own generated plugin (`<ZYGO_SESSION_DIR>/opencode/plugins/zygo/index.js` of the stub of `key`)
+/// under `node` with the stub's environment, as OpenCode would load it: the factory call, then one `event` call per
 /// `[type, properties]` item of the JSON list `events`, then, when `transform`, one
 /// `experimental.chat.system.transform` call for the main role. Returns the printed JSON (`{"system": [...]}` or
 /// `{}`); exit 0 is asserted. OpenCode runs plugins in Bun; `node` runs the same file as a proxy for the plugin logic,
 /// and the live W§17 PW4 check covers the real runtime.
 pub fn node_plugin(h: &Harness, key: &str, events: &str, transform: bool) -> Value {
     let env = stub_env(h, key);
-    let dir = env["OPENCODE_CONFIG_DIR"].as_str().unwrap_or_else(|| panic!("no OPENCODE_CONFIG_DIR in {env}"));
-    let plugin = format!("file://{}", Path::new(dir).join("plugins/zygo.js").display());
+    let dir = env["ZYGO_SESSION_DIR"].as_str().unwrap_or_else(|| panic!("no ZYGO_SESSION_DIR in {env}"));
+    let plugin = format!("file://{}", Path::new(dir).join("opencode/plugins/zygo/index.js").display());
     let repo = h.repo().display().to_string();
     let n = NODE_RUNS.fetch_add(1, Ordering::SeqCst);
     let drv = h.root().join(format!("drv-{n}.mjs"));

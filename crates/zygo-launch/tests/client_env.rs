@@ -122,5 +122,5 @@ fn client_specs_hold_the_concern_11_values() {
     let o = spec("opencode");
     assert_eq!(o.env_deny, creds);
     assert!(o.env_markers.is_empty());
-    assert_eq!(o.env_set, ["OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR"]);
+    assert_eq!(o.env_set, ["OPENCODE_CONFIG_CONTENT"]); // OC-4, V§6.1.4
 }

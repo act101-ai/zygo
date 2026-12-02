@@ -456,7 +456,7 @@ fn au9_an_opencode_hand_start_gets_the_member_plugin() {
     assert!(!out.join("session-arg.json").exists());
     let e = stub_env(&out);
     assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(key.as_str())));
-    let plugin = json_file(&out.join("ocdir.json"))["plugins/zygo.js"].as_str().unwrap().to_string();
+    let plugin = json_file(&out.join("ocdir.json"))["plugins/zygo/index.js"].as_str().unwrap().to_string();
     assert!(plugin.contains("process.env.ZYGO_WORKSPACE"));
     assert_eq!(view(&out)["workspace"]["member"], json!({"ws_id": WS_ID, "pane": key}));
     let m = member(&h, &key).unwrap();

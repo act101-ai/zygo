@@ -135,3 +135,10 @@ fn dialect_keeps_its_serde_names() {
         assert_eq!(serde_json::from_value::<Dialect>(json!(s)).unwrap(), d);
     }
 }
+
+/// OC-4, V§6.1.4 (PV1 `holds`), K§6.1.2: OpenCode's `env_set` is the inline config only. zygo does not set
+/// `OPENCODE_CONFIG_DIR`, so a launch inside an agent keeps the user's own value (AU64).
+#[test]
+fn oc2_folder_env_set_is_the_inline_config_only() {
+    assert_eq!("opencode".parse::<Agent>().unwrap().spec().env_set, ["OPENCODE_CONFIG_CONTENT"]);
+}
