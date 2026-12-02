@@ -420,8 +420,10 @@ pub enum ViewUse {
 /// The open gate: each client, no need, no other module, listed when active.
 const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
 
-/// The tool names that code outside `crates/zygo-mcp/src/tools/` must name (HC§6.11).
+/// The tool names and the server name that code outside `crates/zygo-mcp/src/tools/` must name (HC§6.11).
 pub mod tools {
+    /// The name of zygo's MCP server (FM§6.5).
+    pub const SERVER: &str = "zygo";
     /// The tool of the `compact_tool` module.
     pub const COMPACT: &str = "compact";
     /// The first tool of the `work_units` module.

@@ -40,6 +40,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     ],
     redact_harness_spans: &["command-name"],
     mcp_server,
+    mcp_tool,
     lists_compact_tool: false,
     // The OpenCode plugin reads the Claude Code shape (`hookSpecificOutput`).
     hook_output: super::claude_code::hook_output,
@@ -248,6 +249,11 @@ fn events_off(args: &[String], _flags: &dyn Fn() -> Vec<&'static str>) -> bool {
 /// The server of `name` when it is the MCP tool `tool` in OpenCode's form `<server>_<tool>`.
 pub(super) fn mcp_server<'a>(name: &'a str, tool: &str) -> Option<&'a str> {
     name.strip_suffix(tool)?.strip_suffix('_')
+}
+
+/// The model-visible name of the MCP tool `tool` of `server` in OpenCode's form `<server>_<tool>`.
+pub(super) fn mcp_tool(server: &str, tool: &str) -> String {
+    format!("{server}_{tool}")
 }
 
 /// The Claude Code name of an OpenCode tool; any other name is unchanged.
