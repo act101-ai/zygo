@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | TODO | implementation | P5-17 |
 | FM-14 | Mechanics sentences table `SENTENCES`; `mechanics` walks `order::SENTENCES` | FM-3 | TODO | implementation | P5-18 |
 | FM-16 | Config checks table `CONFIG_CHECKS` | WS-4, FM-3 | TODO | implementation | P5-20 |
 | FM-17 | Guard registry: `GUARDS`, `Guard::ALL`, the chain of `guard_tool` walks `order::GUARDS`; `store_on` removed | FM-3 | TODO | judgment | P5-21 |

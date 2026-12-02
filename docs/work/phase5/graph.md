@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| SL-11 | Plan report store: `plan-status.json`, write rules, secret result, read rules, the 4 h end, the age | SL-9 | DONE | judgment | P5-7; #359, ce412fac; Acceptance 33 passed |
 | LQ-2 | The slash command `/zygo:lead-edit reset`, and the refusal of its shell form | LQ-1, NP-1, HC-3, HC-4 | DONE | judgment | P5-41; #362, 22fa6926; Acceptance 1326 passed, 0 failed |
 | EN-3 | The direct start: the missing rules and lines of E§5.1, E§5.4, E§5.5, E§7.2, E§8; the tests of E§11 steps 4 and 5 | NP-1, WS-1 | DONE | judgment | P5-40; #363, bc5b1157; Acceptance 42 passed, 0 failed |
 | EN-4 | A direct member in the hooks: Stop block in each phase, item 8 tails for each client, HUD phase | NP-1, EN-2 | DONE | implementation | P5-40; #361, 280d08e8; Acceptance 15 passed |
@@ -301,10 +300,11 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-12 | `Verb.now`: the `now:` text of `zygo help` comes from the verb row, with the toggle read through `Toggles` | HC-4, LQ-2, FM-1 | DONE | implementation | P5-17, P5-28; #381, f5e40344; Acceptance 822 passed, 0 failed |
 | OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | DONE | judgment | P5-37; #382, d47c8189; Acceptance 25 oc2_preflight passed, 0 failed |
 | FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | DONE | judgment | P5-28; #383, 8dd93808; Acceptance 1940 passed, 0 failed |
-| FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | IN-PROGRESS | implementation | P5-28; .worktrees/phase5/FM-29; phase-5--FM-29 |
+| FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | DONE | implementation | P5-28; #385, 50765ce8; Acceptance 0 failed |
 | OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | DONE | implementation | P5-34; #384, 7eb24cd0; Acceptance 8 oc2_folder passed, 0 failed |
 | FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | IN-PROGRESS | judgment | P5-10; .worktrees/phase5/FM-4; phase-5--FM-4 |
 | FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | IN-PROGRESS | judgment | P5-16; .worktrees/phase5/FM-9; phase-5--FM-9 |
+| FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | IN-PROGRESS | implementation | P5-17; .worktrees/phase5/FM-13; phase-5--FM-13 |
 
 ## Log
 
