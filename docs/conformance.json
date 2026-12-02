@@ -244,6 +244,25 @@
           "url": "https://code.claude.com/docs/en/hooks",
           "missing": [],
           "na": []
+        },
+        "A-22": {
+          "tier": "extra",
+          "grade": "partial",
+          "value": 0.3333333333333333,
+          "url": "https://code.claude.com/docs/en/statusline",
+          "missing": [
+            {
+              "criterion": "A-22.2",
+              "text": "The descriptor's `announces_own_updates` fact is measured by a premise under a zygo launch.",
+              "reason": "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
+            },
+            {
+              "criterion": "A-22.3",
+              "text": "A newer client release reaches the user from exactly one party: the client (fact true) or zygo (flag on).",
+              "reason": "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
+            }
+          ],
+          "na": []
         }
       },
       "rollup": {
@@ -265,19 +284,19 @@
         },
         "extra": {
           "full": 2,
-          "partial": 1,
+          "partial": 2,
           "none": 0,
           "na": 0,
-          "met": 10,
-          "applicable": 11
+          "met": 11,
+          "applicable": 14
         },
         "total": {
           "full": 20,
-          "partial": 4,
+          "partial": 5,
           "none": 0,
           "na": 0,
-          "met": 66,
-          "applicable": 71
+          "met": 67,
+          "applicable": 74
         },
         "bar": {
           "verdict": "meets bar",
@@ -289,10 +308,10 @@
         "release": "supported"
       },
       "score": {
-        "total": 96,
+        "total": 93,
         "core": 96,
         "standard": 95,
-        "extra": 95
+        "extra": 79
       }
     },
     {
@@ -638,6 +657,25 @@
               "reason": "The live OpenCode docs describe a newer plugin API than 1.18.16 and do not name experimental.session.compacting; the grade rests on the cited premise, the fixtures and fixtures/opencode/binary-names.txt"
             }
           ]
+        },
+        "A-22": {
+          "tier": "extra",
+          "grade": "partial",
+          "value": 0.3333333333333333,
+          "url": "https://opencode.ai/docs/cli/",
+          "missing": [
+            {
+              "criterion": "A-22.2",
+              "text": "The descriptor's `announces_own_updates` fact is measured by a premise under a zygo launch.",
+              "reason": "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
+            },
+            {
+              "criterion": "A-22.3",
+              "text": "A newer client release reaches the user from exactly one party: the client (fact true) or zygo (flag on).",
+              "reason": "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
+            }
+          ],
+          "na": []
         }
       },
       "rollup": {
@@ -659,19 +697,19 @@
         },
         "extra": {
           "full": 2,
-          "partial": 0,
+          "partial": 1,
           "none": 1,
           "na": 0,
-          "met": 8,
-          "applicable": 10
+          "met": 9,
+          "applicable": 13
         },
         "total": {
           "full": 15,
-          "partial": 8,
+          "partial": 9,
           "none": 1,
           "na": 0,
-          "met": 52,
-          "applicable": 69
+          "met": 53,
+          "applicable": 72
         },
         "bar": {
           "verdict": "meets bar",
@@ -683,10 +721,10 @@
         "release": "supported"
       },
       "score": {
-        "total": 84,
+        "total": 82,
         "core": 96,
         "standard": 73,
-        "extra": 66
+        "extra": 58
       }
     }
   ]

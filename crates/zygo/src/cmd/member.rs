@@ -210,6 +210,8 @@ fn launch(adapter: &dyn AgentAdapter, mut opts: LaunchOpts) -> LaunchOutcome {
     if let Some(c) = update_check_of(&opts.paths, &opts.env, slot.clone()) {
         zygo_launch::update_check::spawn(c);
     }
+    // K§6.5.5, phase 5 D52 (e): the exit line of a zygo update uses the one version compare.
+    opts.newer = Some(crate::cmd::update::newer);
     let o = Launcher::run(adapter, opts);
     *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
     o

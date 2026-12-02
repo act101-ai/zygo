@@ -17,6 +17,7 @@ use zygo_config::{load, LoadContext, Merged};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
+use zygo_core::update_state::{read_zygo, Zygo};
 use zygo_core::Agent;
 #[cfg(feature = "test-hooks")]
 use zygo_core::ClientSpec;
@@ -189,6 +190,12 @@ pub struct LaunchOpts {
     /// `Some`: the descriptor that the release gate (K§6.2.7) reads in place of the adapter's.
     #[cfg(feature = "test-hooks")]
     pub gate_spec: Option<ClientSpec>,
+    /// The one version compare of the crate `zygo` (`zygo::cmd::update::newer`, K§6.5.3), for the exit line of a zygo
+    /// update (K§6.5.5, D52 (e)). `None`: no exit line.
+    pub newer: Option<fn(&str, &str) -> bool>,
+    /// With `stderr` set: `Some(true)` makes the launch lines a terminal for the exit line (D52 (f)); `None` is `false`.
+    #[cfg(feature = "test-hooks")]
+    pub stderr_tty: Option<bool>,
 }
 
 impl LaunchOpts {
@@ -227,6 +234,9 @@ impl LaunchOpts {
             definition_git: None,
             #[cfg(feature = "test-hooks")]
             gate_spec: None,
+            newer: None,
+            #[cfg(feature = "test-hooks")]
+            stderr_tty: None,
         }
     }
 }
@@ -670,6 +680,14 @@ impl Launcher {
             }
         }
         drop(guard);
+        // K§6.5.5, D52 (d): the exit line comes after `finish` (the caller can print its own lines after it); the state
+        // is read at exit, and only when the gate is open. The signal handling is still installed here (`_signals`
+        // drops at the end), so `received` is read from it directly.
+        let (spawned, received) = (marks.spawned.get(), signals::received());
+        let state = || read_zygo(&opts.paths.cache_dir);
+        if let Some(l) = exit_notice(stderr_is_tty(&opts), spawned, received, state, env!("CARGO_PKG_VERSION"), opts.newer) {
+            out.line(&l);
+        }
         code
     }
 }
@@ -1212,6 +1230,40 @@ fn version_within_bound(program: &Path, env: &Env, cwd: &Path) -> Option<String>
     first_version(&line?)
 }
 
+/// The launcher exit line of a zygo update (K§6.5.5): `latest` when `newer(latest, running)` and it is not skipped;
+/// each value through `esc`.
+pub fn exit_update_line(state: &Zygo, running: &str, newer: &dyn Fn(&str, &str) -> bool) -> Option<String> {
+    let new = state.pending(running, newer)?;
+    Some(format!("zygo {} is available (you have {}); run zygo update", zygo_core::esc(new), zygo_core::esc(running)))
+}
+
+/// The gate of the exit line (D52 (d)): only after a spawn, on a terminal, with a compare, and when the launcher did not
+/// receive SIGTERM or SIGHUP (no terminal is left to read it). `state` reads the update state; it is called only when
+/// each other condition holds, so a launch that prints no line reads no file.
+fn exit_notice(
+    tty: bool,
+    spawned: bool,
+    received: bool,
+    state: impl FnOnce() -> Zygo,
+    running: &str,
+    newer: Option<fn(&str, &str) -> bool>,
+) -> Option<String> {
+    let newer = newer?;
+    if !tty || !spawned || received {
+        return None;
+    }
+    exit_update_line(&state(), running, &newer)
+}
+
+/// The launch lines go to a terminal (D52 (f)): the test buffer is one only when `stderr_tty` says so.
+fn stderr_is_tty(#[allow(unused_variables)] opts: &LaunchOpts) -> bool {
+    #[cfg(feature = "test-hooks")]
+    if opts.stderr.is_some() {
+        return opts.stderr_tty.unwrap_or(false);
+    }
+    std::io::IsTerminal::is_terminal(&std::io::stderr())
+}
+
 /// The `act_lite` version of the compiled language list, without the leading `v` (§10.5).
 fn compiled_act_lite() -> String {
     let v: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/act-lite/languages.json")).expect("the act-lite fixture is JSON");
@@ -1225,6 +1277,46 @@ mod tests {
 
     const REFUSED_243: &str = "zygo: OpenCode 2.4.3 is not supported; zygo supports OpenCode 1.18.16 up to but not \
                                including 2.0.0; OpenCode 2 support is planned";
+
+    #[test] // UP-4, D52 (d) to (f): the gate of the exit line
+    fn exit_update_line_only_on_a_tty_after_a_spawn() {
+        use super::exit_notice;
+        use zygo_core::update_state::Zygo;
+        let pending = Zygo { checked_at: Some(1), latest: Some("9.9.9".into()), skip: None };
+        let yes: Option<fn(&str, &str) -> bool> = Some(|_, _| true);
+        let line = "zygo 9.9.9 is available (you have 1.0.0); run zygo update";
+        let state = || pending.clone();
+        assert_eq!(exit_notice(true, true, false, state, "1.0.0", yes).as_deref(), Some(line), "tty, spawned");
+        assert_eq!(exit_notice(false, true, false, state, "1.0.0", yes), None, "not a tty");
+        assert_eq!(exit_notice(true, false, false, state, "1.0.0", yes), None, "no spawn");
+        assert_eq!(exit_notice(true, true, true, state, "1.0.0", yes), None, "SIGTERM or SIGHUP received");
+        assert_eq!(exit_notice(true, true, false, state, "1.0.0", None), None, "no compare");
+        assert_eq!(exit_notice(true, true, false, Zygo::default, "1.0.0", yes), None, "nothing pending");
+    }
+
+    #[test] // UP-4 review M1: a closed gate reads no update state (a FIFO at `update.json` would block the exit)
+    fn exit_update_line_state_not_read_when_the_gate_is_closed() {
+        use super::exit_notice;
+        use std::cell::Cell;
+        use zygo_core::update_state::Zygo;
+        let yes: Option<fn(&str, &str) -> bool> = Some(|_, _| true);
+        let reads = Cell::new(0);
+        let state = || {
+            reads.set(reads.get() + 1);
+            Zygo { checked_at: Some(1), latest: Some("9.9.9".into()), skip: None }
+        };
+        for (tty, spawned, received, newer, why) in [
+            (false, true, false, yes, "not a tty"),
+            (true, false, false, yes, "no spawn"),
+            (true, true, true, yes, "SIGTERM or SIGHUP received"),
+            (true, true, false, None, "no compare"),
+        ] {
+            assert_eq!(exit_notice(tty, spawned, received, state, "1.0.0", newer), None, "{why}");
+            assert_eq!(reads.get(), 0, "{why}: the state was read");
+        }
+        assert!(exit_notice(true, true, false, state, "1.0.0", yes).is_some(), "an open gate");
+        assert_eq!(reads.get(), 1, "an open gate reads the state once");
+    }
 
     #[test]
     fn opencode_versions_in_range_start() {

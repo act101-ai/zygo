@@ -87,6 +87,10 @@ capability = "A-21"
 url = "https://code.claude.com/docs/en/cli-reference"
 
 [[cell]]
+capability = "A-22"
+url = "https://code.claude.com/docs/en/statusline"
+
+[[cell]]
 capability = "WA-1"
 url = "https://code.claude.com/docs/en/cli-reference"
 
@@ -399,6 +403,21 @@ evidence = ["test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_set
 criterion = "A-21.2"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/premise.rs::claude_code_flags_are_in_the_pinned_help", "test:crates/zygo-launch/tests/premise.rs::claude_code_setting_keys_are_in_the_pinned_schema", "test:crates/zygo-launch/tests/premise.rs::claude_code_env_rows_and_agent_keys_have_evidence"]
+
+[[grade]]
+criterion = "A-22.1"
+status = "met"
+evidence = ["test:crates/zygo-hooks/tests/statusline_data.rs::update_segment_data_a_newer_latest_is_pending", "test:crates/zygo-hooks/tests/statusline_render.rs::update_segment_compact_shows_update_new_last_in_yellow"]
+
+[[grade]]
+criterion = "A-22.2"
+status = "not-met"
+reason = "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
+
+[[grade]]
+criterion = "A-22.3"
+status = "not-met"
+reason = "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
 
 [[grade]]
 criterion = "WA-1.1"
