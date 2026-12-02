@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-11 | `VerbSpec` holds the slash data (`slash_args`, `slash_body`, `shell_fallback`, `raw_args`); the side lists are removed | HC-3, LQ-2 | DONE | implementation | P5-17; #374, d222cecd; Acceptance 0 failed, 8 verbspec_ passed |
 | FM-27 | Feature `results`: the trim hook reads the toggle through `Toggles` | HC-7 | DONE | implementation | P5-28; #375, 401b3ed5; Acceptance 1382 passed, 0 failed; trim_toggle 10 passed |
 | HC-9 | Module boundary scanner, exception list, shared scan helper, pinned `Module` doc blocks | OC-1, HC-8 | DONE | implementation | P5-29; #376, 6287ca88; Acceptance module_boundary 15, client_boundary 28, conformance 126, agent_doc_pairs 16 passed |
 | OC-2 | Native inline config (`providers`, `policies`, `agents`, `mcp.servers`, `commands`) and the edit deny rule | OC-1, NP-2 | DONE | judgment | P5-37; #379, 861ed15a; Acceptance 11 oc2_config passed, 0 failed |
@@ -301,9 +300,10 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | SL-1 | Segment registry: `SegDecl`, the four order lists, the table `SEGMENTS`, 22 line 1 entries; no output change | UP-4, FM-3 | DONE | judgment | P5-1; kept 79d3c7f9; Acceptance target-level 7 commands passed, no golden change (D53 l, k) |
 | FM-2 | The four sites with a hand-written list of toggle keys read the registry: `features_ok`, the two `profile_features`, the view write of the launcher | FM-1, UP-4 | DONE | implementation | P5-11, P5-19; kept ad8090d5; Acceptance target-level 12 commands passed (D54 l) |
 | OC-7 | The one command path rule, `--standalone`, and the launch refusals | UP-4, OC-6 | DONE | judgment | P5-34; kept a619f3b5; Acceptance target-level A1-A4, B2, C2, D2, E, F passed (D55 n) |
-| FM-7 | Tool conformance: criteria A-7.8, A-19.5, WA-3.5, capability WA-4, grades, the `listed` check | HC-9, UP-4, FM-3 | IN-PROGRESS | judgment | P5-14; .worktrees/phase5/FM-7; phase-5--FM-7 |
+| FM-7 | Tool conformance: criteria A-7.8, A-19.5, WA-3.5, capability WA-4, grades, the `listed` check | HC-9, UP-4, FM-3 | DONE | judgment | P5-14; kept 30a35eec; Acceptance conformance target 135 passed (D56 m) |
 | FM-15 | Doctor checks table `DOCTOR_CHECKS` | UP-4, FM-3 | IN-PROGRESS | implementation | P5-20; .worktrees/phase5/FM-15; phase-5--FM-15 |
 | FM-10 | OpenCode adapter lists `CALLED` and `NOT_CALLED`, checked against the V2 plugin text | OC-7 | IN-PROGRESS | implementation | P5-16; .worktrees/phase5/FM-10; phase-5--FM-10 |
+| SL-2 | Two lines: line 1 and the line 2 slot with its head; the compact/verbose style is removed; base-spec text | FM-11, FM-2, FM-12, SL-1, FM-7, FM-16, OC-7 | IN-PROGRESS | judgment | P5-2; .worktrees/phase5/SL-2; phase-5--SL-2 |
 | UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | DONE | implementation | P5-31; kept 8ced37f2; Acceptance target-level A1 12 passed, A2 passed (D52 n) |
 
 ## Log
