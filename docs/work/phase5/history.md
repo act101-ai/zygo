@@ -21,6 +21,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | EN-6 | The mail sync guard of an enlisted state: the remote-send line, the tests of E§11 step 9 | — | DONE | implementation | P5-40; #350, b79dbdc7; Acceptance 19 passed, 0 failed |
 | HC-10 | Usage store table `tool_calls`: schema, insert, prune, read of the call figures | — | DONE | judgment | P5-27; #351, 8b96bdaa; Acceptance 22 passed, 0 failed |
 | FM-18 | Work-item source registry `SOURCES` | — | DONE | mechanical | P5-22; #349, 490d11e3; Acceptance 5 + 30 passed, 0 failed |
+| FM-19 | Shaper names and runner registry: `SHAPERS`, `Shaper::ALL`, `RUNNERS` | — | DONE | implementation | P5-23; #353, c493c2b9; Acceptance 830 passed, 0 failed |
 
 ## Log
 
