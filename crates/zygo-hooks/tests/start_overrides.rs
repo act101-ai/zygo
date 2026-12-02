@@ -134,7 +134,9 @@ fn startoverrides_the_texts_see_each_session_key() {
 }
 
 /// A key with `session: false` is not changed by an override file that holds it: the texts equal the texts with no
-/// override file, for each view value.
+/// override file, for each view value. Today `Overrides` has no field for such a key and the texts do not read one, so
+/// this test guards a future `Overrides` field for such a key, not the removal of the `session` filter; the source test
+/// `startoverrides_with_overrides_names_no_toggle_field` guards the filter.
 #[test]
 fn startoverrides_a_key_without_session_is_not_changed() {
     let others = other_keys();
@@ -157,13 +159,20 @@ fn startoverrides_a_key_without_session_is_not_changed() {
     }
 }
 
-/// The body of `fn with_overrides` in `session_start.rs`.
-fn with_overrides_body() -> &'static str {
-    let src = include_str!("../src/session_start.rs");
-    let start = src.find("fn with_overrides(").expect("fn with_overrides is in session_start.rs");
-    let rest = &src[start..];
-    let end = rest.find("\n}\n").expect("the end of fn with_overrides");
+const SRC: &str = include_str!("../src/session_start.rs");
+
+/// The text of the function `name` in `session_start.rs`, from `fn name(` to its closing brace at the start of a line.
+fn fn_body(name: &str) -> &'static str {
+    let start = SRC.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("fn {name} is in session_start.rs"));
+    let rest = &SRC[start..];
+    let end = rest.find("\n}\n").unwrap_or_else(|| panic!("the end of fn {name}"));
     &rest[..end]
+}
+
+/// The lines of the function `name` after its signature (the signature can name a type, such as `-> SessionView {`,
+/// or hold the text `with_overrides(`, such as `fn mechanics_with_overrides(`).
+fn inner_body(name: &str) -> &'static str {
+    fn_body(name).split_once("{\n").map_or("", |(_, rest)| rest)
 }
 
 /// `.name` as a field access in `text`: `.name` with no identifier character after it.
@@ -172,11 +181,33 @@ fn reads_field(text: &str, name: &str) -> bool {
     text.match_indices(&pat).any(|(i, _)| !text[i + pat.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
 }
 
-/// Acceptance item 33: `with_overrides` has no read and no write of `results` or `work_units` by a field name.
+/// Acceptance item 33: `with_overrides` has no read and no write of a module toggle field by its name (each
+/// `Toggle::Key` of `Module::ALL`), builds or takes apart no `Overrides` or `SessionView` by a field pattern, and
+/// keeps the `session` filter; `text_of` and `mechanics_with_overrides` each go through it.
 #[test]
 fn startoverrides_with_overrides_names_no_toggle_field() {
-    let body = with_overrides_body();
-    for name in ["results", "work_units"] {
+    let body = fn_body("with_overrides");
+    let names: Vec<&str> = Module::ALL
+        .iter()
+        .filter_map(|m| match m.spec().toggle {
+            Toggle::Key(k) => Some(k.key),
+            Toggle::Always => None,
+        })
+        .collect();
+    assert!(names.contains(&"results") && names.contains(&"work_units"), "{names:?}");
+    for name in &names {
         assert!(!reads_field(body, name), "with_overrides names the field `{name}`:\n{body}");
+    }
+    let inner = inner_body("with_overrides");
+    assert!(inner.contains("Overrides::load"), "the inner body:\n{inner}");
+    for pat in ["Overrides {", "SessionView {"] {
+        assert!(!inner.contains(pat), "with_overrides has the pattern `{pat}`:\n{body}");
+    }
+    assert!(body.contains("k.session"), "with_overrides has no `session` filter:\n{body}");
+    for caller in ["text_of", "mechanics_with_overrides"] {
+        assert!(
+            inner_body(caller).contains(" with_overrides(") || inner_body(caller).contains("&with_overrides("),
+            "{caller} does not call with_overrides"
+        );
     }
 }
