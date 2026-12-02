@@ -55,6 +55,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | DONE | implementation | P5-28; #385, 50765ce8; Acceptance 0 failed |
 | OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | DONE | implementation | P5-34; #384, 7eb24cd0; Acceptance 8 oc2_folder passed, 0 failed |
 | FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | DONE | judgment | P5-10; #386, 4fbdb759; Acceptance 128 passed, 0 failed |
+| FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | DONE | judgment | P5-16; #388, 46a78810; Acceptance zygo-launch 0 failed |
 
 ## Log
 

@@ -6,9 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | TODO | implementation | P5-38 |
-| SL-16 | The plan lines of `zygo status` | SL-13 | TODO | implementation | P5-9 |
-| FM-25 | Module `lead_edit`: `role-guard` hook, guard `lead`, verb and config check leave `base` | FM-17, SL-13 | TODO | implementation | P5-28 |
 | OC-11 | Live run of `zygo opencode` on OpenCode 2.4.3 or later, with its record | OC-10 | TODO | implementation | P5-38 |
 | UP-6 | Premise PU2: OpenCode 2.x under a zygo launch announces its own updates; its release source | OC-10 | TODO | implementation | P5-32 |
 | SL-6 | Icon set key and colors by slot for both lines; the color value grammar | SL-5 | TODO | judgment | P5-4 |
@@ -163,3 +160,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-9 → OC-11 (D69 h, o): the live checks of D61 w and cc (2.4.3 parser rules: boolean values, unknown-flag values, short clusters, `agents.<name>` with only `model`, `-m<v>` clusters, value-less `--model` in a TUI launch) run in the OC-11 live run.
 - SL-13: `crates/zygo/tests/definition_hooks.rs` `h1_claude_code` takes about 9.5 s, near the 10 s per-test limit.
 - SL-13: the `snapshot` target of `zygo-plugins` takes about 16 s for 44 tests; one of its tests may pass the 10 s per-test limit. Time each test in the full floor.
+- SL-13 review L4: the `plan_cmd.rs` tests 8, 11, 15, 16, 17 and `cmd::plan` unit tests 22 and 24 need git to finish in 2 s and the plan read in 200 ms; under load they can give `plan: none` or a missing part. Option: a time seam for tests.
