@@ -127,10 +127,8 @@ fn on_request_thread(request: impl FnOnce() -> Found + Send + 'static) -> Option
 /// version are failures.
 fn client_latest(source: ReleaseSource) -> Found {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!("cannot start runtime: {e}"))?;
-    let builder = client_builder(CHECK_LIMIT, CHECK_LIMIT)
-        .timeout(CHECK_LIMIT)
-        .user_agent(CLIENT_USER_AGENT)
-        .redirect(reqwest::redirect::Policy::none());
+    let builder =
+        client_builder(CHECK_LIMIT, CHECK_LIMIT).timeout(CHECK_LIMIT).user_agent(CLIENT_USER_AGENT).redirect(reqwest::redirect::Policy::none());
     #[cfg(not(feature = "test-hooks"))]
     let builder = builder.https_only(true);
     let client = build(builder)?;
