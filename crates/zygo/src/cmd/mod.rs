@@ -297,6 +297,8 @@ enum Cmd {
         since: Option<String>,
         #[arg(long)]
         sync: bool,
+        #[arg(long)]
+        modules: bool,
     },
     /// Plugin marketplaces
     Marketplace {
