@@ -118,3 +118,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - WS-4 review L2 (2026-12-01, for WS-5): doc comments at `crates/zygo-workspace/src/loadout.rs:108-110` and `state.rs:37-41` and the W§7.2 state row say `up` checks and writes `slice`; WS-5 must do it, and `up --reset` with a loadout that has no slice must clear a stale `Workspace.slice`.
 - UP-2 plan D-g (2026-12-01, for UP-7): the 64 KiB body limit of K§6.7 for a release-source GET is not built; the 2 s limit bounds the body today.
 - UP-3 plan D-b (2026-12-01, for UP-1): `update_state` opens `update.json` with a plain `File::open`, which blocks on a FIFO; open with `O_NONBLOCK` and refuse a file that is not regular.
+- UP-2 review L1 (2026-12-01, for UP-7): panes that `zygo up` starts in the same second tick at the same offset; when the throttle expires each makes a GET. Add jitter to the first tick, or read `checked_at` again under the lock before the GET.
+- UP-2 review L3 (2026-12-01): no test asserts that `member::launch` reaches `update_check::spawn` on the v1, member and `ws run` paths; add a test-hooks seam.
+- FM-11 review L1 (2026-12-01): `verbs::PLAIN` holds `name`, `args`, `summary` and `scope`, so a row `VerbSpec { name: "x", ..PLAIN }` compiles with an empty summary; put only the four slash fields in the default.
+- FM-11 review L3 (2026-12-01): no `verbspec_` test guards the prompt hook against a new verb-name list; check `verb_names_in` of `run_with` and allow only `lead-edit` and `help`.
