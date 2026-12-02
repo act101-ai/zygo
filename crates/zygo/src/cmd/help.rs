@@ -3,13 +3,14 @@
 use std::path::Path;
 
 use zygo_config::{Merged, GUARDS};
-use zygo_core::verbs::{Scope, VerbSpec, VERB_SPECS};
+use zygo_core::module::{owner, Contribution, Toggles};
+use zygo_core::verbs::{Scope, VerbSpec};
 use zygo_hooks::statusline::short;
 use zygo_plugins::check::esc;
 use zygo_proxy::client::WindowArg;
 
 use super::status::{hide_window, merged, repo_top, session_status};
-use super::verbs::VerbCtx;
+use super::verbs::{Verb, VerbCtx, VERBS};
 use super::UsageError;
 
 fn on_off(b: bool) -> &'static str {
@@ -39,54 +40,92 @@ fn usage(s: &VerbSpec) -> String {
     }
 }
 
-/// The current value of a verb with a setting. `compact` asks the session; C7 (`hide`) keeps its number out.
-fn value(ctx: &VerbCtx, name: &str, m: Option<&Merged>, hide: bool) -> Option<String> {
-    if name == "compact" {
-        let s = session_status(ctx)?.ok()?;
-        return match (s.compact, hide) {
-            (None, true) => None,
-            (Some(_), true) => Some("override set".into()),
-            (None, false) => Some("on".into()),
-            (Some(WindowArg::Off), false) => Some("off".into()),
-            (Some(WindowArg::Tokens(n)), false) => Some(short(n)),
-        };
+/// The module toggle of the module that owns the verb `verb` (FM§6.1, HC§6.3), through `Toggles`. D41: the one source
+/// is the merged config, which holds the session overrides that `Merged::with_overrides` accepted (layer 7), so a team
+/// key keeps its value as before; no separate override or view source.
+fn toggle_on(verb: &str, m: &Merged) -> bool {
+    let config = |k: &str| m.config.features.toggle(k);
+    let view = || None;
+    let overrides = || None;
+    let toggles = Toggles::new(&config, &view, &overrides);
+    owner(Contribution::Verb, verb).is_some_and(|module| toggles.on(module))
+}
+
+/// `compact`: the session asks the proxy; C7 (`hide`) keeps its number out.
+pub fn now_compact(ctx: &VerbCtx, _: Option<&Merged>, hide: bool) -> Option<String> {
+    let s = session_status(ctx)?.ok()?;
+    match (s.compact, hide) {
+        (None, true) => None,
+        (Some(_), true) => Some("override set".into()),
+        (None, false) => Some("on".into()),
+        (Some(WindowArg::Off), false) => Some("off".into()),
+        (Some(WindowArg::Tokens(n)), false) => Some(short(n)),
     }
-    if name == "statusline" {
-        // In a session the style comes from the session files, so it shows when the config does not load.
-        return super::statusline::current(ctx, m).map(|(style, _)| super::statusline::name(style).to_string());
-    }
+}
+
+/// `statusline`: in a session the style comes from the session files, so it shows when the config does not load.
+pub fn now_statusline(ctx: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
+    super::statusline::current(ctx, m).map(|(style, _)| super::statusline::name(style).to_string())
+}
+
+/// `results`: the module toggle and the trim threshold of the config.
+pub fn now_results(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
+    let m = m?;
+    Some(format!("{}, threshold {}", on_off(toggle_on("results", m)), m.config.results.trim_threshold_bytes))
+}
+
+/// `redaction`: the two redaction switches of the config.
+pub fn now_redaction(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
+    let r = &m?.config.features.redaction;
+    Some(format!("secrets {}, content {}", on_off(r.secrets), on_off(r.content)))
+}
+
+/// `guards`: the level of each guard.
+pub fn now_guards(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
     let c = &m?.config;
-    Some(match name {
-        "results" => format!("{}, threshold {}", on_off(c.features.results), c.results.trim_threshold_bytes),
-        "redaction" => {
-            format!("secrets {}, content {}", on_off(c.features.redaction.secrets), on_off(c.features.redaction.content))
-        }
-        "guards" => GUARDS.iter().map(|g| format!("{g} {}", c.guards.get(g).unwrap_or_default())).collect::<Vec<_>>().join(", "),
-        "units" => on_off(c.features.work_units).to_string(),
-        "profile" => esc(c.user.default_profile.as_deref().unwrap_or("none")),
-        "compact-tool" => on_off(c.features.compact_tool).to_string(),
-        _ => return None,
-    })
+    Some(GUARDS.iter().map(|g| format!("{g} {}", c.guards.get(g).unwrap_or_default())).collect::<Vec<_>>().join(", "))
+}
+
+/// `units`: the module toggle.
+pub fn now_units(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
+    Some(on_off(toggle_on("units", m?)).to_string())
+}
+
+/// `profile`: the default profile of the user.
+pub fn now_profile(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
+    Some(esc(m?.config.user.default_profile.as_deref().unwrap_or("none")))
+}
+
+/// `compact-tool`: the module toggle.
+pub fn now_compact_tool(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
+    Some(on_off(toggle_on("compact-tool", m?)).to_string())
+}
+
+/// The `now:` text of the verb row `v`; `None` for a row with no `now` function.
+fn value(ctx: &VerbCtx, v: &Verb, m: Option<&Merged>, hide: bool) -> Option<String> {
+    v.now.and_then(|now| now(ctx, m, hide))
 }
 
 /// A config that does not load leaves the values out.
 pub fn run(ctx: &VerbCtx, args: &[String], repo: Option<&Path>, hide: bool) -> anyhow::Result<String> {
     let m = merged(ctx, repo).ok();
     if let Some(name) = args.first() {
-        let Some(s) = VERB_SPECS.iter().find(|s| s.name == name) else {
+        let Some(v) = VERBS.iter().find(|v| v.spec.name == name) else {
             return Err(UsageError(format!("zygo help: unknown verb `{name}`")).into());
         };
+        let s = v.spec;
         let mut out = format!("{}\n{}\nscope: {}", usage(s), s.summary, scope_text(s.scope));
-        if let Some(v) = value(ctx, s.name, m.as_ref(), hide) {
-            out.push_str(&format!("\nnow: {v}"));
+        if let Some(now) = value(ctx, v, m.as_ref(), hide) {
+            out.push_str(&format!("\nnow: {now}"));
         }
         return Ok(out);
     }
     let mut lines = vec!["zygo verbs: /zygo:<verb> in Claude Code, zygo <verb> in a shell".to_string()];
-    for s in VERB_SPECS {
+    for v in VERBS {
+        let s = v.spec;
         let mut l = format!("{} — {}", usage(s), s.summary);
-        if let Some(v) = value(ctx, s.name, m.as_ref(), hide) {
-            l.push_str(&format!(" (now: {v})"));
+        if let Some(now) = value(ctx, v, m.as_ref(), hide) {
+            l.push_str(&format!(" (now: {now})"));
         }
         lines.push(l);
     }

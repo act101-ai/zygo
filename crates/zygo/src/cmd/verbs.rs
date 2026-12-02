@@ -33,33 +33,38 @@ pub struct VerbCtx {
 
 pub type VerbFn = fn(&VerbCtx, &[String]) -> anyhow::Result<String>;
 
+/// The text after `now: ` in `zygo help` (FM§6.7): the verb context, the config when it loads, the C7 flag `hide`.
+pub type NowFn = fn(&VerbCtx, Option<&Merged>, bool) -> Option<String>;
+
 pub struct Verb {
     pub spec: &'static VerbSpec,
     pub handler: VerbFn,
+    /// The current value that `zygo help` shows; `None` for a verb with no value.
+    pub now: Option<NowFn>,
 }
 
 /// One entry per `VERB_SPECS` entry, same order.
 pub static VERBS: &[Verb] = &[
-    Verb { spec: &VERB_SPECS[0], handler: super::help::verb },
-    Verb { spec: &VERB_SPECS[1], handler: super::status::verb },
-    Verb { spec: &VERB_SPECS[2], handler: super::usage::verb },
-    Verb { spec: &VERB_SPECS[3], handler: super::compact::verb },
-    Verb { spec: &VERB_SPECS[4], handler: super::results::verb },
-    Verb { spec: &VERB_SPECS[5], handler: super::redaction::verb },
-    Verb { spec: &VERB_SPECS[6], handler: super::guards::verb },
-    Verb { spec: &VERB_SPECS[7], handler: super::units::verb },
-    Verb { spec: &VERB_SPECS[8], handler: super::work::verb },
-    Verb { spec: &VERB_SPECS[9], handler: super::plugins::verb },
-    Verb { spec: &VERB_SPECS[10], handler: super::marketplace::verb },
-    Verb { spec: &VERB_SPECS[11], handler: super::profile::verb },
-    Verb { spec: &VERB_SPECS[12], handler: super::compact_tool::verb },
-    Verb { spec: &VERB_SPECS[13], handler: super::statusline::verb },
-    Verb { spec: &VERB_SPECS[14], handler: super::down::verb },
-    Verb { spec: &VERB_SPECS[15], handler: super::ls::verb },
-    Verb { spec: &VERB_SPECS[16], handler: super::workspace::verb },
-    Verb { spec: &VERB_SPECS[17], handler: super::decision::verb },
-    Verb { spec: &VERB_SPECS[18], handler: super::mail::verb },
-    Verb { spec: &VERB_SPECS[19], handler: super::lead_edit::verb },
+    Verb { spec: &VERB_SPECS[0], handler: super::help::verb, now: None },
+    Verb { spec: &VERB_SPECS[1], handler: super::status::verb, now: None },
+    Verb { spec: &VERB_SPECS[2], handler: super::usage::verb, now: None },
+    Verb { spec: &VERB_SPECS[3], handler: super::compact::verb, now: Some(super::help::now_compact) },
+    Verb { spec: &VERB_SPECS[4], handler: super::results::verb, now: Some(super::help::now_results) },
+    Verb { spec: &VERB_SPECS[5], handler: super::redaction::verb, now: Some(super::help::now_redaction) },
+    Verb { spec: &VERB_SPECS[6], handler: super::guards::verb, now: Some(super::help::now_guards) },
+    Verb { spec: &VERB_SPECS[7], handler: super::units::verb, now: Some(super::help::now_units) },
+    Verb { spec: &VERB_SPECS[8], handler: super::work::verb, now: None },
+    Verb { spec: &VERB_SPECS[9], handler: super::plugins::verb, now: None },
+    Verb { spec: &VERB_SPECS[10], handler: super::marketplace::verb, now: None },
+    Verb { spec: &VERB_SPECS[11], handler: super::profile::verb, now: Some(super::help::now_profile) },
+    Verb { spec: &VERB_SPECS[12], handler: super::compact_tool::verb, now: Some(super::help::now_compact_tool) },
+    Verb { spec: &VERB_SPECS[13], handler: super::statusline::verb, now: Some(super::help::now_statusline) },
+    Verb { spec: &VERB_SPECS[14], handler: super::down::verb, now: None },
+    Verb { spec: &VERB_SPECS[15], handler: super::ls::verb, now: None },
+    Verb { spec: &VERB_SPECS[16], handler: super::workspace::verb, now: None },
+    Verb { spec: &VERB_SPECS[17], handler: super::decision::verb, now: None },
+    Verb { spec: &VERB_SPECS[18], handler: super::mail::verb, now: None },
+    Verb { spec: &VERB_SPECS[19], handler: super::lead_edit::verb, now: None },
 ];
 
 /// One session setting (§17.1, §6.1 layer 7).

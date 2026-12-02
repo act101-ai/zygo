@@ -477,6 +477,8 @@ When the check is built (after P5-15), the tree has literals that equal a regist
   | `crates/zygo-hooks/src/statusline/render.rs:28`, `crates/zygo/src/cmd/statusline.rs:19`, `crates/zygo-config/src/schema.rs:660`, `crates/zygo-core/src/session_view.rs:133` | `the status line style` |
 
   Each entry names the file and the item that holds the literal. The entries are approved with this spec.
+
+  2026-12-01 (FM-12, D44): the help.rs site is gone; ten sites remain.
 - **A read of the registry**, when the literal is the tool: the proxy match on `compact` (`compact_tool`, `crates/zygo-proxy/src/window.rs:105-107`) and the two matchers of the Claude Code wiring (`crates/zygo-launch/src/client/claude_code/mod.rs:525-526`). Each site names the tool by its constant of `zygo_core::module::tools` (`COMPACT`, `WORK_BEGIN`, `WORK_VERDICT`); the wiring makes the model-visible form from the constant. The no-change set proves that the result is the same. This is the part of P5-13 that the check needs; P5-13 keeps the rest. The Responses parse (`responses_compact_tool`, `crates/zygo-proxy/src/window.rs:116-125`) holds only a part of a name (`__compact`); the scanner does not flag it, and P5-13 decides it.
 
 Output: each violation as `file:line:column` and the literal. The limits of K§6.1.4 ("Not covered") apply: a comparison of ids and a name built from parts are not found; the review gate of the node is the control.
