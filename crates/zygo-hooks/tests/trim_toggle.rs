@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use zygo_core::{
     hook::{guarded, HookInput},
+    module::{owner, Contribution, Module},
     overrides::Overrides,
     session_dir::SessionDir,
     session_view::SessionView,
@@ -130,10 +131,10 @@ fn trimtoggle_read_after_mechanics_text() {
     assert_eq!(stored(&d), 0);
 }
 
-/// The toggle is read after the view loads: a session folder with no view gives an error, also when the override
-/// is true.
+/// A session folder with no view gives an error, also when the override of `results` is true. This does not prove
+/// the order of the read; the borrow of the loaded view by the view source of `Toggles` does.
 #[test]
-fn trimtoggle_read_after_view_loads() {
+fn trimtoggle_missing_view_is_an_error_also_with_override_true() {
     let t = tempfile::tempdir().unwrap();
     let d = SessionDir::new(t.path().join("s"));
     d.create().unwrap();
@@ -141,6 +142,12 @@ fn trimtoggle_read_after_view_loads() {
     let input = HookInput::parse(claude(), &serde_json::to_vec(&big("PostToolUse-Bash-main")).unwrap()).unwrap();
     assert!(trim::trim_in_with(&input, &d, &t.path().join("usage.db"), &TrimOpts::default()).is_err());
     assert_eq!(stored(&d), 0);
+}
+
+/// The trim hook belongs to the module `results`, so the site reads the toggle of `results`.
+#[test]
+fn trimtoggle_trim_hook_owner_is_results() {
+    assert_eq!(owner(Contribution::Hook, "trim"), Some("results".parse::<Module>().unwrap()));
 }
 
 /// The text of `trim.rs` before its `#[cfg(test)]` module (all of it when it has none).
