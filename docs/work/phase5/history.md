@@ -23,6 +23,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-18 | Work-item source registry `SOURCES` | — | DONE | mechanical | P5-22; #349, 490d11e3; Acceptance 5 + 30 passed, 0 failed |
 | FM-19 | Shaper names and runner registry: `SHAPERS`, `Shaper::ALL`, `RUNNERS` | — | DONE | implementation | P5-23; #353, c493c2b9; Acceptance 830 passed, 0 failed |
 | FM-20 | Proxy stage registry `STAGES`, with the stage order test | — | DONE | judgment | P5-24; #354, c70766c4; Acceptance 678 passed, 0 failed |
+| FM-21 | Dialect translator registry `TRANSLATORS` | — | DONE | implementation | P5-24; #355, 90d79486; Acceptance 678 passed, 0 failed |
 
 ## Log
 

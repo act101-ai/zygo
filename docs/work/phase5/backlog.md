@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | TODO | judgment | P5-28 |
 | FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | TODO | implementation | P5-28 |
 | OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | TODO | implementation | P5-34 |
 | FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | TODO | judgment | P5-10 |
@@ -120,3 +119,9 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-2 review L1 (2026-12-01, for OC-9): `docs/premises.md` row POC2 names the deleted `user_disabled` and an inline `disabled_providers`; `docs/conformance/opencode.toml` A-1.3 reason names `enabled_providers`. Rewrite both texts for the `policies` rules.
 - OC-2 review L2 (2026-12-01, for OC-3): `tests/opencode.rs` asserts `Ok(())` for a user `disabled_providers` that names `zygo`; with the V§6.2.3 preflight it must expect `Err(Preflight { key: "disabled_providers" })`.
 - OC-3 plan D-f (2026-12-01): the older OpenCode preflight tests and the end-to-end launches read the host's real `/etc/opencode` (and the macOS system path); a developer machine with that file can fail them. Route every test through `preflight_in` with a temp root, or give the launcher a test-hooks root.
+- FM-12 review L2 (2026-12-01): `helpnow_help_rs_has_no_verb_name_branch` checks only `name ==` and `match name`; `matches!(name, "compact")`, `.eq("…")`, `if let "…" = name` and `match verb` pass it. Check for any `match` or verb-name literal outside the test module of `help.rs`.
+- FM-12 review note (2026-12-01): FM§6.7 asks for a test that calls `table_faults` with the declared verb names and the names of `VERB_SPECS`; no node has built it yet. Find its owner node (FM-3 or later) or add it.
+- FM-3 review L1 (2026-12-01): the check-gate rule in `spec_faults` (`module/mod.rs:672-684`) examines only the declaration gate. A doctor or config check in a module with a toggle (e.g. `mail`) gives no fault, but stops when the toggle is off (HC-C1). Make it a fault when the module is not `Toggle::Always` or its gate is not open.
+- FM-3 review L3 (2026-12-01): the `before` check accepts any declared hook in any module; it does not check `event` or that the hook's module stays on with the tool's module. Check it when SL-12 adds `plan_status` with `work`/`status`.
+- OC-3 review L3 (2026-12-01): the preflight does not check `experimental.policies` (pinned schema `properties.experimental.properties.policies`). Measure it in premise PV2 and refuse it in the two rules when it disables `zygo`.
+- OC-3 review L4 (2026-12-01): edit rules that are not exact `edit` keys pass the preflight: a native `{"action":"*","effect":"allow"}` and a V1 `agent.<n>.permission: "allow"`. Measure how OpenCode merges the rule arrays, then refuse them or note the limit in V§6.2.3.
