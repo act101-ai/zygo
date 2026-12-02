@@ -230,9 +230,9 @@ pub struct ClientSpec {
     /// The first unsupported version, an exclusive upper bound; `None` for no upper bound. A prerelease of it (such as
     /// 2.0.0-beta) is also unsupported.
     pub max_version: Option<&'static str>,
-    /// The first supported version line (OpenCode 2 design V§6.5): a detected version below it (a prerelease of it
-    /// included) stops the launch before any session file, and `zygo doctor` reports it as not supported; `None` for
-    /// no such floor.
+    /// The refusal floor (OpenCode 2 design V§6.5): a detected version below it (a prerelease of it included) is
+    /// refused before any session file, and `zygo doctor` reports it as not supported; the versions from it up to the
+    /// minimum start. `None` for no floor.
     pub refuse_below: Option<&'static str>,
     /// A supported client must meet the conformance bar (K-D9).
     pub supported: bool,

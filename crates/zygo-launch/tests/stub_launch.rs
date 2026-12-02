@@ -758,6 +758,9 @@ fn oc2_version_2_0_0_and_2_4_3_start() {
         let r = launch(&rig, &opencode(&rig), v, |_| {});
         assert_eq!(r.code, 0, "{v}: {}", r.stderr);
         assert_eq!(r.cap.argv, ["--standalone"], "{v}");
+        // The probe read the version: an unknown version (a probe timeout) also starts.
+        let cfg: Value = serde_json::from_str(&r.cap.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        assert_eq!(cfg["providers"]["zygo"]["headers"]["X-Zygo-Agent-Version"], v, "{v}: detected version");
     }
 }
 
