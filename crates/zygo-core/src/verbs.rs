@@ -29,7 +29,7 @@ pub struct VerbSpec {
 const PLAIN: VerbSpec =
     VerbSpec { name: "", args: "", summary: "", scope: Scope::None, slash_args: None, slash_body: None, shell_fallback: true, raw_args: false };
 
-static SPECS: [VerbSpec; 20] = [
+static SPECS: [VerbSpec; 21] = [
     VerbSpec { name: "help", args: "[<verb>]", summary: "Every verb with its arguments and current value; with a verb, its details", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "status", args: "", summary: "As `zygo status`", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "usage", args: "", summary: "The session's savings", scope: Scope::None, ..PLAIN },
@@ -51,6 +51,14 @@ static SPECS: [VerbSpec; 20] = [
     },
     VerbSpec { name: "units", args: "on|off", summary: "Work units", scope: Scope::SessionSave, ..PLAIN },
     VerbSpec { name: "work", args: "[<id>|clear]", summary: "Current work item", scope: Scope::Repository, ..PLAIN },
+    // Status line design SL§6.7 (SL-D12): the form of the plan lines of SL§6.9 and the lead's report.
+    VerbSpec {
+        name: "plan",
+        args: "[report <text>|clear]",
+        summary: "The plan lines; report <text> stores the status sentence; clear removes it",
+        scope: Scope::Session,
+        ..PLAIN
+    },
     VerbSpec { name: "plugins", args: "[list|enable|disable|approve <m>:<p>]", summary: "Plugins, act-lite navigation included", scope: Scope::NextLaunch, ..PLAIN },
     VerbSpec { name: "marketplace", args: "[list|add|update|remove …]", summary: "Plugin marketplaces", scope: Scope::UserConfig, ..PLAIN },
     VerbSpec { name: "profile", args: "[<name>|none]", summary: "Default profile", scope: Scope::NextLaunch, ..PLAIN },

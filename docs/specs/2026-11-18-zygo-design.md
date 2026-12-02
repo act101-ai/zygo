@@ -873,6 +873,7 @@ Both passes run in stage 6, last before the body leaves, on the body as earlier 
 | `zygo compact <tokens\|on\|off>` | §10.2.4. |
 | `zygo profile list\|show\|use` | §11. |
 | `zygo work [<id>\|clear]`, `zygo work report` | §13. |
+| `zygo plan [report <text> [--program <p>] [--round <n>]\|clear]` | The plan lines and the lead's report (status line design SL§6.7, SL§6.9): with no argument, the `plan:` line and the `report:` line, or `plan: none`; `report` stores the report of the session as the tool `plan_status` does (§13.3), with the same rules and refusal lines (exit 1); `clear` removes it. Outside a session `report` and `clear` exit 2. |
 | `zygo decision new\|ls\|show\|deps\|check\|ratify\|overturn\|review` | Delegated decision records in `docs/decisions/` of the current repository (decision records design D§10.1). |
 | `zygo usage` | §10.7. |
 | `zygo statusline [--save]` | Status line settings: with no argument, prints the settings and their source (until roadmap row P5-5: `statusline default`); the forms of SL§6.5 (roadmap row P5-5) change one setting for the session, and `--save` also writes it to `[statusline]` in user config. The style is removed: the old style words and any other argument exit 2 (SL§6.2). The verb works the same in an OpenCode session (operator decision, built by HUD-11). *(2026-11-22, HUD design)* *(2026-12-02, status line design)* |
@@ -915,6 +916,7 @@ Both passes run in stage 6, last before the body leaves, on the body as earlier 
 | `units on\|off` | Work units (§13) | session, `--save` |
 | `statusline` | Status line settings (§17); the same in an OpenCode session (operator decision, HUD-11) *(2026-11-22, HUD design)* *(2026-12-02, status line design)* | session, `--save` |
 | `work [<id>\|clear]` | Current work item (§13.2) | repository; session text at next launch |
+| `plan [report <text>\|clear]` | The plan lines; `report <text>` stores the status sentence; clear removes it (§17 `zygo plan`; status line design SL§6.7) | session |
 | `plugins [list\|enable\|disable\|approve <m>:<p>]` | §15.2, §15.7 (act-lite navigation included) | next launch |
 | `marketplace [list\|add\|update\|remove …]` | §15.8 | user config |
 | `profile [<name>\|none]` | Default profile (§11.2) | next launch |
@@ -1235,3 +1237,4 @@ Each item is a test or a command whose output decides it. "Mock upstream" = an H
 | 2026-12-02 | §6.1 (the `[statusline]` sentence), §17 (`zygo statusline` row), §17.1 (`statusline` row) | status line design SL§12 (P5-2), built by SL-2 | The status line has two lines and no style. `[statusline]` holds the settings of SL§6.5; an old `style` key has no effect. `zygo statusline` with no argument prints the settings; the old style words exit 2. |
 | 2026-12-02 | §13.3 | status line design SL§6.7, SL§12 (node SL-12) | The tool `plan_status` is added. |
 | 2026-12-02 | §6.1 (the `[statusline]` sentence) | status line design SL§6.5, SL-D6 (P5-2), built by SL-3 | `[statusline] line2` is built; `zygo config check` gives an error for a `line2` value that is not a boolean. The other keys come with rows P5-3 and P5-4. |
+| 2026-12-02 | §17, §17.1 | status line design SL§6.7, SL-D12, SL§12 (P5-7), built by SL-13 | The verb `plan` is added: `zygo plan` and `/zygo:plan` print the plan lines of SL§6.9; `report <text> [--program <p>] [--round <n>]` stores the lead's report and `clear` removes it. A verb of `base` until FM-26 moves it to the module `plan`. |

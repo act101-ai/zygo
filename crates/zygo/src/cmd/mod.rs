@@ -28,6 +28,7 @@ pub mod mail;
 pub mod marketplace;
 pub mod mcp;
 pub mod member;
+pub mod plan;
 pub mod plugin;
 pub mod plugins;
 pub mod profile;
@@ -286,6 +287,8 @@ enum Cmd {
         #[command(subcommand)]
         sub: Option<WorkCmd>,
     },
+    /// The plan lines and the lead's report: [report <text>|clear]
+    Plan(VerbArgs),
     /// Usage and savings
     Usage {
         #[arg(long)]

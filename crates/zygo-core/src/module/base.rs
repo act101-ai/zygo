@@ -49,6 +49,8 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         verb("redaction"),
         verb("guards"),
         verb("work"),
+        // Status line design SL§6.7 "Modules": of `base` until FM-26 moves it to the module `plan` (D5).
+        verb("plan"),
         verb("plugins"),
         verb("marketplace"),
         verb("profile"),

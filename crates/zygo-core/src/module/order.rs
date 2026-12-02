@@ -29,6 +29,7 @@ pub const VERBS: &[&str] = &[
     "guards",
     "units",
     "work",
+    "plan",
     "plugins",
     "marketplace",
     "profile",

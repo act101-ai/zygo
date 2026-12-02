@@ -159,6 +159,8 @@ struct Effect {
     work: Option<Vec<u8>>,
     window: Option<WindowArg>,
     content: Option<bool>,
+    /// The text of the session's plan report (SL§6.7), without its time.
+    plan: Option<String>,
 }
 
 /// One isolated place to run one form: a home that is a git repository, a user config, and, for `session`, a live proxy session.
@@ -211,6 +213,7 @@ impl Arm {
             work: std::fs::read(h.join(".git/zygo-work")).ok(),
             window: live.and_then(|(p, id, _)| p.session(id).unwrap().status().compact),
             content: live.and_then(|(p, id, _)| p.session(id).unwrap().settings().redaction_content),
+            plan: live.and_then(|(_, _, d)| zygo_work::plan_report::load(&SessionDir::new(d.clone()), 0).map(|r| r.text)),
         }
     }
 
@@ -287,6 +290,13 @@ const SAME: &[(&str, &str, bool, i32, &str, bool)] = &[
     ("work", "", false, 0, "branch:main", false),
     ("work", "42-fix", false, 0, "branch:42-fix", true),
     ("work", "clear", false, 0, "cleared", true),
+    ("plan", "", false, 0, "plan: none", false),
+    ("plan", "", true, 0, "plan: none", false),
+    ("plan", "report waiting on CI", true, 0, "noted", true),
+    ("plan", "clear", true, 0, "plan report cleared", false),
+    ("plan", "report waiting on CI", false, 2, PLAN_OUTSIDE, false),
+    ("plan", "clear", false, 2, PLAN_OUTSIDE, false),
+    ("plan", "report x --frob", true, 2, PLAN_USAGE, false),
     ("plugins", "", false, 0, "act101:act-lite (not synced)", false),
     ("plugins", "list", false, 0, "act101:act-lite (not synced)", false),
     ("plugins", "disable nope:x", false, 1, "marketplace nope is not configured", false),
@@ -373,6 +383,12 @@ fn lead_edit_slash_form_only() {
     assert_eq!(a.effect(), before);
     assert!(!a.live.as_ref().unwrap().2.join("lead-edit-base.json").exists());
 }
+
+/// Status line design SL§6.7 "Outside a session": the line of `plan report` and `plan clear`.
+const PLAN_OUTSIDE: &str = "zygo plan: not in a zygo session";
+
+/// Status line design SL§6.7: the usage line of `plan`.
+const PLAN_USAGE: &str = "zygo plan: usage: plan [report <text> [--program <p>] [--round <n>]|clear]";
 
 /// The line of status line design SL§6.2 for an argument of `statusline`.
 const STATUSLINE_REMOVED: &str = "zygo statusline: the compact and verbose styles are removed; type zygo statusline for the settings";
