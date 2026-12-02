@@ -166,3 +166,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - UP-6 (D76 n): OpenCode 2.4.3 asks `opencode.ai/update/api/<channel>/cli/npm` for its release, not `registry.npmjs.org/opencode-ai/latest`; the contract GET stays; for UP-7.
 - UP-6 (D76 t): the verdict code of `run-PU2.sh` is a copy of `run-PU1.sh`; a shared helper.
 - SL-10 (D79 v): the SL spec `docs/specs/2026-11-21-statusline-hud-design.md` cites `data.rs:203-218`; SL-10 moves those lines; for the spec owner.
+- UP-6: the owner's `opencode serve --service` writes to the real `~/.local/share/opencode` during a run, so a `find -newer` check of that folder gives false positives; check the run's own log lines there in place of the time stamps.
