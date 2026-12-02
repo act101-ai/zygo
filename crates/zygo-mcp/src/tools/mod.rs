@@ -42,7 +42,9 @@ pub struct ToolGroup {
     pub names: &'static [&'static str],
     /// The tools of the session, with the own checks of the feature (no gate of a module toggle for `compact`).
     pub make: fn(&McpCtx) -> Vec<Box<dyn Tool>>,
-    /// The definitions with no session: one for each name, in the order of `names`. `direct` is the member kind.
+    /// The definitions with no session: one for each name, in the order of `names`, for the member kind `direct`.
+    /// `defs` gives each name of the row for each member kind; `make` (the session gate) decides which tools a member
+    /// gets. Thus `defs(true)` of the `workspace_down` row gives the tool, but `make` never gives it to a direct member.
     pub defs: fn(direct: bool) -> Vec<ToolDef>,
 }
 

@@ -103,9 +103,13 @@ fn tooltable_make_gives_the_defs_of_its_member_kind() {
             assert_eq!(String::from_utf8(warn).unwrap(), "");
             for g in TOOLS {
                 let mut got = (g.make)(&ctx);
+                // A cell counts only when `make` made the tool: then `Tool::def` and `defs` could differ.
+                let mut counted = true;
                 if g.names == ["workspace_down"] && direct {
-                    // A direct member gets no `workspace_down` from `make` (premise P4): the public constructor.
+                    // A direct member gets no `workspace_down` from `make` (premise P4): the public constructor. Both
+                    // sides read `down_def`, so this compare cannot fail, and the cell is not counted.
                     assert!(got.is_empty(), "{agent}/{kind}: workspace_down for a direct member");
+                    counted = false;
                     let down = WorkspaceDown::new(PathBuf::from("/nonexistent/zygo"), s.paths.clone(), "0123456789abcdef".into(), "s".into());
                     got = vec![Box::new(down) as Box<dyn Tool>];
                 }
@@ -120,10 +124,18 @@ fn tooltable_make_gives_the_defs_of_its_member_kind() {
                         have.name
                     );
                     assert_eq!(have, want, "{agent}/{kind}: tool {}", have.name);
-                    cells += 1;
+                    cells += usize::from(counted);
                 }
             }
         }
+        // `compact::tools` applies no gate: with `compact_tool` off it still makes the tool (`build_with` gates it).
+        let s = make("member-no-compact_tool", agent, &root);
+        let mut warn = Vec::new();
+        let ctx = McpCtx::resolve_with(agent, &s.paths, None, s.session_dir.clone(), &mut warn).unwrap();
+        assert!(!ctx.features.compact_tool, "{agent}: compact_tool is off");
+        let got: Vec<ToolDef> = (TOOLS[0].make)(&ctx).iter().map(|t| t.def()).collect();
+        assert_eq!(names(&got), ["compact"], "{agent}/member-no-compact_tool: the compact row");
     }
-    assert_eq!(cells, Agent::ALL.len() * 2 * order::TOOLS.len());
+    // Each tool for the two member kinds, less the one `workspace_down` cell of a direct member for each agent.
+    assert_eq!(cells, Agent::ALL.len() * (2 * order::TOOLS.len() - 1));
 }
