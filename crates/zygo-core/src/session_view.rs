@@ -57,6 +57,14 @@ pub struct SessionView {
     /// `[limits] lead_edit_files` of the launch (L§6.7); 5 for a `view.json` without the field.
     #[serde(default = "default_lead_edit_files")]
     pub lead_edit_files: u32,
+    /// The version of the zygo launcher that wrote the view (client model design K§6.5.5, K§6.6): the HUD compares
+    /// `update.json` `latest` with it. `None` for a `view.json` without the field (an older launcher); writes no key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zygo_version: Option<String>,
+    /// The client version that the launcher read with `<program> --version` (§7.2 `agent_version`, K§6.6); `None` when
+    /// the probe gave no version and for a `view.json` without the field; writes no key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_version: Option<String>,
     /// The top-level fields of `view.json` that this zygo does not know; a save puts them back, so a read, change and
     /// save of the view (the member hooks, H1) keeps the fields of a newer zygo (the AU78 pattern of `workspace.json`).
     /// `workspace`, its `member`, its `resume_note` and each `interrupted` entry keep theirs the same way (R5).
@@ -94,6 +102,8 @@ impl Default for SessionView {
             mail: false,
             lead_edit_lines: default_lead_edit_lines(),
             lead_edit_files: default_lead_edit_files(),
+            zygo_version: None,
+            agent_version: None,
             extra: UnknownFields::default(),
         }
     }

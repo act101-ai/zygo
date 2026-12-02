@@ -691,12 +691,17 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 /// `view.json`, the workspace phase and the run-time start from one read of `paths.workspaces_dir()` (AU25, session run time design T§2.6; never cached), and the member name and the unread count (M§9a, never cached). From the cache `statusline.json` in `session_dir`, refreshed under the lease `statusline.lock` when a
 /// part is due: the status part and the git part. The call writes the cache before it returns and nothing after.
 /// It never fails: a source that gives no answer drops only its own segments (H§6.8, C6).
+///
+/// The pending zygo release (K§6.5.5, never cached): `<paths.cache_dir>/update.json`, read on a worker by the work
+/// end or the trimmed cap, the earlier, when the view has a `zygo_version`, and `pending` with `newer(latest, running)`, the caller's version compare
+/// (this crate has none).
 pub fn collect(
     stdin: Box<dyn Read + Send + 'static>,
     session_dir: &Path,
     paths: &Paths,
     env: &dyn Fn(&str) -> Option<OsString>,
     deadline: Instant,
+    newer: &dyn Fn(&str, &str) -> bool,
 ) -> HudData {
     let seams = Seams::read(env);
     let left = |until: Instant| until.saturating_duration_since(Instant::now());
@@ -728,6 +733,14 @@ pub fn collect(
     let trimmed_rx = view.as_ref().map(|v| {
         let (db, session) = (paths.usage_db.clone(), v.session.clone());
         worker("trimmed", move || trimmed(&db, &session))
+    });
+
+    // Worker 4: `update.json` (K§6.5.5), never cached. A FIFO or a slow file system there costs at most the trimmed
+    // cap, so it does not hold every refresh until the work end (D38).
+    let update_until = work_end.min(Instant::now() + TRIM_CAP);
+    let update_rx = view.as_ref().and_then(|v| v.zygo_version.clone()).map(|running| {
+        let cache_dir = paths.cache_dir.clone();
+        (worker("update", move || zygo_core::update_state::read_zygo(&cache_dir)), running)
     });
 
     // Worker 2: git. A cwd change ignores the lease (M3).
@@ -770,6 +783,7 @@ pub fn collect(
     let unread = view.as_ref().and_then(|v| super::mail::unread(paths, v, work_end));
 
     let trimmed_bytes = trimmed_rx.and_then(|rx| wait(&rx, trimmed_until)).flatten();
+    let update = update_rx.and_then(|(rx, running)| wait(&rx, update_until)?.pending(&running, newer).map(str::to_string));
     // A try that fails, times out or panics is a git part with no data.
     let git_new = git_run.map(|(rx, until)| GitPart::of(now, &cwd_key, wait(&rx, until).flatten()));
     let fetched = fetch.map(|f| f.and_then(|(rx, until)| wait(&rx, until)).unwrap_or(Fetched::Offline));
@@ -830,6 +844,7 @@ pub fn collect(
         unread,
         run_time: member.start.map(|start| now.saturating_sub(start)),
         team_host: var(env, "ZYGO_URL").and_then(|u| zygo_proxy::Url::parse(&u).ok()?.host_str().map(str::to_string)),
+        update,
     }
 }
 

@@ -232,7 +232,7 @@ impl Fx {
         let vars = [("ZYGO_TEST_NOW".to_string(), now.to_string()), ("ZYGO_URL".to_string(), zygo_url.to_string())];
         let env = move |key: &str| vars.iter().find(|(k, _)| k == key).map(|(_, v)| OsString::from(v));
         let stdin = json!({ "cwd": self.plain }).to_string().into_bytes();
-        collect(Box::new(Cursor::new(stdin)), &self.dir, &paths(self.t.path()), &env, Instant::now() + FAR)
+        collect(Box::new(Cursor::new(stdin)), &self.dir, &paths(self.t.path()), &env, Instant::now() + FAR, &|_, _| false)
     }
 }
 
