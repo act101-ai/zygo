@@ -104,7 +104,7 @@ fn subcommand_and_events_off_follow_each_client() {
     assert!(!(c.events_off)(&s(&["--bare"]), &Vec::new));
     let o = spec("opencode");
     assert_eq!((o.subcommand)(&s(&["--print-logs", "run", "x"])), Some((1, "run")));
-    assert_eq!((o.subcommand)(&s(&["--log-level", "X", "attach"])), Some((2, "attach")));
+    assert_eq!((o.subcommand)(&s(&["--log-level", "X", "serve"])), Some((2, "serve")));
     assert_eq!((o.subcommand)(&s(&["--", "run"])), None);
     // CC-7 review round 1, F2: the OpenCode rule reads only the arguments, so it never runs the AU30 walk
     let no_walk = || -> Vec<&'static str> { panic!("the OpenCode events_off rule ran the walk") };
@@ -115,4 +115,87 @@ fn subcommand_and_events_off_follow_each_client() {
     assert!(!(o.events_off)(&s(&["--", "--pure"]), &no_walk));
     assert!(!(o.events_off)(&s(&[]), &no_walk));
     assert!(!(o.events_off)(&s(&[]), &|| vec!["--bare"]));
+}
+
+/// The help files of OpenCode 2 (`fixtures/opencode-v2/help/`): each file's command path (the words of its USAGE line
+/// before the first `<` or `[`) and whether it has a flag row `--standalone` (a line that starts with spaces and then
+/// the flag; the `--print-logs` text that names the flag is not a row).
+fn oc2_help_files() -> Vec<(String, Vec<String>, bool, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2/help");
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        let text = std::fs::read_to_string(&p).unwrap();
+        let usage = text.lines().skip_while(|l| *l != "USAGE").nth(1).unwrap().trim();
+        let path: Vec<String> = usage.split_whitespace().skip(1).take_while(|w| !w.starts_with(['<', '['])).map(String::from).collect();
+        let row = text
+            .lines()
+            .any(|l| l.starts_with(' ') && l.trim_start().strip_prefix("--standalone").is_some_and(|r| r.is_empty() || r.starts_with(' ')));
+        out.push((p.file_name().unwrap().to_string_lossy().into_owned(), path, row, text));
+    }
+    out
+}
+
+#[test]
+fn oc2_path_subcommands_and_standalone_follow_the_pinned_help() {
+    use zygo_core::client::opencode::{STANDALONE, SUBCOMMANDS};
+    let files = oc2_help_files();
+    let root = &files.iter().find(|f| f.0 == "opencode.txt").unwrap().3;
+    let names: Vec<&str> = root
+        .lines()
+        .skip_while(|l| *l != "SUBCOMMANDS")
+        .skip(1)
+        .take_while(|l| l.starts_with(' '))
+        .flat_map(|l| l.trim().split("  ").next().unwrap().split(", "))
+        .collect();
+    assert_eq!(names.len(), 19);
+    assert_eq!(SUBCOMMANDS, names.as_slice());
+    let table: Vec<Vec<String>> = STANDALONE.iter().map(|p| p.iter().map(|w| w.to_string()).collect()).collect();
+    assert_eq!(table[0], Vec::<String>::new(), "the first path is the root (TUI)");
+    for (name, path, row, _) in &files {
+        if *row {
+            let covered = table.contains(path) || table.iter().any(|t| !t.is_empty() && path.starts_with(t));
+            assert!(covered, "{name}: {path:?} has a --standalone row and no path of STANDALONE");
+        } else {
+            assert!(!table.contains(path), "{name}: {path:?} is in STANDALONE and its help has no --standalone row");
+        }
+        if path.is_empty() {
+            assert_eq!(name, "opencode.txt");
+        }
+    }
+    for t in &table {
+        assert!(files.iter().any(|(_, p, row, _)| p == t && *row), "{t:?}: no help file with a --standalone row");
+        assert!(t.first().is_none_or(|w| SUBCOMMANDS.contains(&w.as_str())), "{t:?}");
+    }
+    assert_eq!(table.len(), 14, "the root and the 13 command paths of V§6.1.2");
+}
+
+#[test]
+fn oc2_path_subcommand_is_a_name_of_the_table() {
+    use zygo_core::client::opencode::subcommand;
+    assert_eq!(subcommand(&s(&[])), None);
+    assert_eq!(subcommand(&s(&["./proj"])), None);
+    assert_eq!(subcommand(&s(&["proj", "run"])), None, "the first word decides");
+    assert_eq!(subcommand(&s(&["run", "x"])), Some((0, "run")));
+    assert_eq!(subcommand(&s(&["--print-logs", "run"])), Some((1, "run")));
+    assert_eq!(subcommand(&s(&["update"])), Some((0, "update")));
+    assert_eq!(subcommand(&s(&["--", "run"])), None);
+    assert_eq!(subcommand(&s(&["-"])), None);
+    // the descriptor reaches the same rule
+    assert_eq!((spec("opencode").subcommand)(&s(&["./proj"])), None);
+    assert_eq!((spec("opencode").subcommand)(&s(&["serve"])), Some((0, "serve")));
+}
+
+#[test]
+fn oc2_path_command_path_gives_each_word_with_its_index() {
+    use zygo_core::client::opencode::command_path;
+    assert_eq!(command_path(&s(&["debug", "config"])), [(0, "debug"), (1, "config")]);
+    assert_eq!(command_path(&s(&["debug", "--print-logs", "agents"])), [(0, "debug"), (2, "agents")]);
+    assert_eq!(command_path(&s(&["debug", "paths"])), [(0, "debug")]);
+    assert_eq!(command_path(&s(&["session", "list"])), [(0, "session")]);
+    assert_eq!(command_path(&s(&["mcp", "list"])), [(0, "mcp"), (1, "list")]);
+    assert_eq!(command_path(&s(&["plugin", "list", "x"])), [(0, "plugin"), (1, "list")]);
+    assert_eq!(command_path(&s(&["run", "x"])), [(0, "run")]);
+    assert_eq!(command_path(&s(&["./proj"])), []);
+    assert_eq!(command_path(&s(&["debug", "--", "config"])), [(0, "debug")]);
 }

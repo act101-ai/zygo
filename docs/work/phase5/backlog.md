@@ -130,3 +130,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-7: the OpenCode 2 spec conflicts on the first token of a resumed TUI launch: `--session=<id>` (V§6.3.4) or `--standalone` (V§6.1.2). OC-7 puts `--standalone` first (D55 e). Correct the spec text.
 - OC-7: the OpenCode 2 spec gives no `<sub>` text for a refusal when `--service` has no subcommand; OC-7 writes `--service` (D55 f). Add it to the spec.
 - OC-7 for OC-9: PV6 is `not-run`, so `acp` stays refused until a clean premise run (D55 i).
+- OC-7: `crates/zygo-launch/tests/serve_client.rs` `team_and_session_tokens_stay_where_the_spec_puts_them` took 18.6 s at OC-7 (the stub agent inside it took 0.00 s), over the 10 s test rule, and it has no `#[ignore]`. Find the slow step (a guess: `files_with` reads the copied test binary) and fix it or mark it.
+- OC-7: the module comment of `crates/zygo-core/src/client/mod.rs` says the per-client files are private; `opencode` is `pub` since OC-7 (D55 a). Correct the comment.

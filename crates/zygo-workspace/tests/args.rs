@@ -893,56 +893,57 @@ fn events_off_takes_the_value_of_an_unlisted_opencode_flag() {
 #[test] // FIX-24 diff review round 3, finding 2: one case per row of the OpenCode 1.19.6 matrix (`<flags> attach --help`
         // and `<flags> run --help`, compared with `cmp` to `attach --help` and `run --help`; nodes/FIX-24.md)
 fn opencode_subcommand_follows_the_opencode_1_19_6_parser() {
-    // Rows "F S": F takes no value, so S stays the subcommand. Rows "F X S": X is the subcommand, not S.
+    // Rows "F S": F takes no value, so S stays the subcommand. Rows "F X S": X is the first word, a directory (not a
+    // name of SUBCOMMANDS, OC-7), so there is no subcommand.
     for f in ["--print-logs", "--no-replay", "--no-zz", "--pure"] {
-        for sub in ["attach", "run"] {
+        for sub in ["serve", "run"] {
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), Some((1, sub)), "{f} {sub}");
-            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), Some((1, "X")), "{f} X {sub}");
+            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), None, "{f} X {sub}");
         }
     }
     // Rows "F X S": F takes X, so S is the subcommand. Rows "F S": F takes S, so there is no subcommand.
     for f in ["--mini", "--mdns", "--auto", "--zzunknown", "-x"] {
-        for sub in ["attach", "run"] {
+        for sub in ["serve", "run"] {
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), Some((2, sub)), "{f} X {sub}");
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), None, "{f} {sub}");
         }
     }
     for f in ["-c", "--continue", "--fork", "-xy"] {
-        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "attach"])), Some((2, "attach")), "{f} X attach");
-        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "attach"])), None, "{f} attach");
+        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "serve"])), Some((2, "serve")), "{f} X serve");
+        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "serve"])), None, "{f} serve");
     }
     type Row<'a> = (&'a [&'a str], Option<(usize, &'a str)>);
     let rows: &[Row] = &[
         // the global booleans of help.txt that the matrix could see (`-v` and `--version` print and stop)
-        (&["-v", "attach"], Some((1, "attach"))),
-        (&["-v", "X", "attach"], Some((1, "X"))),
-        (&["--version", "attach"], Some((1, "attach"))),
-        (&["-h", "attach"], Some((1, "attach"))),
-        (&["-h", "X", "attach"], Some((1, "X"))),
-        (&["--help", "X", "attach"], Some((1, "X"))),
+        (&["-v", "serve"], Some((1, "serve"))),
+        (&["-v", "X", "serve"], None),
+        (&["--version", "serve"], Some((1, "serve"))),
+        (&["-h", "serve"], Some((1, "serve"))),
+        (&["-h", "X", "serve"], None),
+        (&["--help", "X", "serve"], None),
         // a table flag with a value
-        (&["--model", "X", "attach"], Some((2, "attach"))),
+        (&["--model", "X", "serve"], Some((2, "serve"))),
         // a flag takes `true` or `false`: an unknown flag and a default-command flag as a value, a global boolean too
-        (&["--zzunknown", "true", "attach"], Some((2, "attach"))),
-        (&["--zzunknown", "false", "attach"], Some((2, "attach"))),
-        (&["--mini", "true", "attach"], Some((2, "attach"))),
-        (&["--mini", "false", "attach"], Some((2, "attach"))),
-        (&["--pure", "true", "attach"], Some((2, "attach"))),
-        (&["--pure", "false", "attach"], Some((2, "attach"))),
-        (&["--print-logs", "true", "attach"], Some((2, "attach"))),
-        (&["--print-logs", "false", "attach"], Some((2, "attach"))),
-        // a `--no-` flag does not take `true`
-        (&["--no-zz", "true", "attach"], Some((1, "true"))),
+        (&["--zzunknown", "true", "serve"], Some((2, "serve"))),
+        (&["--zzunknown", "false", "serve"], Some((2, "serve"))),
+        (&["--mini", "true", "serve"], Some((2, "serve"))),
+        (&["--mini", "false", "serve"], Some((2, "serve"))),
+        (&["--pure", "true", "serve"], Some((2, "serve"))),
+        (&["--pure", "false", "serve"], Some((2, "serve"))),
+        (&["--print-logs", "true", "serve"], Some((2, "serve"))),
+        (&["--print-logs", "false", "serve"], Some((2, "serve"))),
+        // a `--no-` flag does not take `true`, which is then the first word, a directory
+        (&["--no-zz", "true", "serve"], None),
         // a token that starts with `-` is not a value
-        (&["--zzunknown", "--print-logs", "attach"], Some((2, "attach"))),
-        (&["--zzunknown", "-x", "attach"], None),
+        (&["--zzunknown", "--print-logs", "serve"], Some((2, "serve"))),
+        (&["--zzunknown", "-x", "serve"], None),
         // `=` carries the value
-        (&["-x=X", "attach"], Some((1, "attach"))),
-        (&["--zzunknown=X", "attach"], Some((1, "attach"))),
-        // a flag takes one token only
-        (&["--cors", "a", "b", "attach"], Some((2, "b"))),
+        (&["-x=X", "serve"], Some((1, "serve"))),
+        (&["--zzunknown=X", "serve"], Some((1, "serve"))),
+        // a flag takes one token only: `b` is the first word, a directory
+        (&["--cors", "a", "b", "serve"], None),
         // `--` ends the flags: no subcommand after it
-        (&["--", "attach"], None),
+        (&["--", "serve"], None),
     ];
     for (a, want) in rows {
         assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(a)), *want, "{a:?}");
@@ -1114,7 +1115,7 @@ fn filter_and_opencode_subcommand_share_one_value_rule() {
         for x in ["X", "true", "false"] {
             assert_eq!(
                 removable("opencode".parse::<Agent>().unwrap(), &s(&[f, x])).is_empty(),
-                subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, x, "attach"])) == Some((2, "attach")),
+                subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, x, "serve"])) == Some((2, "serve")),
                 "{f} {x}"
             );
         }
@@ -1125,11 +1126,7 @@ fn filter_and_opencode_subcommand_share_one_value_rule() {
             s(&["X"]),
             "{f} X: a command boolean takes no value in the filter"
         );
-        assert_eq!(
-            subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "attach"])),
-            Some((2, "attach")),
-            "{f} X attach: not a global boolean"
-        );
+        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "serve"])), Some((2, "serve")), "{f} X serve: not a global boolean");
     }
 }
 

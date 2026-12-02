@@ -187,13 +187,90 @@ fn takes_value(token: &str, after: Option<&str>, booleans: &[&str]) -> bool {
     }
 }
 
-/// The OpenCode subcommand in `args` and its index, as OpenCode 1.19.6 reads the tokens before its subcommand (W§7.2;
-/// FIX-24 diff review round 3, findings 2 and 5): the first token that does not start with `-` (or is `-`) and is not
-/// the value of a flag. Whether a flag (long or short, listed in the table or not) takes the next token is
-/// [`takes_value`] with the global booleans of [`GLOBAL_BOOLEANS`], the value rule that AU30's
-/// filter also uses (FIX-31). `--` ends the flags and there is no subcommand after it. `events_off` and the launcher
-/// (session arguments after `run`) use this one walk.
-fn subcommand(args: &[String]) -> Option<(usize, &str)> {
+/// The subcommand names of the pinned OpenCode 2 root help (`fixtures/opencode-v2/help/opencode.txt`, the
+/// `SUBCOMMANDS` block, with `update`, the second name of `upgrade`; OpenCode 2 design V§6.1.2).
+pub const SUBCOMMANDS: &[&str] = &[
+    "upgrade",
+    "update",
+    "uninstall",
+    "acp",
+    "api",
+    "debug",
+    "auth",
+    "mcp",
+    "plugin",
+    "models",
+    "stats",
+    "mini",
+    "run",
+    "session",
+    "service",
+    "reload",
+    "machine",
+    "pair",
+    "serve",
+];
+
+/// The command paths whose pinned help lists `--standalone` (V§6.1.2): the root (the TUI, the empty path) first. A
+/// test compares the table with the help files of `fixtures/opencode-v2/help/`.
+pub const STANDALONE: &[&[&str]] = &[
+    &[],
+    &["run"],
+    &["mini"],
+    &["models"],
+    &["session"],
+    &["api"],
+    &["reload"],
+    &["stats"],
+    &["auth"],
+    &["machine"],
+    &["debug", "config"],
+    &["debug", "agents"],
+    &["mcp", "list"],
+    &["plugin", "list"],
+];
+
+/// The OpenCode subcommand in `args` and its index (V§6.1.2, the one rule for the command path): the token of [`walk`]
+/// only when it is a name of [`SUBCOMMANDS`]; each other token is the directory argument of a TUI launch. The launcher
+/// (session arguments after `run`) and the adapter (`--standalone`, the refusals) use this one rule.
+pub fn subcommand(args: &[String]) -> Option<(usize, &str)> {
+    walk(args).filter(|(_, s)| SUBCOMMANDS.contains(s))
+}
+
+/// The words of the command path of `args` with their token index: the [`subcommand`], then, only when the two words
+/// are a path of [`STANDALONE`], the next token after it that is not a flag and not a flag value (before `--`). Empty
+/// for a TUI launch.
+pub fn command_path(args: &[String]) -> Vec<(usize, &'static str)> {
+    let Some((at, sub)) = subcommand(args) else { return Vec::new() };
+    // The static name of the table entry; `subcommand` gives only names of SUBCOMMANDS (the one rule of V§6.1.2).
+    let sub = SUBCOMMANDS.iter().copied().find(|n| *n == sub).expect("subcommand gives a name of SUBCOMMANDS");
+    let mut path = vec![(at, sub)];
+    let mut next = at + 1;
+    while next < args.len() {
+        let token = args[next].as_str();
+        next += 1;
+        if token == "--" {
+            break;
+        }
+        if token == "-" || !token.starts_with('-') {
+            if let Some(p) = STANDALONE.iter().find(|p| p.len() == 2 && p[0] == sub && p[1] == token) {
+                path.push((next - 1, p[1]));
+            }
+            break;
+        }
+        if takes_value(token, args.get(next).map(String::as_str), COMMAND_BOOLEANS) {
+            next += 1;
+        }
+    }
+    path
+}
+
+/// The first token of `args` that does not start with `-` (or is `-`) and is not the value of a flag, and its index,
+/// as OpenCode 1.19.6 reads the tokens before its subcommand (W§7.2; FIX-24 diff review round 3, findings 2 and 5).
+/// Whether a flag (long or short, listed in the table or not) takes the next token is [`takes_value`] with the global
+/// booleans of [`GLOBAL_BOOLEANS`], the value rule that AU30's filter also uses (FIX-31). `--` ends the flags and there
+/// is no subcommand after it. [`subcommand`] filters it; `events_off` reads it unfiltered until OC-8.
+fn walk(args: &[String]) -> Option<(usize, &str)> {
     let mut next = 0;
     while next < args.len() {
         let token = args[next].as_str();
@@ -234,13 +311,14 @@ fn unlisted_takes_value(token: &str, after: Option<&str>) -> bool {
 }
 
 /// A flag `--pure` or `--attach` is a token before `--` with that name before any `=` (a value never starts with `-`,
-/// so such a token is always a flag); the subcommand comes from [`subcommand`]. Events are off with `--pure`, the
-/// subcommand `attach`, or the subcommand `run` with `--attach`. The rule reads only `args`: it never runs the walk.
+/// so such a token is always a flag); the subcommand comes from [`walk`] (the 1.x name `attach` is not in
+/// [`SUBCOMMANDS`]; OC-8 changes this rule). Events are off with `--pure`, the subcommand `attach`, or the subcommand
+/// `run` with `--attach`. The rule reads only `args`: it never runs the AU30 walk.
 fn events_off(args: &[String], _flags: &dyn Fn() -> Vec<&'static str>) -> bool {
     let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
     let has = |n: &str| args[..end].iter().any(|t| t.starts_with('-') && t.split('=').next() == Some(n));
     has("--pure")
-        || match subcommand(args).map(|(_, s)| s) {
+        || match walk(args).map(|(_, s)| s) {
             Some("attach") => true,
             Some("run") => has("--attach"),
             _ => false,

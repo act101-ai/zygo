@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::hook::HookReply;
 
 mod claude_code;
-mod opencode;
+pub mod opencode;
 
 /// A client (K§6.1.1). The field and its type `Kind` are private to this module, and `PartialEq` and `Eq` are
 /// written by hand, not derived, so `Agent` is not structural-match.
