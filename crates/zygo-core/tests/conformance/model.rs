@@ -1377,9 +1377,8 @@ fn status_word(s: Status) -> &'static str {
 }
 
 /// The faults of the `listed` check (item 11, FM§6.14): a `listed` value that is not a criterion id of the registry
-/// (one fault for the tool, and no grade fault for it); else, for each listing, a missing grade, or a grade that is
-/// not `met` while the gates accept the client, or `met` while they do not. A client with no grade file is skipped
-/// (item 1 reports it).
+/// (one fault for the tool, and no grade fault for it); else, for each listing, a missing grade (also when the client
+/// has no grade file), or a grade that is not `met` while the gates accept the client, or `met` while they do not.
 pub fn listed_faults(reg: &Registry, grades: &[GradeFile], listings: &[Listing]) -> Vec<Fault> {
     let mut faults = Vec::new();
     let mut fault = |text: String| faults.push(Fault { item: 11, text });
@@ -1393,8 +1392,8 @@ pub fn listed_faults(reg: &Registry, grades: &[GradeFile], listings: &[Listing])
             }
             continue;
         }
-        let Some(g) = grades.iter().find(|g| g.client == l.client) else { continue };
-        let Some(e) = g.grade.iter().find(|e| e.criterion == l.listed) else {
+        let grade = grades.iter().find(|g| g.client == l.client).and_then(|g| g.grade.iter().find(|e| e.criterion == l.listed));
+        let Some(e) = grade else {
             fault(format!("client `{}`: tool `{}`: criterion `{}` has no grade", l.client, l.tool, l.listed));
             continue;
         };

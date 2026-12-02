@@ -1009,6 +1009,35 @@ fn check_listed_value_not_in_the_registry_fails() {
     }
 }
 
+/// A `listed` criterion with no grade row for a client fails once, for that tool and client.
+#[test]
+fn check_listed_missing_grade_row_fails() {
+    let (reg, _) = listed_inputs();
+    let row = format!("\n[[grade]]\ncriterion = \"WA-4.1\"\nstatus = \"met\"\nevidence = [\"{TOOLS_LIST_GOLDEN_TEST}\"]\n");
+    let grades = planted_grades("opencode.toml", &row, "");
+    let faults = listed_faults(&reg, &grades, &tool_listings());
+    let texts: Vec<&str> = faults.iter().map(|f| f.text.as_str()).collect();
+    assert_eq!(texts, ["client `opencode`: tool `workspace_down`: criterion `WA-4.1` has no grade"], "{}", shown(&faults));
+    assert_eq!(faults[0].item, 11);
+}
+
+/// A client of `Agent::ALL` with no grade file has no grade: one fault for each of its tools (D56 b).
+#[test]
+fn check_listed_client_without_grade_file_fails() {
+    let (reg, mut grades) = listed_inputs();
+    grades.retain(|g| g.client != "opencode");
+    let listings = tool_listings();
+    let faults = listed_faults(&reg, &grades, &listings);
+    let want: Vec<String> = listings
+        .iter()
+        .filter(|l| l.client == "opencode")
+        .map(|l| format!("client `opencode`: tool `{}`: criterion `{}` has no grade", l.tool, l.listed))
+        .collect();
+    assert_eq!(want.len(), declared(Contribution::Tool).len());
+    assert_eq!(faults.iter().map(|f| f.text.clone()).collect::<Vec<_>>(), want, "{}", shown(&faults));
+    assert!(faults.iter().all(|f| f.item == 11));
+}
+
 #[test]
 fn check_3_reads_the_resolved_evidence() {
     let (r, g, c) = base();
