@@ -1622,6 +1622,16 @@ fn slset_bad_line2_prints_one_line_and_writes_no_key() {
     assert_eq!(err.lines().filter(|l| l.contains(TAG)).collect::<Vec<_>>(), ["zygo: [statusline] line2 ignored: expected a boolean"]);
 }
 
+/// SL-D6: a key that is not known yet (`icons` before its row) gives no launcher line and is not in the view;
+/// `line2` is.
+#[test]
+fn slset_unknown_key_prints_no_line_and_line2_reaches_the_view() {
+    let fx = fx();
+    let (view, err) = statusline_of(&fx, Some("[statusline]\nicons = 7\nline2 = false\n"));
+    assert_eq!(view, Some(serde_json::json!({ "line2": false })));
+    assert!(!err.contains(TAG), "{err}");
+}
+
 // ---- P5-39: the launcher writes the lead edit limit into view.json (lead quick-edit design L§6.7) ----
 
 #[test]

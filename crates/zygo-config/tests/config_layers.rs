@@ -1579,6 +1579,40 @@ fn slset_line2_of_a_bad_type_gives_the_check_error_with_its_path() {
     assert_eq!(date.settings(), (Settings::default(), vec![Fault { key: "line2".into(), reason: "not a JSON value".into() }]));
 }
 
+/// SL-D6 rule 1: a value with no JSON form inside an array or a table is `not a JSON value` for the whole key.
+#[test]
+fn slset_line2_with_a_nested_value_of_no_json_form_is_not_a_json_value() {
+    err(&(base() + "[statusline]\nline2 = [nan]\n"), "statusline.line2: not a JSON value");
+    err(&(base() + "[statusline]\nline2 = { a = nan }\n"), "statusline.line2: not a JSON value");
+    let mut table = toml::map::Map::new();
+    table.insert("a".into(), toml::Value::Datetime("2026-12-02".parse().unwrap()));
+    let date = StatuslineConfig { line2: Some(toml::Value::Table(table)), ..Default::default() };
+    assert_eq!(date.settings(), (Settings::default(), vec![Fault { key: "line2".into(), reason: "not a JSON value".into() }]));
+}
+
+/// SL-D6 rule 1: the `config check` rows of `[statusline]` in order: the `style` warning, then the `line2` error.
+#[test]
+fn slset_style_warning_comes_before_the_line2_error() {
+    let text = base() + "[statusline]\nstyle = \"verbose\"\nline2 = \"no\"\n";
+    let rows: Vec<(Severity, String)> = check(&loaded(&text).config).into_iter().map(|v| (v.severity, v.to_string())).collect();
+    assert_eq!(
+        rows,
+        vec![
+            (Severity::Warning, "statusline.style: not used; the status line has two lines (remove the key)".to_string()),
+            (Severity::Error, "statusline.line2: expected a boolean".to_string()),
+        ]
+    );
+}
+
+/// SL-D6: a key that is not known yet (`icons` before its row) is ignored with no fault; `line2` stays.
+#[test]
+fn slset_unknown_key_is_ignored_and_line2_stays() {
+    let text = base() + "[statusline]\nicons = 7\nline2 = false\n";
+    let m = load(&ctx(Some(&text), None, None)).unwrap();
+    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false) }, vec![]));
+    none(&text);
+}
+
 // ---- HUD-9: H§14 #34, config part ----
 
 #[test]
