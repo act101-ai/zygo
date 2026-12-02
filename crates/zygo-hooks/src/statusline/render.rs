@@ -913,4 +913,18 @@ mod tests {
         assert_eq!(emit(vec![run(RED, "a"), gap(1), run(DIM, "b")], false), "a b");
         assert_eq!(emit(Vec::new(), true), "");
     }
+
+    /// SL§6.1, D53 (c): a pinned segment in a drop list stays at any width; a segment that is not pinned goes.
+    #[test]
+    fn pinned_segment_in_a_drop_list_is_never_removed() {
+        let d = HudData { phase: Some("building".into()), work: Some("main".into()), ..HudData::default() };
+        let env = RenderEnv { style: Style::Compact, icons: IconSet::Plain, color: ColorMode::Off, width: 1, force_panic: false };
+        let hud = Hud::new(&d, &env);
+        let all = hud.fit(&[], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
+        assert!(all.contains("ws building") && all.contains("main") && all.contains("offline"), "{all:?}");
+        let fitted = hud.fit(&["phase", "work", "marker"], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
+        assert!(fitted.contains("ws building"), "{fitted:?}");
+        assert!(fitted.contains("offline"), "{fitted:?}");
+        assert!(!fitted.contains("main"), "{fitted:?}");
+    }
 }

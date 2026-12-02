@@ -3,7 +3,7 @@
 //! (acceptance item 2).
 
 use zygo_core::module::order::{self, segment_faults, LINE_1, LINE_1_DROPS, LINE_2, LINE_2_DROPS};
-use zygo_core::module::{gate_of, owner, segment, segments, Clients, Contribution, Line, Listed, Module, SegDecl, Slot, OPEN};
+use zygo_core::module::{gate_of, owner, segment, segments, Clients, Contribution, Line, Module, SegDecl, Slot, OPEN};
 
 /// One row of the table of SL§6.1: the id, the module, the pinned flag, and the slots with their default texts.
 type Row = (&'static str, &'static str, bool, &'static [(&'static str, &'static str)]);
@@ -68,16 +68,18 @@ fn segreg_each_entry_matches_the_table_of_sl_6_1() {
 }
 
 #[test] // SL§6.1: the gate of a segment is the gate of its module, with no added need
-fn segreg_each_gate_is_the_open_gate() {
+fn segreg_each_gate_is_the_gate_of_its_module() {
+    let same_clients = |a: Clients, b: Clients| match (a, b) {
+        (Clients::All, Clients::All) => true,
+        (Clients::Fact(f), Clients::Fact(g)) => std::ptr::fn_addr_eq(f, g),
+        _ => false,
+    };
     for (module, d) in segments() {
-        let g = &d.gate;
-        assert!(matches!(g.clients, Clients::All), "clients of {}", d.name);
-        assert!(g.needs.is_empty(), "needs of {}", d.name);
-        assert!(g.also.is_empty(), "also of {}", d.name);
-        assert_eq!(g.listed, Listed::WhenActive, "listed of {}", d.name);
-        let mg = &module.spec().gate;
-        assert!(matches!(mg.clients, Clients::All) && mg.needs.is_empty() && mg.also.is_empty(), "module gate of {}", d.name);
-        assert_eq!(mg.listed, OPEN.listed, "module gate listed of {}", d.name);
+        let (g, mg) = (&d.gate, &module.spec().gate);
+        assert!(same_clients(g.clients, mg.clients), "clients of {}", d.name);
+        assert_eq!(g.needs, mg.needs, "needs of {} (no added need)", d.name);
+        assert_eq!(g.also, mg.also, "also of {}", d.name);
+        assert_eq!(g.listed, mg.listed, "listed of {}", d.name);
         assert!(gate_of(Contribution::Segment, d.name).is_some_and(|(o, _)| o == module), "gate_of {}", d.name);
     }
 }

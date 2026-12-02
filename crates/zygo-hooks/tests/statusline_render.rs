@@ -1555,40 +1555,12 @@ fn segreg_table_has_one_row_per_declared_segment() {
     assert_eq!(table_faults(&words, &declared, &less), ["segment update: no row in the SEGMENTS table"]);
 }
 
-/// The data that `collect` gives for the session `SID` with a view of `zygo_version` `0.4.5` and
-/// `<cache>/update.json` that holds `0.5.0`, with a compare that says `0.5.0` is newer. No proxy.
-fn collected_update() -> HudData {
-    let t = tempfile::tempdir().unwrap();
-    let dir = t.path().join("sessions").join(SID);
-    let sd = SessionDir::new(dir.clone());
-    sd.create().unwrap();
-    SessionView { session: SID.into(), zygo_version: Some("0.4.5".into()), ..Default::default() }.save(&sd).unwrap();
-    let (cache_dir, data_dir) = (t.path().join("cache"), t.path().join("data"));
-    std::fs::create_dir_all(&cache_dir).unwrap();
-    std::fs::write(cache_dir.join("update.json"), br#"{"latest":"0.5.0"}"#).unwrap();
-    let paths = Paths {
-        config_file: t.path().join("config.toml"),
-        sessions_dir: t.path().join("sessions"),
-        marketplaces_dir: cache_dir.join("marketplaces"),
-        plugin_store: data_dir.join("plugins"),
-        approvals_file: data_dir.join("approvals.toml"),
-        usage_db: data_dir.join("usage.db"),
-        cache_dir,
-        data_dir,
-    };
-    let stdin = serde_json::json!({ "cwd": t.path() }).to_string().into_bytes();
-    let env = |key: &str| (key == "ZYGO_TEST_NOW").then(|| OsString::from(OWN.to_string()));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let newer = |latest: &str, running: &str| latest == "0.5.0" && running == "0.4.5";
-    collect(Box::new(std::io::Cursor::new(stdin)), &dir, &paths, &env, deadline, &newer)
-}
-
-#[test] // SL§6.1 rule 2, SL§13 item 3: the update file gives the last segment of line 1, the first removed for width
+#[test] // SL§6.1 rule 2, SL§13 item 3: a pending update is the last segment of line 1 and the first removed for width
 fn segreg_update_is_last_and_first_removed() {
     assert_eq!(LINE_1.last(), Some(&&["update"][..]));
     assert_eq!(LINE_1_DROPS[0], "update");
-    let d = collected_update();
-    assert_eq!(d.update.as_deref(), Some("0.5.0"));
+    // The read of `update.json` is covered by the UP-3 data tests (`statusline_data`); D53 (j) as amended.
+    let d = updated(op13());
     let line = strip(&render(&d, &text_env(C)));
     assert!(line.ends_with("  update 0.5.0"), "{line:?}");
     let without = strip(&render(&HudData { update: None, ..d.clone() }, &text_env(C)));

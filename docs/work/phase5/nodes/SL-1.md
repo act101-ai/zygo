@@ -17,6 +17,7 @@ The plan of the planner (10 steps, `SL-1-plan.md`), with decision D53 (a to m). 
 - The HUD spec `docs/specs/2026-11-21-statusline-hud-design.md` does not change (D53 (i)): UP-3 wrote row 16 and the drop place.
 - Failing first: `module_segments` did not compile before the code (no `SegDecl`, `Line`, `Slot`, `segments`, `segment`, `order::LINE_1`, `order::segment_faults`); the two hooks `segreg_` tests did not compile before `SEGMENTS`.
 - Acceptance at target level (D53 (l)): plan commands 1 to 7 passed (module_segments 10, module 16, module_decl 19, module_gate 27, zygo-core lib `module::` 4, statusline_render 46, zygo-hooks lib `statusline::render` 2). `git diff --stat 43cbe239 -- crates/zygo-hooks/tests/golden/` is empty (item 1).
+- Review fixes (no High, no Medium): L1 the unit test `pinned_segment_in_a_drop_list_is_never_removed` reaches the pinned check of `Hud::seg`; L2 `segreg_each_gate_is_the_gate_of_its_module` (renamed from `segreg_each_gate_is_the_open_gate`, a test of this node) asserts only that a segment gate equals the gate of its module; L3 `segreg_update_is_last_and_first_removed` sets `HudData.update` directly and no longer calls `collect`.
 
 ## Revert proofs
 
@@ -24,7 +25,10 @@ The plan of the planner (10 steps, `SL-1-plan.md`), with decision D53 (a to m). 
 2. `segreg_update_is_last_and_first_removed` and `update_segment_is_removed_first_for_width_compact`: the compact drop order of the render rotated (`update` last): both FAILED, the other six `update_` tests passed. Restored.
 3. `h14_20_compact_drops_segments_in_order_and_width_sources`: the `stale` row rendered when `stale` is in the drops: FAILED, `stale` kept and `worktree` removed in its place. Restored.
 
+Review fix L1 (failing first, not a revert proof): `pinned_segment_in_a_drop_list_is_never_removed` with the pinned condition of `Hud::seg` removed: FAILED, the row with the drops `phase`, `work`, `marker` was only the logo. Restored: passed.
+
 ## Test logic edits
 
 - literals crates/zygo-core/tests/module.rs: -"segments of {id}" x1 — SL-1 declares 22 segments, so the asserts of empty segments go (the one at `:148` with this literal, and `declared(Contribution::Segment).is_empty()` at `:268`, which has no literal); `module_segments` proves the 22 entries; D53 (h), as D42 for FM-3
-- literals crates/zygo-hooks/tests/statusline_render.rs: +"  update 0.5.0" x1, +"0.4.5" x2, +"0.5.0" x2, +"SEGMENTS" x1, +"ZYGO_TEST_NOW" x1, +"approvals.toml" x1, +"cache" x1, +"config.toml" x1, +"cwd" x1, +"data" x1, +"marketplaces" x1, +"plugins" x1, +"segment update: no row in the SEGMENTS table" x1, +"segment" x1, +"sessions" x2, +"the rows in the order of segments()" x1, +"the segment declarations" x1, +"update" x3, +"update.json" x1, +"usage.db" x1, +"{line:?}" x1, +"{without}  update 0.5.0" x1, +-1 x1, +0 x1, +10 x1, +br#"{"latest":"0.5.0"}"# x1 — the two new tests `segreg_table_has_one_row_per_declared_segment` (item 2) and `segreg_update_is_last_and_first_removed` (item 3, through `collect`, D53 (j)) and their helper `collected_update`; no test of today changes
+- literals crates/zygo-hooks/tests/statusline_render.rs: +"  update 0.5.0" x1, +"SEGMENTS" x1, +"segment update: no row in the SEGMENTS table" x1, +"segment" x1, +"the rows in the order of segments()" x1, +"the segment declarations" x1, +"update" x3, +"{line:?}" x1, +"{without}  update 0.5.0" x1, +-1 x1, +0 x1 — the two new tests `segreg_table_has_one_row_per_declared_segment` (item 2) and `segreg_update_is_last_and_first_removed` (item 3, with `HudData.update` set directly, D53 (j) as amended by the lead after review finding L3); no test of today changes
+- literals crates/zygo-hooks/src/statusline/render.rs: +"building" x1, +"main" x3, +"marker" x1, +"offline" x2, +"phase" x1, +"work" x1, +"ws building" x2, +"{all:?}" x1, +"{fitted:?}" x3, +1 x3, +2 x4 — the new unit test `pinned_segment_in_a_drop_list_is_never_removed` (review finding L1); no test of today changes
