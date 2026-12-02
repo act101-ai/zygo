@@ -1,7 +1,8 @@
 //! `zygo up`: one workspace (owner: node W7, W§8.1) and `--all` (owner: node W8, AU80).
 //!
 //! The library reads no process environment: `$TMUX`, `ZYGO_SESSION` and the caller environment come in through
-//! [`UpOpts`]. Only `zygo: <name> is up` and the AU100 attach line go to `out`; every other line goes to `err` (D2).
+//! [`UpOpts`]. Only `zygo: <name> is up` and the AU100 attach line go to `out`; every other line goes to `err` (D2),
+//! the loadout line of WS§6.2 ([`loadout_line`]) too.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -24,7 +25,7 @@ use crate::identity::{
     first_user_worktree, main_worktree, new_pane_key, slug, unique_name, valid_name, valid_pane_key, valid_worktree, workspace_id, worktrees_with,
     ListError, Worktree,
 };
-use crate::loadout::{self, LoadoutError, PaneKind as PlanKind, PlanPane};
+use crate::loadout::{self, LoadoutError, PaneKind as PlanKind, PlanPane, PlanSource};
 use crate::mail::{self, mail_dir, not_pruned_line, store as mail_store, MAIL_LOCK_WAIT};
 use crate::mux::tmux::Tmux;
 use crate::mux::{
@@ -963,6 +964,8 @@ struct Plan {
     forget: Vec<String>,
     loadout: String,
     from_loadout: bool,
+    /// WS§6.2: why the loadout was taken (a loadout plan), or `None` (a restore plan); for the loadout line.
+    source: Option<PlanSource>,
     /// The R§9.5 pool line, printed once the step 8 write succeeds (a later refusal starts nothing).
     pool_line: Option<String>,
 }
@@ -978,6 +981,18 @@ struct Report {
 
 fn kind_name(m: &MemberRecord) -> &'static str {
     m.launch.kind.as_str()
+}
+
+/// WS§6.2: the line that `zygo up` prints to stderr after it made the session of workspace `name`. `source` `Some`: a
+/// loadout plan of `loadout`, with why `up` took the name; `None`: a restore of the saved layout. `slice` adds
+/// `, slice <slice>`. Each value goes through `esc` (the restore line prints values of the state file); no `\n`.
+pub fn loadout_line(name: &str, loadout: &str, source: Option<PlanSource>, slice: Option<&str>) -> String {
+    let (name, l) = (esc(name), esc(loadout));
+    let slice = slice.map(|s| format!(", slice {}", esc(s))).unwrap_or_default();
+    match source {
+        Some(s) => format!("zygo: {name}: loadout {l} ({}){slice}; zygo loadout show {l} prints it", s.word()),
+        None => format!("zygo: {name}: restored the saved layout of loadout {l}{slice}"),
+    }
 }
 
 /// R§10 `up` row: the workspace files are not approved.
@@ -1107,26 +1122,31 @@ pub fn loadout_shadowed(config: &Config, def: &Definition) -> bool {
 /// `repo_read` is false for `zygo up --all`, which makes no read.
 fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Result<loadout::Plan, Exit> {
     let resolve_err = |e: LoadoutError| Exit { code: if matches!(e, LoadoutError::Unknown { .. }) { 2 } else { 1 }, message: format!("zygo: {e}") };
-    let user = |name: &str| {
+    // WS§6.2: each return sets the source, why the name was taken.
+    let user = |name: &str, source: PlanSource| {
         let plan = loadout::resolve(&opts.config, Some(name), &t.main_root, &t.worktrees).map_err(resolve_err)?;
         check_jobs(&opts.config, name)?;
-        Ok(plan)
+        Ok(loadout::Plan { source, ..plan })
     };
     let name = opts.loadout.as_deref().or(opts.default_loadout_set.then_some(opts.config.workspace.default_loadout.as_str()));
     let explicit = name.is_some();
+    // WS-2 D-c: a given name, `repository` too, keeps the source of the name.
+    let named = if opts.loadout.is_some() { PlanSource::Flag } else { PlanSource::DefaultLoadout };
+    let files = if explicit { named } else { PlanSource::WorkspaceFiles };
     if let Some(n) = name
         && (n != REPOSITORY_LOADOUT || opts.config.loadout.contains_key(REPOSITORY_LOADOUT))
     {
-        return user(n);
+        return user(n, named);
     }
     // R§10 `zygo up --all` row (AU10): no default-branch read; the user default, else `solo`. A user default
     // `repository` with no user table (the early return above takes one) plans `solo` with one line.
     if !repo_read {
         if name == Some(REPOSITORY_LOADOUT) {
             say(err, UP_ALL_NO_REPOSITORY);
-            return user(BUILTIN_LOADOUT);
+            return user(BUILTIN_LOADOUT, PlanSource::Fallback);
         }
-        return user(name.unwrap_or(BUILTIN_LOADOUT));
+        // `name` is `None` here: each other name returned above.
+        return user(BUILTIN_LOADOUT, PlanSource::Fallback);
     }
     let git: &dyn GitRunner = match &opts.git {
         Some(g) => g.as_ref(),
@@ -1135,13 +1155,13 @@ fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Re
     let line = match check_default(&t.top, &t.id, &opts.paths.approvals_file, git) {
         Use::Approved { pin, def, .. } if def.workspace.is_some() => {
             if loadout_shadowed(&opts.config, &def) {
-                return user(REPOSITORY_LOADOUT);
+                return user(REPOSITORY_LOADOUT, files);
             }
             let mut cfg = opts.config.clone();
             apply_to_config(&mut cfg, &def);
             let plan = loadout::resolve_repository(&cfg.loadout[REPOSITORY_LOADOUT], &pin, &t.main_root, &t.worktrees).map_err(resolve_err)?;
             check_max(&plan, opts.config.limits.max_members)?;
-            return Ok(plan);
+            return Ok(loadout::Plan { source: files, ..plan });
         }
         Use::Approved { full_ref, .. } if explicit => {
             format!("zygo: this repository's workspace files at {} have no .zygo/workspace.toml; nothing started", esc(&full_ref))
@@ -1150,13 +1170,13 @@ fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Re
         Use::Invalid { full_ref, why, .. } => invalid_line(full_ref.as_deref().unwrap_or_default(), &why),
         Use::Unread { why } => unread_line(&why),
         Use::Absent { full_ref } if explicit => format!("zygo: this repository has no workspace files at {}", esc(&full_ref)),
-        Use::Approved { .. } | Use::NotApproved { .. } | Use::Absent { .. } => return user(BUILTIN_LOADOUT),
+        Use::Approved { .. } | Use::NotApproved { .. } | Use::Absent { .. } => return user(BUILTIN_LOADOUT, PlanSource::Fallback),
     };
     if explicit {
         return Err(fail(line));
     }
     say(err, &line);
-    user(BUILTIN_LOADOUT)
+    user(BUILTIN_LOADOUT, PlanSource::Fallback)
 }
 
 /// The keys that a fresh pane key of the loadout plan must not take: each member and pane key of `ws`; with `reset`,
@@ -1187,6 +1207,7 @@ fn loadout_plan(opts: &UpOpts, t: &Target, ws: Option<&Workspace>, repo_read: bo
         forget: vec![],
         loadout: plan.loadout.clone(),
         from_loadout: true,
+        source: Some(plan.source),
         pool_line,
     };
     for (wi, pw) in plan.windows.iter().enumerate() {
@@ -1233,6 +1254,7 @@ fn restore_plan(store: &Store, cur: &Workspace, report: &mut Report) -> Plan {
         forget: vec![],
         loadout: cur.loadout.clone(),
         from_loadout: false,
+        source: None,
         pool_line: None,
     };
     let indexes: BTreeSet<u32> = cur.panes.iter().map(|p| p.window).collect();
@@ -1741,6 +1763,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if new_server {
         say(err, NEW_SERVER);
     }
+    // WS§6.2: the session exists; the loadout line goes to stderr (stdout does not change, WS-C3).
+    say(err, &loadout_line(&name, &plan.loadout, plan.source, None));
     fire(store.dir(), "after_new_session").map_err(tmux_err)?;
     mux9.resize_window(&session, first_index, first.width, first.height).map_err(tmux_err)?;
     if let Some(n) = &first.name {

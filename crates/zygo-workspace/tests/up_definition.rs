@@ -1511,3 +1511,113 @@ fn empty_folder_of_a_deleted_worktree_is_not_the_main_worktree() {
     assert_eq!(main_from(&f, &two), Ok(two.clone()));
     assert_eq!(main_from(&f, &b), Ok(two.clone()));
 }
+
+// ---- the loadout line (WS§6.2, WS-2) ----
+
+/// The build stand-in of `tests/up.rs` (WS-2 D-e), a copy: a tmux with no server that answers each call of a full
+/// `up`; see the doc there.
+const BUILD_BODY: &str = r##"d='@D'
+printf '%s\036' "$*" >> "$d/tmux.log"
+gone() { echo 'no server running on /tmp/zygo-none/s' >&2; exit 1; }
+skip=; sub=; tgt=; name=; id=; prev=; last=
+for a in "$@"; do
+  if [ -n "$skip" ]; then
+    case "$prev" in
+      -t) [ -z "$tgt" ] && tgt=$a ;;
+      -s) [ -z "$name" ] && name=$a ;;
+    esac
+    skip=
+  else
+    case "$a" in
+      -V) echo 'tmux 3.4'; exit 0 ;;
+      -S|-t|-F|-s|-c|-x|-y|-n|-e) skip=1 ;;
+      -*) ;;
+      *) [ -z "$sub" ] && sub=$a ;;
+    esac
+  fi
+  [ "$prev" = @zygo-ws ] && id=$a
+  prev=$a; last=$a
+done
+if [ "$sub" = new-session ]; then s=$name; else s=${tgt#=}; s=${s%%:*}; fi
+case "$sub" in
+  new-session) printf '%s' "$id" > "$d/ws-$s"; : > "$d/up-$s"; echo 0 ;;
+  has-session) [ -f "$d/up-$s" ] || gone ;;
+  show-options) [ -f "$d/up-$s" ] || gone; cat "$d/ws-$s" ;;
+  display-message)
+    [ -f "$d/up-$s" ] || gone
+    case "$last" in
+      '#{socket_path}') echo "$d/sock/s" ;;
+      '#{pane_id}') echo '%0' ;;
+      *) gone ;;
+    esac ;;
+  split-window) echo '%1' ;;
+  new-window) echo 1 ;;
+  list-panes) gone ;;
+  kill-session) rm -f "$d/up-$s" ;;
+esac
+exit 0"##;
+
+/// `f.o.tmux` is the build stand-in in the new folder `<f.t>/bt`, with its 0700 socket folder.
+fn use_build_tmux(f: &mut Fx) {
+    let d = f.t.join("bt");
+    fs::create_dir_all(d.join("sock")).unwrap();
+    fs::set_permissions(d.join("sock"), fs::Permissions::from_mode(0o700)).unwrap();
+    f.o.tmux = script(&d, "btmux", &BUILD_BODY.replace("@D", &d.display().to_string()));
+}
+
+const REPOSITORY_FILES: &str = "zygo: app: loadout repository (workspace files); zygo loadout show repository prints it\n";
+
+#[test] // WS§13 item 5: approved workspace files and no name: the source `workspace files`; a named `repository` keeps
+        // the source of its name (WS-2 D-c)
+fn loadout_line_workspace_files_from_approved_files() {
+    let _g = serial();
+    let mut f = fx(&[(WS, b"version = 1\n")]);
+    f.approve();
+    use_build_tmux(&mut f);
+    let (code, out, err) = f.up();
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(err.matches(REPOSITORY_FILES).count(), 1, "{err}");
+    let mut f = fx(&[(WS, b"version = 1\n")]);
+    f.approve();
+    use_build_tmux(&mut f);
+    f.o.loadout = Some("repository".into());
+    let (code, out, err) = f.up();
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(err.matches("zygo: app: loadout repository (--loadout); zygo loadout show repository prints it\n").count(), 1, "{err}");
+}
+
+#[test] // WS§6.2: a user `[loadout.repository]` that takes the place of the approved files: the source `workspace files`
+fn loadout_line_workspace_files_for_a_user_repository_loadout() {
+    let _g = serial();
+    let mut f = fx(&[(WS, b"version = 1\n")]);
+    f.approve();
+    use_build_tmux(&mut f);
+    f.o.config.loadout.insert("repository".into(), one_pane("shell", None));
+    let (code, out, err) = f.up();
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(err.matches(REPOSITORY_FILES).count(), 1, "{err}");
+}
+
+#[test] // WS-2 D-c: a user `default_loadout = "repository"` with approved files: the source `default_loadout`
+fn loadout_line_default_repository_with_approved_files_is_default_loadout() {
+    let _g = serial();
+    let mut f = fx(&[(WS, b"version = 1\n")]);
+    f.approve();
+    use_build_tmux(&mut f);
+    f.o.config.workspace.default_loadout = "repository".into();
+    f.o.default_loadout_set = true;
+    let (code, out, err) = f.up();
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(err.matches("zygo: app: loadout repository (default_loadout); zygo loadout show repository prints it\n").count(), 1, "{err}");
+}
+
+#[test] // WS§6.2, R§10: no name and workspace files that are not approved: the line of R§10, then `solo` (`fallback`)
+fn loadout_line_fallback_after_files_that_are_not_approved() {
+    let _g = serial();
+    let mut f = fx(&[(WS, b"version = 1\n")]);
+    use_build_tmux(&mut f);
+    let (code, out, err) = f.up();
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(err.matches("are not approved on this machine").count(), 1, "{err}");
+    assert_eq!(err.matches("zygo: app: loadout solo (fallback); zygo loadout show solo prints it\n").count(), 1, "{err}");
+}

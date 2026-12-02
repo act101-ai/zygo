@@ -58,12 +58,22 @@ fn builtin_solo_is_one_claude_code_pane_in_the_main_worktree() {
         loadout: "solo".into(),
         windows: vec![PlanWindow { name: None, layout: None, panes: vec![plain(PaneKind::Agent("claude-code".parse::<Agent>().unwrap()))] }],
         warnings: vec![],
+        source: PlanSource::DefaultLoadout,
     };
     assert_eq!(resolve(&Config::default(), None, &root(), &[]), Ok(solo.clone()));
-    assert_eq!(resolve(&cfg("pair", vec![("pair", vec![window(vec![pane("shell")])])]), Some("solo"), &root(), &trees()), Ok(solo));
+    let flag = Plan { source: PlanSource::Flag, ..solo };
+    assert_eq!(resolve(&cfg("pair", vec![("pair", vec![window(vec![pane("shell")])])]), Some("solo"), &root(), &trees()), Ok(flag));
     // a user [loadout.solo] replaces the built-in one
     let p = resolve(&cfg("solo", vec![("solo", vec![window(vec![pane("shell")])])]), None, &root(), &[]).unwrap();
     assert_eq!(p.windows[0].panes, [plain(PaneKind::Shell)]);
+}
+
+#[test] // WS§6.2: the source word of the loadout line is why `zygo up` took the name
+fn plan_source_words() {
+    assert_eq!(PlanSource::Flag.word(), "--loadout");
+    assert_eq!(PlanSource::DefaultLoadout.word(), "default_loadout");
+    assert_eq!(PlanSource::WorkspaceFiles.word(), "workspace files");
+    assert_eq!(PlanSource::Fallback.word(), "fallback");
 }
 
 #[test]
@@ -262,6 +272,7 @@ fn repository_default_set_panes_carry_job_pool_and_the_pin() {
                 ]
             }],
             warnings: vec![],
+            source: PlanSource::WorkspaceFiles,
         })
     );
 }
