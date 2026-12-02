@@ -546,6 +546,44 @@ mod adding {
         r
     }
 
+    // `team` at `v1.0.0` with `demo` (a relative source) and `ext` (a GitHub object source, never fetched by add).
+    fn with_external(t: &T) -> Repo {
+        let r = market(t);
+        let list = [
+            r#"{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}"#,
+            r#"{"name":"ext","source":{"source":"github","repo":"o/ext"}}"#,
+        ];
+        r.write(".claude-plugin/marketplace.json", format!(r#"{{"name":"team","owner":{{"name":"Owner"}},"plugins":[{}]}}"#, list.join(",")));
+        r.commit("external");
+        r.tag_force("v1.0.0");
+        r
+    }
+
+    #[test]
+    #[ignore = "timing: add and update run git under the 20 s production TOTAL and the 2 s git_modes bound"]
+    fn an_external_plugin_is_listed_and_enable_all_leaves_it_out() {
+        let t = T::new();
+        let r = with_external(&t);
+        let opts = AddOpts { enable: Enable::All, ..A() };
+        let rep = with_env(&t, |env| add_in(env, &r.src(), &opts)).unwrap();
+        assert_eq!(rep.external, [zygo_plugins::check::ExternalSource { plugin: "ext".into(), repo: "o/ext".into(), git_ref: None, sha: None }]);
+        assert!(rep.skipped.is_empty());
+        assert_eq!(cfg(&t, toml::Table::new(), None).unwrap().config.plugins.enable, ["team:demo"]);
+        assert!(!t.paths.marketplaces_dir.join("team.src").exists());
+    }
+
+    #[test]
+    #[ignore = "timing: add and update run git under the 20 s production TOTAL and the 2 s git_modes bound"]
+    fn an_enable_name_with_an_external_source_is_refused_and_nothing_is_written() {
+        let t = T::new();
+        let r = with_external(&t);
+        let opts = AddOpts { enable: Enable::Plugins(vec!["ext".into()]), ..A() };
+        let e = with_env(&t, |env| add_in(env, &r.src(), &opts)).unwrap_err();
+        assert_eq!(e.to_string(), "team: plugin ext has an external source; add the marketplace, then run zygo plugins enable team:ext");
+        assert!(!t.paths.config_file.exists());
+        assert_eq!(cache_entries(&t), Vec::<String>::new());
+    }
+
     #[test]
     #[ignore = "timing: add and update run git under the 20 s production TOTAL and the 2 s git_modes bound"]
     fn enable_all_leaves_out_violations_and_the_reserved_name() {
@@ -553,7 +591,7 @@ mod adding {
         let r = mixed(&t);
         let opts = AddOpts { enable: Enable::All, ..A() };
         let rep = with_env(&t, |env| add_in(env, &r.src(), &opts)).unwrap();
-        assert_eq!(rep.skipped, ["far"]);
+        assert_eq!(rep.skipped, [zygo_plugins::check::Skipped { plugin: "far".into(), reason: "source is not a relative path".into() }]);
         let ids: Vec<String> = rep.enabled.iter().map(|i| i.to_string()).collect();
         assert_eq!(ids, ["team:demo"]);
         assert_eq!(cfg(&t, toml::Table::new(), None).unwrap().config.plugins.enable, ["team:demo"]);
