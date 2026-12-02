@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | TODO | judgment | P5-16 |
 | FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | TODO | implementation | P5-17 |
 | FM-14 | Mechanics sentences table `SENTENCES`; `mechanics` walks `order::SENTENCES` | FM-3 | TODO | implementation | P5-18 |
 | FM-16 | Config checks table `CONFIG_CHECKS` | WS-4, FM-3 | TODO | implementation | P5-20 |

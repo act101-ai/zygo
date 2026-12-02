@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| HC-6 | Module data registry: `Module`, `ModuleSpec`, six descriptors, `order::TOOLS`, `order::VERBS`, `module::tools`, uniqueness, `compile_fail` blocks | HC-5 | DONE | judgment | P5-15; #360, 4f37b45c; Acceptance 26 passed, doc tests 11 plain and 9 compile_fail |
 | SL-11 | Plan report store: `plan-status.json`, write rules, secret result, read rules, the 4 h end, the age | SL-9 | DONE | judgment | P5-7; #359, ce412fac; Acceptance 33 passed |
 | LQ-2 | The slash command `/zygo:lead-edit reset`, and the refusal of its shell form | LQ-1, NP-1, HC-3, HC-4 | DONE | judgment | P5-41; #362, 22fa6926; Acceptance 1326 passed, 0 failed |
 | EN-3 | The direct start: the missing rules and lines of E§5.1, E§5.4, E§5.5, E§7.2, E§8; the tests of E§11 steps 4 and 5 | NP-1, WS-1 | DONE | judgment | P5-40; #363, bc5b1157; Acceptance 42 passed, 0 failed |
@@ -303,8 +302,9 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | DONE | judgment | P5-37; #382, d47c8189; Acceptance 25 oc2_preflight passed, 0 failed |
 | FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | DONE | judgment | P5-28; #383, 8dd93808; Acceptance 1940 passed, 0 failed |
 | FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | IN-PROGRESS | implementation | P5-28; .worktrees/phase5/FM-29; phase-5--FM-29 |
-| OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | IN-PROGRESS | implementation | P5-34; .worktrees/phase5/OC-4; phase-5--OC-4 |
+| OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | DONE | implementation | P5-34; #384, 7eb24cd0; Acceptance 8 oc2_folder passed, 0 failed |
 | FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | IN-PROGRESS | judgment | P5-10; .worktrees/phase5/FM-4; phase-5--FM-4 |
+| FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | IN-PROGRESS | judgment | P5-16; .worktrees/phase5/FM-9; phase-5--FM-9 |
 
 ## Log
 
