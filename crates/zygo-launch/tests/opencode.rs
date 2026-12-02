@@ -71,19 +71,11 @@ fn before(tool: &str, args: Value) -> Value {
     json!({"input": {"tool": tool, "sessionID": "s", "callID": "c"}, "output": {"args": args}, "cwd": "/r"})
 }
 
-#[test]
-fn normalize_before_bash_fixture() {
-    let got = normalize(fixture("plugin-hooks/tool.execute.before-bash.json"));
-    let want =
-        json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo tracer-oc-bash-original","description":"echo"}});
-    assert_eq!(got, want);
-}
-
-#[test]
-fn normalize_after_bash_fixture() {
-    let got = normalize(fixture("plugin-hooks/tool.execute.after-bash.json"));
-    let want = json!({"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"echo tracer-oc-bash-original","description":"echo"},"tool_response":{"stdout":"tracer-oc-bash-original\n"}});
-    assert_eq!(got, want);
+/// The V2 plugin's `execute.after` payload (V§6.4.5) of the recorded `shell` call of `plugin-hooks.json`.
+fn shell_after() -> Value {
+    let e = fixture("plugin-hooks.json")["tool.execute.after"]["first"]["event"].clone();
+    json!({"input": {"tool": e["tool"], "sessionID": e["sessionID"], "callID": e["id"], "agent": e["agent"], "args": e["input"], "status": e["status"]},
+           "output": {"output": e["result"]["output"]["output"]}})
 }
 
 #[test]
@@ -123,7 +115,7 @@ fn normalize_after_other_tool_has_no_response() {
 /// The `after` bash fixture whose output is large: distinct plain lines, so no O§7.3 step 1-4 changes it and the
 /// §10.1 size view applies.
 fn big_after() -> Value {
-    let mut p = fixture("plugin-hooks/tool.execute.after-bash.json");
+    let mut p = shell_after();
     p["output"]["output"] = json!((0..20_000).map(|i| format!("x {i:05}\n")).collect::<String>());
     p
 }
@@ -946,11 +938,6 @@ fn inline_config_validates_against_the_pinned_schema() {
 
 // ---- OC-2: the native inline config and the edit deny rule (V§6.2.1, V§6.2.2; V§13 items 1 and 2) ----
 
-fn fixture_v2(rel: &str) -> Value {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2").join(rel);
-    serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
-}
-
 /// The edit deny rule of V§6.2.2: one `permissions` rule set.
 fn deny() -> Value {
     json!([{"action": "edit", "resource": "*", "effect": "deny"}])
@@ -1053,7 +1040,7 @@ fn oc2_config_key_paths_match_the_native_fixture() {
     let mut c = with_plugins(&fx, vec![acme(&fx)], &[], &[]);
     c.config.custom_roles.insert("ro".into(), ro_role());
     let (_, cfg) = built(&c);
-    let fix = fixture_v2("inline-config-native.json");
+    let fix = fixture("inline-config-native.json");
     for p in [
         "$schema",
         "model",
@@ -1267,13 +1254,13 @@ fn plugin_js(c: &LaunchCtx, zygo: &Path) -> String {
     std::fs::read_to_string(c.session_dir.root.join("opencode/plugins/zygo/index.js")).unwrap()
 }
 
-/// The V2 plugin text against the OpenCode 2 fixtures (`fixtures/opencode-v2/plugin-hooks.json`): each hook point that
+/// The V2 plugin text against the OpenCode 2 fixtures (`fixtures/opencode/plugin-hooks.json`): each hook point that
 /// the plugin registers was seen by the probe with the keys the plugin reads (OC-5, V§6.4.1, V§6.4.2).
 #[test]
 fn plugin_text_matches_the_fixtures() {
     assert_eq!(TEMPLATE.matches("__ZYGO_PATH__").count(), 1);
     assert!(TEMPLATE.contains("export default Plugin.define({"));
-    let hooks = fixture_v2("plugin-hooks.json");
+    let hooks = fixture("plugin-hooks.json");
     for (key, point) in [
         ("tool.execute.before", "ctx.tool.hook(\"execute.before\""),
         ("tool.execute.after", "ctx.tool.hook(\"execute.after\""),
@@ -1411,7 +1398,7 @@ esac
 /// hook and each `ctx.session.synthetic` call and feeds `ctx.event.subscribe()` from the script. The script runs after
 /// `setup` returned, with these helpers: `before(e)` (the thrown reason or `null`), `after(e)` (the event),
 /// `context(e)` and `compaction(e)` (the pushed `system` list), `prompt(e)` (the event), `emit(type, data)`, `advance(ms)`, `until(f)`, `calls()`,
-/// `fixture(key)` (the `first.event` of `fixtures/opencode-v2/plugin-hooks.json`), `tool(name, sessionID, id, input)`,
+/// `fixture(key)` (the `first.event` of `fixtures/opencode/plugin-hooks.json`), `tool(name, sessionID, id, input)`,
 /// `ended(e, status, result)` and `probe(sessionID)` (`"top"` when an `edit` call of the session runs `role-guard`,
 /// else `"child"`; it needs `ZYGO_MAIN_ROLE`). The script writes its findings to `res`. The driver does not call the
 /// plugin's stop function: a stop ends the member calls that are still queued (V-C5), so only a script that tests the
@@ -1581,7 +1568,7 @@ fn v2_run_with(fx: &Fx, zygo: &Path, script: &str, env: &[(&str, &str)]) -> Node
     std::fs::write(pkg.join("index.js"), "export const Plugin = { define: (d) => d };\n").unwrap();
     std::fs::write(dir.join("plugin/index.js"), plugin_js(&ctx(fx, |_| {}), zygo)).unwrap();
     std::fs::write(dir.join("driver.mjs"), V2_DRIVER.replace("@@SCRIPT@@", script)).unwrap();
-    let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2/plugin-hooks.json");
+    let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks.json");
     let mut cmd = std::process::Command::new("node");
     cmd.arg("driver.mjs")
         .current_dir(&dir)
@@ -1684,7 +1671,7 @@ res.compact = await compaction({ sessionID: "ses-1" });"#,
         );
         let v = &r.result;
         assert_eq!(v["threw"], Value::Null, "{mode}");
-        assert_eq!(v["after"], fixture_v2("plugin-hooks.json")["tool.execute.after"]["first"]["event"]["result"], "{mode}");
+        assert_eq!(v["after"], fixture("plugin-hooks.json")["tool.execute.after"]["first"]["event"]["result"], "{mode}");
         assert_eq!(v["system"], json!([]), "{mode}");
         assert_eq!(v["compact"], json!([]), "{mode}");
         assert_eq!(r.calls().len(), if mode == "fail" { 6 } else { 0 }, "{mode}: {:?}", r.calls());
@@ -1976,7 +1963,7 @@ fn oc2_plugin_role_guard_only_for_edit_and_write() {
 fn oc2_plugin_before_payload_form() {
     let fx = fx();
     let r = v2_run(&fx, r#"await before(fixture("tool.execute.before"));"#, &[LEAD]);
-    let e = &fixture_v2("plugin-hooks.json")["tool.execute.before"]["first"]["event"];
+    let e = &fixture("plugin-hooks.json")["tool.execute.before"]["first"]["event"];
     let want = json!({
         "input": {"tool": e["tool"], "sessionID": e["sessionID"], "callID": e["id"], "agent": e["agent"]},
         "output": {"args": e["input"]},
@@ -2002,7 +1989,7 @@ await after(ended(tool("shell", "T", "r2", {{}}), "error", undefined));"#,
         ),
         &[("STUB_MODE", "plain")],
     );
-    let h = fixture_v2("plugin-hooks.json");
+    let h = fixture("plugin-hooks.json");
     let ev = |k: &str| h[k]["first"]["event"].clone();
     let parts = |k: &str| {
         let content = ev(k)["result"]["content"].clone();
@@ -2040,7 +2027,7 @@ await after(ended(tool("shell", "T", "r2", {{}}), "error", undefined));"#,
 fn oc2_plugin_after_replaces_the_content() {
     let fx = fx();
     let r = v2_run(&fx, r#"res.result = (await after(fixture("tool.execute.after"))).result;"#, &[]);
-    let mut want = fixture_v2("plugin-hooks.json")["tool.execute.after"]["first"]["event"]["result"].clone();
+    let mut want = fixture("plugin-hooks.json")["tool.execute.after"]["first"]["event"]["result"].clone();
     want["content"] = json!("VIEW");
     assert_eq!(r.result["result"], want);
 }
@@ -2097,7 +2084,7 @@ fn oc2_plugin_compaction_pushes_the_text() {
 fn oc2_plugin_normalize_maps_the_shell_payload_of_the_fixture() {
     let fx = fx();
     let r = v2_run(&fx, r#"await before(fixture("tool.execute.before")); await after(fixture("tool.execute.after"));"#, &[("STUB_MODE", "plain")]);
-    let h = fixture_v2("plugin-hooks.json");
+    let h = fixture("plugin-hooks.json");
     let args = &h["tool.execute.before"]["first"]["event"]["input"];
     let pre = normalize(r.stdins("guard")[0].clone());
     assert_eq!((&pre["tool_name"], &pre["hook_event_name"], &pre["tool_input"]), (&json!("Bash"), &json!("PreToolUse"), args));
@@ -2298,7 +2285,7 @@ await emit("session.created", { sessionID: "C" });"#,
     assert_eq!(ws_ids(&r, "prompt"), [Value::Null]);
 }
 
-/// Item 13, item 16a: the order of `fixtures/opencode-v2/event-order-subagent.txt:19-25`. The child ends after its
+/// Item 13, item 16a: the order of `fixtures/opencode/event-order-subagent.txt:19-25`. The child ends after its
 /// parent; the hold keeps the member busy until the parent starts again: one `prompt`, one `stop`.
 #[cfg(unix)]
 #[test]
@@ -2636,7 +2623,7 @@ if (process.env.STUB_MODE === "wshang") {
 fn oc2_member_mail_line_is_one_synthetic_call_then_message_seen() {
     let fx = fx();
     let r = v2_run(&fx, r#"await prompt(fixture("session.prompt"));"#, &[MEMBER, ("STUB_MODE", "mail")]);
-    let id = fixture_v2("plugin-hooks.json")["session.prompt"]["first"]["event"]["sessionID"].clone();
+    let id = fixture("plugin-hooks.json")["session.prompt"]["first"]["event"]["sessionID"].clone();
     assert_eq!(
         r.result["synthetic"],
         json!([{"sessionID": id, "text": "zygo: 2 new messages; read them with mail_read", "description": "zygo mail"}])
@@ -3464,7 +3451,7 @@ fn oc2_preflight_reads_the_users_opencode_config_dir() {
 
 /// The system config paths of `os` in the PV7 entry of `result.json`.
 fn pv7_paths(os: &str) -> Vec<String> {
-    let r = fixture_v2("result.json");
+    let r = fixture("result.json");
     let paths = &r["v_premises"]["PV7"]["paths"];
     paths.get(os).map(|p| p.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect()).unwrap_or_default()
 }
@@ -3546,7 +3533,7 @@ fn oc2_preflight_skips_a_path_that_is_not_a_regular_file() {
 /// fails this test.
 #[test]
 fn oc2_preflight_agrees_with_the_premise_record() {
-    let r = fixture_v2("result.json");
+    let r = fixture("result.json");
     let vp = &r["v_premises"];
     for id in ["PV1", "PV2", "PV7"] {
         assert!(vp.get(id).is_some(), "the entry {id} is absent from result.json (OC-1)");
@@ -3752,11 +3739,11 @@ struct HelpRow {
     typed: bool,
 }
 
-/// The flag rows of each file of `fixtures/opencode-v2/help/`, with the file name: each line that starts with spaces
+/// The flag rows of each file of `fixtures/opencode/help/`, with the file name: each line that starts with spaces
 /// and then `--`; the text before the first run of two spaces is the names, split at `, `; a word after the last name
 /// is the value type (`string`, `integer`, `choice`, `key=value`, `<…>`), and `[=name]` takes a value only with `=`.
 fn oc2_help_rows() -> Vec<(String, Vec<HelpRow>)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2/help");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/help");
     let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
     files.sort();
     let mut out = Vec::new();
@@ -3779,7 +3766,7 @@ fn oc2_help_rows() -> Vec<(String, Vec<HelpRow>)> {
     out
 }
 
-/// Option names of the pinned OpenCode 2 help files (W4's test parser, on `fixtures/opencode-v2/help/`).
+/// Option names of the pinned OpenCode 2 help files (W4's test parser, on `fixtures/opencode/help/`).
 fn help_names() -> BTreeSet<String> {
     oc2_help_rows().into_iter().flat_map(|(_, rows)| rows).flat_map(|r| r.names).collect()
 }
@@ -3873,7 +3860,7 @@ fn oc_path(c: &LaunchCtx, rel: &str) -> String {
 /// OC-4 tests are the first form of items 6 and 7; they hold only while the PV1 entry of `result.json` is `holds`.
 #[test]
 fn oc2_folder_build_sets_the_inline_config_only() {
-    assert_eq!(fixture_v2("result.json")["v_premises"]["PV1"]["branch"], "holds", "PV1 branch: the OC-4 tests need the first form");
+    assert_eq!(fixture("result.json")["v_premises"]["PV1"]["branch"], "holds", "PV1 branch: the OC-4 tests need the first form");
     let fx = fx();
     let (spec, _) = built(&with_plugins(&fx, vec![acme(&fx)], &[], &[]));
     assert_eq!(spec.env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["OPENCODE_CONFIG_CONTENT"]);

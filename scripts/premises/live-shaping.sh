@@ -1,8 +1,9 @@
 #!/bin/sh
-# Live premises PO1, PO2, PO3 and PO4 (node OS-22; output-shaping spec O§17): what the pinned Claude Code
-# and OpenCode give a hook for a failed and a passing Bash call, what the model then sees, and how much
-# text an agent adds around a result_view reply.
-# Usage: sh scripts/premises/live-shaping.sh po1|po2|po3|po4
+# Live premises PO1, PO2 and PO4 (node OS-22; output-shaping spec O§17): what the pinned Claude Code gives
+# a hook for a failed and a passing Bash call, what the model then sees, and how much text it adds around
+# a result_view reply. PO3 and the OpenCode half of PO4 (OpenCode 2.x) come from run-opencode.sh with
+# OC2_PARTS=all (OC-10, V§6.5); this script has no OpenCode part.
+# Usage: sh scripts/premises/live-shaping.sh po1|po2|po4
 #   po1 (Claude Code): three Bash calls that print out-line and err-line and exit 3; the
 #     PostToolUseFailure hook answers nothing, updatedToolOutput as a string, then as a Bash-shaped object.
 #     Then a 4th Bash call, `cd scratch && cargo test`, on a crate with 2 failing tests; the hook answers
@@ -10,11 +11,8 @@
 #     fixtures/claude-code/hooks/PostToolUseFailure-Bash-output-main.json (OS-23).
 #   po2 (Claude Code): the same lines with exit 0; a PostToolUse rewrite sets stdout to a tracer and stderr
 #     to "". Writes fixtures/claude-code/requests/po2-result.json (OS-24).
-#   po3 (OpenCode): the same lines with exit 0; a probe plugin records tool.execute.after. Writes
-#     fixtures/opencode/plugin-hooks/tool.execute.after-bash-stderr.json (OS-25).
-#   po4 (both agents): two result_view calls (lines 1-400 and 1-40) to a stdio MCP server named zygo.
-#     Writes fixtures/claude-code/requests/po4-readback.json and fixtures/opencode/requests/po4-readback.json
-#     (OS-26).
+#   po4 (Claude Code): two result_view calls (lines 1-400 and 1-40) to a stdio MCP server named zygo.
+#     Writes fixtures/claude-code/requests/po4-readback.json (OS-26).
 #   Each file written is scrubbed (scripts/premises/scrub.py), and its path is printed; a file the run did
 #   not produce is removed. Every other capture (result records, hook inputs, request bodies, SSE replies)
 #   stays in the run folder in the scratch folder; their paths are printed at the end.
@@ -24,11 +22,10 @@
 #
 # What this run does to the machine: a temporary HOME and config folder in the scratch folder, the dummy
 # key and the mock upstream of lib.sh: no login is read, no model request leaves the machine, nothing
-# under the real HOME is written. OpenCode fetches its provider package from the package registry into
-# the temporary HOME. po1 puts the bin folder of that toolchain first on the isolated PATH.
+# under the real HOME is written. po1 puts the bin folder of that toolchain first on the isolated PATH.
 case "$#:${1:-}" in
-  1:po1 | 1:po2 | 1:po3 | 1:po4) MODE=$1 ;;
-  *) echo "usage: live-shaping.sh po1|po2|po3|po4"; exit 2 ;;
+  1:po1 | 1:po2 | 1:po4) MODE=$1 ;;
+  *) echo "usage: live-shaping.sh po1|po2|po4"; exit 2 ;;
 esac
 . "$(dirname "$0")/lib.sh"
 . "$PREMISES_DIR/live.sh"
@@ -40,8 +37,7 @@ case "$N2_SCRATCH$CLAUDE_BIN$OPENCODE_BIN$TOOL_PATH$PREMISES_DIR" in
   *"'"* | *" "*) echo "live: a path holds a single quote or a space; this script cannot use it"; exit 1 ;;
 esac
 FXC="$REPO_DIR/fixtures/claude-code"
-FXO="$REPO_DIR/fixtures/opencode"
-mkdir -p "$FXC/hooks" "$FXC/requests" "$FXO/plugin-hooks" "$FXO/requests"
+mkdir -p "$FXC/hooks" "$FXC/requests"
 KEPT=""   # captures left in the scratch folder (kept), printed at the end
 echo "live: Claude Code $LIVE_CC_VER, OpenCode $LIVE_OC_VER"
 
@@ -143,38 +139,6 @@ po1_cargo() {
     | "cargo-test call: hooked, " + ($e | split("\n")[0])
       + ", test result " + (if ($e | contains("test result:")) then "present" else "absent" end)' "$1" \
     || echo "cargo-test call: hooked, hook input not readable"
-}
-
-# --- OpenCode helpers -----------------------------------------------------------------------
-# oc_setup [<mcp json>]: the probe plugin and opencode.json (provider on the mock) in the run's HOME
-oc_setup() {
-  _ocd="$H/.config/opencode"
-  mkdir -p "$_ocd/plugins"
-  cat >"$_ocd/plugins/po-probe.js" <<'JS'
-// Probe plugin of live-shaping.sh (node OS-22): on tool.execute.after, writes {input, output} (deep
-// copies, before any change) to $N2_OC_LOG/tool.execute.after-<tool>.json; changes nothing.
-import { mkdirSync, writeFileSync } from "node:fs";
-
-const dir = process.env.N2_OC_LOG;
-const copy = (v) => JSON.parse(JSON.stringify(v ?? null));
-export const PoProbe = async () => ({
-  "tool.execute.after": async (input, output) => {
-    const rec = { input: copy(input), output: copy(output) };
-    try {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(`${dir}/tool.execute.after-${input.tool}.json`, JSON.stringify(rec, null, 2));
-    } catch {}
-  },
-});
-JS
-  jq -n --arg u "$MOCK_URL/v1" --arg k "$DUMMY_KEY" --argjson m "${1:-null}" '{model: "zygo/lead", small_model: "zygo/lead",
-    provider: {zygo: {npm: "@ai-sdk/anthropic", options: {baseURL: $u, apiKey: $k}, models: {lead: {limit: {context: 200000, output: 4000}}}}},
-    permission: {edit: "deny", bash: "allow", task: "deny"}} + (if $m == null then {} else {mcp: $m} end)' >"$_ocd/opencode.json"
-}
-# oc_run <prompt>: one opencode run in the isolated environment, bounded to 120 s
-oc_run() {
-  LIVE_TIMEOUT=120 LIVE_VARS="N2_OC_LOG=$RUN/plog" live_exec "$OPENCODE_BIN" run --print-logs "$1" </dev/null >"$RUN/oc.out" 2>&1 || true
-  check_abort
 }
 
 # The Bash commands of the runs: out-line on stdout, err-line on stderr; PO1 exits 3, the others 0.
@@ -304,29 +268,6 @@ PY
   result PO2 "${_v%% *}" "${_v#* }"
 }
 
-# --- PO3 (OpenCode): tool.execute.after for bash gives stdout and stderr together in output.output ----
-part_po3() {
-  # shellcheck disable=SC2034  # read by result (live.sh)
-  LIVE_VER=$LIVE_OC_VER   # the LIVE line names the OpenCode version
-  live_run po3
-  steps po3 "$(jq -nc --arg c "$CMD_BOTH" '{trigger: "tracer-po3", extra: {body: "\"tools\""},
-    steps: [{tool: "bash", input: {command: $c, description: "po3"}}, {text: "po3 done"}]}')"
-  start_mock "$RUN/rules.json"
-  oc_setup
-  oc_run "tracer-po3 run the command"
-  stop_mock
-  wrote "$RUN/plog/tool.execute.after-bash.json" "$FXO/plugin-hooks/tool.execute.after-bash-stderr.json"
-  seen_json "$RUN/po3-seen.json" toolu_po3_00_bash
-  kept "$RUN/sse" "$RUN/po3-seen.json" "$(jq -r '.[0].request_file // ""' "$RUN/po3-seen.json")"
-  _v=$(jq -r '(.output.output // "" | if type == "string" then . else tojson end) as $o
-    | ($o | index("out-line")) as $a | ($o | index("err-line")) as $b
-    | (if $a != null and $b != null then "pass" else "fail" end)
-      + " output.output: " + (if $a != null and $b != null then (if $a < $b then "out-line before err-line" else "err-line before out-line" end)
-        else "out-line \(if $a == null then "absent" else "present" end), err-line \(if $b == null then "absent" else "present" end)" end)' \
-    "$RUN/plog/tool.execute.after-bash.json" 2>/dev/null || echo "fail no tool.execute.after record for bash")
-  result PO3 "${_v%% *}" "${_v#* }"
-}
-
 # --- PO4 (both agents): the text the model sees for a result_view reply -----------------------------
 # rv_mcp: $RUN/rv_mcp.py, a stdio MCP server named zygo with one tool, result_view
 rv_mcp() {
@@ -416,33 +357,18 @@ part_po4() {
     {tool: "mcp__zygo__result_view", input: {id: "01PO4000000000000000000000", lines: "1-400"}},
     {tool: "mcp__zygo__result_view", input: {id: "01PO4000000000000000000000", lines: "1-40"}},
     {text: "po4 done"}]}')"
-  # python3 through the isolated TOOL_PATH, as the OpenCode half starts it
+  # python3 through the isolated TOOL_PATH
   jq -n --arg s "$RUN/rv_mcp.py" '{mcpServers: {zygo: {command: "python3", args: ["-I", $s]}}}' >"$RUN/mcp.json"
   start_mock "$RUN/rules.json"
   run_claude -p "tracer-po4 read the result" --mcp-config "$RUN/mcp.json" --strict-mcp-config \
     --dangerously-skip-permissions </dev/null >"$RUN/out.txt" 2>&1 || true
   stop_mock
   po4_judge PO4-CC "$FXC/requests/po4-readback.json" toolu_po4c_00_mcp__zygo__result_view toolu_po4c_01_mcp__zygo__result_view
-
-  # shellcheck disable=SC2034  # read by result (live.sh)
-  LIVE_VER=$LIVE_OC_VER   # the PO4-OC line names the OpenCode version
-  live_run po4-oc
-  rv_mcp
-  steps po4o "$(jq -nc '{trigger: "tracer-po4", extra: {body: "\"tools\""}, steps: [
-    {tool: "zygo_result_view", input: {id: "01PO4000000000000000000000", lines: "1-400"}},
-    {tool: "zygo_result_view", input: {id: "01PO4000000000000000000000", lines: "1-40"}},
-    {text: "po4 done"}]}')"
-  start_mock "$RUN/rules.json"
-  oc_setup "$(jq -nc --arg s "$RUN/rv_mcp.py" '{zygo: {type: "local", command: ["python3", "-I", $s], enabled: true}}')"
-  oc_run "tracer-po4 read the result"
-  stop_mock
-  po4_judge PO4-OC "$FXO/requests/po4-readback.json" toolu_po4o_00_zygo_result_view toolu_po4o_01_zygo_result_view
 }
 
 case $MODE in
   po1) part_po1 ;;
   po2) part_po2 ;;
-  po3) part_po3 ;;
   po4) part_po4 ;;
 esac
 for _k in $KEPT; do echo "kept $_k"; done   # scratch captures (paths only)

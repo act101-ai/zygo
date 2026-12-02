@@ -405,6 +405,8 @@ JUDGED_CARGO_CALLS = {
     "crates/zygo-launch/tests/stub_member.rs": "an assertion on the text of the stub-agent build message; no call",
     # Line 637: the message that says how to write an expected file again, for the crate's own test `shaping`.
     "crates/zygo-hooks/tests/shaping.rs": "a hint text that names the crate's own test target; no call",
+    # Line 2806: the message that says how to write the V2 plugin golden again, for the crate's own test `opencode`.
+    "crates/zygo-launch/tests/opencode.rs": "a hint text that names the crate's own test target; no call",
     # Line 391: `cargo test -p a --test t` in the text of a made-up work node; the test parses it and runs nothing.
     "crates/zygo-work/tests/sources.rs": "the acceptance line of a made-up work node, as test data; no call",
     # Line 549: `check_hint: Some("cargo test -p zygo-work --test collection")`, a field value that the test compares.
@@ -1147,7 +1149,7 @@ class OutsideReads(unittest.TestCase):
         # judged literal.
         bare = literal_faults(texts, self.members, self.tracked, (), ())
         for start in ("crates/zygo-launch/Cargo.toml:43:", "crates/zygo-launch/Cargo.toml:50:",
-                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:154:",
+                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:178:",
                       "crates/zygo-launch/tests/stub_member.rs:2:", "crates/zygo-launch/tests/serve_client.rs:32:"):
             self.assertTrue(any(m.startswith(start) for m in bare), start)
         open_list = literal_faults(texts, self.members, self.tracked, scope.OUTSIDE_READS, scope.ALONE_READS, judged={})
@@ -1198,9 +1200,9 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(unresolved, [])
         # `fn fixture(rel)` / `fn fx(rel)` / `fn help_words_changed(rel)` join `rel` to fixtures/: the scan gives the
         # arguments of the calls, not the whole of fixtures/.
-        for pair in [("zygo", "fixtures/opencode/help.txt"),
+        for pair in [("zygo", "fixtures/opencode/help/opencode.txt"),
                      ("zygo-launch", "fixtures/claude-code/live/a20-tools.json"),
-                     ("zygo-redact", "fixtures/claude-code/q6"), ("zygo-workspace", "fixtures/opencode/help.txt"),
+                     ("zygo-redact", "fixtures/claude-code/q6"), ("zygo-workspace", "fixtures/opencode/help"),
                      ("zygo-hooks", "fixtures/claude-code/live/p-n24-1-exit.json")]:
             self.assertIn(pair, reads)
         self.assertEqual(sorted(c for c, p in reads if p == "fixtures"), [])
@@ -1221,7 +1223,7 @@ class OutsideReads(unittest.TestCase):
                 self.assertTrue(any(m.startswith(c + " reads fixtures/") for m in missing), (entry, c))
         self.assertGreater(seen, 15)
         # A read of a new folder by a crate that has no entry for it is reported.
-        f = "fixtures/opencode/help.txt"
+        f = "fixtures/opencode/help/opencode.txt"
         more = reads | {("zygo-redact", f, "crates/zygo-redact/tests/t.rs")}
         self.assertEqual(uncovered(more, scope.OUTSIDE_READS, scope.ALONE_READS, self.tracked, self.members),
                          [f"zygo-redact reads {f} ({f}) in crates/zygo-redact/tests/t.rs; add it to ALONE_READS"])
@@ -1341,7 +1343,7 @@ class OutsideReads(unittest.TestCase):
         for f in ["fixtures/zzz-new/x", "fixtures/claude-code-next/a/b.json",
                   "fixtures/new-file.txt", "fixtures/tmux/pw15.txt", "fixtures/mail-sync/sp1.txt"]:
             self.assertEqual(self.changed(f), {"zygo-scan", "premises"}, f)
-        pr = ["fixtures/mail-sync/sp1.txt", "scripts/premises/run-opencode-v2.sh", "docs/roadmap/x.md"]
+        pr = ["fixtures/mail-sync/sp1.txt", "scripts/premises/run-opencode.sh", "docs/roadmap/x.md"]
         self.assertEqual(self.changed(*pr), {"zygo-scan", "premises"})
 
     def test_fixture_folder_changes_the_crates_that_read_it(self):
@@ -1366,11 +1368,10 @@ class OutsideReads(unittest.TestCase):
             ("fixtures/codex/help.txt", {"zygo-proxy"},
              {"zygo-core", "zygo-config", "zygo-plugins", "zygo-redact", "zygo-usage", "zygo-work", "zygo-hooks",
               "zygo-workspace", "zygo-launch", "zygo"}),
-            ("fixtures/opencode/help.txt", {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace"},
+            ("fixtures/opencode/help/opencode.txt", {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work"}),
             # A unit test in crates/zygo-launch/src reads it, so zygo (which needs zygo-launch) gets it too.
-            ("fixtures/opencode-v2/result.json", {"zygo", "zygo-launch"},
-             {"zygo-core", "zygo-config", "zygo-hooks", "zygo-proxy", "zygo-workspace"}),
+            ("fixtures/opencode/result.json", {"zygo", "zygo-launch"}, {"zygo-config", "zygo-proxy"}),
             ("fixtures/shaping/clean/c/stdout", {"zygo-hooks", "zygo-results"},
              {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-work", "zygo-workspace"}),
         ]

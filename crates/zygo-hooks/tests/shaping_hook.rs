@@ -218,7 +218,7 @@ fn bash_fixtures_give_no_output_and_no_row() {
             "{n}"
         );
     }
-    let oc = fixture("opencode/plugin-hooks/tool.execute.after-bash.json");
+    let oc = shaping::recorded_shell_after();
     assert_eq!(run(&e, "opencode".parse::<Agent>().unwrap(), &oc, &TrimOpts::default()), "");
     assert!(rows(&e).is_empty() && ids(&e).is_empty());
 }
@@ -554,9 +554,8 @@ fn po2_fail_bound_is_on_the_raw_text() {
 fn opencode_shaped_output_gains_no_stderr_key() {
     // G1, O§7.2 OpenCode, O§7.8 output
     let e = env(true);
-    let mut v = fixture("opencode/plugin-hooks/tool.execute.after-bash.json");
+    let mut v = shaping::recorded_shell_after();
     v["output"]["output"] = json!(colored(707));
-    v["output"]["metadata"]["output"] = json!(colored(707));
     let r = resp(&run(&e, "opencode".parse::<Agent>().unwrap(), &v, &TrimOpts::default()));
     assert!(r["stdout"].as_str().unwrap().starts_with("[zygo shaped this output: color codes removed."));
     assert!(r.get("stderr").is_none(), "{r}");

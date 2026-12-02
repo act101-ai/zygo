@@ -9,11 +9,15 @@
 # PU1 (last) also needs Linux with unshare, tmux, and ZYGO_BIN (default target/release/zygo); it makes one
 # anonymous npm GET before it enters its own namespace. When PU1 is not run (its exit 4), run-all.sh ends with
 # status 4 after every other fixture is written.
+# The OpenCode step (run-opencode.sh) needs OpenCode 2.x; OC2_PARTS=all (the default here) makes it write all of
+# fixtures/opencode/.
 set -eu
 D=$(cd "$(dirname "$0")" && pwd)
 N2_AGENTS="claude opencode codex"
 . "$D/lib.sh"
 export N2_SCRATCH
+OC2_PARTS=${OC2_PARTS:-all}
+export OC2_PARTS
 for s in smoke P1 P1-interactive P2 P3 Q1 Q4 Q6 Q7-claude Q5 opencode P6 codex PU1; do
   echo "== run-$s.sh"
   sh "$D/run-$s.sh"

@@ -448,10 +448,10 @@ else
   l=$(mleft pm); t=1; [ -z "$l" ] && t=0
   mcase "ML16 --pm: no process, tmux server or socket file left${l:+ ($(printf '%s' "$l" | tr '\n' ';'))}" "$t"
   t=0
-  for f in claude-code/mail/pm1.txt claude-code/mail/pm2.txt claude-code/mail/pm3.txt opencode/mail/pm2.txt opencode/mail/pm3.txt; do
+  for f in claude-code/mail/pm1.txt claude-code/mail/pm2.txt claude-code/mail/pm3.txt; do
     [ -s "$MT/fixtures/$f" ] || t=1
   done
-  mcase "ML16 --pm: the five fixtures are written in the copied tree" "$t"
+  mcase "ML16 --pm: the three fixtures are written (no OpenCode part since OC-10) in the copied tree" "$t"
   t=1; grep -q '^1[.]1 ok ' "$MT/fixtures/claude-code/mail/pm1.txt" 2>/dev/null && t=0
   mcase "ML16 --pm: PM1 1.1 ok from the hook inputs of the stub claude (the check can pass)" "$t" "$MT/fixtures/claude-code/mail/pm1.txt"
   mrun m12 --m12

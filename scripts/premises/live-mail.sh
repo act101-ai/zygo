@@ -1,10 +1,12 @@
 #!/bin/sh
 # Live premises PM1, PM2, PM3 and the first half of acceptance #12 (node ML-16; workspace mail spec
-# M§13 #12, M§14): what the pinned Claude Code and OpenCode do with a Stop block, a typed wake line and
-# a per-turn mail line, and whether a workspace member sends mail with no prompt about mail.
+# M§13 #12, M§14): what the pinned Claude Code does with a Stop block, a typed wake line and a per-turn
+# mail line, and whether a workspace member sends mail with no prompt about mail. The OpenCode half of
+# PM2 and PM3 (OpenCode 2.x) comes from run-opencode.sh with OC2_PARTS=all (OC-10, V§6.5); this script
+# has no OpenCode part.
 # Usage: sh scripts/premises/live-mail.sh --pm | --m12 | --en1
-#   --pm: PM1, PM2 and PM3; one LIVE line for each id, exit 0. Fixtures fixtures/claude-code/mail/pm1.txt,
-#   pm2.txt, pm3.txt and fixtures/opencode/mail/pm2.txt, pm3.txt.
+#   --pm: PM1, PM2 and PM3 (Claude Code); one LIVE line for each id, exit 0. Fixtures
+#   fixtures/claude-code/mail/pm1.txt, pm2.txt, pm3.txt.
 #   --m12: the first half of M§13 #12 (two members; alpha gets a task that names beta, no prompt about
 #   mail); one LIVE M12 line, exit 0. Fixture fixtures/claude-code/mail/m12.txt.
 #   Fixtures are written to the scratch folder and copied file by file into the repository at the end of
@@ -12,7 +14,7 @@
 #   --m12-judge <transcript> <record folder> (self-test only): the 12.2 and 12.3 verdicts and the 12.4 note
 #   of a Claude Code transcript, as --m12 makes them (busy waits counted as passed), in <record folder>/M12.txt;
 #   no agent, no tmux, nothing else read or written.
-# Run by hand only, by the operator, with claude and opencode on PATH (the caller adds the OpenCode
+# Run by hand only, by the operator, with claude and opencode on PATH (pinned_agents checks both; the caller adds the OpenCode
 # folder); --m12 also needs ZYGO_BIN (default target/release/zygo).
 #   --en1: premise EN1 (auto-enlistment design E§12, E§5.7 "The watch", E AU10) and the live check of E§11
 #   step 10 (LC_EN): Claude Code, started by `zygo claude` outside tmux in a linked worktree, is a direct member
@@ -26,7 +28,7 @@
 # What this run does to the machine:
 # - --pm: a temporary HOME and config folder in the scratch folder, the dummy key and the mock upstream
 #   of lib.sh: no login is read, no model request leaves the machine, nothing under the real HOME is
-#   written. OpenCode fetches its provider package from the package registry into the temporary HOME.
+#   written.
 # - --m12: the real HOME and the stored claude.ai login of Claude Code (as live-detach.sh --zygo), with
 #   the caller's CLAUDE_CONFIG_DIR when set. zygo starts a workspace with two interactive passthrough
 #   members (alpha and beta; --setting-sources project, --strict-mcp-config) that spend the operator's
@@ -236,8 +238,8 @@ echo "live: Claude Code $LIVE_CC_VER, OpenCode $LIVE_OC_VER, $TVL"
 
 BASE="$N2_SCRATCH/live-$$"
 REC="$BASE/ml-rec"; mkdir -p "$REC"
-FXC="$BASE/fx-claude-code"; FXO="$BASE/fx-opencode"; mkdir -p "$FXC" "$FXO"
-OUTC="$REPO_DIR/fixtures/claude-code/mail"; OUTO="$REPO_DIR/fixtures/opencode/mail"
+FXC="$BASE/fx-claude-code"; mkdir -p "$FXC"
+OUTC="$REPO_DIR/fixtures/claude-code/mail"
 PW_TICKS=$(pw_ticks)   # polls per second of a wait bound (workspace_lib.sh: 10 unless PW_TEST=1)
 EXTRA_ENV="DISABLE_AUTOUPDATER=1"
 MAIN='"no_header": ["x-claude-code-agent-id"], "extra": {"body": "\"tools\": \\[\\{"}'
@@ -375,54 +377,6 @@ part_cc23() {
   t=1; req_both "$WAKE" 'zygo: 3 new messages' && t=0
   sub PM3 3.2 $t "one request holds the wake line and the UserPromptSubmit additionalContext line: $(yn $t)"
   pane_end zm2 "$CCPID"; stop_mock
-}
-
-# --- PM2, PM3 (OpenCode): the typed wake line, the per-request system line ----------------------
-part_oc23() {
-  ALLO="PM2:2.3 PM3:3.3"
-  live_run oc23
-  OCD="$H/.config/opencode"; mkdir -p "$OCD/plugins"
-  cat >"$OCD/plugins/zygo-mail-probe.js" <<'JS'
-// Probe plugin of live-mail.sh (node ML-16): one JSON line per hook call in $PM_OC_LOG/events.jsonl;
-// pushes the mail line of M§7.2 into the system prompt of every request.
-import { appendFileSync, mkdirSync } from "node:fs";
-
-const dir = process.env.PM_OC_LOG;
-const put = (o) => {
-  try {
-    mkdirSync(dir, { recursive: true });
-    appendFileSync(`${dir}/events.jsonl`, JSON.stringify({ t: Date.now(), ...o }) + "\n");
-  } catch {}
-};
-export const ZygoMailProbe = async () => {
-  put({ hook: "init" });
-  return {
-    "experimental.chat.system.transform": async (input, output) => {
-      output.system.push("zygo: 4 new messages; read them with mail_read");
-      put({ hook: "system.transform" });
-    },
-  };
-};
-JS
-  start_mock
-  jq -n --arg u "$MOCK_URL/v1" --arg k "$DUMMY_KEY" '{model: "zygo/lead",
-    provider: {zygo: {npm: "@ai-sdk/anthropic", options: {baseURL: $u, apiKey: $k}, models: {lead: {limit: {context: 200000, output: 4000}}}}},
-    permission: {edit: "deny", bash: "deny", task: "deny"}}' >"$OCD/opencode.json"
-  echo "cd '$R' && exec env -i PATH='$TOOL_PATH' TERM=xterm-256color HOME='$H' XDG_CONFIG_HOME='$H/.config' XDG_DATA_HOME='$H/.local/share' XDG_CACHE_HOME='$H/.cache' XDG_STATE_HOME='$H/.local/state' OPENCODE_DISABLE_AUTOUPDATE=1 PM_OC_LOG='$RUN/plog' '$OPENCODE_BIN'" >"$RUN/pane-zo2.sh"
-  if ! tm new-session -d -s zo2 -x 200 -y 50 -c "$R" -- /bin/sh "$RUN/pane-zo2.sh"; then
-    rest "tmux did not start the pane" $ALLO; stop_mock; return
-  fi
-  OCPID=$(tm display-message -p -t "=zo2:" '#{pane_pid}'); LIVE_PIDS="$LIVE_PIDS $OCPID"
-  if ! wait_for 60 test -s "$RUN/plog/events.jsonl"; then
-    pane_end zo2 "$OCPID"; rest "timeout 60 s: the OpenCode TUI did not load the plugin" $ALLO; stop_mock; return
-  fi
-  nap 5
-  say zo2 "$WAKE"
-  t=1; wait_for 90 req_has "$WAKE" && t=0
-  sub PM2 2.3 $t "OpenCode TUI, idle: the wake line typed with send-keys -l, then Enter: a request holds it within 90 s: $(yn $t)"
-  t=1; req_both "$WAKE" 'zygo: 4 new messages' && t=0
-  sub PM3 3.3 $t "one request holds the wake line and the line pushed in experimental.chat.system.transform: $(yn $t)"
-  pane_end zo2 "$OCPID"; stop_mock
 }
 
 # --- M12: a member mails another one with no prompt about mail (M§13 #12, first half) ------------
@@ -703,18 +657,14 @@ PY
 
 # --- run, then one LIVE line per id; fixtures copied file by file (the two modes share the folders) ---
 cpfx() { mkdir -p "$1" && cp "$2" "$1"/ || { echo "live: the fixtures could not be copied to the repository"; exit 1; }; }
-CC="Claude Code $LIVE_CC_VER"; OC="OpenCode $LIVE_OC_VER"
+CC="Claude Code $LIVE_CC_VER"
 if [ "$MODE" = pm ]; then
-  part_pm1; part_cc23; part_oc23
+  part_pm1; part_cc23
   finish PM1 "$LIVE_CC_VER" "$FXC/pm1.txt" "$CC" "1.1 1.2 1.3" "$OUTC/pm1.txt"
-  finish PM2 "$LIVE_CC_VER + $LIVE_OC_VER" "$FXC/pm2.txt" "$CC + $OC" "2.1 2.2 2.3" "$OUTC/pm2.txt"
-  finish PM3 "$LIVE_CC_VER + $LIVE_OC_VER" "$FXC/pm3.txt" "$CC + $OC" "3.1 3.2 3.3" "$OUTC/pm3.txt"
-  # oc_fx <id> <file> <sub id regex>: the OpenCode sub-check of the record as the OpenCode fixture
-  oc_fx() { { echo "$OC"; grep -E "^$3 " "$REC/$1.txt"; } >"$REC/$1-oc.out"; scrub "$REC/$1-oc.out" >"$FXO/$2"; }
-  oc_fx PM2 pm2.txt '2[.]3'; oc_fx PM3 pm3.txt '3[.]3'
+  finish PM2 "$LIVE_CC_VER" "$FXC/pm2.txt" "$CC" "2.1 2.2" "$OUTC/pm2.txt"
+  finish PM3 "$LIVE_CC_VER" "$FXC/pm3.txt" "$CC" "3.1 3.2" "$OUTC/pm3.txt"
   tm kill-server 2>/dev/null
   for f in pm1.txt pm2.txt pm3.txt; do cpfx "$OUTC" "$FXC/$f"; done
-  for f in pm2.txt pm3.txt; do cpfx "$OUTO" "$FXO/$f"; done
 elif [ "$MODE" = en1 ]; then
   part_en
   stop_mock

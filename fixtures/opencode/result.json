@@ -1415,7 +1415,7 @@
       "branch": "holds",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/pv1-skill.json"
+        "fixtures/opencode/v-premises/pv1-skill.json"
       ]
     },
     "PV2": {
@@ -1423,7 +1423,7 @@
       "branch": "fails",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/pv2-cases.json"
+        "fixtures/opencode/v-premises/pv2-cases.json"
       ],
       "cases": {
         "v1-project": "zygo-disabled",
@@ -1437,7 +1437,7 @@
       "branch": "fails",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/pv3-tools.json"
+        "fixtures/opencode/v-premises/pv3-tools.json"
       ],
       "tools": [
         {
@@ -1463,7 +1463,7 @@
       "branch": "holds",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/pv4-order.txt"
+        "fixtures/opencode/v-premises/pv4-order.txt"
       ]
     },
     "PV5": {
@@ -1471,7 +1471,7 @@
       "branch": "holds",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/pv5-events.txt"
+        "fixtures/opencode/v-premises/pv5-events.txt"
       ],
       "events": {
         "interrupted": "session.execution.interrupted",
@@ -1490,7 +1490,7 @@
       "branch": "fails",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/pv7-paths.txt"
+        "fixtures/opencode/v-premises/pv7-paths.txt"
       ],
       "paths": {
         "linux": [
@@ -1517,7 +1517,7 @@
       "branch": "holds",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/pv8-setup.txt"
+        "fixtures/opencode/v-premises/pv8-setup.txt"
       ],
       "setup_at": "start"
     },
@@ -1526,7 +1526,7 @@
       "branch": "holds",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/probe-config-dir.json"
+        "fixtures/opencode/v-premises/probe-config-dir.json"
       ]
     },
     "probe-server-socket": {
@@ -1534,7 +1534,7 @@
       "branch": "holds",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/probe-server-socket.txt"
+        "fixtures/opencode/v-premises/probe-server-socket.txt"
       ]
     },
     "probe-inline-paths": {
@@ -1542,7 +1542,7 @@
       "branch": "holds",
       "version": "2.4.3",
       "evidence": [
-        "fixtures/opencode-v2/v-premises/probe-inline-paths.json"
+        "fixtures/opencode/v-premises/probe-inline-paths.json"
       ],
       "unconfirmed": [
         "the server watches the skill folder: skill.updated not seen after a new file in the skill folder (notes.md, not SKILL.md)"

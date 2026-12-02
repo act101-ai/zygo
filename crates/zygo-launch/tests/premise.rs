@@ -216,19 +216,14 @@ fn opencode_inline_config_keys_flags_and_env_are_in_the_pinned_schema() {
             assert!(names.contains(k.as_str()), "{what}: {k}");
         }
     }
-    // OC-7 (V§6.6): the flags zygo writes are in the OpenCode 2 root help; `--model` and `--agent` stay checked in the
-    // 1.x help until OC-8.
-    let help = fx("opencode/help.txt");
-    for f in ["--model", "--agent"] {
-        assert!(help_has_flag(&help, f), "{f}");
-    }
-    let help2 = fx("opencode-v2/help/opencode.txt");
+    // OC-7 (V§6.6): the flags zygo writes are in the OpenCode 2 root help.
+    let help = fx("opencode/help/opencode.txt");
     for f in ["--standalone", "--auto"] {
-        assert!(help_has_flag(&help2, f), "{f}");
+        assert!(help_has_flag(&help, f), "{f}");
     }
     let flags: Vec<&str> = r.cap.argv.iter().map(String::as_str).filter(|a| a.starts_with('-')).collect();
     assert_eq!(flags, ["--standalone", "--auto"]);
-    let binary = fx("opencode/binary-names.txt");
+    let binary = fx("opencode/binary-env-names.txt");
     assert!(r.cap.env.contains_key("OPENCODE_CONFIG_CONTENT") && binary.contains("OPENCODE_CONFIG_CONTENT"));
     // OC-4, V§6.1.4: zygo sets no `OPENCODE_CONFIG_DIR`; the preflight reads the user's own value (V§6.2.3 item 2).
     assert!(!r.cap.env.contains_key("OPENCODE_CONFIG_DIR") && binary.contains("OPENCODE_CONFIG_DIR"));
@@ -249,7 +244,7 @@ const OC2_DEFAULT_BRANCH: [(&str, &str); 11] = [
     ("probe-inline-paths", "holds"),
 ];
 
-const OC2_EVIDENCE_DIR: &str = "fixtures/opencode-v2/v-premises/";
+const OC2_EVIDENCE_DIR: &str = "fixtures/opencode/v-premises/";
 
 /// OC-1: the evidence file of each entry that ran (`v2_probe.py v-analyze`).
 const OC2_EVIDENCE_FILE: [(&str, &str); 11] = [
@@ -406,7 +401,7 @@ fn oc2_texts(v: &Value) -> Option<Vec<&str>> {
     v.as_array()?.iter().map(Value::as_str).collect()
 }
 
-/// OC-1: the faults of the record `v_premises` of `fixtures/opencode-v2/result.json`; an empty list for a good record.
+/// OC-1: the faults of the record `v_premises` of `fixtures/opencode/result.json`; an empty list for a good record.
 /// `read(path)` gives the text of an evidence file (a path from the repository root), or None. Reads no file itself.
 fn oc2_check(record: &Value, read: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     let nonempty = |p: &str| read(p).is_some_and(|t| !t.is_empty());
@@ -603,7 +598,7 @@ fn oc2_check_pv8(e: &Value, result: &str, f: &mut Vec<String>) {
 
 #[test]
 fn oc2_premise_record_has_the_11_entries_and_agrees_with_its_evidence() {
-    let result: Value = serde_json::from_str(&fx("opencode-v2/result.json")).unwrap();
+    let result: Value = serde_json::from_str(&fx("opencode/result.json")).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |p: &str| std::fs::read_to_string(root.join(p)).ok();
     let faults = oc2_check(&result["v_premises"], &read);
@@ -631,7 +626,7 @@ fn oc2_premise_check_refuses_a_record_that_is_false_to_its_evidence() {
     });
     // The evidence files of a record where each entry holds, in memory: the name of each entry's own file and a content
     // that agrees with the values of the record.
-    let dir = "fixtures/opencode-v2/v-premises/";
+    let dir = "fixtures/opencode/v-premises/";
     let hooks = serde_json::json!([{"tool": "write", "input keys": ["content", "filePath"]},
         {"tool": "edit", "input keys": ["filePath", "newString", "oldString"]}]);
     let run = serde_json::json!({"debug agents status": "0", "run status": "0"});
@@ -814,10 +809,10 @@ fn oc2_premise_check_refuses_a_record_that_is_false_to_its_evidence() {
     );
     refused(&defaults, &|r| drop(r.as_object_mut().unwrap().remove("PV4")), "PV4 removed");
     refused(&defaults, &|r| r["PV9"] = r["PV1"].clone(), "PV9 added");
-    refused(&holds, &|r| r["PV1"]["evidence"] = serde_json::json!(["fixtures/opencode-v2/v-premises/missing.txt"]), "missing evidence");
+    refused(&holds, &|r| r["PV1"]["evidence"] = serde_json::json!(["fixtures/opencode/v-premises/missing.txt"]), "missing evidence");
     refused(&holds, &|r| r["PV1"]["evidence"] = serde_json::json!([]), "empty evidence");
     refused(&holds, &|r| r["PV1"]["result"] = "fails".into(), "fails with branch holds");
-    refused(&holds, &|r| r["PV1"]["evidence"] = serde_json::json!(["fixtures/opencode/help.txt"]), "evidence outside v-premises");
+    refused(&holds, &|r| r["PV1"]["evidence"] = serde_json::json!(["fixtures/opencode/help/opencode.txt"]), "evidence outside v-premises");
     for (id, default) in OC2_DEFAULT_BRANCH {
         let other = if default == "holds" { "fails" } else { "holds" };
         refused(&defaults, &|r| r[id]["branch"] = other.into(), &format!("{id} not-run with branch {other}"));
@@ -847,7 +842,7 @@ fn oc2_preflight_keys_are_in_the_pinned_schema() {
     for k in v1.iter().chain(&native).chain(&nested) {
         assert!(names.contains(*k), "the preflight key {k} is not in the pinned schema");
     }
-    let q7: Value = serde_json::from_str(&fx("opencode-v2/q7-schema.json")).unwrap();
+    let q7: Value = serde_json::from_str(&fx("opencode/q7-schema.json")).unwrap();
     for k in v1 {
         assert_eq!(q7["top-level keys zygo writes today (V1 names) in the schema"][k], true, "V1 {k}");
     }
@@ -861,7 +856,7 @@ fn oc2_preflight_keys_are_in_the_pinned_schema() {
 /// Code key that `role-guard` reads. PV4 `holds`: K1 to K3 as written, with the 10 s window `KIND_MS`.
 #[test]
 fn oc2_plugin_pv3_and_pv4_entries_decide_the_plugin() {
-    let result: Value = serde_json::from_str(&fx("opencode-v2/result.json")).unwrap();
+    let result: Value = serde_json::from_str(&fx("opencode/result.json")).unwrap();
     let (pv3, pv4) = (&result["v_premises"]["PV3"], &result["v_premises"]["PV4"]);
     assert!(pv3.is_object() && pv4.is_object(), "the PV3 and PV4 entries (OC-1)");
     let plugin = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/client/opencode/opencode-plugin.js")).unwrap();
@@ -901,7 +896,7 @@ fn oc2_plugin_pv3_and_pv4_entries_decide_the_plugin() {
 /// `--event session` with `{}`.
 #[test]
 fn oc2_member_pv5_and_pv8_entries_decide_the_plugin() {
-    let result: Value = serde_json::from_str(&fx("opencode-v2/result.json")).unwrap();
+    let result: Value = serde_json::from_str(&fx("opencode/result.json")).unwrap();
     let (pv5, pv8) = (&result["v_premises"]["PV5"], &result["v_premises"]["PV8"]);
     assert!(pv5.is_object() && pv8.is_object(), "the PV5 and PV8 entries (OC-1)");
     let plugin = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/client/opencode/opencode-plugin.js")).unwrap();
@@ -936,7 +931,7 @@ fn oc2_member_pv5_and_pv8_entries_decide_the_plugin() {
 #[test]
 fn oc2_path_pv6_and_probe_entries_are_in_the_record() {
     // OpenCode 2 design acceptance item 8: the PV6 entry and the three probe entries of V§11
-    let result: Value = serde_json::from_str(&fx("opencode-v2/result.json")).unwrap();
+    let result: Value = serde_json::from_str(&fx("opencode/result.json")).unwrap();
     let v = &result["v_premises"];
     for id in ["PV6", "probe-config-dir", "probe-server-socket", "probe-inline-paths"] {
         let e = &v[id];

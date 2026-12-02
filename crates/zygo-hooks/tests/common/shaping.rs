@@ -88,6 +88,13 @@ pub fn v2_shell_after(command: &str, text: &str) -> Value {
     })
 }
 
+/// The V2 plugin's `execute.after` payload of the recorded `shell` call (`fixtures/opencode/plugin-hooks.json`).
+pub fn recorded_shell_after() -> Value {
+    let h = template("fixtures/opencode/plugin-hooks.json");
+    let e = &h["tool.execute.after"]["first"]["event"];
+    v2_shell_after(e["input"]["command"].as_str().unwrap(), e["result"]["output"]["output"].as_str().unwrap())
+}
+
 /// A `PostToolUse` or `PostToolUseFailure` hook input in the shape of the case's `agent`,
 /// built from the recorded fixture of that shape with the command and output fields replaced.
 pub fn hook_input(c: &Case) -> Value {
@@ -96,14 +103,8 @@ pub fn hook_input(c: &Case) -> Value {
     let stdout = String::from_utf8_lossy(&c.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&c.stderr).into_owned();
     if c.meta["agent"] == "opencode" {
-        let mut v = template("fixtures/opencode/plugin-hooks/tool.execute.after-bash.json");
-        let text = json!(format!("{stdout}{stderr}"));
+        let mut v = v2_shell_after(command.as_str().unwrap(), &format!("{stdout}{stderr}"));
         v["input"]["callID"] = id;
-        v["input"]["args"]["command"] = command.clone();
-        v["output"]["title"] = command;
-        v["output"]["output"] = text.clone();
-        v["output"]["metadata"]["output"] = text;
-        v["output"]["metadata"]["exit"] = c.meta["exit"].clone();
         return v;
     }
     let mut v = if c.meta["event"] == "PostToolUseFailure" {

@@ -567,14 +567,12 @@ fn session_start_opencode_event_subagent_prints_mechanics_only() {
     ws_state(&paths, Phase::Up, std::collections::BTreeMap::from([(WS_KEY.to_string(), m)]));
     let mechanics = zygo_hooks::session_start::mechanics_with_overrides(&sd, &v);
     let note = zygo_hooks::workspace::note(&rn).unwrap();
-    let mut req: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json"),
-        )
-        .unwrap(),
+    let hooks: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks.json")).unwrap(),
     )
     .unwrap();
-    req["input"]["modelID"] = serde_json::json!("read");
+    let e = &hooks["session.context (child session)"]["first"];
+    let req = serde_json::json!({"input": {"sessionID": e["sessionID"], "agent": e["agent"], "model": {"providerID": e["model"]["providerID"], "id": "read"}}, "output": {}});
     let view_before = std::fs::read(sd.view_json()).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     common::scratch_home(&mut cmd, h.path());

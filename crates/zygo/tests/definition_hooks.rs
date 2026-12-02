@@ -767,9 +767,24 @@ mod unix {
         std::fs::read_to_string(p).unwrap().replace("\"/repo", &format!("\"{}", fx.app.display())).into_bytes()
     }
 
-    /// The recorded OpenCode plugin payload `file` (`{input, output}`, as the plugin sends it).
-    fn oc(file: &str) -> Vec<u8> {
-        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks").join(file)).unwrap()
+    /// The V2 plugin payload (`opencode-plugin.js`, V§6.4.5-V§6.4.7) of the recorded event `key` of `fixtures/opencode/plugin-hooks.json`.
+    fn oc(key: &str) -> Vec<u8> {
+        let h: Value =
+            serde_json::from_slice(&std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks.json")).unwrap())
+                .unwrap();
+        let f = &h[key]["first"];
+        let e = &f["event"];
+        let v = match key {
+            "tool.execute.before" => {
+                json!({"input": {"tool": e["tool"], "sessionID": e["sessionID"], "callID": e["id"], "agent": e["agent"]}, "output": {"args": e["input"]}})
+            }
+            "tool.execute.after" => {
+                json!({"input": {"tool": e["tool"], "sessionID": e["sessionID"], "callID": e["id"], "agent": e["agent"], "args": e["input"], "status": e["status"]}, "output": {"output": e["result"]["output"]["output"]}})
+            }
+            "session.context" => json!({"input": {"sessionID": f["sessionID"], "agent": f["agent"], "model": f["model"]}, "output": {}}),
+            _ => json!({"input": {"sessionID": f["sessionID"]}, "output": {}}),
+        };
+        v.to_string().into_bytes()
     }
 
     /// `PreToolUse-Bash-sub.json` as a call of MCP tool `tool` with `input` (as `work_hook.rs:52-54`).
@@ -890,21 +905,21 @@ mod unix {
         .collect()
     }
 
-    /// The `zygo hook` calls of the OpenCode plugin of a member (`opencode-plugin.js:23`, `:45-194`), with the
-    /// `session {sessionID}` call (`:86`) and the `task` branch's `pre-tool {tool_name: "Agent"}` (`:159`; review F6).
+    /// The `zygo hook` calls of the V2 OpenCode plugin of a member (`opencode-plugin.js`), with the payloads of the
+    /// recorded 2.x events, the `session {sessionID}` call and the `subagent` branch's `pre-tool {tool_name: "Agent"}`.
     fn oc_member() -> Vec<Row> {
         let s = |v: Value| v.to_string().into_bytes();
         vec![
-            ("", "hook guard --agent opencode", oc("tool.execute.before-bash.json")),
-            ("", "hook trim --agent opencode", oc("tool.execute.after-bash.json")),
-            ("", "hook work --agent opencode", oc("tool.execute.after-bash.json")),
-            ("", "hook session-start --agent opencode", oc("experimental.chat.system.transform.json")),
-            ("", "hook session-start --agent opencode --event subagent", oc("experimental.chat.system.transform.json")),
-            ("", "hook pre-compact --agent opencode", oc("experimental.session.compacting.json")),
+            ("", "hook guard --agent opencode", oc("tool.execute.before")),
+            ("", "hook trim --agent opencode", oc("tool.execute.after")),
+            ("", "hook work --agent opencode", oc("tool.execute.after")),
+            ("", "hook session-start --agent opencode", oc("session.context")),
+            ("", "hook session-start --agent opencode --event subagent", oc("session.context")),
+            ("", "hook pre-compact --agent opencode", oc("session.compaction")),
             ("", "hook workspace --agent opencode --event session", s(json!({}))),
             (" < {sessionID}", "hook workspace --agent opencode --event session", s(json!({"sessionID": OC_SID}))),
             ("", "hook workspace --agent opencode --event prompt", s(json!({"sessionID": OC_SID}))),
-            ("", "hook workspace --agent opencode --event pre-tool", s(json!({"sessionID": OC_SID, "tool_name": "bash"}))),
+            ("", "hook workspace --agent opencode --event pre-tool", s(json!({"sessionID": OC_SID, "tool_name": "shell"}))),
             (" < Agent", "hook workspace --agent opencode --event pre-tool", s(json!({"sessionID": OC_SID, "tool_name": "Agent"}))),
             ("", "hook workspace --agent opencode --event tool-end", s(json!({"sessionID": OC_SID}))),
             ("", "hook workspace --agent opencode --event stop", s(json!({"sessionID": OC_SID}))),

@@ -1,11 +1,11 @@
 // Probe plugin for OpenCode 2.x (V2 plugin API, directory form). It appends one JSON line per hook
 // call and per event to $N2_OC_LOG/calls.jsonl. Markers in the tool input or the prompt select what
-// a hook changes, so one plugin serves every part of run-opencode-v2.sh.
+// a hook changes, so one plugin serves every part of run-opencode.sh.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { Plugin } from "@opencode/plugin";
 
-// The plugin id; run-opencode-v2.sh makes copies with other ids (a `sed` of this line). Each log line names it.
+// The plugin id; run-opencode.sh makes copies with other ids (a `sed` of this line). Each log line names it.
 const id = "zygo-probe";
 const dir = process.env.N2_OC_LOG;
 const copy = (v) => {

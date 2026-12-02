@@ -179,7 +179,7 @@ fn shape_off_claude_code_bash_fixtures_match_goldens() {
 
 #[test]
 fn shape_off_opencode_after_bash_matches_golden() {
-    let input = std::fs::read(shaping::repo().join("fixtures/opencode/plugin-hooks/tool.execute.after-bash.json")).unwrap();
+    let input = serde_json::to_vec(&shaping::recorded_shell_after()).unwrap();
     let p = check("opencode/tool.execute.after-bash", &run_off("opencode".parse::<Agent>().unwrap(), &input));
     assert!(p.is_empty(), "{}", p.join("\n"));
 }

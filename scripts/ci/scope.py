@@ -125,12 +125,11 @@ OUTSIDE_READS = (
     # src/cmd/loadout.rs (zygo): `help_words_changed("claude-code/help.txt")`. src/prompt.rs (zygo-hooks):
     # hooks/UserPromptSubmit-main.json.
     ("fixtures/claude-code", ("zygo", "zygo-hooks")),
-    # src/cmd/loadout.rs (zygo): `help_words_changed("opencode/help.txt")`.
-    ("fixtures/opencode", ("zygo",)),
+    # src/cmd/loadout.rs (zygo): `help_words_changed("opencode/help/opencode.txt")`.
     # src/client/opencode/mod.rs (zygo-launch, a `#[cfg(test)]` unit test): result.json (PV7 paths). Its tests also
     # read result.json and the evidence files that the record names in v-premises/ (tests/premise.rs); the paths come
     # from the record at run time, so the entry is the folder.
-    ("fixtures/opencode-v2", ("zygo-launch",)),
+    ("fixtures/opencode", ("zygo", "zygo-launch")),
     # src/shape/runner.rs (zygo-results): include_str! of three gotest captures.
     ("fixtures/shaping", ("zygo-results",)),
     # Files in a `tests/` folder that are part of the crate outside its tests:
@@ -177,7 +176,7 @@ ALONE_READS = (
     ("fixtures/claude-code/requests", ("zygo-proxy",)),
     ("fixtures/claude-code/sse", ("zygo-proxy",)),
     ("fixtures/codex", ("zygo-proxy",)),
-    ("fixtures/opencode", ("zygo-hooks", "zygo-launch", "zygo-workspace")),
+    ("fixtures/opencode", ("zygo-core", "zygo-hooks", "zygo-workspace")),
     ("fixtures/shaping", ("zygo-hooks",)),
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
