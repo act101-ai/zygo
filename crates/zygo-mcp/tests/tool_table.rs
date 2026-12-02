@@ -57,6 +57,7 @@ fn tooltable_rows_are_in_the_contract_order() {
             &["compact"][..],
             &["result_view", "result_search", "result_tree"][..],
             &["work_begin", "work_verdict"][..],
+            &["plan_status"][..],
             &["workspace_down"][..],
             &["mail_send", "mail_read", "mail_list"][..],
         ]

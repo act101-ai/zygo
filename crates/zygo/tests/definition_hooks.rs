@@ -1427,6 +1427,7 @@ mod unix {
             "result_view" | "result_tree" => json!({"id": id}),
             "result_search" => json!({"id": id, "pattern": "beta"}),
             "mail_send" => json!({"to": KEY, "subject": "s", "body": "b"}),
+            "plan_status" => json!({"text": "review round 1 of SL-12"}),
             _ => json!({}),
         }
     }
@@ -1475,6 +1476,7 @@ mod unix {
                         "result_view" => assert_eq!((text.as_str(), is_error), (RESULT.trim_end(), false), "{t}"),
                         "result_search" | "result_tree" => assert!(!is_error && !text.is_empty(), "{t}: {text}"),
                         "mail_send" => assert!(!is_error && text.contains("\"sent\":[{"), "{t}: {text}"),
+                        "plan_status" => assert_eq!((text.as_str(), is_error), ("noted", false), "{t}"),
                         // `zygo down -- <name>` ran in a child and reached its tmux check (`zygo-workspace/src/down.rs:377`):
                         // `bin/tmux` fails every call, so nothing stops.
                         "workspace_down" => assert!(is_error && text.starts_with("zygo: cannot read the tmux version: "), "{t}: {text}"),
@@ -1486,7 +1488,7 @@ mod unix {
             out
         });
         assert_eq!(ran.len(), 6);
-        assert_eq!(ran[0].1, "compact,result_view,result_search,result_tree,work_begin,work_verdict");
+        assert_eq!(ran[0].1, "compact,result_view,result_search,result_tree,work_begin,work_verdict,plan_status");
         for i in [2, 4] {
             for t in ["mail_send", "mail_read", "mail_list", "workspace_down"] {
                 assert!(ran[i].1.split(',').any(|n| n == t), "{}: {}", ran[i].0, ran[i].1);

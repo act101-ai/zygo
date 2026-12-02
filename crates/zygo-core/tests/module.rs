@@ -150,7 +150,7 @@ fn module_declarations_match_rule_4() {
             ],
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
-        ("work_units", &["work_begin", "work_verdict"], &["work"], &["units"]),
+        ("work_units", &["work_begin", "work_verdict", "plan_status"], &["work"], &["units"]),
         ("compact_tool", &["compact"], &[], &["compact-tool"]),
         ("workspace_tool", &["workspace_down"], &[], &[]),
         ("mail", &["mail_send", "mail_read", "mail_list"], &[], &["mail"]),
@@ -188,7 +188,7 @@ fn module_gates_match_rule_4() {
     for t in ["result_view", "result_search", "result_tree"] {
         assert_gate(t, gate("results", "tool", t), true, &[SessionDir], Listed::WhenActive);
     }
-    for t in ["work_begin", "work_verdict"] {
+    for t in ["work_begin", "work_verdict", "plan_status"] {
         assert_gate(t, gate("work_units", "tool", t), true, &[SessionDir], Listed::WhenActive);
     }
     assert_gate("workspace_down", gate("workspace_tool", "tool", "workspace_down"), true, &[SessionDir, View, PaneMember], Listed::WhenActive);
@@ -229,10 +229,14 @@ fn module_hook_stdin_and_deadlines_match_rule_4() {
 
 #[test]
 fn module_tool_constants_name_their_declarations() {
-    assert_eq!([tools::COMPACT, tools::WORK_BEGIN, tools::WORK_VERDICT], ["compact", "work_begin", "work_verdict"]);
+    assert_eq!(
+        [tools::COMPACT, tools::WORK_BEGIN, tools::WORK_VERDICT, tools::PLAN_STATUS],
+        ["compact", "work_begin", "work_verdict", "plan_status"]
+    );
     assert!(owner(Contribution::Tool, tools::COMPACT) == Some(m("compact_tool")));
     assert!(owner(Contribution::Tool, tools::WORK_BEGIN) == Some(m("work_units")));
     assert!(owner(Contribution::Tool, tools::WORK_VERDICT) == Some(m("work_units")));
+    assert!(owner(Contribution::Tool, tools::PLAN_STATUS) == Some(m("work_units")));
 }
 
 #[test]
@@ -248,6 +252,7 @@ fn module_order_tools_holds_each_declared_tool_once() {
             "result_tree",
             "work_begin",
             "work_verdict",
+            "plan_status",
             "workspace_down",
             "mail_send",
             "mail_read",
@@ -272,6 +277,7 @@ fn module_declared_and_owner() {
             "result_tree",
             "work_begin",
             "work_verdict",
+            "plan_status",
             "compact",
             "workspace_down",
             "mail_send",

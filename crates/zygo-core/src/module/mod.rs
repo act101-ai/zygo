@@ -529,6 +529,8 @@ pub mod tools {
     pub const WORK_BEGIN: &str = "work_begin";
     /// The second tool of the `work_units` module.
     pub const WORK_VERDICT: &str = "work_verdict";
+    /// The third tool of the `work_units` module (SL-D11); FM-26 moves it to `plan`.
+    pub const PLAN_STATUS: &str = "plan_status";
 }
 
 /// Declares `enum Contribution` and the private `KINDS` from one list, so `KINDS` holds each kind once and a kind

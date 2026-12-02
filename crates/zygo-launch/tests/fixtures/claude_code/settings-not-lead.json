@@ -64,6 +64,15 @@
             "command": "<ZYGO> hook work --event verdict"
           }
         ]
+      },
+      {
+        "matcher": "mcp__zygo__plan_status",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook work --event status"
+          }
+        ]
       }
     ],
     "PostToolUse": [

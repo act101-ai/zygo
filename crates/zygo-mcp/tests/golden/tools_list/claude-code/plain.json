@@ -185,6 +185,28 @@
           "verdict"
         ]
       }
+    },
+    {
+      "name": "plan_status",
+      "description": "Lead only. When you run a work graph, report one short sentence for the user's status line after each change of state: what is in work and what you wait for. zygo reads the row counts from the graph itself.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          },
+          "round": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

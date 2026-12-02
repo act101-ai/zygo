@@ -218,7 +218,7 @@
         "A-9": {
           "tier": "extra",
           "grade": "partial",
-          "value": 0.8571428571428571,
+          "value": 0.875,
           "url": "https://code.claude.com/docs/en/statusline",
           "missing": [
             {
@@ -295,16 +295,16 @@
           "partial": 2,
           "none": 0,
           "na": 0,
-          "met": 12,
-          "applicable": 15
+          "met": 13,
+          "applicable": 16
         },
         "total": {
           "full": 21,
           "partial": 5,
           "none": 0,
           "na": 0,
-          "met": 71,
-          "applicable": 78
+          "met": 72,
+          "applicable": 79
         },
         "bar": {
           "verdict": "meets bar",
@@ -319,7 +319,7 @@
         "total": 94,
         "core": 96,
         "standard": 95,
-        "extra": 83
+        "extra": 84
       }
     },
     {
@@ -716,16 +716,16 @@
           "partial": 1,
           "none": 1,
           "na": 0,
-          "met": 10,
-          "applicable": 14
+          "met": 11,
+          "applicable": 15
         },
         "total": {
           "full": 16,
           "partial": 9,
           "none": 1,
           "na": 0,
-          "met": 57,
-          "applicable": 76
+          "met": 58,
+          "applicable": 77
         },
         "bar": {
           "verdict": "meets bar",

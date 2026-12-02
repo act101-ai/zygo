@@ -282,6 +282,11 @@ status = "met"
 evidence = ["test:crates/zygo/src/cmd/status.rs::runtime_line_follows_the_session_line", "test:crates/zygo/src/cmd/status.rs::runtime_line_of_a_member_uses_first_started_at", "test:crates/zygo/src/cmd/status.rs::runtime_line_absent_outside_a_session_or_with_no_start"]
 
 [[grade]]
+criterion = "A-9.11"
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
+
+[[grade]]
 criterion = "A-10.1"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/launcher.rs::denylist_removes_provider_and_routing_names", "test:crates/zygo-launch/tests/launcher.rs::denylist_folds_case_with_windows_rules", "test:crates/zygo-launch/tests/opencode.rs::launch_sets_the_opencode_environment"]

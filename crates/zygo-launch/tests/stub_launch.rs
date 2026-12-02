@@ -496,7 +496,8 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
         s["hooks"],
         json!({
             "PreToolUse": [h(Some("Edit|Write|NotebookEdit"), "role-guard"), h(Some("Edit|Write|NotebookEdit|Read|Bash"), "guard"),
-                           h(Some("mcp__zygo__work_begin"), "work --event begin"), h(Some("mcp__zygo__work_verdict"), "work --event verdict")],
+                           h(Some("mcp__zygo__work_begin"), "work --event begin"), h(Some("mcp__zygo__work_verdict"), "work --event verdict"),
+                           h(Some("mcp__zygo__plan_status"), "work --event status")],
             "PostToolUse": [h(Some("Bash|Read|Grep|Glob|WebFetch"), "trim"), h(Some("*"), "work")],
             "PostToolUseFailure": [h(Some("*"), "work")],
             "SubagentStop": [h(None, "work")],
@@ -548,6 +549,7 @@ fn every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell() {
         "guard",
         "work --event begin",
         "work --event verdict",
+        "work --event status",
         "trim",
         "work",
         "session-start",
