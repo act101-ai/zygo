@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Output;
 #[cfg(unix)]
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use zygo::cmd::doctor::{definition_lines, report, DoctorCheck, DoctorCtx, Env, Probe, DOCTOR_CHECKS};
 use zygo_config::keys::MemStore;
@@ -14,7 +14,10 @@ use zygo_core::module::{declared, gate_of, order, Contribution, HostCtx, Toggles
 use zygo_core::paths::Paths;
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::Agent;
+use zygo_mail_sync::identity::Stop;
+use zygo_mail_sync::state::{save, State, SyncPaths};
 use zygo_workspace::mux::MuxError;
+use zygo_workspace::state::Store;
 
 /// The command of `zygo doctor` in a temporary home whose `config.toml` holds `config`, with an empty `PATH` directory
 /// (no probe finds a program, and no `git`).
@@ -35,6 +38,7 @@ fn doctor_cmd(d: &Path, config: &str) -> Command {
         .env_remove("ZYGO_AGENT")
         .env_remove("ZYGO_WORKSPACE")
         .env_remove("XDG_CACHE_HOME")
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .current_dir(d)
         .stdin(Stdio::null());
     cmd
@@ -233,6 +237,43 @@ fn doctortable_mail_twin_lines_end_with_the_update_line() {
     update_json(&p.cache_dir);
     assert_eq!((row("mail-twin").lines)(&with), [update_line()]);
     assert_eq!((row("mail-twin").lines)(&without), [update_line()]);
+}
+
+#[test] // D57 (b): with a twin state and a pending update, the twin line comes first and the update line is last
+fn doctortable_mail_twin_gives_the_twin_line_then_the_update_line() {
+    const ID: &str = "0123456789abcdef";
+    let d = TempDir::new().unwrap();
+    let p = paths(&d.path().join("home"));
+    let cwd = d.path().join("here");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let m = merged_in(&p);
+    Store::open(&p, ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.name = "app".into();
+            w.tmux_session = "zygo-app".into();
+            Ok(())
+        })
+        .unwrap();
+    let sp = SyncPaths::new(&p, ID).unwrap();
+    save(&sp, &State { last_error: Some(Stop::Twin.check_name().into()), ..Default::default() }).unwrap();
+    update_json(&p.cache_dir);
+    let secrets = MemStore::new();
+    let ws = |n: &str| (n == "ZYGO_WORKSPACE").then(|| OsString::from(ID));
+    let env = stub_env(&p, &secrets, &ws);
+    let ctx = DoctorCtx { env: &env, merged: &m, cwd: Some(cwd), git: &NoGit };
+    assert_eq!((row("mail-twin").lines)(&ctx), [Stop::Twin.line(), update_line()]);
+}
+
+#[test] // FM§6.9: `report` gives the rows with `in_report` only; the update line of `mail-twin` is not in it
+fn doctortable_report_gives_no_line_of_a_row_out_of_the_report() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let m = merged(&p, "");
+    update_json(&p.cache_dir);
+    let secrets = MemStore::new();
+    let env = stub_env(&p, &secrets, &no_env);
+    let l = report(&env, &m);
+    assert!(!l.iter().any(|x| x.starts_with("update:")), "{l:?}");
 }
 
 /// The merged config of an empty `config.toml` of `p`.
