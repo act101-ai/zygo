@@ -15,3 +15,4 @@ Plan: `SL-4-plan.md` (steps 0-10, 2.F only on the outcome "false", RP1-RP3), wit
 ## Test logic edits
 
 - literals crates/zygo-hooks/tests/statusline_data.rs: +"" x1, +"0" x1, +"1" x1, +"2" x1, +"3" x1, +"4" x2, +"ZYGO_TEST_LINE2" x1, +"ZYGO_TEST_LINE2_EVERY" x1, +"plan x" x4, +"x" x1, +"{bad}" x2, +0 x2, +4 x1, +6 x1 — SL-4 seam test ps2_seam_gives_content_on_each_nth_run (SL§11 SL-PS2, D67 a)
+- fixture fixtures/claude-code/hud/p-hud-1-sl-ps2.json — SL-PS2 live record (SL§11; D67 e)
