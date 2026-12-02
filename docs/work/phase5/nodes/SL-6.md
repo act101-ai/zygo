@@ -52,3 +52,17 @@ Golden check: `git diff --exit-code 11f3ae46c892196e2c07fdc01e55a585c4a01027 -- 
 Format: `cargo fmt --all --check` → exit 1 (the import order of `statusline_settings.rs`, one `json!` line of `statusline_render.rs`); both lines were fixed by hand, as the check printed them (no literal changed). `cargo fmt --all` was not run.
 
 Test-edit check: `sh scripts/check-test-edits.sh 11f3ae46c892196e2c07fdc01e55a585c4a01027 docs/work/phase5/nodes/SL-6.md` → exit 0, `check-test-edits: ok (393 units)`, 8.8 s wall. One run.
+
+Review round 1 (no High or Medium; L1, L2, L3, L4, L6 fixed in `8135b7a3`):
+
+| Run | Command | Counts | Test time | Wall time | Longest single test |
+|---|---|---|---|---|---|
+| C2 | `$E cargo test --locked -p zygo-config --test config_layers -- slcolor_ slset_ layout_ statusline_and_update_defaults` | 12 passed (3 `slcolor_`) | 0.01 s | 5.5 s | at most 0.01 s |
+| C1 | `$E cargo test --locked -p zygo-core --test statusline_settings` | 17 passed (6 `slcolor_`) | 0.01 s | 1.3 s | at most 0.01 s |
+| C4 | `$E cargo test --locked -p zygo-hooks --test statusline_render` | 61 passed (6 `slcolor_`) | 0.16 s | 8.1 s | at most 0.16 s |
+| C5 | `$E cargo test --locked -p zygo-hooks --lib statusline::render` | 7 passed (1 `slcolor_`) | 0.00 s | 1.4 s | below 0.01 s |
+| L4 | `$E cargo test --locked -p zygo --lib slcolor_` | 1 passed | 0.00 s | 8.9 s | below 0.01 s |
+
+Each command ran one time and passed; no rerun. `cargo fmt --all --check` → exit 0.
+
+Test-edit check, run 1: exit 1; the `config_layers.rs` entry missed the literals of the two new rows (L1, L2). The printed line was copied as the entry (`0e5aa53f`). Run 2: exit 0, `check-test-edits: ok (393 units)`, 4.4 s wall.
