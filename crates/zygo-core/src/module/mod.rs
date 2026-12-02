@@ -290,21 +290,21 @@ pub struct ModuleSpec {
     /// The gate of the whole module (HC§6.3).
     pub gate: Gate,
     /// The MCP tools.
-    pub tools: &'static [Decl],
+    pub tools: &'static [ToolDecl],
     /// The hooks.
     pub hooks: &'static [HookDecl],
     /// The setting verbs.
-    pub verbs: &'static [Decl],
+    pub verbs: &'static [VerbDecl],
     /// The status line segments.
     pub segments: &'static [Decl],
     /// The sentences of the session text.
-    pub sentences: &'static [Decl],
+    pub sentences: &'static [SentenceDecl],
     /// The `zygo doctor` checks.
     pub doctor_checks: &'static [Decl],
     /// The config checks.
     pub config_checks: &'static [Decl],
     /// The guards.
-    pub guards: &'static [Decl],
+    pub guards: &'static [GuardDecl],
     /// The usage metrics.
     pub metrics: &'static [MetricDecl],
 }
@@ -325,7 +325,75 @@ pub struct HookDecl {
     pub reads_stdin: bool,
     /// The bound of the hook's run; `None`: no bound.
     pub deadline: Option<Duration>,
+    /// The id of the capability that grades the client support of the hook (FM§6.14).
+    pub capability: &'static str,
 }
+
+/// One declared MCP tool (FM§6.2).
+#[derive(Debug, Clone, Copy)]
+pub struct ToolDecl {
+    pub name: &'static str,
+    pub gate: Gate,
+    /// The tool-bound hook call (FM§6.6); `None`: no hook runs before the tool.
+    pub before: Option<HookCall>,
+    /// The criterion id that grades the listing of the tool (FM§6.14).
+    pub listed: &'static str,
+}
+
+/// A hook and the event that it gets, called before a tool (FM§6.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HookCall {
+    pub hook: &'static str,
+    pub event: &'static str,
+}
+
+/// One declared setting verb (FM§6.7). The gate does not apply to a verb (HC§6.3).
+#[derive(Debug, Clone, Copy)]
+pub struct VerbDecl {
+    pub name: &'static str,
+    pub gate: Gate,
+    /// The id of the capability that grades the client support of the verb (FM§6.14).
+    pub capability: &'static str,
+}
+
+/// One declared sentence of the session text (FM§6.8).
+#[derive(Debug, Clone, Copy)]
+pub struct SentenceDecl {
+    pub name: &'static str,
+    pub gate: Gate,
+    /// The id of the capability that grades the client support of the sentence (FM§6.14).
+    pub capability: &'static str,
+}
+
+/// One declared guard (FM§6.10).
+#[derive(Debug, Clone, Copy)]
+pub struct GuardDecl {
+    pub name: &'static str,
+    pub gate: Gate,
+    /// The id of the capability that grades the client support of the guard (FM§6.14).
+    pub capability: &'static str,
+}
+
+/// A declaration with a name and a gate, of any kind but a metric.
+trait Declared {
+    fn name(&self) -> &'static str;
+    fn gate(&self) -> &Gate;
+}
+
+macro_rules! declared_types {
+    ($($t:ty),+ $(,)?) => {
+        $(impl Declared for $t {
+            fn name(&self) -> &'static str {
+                self.name
+            }
+            fn gate(&self) -> &Gate {
+                &self.gate
+            }
+        })+
+    };
+}
+
+declared_types! { Decl, ToolDecl, HookDecl, VerbDecl, SentenceDecl, GuardDecl }
 
 /// One declared usage metric (HC§6.2).
 #[derive(Debug, Clone, Copy)]
@@ -492,26 +560,20 @@ const _: () = {
 
 /// The names that `spec` declares of `kind`, in declaration order.
 fn names(spec: &ModuleSpec, kind: Contribution) -> Vec<&'static str> {
-    let decls = |d: &[Decl]| d.iter().map(|d| d.name).collect();
     match kind {
-        Contribution::Tool => decls(spec.tools),
-        Contribution::Hook => spec.hooks.iter().map(|h| h.name).collect(),
-        Contribution::Verb => decls(spec.verbs),
-        Contribution::Segment => decls(spec.segments),
-        Contribution::Sentence => decls(spec.sentences),
-        Contribution::DoctorCheck => decls(spec.doctor_checks),
-        Contribution::ConfigCheck => decls(spec.config_checks),
-        Contribution::Guard => decls(spec.guards),
         Contribution::Metric => spec.metrics.iter().map(|m| m.name).collect(),
+        _ => gates(spec, kind).into_iter().map(|(n, _)| n).collect(),
     }
 }
 
 /// The name and the gate of each declaration of `kind` in `spec`, in declaration order. A metric has no gate.
-fn gates(spec: &ModuleSpec, kind: Contribution) -> Vec<(&'static str, &Gate)> {
-    let decls = |d: &'static [Decl]| d.iter().map(|d| (d.name, &d.gate)).collect();
+fn gates(spec: &ModuleSpec, kind: Contribution) -> Vec<(&'static str, &'static Gate)> {
+    fn decls<D: Declared>(d: &'static [D]) -> Vec<(&'static str, &'static Gate)> {
+        d.iter().map(|d| (d.name(), d.gate())).collect()
+    }
     match kind {
         Contribution::Tool => decls(spec.tools),
-        Contribution::Hook => spec.hooks.iter().map(|h| (h.name, &h.gate)).collect(),
+        Contribution::Hook => decls(spec.hooks),
         Contribution::Verb => decls(spec.verbs),
         Contribution::Segment => decls(spec.segments),
         Contribution::Sentence => decls(spec.sentences),
@@ -532,6 +594,17 @@ pub fn owner(kind: Contribution, name: &str) -> Option<Module> {
     Module::ALL.into_iter().find(|m| names(m.spec(), kind).contains(&name))
 }
 
+/// The module of `Module::ALL` that declares `name` of `kind`, and the gate of that declaration. `None` for a metric
+/// (it has no gate) and for a name that is not declared.
+pub fn gate_of(kind: Contribution, name: &str) -> Option<(Module, &'static Gate)> {
+    Module::ALL.into_iter().find_map(|m| gates(m.spec(), kind).into_iter().find(|(n, _)| *n == name).map(|(_, g)| (m, g)))
+}
+
+/// The declaration of the tool `name` in `Module::ALL`.
+pub fn tool_decl(name: &str) -> Option<&'static ToolDecl> {
+    Module::ALL.iter().flat_map(|m| m.spec().tools).find(|t| t.name == name)
+}
+
 /// Each value of `items` that occurs more than one time, in first-seen order, with its count.
 fn repeats<'a>(items: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, usize)> {
     let mut seen: Vec<(&str, usize)> = Vec::new();
@@ -546,7 +619,9 @@ fn repeats<'a>(items: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, usize)
 
 /// The breaches of HC§6.2 rule 5 in `specs`, each text with its kind and its name: a name declared more than one time
 /// in one kind; a module id or a toggle key of more than one module; an `also` entry that is not an id of `specs` or
-/// is the module itself. One name in two kinds is not a fault.
+/// is the module itself. One name in two kinds is not a fault. Also: a tool `before` whose hook is not a hook of
+/// `specs` (FM§6.2, acceptance item 3), and a doctor check or a config check with `clients` that is not `All` or with a
+/// need (FM§6.9, acceptance item 23).
 pub fn spec_faults(specs: &[&ModuleSpec]) -> Vec<String> {
     let mut faults = Vec::new();
     for kind in KINDS {
@@ -581,6 +656,29 @@ pub fn spec_faults(specs: &[&ModuleSpec]) -> Vec<String> {
         for kind in KINDS {
             for (name, gate) in gates(s, kind) {
                 also(&mut faults, &format!("{} {name} of module {}", kind.word(), s.id), s.id, gate);
+            }
+        }
+    }
+    let hooks: Vec<&str> = specs.iter().flat_map(|s| s.hooks.iter().map(|h| h.name)).collect();
+    for s in specs {
+        for t in s.tools {
+            if let Some(c) = t.before {
+                if !hooks.contains(&c.hook) {
+                    faults.push(format!("tool {} of module {}: before {} is not a declared hook", t.name, s.id, c.hook));
+                }
+            }
+        }
+    }
+    for s in specs {
+        for kind in [Contribution::DoctorCheck, Contribution::ConfigCheck] {
+            for (name, gate) in gates(s, kind) {
+                let what = format!("{} {name} of module {}", kind.word(), s.id);
+                if !matches!(gate.clients, Clients::All) {
+                    faults.push(format!("{what}: clients is not All"));
+                }
+                if !gate.needs.is_empty() {
+                    faults.push(format!("{what}: needs {:?} (a check has no need)", gate.needs));
+                }
             }
         }
     }
