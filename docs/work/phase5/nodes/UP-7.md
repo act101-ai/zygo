@@ -48,3 +48,15 @@ Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARG
 | Test-edit check: `sh scripts/check-test-edits.sh 1da29047217cfae551ff17974054b9e3d6616385 docs/work/phase5/nodes/UP-7.md` | exit 0, `check-test-edits: ok (395 units)` | 4.3 s | — |
 
 Test time of the node (red, green and revert runs, wall time): 2 min 49 s, most of it compile; run time of the tests below 2 s.
+
+Review round 1 (M1, L2-L6), each command one time:
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| Red of M1: `cargo test --locked -p zygo-launch --test update_check tick_all` (test written, no `tick_all` yet) | red: compile error E0432 (no `tick_all` in `update_check`) | 6.6 s | — |
+| `cargo test --locked -p zygo-launch --test update_check` | 17 passed (new: `tick_all_makes_the_client_gets_of_the_check`, `client_redirect_is_a_failure_and_is_not_followed`) | 2.2 s (compile 1.9 s) | 0.24 s (binary) |
+| C5 `cargo test --locked -p zygo-launch --lib -- update_check::tests` | 8 passed (new: `only_a_loopback_source_is_a_test_source`), 2 ignored (timing), 31 filtered out | 1.7 s (compile 1.6 s) | 0.00 s |
+| `cargo fmt --all --check`, run 1 | exit 1: the client builder chain in `update_check.rs` goes on one line after `let builder =`; fixed by hand | 1 s | — |
+| `cargo fmt --all --check`, run 2 (after the hand fix) | exit 0 | 1 s | — |
+| Test-edit check, run 1: `sh scripts/check-test-edits.sh 1da29047217cfae551ff17974054b9e3d6616385 docs/work/phase5/nodes/UP-7.md` | exit 1: new offence `literals crates/zygo-launch/src/update_check.rs` (the L3 unit test) and changed `literals crates/zygo-launch/tests/update_check.rs`; the printed lines copied as entries | 5.1 s | — |
+| Test-edit check, run 2 (same command) | exit 0, `check-test-edits: ok (395 units)` | 4.2 s | — |
