@@ -920,6 +920,60 @@ fn check_opencode_lead_edit_limit_and_interrupted_turn_are_met() {
     }
 }
 
+/// SL§6.9 "Conformance", SL§13 item 38: A-9.8 to A-9.10 follow A-9.7 with the texts of SL§6.9; each client has one
+/// grade of each with the status of SL§6.9; each `met` grade cites the surface tests below and each of its evidence
+/// items counts (K§6.2.3); the OpenCode `not-met` of A-9.10 has the reason of SL§6.9.
+#[test]
+fn check_status_plan_criteria_have_the_sl_6_9_texts_and_grades() {
+    const LINE2: &str = "test:crates/zygo-hooks/tests/statusline_render.rs::line2_";
+    const LAYOUT: &str = "test:crates/zygo-hooks/tests/statusline_render.rs::layout_";
+    const SLCOLOR: &str = "test:crates/zygo-hooks/tests/statusline_render.rs::slcolor_";
+    const WIRING: &str = "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec";
+    const PLANLINES: &str = "test:crates/zygo/tests/plan_cmd.rs::planlines_";
+    const OC2: &str = "test:crates/zygo/tests/plan_cmd.rs::oc2_planstatus_";
+    let (reg, grades) = listed_inputs();
+    let a9 = reg.capability.iter().find(|c| c.id == "A-9").expect("A-9");
+    let ids: Vec<&str> = a9.criterion.iter().map(|x| x.id.as_str()).collect();
+    let new = ["A-9.8", "A-9.9", "A-9.10"];
+    assert_eq!(ids.get(7..10), Some(&new[..]), "{ids:?}");
+    let texts = [
+        "The progress of the active plan (done and total rows, the running and the blocked rows) shows on the client's status surface, or in `zygo status` when the client has no surface.",
+        "The status sentence that the lead reports, and its age, show on the client's status surface, or in `zygo status` when the client has no surface.",
+        "The user's line 1 layout, icon set and colors apply to the client's status surface.",
+    ];
+    for (x, text) in a9.criterion[7..10].iter().zip(texts) {
+        assert_eq!(x.text, text, "{}", x.id);
+    }
+    let sub: Vec<GradeFile> = grades
+        .iter()
+        .map(|g| GradeFile { grade: g.grade.iter().filter(|e| new.contains(&e.criterion.as_str())).cloned().collect(), ..g.clone() })
+        .collect();
+    for g in &sub {
+        let got: Vec<&str> = g.grade.iter().map(|e| e.criterion.as_str()).collect();
+        assert_eq!(got, new, "client `{}`", g.client);
+    }
+    let met: [(&str, &str, &[&str]); 5] = [
+        ("claude-code", "A-9.8", &[LINE2, WIRING]),
+        ("claude-code", "A-9.9", &[LINE2, WIRING]),
+        ("claude-code", "A-9.10", &[LAYOUT, SLCOLOR, WIRING]),
+        ("opencode", "A-9.8", &[PLANLINES, OC2]),
+        ("opencode", "A-9.9", &[PLANLINES, OC2]),
+    ];
+    let resolved = resolve(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &sub);
+    for (client, id, cites) in met {
+        assert_eq!(grade_of(&sub, client, id).status, Status::Met, "{client}: {id}");
+        let r = resolved.get(client, id).unwrap_or_else(|| panic!("{client}: {id}"));
+        for c in cites {
+            assert!(r.evidence.iter().any(|e| e.text.starts_with(c)), "{client}: {id}: no {c}");
+        }
+        for e in &r.evidence {
+            assert!(e.result.is_ok(), "{client}: {id}: {}: {:?}", e.text, e.result);
+        }
+    }
+    let oc = grade_of(&sub, "opencode", "A-9.10");
+    assert_eq!((oc.status, oc.reason.as_deref()), (Status::NotMet, Some("zygo writes no status surface for OpenCode")));
+}
+
 /// The registry holds the rows of FM§6.14, texts byte for byte, and no capability of the table changes its tier (item 30).
 #[test]
 fn check_listed_registry_holds_the_fm_6_14_rows() {

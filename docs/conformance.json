@@ -218,7 +218,7 @@
         "A-9": {
           "tier": "extra",
           "grade": "partial",
-          "value": 0.875,
+          "value": 0.9090909090909091,
           "url": "https://code.claude.com/docs/en/statusline",
           "missing": [
             {
@@ -295,16 +295,16 @@
           "partial": 2,
           "none": 0,
           "na": 0,
-          "met": 13,
-          "applicable": 16
+          "met": 16,
+          "applicable": 19
         },
         "total": {
           "full": 21,
           "partial": 5,
           "none": 0,
           "na": 0,
-          "met": 72,
-          "applicable": 79
+          "met": 75,
+          "applicable": 82
         },
         "bar": {
           "verdict": "meets bar",
@@ -610,10 +610,16 @@
         },
         "A-9": {
           "tier": "extra",
-          "grade": "full",
-          "value": 1.0,
+          "grade": "partial",
+          "value": 0.9,
           "url": "https://opencode.ai/docs/cli/",
-          "missing": [],
+          "missing": [
+            {
+              "criterion": "A-9.10",
+              "text": "The user's line 1 layout, icon set and colors apply to the client's status surface.",
+              "reason": "zygo writes no status surface for OpenCode"
+            }
+          ],
           "na": [
             {
               "criterion": "A-9.6",
@@ -701,20 +707,20 @@
           "applicable": 42
         },
         "extra": {
-          "full": 3,
-          "partial": 1,
+          "full": 2,
+          "partial": 2,
           "none": 1,
           "na": 0,
-          "met": 11,
-          "applicable": 15
+          "met": 13,
+          "applicable": 18
         },
         "total": {
-          "full": 17,
-          "partial": 8,
+          "full": 16,
+          "partial": 9,
           "none": 1,
           "na": 0,
-          "met": 60,
-          "applicable": 77
+          "met": 62,
+          "applicable": 80
         },
         "bar": {
           "verdict": "meets bar",
@@ -726,10 +732,10 @@
         "release": "supported"
       },
       "score": {
-        "total": 86,
+        "total": 85,
         "core": 96,
         "standard": 79,
-        "extra": 66
+        "extra": 64
       }
     }
   ]
