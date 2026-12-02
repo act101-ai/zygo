@@ -13,6 +13,23 @@ Parent: 6545348feb28ca461eecc8cf4727b2051f6c21ec
 
 Plan: `OC-8-plan.md` (steps 0-11, three revert proofs), with D61 (a)-(y). The Parent is the merge base with `phase-5` at the start of execution (the plan named `377b7361`; `phase-5` moved to `6545348f`, the D61 commit, before the start). D61 (t), (u), (v) change plan items (c), (f), (h).
 
+- Deviation from the plan (D61 t): the walk of `subcommand` reads `COMMAND_BOOLEANS` (each root boolean is also in it; the item 9 test asserts the subset), so `--fork service` and `--thinking pair` are refused. `GLOBAL_BOOLEANS` stays as the table of the root help; no code reads it.
+- Deviation from the plan (D61 v): `place_auto` puts `--auto` first for each launch with no subcommand; the "after --" line is gone. `yolo_scan_stops_at_double_dash` changes; its signature stays `Option<Option<String>>` (the inner `None` is no longer given).
+- Deviation from the plan: R3 stopped after the `args` target (11 failures; `args_parity` and `args_spec` did not run). Two of the 11 were not in the plan list: `opencode_clusters_follow_the_yargs_rule` and `an_unlisted_opencode_flag_keeps_its_value` used `-y` as an unlisted letter; `-y`/`--yes` is a 2.x row, so they use `-z`. `opencode_rules` keeps its form; `--cors a b` moves to the removed list.
+- Deviation from the plan: `OC_REMOVED` became `OC_KEPT` (the Keep names of V§6.3.1): a help flag that the table does not name is also removed, so the probe needs the Keep set, not the Session and Remove set.
+- Deviation from the plan: the 1.x rows with a value that are not secrets (`--attach`, `--env`, `--dir`, `--cwd`, ...) are unlisted since D61 (f), so the AU30 filter keeps them with their value (`args_parity` `run --attach=u`, `member.rs` `run --attach http://h`). Backlog line.
+- `crates/zygo-launch/src/launcher.rs` is a fixture for the checker (`tests/toggle_sites.rs` includes it): one `fixture` entry. `docs/conformance.json` did not change (F7a wrote only `docs/conformance.md`).
+- Failing first: R1 `client_args` did not compile (`session_args_after` is not a slice). R2a `opencode` did not compile (`ARG_FLAGS`, `GLOBAL_BOOLEANS`, `COMMAND_BOOLEANS`, `NO_AUTO` private). R2b: `oc2_cli_tui_pick_reaches_the_child` (argv kept `-m zygo/code --agent plan`) and `oc2_cli_resume_token_for_tui_run_and_mini` (`--session=ses_1` before `mini`) failed. R2c: `oc2_cli_resume_goes_after_run_and_mini_else_first` failed (`0..1`, not `1..2`). R2d: `oc2_cli_session_args_at_follows_run_and_mini` failed (0, not 1).
+- Green, target level (D61 q): F1 `client_args` 12 passed (3 `oc2_cli`); F2 `opencode` filtered 28 passed (7 `oc2_cli`); F3 `stub_launch` filtered 7 passed (2 `oc2_cli`); F4 `session_args` 3 passed (1 `oc2_cli`), lib `client::opencode:: launcher::` 15 passed; F5 `args` 34, `args_parity` 2, `args_spec` 3 passed (2 `oc2_cli`); F6 the two `member.rs` tests passed; F7b `conformance` 135 passed, and `git diff --exit-code docs/conformance.md docs/conformance.json` is clean. Items: 9 `oc2_cli_flag_tables_follow_the_pinned_help`; 10 `oc2_cli_tui_pick_model_goes_into_the_inline_config`, `oc2_cli_tui_pick_agent_sets_default_agent`, `oc2_cli_run_and_mini_keep_the_pick_tokens`, `oc2_cli_tui_pick_reaches_the_child`; 11 `oc2_cli_yolo_places_auto_for_the_tui_and_run_only`; 12 `oc2_cli_events_off_is_false_for_each_1x_case`. Each target finished in 1.05 s or less.
+- F5 ran two times: the first run failed `every_short_flag_in_the_pinned_help_is_classified` (the new `opencode_options` gave the global rows once for each of the 27 files); the fix keeps one row for each name set (commit `6d0631e9`, no literal change).
+- Test-edit check: one run, exit 0 (387 units). `sh scripts/check-premises.sh`: exit 0.
+
+## Revert proofs
+
+1. The walk of `subcommand` with the 1.x root booleans (`-h`, `--help`, `-v`, `--version`, `--print-logs`) in place of `COMMAND_BOOLEANS` (D61 t moves the plan's proof from `GLOBAL_BOOLEANS` to the walk): `oc2_cli_root_booleans_do_not_hide_the_subcommand` FAILED, `left: None`, `right: Some((1, "run"))`. Restored.
+2. `build` without the `tui_pick` call: `oc2_cli_tui_pick_model_goes_into_the_inline_config` and `oc2_cli_tui_pick_agent_sets_default_agent` FAILED (`["--standalone", "-m", "zygo/code"]`, `["--standalone", "--agent", "plan"]`). Restored.
+3. The `--cors` row back to `(Variadic, Keep)`: `oc2_cli_flag_tables_follow_the_pinned_help` FAILED, `left: (Variadic, Keep)`, `right: (Required, Remove)`. Restored.
+
 ## Test logic edits
 
 - renamed crates/zygo-launch/tests/opencode.rs::session_args_follow_w4_and_the_pinned_help -> oc2_cli_flag_tables_follow_the_pinned_help — item 9 takes its place (node Acceptance); reads fixtures/opencode-v2/help/
