@@ -506,6 +506,8 @@ impl AgentAdapter for OpenCode {
         }
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
+        // `main_edit_denied` reads `config.main_role` and the view's quick edit reads `view.main_role`: one value.
+        debug_assert_eq!(ctx.view.main_role, ctx.config.main_role, "the view and the session config name one main_role");
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the running zygo binary"))?;
         ctx.session_dir.root.to_str().ok_or_else(|| anyhow!("cannot use the session directory path: it is not valid UTF-8"))?;
         let key = token_ref(&ctx.session_dir.token())?;

@@ -577,38 +577,49 @@ fn st4_verified_zygo_role_prompt_is_the_role_prompt() {
 #[test]
 fn lead_guard_and_default_agent_follow_main_role() {
     let fx = fx();
-    let with = |main: &str, eff: Option<&str>| {
+    // The view and the launch share main_role and the effective role. With `quick`, the view's client has lead quick
+    // edit (as `quick_on`); the third value is the session's quick edit.
+    let with = |main: &str, eff: Option<&str>, quick: bool| {
         let c = ctx(&fx, |c| {
             c.config.main_role = main.into();
             c.view.main_role = main.into();
             c.effective_role = eff.map(String::from);
+            c.view.effective_role = eff.map(String::from);
+            if quick {
+                c.view.agent = Agent::ALL.into_iter().find(|a| a.spec().lead_quick_edit).expect("a client with lead quick edit");
+            }
         });
-        built(&c)
+        let (spec, cfg) = built(&c);
+        (spec, cfg, c.view.lead_quick_edit())
     };
     let denied = |cfg: &Value| -> Vec<String> {
         ["build", "plan", "general", "explore"].into_iter().filter(|n| cfg["agents"][*n].get("permissions").is_some()).map(String::from).collect()
     };
-    // D39 (D-e): the main agent's deny follows the session's lead quick edit (V§6.2.2). The views here keep the
-    // effective role `lead`, so only `main_role = lead` can turn quick edit on.
-    let quick = |main: &str| ctx(&fx, |c| c.view.main_role = main.into()).view.lead_quick_edit();
-    let (_, cfg) = with("lead", Some("lead"));
-    assert_eq!(cfg["default_agent"], "build");
-    assert_eq!(cfg["agents"]["build"].get("permissions"), (!quick("lead")).then(deny).as_ref());
-    assert_eq!(denied(&cfg), if quick("lead") { vec![] } else { vec!["build".to_string()] });
-    let (_, cfg) = with("plan", Some("plan"));
-    assert_eq!(cfg["default_agent"], "plan");
-    assert_eq!(cfg["agents"]["plan"].get("permissions"), (!quick("plan")).then(deny).as_ref());
-    assert!(cfg["agents"]["build"].get("permissions").is_none());
-    let (spec, cfg) = with("code", Some("code"));
-    assert!(cfg.get("default_agent").is_none());
-    assert_eq!(cfg["agents"]["general"].get("permissions"), (!quick("code")).then(deny).as_ref());
-    assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role code".to_string()), "{:?}", spec.log);
-    let (spec, cfg) = with("design", Some("design"));
-    assert!(cfg.get("default_agent").is_none());
-    assert!(denied(&cfg).is_empty());
-    assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role design".to_string()), "{:?}", spec.log);
+    // D39 (D-e): the main agent's deny follows the session's lead quick edit (V§6.2.2); each case runs with the
+    // client's quick edit off and on.
+    for quick in [false, true] {
+        let (_, cfg, q) = with("lead", Some("lead"), quick);
+        assert_eq!(q, quick);
+        assert_eq!(cfg["default_agent"], "build");
+        assert_eq!(cfg["agents"]["build"].get("permissions"), (!q).then(deny).as_ref(), "{quick}");
+        assert_eq!(denied(&cfg), if q { vec![] } else { vec!["build".to_string()] }, "{quick}");
+        let (_, cfg, q) = with("plan", Some("plan"), quick);
+        assert_eq!(q, quick);
+        assert_eq!(cfg["default_agent"], "plan");
+        assert_eq!(cfg["agents"]["plan"].get("permissions"), (!q).then(deny).as_ref(), "{quick}");
+        assert!(cfg["agents"]["build"].get("permissions").is_none(), "{quick}");
+        let (spec, cfg, q) = with("code", Some("code"), quick);
+        assert_eq!(q, quick);
+        assert!(cfg.get("default_agent").is_none());
+        assert_eq!(cfg["agents"]["general"].get("permissions"), (!q).then(deny).as_ref(), "{quick}");
+        assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role code".to_string()), "{:?}", spec.log);
+        let (spec, cfg, _) = with("design", Some("design"), quick);
+        assert!(cfg.get("default_agent").is_none());
+        assert!(denied(&cfg).is_empty(), "{quick}");
+        assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role design".to_string()), "{:?}", spec.log);
+    }
     for eff in [Some("code"), None] {
-        let (_, cfg) = with("lead", eff);
+        let (_, cfg, _) = with("lead", eff, false);
         assert_eq!(cfg["default_agent"], "build");
         assert!(denied(&cfg).is_empty(), "{eff:?}");
     }
@@ -1036,10 +1047,18 @@ fn oc2_config_main_deny_follows_the_session_quick_edit() {
     let c = ctx(&fx, |_| {});
     let (_, cfg) = built(&c);
     assert_eq!(cfg["agents"]["build"].get("permissions"), (!c.view.lead_quick_edit()).then(deny).as_ref());
-    for eff in [Some("code"), None] {
-        let (_, cfg) = built(&ctx(&fx, |c| c.effective_role = eff.map(String::from)));
+    for (eff, quick) in [Some("code"), None].into_iter().flat_map(|e| [(e, false), (e, true)]) {
+        let c = ctx(&fx, |c| {
+            c.effective_role = eff.map(String::from);
+            c.view.effective_role = eff.map(String::from);
+            if quick {
+                c.view.agent = Agent::ALL.into_iter().find(|a| a.spec().lead_quick_edit).expect("a client with lead quick edit");
+            }
+        });
+        assert!(!c.view.lead_quick_edit(), "{eff:?} {quick}");
+        let (_, cfg) = built(&c);
         for n in ["build", "plan", "general", "explore"] {
-            assert!(cfg["agents"][n].get("permissions").is_none(), "{eff:?}: {n}");
+            assert!(cfg["agents"][n].get("permissions").is_none(), "{eff:?} {quick}: {n}");
         }
     }
 }
@@ -2173,8 +2192,9 @@ fn preflight_names_the_file_and_key() {
     assert_eq!(oc().preflight(&c), Err(Preflight { file: f2.root.join("custom/oc.json"), key: "model".into() }));
 }
 
-/// H1, V§6.2.1: the user's own disabled providers are no longer copied; the `policies` rule `deny *` keeps them
-/// refused, and `zygo` stays allowed.
+/// H1, V§6.2.1: with user files that set `disabled_providers`, zygo copies no user disables (the inline config has no
+/// `disabled_providers` key) and writes the two `policies` rules. The preflight for a `disabled_providers` that names
+/// `zygo` is added by OC-3.
 #[test]
 fn inline_config_keeps_the_user_disables_without_zygo() {
     let fx = fx();
