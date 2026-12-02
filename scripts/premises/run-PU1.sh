@@ -10,14 +10,19 @@
 #   request at the mock (60 s), then 45 s more for the start-up checks.
 #   Observers: the mock is HTTPS_PROXY (each CONNECT refused and recorded in connect.txt), and a DNS listener on
 #   127.0.0.1:53 (each query refused and recorded). A host of a run is a CONNECT host or a DNS name.
-#   Verdict (pu1_verdict). The hosts in every zygo run and in every control run are the launch's own hosts and are
-#   left out; for each other host of a zygo run or of the run with no zygo:
+#   Verdict (pu1_verdict). Two kinds of host are left out first: a host in every run (every zygo run, every control
+#   run and the run with no zygo: the traffic of every start, such as the model API host), and a host in a control
+#   run but not in the run with no zygo (the traffic of the zygo launch). For each other host of a zygo run or of the
+#   run with no zygo:
 #   - in every zygo run, in the run with no zygo, in no control run: a release request -> `PU1 verified`;
 #   - in the run with no zygo only (no zygo run, no control run): the zygo launch hides it -> `PU1 failed`;
 #   - in a control run (the control did not suppress it), in some but not all zygo runs, in every zygo run but not in
 #     the run with no zygo, or a verified host and a failed host together: a mixed result ->
 #     `PU1 not run: mixed result: ...`, which names each such host and its case;
-#   - no such host -> `PU1 not run: no release request in any arm, also with no zygo` (D32).
+#   - no such host, but a host in every run: the run cannot tell a release request in every run from the traffic of
+#     every start -> `PU1 not run: mixed result: <host> is also in control-1 control-2 (the control did not suppress
+#     it)` for each host in every run;
+#   - no host in any run -> `PU1 not run: no release request in any arm, also with no zygo` (D32).
 #   Writes fixtures/claude-code/update/ (summary.txt and the capture files) only for verified or failed.
 #   --verdict (no agent, no network; lib_test.sh): the summary and the verdict of <folder> on stdout; <folder> holds
 #   <arm>-connect.txt and <arm>-dns.txt of each arm, and npm.rc (and npm.json) of the GET.
@@ -36,7 +41,8 @@
 # - Then it starts itself again in a namespace of its own (unshare -rnm, then unshare -U back to the caller's uid
 #   and gid): a network with the loopback device only; empty tmpfs folders over /run/systemd/resolve and /run/nscd;
 #   /dev/null over the avahi and D-Bus system sockets; /etc/resolv.conf holds `nameserver 127.0.0.1` (a file bound
-#   over it; when it is a link, over its target, or a new file at the target in the empty tmpfs). The second start
+#   over it; when it is a link, over its target; a missing target only when it is below /run/systemd/resolve/ or
+#   /run/nscd/, as a new file in the empty tmpfs of the script; else not run, and nothing is written). The second start
 #   reads a token from the private folder; it refuses to run with another token, or when it finds a route, a network
 #   device other than lo, one of those sockets, or another resolv.conf. No program of the run can reach a host
 #   outside the machine.
@@ -76,13 +82,16 @@ al = [a for a in arms if a.startswith("alone")]
 z_any = set().union(*(hs[a] for a in zy))
 c_any = set().union(*(hs[a] for a in co))
 alone = set().union(*(hs[a] for a in al))
-launch = set.intersection(*(hs[a] for a in zy + co))   # in every zygo run and every control run
+every = set.intersection(*(hs[a] for a in arms))   # in every run: the traffic of every start
+launch = c_any - alone                              # in a control run, not with no zygo: zygo launch traffic
+def unsuppressed(h):
+    return "%s is also in %s (the control did not suppress it)" % (h, " ".join(a for a in co if h in hs[a]))
 good, hidden, mixed = set(), set(), []
-for h in sorted((z_any | alone) - launch):
+for h in sorted((z_any | alone) - every - launch):
     inz = [a for a in zy if h in hs[a]]
     inc = [a for a in co if h in hs[a]]
     if inc:
-        mixed.append("%s is also in %s (the control did not suppress it)" % (h, " ".join(inc)))
+        mixed.append(unsuppressed(h))
     elif inz and len(inz) < len(zy):
         mixed.append("%s is in some but not all zygo runs (%s)" % (h, " ".join(inz)))
     elif inz and h not in alone:
@@ -99,6 +108,8 @@ elif good:
     verdict = "verified"
 elif hidden:
     verdict = "failed"
+elif every:
+    verdict = "not run: mixed result: " + "; ".join(unsuppressed(h) for h in sorted(every))
 else:
     verdict = "not run: no release request in any arm, also with no zygo"
 def vnum(v):
@@ -171,7 +182,11 @@ if [ -L /etc/resolv.conf ]; then
   if [ -e "$_t" ]; then
     mount --bind "$1/resolv.conf" "$_t" || fail "cannot bind over $_t (the target of /etc/resolv.conf)"
   else
-    cp "$1/resolv.conf" "$_t" || fail "cannot write $_t (the target of /etc/resolv.conf)"
+    # Only into a tmpfs that this setup mounted; never a write to a path of the machine.
+    case "$_t" in
+      /run/systemd/resolve/?* | /run/nscd/?*) cp "$1/resolv.conf" "$_t" || fail "cannot write $_t (the target of /etc/resolv.conf)" ;;
+      *) fail "the target $_t of /etc/resolv.conf does not exist and is not below /run/systemd/resolve/ or /run/nscd/" ;;
+    esac
   fi
 else
   mount --bind "$1/resolv.conf" /etc/resolv.conf || fail "cannot bind over /etc/resolv.conf"

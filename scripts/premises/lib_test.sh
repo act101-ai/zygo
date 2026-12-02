@@ -1694,9 +1694,10 @@ c=U4; uprep $c; uplant $c control-1 $DL; urun $c
 u4() { uline U4 "PU1 not run: mixed result: $DL is also in control-1 (the control did not suppress it)"; }
 res "U4 the host also in a control run: not run, mixed" 4 u4
 
+UNS="is also in control-1 control-2 (the control did not suppress it)"
 c=U5; uprep $c; for a in zygo-1 zygo-2 alone-1; do udrop $c $a $DL; done; urun $c
-u5() { uline U5 "PU1 not run: no release request in any arm, also with no zygo"; }
-res "U5 no release host in any run: not run, no release request" 4 u5
+u5() { uline U5 "PU1 not run: mixed result: api.anthropic.com $UNS; raw.githubusercontent.com $UNS"; }
+res "U5 no release host, only hosts of every run: not run, the control did not suppress them" 4 u5
 
 c=U6; uprep $c; udrop $c alone-1 $DL; urun $c
 u6() { uline U6 "PU1 not run: mixed result: $DL is in each zygo run but not in the run with no zygo"; }
@@ -1711,12 +1712,20 @@ u8() { uline U8 "pu1: verified" "release_request_hosts: upd.invalid" "announces_
 res "U8 a DNS name in each zygo run and with no zygo, in no control run: verified" 0 u8
 
 c=U9; uprep $c; udrop $c zygo-1 github.com; urun $c
-u9() { uline U9 "PU1 not run: mixed result: github.com is also in control-1 control-2 (the control did not suppress it)"; }
-res "U9 a launch host missing from one zygo run is no longer the launch's own: not run, mixed" 4 u9
+u9() { uline U9 "pu1: verified" "release_request_hosts: $DL"; }
+res "U9 a launch host (control runs, not with no zygo) missing from one zygo run is left out: verified" 0 u9
 
 c=U10; uprep $c; echo '{"name": "other", "version": "9.9.9"}' >"$T/$c-v/npm.json"; urun $c
 u10() { uline U10 "pu1: verified" "npm_result: the package name is not @anthropic-ai/claude-code" "release_source: none"; }
 res "U10 a GET document of another package: release_source none" 0 u10
+
+c=U11; uprep $c; uplant $c control-1 $DL; uplant $c control-2 $DL; urun $c
+u11() { uline U11 "PU1 not run: mixed result: api.anthropic.com $UNS; $DL $UNS; raw.githubusercontent.com $UNS"; }
+res "U11 the release host also in both control runs (so in every run): not run, the control did not suppress it" 4 u11
+
+c=U12; uprep $c; for a in zygo-1 zygo-2 control-1 control-2 alone-1; do : >"$T/$c-v/$a-connect.txt"; : >"$T/$c-v/$a-dns.txt"; done; urun $c
+u12() { uline U12 "PU1 not run: no release request in any arm, also with no zygo"; }
+res "U12 no host in any run: not run, no release request" 4 u12
 
 if [ "$bad" -eq 0 ]; then echo "lib tests: ok ($n)"; exit 0; fi
 echo "lib tests: $bad failed"
