@@ -1,12 +1,13 @@
 pub mod compact;
 pub mod mail;
+pub mod plan;
 pub mod results;
 pub mod work;
 pub mod workspace_down;
 
 use std::cell::OnceCell;
 
-use zygo_core::module::{gate_of, order, owner, Contribution, HostCtx, Module, Toggles};
+use zygo_core::module::{gate_of, order, owner, tools, Contribution, HostCtx, Module, Toggles};
 use zygo_core::overrides::Overrides;
 use zygo_core::session_view::SessionView;
 
@@ -40,8 +41,8 @@ pub fn with_host<R>(ctx: &McpCtx, f: impl FnOnce(&HostCtx<'_>) -> R) -> R {
     f(&host)
 }
 
-/// The body of FM§6.4 over `table` (D50 a, c to e). A closure row (its owner module is `results` or `work_units`)
-/// calls its closure when the toggle of the module in `ctx.features` is on; the `Need` values are not applied. Each
+/// The body of FM§6.4 over `table` (D50 a, c to e; D64 a). A closure row (its owner module is `results`, or it is the
+/// row of `work_begin` and `work_verdict`) calls its closure when the toggle of the module in `ctx.features` is on; the `Need` values are not applied. Each
 /// other row lists a name that `gate_of` and `listed` accept, calls `make` only when it has a listed name, refuses a
 /// tool of `make` whose name is not of the row, and keeps the listed tools. The tools come in `order::TOOLS` order;
 /// a name that is not in the list comes after, in the order the rows gave it. Two tools of one name are refused.
@@ -67,7 +68,7 @@ pub fn build_from(
                         }
                     }
                 }
-                Some("work_units") => {
+                Some("work_units") if row.names.contains(&tools::WORK_BEGIN) => {
                     if let (Some(m), Some(f)) = (module, work.take()) {
                         if toggle_on(ctx, m) {
                             v.extend(f(ctx));
@@ -126,11 +127,12 @@ pub struct ToolGroup {
 }
 
 /// The tool behavior table (FM§6.2, HC§6.1), in `order::TOOLS` order. `build_with` reads it through `build_from`.
-/// SL-12 adds the `plan_status` row after the work row.
+/// The `plan_status` row (SL-12) is of `work_units` and takes the gated arm of `build_from` (D64 a).
 pub const TOOLS: &[ToolGroup] = &[
     ToolGroup { names: &["compact"], make: compact::tools, defs: compact::defs },
     ToolGroup { names: &["result_view", "result_search", "result_tree"], make: results::tools, defs: results::defs },
     ToolGroup { names: &["work_begin", "work_verdict"], make: work::tools, defs: work::defs },
+    ToolGroup { names: &["plan_status"], make: plan::tools, defs: plan::defs },
     ToolGroup { names: &["workspace_down"], make: workspace_down::tools, defs: workspace_down::defs },
     ToolGroup { names: &["mail_send", "mail_read", "mail_list"], make: mail::tools, defs: mail::defs },
 ];

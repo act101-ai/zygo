@@ -56,11 +56,12 @@ fn faults_with(p: &'static ModuleSpec) -> Vec<String> {
 fn decl_before_of_each_tool_matches_fm_6_2() {
     let hooks = declared(Contribution::Hook);
     let tools = declared(Contribution::Tool);
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 11);
     for name in tools {
         let want = match name {
             "work_begin" => Some(HookCall { hook: "work", event: "begin" }),
             "work_verdict" => Some(HookCall { hook: "work", event: "verdict" }),
+            "plan_status" => Some(HookCall { hook: "work", event: "status" }),
             _ => None,
         };
         let before = tool_decl(name).unwrap().before;
@@ -250,6 +251,7 @@ fn decl_tool_listed_matches_fm_6_14() {
         ("result_tree", "A-7.8"),
         ("work_begin", "A-19.5"),
         ("work_verdict", "A-19.5"),
+        ("plan_status", "A-9.11"),
         ("workspace_down", "WA-4.1"),
         ("mail_send", "WA-3.5"),
         ("mail_read", "WA-3.5"),

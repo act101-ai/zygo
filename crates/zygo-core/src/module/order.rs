@@ -11,6 +11,7 @@ pub const TOOLS: &[&str] = &[
     "result_tree",
     "work_begin",
     "work_verdict",
+    "plan_status",
     "workspace_down",
     "mail_send",
     "mail_read",

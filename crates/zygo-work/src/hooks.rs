@@ -163,6 +163,8 @@ pub(crate) fn is_zygo(agent_type: Option<&str>) -> bool {
 
 /// The deny reason for `work_verdict` inside a subagent (§13.3: lead only).
 pub const VERDICT_LEAD_ONLY: &str = "zygo: work_verdict is for the lead only. Report your result to the lead; the lead records the verdict.";
+/// The refusal of the status tool inside a subagent (status line design SL§6.7 "Lead only").
+pub const STATUS_LEAD_ONLY: &str = "plan_status is for the lead; put your status in your report";
 
 /// Chosen bound per `files` path: POSIX `PATH_MAX`, so `begin.json` stays bounded (64 × 4,096 + 1,024 bytes ≈ 265 KiB).
 pub const MAX_PATH_BYTES: usize = 4096;
@@ -184,6 +186,10 @@ pub fn run_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> 
     // `PreToolUse` on `work_verdict` (`--event verdict`): an `agent_id` key, any value, is a subagent (§8.3 mechanism).
     if input.cli_event.as_deref() == Some("verdict") {
         return Ok(if input.has_agent_id { deny(input.agent, VERDICT_LEAD_ONLY) } else { HookOutput::None });
+    }
+    // `PreToolUse` on the status tool (`--event status`, SL§6.7): the same rule, before the read of `work_units`.
+    if input.cli_event.as_deref() == Some("status") {
+        return Ok(if input.has_agent_id { deny(input.agent, STATUS_LEAD_ONLY) } else { HookOutput::None });
     }
     let cwd = cwd_of(input)?;
     if !units_on(ctx, &cwd) {

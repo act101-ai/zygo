@@ -130,7 +130,7 @@ fn bless_writes_the_golden_again() {
 /// whose `lists_compact_tool` is false.
 const NAMES: [(&str, &[&str]); 9] = [
     ("no-session", &["compact"]),
-    ("plain", &["compact", "result_view", "result_search", "result_tree", "work_begin", "work_verdict"]),
+    ("plain", &["compact", "result_view", "result_search", "result_tree", "work_begin", "work_verdict", "plan_status"]),
     (
         "member",
         &[
@@ -140,6 +140,7 @@ const NAMES: [(&str, &[&str]); 9] = [
             "result_tree",
             "work_begin",
             "work_verdict",
+            "plan_status",
             "workspace_down",
             "mail_send",
             "mail_read",
@@ -147,18 +148,54 @@ const NAMES: [(&str, &[&str]); 9] = [
         ],
     ),
     // a direct member gets the mail tools and not `workspace_down`
-    ("direct", &["compact", "result_view", "result_search", "result_tree", "work_begin", "work_verdict", "mail_send", "mail_read", "mail_list"]),
-    ("member-no-results", &["compact", "work_begin", "work_verdict", "workspace_down", "mail_send", "mail_read", "mail_list"]),
+    (
+        "direct",
+        &[
+            "compact",
+            "result_view",
+            "result_search",
+            "result_tree",
+            "work_begin",
+            "work_verdict",
+            "plan_status",
+            "mail_send",
+            "mail_read",
+            "mail_list",
+        ],
+    ),
+    ("member-no-results", &["compact", "work_begin", "work_verdict", "plan_status", "workspace_down", "mail_send", "mail_read", "mail_list"]),
     ("member-no-work_units", &["compact", "result_view", "result_search", "result_tree", "workspace_down", "mail_send", "mail_read", "mail_list"]),
     (
         "member-no-compact_tool",
-        &["result_view", "result_search", "result_tree", "work_begin", "work_verdict", "workspace_down", "mail_send", "mail_read", "mail_list"],
+        &[
+            "result_view",
+            "result_search",
+            "result_tree",
+            "work_begin",
+            "work_verdict",
+            "plan_status",
+            "workspace_down",
+            "mail_send",
+            "mail_read",
+            "mail_list",
+        ],
     ),
     (
         "member-no-workspace_tool",
-        &["compact", "result_view", "result_search", "result_tree", "work_begin", "work_verdict", "mail_send", "mail_read", "mail_list"],
+        &[
+            "compact",
+            "result_view",
+            "result_search",
+            "result_tree",
+            "work_begin",
+            "work_verdict",
+            "plan_status",
+            "mail_send",
+            "mail_read",
+            "mail_list",
+        ],
     ),
-    ("member-no-mail", &["compact", "result_view", "result_search", "result_tree", "work_begin", "work_verdict", "workspace_down"]),
+    ("member-no-mail", &["compact", "result_view", "result_search", "result_tree", "work_begin", "work_verdict", "plan_status", "workspace_down"]),
 ];
 
 #[test]
