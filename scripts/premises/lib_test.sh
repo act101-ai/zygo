@@ -1778,10 +1778,25 @@ v6() { uline V6 "pu2: verified" "npm_result: the version is below the pin $VPIN"
 res "V6 a GET document below the pin: release_source none" 0 v6
 
 c=V7; vprep $c
-echo 'INFO  2026-12-02T00:00:00 +1ms service=cli.updater update check skipped reason=policy-disabled' >"$T/$c-v/control-1-log.txt"
+# The line form of OpenCode 2.4.3 (fixtures/opencode/update/control-1-log.txt).
+echo 'timestamp=2026-12-02T15:07:29.898Z level=INFO run=1d69675b message="update check skipped" reason=policy-disabled role=cli' >"$T/$c-v/control-1-log.txt"
 vrun $c
 v7() { uline V7 "update_log_control-1: update check skipped reason=policy-disabled" "update_log_zygo-1: none"; }
 res "V7 OpenCode's own log line of a skipped update check is in the summary" 0 v7
+
+c=V8; vprep $c
+for a in zygo-1 zygo-2 control-1 control-2; do echo "launch.invalid:443 refused" >>"$T/$c-v/$a-connect.txt"; done
+vrun $c
+v8() { uline V8 "pu2: verified" "release_request_hosts: upd.invalid"; }
+res "V8 a launch host (every zygo and control run, not with no zygo) is left out: verified" 0 v8
+
+c=V9; vprep $c; echo "other.invalid:443 refused" >>"$T/$c-v/zygo-1-connect.txt"; vrun $c
+v9() { uline V9 "PU2 not run: mixed result: other.invalid is in some but not all zygo runs (zygo-1)"; }
+res "V9 a host in some but not all zygo runs: not run, mixed" 4 v9
+
+c=V10; vprep $c; echo "api.mock.invalid:443 refused" >"$T/$c-v/alone-1-connect.txt"; vrun $c
+v10() { uline V10 "PU2 not run: mixed result: upd.invalid is in each zygo run but not in the run with no zygo"; }
+res "V10 a host in each zygo run but not with no zygo: not run, mixed" 4 v10
 
 if [ "$bad" -eq 0 ]; then echo "lib tests: ok ($n)"; exit 0; fi
 echo "lib tests: $bad failed"

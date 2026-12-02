@@ -10,7 +10,11 @@
 ## Plan
 Parent: b2426f296794a658cb3f5b9e1c796cd329338b78
 
-Plan `UP-6-plan.md`, lead decision D76 and its amendment (v) (one more live run). PU2 result: verified (run 3; the PU2 row of `docs/premises.md`, evidence `fixtures/opencode/update/`); `announces_own_updates: true`, `release_source: none` (npm `opencode-ai` 1.19.6 is below the pin; OpenCode 2.4.3 asks `opencode.ai`). Runs 1 and 2 ended with named defects of `run-PU2.sh` (version text; the "Connect an integration" dialog, now closed with Escape before each typed prompt).
+Plan `UP-6-plan.md`, lead decision D76 and its amendment (v) (one more live run). PU2 result: verified (run 3; the PU2 row of `docs/premises.md`, evidence `fixtures/opencode/update/`); `announces_own_updates: true`, `release_source: none` (npm `opencode-ai` 1.19.6 is below the pin; OpenCode 2.4.3 asks `opencode.ai`). Runs 1 and 2 ended with named defects of `run-PU2.sh` (version text; the "Connect an integration" dialog, now closed with Escape before each typed prompt while no request has come in).
+
+Hand edit (D76 review M2): in `fixtures/opencode/update/zygo-1-screen.txt` and `control-1-screen.txt`, the shortened run path of the TUI status line (`/…/zygo-te…/pu2/PU2/zygo-1/repo:master`, `/…/zygo…/pu2/PU2/control-1/repo:master`) is replaced by `/repo:master`. Reason: `scrub.py` cannot map a shortened path, and with another scratch path it can hold a cut-off user name. `run-PU2.sh` now writes the same (`unshort` after `scrub`); `unshort` applied to the committed run-3 screens gives the edited files byte for byte (`cmp`).
+
+Name scan (D76 review L1): `N2_FORBIDDEN_NAMES` was not set in the T2 runs, so the name scan of `check-premises.sh` was skipped (`check-premises: note: N2_FORBIDDEN_NAMES not set; name scan skipped`). The user name was scanned by grep instead: the privacy grep of the fixtures (`grep -rn -e <user name> -e /home/ -e /tmp/ -e zygo-test-tmp fixtures/opencode/update`) gave no line after run 3, and the reviewer's grep gave the same; after the M2 hand edit no `…` is left in the screens.
 
 ## Test logic edits
 

@@ -471,12 +471,12 @@ PY
     tm capture-pane -p -t "=pu2:" >"$RUN/screen.txt" 2>/dev/null
     not_run "zygo refuses OpenCode $VER"
   fi
-  # Type the prompt; once more when no request with it came in 60 s. Each try first lets the TUI settle (2 s) and
-  # closes a dialog that may have opened (Escape): in the run of 2026-12-02 the prompt of zygo-2 went into OpenCode's
-  # "Connect an integration" dialog.
+  # Type the prompt; once more when no request with it came in 60 s. Each try first lets the TUI settle (2 s) and,
+  # while no request has come in, closes a dialog that may have opened (Escape): in run 2 of 2026-12-02 the prompt of
+  # zygo-2 went into OpenCode's "Connect an integration" dialog.
   ok=1
   for try in 1 2; do
-    sleep 2; tm send-keys -t "=pu2:" Escape 2>/dev/null; sleep 0.5
+    sleep 2; has_req || { tm send-keys -t "=pu2:" Escape 2>/dev/null; sleep 0.5; }
     tm send-keys -t "=pu2:" -l "tracer-pu2 go" 2>/dev/null; sleep 0.5; tm send-keys -t "=pu2:" Enter 2>/dev/null
     i=0; while ! has_req && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
     has_req && { ok=0; break; }
@@ -512,12 +512,16 @@ case "$V" in
   *) echo "PU2: no verdict line in the summary"; exit 1 ;;
 esac
 mkdir -p "$OUT"
+# unshort: the TUI shows the run folder shortened (`/…/zygo-te…/pu2/PU2/zygo-1/repo`), which scrub.py cannot map and
+# which can hold a cut-off part of the scratch path (a user name). A word with `…` that ends in `/repo` becomes `/repo`;
+# any other word with `…/` becomes `<short-path>`.
+unshort() { LC_ALL=C sed 's#[^ ]*…[^ ]*/repo#/repo#g; s#[^ ]*…/[^ ]*#<short-path>#g'; }
 # Each capture scrubbed with the run folder of its arm (scrub.py maps <run>/home and <run>/repo).
 RUN="$BASE"; scrub "$BASE/summary.txt" >"$OUT/summary.txt"
 for a in $ARMS; do
   RUN=$(cat "$BASE/$a-run")
   for k in connect dns log; do scrub "$BASE/$a-$k.txt" >"$OUT/$a-$k.txt"; done
-  case "$a" in zygo-1 | control-1) scrub "$BASE/$a-screen.txt" >"$OUT/$a-screen.txt" ;; esac
+  case "$a" in zygo-1 | control-1) scrub "$BASE/$a-screen.txt" | unshort >"$OUT/$a-screen.txt" ;; esac
 done
 cat "$OUT/summary.txt"
 echo "PU2 $V (OpenCode $VER): announces_own_updates $(sed -n 's/^announces_own_updates: //p' "$OUT/summary.txt"); release_source $(sed -n 's/^release_source: //p' "$OUT/summary.txt")"
