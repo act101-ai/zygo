@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-7 | The one command path rule, `--standalone`, and the launch refusals | UP-4, OC-6 | DONE | judgment | P5-34; kept a619f3b5; Acceptance target-level A1-A4, B2, C2, D2, E, F passed (D55 n) |
 | FM-7 | Tool conformance: criteria A-7.8, A-19.5, WA-3.5, capability WA-4, grades, the `listed` check | HC-9, UP-4, FM-3 | DONE | judgment | P5-14; kept 30a35eec; Acceptance conformance target 135 passed (D56 m) |
 | FM-15 | Doctor checks table `DOCTOR_CHECKS` | UP-4, FM-3 | DONE | implementation | P5-20; kept f20fbf9e; Acceptance target-level T1-T8 passed, doctor_table 10 passed (D57 j) |
 | FM-10 | OpenCode adapter lists `CALLED` and `NOT_CALLED`, checked against the V2 plugin text | OC-7 | DONE | implementation | P5-16; kept b1448c46; Acceptance target-level C1, C2, A2 (150 passed) (D58 i) |
@@ -298,7 +297,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | OC-11 | Live run of `zygo opencode` on OpenCode 2.4.3 or later, with its record | OC-10 | DONE | implementation | P5-38; kept ad85253a; Acceptance live run 2, T1-T4 and review round 1 passed (D75 k, aa) |
 | UP-6 | Premise PU2: OpenCode 2.x under a zygo launch announces its own updates; its release source | OC-10 | DONE | implementation | P5-32; kept d3e691cb; Acceptance live run 3 verified, T1-T5 and review round 1 passed (D76 v) |
 | SL-17 | OpenCode: the lead check for `plan_status` in the V2 plugin; the report in `zygo status` | SL-16, OC-10 | DONE | implementation | P5-9; kept e87001fe; Acceptance target-level C1-C8 and review round 1 passed (D77 h) |
-| SL-7 | Verb `zygo statusline`: five forms, `reset`, `--save`, the print form; the layers | OC-10, SL-6 | IN-PROGRESS | implementation | P5-5; .worktrees/phase5/SL-7; phase-5--SL-7 |
+| SL-7 | Verb `zygo statusline`: five forms, `reset`, `--save`, the print form; the layers | OC-10, SL-6 | DONE | implementation | P5-5; kept 346de666; Acceptance target-level C1-C10 and review round 1 passed (D78) |
 | SL-14 | Line 2 content and width: nine plan segments, `LINE_2`, the sentence and its age, four golden files | FM-25, SL-10 | IN-PROGRESS | judgment | P5-8; .worktrees/phase5/SL-14; phase-5--SL-14 |
 | UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | IN-PROGRESS | judgment | P5-32; .worktrees/phase5/UP-7; phase-5--UP-7 |
 | SL-10 | The hook collects the plan: `common_dir` in the git part of the cache, the 200 ms budget, no process | SL-6 | DONE | judgment | P5-6; kept bb706d2d; Acceptance target-level C1-C7 and review round 1 passed (D79 h) |

@@ -65,6 +65,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | OC-6 | V2 plugin, part 2: the workspace member (main session, turn set, hold, signals, tool events, mail line) | EN-3, OC-5 | DONE | judgment | P5-35; kept a3fb2148; Acceptance target-level command 1 97 passed, premise oc2_ 5 passed, hooks 3 passed (D51 t) |
 | SL-1 | Segment registry: `SegDecl`, the four order lists, the table `SEGMENTS`, 22 line 1 entries; no output change | UP-4, FM-3 | DONE | judgment | P5-1; kept 79d3c7f9; Acceptance target-level 7 commands passed, no golden change (D53 l, k) |
 | FM-2 | The four sites with a hand-written list of toggle keys read the registry: `features_ok`, the two `profile_features`, the view write of the launcher | FM-1, UP-4 | DONE | implementation | P5-11, P5-19; kept ad8090d5; Acceptance target-level 12 commands passed (D54 l) |
+| OC-7 | The one command path rule, `--standalone`, and the launch refusals | UP-4, OC-6 | DONE | judgment | P5-34; kept a619f3b5; Acceptance target-level A1-A4, B2, C2, D2, E, F passed (D55 n) |
 
 ## Log
 
