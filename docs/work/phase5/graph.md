@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | DONE | implementation | P5-17; #387, 43980ec7; Acceptance zygo 0 failed |
 | FM-14 | Mechanics sentences table `SENTENCES`; `mechanics` walks `order::SENTENCES` | FM-3 | DONE | implementation | P5-18; #389, bb8c05c4; Acceptance 955 passed, 0 failed |
 | FM-16 | Config checks table `CONFIG_CHECKS` | WS-4, FM-3 | DONE | implementation | P5-20; #390, 44b15a65; Acceptance -p zygo-config 373 passed, 0 failed; CI test pass |
 | FM-17 | Guard registry: `GUARDS`, `Guard::ALL`, the chain of `guard_tool` walks `order::GUARDS`; `store_on` removed | FM-3 | DONE | judgment | P5-21; kept c48efaba; Acceptance scoped: guard_table 11, guards 77, policy 6, lead_edit 39, module_boundary 15, client_boundary 28 passed; full run not in budget |
@@ -304,7 +303,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | IN-PROGRESS | judgment | P5-3; .worktrees/phase5/SL-5; phase-5--SL-5 |
 | OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | IN-PROGRESS | implementation | P5-38; .worktrees/phase5/OC-10; phase-5--OC-10 |
 | SL-16 | The plan lines of `zygo status` | SL-13 | IN-PROGRESS | implementation | P5-9; .worktrees/phase5/SL-16; phase-5--SL-16 |
-| FM-25 | Module `lead_edit`: `role-guard` hook, guard `lead`, verb and config check leave `base` | FM-17, SL-13 | IN-PROGRESS | implementation | P5-28; .worktrees/phase5/FM-25; phase-5--FM-25 |
+| FM-25 | Module `lead_edit`: `role-guard` hook, guard `lead`, verb and config check leave `base` | FM-17, SL-13 | DONE | implementation | P5-28; kept ac8abcb0; Acceptance target-level C1-C10 passed (D73 h); the review found no code defect |
 | OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | DONE | judgment | P5-38; kept f6f140b2; Acceptance target-level R1-R5, C1-C13, W and review round 1 run passed (D69 j) |
 
 ## Log
