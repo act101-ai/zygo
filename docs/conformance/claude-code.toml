@@ -445,13 +445,13 @@ evidence = ["test:crates/zygo-hooks/tests/statusline_data.rs::update_segment_dat
 
 [[grade]]
 criterion = "A-22.2"
-status = "not-met"
-reason = "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
+status = "met"
+evidence = ["premise:docs/premises.md#PU1", "test:crates/zygo-core/tests/client.rs::client_update_facts_match_the_pu_records"]
 
 [[grade]]
 criterion = "A-22.3"
-status = "not-met"
-reason = "graded by roadmap row P5-32 (node UP-8): the announces_own_updates premise and the client update flag are not built yet"
+status = "met"
+evidence = ["premise:docs/premises.md#PU1", "test:crates/zygo-config/tests/update_clients.rs::upclients_default_flag_is_not_the_fact_for_each_client", "test:crates/zygo-hooks/tests/statusline_data.rs::client_update_data_flag_off_gives_nothing", "test:crates/zygo/src/cmd/status.rs::client_update_zygo_status_prints_the_line_with_the_flag_on_only"]
 
 [[grade]]
 criterion = "WA-1.1"

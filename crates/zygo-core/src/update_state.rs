@@ -69,6 +69,11 @@ pub struct ClientResult {
 }
 
 impl ClientResult {
+    /// `latest` when `newer(latest, running)` is `true` (K§6.5.4 "Notice"; the client has no `skip`).
+    pub fn pending(&self, running: &str, newer: &dyn Fn(&str, &str) -> bool) -> Option<&str> {
+        self.latest.as_deref().filter(|l| newer(l, running))
+    }
+
     fn from_map(m: &Map<String, Value>) -> ClientResult {
         ClientResult { checked_at: m.get("checked_at").and_then(Value::as_u64), latest: text(m, "latest") }
     }

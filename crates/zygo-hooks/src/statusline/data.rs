@@ -28,7 +28,7 @@ use zygo_usage::Store;
 use zygo_work::plan::{root_of, select, BUDGET};
 use zygo_work::repo::{hud_git, HudGit};
 
-use super::render::{display_model, HudData, Outcome};
+use super::render::{display_model, ClientUpdate, HudData, Outcome};
 use super::width::terminal_width;
 
 /// The cache file in the session directory (H§7.7).
@@ -762,7 +762,10 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 ///
 /// The pending zygo release (K§6.5.5, never cached): `<paths.cache_dir>/update.json`, read on a worker by the work
 /// end or the trimmed cap, the earlier, when the view has a `zygo_version`, and `pending` with `newer(latest, running)`, the caller's version compare
-/// (this crate has none).
+/// (this crate has none). The pending release of the session's client (K§6.5.5, D91, never cached): on the same
+/// worker, `<paths.cache_dir>/update-clients.json`, read only when the view's flag `announce_client_updates` is on,
+/// the client has a release source and the view has an `agent_version`; `pending` with the same compare against that
+/// version.
 ///
 /// The plan of SL§6.6 (never cached): from the `common_dir` of the git part of this render, on a worker by `BUDGET`
 /// or the work end, the earlier; it starts no git process. A run with no git try starts it before the waits. The
@@ -811,12 +814,18 @@ pub fn collect(
         worker("trimmed", move || trimmed(&db, &session))
     });
 
-    // Worker 4: `update.json` (K§6.5.5), never cached. A FIFO or a slow file system there costs at most the trimmed
-    // cap, so it does not hold every refresh until the work end (D38).
+    // Worker 4: `update.json` and, with the client flag of the view on, `update-clients.json` (K§6.5.5, D91), never
+    // cached. A FIFO or a slow file system there costs at most the trimmed cap, so it does not hold every refresh
+    // until the work end (D38).
     let update_until = work_end.min(Instant::now() + TRIM_CAP);
-    let update_rx = view.as_ref().and_then(|v| v.zygo_version.clone()).map(|running| {
-        let cache_dir = paths.cache_dir.clone();
-        (worker("update", move || zygo_core::update_state::read_zygo(&cache_dir)), running)
+    let client = view
+        .as_ref()
+        .filter(|v| v.announce_client_updates && v.agent.spec().release_source.is_some())
+        .and_then(|v| Some((v.agent.spec(), v.agent_version.clone()?)));
+    let running = view.as_ref().and_then(|v| v.zygo_version.clone());
+    let update_rx = (running.is_some() || client.is_some()).then(|| {
+        let (cache_dir, id) = (paths.cache_dir.clone(), client.as_ref().map(|(s, _)| s.id));
+        worker("update", move || (zygo_core::update_state::read_zygo(&cache_dir), id.map(|id| zygo_core::update_state::read_client(&cache_dir, id))))
     });
 
     // Worker 2: git. A cwd change ignores the lease (M3).
@@ -870,7 +879,11 @@ pub fn collect(
     let unread = view.as_ref().and_then(|v| super::mail::unread(paths, v, work_end));
 
     let trimmed_bytes = trimmed_rx.and_then(|rx| wait(&rx, trimmed_until)).flatten();
-    let update = update_rx.and_then(|(rx, running)| wait(&rx, update_until)?.pending(&running, newer).map(str::to_string));
+    let read = update_rx.and_then(|rx| wait(&rx, update_until));
+    let update = read.as_ref().zip(running.as_deref()).and_then(|((z, _), r)| z.pending(r, newer).map(str::to_string));
+    let client_update = read.as_ref().and_then(|(_, c)| c.as_ref()).zip(client.as_ref()).and_then(|(c, (spec, running))| {
+        c.pending(running, newer).map(|latest| ClientUpdate { client: spec.name.into(), latest: latest.into(), pinned: spec.min_version.into() })
+    });
     // A try that fails, times out or panics is a git part with no data.
     let git_new = git_run.map(|(rx, until)| GitPart::of(now, &cwd_key, wait(&rx, until).flatten()));
     let fetched = fetch.map(|f| f.and_then(|(rx, until)| wait(&rx, until)).unwrap_or(Fetched::Offline));
@@ -934,6 +947,7 @@ pub fn collect(
         run_time: member.start.map(|start| now.saturating_sub(start)),
         team_host: var(env, "ZYGO_URL").and_then(|u| zygo_proxy::Url::parse(&u).ok()?.host_str().map(str::to_string)),
         update,
+        client_update,
         plan,
         report,
         now,

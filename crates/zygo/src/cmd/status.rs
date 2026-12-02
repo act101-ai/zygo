@@ -6,7 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zygo_config::Merged;
 use zygo_core::session_view::SessionView;
 use zygo_core::tokens::BYTES_PER_TOKEN;
-use zygo_core::update_state::{read_zygo, Zygo};
+use zygo_core::update_state::{read_client, read_zygo, ClientResult, Zygo};
+use zygo_core::ClientSpec;
 use zygo_hooks::statusline::phase;
 use zygo_hooks::statusline::render::{run_time_text, spend_text};
 use zygo_hooks::statusline::{pct, short, trimmed};
@@ -97,6 +98,8 @@ pub fn run(ctx: &VerbCtx, repo: Option<&Path>, hide: bool, now: u64) -> anyhow::
     lines.push(Policy::resolve(&m, repo.unwrap_or(Path::new(""))).describe());
     lines.extend(session);
     lines.extend(update_line(&read_zygo(&ctx.paths.cache_dir), &running));
+    // D91: inside a session, the client update line (the view's flag on) and the ungraded line, after the zygo line.
+    lines.extend(view.as_ref().map(|v| client_lines(v, &ctx.paths.cache_dir)).unwrap_or_default());
     // SL§6.9 (SL-16): the plan lines last, after the update line of UP-4; none with no plan and no report. Each line
     // is escaped in `plan::lines`; the git budget of `plan::current` gives no `plan:` line and no error (SL-16 P2).
     let (plan, report) = super::plan::current(ctx, repo, now);
@@ -109,6 +112,33 @@ pub fn run(ctx: &VerbCtx, repo: Option<&Path>, hide: bool, now: u64) -> anyhow::
 pub fn update_line(state: &Zygo, running: &str) -> Option<String> {
     let new = state.pending(running, &super::update::newer)?;
     Some(format!("update: zygo {} is available (you have {}); run zygo update", esc(new), esc(running)))
+}
+
+/// The client update line of `zygo status` and `zygo doctor` (K§6.5.4 "Notice", K§6.5.5, D91):
+/// `update: <client> <new> available (zygo graded <pinned>)` when the client has a release source and `latest` is newer
+/// than the running client version by the one compare; each value through `esc`.
+pub fn client_update_line(spec: &ClientSpec, state: &ClientResult, running: &str) -> Option<String> {
+    spec.release_source?;
+    let new = state.pending(running, &super::update::newer)?;
+    Some(format!("update: {} {} available (zygo graded {})", esc(spec.name), esc(new), esc(spec.min_version)))
+}
+
+/// The ungraded line (K§6.5.4 "Ungraded notice", D91): `client: <client> <running> ungraded` when the running client
+/// version is newer than the pin; a local compare, no network.
+pub fn ungraded_line(spec: &ClientSpec, running: &str) -> Option<String> {
+    super::update::newer(running, spec.min_version).then(|| format!("client: {} {} ungraded", esc(spec.name), esc(running)))
+}
+
+/// The client lines of a session view (D91): the client update line when the view's flag is on, then the ungraded
+/// line; none when the view has no client version. `update-clients.json` is read only with the flag on.
+pub fn client_lines(view: &SessionView, cache_dir: &Path) -> Vec<String> {
+    let (spec, Some(running)) = (view.agent.spec(), view.agent_version.as_deref()) else { return Vec::new() };
+    let mut out = Vec::new();
+    if view.announce_client_updates {
+        out.extend(client_update_line(spec, &read_client(cache_dir, spec.id), running));
+    }
+    out.extend(ungraded_line(spec, running));
+    out
 }
 
 pub fn verb(ctx: &VerbCtx, _args: &[String]) -> anyhow::Result<String> {
@@ -388,5 +418,63 @@ mod tests {
         let out = run(&c, None, false, 0).unwrap();
         let line = format!("update: zygo 9999.0.0 is available (you have {}); run zygo update", env!("CARGO_PKG_VERSION"));
         assert_eq!(out.lines().last(), Some(line.as_str()), "{out}");
+    }
+
+    // ---- UP-8: the client update and ungraded lines (K§6.5.4, K§6.5.5, D91) ----
+
+    /// `<cache>/update-clients.json` with the Claude Code `latest`.
+    fn clients_json(d: &Path, latest: &str) {
+        let cache = crate::cmd::compact::tests::paths(d).cache_dir;
+        std::fs::create_dir_all(&cache).unwrap();
+        let body = serde_json::json!({ "claude-code": { "checked_at": 1, "latest": latest } });
+        std::fs::write(cache.join("update-clients.json"), body.to_string()).unwrap();
+    }
+
+    /// A dead session `id` whose view has the client version `running` (Claude Code) and the flag `announce`.
+    fn client_session(d: &Path, id: &str, running: &str, announce: bool) -> PathBuf {
+        let dir = dead_session(d, id);
+        let view = SessionView { session: id.into(), agent_version: Some(running.into()), announce_client_updates: announce, ..Default::default() };
+        save_view(&dir, view);
+        dir
+    }
+
+    #[test] // K§11 item 48: flag on: `zygo status` prints the client line, last; flag off: no client line
+    fn client_update_zygo_status_prints_the_line_with_the_flag_on_only() {
+        let d = TempDir::new().unwrap();
+        clients_json(d.path(), "2.2.0");
+        let on = run(&ctx(d.path(), Some(&client_session(d.path(), "C1", "2.1.332", true))), None, false, 0).unwrap();
+        assert_eq!(on.lines().last(), Some("update: Claude Code 2.2.0 available (zygo graded 2.1.332)"), "{on}");
+        let off = run(&ctx(d.path(), Some(&client_session(d.path(), "C2", "2.1.332", false))), None, false, 0).unwrap();
+        assert!(!off.contains("available"), "{off}");
+    }
+
+    #[test] // K§11 item 49: a zygo update and a client update both pending: `zygo status` prints both, the zygo line first
+    fn client_update_zygo_status_prints_both_pending_lines() {
+        let d = TempDir::new().unwrap();
+        clients_json(d.path(), "2.2.0");
+        update_json(d.path(), "9999.0.0", None);
+        let out = run(&ctx(d.path(), Some(&client_session(d.path(), "C1", "2.1.332", true))), None, false, 0).unwrap();
+        let zygo = format!("update: zygo 9999.0.0 is available (you have {}); run zygo update", env!("CARGO_PKG_VERSION"));
+        let tail: Vec<&str> = out.lines().rev().take(2).collect();
+        assert_eq!(tail, ["update: Claude Code 2.2.0 available (zygo graded 2.1.332)", zygo.as_str()], "{out}");
+    }
+
+    #[test] // K§11 item 51: a client version newer than the pin gives the ungraded line, whatever the flag, with no request
+    fn ungraded_zygo_status_prints_the_running_version_and_makes_no_request() {
+        let d = TempDir::new().unwrap();
+        let fixture = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        fixture.set_nonblocking(true).unwrap();
+        let out = run(&ctx(d.path(), Some(&client_session(d.path(), "C1", "2.1.400", false))), None, false, 0).unwrap();
+        assert_eq!(out.lines().last(), Some("client: Claude Code 2.1.400 ungraded"), "{out}");
+        assert_eq!(fixture.accept().map_err(|e| e.kind()).err(), Some(std::io::ErrorKind::WouldBlock), "the fixture server saw a request");
+    }
+
+    #[test] // K§6.5.4: the pin and an older version are not ungraded
+    fn ungraded_zygo_status_prints_nothing_at_or_below_the_pin() {
+        let d = TempDir::new().unwrap();
+        for (id, running) in [("C1", "2.1.332"), ("C2", "2.1.0")] {
+            let out = run(&ctx(d.path(), Some(&client_session(d.path(), id, running, false))), None, false, 0).unwrap();
+            assert!(!out.contains("ungraded"), "{running}: {out}");
+        }
     }
 }

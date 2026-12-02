@@ -21,7 +21,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::{collect, fetch_cap, line2_seam, log_width, width_source, LINE2_RUNS_FILE};
-use zygo_hooks::statusline::render::{color_mode, ColorMode, HudData, IconSet, Outcome, RenderEnv};
+use zygo_hooks::statusline::render::{color_mode, ClientUpdate, ColorMode, HudData, IconSet, Outcome, RenderEnv};
 use zygo_proxy::client::SessionStatus;
 use zygo_usage::{Store, TrimRow};
 
@@ -1471,4 +1471,64 @@ fn update_child() {
     let body = if case == "large" { large_update() } else { b"not json".to_vec() };
     let d = update_fx(Some(&body)).run(&[], T);
     println!("update={:?}", d.update);
+}
+
+// ---- UP-8: the client update notice of segment 16 (K§6.5.4, K§6.5.5; K§11 items 48, 49, 51) ----
+
+/// `Fx::new` with a view of the client version `running` (Claude Code) and the flag `announce`, and
+/// `<tmp>/cache/update-clients.json` with the Claude Code `latest` `2.2.0`.
+fn client_fx(running: &str, announce: bool) -> Fx {
+    let fx = Fx::new();
+    let view = SessionView { session: "S1".into(), agent_version: Some(running.into()), announce_client_updates: announce, ..Default::default() };
+    view.save(&SessionDir::new(fx.dir.clone())).unwrap();
+    let cache = fx.paths().cache_dir;
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("update-clients.json"), br#"{"claude-code":{"checked_at":1,"latest":"2.2.0"}}"#).unwrap();
+    fx
+}
+
+#[test] // K§11 item 48: flag on and a `latest` newer than the running client version: the notice with the pin
+fn client_update_data_flag_on_and_a_newer_latest_gives_the_notice() {
+    let d = client_fx("2.1.332", true).run(&[], T);
+    let want = ClientUpdate { client: "Claude Code".into(), latest: "2.2.0".into(), pinned: "2.1.332".into() };
+    assert_eq!(d.client_update, Some(want));
+    assert!(text(&d).ends_with("  Claude Code 2.2.0 available (zygo graded 2.1.332)"), "{}", text(&d));
+}
+
+#[test] // K§11 item 48: with the flag off (the default when the fact is true) nothing shows
+fn client_update_data_flag_off_gives_nothing() {
+    let d = client_fx("2.1.332", false).run(&[], T);
+    assert_eq!(d.client_update, None);
+    assert!(!text(&d).contains("available"), "{}", text(&d));
+}
+
+#[test] // an equal or a newer running version, or a view with no client version, gives nothing
+fn client_update_data_equal_newer_or_unknown_running_version_gives_nothing() {
+    for running in ["2.2.0", "2.3.0"] {
+        assert_eq!(client_fx(running, true).run(&[], T).client_update, None, "{running}");
+    }
+    let fx = client_fx("2.1.332", true);
+    let view = SessionView { session: "S1".into(), announce_client_updates: true, ..Default::default() };
+    view.save(&SessionDir::new(fx.dir.clone())).unwrap();
+    assert_eq!(fx.run(&[], T).client_update, None);
+}
+
+#[test] // K§11 items 49 and 51: a zygo update wins the segment; the ungraded version never shows on the HUD
+fn client_update_data_zygo_update_wins_and_no_ungraded_text() {
+    let fx = client_fx("2.1.400", true);
+    let view = SessionView {
+        session: "S1".into(),
+        zygo_version: Some("0.4.5".into()),
+        agent_version: Some("2.1.400".into()),
+        announce_client_updates: true,
+        ..Default::default()
+    };
+    view.save(&SessionDir::new(fx.dir.clone())).unwrap();
+    write_update(&fx, Some(br#"{"latest":"0.5.0"}"#));
+    let d = fx.run(&[], T);
+    assert_eq!(d.update.as_deref(), Some("0.5.0"));
+    assert!(d.client_update.is_some(), "{d:?}");
+    let line = text(&d);
+    assert!(line.ends_with("  update 0.5.0"), "{line}");
+    assert!(!line.contains("available") && !line.contains("ungraded") && !line.contains("2.1.400"), "{line}");
 }

@@ -1833,6 +1833,58 @@ fn exit_update_line_printed_after_the_child_exits() {
     assert!(!err.contains("is available"), "{err}");
 }
 
+// ---- UP-8: the launcher exit line for a client update (K§6.5.5, D91) ----
+
+fn client_state(latest: Option<&str>) -> zygo_core::update_state::ClientResult {
+    zygo_core::update_state::ClientResult { checked_at: Some(1), latest: latest.map(Into::into) }
+}
+
+#[test]
+fn exit_client_line_text() {
+    use zygo_launch::launcher::exit_client_line;
+    let newer = |l: &str, r: &str| l > r;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    assert_eq!(
+        exit_client_line(spec, &client_state(Some("2.2.0")), "2.1.332", &newer).as_deref(),
+        Some("Claude Code 2.2.0 is available (zygo graded 2.1.332)")
+    );
+}
+
+#[test]
+fn exit_client_line_none_for_equal_older_missing_or_no_release_source() {
+    use zygo_launch::launcher::exit_client_line;
+    let newer = |l: &str, r: &str| l > r;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    assert_eq!(exit_client_line(spec, &client_state(Some("2.1.332")), "2.1.332", &newer), None, "equal");
+    assert_eq!(exit_client_line(spec, &client_state(Some("2.1.0")), "2.1.332", &newer), None, "older");
+    assert_eq!(exit_client_line(spec, &client_state(None), "2.1.332", &newer), None, "no latest");
+    let oc = "opencode".parse::<zygo_core::Agent>().unwrap().spec();
+    assert_eq!(exit_client_line(oc, &client_state(Some("9.9.9")), "2.4.3", &newer), None, "no release source");
+}
+
+#[test]
+fn exit_client_line_escapes_a_control_character() {
+    use zygo_launch::launcher::exit_client_line;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    let l = exit_client_line(spec, &client_state(Some("2.2.0\u{1b}[31m")), "2.1.332", &|_, _| true).expect("the compare says newer");
+    assert!(l.contains("2.2.0\\u{1b}[31m"), "{l}");
+    assert!(!l.contains('\u{1b}'), "{l}");
+}
+
+#[test] // D91 (c): the view holds the flag of user config; with no key it is off (the fact is true)
+fn client_update_view_holds_the_flag_of_user_config() {
+    for (config, want) in [("", false), ("[update.clients.claude-code]\nannounce = true\n", true)] {
+        let fx = fx();
+        fx.config(config);
+        let st = refused(&fx);
+        let mut o = opts(&fx, "dump", &[]);
+        o.top = Some(None);
+        let (code, err) = run(&st, o);
+        assert_eq!(code, 2, "{err}");
+        assert_eq!(st.last().view.expect("view.json was written").announce_client_updates, want, "{config:?}");
+    }
+}
+
 // ---- SL-7: a profile does not set the status line (status line design SL§6.5 "Layers", SL-D9; SL§13 item 17) ----
 
 /// SL§13 item 17: a profile with a `statusline` table does not change the view; the view has the keys of user config.

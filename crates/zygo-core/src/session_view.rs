@@ -61,6 +61,11 @@ pub struct SessionView {
     /// the probe gave no version and for a `view.json` without the field; writes no key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_version: Option<String>,
+    /// The flag `[update.clients.<id>] announce` of the session's client at launch (client model design K§6.5.4
+    /// "Flag", phase 5 D91): the HUD, `zygo status`, `zygo doctor` show the client update notice only when it is on.
+    /// `false` for a `view.json` without the field; writes no key when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub announce_client_updates: bool,
     /// The `statusline` object of the launch (status line design SL§6.5 "Session form"): only the valid keys of user
     /// config `[statusline]`, written by the launcher. `None` when user config sets no valid key, and for a `view.json`
     /// without the field; writes no key. Any JSON value loads; the hook reads it through
@@ -105,6 +110,7 @@ impl Default for SessionView {
             lead_edit_files: default_lead_edit_files(),
             zygo_version: None,
             agent_version: None,
+            announce_client_updates: false,
             statusline: None,
             extra: UnknownFields::default(),
         }

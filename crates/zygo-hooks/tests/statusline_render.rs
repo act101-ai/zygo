@@ -19,7 +19,7 @@ use zygo_core::statusline::{Icons, Settings};
 use zygo_hooks::statusline::data::collect;
 use zygo_hooks::statusline::render::run_time_text;
 use zygo_hooks::statusline::render::{
-    color_mode, glyphs, icon_set, icon_set_on, icon_set_with, spend_text, ColorMode, HudData, IconSet, Outcome, RenderEnv, SEGMENTS,
+    color_mode, glyphs, icon_set, icon_set_on, icon_set_with, spend_text, ClientUpdate, ColorMode, HudData, IconSet, Outcome, RenderEnv, SEGMENTS,
 };
 use zygo_hooks::statusline::settings;
 use zygo_hooks::statusline::width::{cells, status_width, terminal_width, truncate, STATUS_INDENT, STATUS_RIGHT_GAP};
@@ -96,6 +96,7 @@ fn data(v: &Value) -> HudData {
         run_time: None,
         team_host: None,
         update: None,
+        client_update: None,
         plan: None,
         report: None,
         now: 0,
@@ -1370,6 +1371,46 @@ fn update_segment_is_local_stale_does_not_dim_it_and_ended_keeps_it() {
     let tail = |s: &str| s.rsplit("  ").next().unwrap().to_string();
     assert_eq!(tail(&plain), tail(&nerd_text));
     assert!(plain.ends_with("update 0.5.0"), "{plain:?}");
+}
+
+// ---- UP-8: the client update notice in segment 16 (K§6.5.4 "Notice", K§6.5.5; K§11 items 48, 49) ----
+
+/// The data with a pending Claude Code release `2.2.0` against the pin `2.1.332`.
+fn client_updated(d: HudData) -> HudData {
+    let c = ClientUpdate { client: "Claude Code".into(), latest: "2.2.0".into(), pinned: "2.1.332".into() };
+    HudData { client_update: Some(c), ..d }
+}
+
+#[test] // K§11 item 48: with no zygo update, segment 16 is the client notice, yellow, the last group
+fn client_update_segment_shows_the_notice_last_in_yellow() {
+    let line = render(&client_updated(op13()), &nerd());
+    assert_eq!(line, format!("{}  \x1b[33mClaude Code 2.2.0 available (zygo graded 2.1.332)\x1b[0m", op13_compact()));
+}
+
+#[test] // K§11 item 49, K§6.5.5: a zygo update and a client update both pending: the segment shows the zygo update only
+fn client_update_segment_with_a_zygo_update_shows_the_zygo_update_only() {
+    let both = strip(&render(&client_updated(updated(op13())), &text_env()));
+    assert!(both.ends_with("  update 0.5.0"), "{both:?}");
+    assert!(!both.contains("available"), "{both:?}");
+    assert_eq!(both, strip(&render(&updated(op13()), &text_env())));
+}
+
+#[test] // H-C6: each value of the notice is escaped
+fn client_update_segment_escapes_each_value() {
+    let c = ClientUpdate { client: "C\u{1b}[31m".into(), latest: "2.2.0\n".into(), pinned: "1\u{202e}".into() };
+    let line = render(&HudData { client_update: Some(c), ..op13() }, &text_env());
+    assert!(line.ends_with("  C\\u{1b}[31m 2.2.0\\n available (zygo graded 1\\u{202e})"), "{line:?}");
+    assert!(!line.contains('\x1b') && !line.contains('\n') && !line.contains('\u{202e}'), "{line:?}");
+}
+
+#[test] // K§11 item 46 for the client notice: the last segment of line 1 and the first removed for width
+fn client_update_segment_is_removed_first_for_width() {
+    let d = client_updated(op13());
+    let line = strip(&render(&d, &text_env()));
+    let without = strip(&render(&op13(), &text_env()));
+    assert_eq!(line, format!("{without}  Claude Code 2.2.0 available (zygo graded 2.1.332)"));
+    let narrow = strip(&render(&d, &renv(IconSet::Nerd, ColorMode::Off, (cells(&line) - 1) as u16)));
+    assert_eq!(narrow, without);
 }
 
 // ---- SL-1: the segment registry (status line design SL§6.1; SL§13 items 2 and 3) ----
