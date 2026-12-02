@@ -124,3 +124,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - FM-5 (2026-12-01): `scripts/check-test-edits.sh` has no entry type for a test edit that changes logic but not literals (FM-5 `crates/zygo-mcp/tests/module_tools.rs`, written as prose under `## Plan`); decide whether such an edit needs a recorded entry.
 - OC-5 (2026-12-01): OC-5 changed spec text that `scripts/check-premises.sh` and `crates/zygo-config/tests/builtin.rs` read, but no test reads the new spec notes, so a later change to those notes has no guard.
 - UP-4: `read_zygo` (`crates/zygo-core/src/update_state.rs:101`) opens `update.json` with no deadline; a FIFO at that path blocks `zygo status`, `zygo doctor` and the launcher exit line. The HUD reads it in a worker with a deadline. Give it the same bound (D52 o).
+- OC-6: `session.deleted` has no V2 evidence: not in `fixtures/opencode-v2/events.json`, and the probe saw no such event. Check it live (D51 r).
+- OC-6: a prompt sent during a turn (`delivery: "steer"`) can get the mail line in the middle of the turn (D51 u).
+- OC-6 for OC-9: WA-2.2 can become `met` now that PV5 holds (D51 u).
