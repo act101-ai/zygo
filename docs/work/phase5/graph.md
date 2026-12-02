@@ -309,3 +309,4 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 |------|-------|
 | 2026-12-01 | Graph created: 103 nodes from the contracts of seven planners. Cross-prefix ids resolved; one dependency chain for each shared file, in graph order (D8, D17); UP-8 is after SL-15 (D9); REL-1 depends on the nodes that have no dependent (row cap). Detail: `decisions.md`. |
 | 2026-12-01 | D22 (operator): node PS-4 added to the backlog, after FM-32: the approval at a launch and the source approval. REL-1 depends on PS-4 in place of FM-32. 104 nodes. Two PS constraints changed, one added; review focus 130 to 134. Detail: `decisions.md`. |
+| 2026-12-02 | Completion review: H1 (home path in the kept work files), F1 (release build), F2 (OpenCode print mode) fixed on `phase-5`. D98 (operator) Gate 2: nodes OC-12 and SL-19 added before REL-1; the full floor and one CI run authorized after them. Detail: `decisions.md`. |

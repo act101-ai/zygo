@@ -6,7 +6,9 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| REL-1 | Release 0.5.1: version, tag, release notes that name issue #28, the comment and the close of the issue; then the roadmap rows marked done and the graph files deleted | EN-6, OC-11, FM-6, FM-8, FM-19, FM-20, FM-21, PS-4 | TODO | judgment | P5-42, P5-43; roadmap "Plan of work" items 9, 10 |
+| OC-12 | The OpenCode subcommand walk reads the word after an unknown or non-root flag as OpenCode 2.4.3 does (OC-11 P7), so the V§6.1.3 refusal holds for `--pure service`, `-x pair`, `--format service` and `-m service` | OC-11, PS-4 | TODO | judgment | P5-34 to P5-38; D98 (1) |
+| SL-19 | Merge PR #391 (HUD OP15: icon and color in place of a fixed label; no tmux state segment for a direct member) from `origin/phase-5-implementation` into `phase-5`, on the status line of the SL nodes | FM-32, PS-4 | TODO | judgment | D98 (2) |
+| REL-1 | Release 0.5.1: version, tag, release notes that name issue #28, the comment and the close of the issue; then the roadmap rows marked done and the graph files deleted | EN-6, OC-11, FM-6, FM-8, FM-19, FM-20, FM-21, PS-4, OC-12, SL-19 | TODO | judgment | P5-42, P5-43; roadmap "Plan of work" items 9, 10 |
 
 ## Findings
 
