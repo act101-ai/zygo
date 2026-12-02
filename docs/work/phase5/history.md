@@ -67,6 +67,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-2 | The four sites with a hand-written list of toggle keys read the registry: `features_ok`, the two `profile_features`, the view write of the launcher | FM-1, UP-4 | DONE | implementation | P5-11, P5-19; kept ad8090d5; Acceptance target-level 12 commands passed (D54 l) |
 | OC-7 | The one command path rule, `--standalone`, and the launch refusals | UP-4, OC-6 | DONE | judgment | P5-34; kept a619f3b5; Acceptance target-level A1-A4, B2, C2, D2, E, F passed (D55 n) |
 | FM-7 | Tool conformance: criteria A-7.8, A-19.5, WA-3.5, capability WA-4, grades, the `listed` check | HC-9, UP-4, FM-3 | DONE | judgment | P5-14; kept 30a35eec; Acceptance conformance target 135 passed (D56 m) |
+| FM-15 | Doctor checks table `DOCTOR_CHECKS` | UP-4, FM-3 | DONE | implementation | P5-20; kept f20fbf9e; Acceptance target-level T1-T8 passed, doctor_table 10 passed (D57 j) |
 
 ## Log
 

@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-15 | Doctor checks table `DOCTOR_CHECKS` | UP-4, FM-3 | DONE | implementation | P5-20; kept f20fbf9e; Acceptance target-level T1-T8 passed, doctor_table 10 passed (D57 j) |
 | FM-10 | OpenCode adapter lists `CALLED` and `NOT_CALLED`, checked against the V2 plugin text | OC-7 | DONE | implementation | P5-16; kept b1448c46; Acceptance target-level C1, C2, A2 (150 passed) (D58 i) |
 | SL-2 | Two lines: line 1 and the line 2 slot with its head; the compact/verbose style is removed; base-spec text | FM-11, FM-2, FM-12, SL-1, FM-7, FM-16, OC-7 | DONE | judgment | P5-2; kept 527d71bc; Acceptance target-level plan commands passed, six line-1 goldens unchanged (D59) |
 | FM-23 | Module `statusline`: hook, verb, doctor check, config check and line 1 segments leave `base` | SL-1, FM-9, FM-13, FM-15, FM-16 | DONE | implementation | P5-28; kept 35ee055e; Acceptance target-level T1-T18 passed (D60 l) |
@@ -298,7 +297,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | SL-17 | OpenCode: the lead check for `plan_status` in the V2 plugin; the report in `zygo status` | SL-16, OC-10 | DONE | implementation | P5-9; kept e87001fe; Acceptance target-level C1-C8 and review round 1 passed (D77 h) |
 | SL-7 | Verb `zygo statusline`: five forms, `reset`, `--save`, the print form; the layers | OC-10, SL-6 | DONE | implementation | P5-5; kept 346de666; Acceptance target-level C1-C10 and review round 1 passed (D78) |
 | SL-14 | Line 2 content and width: nine plan segments, `LINE_2`, the sentence and its age, four golden files | FM-25, SL-10 | DONE | judgment | P5-8; kept 4a2576ce; Acceptance target-level C1-C4 and review round 1 passed (D80 u) |
-| UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | IN-PROGRESS | judgment | P5-32; .worktrees/phase5/UP-7; phase-5--UP-7 |
+| UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | DONE | judgment | P5-32; kept 5c508e43; Acceptance target-level C1-C6 and review round 1 passed (D81 h) |
 | SL-8 | Status line preview in `zygo doctor` | SL-7, SL-14 | IN-PROGRESS | implementation | P5-5; .worktrees/phase5/SL-8; phase-5--SL-8 |
 | SL-15 | Premise PS1: the four glyphs of line 2 have a width of 1 cell; the probe part; a plain word only on "false" | UP-6, SL-14 | IN-PROGRESS | implementation | P5-8; .worktrees/phase5/SL-15; phase-5--SL-15 |
 | FM-26 | Module `plan`: tool `plan_status`, verb `plan` and the nine line 2 segments; `Module::ALL` has the ten modules | SL-14 | IN-PROGRESS | judgment | P5-28; .worktrees/phase5/FM-26; phase-5--FM-26 |
