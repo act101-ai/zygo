@@ -315,9 +315,10 @@ fn agent_session_args_go_before_the_users_args_and_after_opencode_run() {
         // OC-7 (V§6.1.2, D55 (e)): `--standalone` right after `run`, and first for a TUI launch
         (s(&["run", "hello"]), s(&["run", "--standalone", "--session=ses_1", "hello"])),
         (s(&["--model", "zygo/lead", "run", "hi"]), s(&["--model", "zygo/lead", "run", "--standalone", "--session=ses_1", "hi"])),
-        (s(&["--model", "zygo/lead"]), s(&["--standalone", "--session=ses_1", "--model", "zygo/lead"])),
+        // OC-8 (V§6.3.2): the TUI pick goes into the inline config, not the arguments
+        (s(&["--model", "zygo/lead"]), s(&["--standalone", "--session=ses_1"])),
         (s(&["--", "run"]), s(&["--standalone", "--session=ses_1", "--", "run"])),
-        // FIX-24 diff review round 3, finding 5: the walk of `events_off` (OpenCode 1.19.6 gives an unlisted flag the
+        // FIX-24 diff review round 3, finding 5: the walk of `subcommand` (the 1.19.6 rule gives an unlisted flag the
         // next token)
         (s(&["--zzunknown", "X", "run", "msg"]), s(&["--zzunknown", "X", "run", "--standalone", "--session=ses_1", "msg"])),
         (s(&["--zzunknown", "run", "msg"]), s(&["--standalone", "--session=ses_1", "--zzunknown", "run", "msg"])),
@@ -763,6 +764,40 @@ fn oc2_path_launch_places_standalone() {
         (&["--standalone", "run", "x"], &["--standalone", "run", "x"]),
     ] {
         let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(args));
+        assert_eq!(r.code, 0, "{args:?}: {}", r.stderr);
+        assert_eq!(r.cap.argv, s(want), "{args:?}");
+    }
+}
+
+#[test] // item 10, V§6.3.2 (backlog L3): the TUI pick reaches the child in the inline config, not in the arguments
+fn oc2_cli_tui_pick_reaches_the_child() {
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let rig = rig();
+    let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(&["-m", "zygo/code", "--agent", "plan"]));
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.cap.argv, ["--standalone"]);
+    let cfg: Value = serde_json::from_str(&r.cap.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+    assert_eq!(cfg["model"], "zygo/code");
+    assert_eq!(cfg["default_agent"], "plan");
+    assert_eq!(cfg["agents"]["plan"]["model"], "zygo/code");
+}
+
+#[test] // V§6.3.4 (backlog L3): the resume token is first for the TUI and right after `run` and `mini`
+fn oc2_cli_resume_token_for_tui_run_and_mini() {
+    use zygo_launch::launcher::AgentSession;
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let rig = rig();
+    for (args, want) in [
+        (&[][..], &["--standalone", "--session=ses_1"][..]),
+        (&["run", "x"], &["run", "--standalone", "--session=ses_1", "x"]),
+        (&["mini", "x"], &["mini", "--standalone", "--session=ses_1", "x"]),
+        // the TUI pick is removed; the resume token stays
+        (&["-m", "zygo/code"], &["--standalone", "--session=ses_1"]),
+    ] {
+        let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| {
+            o.agent_session = Some(AgentSession::Resume("ses_1".into()));
+            o.args = s(args);
+        });
         assert_eq!(r.code, 0, "{args:?}: {}", r.stderr);
         assert_eq!(r.cap.argv, s(want), "{args:?}");
     }

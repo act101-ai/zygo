@@ -21,9 +21,17 @@ fn session_args_at_reads_the_descriptor() {
     assert_eq!(session_args_at(c, &s(&["--model", "m"])), 0);
 }
 
+#[test] // V§6.3.4: `session_args_after` holds `run` and `mini`
+fn oc2_cli_session_args_at_follows_run_and_mini() {
+    let o = agent("opencode");
+    assert_eq!(session_args_at(o, &s(&["mini"])), 1);
+    assert_eq!(session_args_at(o, &s(&["--standalone", "mini"])), 2);
+    assert_eq!(session_args_at(o, &s(&["-c", "run", "x"])), 2);
+}
+
 #[test]
 fn subcommand_reads_the_descriptor() {
     assert_eq!(subcommand(agent("opencode"), &s(&["-m", "x", "run", "hi"])), Some((2, "run")));
-    assert_eq!(subcommand(agent("opencode"), &s(&["--pure", "true"])), None);
+    assert_eq!(subcommand(agent("opencode"), &s(&["--print-logs", "true"])), None);
     assert_eq!(subcommand(agent("claude-code"), &s(&["mcp", "list"])), None);
 }

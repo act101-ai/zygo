@@ -446,7 +446,7 @@ evidence = ["premise:docs/premises.md#PW4", "fixture:fixtures/opencode/workspace
 [[grade]]
 criterion = "WA-1.2"
 status = "met"
-evidence = ["test:crates/zygo-launch/tests/opencode.rs::session_args_follow_w4_and_the_pinned_help", "premise:docs/premises.md#PW4"]
+evidence = ["test:crates/zygo-launch/tests/opencode.rs::oc2_cli_flag_tables_follow_the_pinned_help", "premise:docs/premises.md#PW4"]
 
 [[grade]]
 criterion = "WA-2.1"

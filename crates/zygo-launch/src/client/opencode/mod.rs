@@ -194,7 +194,9 @@ fn token_ref(t: &Path) -> anyhow::Result<String> {
 
 /// The inline config in OpenCode 2's native keys (V§6.2.1): `providers`, `policies`, `agents`, `mcp.servers`, `commands`,
 /// `plugins`, `skills`.
-fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str) -> Value {
+/// `pick` is the TUI pick of V§6.3.2 (model, agent), as typed: the model goes into `model` and into the model of the
+/// default agent (the picked agent, else the inline `default_agent`); the agent goes into `default_agent`.
+fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(Option<String>, Option<String>)) -> Value {
     let c = &ctx.config;
     let mut headers = Map::new();
     headers.insert("X-Zygo-Session".into(), json!(ctx.session));
@@ -271,6 +273,18 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str) -> Value 
     });
     if let Some((name, true)) = main_agent(ctx) {
         cfg["default_agent"] = json!(name);
+    }
+    // V§6.3.2 (D61 g): the TUI pick, as typed; with no agent pick and no inline `default_agent`, only `model`.
+    let (model, agent) = pick;
+    if let Some(a) = agent {
+        cfg["default_agent"] = json!(a);
+    }
+    if let Some(m) = model {
+        cfg["model"] = json!(m);
+        if let Some(name) = cfg.get("default_agent").and_then(Value::as_str).map(str::to_string) {
+            let entry = cfg["agents"].as_object_mut().expect("agents is an object").entry(name).or_insert_with(|| json!({}));
+            entry["model"] = json!(m);
+        }
     }
     if !d.commands.is_empty() {
         cfg["commands"] = Value::Object(d.commands.clone());
@@ -582,20 +596,18 @@ impl AgentAdapter for OpenCode {
         if d.partial {
             lines.push("plugins: partial".into());
         }
-        let cfg = inline_config(ctx, zygo, &d, &key);
         let mut args = ctx.args.clone();
+        // V§6.3.2: the TUI refuses `-m` and `--agent`; their values go into the inline config.
+        let pick = tui_pick(&mut args);
         if ctx.yolo
-            && let Some(name) = place_auto(&mut args)
+            && let Some(Some(n)) = place_auto(&mut args)
         {
-            let (why, line) = match name {
-                None => ("after --".to_string(), "zygo: --yolo has no effect for opencode (args start with --)".to_string()),
-                Some(n) => (format!("opencode {n} has no --auto"), format!("zygo: --yolo has no effect for opencode {n}")),
-            };
-            log.push(format!("degraded: --yolo ({why})"));
-            lines.push(line);
+            log.push(format!("degraded: --yolo (opencode {n} has no --auto)"));
+            lines.push(format!("zygo: --yolo has no effect for opencode {n}"));
         }
         // After `place_auto`, so zygo writes `--standalone --auto` (V§6.3.3).
         place_standalone(&mut args);
+        let cfg = inline_config(ctx, zygo, &d, &key, &pick);
         Ok(ChildSpec {
             args,
             // V§6.1.4, V-D5, V-G4: no `OPENCODE_CONFIG_DIR`, so OpenCode keeps the user's own config folder.
@@ -641,43 +653,83 @@ impl AgentAdapter for OpenCode {
     }
 }
 
-/// OpenCode 1.18.16 subcommands other than `run` and their aliases (`opencode --help`); none accepts `--auto`.
-const NO_AUTO: [&str; 22] = [
-    "completion",
-    "acp",
-    "mcp",
-    "attach",
-    "debug",
-    "providers",
-    "auth",
-    "agent",
+/// The OpenCode 2 subcommands that get no `--auto` (OpenCode 2 design V§6.3.3): each name of `SUBCOMMANDS` but `run`,
+/// in the order of V§6.3.3.
+pub const NO_AUTO: [&str; 18] = [
     "upgrade",
+    "update",
     "uninstall",
-    "serve",
-    "web",
+    "acp",
+    "api",
+    "debug",
+    "auth",
+    "mcp",
+    "plugin",
     "models",
     "stats",
-    "export",
-    "import",
-    "github",
-    "pr",
+    "mini",
     "session",
-    "plugin",
-    "plug",
-    "db",
+    "service",
+    "reload",
+    "machine",
+    "pair",
+    "serve",
 ];
 
-/// Puts `--auto` where OpenCode 1.18.16 accepts it: after `run`; first for the TUI; nowhere for any other subcommand or
-/// when a `--` comes before any subcommand. Returns `Some(subcommand)` when it is left out (`None` for the `--` case).
-fn place_auto(args: &mut Vec<String>) -> Option<Option<String>> {
-    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
-    match args[..end].iter().position(|a| a == "run" || NO_AUTO.contains(&a.as_str())) {
-        Some(i) if args[i] == "run" => args.insert(i + 1, "--auto".into()),
-        Some(i) => return Some(Some(args[i].clone())),
-        None if end < args.len() => return Some(None),
+/// Puts `--auto` where V§6.3.3 says, by the one rule of the command path (`opencode::subcommand`, V§6.1.2): directly
+/// after `run`; first for a TUI launch (no subcommand, also when the arguments hold `--`; D61 v); nowhere for a name of
+/// [`NO_AUTO`]. Returns `Some(Some(subcommand))` when it is left out; the inner `None` is no longer given (the 1.x
+/// "after --" case ended, D61 v).
+pub fn place_auto(args: &mut Vec<String>) -> Option<Option<String>> {
+    match opencode::subcommand(args) {
+        Some((at, "run")) => args.insert(at + 1, "--auto".into()),
+        Some((_, name)) => {
+            debug_assert!(NO_AUTO.contains(&name), "subcommand gives only names of SUBCOMMANDS: {name}");
+            return Some(Some(name.to_string()));
+        }
         None => args.insert(0, "--auto".into()),
     }
     None
+}
+
+/// The model and the agent that a TUI launch picks (V§6.3.2): only when `args` have no subcommand, it removes `-m <v>`,
+/// `--model <v>`, `--model=<v>`, `--agent <v>` and `--agent=<v>` from the tokens before `--`, and gives the first
+/// value of each as typed (the rule of `picked_model`). A flag with no value is removed and gives no pick. `run` and
+/// `mini` take the tokens, so a launch with a subcommand keeps them.
+fn tui_pick(args: &mut Vec<String>) -> (Option<String>, Option<String>) {
+    let (mut model, mut agent) = (None, None);
+    if opencode::subcommand(args).is_some() {
+        return (model, agent);
+    }
+    let mut out = Vec::with_capacity(args.len());
+    let mut it = std::mem::take(args).into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--" => {
+                out.push(a);
+                out.extend(it.by_ref());
+            }
+            "-m" | "--model" => {
+                let v = it.next();
+                model = model.or(v);
+            }
+            "--agent" => {
+                let v = it.next();
+                agent = agent.or(v);
+            }
+            _ => {
+                if let Some(v) = a.strip_prefix("--model=") {
+                    model = model.or(Some(v.to_string()));
+                } else if let Some(v) = a.strip_prefix("--agent=") {
+                    agent = agent.or(Some(v.to_string()));
+                } else {
+                    out.push(a);
+                }
+            }
+        }
+    }
+    *args = out;
+    (model, agent)
 }
 
 /// Premise PV6 (`fixtures/opencode-v2/result.json`, `v_premises.PV6`): `acp` reaches only a private server. The entry
