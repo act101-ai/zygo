@@ -1,0 +1,119 @@
+{
+  "tool": "grep",
+  "info": {
+    "name": "grep",
+    "options": {
+      "codemode": false
+    },
+    "description": "Search file contents using ripgrep's regular expression syntax or literal text matching. Use it to locate specific code, symbols, or text patterns, and narrow searches with `path` or `include`. Returns matching file paths, line numbers, and line previews.",
+    "id": "grep"
+  },
+  "codemode": false,
+  "sessionID": "ses_placeholder0001",
+  "agent": "build",
+  "messageID": "msg_237438f3f001qkFs9yWC2vmbn3",
+  "id": "toolu_ocs_01_grep",
+  "input": {
+    "pattern": "tracer"
+  },
+  "status": "completed",
+  "result": {
+    "output": [
+      {
+        "entry": {
+          "path": "files/page.html",
+          "type": "file"
+        },
+        "line": 1,
+        "offset": 0,
+        "text": "<html><body><h1>tracer page</h1><p>tracer page text</p></body></html>\n",
+        "submatches": [
+          {
+            "text": "tracer",
+            "start": 16,
+            "end": 22
+          },
+          {
+            "text": "tracer",
+            "start": 35,
+            "end": 41
+          }
+        ]
+      },
+      {
+        "entry": {
+          "path": "files/nb.ipynb",
+          "type": "file"
+        },
+        "line": 10,
+        "offset": 137,
+        "text": "    \"print('tracer notebook')\"\n",
+        "submatches": [
+          {
+            "text": "tracer",
+            "start": 12,
+            "end": 18
+          }
+        ]
+      },
+      {
+        "entry": {
+          "path": "files/README.txt",
+          "type": "file"
+        },
+        "line": 1,
+        "offset": 0,
+        "text": "tracer readme line one\n",
+        "submatches": [
+          {
+            "text": "tracer",
+            "start": 0,
+            "end": 6
+          }
+        ]
+      },
+      {
+        "entry": {
+          "path": "files/README.txt",
+          "type": "file"
+        },
+        "line": 2,
+        "offset": 23,
+        "text": "tracer readme line two\n",
+        "submatches": [
+          {
+            "text": "tracer",
+            "start": 0,
+            "end": 6
+          }
+        ]
+      },
+      {
+        "entry": {
+          "path": "files/doc.pdf",
+          "type": "file"
+        },
+        "line": 14,
+        "offset": 273,
+        "text": "BT /F1 12 Tf 10 50 Td (tracer pdf text) Tj ET\n",
+        "submatches": [
+          {
+            "text": "tracer",
+            "start": 23,
+            "end": 29
+          }
+        ]
+      }
+    ],
+    "content": [
+      {
+        "type": "text",
+        "text": "Found 5 matches\n/repo/files/page.html:\n  Line 1: <html><body><h1>tracer page</h1><p>tracer page text</p></body></html>\n\n\n/repo/files/nb.ipynb:\n  Line 10:     \"print('tracer notebook')\"\n\n\n/repo/files/README.txt:\n  Line 1: tracer readme line one\n\n  Line 2: tracer readme line two\n\n\n/repo/files/doc.pdf:\n  Line 14: BT /F1 12 Tf 10 50 Td (tracer pdf text) Tj ET\n"
+      }
+    ],
+    "metadata": {
+      "matches": 5,
+      "truncated": false
+    }
+  }
+}

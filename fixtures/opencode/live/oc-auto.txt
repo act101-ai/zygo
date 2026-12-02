@@ -1,0 +1,5 @@
+exit 0
+stderr:
+plugin act101:act-lite: act-lite not found
+[0m
+> build · lead

@@ -1,0 +1,50 @@
+   ok                            +
+  ┃
+  ┃  tracer-oc21-c go                                                                                                                                           ok
+  ┃
+                                                                                                                                                                Context
+     + 1 edit                                                                                                                                                   15 tokens
+                                                                                                                                                                0% used
+     tracer-oc21-c-done
+                                                                                                                                                                MCP
+     Build · lead · 109ms · 1000.0 tok/s                                                                                                                        • zygo                      Connected
+
+  ┃
+  ┃  tracer-oc21-d go
+  ┃
+
+     + 1 tool
+
+     ↳ Zygo-Code finished · oc21 child
+
+     ok
+
+     Build · lead · 173ms · 428.6 tok/s
+
+     ◈ zygo mail
+
+  ┃
+  ┃  zygo: you have mail; read it with mail_read
+  ┃
+
+     ok
+
+     Build · lead · 30ms · 200.0 tok/s
+
+     ◈ zygo mail
+
+  ┃
+  ┃  tracer-oc21-e go
+  ┃
+
+     tracer-oc21-e-reply
+
+     Build · lead · 33ms · 833.3 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · lead zygo
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /repo:master                                                     15 (0%)  ctrl+p commands    /…/oc11…/live-2086921/oc21/repo:master
+

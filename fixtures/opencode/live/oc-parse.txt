@@ -1,0 +1,7 @@
+P1 run --auto false "tracer-parse-bool": exit 0; prompt: tracer-parse-bool; reading: false is value
+P2 run --tracer-x val "tracer-parse-unknown": exit 1; prompt: none; reading: val is no request (exit 1: Unrecognized flag: --tracer-x in command opencode run)
+P3 run -mzygo/code "tracer-parse-cluster": exit 1; model of the request: none (exit 1: Missing value for flag --model. Expected: string)
+P4 debug config: exit 0; {"build":{"model":{"providerID":"zygo","model":"lead"}},"title":{"model":{"providerID":"zygo","model":"read"}}}; stderr: 
+P5 TUI -mzygo/code: exit 1; stderr: plugin act101:act-lite: act-lite not found||ERRORS|
+P6 TUI --model (no value): exit 124; stderr: plugin act101:act-lite: act-lite not found|live: timeout after 20s|received SIGTERM again during shutdown; exiting. Still pending:|
+P7 --pure service --help: service help; -m service --help: service help
