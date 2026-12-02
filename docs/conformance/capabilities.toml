@@ -232,6 +232,10 @@ text = "The skills of the session's plugin snapshot load."
 id = "A-11.2"
 text = "The other parts of each snapshot plugin (commands, agents, hooks, MCP servers) load in the client's form."
 
+[[capability.criterion]]
+id = "A-11.3"
+text = "The output style that the zygo config selects, or with no key the default style, applies to the main conversation (plugin sources design PS§6.6)."
+
 [[capability]]
 id = "A-12"
 name = "Model profile"

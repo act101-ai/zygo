@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub lines: Vec<String>,
     /// Full text of the conditions counted as partial.
     pub details: Vec<String>,
+    /// The client value of the output style of the session (PS§6.6, PS-D10): `outputStyle` of Claude Code.
+    pub output_style: Option<String>,
 }
 
 impl Snapshot {

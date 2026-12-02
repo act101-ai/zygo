@@ -9,6 +9,7 @@ use std::str::FromStr;
 
 use anyhow::{anyhow, bail, Context};
 use zygo_config::profile::Profile;
+use zygo_config::style_name::StyleName;
 use zygo_config::{Layer, Merged, Refusal};
 use zygo_core::file_lock::{FileLock, Mode};
 use zygo_core::paths::Paths;
@@ -22,6 +23,23 @@ use crate::style;
 /// The navigation plugins, as (marketplace, plugin), in the order of preference (navigation plugin choice design
 /// NP§5): when both are delivered with their MCP server, the first one is the navigation plugin of the session.
 pub const NAV_PLUGINS: [(&str, &str); 2] = [("act101", "act101"), ("act101", "act-lite")];
+
+/// The default style plugin (plugin sources design PS§6.6, PS-D14), as (marketplace, plugin): a plugin id, not a
+/// style name text. It is on by default only for a marketplace `act101` of the built-in layer.
+pub const DEFAULT_STYLE_PLUGIN: (&str, &str) = ("act101", "structured-dialog");
+
+/// The style request of one launch (PS§6.6 table): the profile value, else `[plugins] output_style`, else the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum StyleRequest {
+    /// `"none"`, and the value of `Selection::default()`.
+    #[default]
+    Off,
+    /// No key in any layer: the one style of `DEFAULT_STYLE_PLUGIN`.
+    DefaultStyle,
+    /// An explicit key: its text as configured, and its key path (`plugins.output_style`,
+    /// `profile.<name>.output_style`) for the line of a value that is not a style name.
+    Named { text: String, key: String },
+}
 
 /// `<marketplace>:<plugin>`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -75,6 +93,8 @@ pub struct Selection {
     pub pre_approved: Vec<PreApproval>,
     /// The configured `source` per marketplace.
     pub sources: BTreeMap<String, String>,
+    /// The output style request of the launch (PS§6.6).
+    pub output_style: StyleRequest,
 }
 
 impl Selection {
@@ -126,6 +146,10 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         }
         if cfg.source_of(&format!("marketplace.{}", seg(&m.name))) == Layer::Builtin {
             s.pre_approved.extend(crate::builtin::approved().into_iter().filter(|a| a.marketplace == m.name));
+            // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `act101` only.
+            if m.name == DEFAULT_STYLE_PLUGIN.0 {
+                s.default_on.insert(PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() });
+            }
         }
     }
     let enable = ids(&cfg.config.plugins.enable);
@@ -143,7 +167,23 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         }
     }
     s.selected.extend(s.required.iter().cloned());
+    s.output_style = request(cfg, p);
     s
+}
+
+/// The style request (PS§6.6 table): the profile value, else `[plugins] output_style`, else `DefaultStyle`; `"none"`
+/// at the first key found is `Off`.
+fn request(cfg: &Merged, p: Option<&Profile>) -> StyleRequest {
+    let named = |text: &String, key: String| if text == "none" { StyleRequest::Off } else { StyleRequest::Named { text: text.clone(), key } };
+    if let Some(p) = p
+        && let Some(t) = &p.output_style
+    {
+        return named(t, format!("profile.{}.output_style", seg(&p.name)));
+    }
+    match &cfg.config.plugins.output_style {
+        Some(t) => named(t, "plugins.output_style".into()),
+        None => StyleRequest::DefaultStyle,
+    }
 }
 
 /// `<m>:<p>` ids of `default_on ∪ required ∪ selected ∪ disabled` plus the store's entries (profile validation).
@@ -355,9 +395,29 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
         let dash = |v: Vec<String>| if v.is_empty() { "-".to_string() } else { v.iter().map(|s| zygo_core::esc(s)).collect::<Vec<_>>().join(", ") };
         // PS§6.8: the styles of an intact copy; a forced one is marked, as it is not delivered.
         let all = if sp.intact { style::styles(&paths.plugin_store, e) } else { vec![] };
+        // PS§6.8: the style that the request selects is marked.
+        let chosen: Option<&str> = match &sel.output_style {
+            StyleRequest::Named { text, .. } => StyleName::parse(text)
+                .filter(|n| n.marketplace == id.marketplace && n.plugin == id.plugin)
+                .and_then(|n| style::pick(&n, &id.to_string(), &all).ok())
+                .map(|s| s.name.as_str()),
+            StyleRequest::DefaultStyle if (id.marketplace.as_str(), id.plugin.as_str()) == DEFAULT_STYLE_PLUGIN => match all.as_slice() {
+                [s] if !s.forced => Some(s.name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
         let st: Vec<String> = all
             .iter()
-            .map(|s| if s.forced { format!("{} (forced, not delivered)", zygo_core::esc(&s.name)) } else { zygo_core::esc(&s.name) })
+            .map(|s| {
+                if s.forced {
+                    format!("{} (forced, not delivered)", zygo_core::esc(&s.name))
+                } else if chosen == Some(s.name.as_str()) {
+                    format!("{} (selected)", zygo_core::esc(&s.name))
+                } else {
+                    zygo_core::esc(&s.name)
+                }
+            })
             .collect();
         let styles = if st.is_empty() { "-".to_string() } else { st.join(", ") };
         let mut row = format!(
@@ -382,6 +442,16 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
     let d = deliver_from(paths, &sel, &state, lock, search_path);
     out.extend(d.choice.iter().map(|c| format!("  {c}")));
     out.extend(d.details.iter().map(|x| format!("  {x}")));
+    // PS§6.8: the not-applied line of the style request, last (plan R11).
+    let find = |m: &str, p: &str| {
+        d.plugins
+            .iter()
+            .find(|x| x.id.marketplace == m && x.id.plugin == p)
+            .map(|x| (x.id.plugin.clone(), style::styles(&paths.plugin_store, &x.entry)))
+    };
+    if let style::Choice::NotApplied(l) = style::choose_by(&sel.output_style, &find) {
+        out.push(format!("  {l}"));
+    }
     out
 }
 

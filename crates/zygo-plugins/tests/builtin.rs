@@ -919,7 +919,7 @@ fn real_load_selection_carries_the_built_in_digests() {
     let sel = selection(&cfg, None);
     assert_eq!(sel.pre_approved, approved());
     assert_eq!(approved().len(), 1);
-    assert_eq!(sel.selected, BTreeSet::from([id("act101:act-lite")]));
+    assert_eq!(sel.selected, BTreeSet::from([id("act101:act-lite"), id("act101:structured-dialog")]));
 }
 
 #[test]
@@ -947,7 +947,7 @@ fn pinned_act_lite_is_delivered_with_no_prompt() {
     let fx = Fx::new();
     let (_repo, p, cfg) = world(&fx, "");
     let sel = selection(&cfg, None);
-    assert_eq!(sel.selected, BTreeSet::from([id("act101:act-lite")]));
+    assert_eq!(sel.selected, BTreeSet::from([id("act101:act-lite"), id("act101:structured-dialog")]));
     let rep = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
     assert!(rep.lines.is_empty(), "{:?}", rep.lines);
@@ -1027,4 +1027,147 @@ fn user_ref_alone_moves_a_built_in_entry_with_a_commit() {
     assert!(!rep.lines.iter().any(|l| l.contains("moved")), "{:?}", rep.lines);
     assert_ne!(digest(&p, "act101", "act-lite"), ACT_LITE_DIGEST);
     assert_eq!(digest(&p, "act101", "act-lite"), digest_of(&repo.dir, "act-lite"));
+}
+
+// ---- PS-3: the default style plugin (PS§6.6, PS§6.10, PS§13 default fixture; items 28, 29, 31, 33, 35) ----
+
+#[cfg(unix)]
+const SD: &str = "act101:structured-dialog";
+#[cfg(unix)]
+const SD_APPROVAL: &str = "plugin act101:structured-dialog: code needs approval; run zygo plugins approve act101:structured-dialog";
+
+/// `opts` with a global git config that maps GitHub to `fx/gh/` and sends each other http URL to a closed port.
+#[cfg(unix)]
+fn sd_opts(fx: &Fx) -> zygo_plugins::sync::SyncOpts {
+    let file = fx.write(
+        "gh-gitconfig",
+        format!("[url \"file://{}/\"]\n\tinsteadOf = https://github.com/\n[http]\n\tproxy = http://127.0.0.1:9\n", fx.path("gh").display()),
+    );
+    zygo_plugins::sync::SyncOpts { git_config_global: Some(file), ..opts(fx) }
+}
+
+/// The default fixture of PS§13: the pinned tree with the entry `structured-dialog` (a GitHub object source) when
+/// `entry`, tagged `v2.9.2`, as the built-in `act101`; the source `fx/gh/act101-ai/structured-dialog.git` with
+/// `style_files` when `source`.
+#[cfg(unix)]
+fn sd_world(fx: &Fx, user: &str, entry: bool, source: bool, style_files: &[(&str, &str)]) -> (Paths, Merged) {
+    let repo = Repo::new(fx, "pinned");
+    copy_tree(&pinned_tree(), &repo.dir);
+    if entry {
+        let mj = repo.dir.join(".claude-plugin/marketplace.json");
+        let mut m = json_of(&mj);
+        m["plugins"].as_array_mut().unwrap().push(json!({
+            "name": "structured-dialog",
+            "source": {"source": "github", "repo": "act101-ai/structured-dialog"},
+            "description": "Structured dialog"
+        }));
+        std::fs::write(&mj, serde_json::to_string_pretty(&m).unwrap()).unwrap();
+    }
+    repo.commit("pin");
+    repo.tag("v2.9.2");
+    if source {
+        let r = Repo::new(fx, "gh/act101-ai/structured-dialog.git");
+        plugin_files(&r, "", "structured-dialog", "0.1.1");
+        for (rel, body) in style_files {
+            r.write(rel, body);
+        }
+        r.commit("first");
+    }
+    let p = paths(fx);
+    let cfg = load_pinned(&p, &repo, "v2.9.2", user);
+    (p, cfg)
+}
+
+#[cfg(unix)]
+const SD_STYLE: (&str, &str) = ("output-styles/structured-dialog.md", "---\nname: structured-dialog\n---\nBe structured.\n");
+
+#[cfg(unix)]
+fn sd_row(rows: &[String]) -> String {
+    rows.iter().find(|r| r.starts_with("act101:structured-dialog ")).unwrap_or_else(|| panic!("{rows:?}")).clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn default_style_is_on_by_default_only_from_the_builtin_layer() {
+    let fx = Fx::new();
+    let (_, cfg) = sd_world(&fx, "", true, false, &[]);
+    assert!(selection(&cfg, None).default_on.contains(&id(SD)));
+    assert_eq!(zygo_config::builtin::defaults().marketplaces[0].default_on, ["act-lite"]);
+    let user = merged(&Fx::new(), &mp("act101", "/x/act101", "v1", None, &["act-lite"]), None);
+    assert!(!selection(&user, None).default_on.contains(&id(SD)));
+}
+
+#[cfg(unix)]
+#[test]
+fn default_style_sync_stores_it_and_writes_no_approval() {
+    let fx = Fx::new();
+    let (p, cfg) = sd_world(&fx, "", true, true, &[SD_STYLE]);
+    let rep = sync_with(&cfg, &p, WIDE_TOTAL, &sd_opts(&fx));
+    assert!(rep.failures.is_empty(), "{:?}", rep.failures);
+    let e = entry_of(&p, "act101", "structured-dialog");
+    assert_eq!(e.origin.as_ref().map(|o| o.repo.as_str()), Some("act101-ai/structured-dialog"));
+    assert!(!p.approvals_file.exists());
+    let sel = selection(&cfg, None);
+    assert!(!sel.pre_approved.iter().any(|a| a.plugin == "structured-dialog"), "{:?}", sel.pre_approved);
+    let s = snap(&p, &fx.path("s1"), "claude-code".parse::<Agent>().unwrap(), &sel, Some(bin(&fx).as_os_str())).unwrap();
+    assert_eq!(s.lines, [SD_APPROVAL]);
+    let rows = zygo_plugins::select::list(&cfg, None, &p, Some(bin(&fx).as_os_str()));
+    let row = sd_row(&rows);
+    assert!(row.contains("(default)") && row.contains("code: needs approval"), "{row}");
+    assert!(!rows.iter().any(|r| r.starts_with("  output style")), "{rows:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn default_style_after_approval_is_selected_in_the_list() {
+    let fx = Fx::new();
+    let (p, cfg) = sd_world(&fx, "", true, true, &[SD_STYLE]);
+    let rep = sync_with(&cfg, &p, WIDE_TOTAL, &sd_opts(&fx));
+    assert!(rep.failures.is_empty(), "{:?}", rep.failures);
+    approve(&p, "act101", "structured-dialog");
+    let session = fx.path("s1");
+    let s = snap(&p, &session, "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), Some(bin(&fx).as_os_str())).unwrap();
+    assert!(session.join("plugins/structured-dialog/output-styles/structured-dialog.md").is_file());
+    assert!(s.lines.is_empty(), "{:?}", s.lines);
+    let row = sd_row(&zygo_plugins::select::list(&cfg, None, &p, Some(bin(&fx).as_os_str())));
+    assert!(row.contains("styles: structured-dialog (selected)") && row.contains("code: approved"), "{row}");
+}
+
+#[cfg(unix)]
+#[test]
+fn default_style_disabled_makes_no_source_git_call() {
+    let fx = Fx::new();
+    let (p, cfg) = sd_world(&fx, "[plugins]\ndisable = [\"act101:structured-dialog\"]\n", true, true, &[SD_STYLE]);
+    let (tracer, log) = git_tracer(&fx);
+    let o = zygo_plugins::sync::SyncOpts { git_program: Some(tracer), ..sd_opts(&fx) };
+    let rep = sync_with(&cfg, &p, WIDE_TOTAL, &o);
+    assert!(rep.failures.is_empty(), "{:?}", rep.failures);
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!text.lines().any(|l| l.contains("structured-dialog")), "{text}");
+    let rows = zygo_plugins::select::list(&cfg, None, &p, Some(bin(&fx).as_os_str()));
+    assert!(!rows.iter().any(|r| r.contains("structured-dialog")), "{rows:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn default_style_unreadable_source_is_partial_and_not_synced() {
+    let fx = Fx::new();
+    let (p, cfg) = sd_world(&fx, "", true, false, &[]);
+    let rep = sync_with(&cfg, &p, WIDE_TOTAL, &sd_opts(&fx));
+    assert!(rep.failures.iter().any(|(s, _)| s == SD), "{rep:?}");
+    assert!(rep.lines.iter().any(|l| l == "plugins: partial"), "{rep:?}");
+    let rows = zygo_plugins::select::list(&cfg, None, &p, Some(bin(&fx).as_os_str()));
+    assert!(rows.iter().any(|r| r == "act101:structured-dialog (not synced)"), "{rows:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn default_style_no_entry_gives_no_line_and_no_failure() {
+    let fx = Fx::new();
+    let (p, cfg) = sd_world(&fx, "", false, false, &[]);
+    let rep = sync_with(&cfg, &p, WIDE_TOTAL, &sd_opts(&fx));
+    assert!(rep.failures.is_empty(), "{rep:?}");
+    assert!(rep.lines.is_empty(), "{rep:?}");
+    let rows = zygo_plugins::select::list(&cfg, None, &p, Some(bin(&fx).as_os_str()));
+    assert!(rows.iter().any(|r| r == "act101:structured-dialog (not synced)"), "{rows:?}");
 }

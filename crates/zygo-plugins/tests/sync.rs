@@ -344,7 +344,7 @@ mod selecting {
     fn real_builtin_layer_selects_act_lite_by_default() {
         let fx = Fx::new();
         let s = selection(&real(&fx, None), None);
-        assert_eq!(s.selected, ids(&["act101:act-lite"]));
+        assert_eq!(s.selected, ids(&["act101:act-lite", "act101:structured-dialog"]));
         assert!(!s.selected.contains(&id("act101:act101")));
         assert_eq!(s.sources["act101"], "github:act101-ai/act101");
     }

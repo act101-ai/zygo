@@ -142,7 +142,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
             files_hint: vec![],
             lookup_failed: None,
         }),
-        plugins: PluginValue::new(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![] }),
+        plugins: PluginValue::new(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![], output_style: None }),
         args: vec![],
         passthrough: false,
         yolo: false,

@@ -11,6 +11,7 @@ use crate::schema::{
     kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_passthrough, takes_pool, valid_mail_host, valid_sync_branch,
     Config, KeyRef, Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT,
 };
+use crate::style_name::{StyleName, FORM};
 
 const MAIL_HOST_FORM: &str = "must match ^[a-z0-9][a-z0-9-]{0,31}$";
 const MAIL_SYNC_FORM: &str = "must match ^zygo/[a-z0-9][a-z0-9-]{0,31}$";
@@ -146,6 +147,7 @@ pub const CONFIG_CHECKS: &[ConfigCheck] = &[
     ConfigCheck { name: "provider-flags", run: provider_flags },
     ConfigCheck { name: "redaction", run: redaction },
     ConfigCheck { name: "update-clients", run: update_clients },
+    ConfigCheck { name: "output-style", run: output_style },
 ];
 
 /// `zygo config check` with what the read of the workspace files gave for their `repository` loadout (R§10): the
@@ -366,6 +368,29 @@ fn provider_flags(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
 
 /// The message of a client flag that is on for a client with no release source (K§6.5.4 "Release source").
 const NO_RELEASE_SOURCE: &str = "this client has no release source";
+
+/// `[plugins] output_style` and each `[profile.<name>] output_style` (plugin sources design PS§6.8): `"none"` is
+/// valid; a value that is not a style name is an error; a style name of a marketplace that is not configured is a
+/// warning. The value is user text: no message holds it.
+fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let keys = std::iter::once(("plugins.output_style".to_string(), cfg.plugins.output_style.as_ref()))
+        .chain(cfg.profile.iter().map(|(name, p)| (format!("profile.{}.output_style", seg(name)), p.output_style.as_ref())));
+    let mut v = Vec::new();
+    for (path, value) in keys {
+        let Some(text) = value else { continue };
+        if text == "none" {
+            continue;
+        }
+        match StyleName::parse(text) {
+            None => v.push(error(path, format!("must be a style name: {FORM}"))),
+            Some(n) if !cfg.marketplaces.iter().any(|m| m.name == n.marketplace) => {
+                v.push(Violation { severity: Severity::Warning, path, message: "unknown marketplace".into() })
+            }
+            Some(_) => {}
+        }
+    }
+    v
+}
 
 /// `[update.clients.<id>]` (K§6.5.4): an error for each client whose flag is on and that has no release source; a
 /// warning for each key that is not a client id.

@@ -63,7 +63,7 @@ const TABLE: [(&str, [&[&str]; 8]); 10] = [
             &["redact", "attribution", "nav"],
             &["redaction", "attribution", "navigation"],
             &["agents", "act-lite", "secret-store", "providers", "server", "plugins", "repo-policy"],
-            &["catalog", "server-token", "roles", "schema-rules", "provider-flags", "redaction", "update-clients"],
+            &["catalog", "server-token", "roles", "schema-rules", "provider-flags", "redaction", "update-clients", "output-style"],
             &[],
         ],
     ),

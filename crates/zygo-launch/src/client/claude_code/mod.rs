@@ -558,6 +558,10 @@ impl ClaudeCode {
             s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
             s["modelPicker"] = json!({ "options": options });
         }
+        // PS§6.6: the output style of the session, in each mode; a user `--settings` value is merged over it.
+        if let Some(v) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
+            s["outputStyle"] = json!(v);
+        }
         s
     }
 

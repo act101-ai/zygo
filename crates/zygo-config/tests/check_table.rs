@@ -11,7 +11,7 @@ fn rows() -> Vec<&'static str> {
     CONFIG_CHECKS.iter().map(|c| c.name).collect()
 }
 
-/// A config with one fault in each of the eleven checks; the fault of each check is at the path of its pair.
+/// A config with one fault in each check; the fault of each check is at the path of its pair.
 const FAULTS: &str = r#"
 [[model]]
 id = "a"
@@ -57,13 +57,16 @@ default_loadout = "nope"
 
 [redaction.content]
 replacement = ""
+
+[plugins]
+output_style = "bad"
 "#;
 
 /// The fault of the `update-clients` check: a client flag that is on for a client with no release source (K§6.5.4).
 const UPDATE_FAULT: &str = "[update.clients.opencode]\nannounce = true\n";
 
 /// The check of each fault of [`FAULTS`] and [`UPDATE_FAULT`] and the path of its violation, in `order::CONFIG` order.
-const EXPECTED: [(&str, &str); 12] = [
+const EXPECTED: [(&str, &str); 13] = [
     ("catalog", "model[0].provider[0].base_url"),
     ("server-token", "server.token"),
     ("roles", "role.lead.model"),
@@ -76,6 +79,7 @@ const EXPECTED: [(&str, &str); 12] = [
     ("provider-flags", "model[0].provider[0].flags.fast"),
     ("redaction", "redaction.content.replacement"),
     ("update-clients", "update.clients.opencode.announce"),
+    ("output-style", "plugins.output_style"),
 ];
 
 /// The checks whose violation is a warning: `statusline.style` is not used since SL-2 (status line design SL§6.2).
@@ -146,6 +150,7 @@ fn checktable_check_with_holds_no_rule_block() {
         ("provider-flags", "flags.other"),
         ("redaction", "cfg.redaction"),
         ("update-clients", "cfg.update"),
+        ("output-style", "output_style"),
     ];
     for (name, mark) in marks {
         assert!(!body.contains(mark), "check_with holds a rule block of {name} ({mark})");

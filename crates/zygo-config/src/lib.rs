@@ -9,6 +9,7 @@ pub mod profile;
 pub mod repo_def;
 pub mod repo_file;
 pub mod schema;
+pub mod style_name;
 mod typed;
 
 pub use builtin_patterns::builtin_patterns;

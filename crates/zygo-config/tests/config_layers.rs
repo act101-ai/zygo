@@ -2241,3 +2241,47 @@ fn slverb_team_and_repo_statusline_keys_are_ignored() {
         assert!(m.warnings.iter().any(|x| x == w), "{:?}", m.warnings);
     }
 }
+
+// ---- PS-3: output_style (plugin sources design PS§6.6, PS§6.8; item 16) ----
+
+const STYLE_MK: &str = "[[marketplace]]\nname = \"team\"\nsource = \"/x/team\"\nref = \"v1\"\n";
+
+fn style_paths(text: &str) -> Vec<(Severity, String, String)> {
+    check(&loaded(&(base() + STYLE_MK + text)).config)
+        .into_iter()
+        .filter(|v| v.path.ends_with("output_style"))
+        .map(|v| (v.severity, v.path, v.message))
+        .collect()
+}
+
+#[test]
+fn style_name_config_check_accepts_both_forms_and_none_at_both_paths() {
+    let text = "[plugins]\noutput_style = \"team:p\"\n[profile.a]\noutput_style = \"team:p:s\"\n[profile.b]\noutput_style = \"none\"\n";
+    assert_eq!(style_paths(text), vec![]);
+    assert_eq!(style_paths("[plugins]\noutput_style = \"none\"\n"), vec![]);
+}
+
+#[test]
+fn style_name_config_check_errors_at_the_path_of_a_bad_value() {
+    let msg = "must be a style name: <marketplace>:<plugin> or <marketplace>:<plugin>:<style>".to_string();
+    for bad in ["", "x\\u0007", "team", "team:p:"] {
+        let at_plugins = style_paths(&format!("[plugins]\noutput_style = \"{bad}\"\n"));
+        assert_eq!(at_plugins, vec![(Severity::Error, "plugins.output_style".to_string(), msg.clone())], "{bad:?}");
+        let at_profile = style_paths(&format!("[profile.rust]\noutput_style = \"{bad}\"\n"));
+        assert_eq!(at_profile, vec![(Severity::Error, "profile.rust.output_style".to_string(), msg.clone())], "{bad:?}");
+    }
+}
+
+#[test]
+fn style_name_config_check_warns_for_an_unknown_marketplace() {
+    let found = style_paths("[plugins]\noutput_style = \"other:p\"\n");
+    assert_eq!(found, vec![(Severity::Warning, "plugins.output_style".to_string(), "unknown marketplace".to_string())]);
+}
+
+#[test]
+fn style_name_output_style_merges_by_layer() {
+    let team = "[plugins]\noutput_style = \"team:p\"\n";
+    let m = load_with_builtin(&team_ctx(team, "[plugins]\noutput_style = \"none\"\n"), toml::Table::new()).unwrap();
+    assert_eq!(m.config.plugins.output_style.as_deref(), Some("none"));
+    assert_eq!(loaded("").config.plugins.output_style, None);
+}

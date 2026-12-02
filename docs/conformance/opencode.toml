@@ -323,6 +323,11 @@ status = "met"
 evidence = ["test:crates/zygo-launch/tests/opencode.rs::delivery_writes_the_opencode_forms", "premise:docs/premises.md#P5"]
 
 [[grade]]
+criterion = "A-11.3"
+status = "not-met"
+reason = "OpenCode has no output style; a style that the config names gives one launch line (plugin sources design PS§6.7)"
+
+[[grade]]
 criterion = "A-12.1"
 status = "met"
 evidence = ["test:crates/zygo-proxy/tests/session_api.rs::profile_applied_to_session_config", "test:crates/zygo-launch/tests/opencode.rs::agents_map_to_roles", "premise:docs/premises.md#P4"]

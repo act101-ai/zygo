@@ -996,6 +996,33 @@ fn check_update_notice_grades_cite_the_pu_row_of_their_client() {
     }
 }
 
+/// PS-3 (plan R9): A-11.3 follows the PP1 record. A `verified` row PP1 in `docs/premises.md` gives Claude Code `met`
+/// with the premise as evidence; no such row gives `not-met` with the not-run or the does-not-load reason and no PP1
+/// evidence. OpenCode is `not-met` with the PS§6.7 reason.
+#[test]
+fn check_output_style_grade_follows_the_pp1_record() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let premises = std::fs::read_to_string(root.join("docs/premises.md")).unwrap();
+    let verified = premises.lines().any(|l| l.starts_with("| PP1 |") && l.contains("| verified |"));
+    let (_, grades) = listed_inputs();
+    let cc = grade_of(&grades, "claude-code", "A-11.3");
+    let pp1 = |e: &String| e.contains("#PP1");
+    if verified {
+        assert_eq!(cc.status, Status::Met);
+        assert!(cc.evidence.iter().any(|e| e == "premise:docs/premises.md#PP1"), "{:?}", cc.evidence);
+    } else {
+        let live = std::fs::read_to_string(root.join("docs/live-checks.md")).unwrap();
+        assert!(live.lines().any(|l| l.starts_with("| PP1 |")) || premises.lines().any(|l| l.starts_with("| PP1 |")), "no PP1 record");
+        assert_eq!(cc.status, Status::NotMet);
+        let reason = cc.reason.as_deref().unwrap_or_default();
+        assert!(reason.starts_with("PP1 not run: ") || reason.contains("does not load it"), "{reason}");
+        assert!(!cc.evidence.iter().any(pp1), "{:?}", cc.evidence);
+    }
+    let oc = grade_of(&grades, "opencode", "A-11.3");
+    assert_eq!(oc.status, Status::NotMet);
+    assert!(oc.reason.as_deref().unwrap_or_default().contains("OpenCode has no output style"), "{:?}", oc.reason);
+}
+
 /// The registry holds the rows of FM§6.14, texts byte for byte, and no capability of the table changes its tier (item 30).
 #[test]
 fn check_listed_registry_holds_the_fm_6_14_rows() {

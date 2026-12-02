@@ -648,3 +648,19 @@ fn bad_toml_error_does_not_echo_the_source() {
         assert!(e.contains("TOML parse error at line 2, column ") && !e.contains(&value) && !e.contains("sk-ant"), "{e}");
     }
 }
+
+// ---- PS-3: output_style (plugin sources design PS§6.6; item 16) ----
+
+#[test]
+fn style_name_profile_that_sets_only_output_style_is_valid() {
+    let p = Profile { name: "rust".into(), output_style: Some("act101:structured-dialog".into()), ..Default::default() };
+    assert_eq!(run(p), Ok(()));
+    let p = Profile { name: "rust".into(), output_style: Some("none".into()), ..Default::default() };
+    assert_eq!(run(p), Ok(()));
+}
+
+#[test]
+fn style_name_profile_select_copies_output_style() {
+    let cfg = merged("[profile.rust]\noutput_style = \"none\"\n");
+    assert_eq!(select(&cfg, Some("rust")).unwrap().output_style.as_deref(), Some("none"));
+}
