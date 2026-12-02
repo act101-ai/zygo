@@ -227,9 +227,15 @@ fn decl_guards_owner_gate_and_capability_match_the_tables() {
 fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
     for (kind, list) in [(Contribution::DoctorCheck, order::DOCTOR), (Contribution::ConfigCheck, order::CONFIG)] {
         for name in list {
-            assert!(owner(kind, name) == Some(m("base")), "owner of {kind:?} {name}");
+            // FM§6.1: the doctor check `icons` and the config check `statusline` are of the module `statusline`.
+            let id = if matches!((kind, *name), (Contribution::DoctorCheck, "icons") | (Contribution::ConfigCheck, "statusline")) {
+                "statusline"
+            } else {
+                "base"
+            };
+            assert!(owner(kind, name) == Some(m(id)), "owner of {kind:?} {name}");
             let (o, g) = gate_of(kind, name).unwrap();
-            assert!(o == m("base"), "gate_of owner of {kind:?} {name}");
+            assert!(o == m(id), "gate_of owner of {kind:?} {name}");
             assert_gate(&format!("{kind:?} {name}"), g, &[], &[]);
         }
     }

@@ -1,4 +1,4 @@
-//! The module data registry (host contract design HC§6.2): the ids, toggles and declarations of the six descriptors
+//! The module data registry (host contract design HC§6.2): the ids, toggles and declarations of the seven descriptors
 //! against the tables of rules 2 and 4, the order lists against the declarations, and the faults of `spec_faults`
 //! (rule 5).
 
@@ -33,6 +33,21 @@ fn hook_names(decls: &[HookDecl]) -> Vec<&'static str> {
     decls.iter().map(|d| d.name).collect()
 }
 
+/// The names that `s` declares of `kind`, in declaration order.
+fn kind_names(s: &ModuleSpec, kind: Contribution) -> Vec<&'static str> {
+    match kind {
+        Contribution::Tool => s.tools.iter().map(|d| d.name).collect(),
+        Contribution::Hook => s.hooks.iter().map(|d| d.name).collect(),
+        Contribution::Verb => s.verbs.iter().map(|d| d.name).collect(),
+        Contribution::Segment => s.segments.iter().map(|d| d.name).collect(),
+        Contribution::Sentence => s.sentences.iter().map(|d| d.name).collect(),
+        Contribution::DoctorCheck => s.doctor_checks.iter().map(|d| d.name).collect(),
+        Contribution::ConfigCheck => s.config_checks.iter().map(|d| d.name).collect(),
+        Contribution::Guard => s.guards.iter().map(|d| d.name).collect(),
+        Contribution::Metric => s.metrics.iter().map(|d| d.name).collect(),
+    }
+}
+
 /// The gate of a declaration, by kind and name, in the descriptor of `id`.
 fn gate(id: &str, kind: &str, name: &str) -> Gate {
     let s = m(id).spec();
@@ -51,15 +66,16 @@ fn hook(name: &str) -> HookDecl {
 #[test]
 fn module_ids_toggles_and_flags_match_rule_2() {
     // HC§6.2 rule 2: (id, (key, default, profile, view, session)).
-    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 6] = [
+    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 7] = [
         ("base", None),
         ("results", Some(("results", true, true, ViewUse::Replaces, true))),
         ("work_units", Some(("work_units", true, true, ViewUse::Replaces, true))),
         ("compact_tool", Some(("compact_tool", true, true, ViewUse::Replaces, false))),
         ("workspace_tool", Some(("workspace_tool", false, false, ViewUse::No, false))),
         ("mail", Some(("mail", true, false, ViewUse::Both, false))),
+        ("statusline", None),
     ];
-    assert_eq!(Module::COUNT, 6);
+    assert_eq!(Module::COUNT, 7);
     assert_eq!(Module::ALL.map(|m| m.as_str()), table.map(|(id, _)| id));
     for (id, row) in table {
         let want = match row {
@@ -95,26 +111,26 @@ fn module_view_use_matches_a_session_view_field() {
 
 #[test]
 fn module_id_text_debug_and_parse() {
-    let ids = ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail"];
+    let ids = ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline"];
     assert_eq!(Module::ALL.map(|m| m.to_string()), ids);
-    assert_eq!(Module::ALL.map(|m| format!("{m:?}")), ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail"]);
+    assert_eq!(Module::ALL.map(|m| format!("{m:?}")), ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline"]);
     for (i, id) in ids.iter().enumerate() {
         assert!(id.parse::<Module>().unwrap() == Module::ALL[i], "{id}");
     }
     assert_eq!(
         "x".parse::<Module>().unwrap_err().to_string(),
-        "unknown module `x` (base, results, work_units, compact_tool, workspace_tool or mail)"
+        "unknown module `x` (base, results, work_units, compact_tool, workspace_tool, mail or statusline)"
     );
 }
 
 #[test]
 fn module_declarations_match_rule_4() {
     // HC§6.2 rule 4: (id, tools, hooks, verbs).
-    let table: [(&str, &[&str], &[&str], &[&str]); 6] = [
+    let table: [(&str, &[&str], &[&str], &[&str]); 7] = [
         (
             "base",
             &[],
-            &["token", "statusline", "session-start", "role-guard", "prompt", "pre-compact", "guard", "workspace"],
+            &["token", "session-start", "role-guard", "prompt", "pre-compact", "guard", "workspace"],
             &[
                 "help",
                 "status",
@@ -126,7 +142,6 @@ fn module_declarations_match_rule_4() {
                 "plugins",
                 "marketplace",
                 "profile",
-                "statusline",
                 "down",
                 "ls",
                 "workspace",
@@ -139,6 +154,7 @@ fn module_declarations_match_rule_4() {
         ("compact_tool", &["compact"], &[], &["compact-tool"]),
         ("workspace_tool", &["workspace_down"], &[], &[]),
         ("mail", &["mail_send", "mail_read", "mail_list"], &[], &["mail"]),
+        ("statusline", &[], &["statusline"], &["statusline"]),
     ];
     for (id, tools, hooks, verbs) in table {
         let s = m(id).spec();
@@ -263,10 +279,56 @@ fn module_declared_and_owner() {
             "mail_list",
         ]
     );
-    assert!(declared(Contribution::Hook).ends_with(&["trim", "work"]));
+    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline"]));
     assert!(owner(Contribution::Verb, "units") == Some(m("work_units")));
     assert!(owner(Contribution::Hook, "units").is_none());
     assert!(owner(Contribution::Tool, "nothing").is_none());
+}
+
+#[test] // FM§6.1 the row `statusline`, FM§13 item 32: the module `statusline` holds its row, and `base` holds none of it
+fn module_statusline_owns_its_row() {
+    let (s, base) = (m("statusline").spec(), m("base").spec());
+    assert_eq!(s.toggle, Toggle::Always, "statusline cannot be turned off (FM§6.3)");
+    // `preview` (P5-5) is not built: SL-8 adds it to the doctor checks of this row (FM§6.1 note).
+    let segments: &[&str] = &[
+        "phase",
+        "work",
+        "worktree",
+        "model",
+        "profile",
+        "ctx",
+        "bar",
+        "threshold",
+        "tokens",
+        "spend",
+        "cache",
+        "runtime",
+        "stale",
+        "marker",
+        "update",
+        "git",
+        "effort",
+        "mode",
+        "percent",
+    ];
+    let row: [(Contribution, &[&str]); 9] = [
+        (Contribution::Tool, &[]),
+        (Contribution::Hook, &["statusline"]),
+        (Contribution::Verb, &["statusline"]),
+        (Contribution::Segment, segments),
+        (Contribution::Sentence, &[]),
+        (Contribution::DoctorCheck, &["icons"]),
+        (Contribution::ConfigCheck, &["statusline"]),
+        (Contribution::Guard, &[]),
+        (Contribution::Metric, &[]),
+    ];
+    for (kind, want) in row {
+        assert_eq!(kind_names(s, kind), want, "{kind:?} of statusline");
+        for name in want {
+            assert!(owner(kind, name) == Some(m("statusline")), "owner of {kind:?} {name}");
+            assert!(!kind_names(base, kind).contains(name), "base holds {kind:?} {name}");
+        }
+    }
 }
 
 #[test]
