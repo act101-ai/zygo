@@ -10,6 +10,7 @@
 ## Test logic edits
 
 - literals crates/zygo/tests/update.rs: +" 9.9.9" x1, +"" x3, +"/latest/download/VERSION" x1, +"1.0.0" x4, +"1.0.0+b" x1, +"1.0.0-rc.1" x2, +"1.2" x2, +"1.2.2" x1, +"1.2.3" x5, +"1.2.3\u{1b}" x1, +"1.2.4" x1, +"127.0.0.1:0" x1, +"9.9.9 " x1, +"9.9.9" x1, +"9.9.9\u{1b}[31m" x1, +"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}" x1, +"a leading v" x1, +"a pre-release is below its release" x1, +"a release is above its pre-release" x1, +"build metadata does not count" x1, +"checked_at" x2, +"equal" x1, +"extra" x2, +"kept" x2, +"latest {bad:?}" x1, +"latest" x3, +"newer" x1, +"older" x1, +"running {bad:?}" x1, +"s" x1, +"skip" x2, +"the lock was held during the GET" x1, +"update-clients.json" x1, +"update.lock" x1, +"v1.2.4" x1, +"x.y.z" x2, +"{bad:?}" x1, +"{version}\n" x1, +"{v}" x4, +-25 x1, +0 x1, +0u8 x1, +1 x4, +1024 x1, +4 x1, +60 x2, +b"\r\n\r\n" x1, +br#"{"claude":{"checked_at":1,"latest":"2.0.0"}}"# x1 — the new tests of `newer` (semver order, not semver, K§6.7), the two new start-check tests (unknown keys kept, D-g: no lock during the GET) and the new fixture constructor `Fixture::start_probing`; no literal of a test of today is removed and no expected text changes
+- literals crates/zygo/src/cmd/update.rs: +1 x1, +1500 x1, +1800 x1, +1999 x1, +200 x1, +3000 x1 — review round 1, M2: the new unit test `the_write_after_the_get_waits_only_in_the_time_left` of `write_wait` (the lock wait of the write after the GET is the time left of the 2 s limit); no test of today changes
 
 ## Plan
 
