@@ -8,7 +8,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 |----|------|---------|-------|------------|------|
 | PS-2 | The `output-styles/` part: store copy, the `output-style` code item, the style list, the Claude Code snapshot with no forced style, the fields `styles:` and `source:` of `zygo plugins list`; base-spec §15.1, §15.3, §15.7 | PS-1, SL-7 | TODO | implementation | P5-45 |
 | SL-18 | Conformance: criteria A-9.8 to A-9.10 and their grades; §8.1 and K§6.2.2 text | SL-17, PS-2, SL-14 | TODO | mechanical | P5-9 |
-| FM-30 | Close of the feature migration: the ten modules against the table of FM§6.1; no toggle read by a field | FM-27, FM-29, FM-14, FM-26 | TODO | implementation | P5-28 |
 | HC-11 | MCP server writes one `tool_calls` row for each call of a declared tool | HC-10, FM-30 | TODO | judgment | P5-27 |
 | HC-12 | Metric contribution: four `MetricDecl` rows, behavior table `METRICS`, `Store::module_report` | HC-10, FM-30 | TODO | implementation | P5-27 |
 | UP-8 | The client update notice and the ungraded notice on each surface; A-22.2 and A-22.3 graded | SL-8, SL-15, SL-18 | TODO | implementation | P5-32 |
