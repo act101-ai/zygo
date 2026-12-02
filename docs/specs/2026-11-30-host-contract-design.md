@@ -467,16 +467,18 @@ The check follows K§6.1.4: the compiler first, then one scanner test.
 
 When the check is built (after P5-15), the tree has literals that equal a registered name outside the allowed folders. The row closes each one in one of two ways:
 
-- **An exception entry**, when the literal is not the tool. The value `compact` is also a verb name, a launch option name, a status line style and a proxy route segment. The eleven sites, each with the reason of its entry:
+- **An exception entry**, when the literal is not the tool. The value `compact` is also a verb name, a launch option name, a status line style and a proxy route segment. The eleven sites (ten since 2026-12-01, see the note below), each with the reason of its entry:
 
   | Site | Reason |
   |---|---|
-  | `crates/zygo-core/src/verbs.rs:23`, `crates/zygo/src/cmd/mod.rs:615`, `crates/zygo/src/cmd/help.rs:44` | `the verb name` |
+  | `crates/zygo-core/src/verbs.rs:23`, `crates/zygo/src/cmd/mod.rs:615`, ~~`crates/zygo/src/cmd/help.rs:44`~~ (removed) | `the verb name` |
   | `crates/zygo/src/cmd/client/claude_code.rs:151`, `crates/zygo/src/cmd/client/opencode.rs:127` | `the launch option name` |
   | `crates/zygo-proxy/src/client.rs:186`, `:192` | `the proxy route segment` |
   | `crates/zygo-hooks/src/statusline/render.rs:28`, `crates/zygo/src/cmd/statusline.rs:19`, `crates/zygo-config/src/schema.rs:660`, `crates/zygo-core/src/session_view.rs:133` | `the status line style` |
 
   Each entry names the file and the item that holds the literal. The entries are approved with this spec.
+
+  2026-12-01 (FM-12, D44): the help.rs site is gone; ten sites remain.
 - **A read of the registry**, when the literal is the tool: the proxy match on `compact` (`compact_tool`, `crates/zygo-proxy/src/window.rs:105-107`) and the two matchers of the Claude Code wiring (`crates/zygo-launch/src/client/claude_code/mod.rs:525-526`). Each site names the tool by its constant of `zygo_core::module::tools` (`COMPACT`, `WORK_BEGIN`, `WORK_VERDICT`); the wiring makes the model-visible form from the constant. The no-change set proves that the result is the same. This is the part of P5-13 that the check needs; P5-13 keeps the rest. The Responses parse (`responses_compact_tool`, `crates/zygo-proxy/src/window.rs:116-125`) holds only a part of a name (`__compact`); the scanner does not flag it, and P5-13 decides it.
 
 Output: each violation as `file:line:column` and the literal. The limits of K§6.1.4 ("Not covered") apply: a comparison of ids and a name built from parts are not found; the review gate of the node is the control.
