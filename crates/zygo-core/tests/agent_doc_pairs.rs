@@ -16,6 +16,9 @@
 //! reads differently from this text check, in a way this test does not refuse, is caught by the rustdoc count in
 //! CC-14's Acceptance at the node (4 `compile fail` and 5 plain doc-tests on `client::Agent`), and after that only by
 //! the review gate and by CI at delivery, which runs the doc-tests (K§11 item 25).
+//!
+//! The doc comment of `Module` (`src/module/mod.rs`, `pub struct Module(Kind);`) holds the same four pairs (HC§6.11,
+//! HC§11 item 12). This test pins them too, by the same rules, as `MODULE_BLOCKS`.
 
 use std::path::Path;
 
@@ -114,6 +117,117 @@ const REFUSED: [&[&str]; 4] =
 /// The item line that the doc comment is on.
 const ITEM: &str = "pub struct Agent(Kind);";
 
+/// The 8 blocks of the `Module` doc comment (HC§6.11), in the order and form of `BLOCKS`.
+const MODULE_BLOCKS: [Pinned; 8] = [
+    // Pair 1: a variant path.
+    Pinned { info: "compile_fail,E0599", body: &["use zygo_core::module::Module;", "", "let _ = Module::Mail;"] },
+    Pinned { info: "", body: &["use zygo_core::module::Module;", "", "let _ = Module::ALL[5];"] },
+    // Pair 2: a read of the field.
+    Pinned {
+        info: "compile_fail,E0616",
+        body: &[
+            "use zygo_core::module::Module;",
+            "",
+            "fn is_any(m: Module) -> bool {",
+            "    match m.0 {",
+            "        _ => true,",
+            "    }",
+            "}",
+            "",
+            "let _ = is_any(Module::ALL[0]);",
+        ],
+    },
+    Pinned {
+        info: "",
+        body: &[
+            "use zygo_core::module::Module;",
+            "",
+            "fn is_any(m: Module) -> bool {",
+            "    match m {",
+            "        _ => true,",
+            "    }",
+            "}",
+            "",
+            "let _ = is_any(Module::ALL[0]);",
+        ],
+    },
+    // Pair 3: a construction.
+    Pinned {
+        info: "compile_fail,E0423",
+        body: &[
+            "use zygo_core::module::Module;",
+            "",
+            "fn any<T>() -> T {",
+            "    unreachable!()",
+            "}",
+            "",
+            "fn _make() -> Module {",
+            "    Module(any())",
+            "}",
+        ],
+    },
+    Pinned {
+        info: "",
+        body: &[
+            "use zygo_core::module::Module;",
+            "",
+            "fn any<T>() -> T {",
+            "    unreachable!()",
+            "}",
+            "",
+            "fn _make() -> Module {",
+            "    any()",
+            "}",
+        ],
+    },
+    // Pair 4: a constant of type `Module` used as a pattern.
+    Pinned {
+        info: "compile_fail",
+        body: &[
+            "use zygo_core::module::Module;",
+            "",
+            "const B: Module = Module::ALL[0];",
+            "const X: Module = Module::ALL[1];",
+            "",
+            "fn which(m: Module) -> u8 {",
+            "    match m {",
+            "        B => 0,",
+            "        X => 1,",
+            "        _ => 2,",
+            "    }",
+            "}",
+            "",
+            "let _ = which(Module::ALL[0]);",
+        ],
+    },
+    Pinned {
+        info: "",
+        body: &[
+            "use zygo_core::module::Module;",
+            "",
+            "const B: Module = Module::ALL[0];",
+            "const X: Module = Module::ALL[1];",
+            "",
+            "fn which(m: Module) -> u8 {",
+            "    match m {",
+            "        m if m == B => 0,",
+            "        m if m == X => 1,",
+            "        _ => 2,",
+            "    }",
+            "}",
+            "",
+            "let _ = which(Module::ALL[0]);",
+        ],
+    },
+];
+
+/// For each pair of `MODULE_BLOCKS`, the refused construct.
+const MODULE_REFUSED: [&[&str]; 4] =
+    [&["let _ = Module::Mail;"], &["    match m.0 {"], &["    Module(any())"], &["        B => 0,", "        X => 1,"]];
+
+/// The item line of the `Module` doc comment.
+const MODULE_ITEM: &str = "pub struct Module(Kind);";
+
 struct Block {
     /// The text after the opening fence (`compile_fail,E0599`, or empty for a plain block).
     info: String,
@@ -124,7 +238,16 @@ struct Block {
 }
 
 fn source() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/client/mod.rs");
+    read_src("src/client/mod.rs")
+}
+
+/// The source of `Module` (HC§6.11).
+fn module_source() -> String {
+    read_src("src/module/mod.rs")
+}
+
+fn read_src(rel: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
@@ -135,7 +258,8 @@ const DERIVE: &str = "#[derive(Clone, Copy)]";
 /// opening fence of the first block) and the closing fence.
 const FENCES: [&str; 5] = ["/// ```compile_fail,E0599", "/// ```compile_fail,E0616", "/// ```compile_fail,E0423", "/// ```compile_fail", "/// ```"];
 
-/// The lines of the `Agent` doc comment, each as (1-based source line, text after `///` and one space).
+/// The lines of the doc comment on the item line `item_line` (`ITEM` for `Agent`, `MODULE_ITEM` for `Module`), each
+/// as (1-based source line, text after `///` and one space).
 ///
 /// The doc region runs from the item up past each `///` line, blank line, plain `//` comment and attribute line
 /// above it. The line directly above the item must be `#[derive(Clone, Copy)]`, and the region holds no other
@@ -143,14 +267,14 @@ const FENCES: [&str; 5] = ["/// ```compile_fail,E0599", "/// ```compile_fail,E06
 /// see. The region holds no `<!--` or `-->` (an HTML comment hides a block from rustdoc), and each line whose text
 /// after `///` starts with optional spaces and then three backticks or tildes is one of `FENCES` (an indented fence
 /// opens a block for rustdoc but not for this test).
-fn agent_doc(source: &str) -> Result<Vec<(usize, String)>, String> {
+fn item_doc(source: &str, item_line: &str) -> Result<Vec<(usize, String)>, String> {
     let lines: Vec<&str> = source.lines().collect();
-    let items: Vec<usize> = (0..lines.len()).filter(|&i| lines[i] == ITEM).collect();
+    let items: Vec<usize> = (0..lines.len()).filter(|&i| lines[i] == item_line).collect();
     let [item] = items[..] else {
-        return Err(format!("`{ITEM}` is found {} times, not once", items.len()));
+        return Err(format!("`{item_line}` is found {} times, not once", items.len()));
     };
     if item == 0 || lines[item - 1] != DERIVE {
-        return Err(format!("the line above `{ITEM}` is not `{DERIVE}`"));
+        return Err(format!("the line above `{item_line}` is not `{DERIVE}`"));
     }
     let mut doc = Vec::new();
     for i in (0..item - 1).rev() {
@@ -174,7 +298,7 @@ fn agent_doc(source: &str) -> Result<Vec<(usize, String)>, String> {
         }
     }
     if doc.is_empty() {
-        return Err(format!("`{ITEM}` has no doc comment"));
+        return Err(format!("`{item_line}` has no doc comment"));
     }
     doc.reverse();
     Ok(doc)
@@ -218,16 +342,26 @@ fn name(i: usize) -> String {
 
 /// Checks the 8 pinned blocks of the `Agent` doc comment in `source`.
 fn check(source: &str) -> Result<(), String> {
-    let blocks = blocks(&agent_doc(source)?)?;
-    let Some(first) = blocks.len().checked_sub(BLOCKS.len()) else {
-        return Err(format!("{} blocks, fewer than {}", blocks.len(), BLOCKS.len()));
+    check_pinned(source, ITEM, &BLOCKS)
+}
+
+/// Checks the 8 pinned blocks of the `Module` doc comment in `source` (HC§6.11).
+fn check_module(source: &str) -> Result<(), String> {
+    check_pinned(source, MODULE_ITEM, &MODULE_BLOCKS)
+}
+
+/// Checks `pinned` against the last blocks of the doc comment on `item_line` in `source`.
+fn check_pinned(source: &str, item_line: &str, pinned: &[Pinned; 8]) -> Result<(), String> {
+    let blocks = blocks(&item_doc(source, item_line)?)?;
+    let Some(first) = blocks.len().checked_sub(pinned.len()) else {
+        return Err(format!("{} blocks, fewer than {}", blocks.len(), pinned.len()));
     };
     for block in &blocks[..first] {
         if !block.info.is_empty() {
             return Err(format!("the block at line {} is `{}`, but each block before the pairs is plain", block.line, block.info));
         }
     }
-    for (i, (block, want)) in blocks[first..].iter().zip(BLOCKS.iter()).enumerate() {
+    for (i, (block, want)) in blocks[first..].iter().zip(pinned.iter()).enumerate() {
         if block.info != want.info {
             return Err(format!("{} (line {}): info `{}`, not `{}`", name(i), block.line, block.info, want.info));
         }
@@ -338,4 +472,58 @@ fn an_indented_fence_in_the_doc_region_is_found() {
     let changed = with_line_before(&source(), "/// ```compile_fail", "///  ```text");
     let e = check(&changed).unwrap_err();
     assert!(e.contains("fence"), "{e}");
+}
+
+// The `Module` doc comment (HC§6.11): the same four pairs, pinned by the same rules.
+
+#[test]
+fn module_each_pinned_pair_differs_only_in_its_refused_lines() {
+    for (p, pair) in MODULE_BLOCKS.chunks(2).enumerate() {
+        let [refused, twin] = pair else { unreachable!() };
+        assert_eq!(refused.body.len(), twin.body.len(), "pair {}", p + 1);
+        let differ: Vec<&str> = refused.body.iter().zip(twin.body).filter(|(a, b)| a != b).map(|(a, _)| *a).collect();
+        assert_eq!(differ, MODULE_REFUSED[p], "pair {}", p + 1);
+        assert_eq!(refused.info, BLOCKS[2 * p].info, "pair {}: the mark of the `Agent` pair", p + 1);
+        assert_eq!(twin.info, "", "pair {}", p + 1);
+    }
+}
+
+#[test]
+fn module_each_compile_fail_block_and_its_twin_are_as_pinned() {
+    if let Err(e) = check_module(&module_source()) {
+        panic!("{e}");
+    }
+}
+
+#[test]
+fn module_a_changed_line_outside_the_refused_construct_is_found() {
+    // The first occurrence after the first plain block is in the `compile_fail` block of pair 2.
+    let changed = with_line(&module_source(), "/// fn is_any(m: Module) -> bool {", "/// fn is_any(m: Module) -> u8 {");
+    let e = check_module(&changed).unwrap_err();
+    assert!(e.starts_with("pair 2 refused "), "{e}");
+}
+
+#[test]
+fn module_a_changed_mark_is_found() {
+    let changed = with_line(&module_source(), "/// ```compile_fail,E0423", "/// ```compile_fail,E0423,ignore");
+    let e = check_module(&changed).unwrap_err();
+    assert!(e.contains("`/// ```compile_fail,E0423,ignore`"), "{e}");
+}
+
+#[test]
+fn module_a_removed_twin_is_found() {
+    let source = module_source();
+    let lines: Vec<&str> = source.lines().collect();
+    let twin_line = lines.iter().position(|l| *l == "/// let _ = Module::ALL[5];").expect("the twin of pair 1");
+    let open = (0..twin_line).rev().find(|&i| lines[i].starts_with("/// ```")).unwrap();
+    let close = (twin_line..lines.len()).find(|&i| lines[i] == "/// ```").unwrap();
+    let removed: Vec<&str> = lines[..open].iter().chain(&lines[close + 1..]).copied().collect();
+    assert!(check_module(&removed.join("\n")).is_err());
+}
+
+#[test]
+fn module_an_attribute_in_the_doc_region_is_found() {
+    let changed = with_line_before(&module_source(), "/// ```compile_fail,E0599", "#[cfg_attr(all(), doc = \"<!--\")]");
+    let e = check_module(&changed).unwrap_err();
+    assert!(e.contains("attribute"), "{e}");
 }

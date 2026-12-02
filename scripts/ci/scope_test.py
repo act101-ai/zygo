@@ -1318,6 +1318,21 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(self.changed("crates/zygo-hooks/src/token.rs"),
                          {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-scan"})
 
+    def test_module_boundary_exception_list_plans_zygo_core(self):
+        # crates/zygo-core/tests/module_boundary.rs reads docs/conformance/module-boundary-exceptions.toml (HC§6.11):
+        # a change of the list plans zygo-core (and the scan of each file), and no dependent of zygo-core.
+        list = "docs/conformance/module-boundary-exceptions.toml"
+        self.assertTrue(os.path.isfile(os.path.join(self.root, list)), list)
+        self.assertEqual(self.changed(list), {"zygo-core", "zygo-scan"})
+        # conformance_reads reads the list as it reads boundary-exceptions.toml, with no error: each `file` value is
+        # under an entry of zygo-core alone (the file, or the folder of a crate that a grade file cites).
+        reads = dict(scope.conformance_reads(self.root))
+        with open(os.path.join(self.root, list), "rb") as fh:
+            files = [e["file"] for e in tomllib.load(fh)["exception"]]
+        self.assertEqual(len(files), 11)
+        for f in files:
+            self.assertTrue(any(scope.under(f, p) and c == ("zygo-core",) for p, c in reads.items()), f)
+
     def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
         # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the two
         # folders that the sources name in comments only. `premises` takes the whole of fixtures/.
