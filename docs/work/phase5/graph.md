@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | DONE | judgment | P5-10; #386, 4fbdb759; Acceptance 128 passed, 0 failed |
 | FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | DONE | judgment | P5-16; #388, 46a78810; Acceptance zygo-launch 0 failed |
 | FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | DONE | implementation | P5-17; #387, 43980ec7; Acceptance zygo 0 failed |
 | FM-14 | Mechanics sentences table `SENTENCES`; `mechanics` walks `order::SENTENCES` | FM-3 | DONE | implementation | P5-18; #389, bb8c05c4; Acceptance 955 passed, 0 failed |
@@ -303,7 +302,8 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-24 | Module `workspace`: hook, verbs, doctor checks and config checks leave `base` | SL-12 | DONE | implementation | P5-28; kept 3a1df515; Acceptance target-level C1-C11 and review round 1 run passed (D66 k) |
 | SL-4 | Premise PS2: the row count changes between refreshes; the live script part; the latch only on "false" | UP-5, SL-3 | DONE | implementation | P5-2; kept 455f21ba; Acceptance target-level C1-C8, live SL-PS2 verified, review round 1 runs passed (D67 g) |
 | SL-13 | Verb `zygo plan`: show, `report`, `clear`; the `plan:` and `report:` lines | FM-24 | IN-PROGRESS | judgment | P5-7; .worktrees/phase5/SL-13; phase-5--SL-13 |
-| OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | IN-PROGRESS | judgment | P5-38; .worktrees/phase5/OC-9; phase-5--OC-9 |
+| SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | IN-PROGRESS | judgment | P5-3; .worktrees/phase5/SL-5; phase-5--SL-5 |
+| OC-9 | Minimum version 2.4.3: `refuse_below`, the end of the 2.x refusal, the doctor line | SL-12, SL-4 | DONE | judgment | P5-38; kept f6f140b2; Acceptance target-level R1-R5, C1-C13, W and review round 1 run passed (D69 j) |
 
 ## Log
 

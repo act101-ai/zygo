@@ -54,6 +54,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | DONE | judgment | P5-28; #383, 8dd93808; Acceptance 1940 passed, 0 failed |
 | FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | DONE | implementation | P5-28; #385, 50765ce8; Acceptance 0 failed |
 | OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | DONE | implementation | P5-34; #384, 7eb24cd0; Acceptance 8 oc2_folder passed, 0 failed |
+| FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | DONE | judgment | P5-10; #386, 4fbdb759; Acceptance 128 passed, 0 failed |
 
 ## Log
 

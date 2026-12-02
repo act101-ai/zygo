@@ -7,7 +7,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | TODO | implementation | P5-38 |
-| SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | TODO | judgment | P5-3 |
 | SL-16 | The plan lines of `zygo status` | SL-13 | TODO | implementation | P5-9 |
 | FM-25 | Module `lead_edit`: `role-guard` hook, guard `lead`, verb and config check leave `base` | FM-17, SL-13 | TODO | implementation | P5-28 |
 | OC-11 | Live run of `zygo opencode` on OpenCode 2.4.3 or later, with its record | OC-10 | TODO | implementation | P5-38 |
@@ -62,7 +61,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - (low, EN-7 review 2 L1) No test runs `up --reset` with a kept direct record; the L1 test checks `taken_keys` only, so a return of `loadout_plan` (`up.rs:1180`) to the old inline set passes. Needs a seam for `new_pane_key`.
 - (low, EN-7 review 2 L2) `ws forget` continues when the second state read under `lock` fails (`admin.rs:924`); a newer zygo that joins between the two reads and writes a `Newer` state can lose its state and mail. Needs two zygo versions on one host.
 - (low, EN-7 review 2 L3) The T2 test (`tests/down.rs:2793`) does not tell "launcher not live" from "state ended"; a count of `Running` direct records also passes. The two differ only when the sweep is skipped.
-- (low, SL-11 review L4) `plan_report` "one line" refuses `char::is_control` only (D-a); U+2028 and U+2029 (Zl, Zp) pass store and load. Check that the H-C6 escape on print (SL-12 or the render node) handles them.
+- (low, SL-11 review L4) `plan_report` "one line" refuses `char::is_control` only (D-a); U+2028 and U+2029 (Zl, Zp) pass store and load. Check that the H-C6 escape on print (SL-12 or the render node) handles them. SL-13: the verb escapes U+2028/U+2029 (`plan_cmd.rs` tests 6, 18); the render stays for SL-14.
 - (low, EN-4 plan D-d) Item 8 no-name clause says "others reach you by pane", which is wrong for a direct member (E§9 row 28); the spec gives no direct-member text. Spec gap.
 - (low, EN-3 review L2) CI does not test the link from `launch_hand` to the launcher (`member.rs:1145-1158`: `opts.enlist`, `opts.enlist_at`, the `V1Said` arm), except the `--name` stop; only the ignored `auto_enlist.rs` tests find a break there.
 - (low, UP-1 plan D-a) The start check does not prompt at or below `skip` (K§12 "U"), but `update_state` `pending` hides only the version equal to `skip`; when the release source goes back below the skipped version but stays above the running one, the HUD shows an update and the start check does not prompt. Spec gap.
@@ -143,7 +142,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - SL-12: `plan_status` `program` gets no secret pass, but a key-shaped value fits its allowed characters (D64 u, plan R4).
 - SL-12: `check_listed_registry_holds_the_fm_6_14_rows` (`crates/zygo-core/tests/conformance.rs:916`) does not pin the A-9.11 text (D64 u, plan R7).
 - SL-12 / SL-17: OpenCode lists `plan_status` with no lead check until SL-17 (D64 u, plan R10).
-- SL-12: `plan_status` stores U+2028 and U+2029; the print escape is not built yet; for SL-13 or the render node (D64 u, plan R13).
+- SL-12: `plan_status` stores U+2028 and U+2029; the print escape is not built yet; for SL-13 or the render node (D64 u, plan R13). SL-13: the verb escapes U+2028/U+2029 (`plan_cmd.rs` tests 6, 18); the render stays for SL-14.
 - SL-12: the `tool_build.rs` source test does not refuse `plan::` in a `build_from` body (D64 u, plan R14).
 - SL-3: a bad `[statusline] line2` in the server's user config stops `zygo serve`, as every `config check` error does (`crates/zygo-proxy/src/serve.rs:110`). The SL spec says nothing on the server case; decide and add the text (D63 w).
 - SL-3: `config check` says nothing on `[statusline] icons`, `line1`, `drop` or `colors` until SL-5/SL-6 add their rows (D63 y, SL-D6).
@@ -162,3 +161,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - SL-4: the PH2 rows of `docs/live-checks.md` and the fixture `p-hud-1-verbose-200.txt` still record the `verbose` style run of 2026-11-22; they change only when the owner runs the full form of `live-hud.sh`.
 - OC-9 → OC-10 (D69 g, o): with the `docs/live-checks.md` header at OpenCode 2.4.3, `scripts/check-premises.sh:354`, `scripts/test-check-premises.sh` and the P cases of `scripts/premises/ver_test.sh` fail on the 14 OpenCode rows at 1.18.16 until OC-10 records them again; `ver_test.sh` is not on the OC-10 Files line.
 - OC-9 → OC-11 (D69 h, o): the live checks of D61 w and cc (2.4.3 parser rules: boolean values, unknown-flag values, short clusters, `agents.<name>` with only `model`, `-m<v>` clusters, value-less `--model` in a TUI launch) run in the OC-11 live run.
+- SL-13: `crates/zygo/tests/definition_hooks.rs` `h1_claude_code` takes about 9.5 s, near the 10 s per-test limit.
+- SL-13: the `snapshot` target of `zygo-plugins` takes about 16 s for 44 tests; one of its tests may pass the 10 s per-test limit. Time each test in the full floor.
