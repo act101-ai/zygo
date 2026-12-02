@@ -11,6 +11,7 @@ pub mod session_dir;
 pub mod session_view;
 pub mod text;
 pub mod tokens;
+pub mod update_state;
 pub mod verbs;
 
 pub use client::{Agent, ClientSpec, Dialect};

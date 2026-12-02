@@ -47,6 +47,7 @@ The check runs in `zygo claude`, `zygo opencode` and `zygo up`, before the launc
 - The check runs at most one time in 24 h.
 - The total time limit is 2 s.
 - The result is cached in `~/.cache/zygo/update.json`. On Windows, use the `cache_dir` equivalent from crates/zygo-core/src/paths.rs.
+- The state has one owner, `zygo_core::update_state` (client model design K§6.5.3, K-D36), shared with the background check. A write takes `update.lock` (500 ms; else the write is skipped) and keeps each key it does not know. The prompt, the skips and the rule do not change.
 - A network failure is silent. The launch continues.
 
 ### Prompt
@@ -128,3 +129,4 @@ All cited line numbers were verified against the repo on 2026-11-21 (branch feat
 | 2026-11-23 | Prompt (`ws run` bullet after **y**) | author's call (M5 plan, controller decision 2; M5 diff review round 2, findings 3-4) | In a workspace pane an exit after the install would leave the pane without its member; `ws run` relaunches itself instead, does not check again after the relaunch, and starts the member also when the relaunch fails (W§8.2 step 1a). |
 | 2026-11-23 | When the check is skipped (`ZYGO_WORKSPACE` bullet) | author's call (FIX-28, folded into M5; M5 diff review round 2, finding 1) | The first pane of a new session starts before `up` sets the session environment; `new-session -e` gives it `ZYGO_WORKSPACE`, so it skips too. |
 | 2026-11-23 | When the check is skipped (`ZYGO_SESSION` and `ZYGO_WORKSPACE` bullets) | author's call (M5 diff review round 2, finding 6) | One meaning everywhere: an empty value counts as set, as AU64 and AU95 count it (`crates/zygo/src/cmd/mod.rs:112-116`). This also applies to `zygo claude` and `zygo opencode`. |
+| 2026-12-01 | Check | lead (K§12 row "U", K-D36) | UP-1: the start check reads and writes update.json through zygo_core::update_state. |
