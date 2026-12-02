@@ -170,3 +170,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PS-1: the existing `updating::` tests of `crates/zygo-plugins/tests/marketplace.rs` and the `update_*` tests of `crates/zygo/src/cmd/marketplace.rs` (timing, ignored) did not run in the node (D85 q); they cover the marketplace part of the split `update_in`; run them in the full floor.
 - PS-1: the `zygo plugins list` field `source: github:<owner>/<repo>@<pin>` is out of PS-1 (contract); still open.
 - PS-1: `scripts/accept/PS-1.sh` M3 step (`cargo test -p zygo-plugins -p zygo --test marketplace --lib ... --include-ignored`) is checked with `sh -n` only; confirm cargo accepts `--test marketplace` with two packages in the full floor.
+- HC-11 (D87 x, R13): `zygo_mcp::serve_stdio` has no caller after HC-11 (`zygo mcp` uses `serve_recorded`); remove it when no plan names it.
+- HC-11 (D87 z, R16): the host contract spec cites `launcher.rs:352-353` (now `:365-366`), `tool.rs:66-88` (now `:59-89`), `store.rs:229-255` (now `:229-257`); HC§11 item 20 says "cannot be opened", but on a WAL database the open succeeds and the insert fails at the bound; for the spec owner.
