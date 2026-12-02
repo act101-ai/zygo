@@ -185,7 +185,12 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
                 continue;
             };
             let start = next;
-            let outcome = settle(flag, attached, args, &mut next, base);
+            // D61 (z): a table flag with no value takes the next token when the client's value rule gives it one (an
+            // OpenCode boolean takes `true` or `false`), so the filter and the client's walk read one value.
+            let bool_value =
+                flag.arity == Arity::None && attached.is_none() && (agent.spec().unlisted_takes_value)(token, args.get(next).map(String::as_str));
+            let read = if bool_value { ArgFlag { arity: Arity::Required, ..*flag } } else { *flag };
+            let outcome = settle(&read, attached, args, &mut next, base);
             out.occurrences.push(occurrence(flag, attached, &args[start..next], token_at..next));
             match (outcome.flag_kept, &outcome.attached) {
                 (true, Some(value)) => out.kept.push(format!("{name}={value}")),

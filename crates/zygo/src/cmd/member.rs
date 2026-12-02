@@ -2022,9 +2022,9 @@ mod tests {
     #[test] // FIX-24 D1, W§7.2: events_off comes from the arguments of the start that runs, before the AU30 filter
     fn record_start_sets_events_off_from_the_arguments_of_this_start() {
         let cases: [(Agent, &[&str], bool, &[&str]); 6] = [
-            // OC-8 (V§6.3.5): OpenCode 2 events are never off; `--attach` and `--pure` are unlisted 2.x flags (D61 f)
+            // OC-8 (V§6.3.5): OpenCode 2 events are never off; `--attach` is a Remove row (D61 aa), `--pure` is unlisted
             ("opencode".parse::<Agent>().unwrap(), &["attach", "http://h"], false, &[]),
-            ("opencode".parse::<Agent>().unwrap(), &["run", "--attach", "http://h"], false, &["--attach", "http://h"]),
+            ("opencode".parse::<Agent>().unwrap(), &["run", "--attach", "http://h"], false, &[]),
             ("opencode".parse::<Agent>().unwrap(), &["--pure"], false, &["--pure"]),
             ("opencode".parse::<Agent>().unwrap(), &["--prompt", "attach"], false, &[]),
             ("claude-code".parse::<Agent>().unwrap(), &["--bare"], true, &["--bare"]),

@@ -30,7 +30,7 @@ fn client_specs_hold_the_concern_7_values() {
     assert_eq!(c.session_id_flags, ["--resume", "--session-id"]);
     assert_eq!(c.bare_env.map(|b| b.name), Some("CLAUDE_CODE_SIMPLE"));
     let o = spec("opencode");
-    assert_eq!(o.arg_flags.len(), 54);
+    assert_eq!(o.arg_flags.len(), 56);
     assert_eq!(session_class(o), ["-c", "--continue", "-s", "--session", "--fork"]);
     assert_eq!(row(o, "--cors"), (Arity::Required, ArgClass::Remove));
     assert_eq!(row(o, "--file"), (Arity::Required, ArgClass::Remove));

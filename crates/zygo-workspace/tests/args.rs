@@ -976,21 +976,29 @@ fn an_unlisted_opencode_flag_keeps_its_value() {
 }
 
 #[test] // FIX-31, AU30, W-C7: a boolean of an OpenCode command keeps no value; a run message is never saved. OC-8
-        // (V§6.3.1): each 2.x boolean is a table row with no value, so the filter gives it no value at all
+        // (V§6.3.1, D61 z): each 2.x boolean is a table row; a Keep boolean keeps a `true` or `false` after it, as the walk
+        // reads it, and never another word
 fn an_opencode_boolean_takes_only_true_or_false() {
     use zygo_core::client::opencode::COMMAND_BOOLEANS;
     for n in COMMAND_BOOLEANS {
         let keep = OC_KEPT.contains(n);
-        for v in ["msg", "true", "false"] {
-            assert_eq!(oc(&[n, v]).kept, if keep { s(&[n]) } else { vec![] }, "{n} {v}");
-            assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&[n, v])), if keep { s(&[v]) } else { s(&[n, v]) }, "{n} {v}: removed");
+        assert_eq!(oc(&[n, "msg"]).kept, if keep { s(&[n]) } else { vec![] }, "{n} msg");
+        assert_eq!(
+            removable("opencode".parse::<Agent>().unwrap(), &s(&[n, "msg"])),
+            if keep { s(&["msg"]) } else { s(&[n, "msg"]) },
+            "{n} msg: removed"
+        );
+        for v in ["true", "false"] {
+            assert_eq!(oc(&[n, v]).kept, if keep { s(&[n, v]) } else { vec![] }, "{n} {v}");
+            assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&[n, v])), if keep { vec![] } else { s(&[n, v]) }, "{n} {v}: removed");
         }
     }
     assert_eq!(oc(&["--print-logs", "msg"]).kept, s(&["--print-logs"]), "--print-logs msg");
     assert_eq!(oc(&["--no-x", "msg"]).kept, s(&["--no-x"]), "--no-x msg");
     assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["--no-x", "msg"])), s(&["msg"]), "--no-x msg: msg removed");
     assert_eq!(oc(&["--no-x", "true"]).kept, s(&["--no-x"]), "--no-x true");
-    assert_eq!(oc(&["--print-logs", "true", "msg"]).kept, s(&["--print-logs"]), "--print-logs true msg");
+    assert_eq!(oc(&["--print-logs", "true", "msg"]).kept, s(&["--print-logs", "true"]), "--print-logs true msg");
+    assert_eq!(oc(&["--auto", "false"]).kept, s(&["--auto", "false"]), "--auto false is saved as typed");
     assert_eq!(oc(&["run", "--thinking", "fix it"]).kept, s(&["--thinking"]), "run --thinking msg");
     assert_eq!(
         removable("opencode".parse::<Agent>().unwrap(), &s(&["run", "--thinking", "fix it"])),
@@ -1018,6 +1026,9 @@ fn opencode_secret_options_are_removed_with_their_value() {
         &["-u", "me"],
         &["--username", "me"],
         &["--token", "ghp_x"],
+        // D61 (aa): the 1.x rows `--attach` and `--env` stay Remove rows (W-C7)
+        &["--attach", "https://user:pass@host"],
+        &["--env", "A=1", "B=2"],
         // OC-8 (V§6.3.1): the 2.x rows whose value can hold a secret, a URL, user text or a path
         &["--url", "https://u:p@h"],
         &["--server", "https://u:p@h"],
@@ -1053,8 +1064,8 @@ fn opencode_secret_options_are_removed_with_their_value() {
     assert_eq!(removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["-ip", "SECRET"]), Path::new("")), s(&["-p"]), "label -ip");
 }
 
-#[test] // FIX-31 D1: one value function for an unlisted flag; OC-8 (D61 t): a 2.x boolean is a table row in the filter and
-        // a boolean in the walk, so it takes no word in either
+#[test] // FIX-31 D1: one value function; OC-8 (D61 t, z): a 2.x Keep boolean is a table row in the filter and a boolean in
+        // the walk, and both give it `true` or `false` as its value and no other word
 fn filter_and_opencode_subcommand_share_one_value_rule() {
     for f in ["--zzunknown", "-x", "-xz", "--zzunknown=V", "-x=V", "--no-zz", "--no-replay", "--pure"] {
         for x in ["X", "true", "false"] {
@@ -1066,6 +1077,13 @@ fn filter_and_opencode_subcommand_share_one_value_rule() {
         }
     }
     for f in ["--auto", "--thinking", "--replay", "--print-logs"] {
+        for x in ["true", "false"] {
+            assert_eq!(
+                removable("opencode".parse::<Agent>().unwrap(), &s(&[f, x])).is_empty(),
+                subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, x, "serve"])) == Some((2, "serve")),
+                "{f} {x}"
+            );
+        }
         assert_eq!(
             removable("opencode".parse::<Agent>().unwrap(), &s(&[f, "X"])),
             s(&["X"]),

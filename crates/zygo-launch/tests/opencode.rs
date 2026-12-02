@@ -3792,14 +3792,16 @@ fn oc2_cli_flag_tables_follow_the_pinned_help() {
     assert_eq!(files.len(), 27);
     let rows: Vec<&HelpRow> = files.iter().flat_map(|(_, r)| r).collect();
     let help = help_names();
-    // D61 (u): the 1.x rows that carry a secret stay as Remove rows (W-C7); no other row is outside the help.
-    let secret = ["-p", "--password", "-u", "--username", "--token"];
+    // D61 (u, aa): the 1.x rows that carry a secret, a URL with user info or `KEY=VALUE` stay as Remove rows (W-C7); no
+    // other row is outside the help. `--env` keeps its 1.x variadic value.
+    let secret = ["-p", "--password", "-u", "--username", "--token", "--attach", "--env"];
     let table: BTreeSet<String> = ARG_FLAGS.iter().flat_map(|f| f.names.iter().map(|n| n.to_string())).collect();
     let mut want = help.clone();
     want.extend(secret.iter().map(|n| n.to_string()));
     assert_eq!(table, want);
     for f in ARG_FLAGS.iter().filter(|f| f.names.iter().any(|n| secret.contains(n))) {
-        assert_eq!((f.arity, f.class), (Arity::Required, ArgClass::Remove), "{:?}", f.names);
+        let arity = if f.names == ["--env"] { Arity::Variadic } else { Arity::Required };
+        assert_eq!((f.arity, f.class), (arity, ArgClass::Remove), "{:?}", f.names);
     }
     let session = ["-c", "--continue", "-s", "--session", "--fork"];
     let keep = ["-m", "--model", "--agent", "--format", "--thinking", "--auto", "--log-level", "--print-logs", "--replay", "--port", "--hostname"];

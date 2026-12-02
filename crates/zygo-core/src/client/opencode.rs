@@ -73,7 +73,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
 /// value of a flag that zygo does not know is saved in the workspace state (W-C7). A typed row (`string`, `integer`,
 /// `choice`, `key=value`, `<…>`) is `Required`; `--worktree, -w [=name]` takes a value only with `=`, so it is `None`.
 /// A short letter with two owners is on the row of the V§6.3.1 table: `-f` on `--file` (not `uninstall --force`), `-m`
-/// on `--model` (not `upgrade --method`). The 1.x rows that carry a secret stay as Remove rows (D61 u). A flag that is
+/// on `--model` (not `upgrade --method`). The 1.x rows that carry a secret stay as Remove rows (D61 u, aa). A flag that is
 /// not here is kept as typed, with the value that unlisted_takes_value gives it.
 pub const ARG_FLAGS: &[ArgFlag] = &[
     // Session (V§6.3.1)
@@ -131,10 +131,12 @@ pub const ARG_FLAGS: &[ArgFlag] = &[
     flag(&["--stdio"], Arity::None, ArgClass::Remove),
     flag(&["--tools"], Arity::None, ArgClass::Remove),
     flag(&["-y", "--yes"], Arity::None, ArgClass::Remove),
-    // Remove: the 1.x rows that carry a secret (D61 u, W-C7); they are not in the 2.x help
+    // Remove: the 1.x rows that carry a secret, a URL with user info or KEY=VALUE (D61 u, aa; W-C7); not in the 2.x help
     flag(&["-p", "--password"], Arity::Required, ArgClass::Remove), // secret: basic-auth password
     flag(&["-u", "--username"], Arity::Required, ArgClass::Remove), // credential: basic-auth user name
     flag(&["--token"], Arity::Required, ArgClass::Remove),          // secret: GitHub token
+    flag(&["--attach"], Arity::Required, ArgClass::Remove),         // URL of a server; can hold user info (D61 aa)
+    flag(&["--env"], Arity::Variadic, ArgClass::Remove),            // secret: KEY=VALUE environment of an MCP server (D61 aa)
 ];
 
 /// The boolean rows of the pinned OpenCode 2 root help (`fixtures/opencode-v2/help/opencode.txt`, FLAGS and GLOBAL
