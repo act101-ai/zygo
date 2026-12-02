@@ -1,5 +1,5 @@
 //! `plan_status` (status line design SL§6.7, SL-D11, SL-D13): the lead's one-line report for the status line, stored
-//! in the session folder. A tool of the module `work_units` until FM-26 moves it to `plan`.
+//! in the session folder. A tool of the module `plan` (FM§6.1, FM-26).
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};

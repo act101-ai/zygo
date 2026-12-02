@@ -128,7 +128,7 @@ pub struct ToolGroup {
 }
 
 /// The tool behavior table (FM§6.2, HC§6.1), in `order::TOOLS` order. `build_with` reads it through `build_from`.
-/// The `plan_status` row (SL-12) is of `work_units` and takes the gated arm of `build_from` (D64 a).
+/// The `plan_status` row (SL-12) is of the module `plan` (FM§6.1, FM-26) and takes the gated arm of `build_from` (D64 a).
 pub const TOOLS: &[ToolGroup] = &[
     ToolGroup { names: &["compact"], make: compact::tools, defs: compact::defs },
     ToolGroup { names: &["result_view", "result_search", "result_tree"], make: results::tools, defs: results::defs },
