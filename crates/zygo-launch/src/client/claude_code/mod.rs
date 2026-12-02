@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context};
 use serde_json::{json, Map, Value};
-use zygo_core::module::tools::{SERVER, WORK_BEGIN, WORK_VERDICT};
+use zygo_core::module::tools::SERVER;
+use zygo_core::module::{gate_of, order, tool_decl, Contribution, HostCtx, Module, Toggles, ToolDecl};
+use zygo_core::overrides::Overrides;
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
 use zygo_plugins::snapshot::Snapshot;
@@ -502,73 +504,20 @@ impl ClaudeCode {
         Some(out)
     }
 
+    /// The hook wiring: a walk over `WIRING` (FM§6.6) with the gate of the host and the tools of the registry.
     fn hooks(&self, ctx: &LaunchCtx) -> Value {
-        let z = shell_quote(&self.zygo);
-        let entry = |matcher: Option<&str>, name: &str| {
-            let hooks = json!([{ "type": "command", "command": format!("{z} hook {name}") }]);
-            match matcher {
-                Some(m) => json!({ "matcher": m, "hooks": hooks }),
-                None => json!({ "hooks": hooks }),
-            }
-        };
-        let mut pre = vec![];
-        if ctx.effective_role.as_deref() == Some(ctx.config.main_role.as_str()) {
-            pre.push(entry(Some("Edit|Write|NotebookEdit"), "role-guard"));
-        }
-        pre.push(entry(Some("Edit|Write|NotebookEdit|Read|Bash"), "guard"));
-        let mut post = vec![entry(Some("Bash|Read|Grep|Glob|WebFetch"), "trim")];
-        let mut h = Map::new();
+        // D47 (b): the `role-guard` gate reads the role of the launch context, as before FM-9: the gate view is the
+        // session view with the effective role of the launch and the main role of the session config.
+        let mut gate_view = ctx.view.clone();
+        gate_view.effective_role = ctx.effective_role.clone();
+        gate_view.main_role = ctx.config.main_role.clone();
+        let features = &ctx.cfg.config.features;
+        let config = |key: &str| features.toggle(key);
+        let view_source = || Some(&gate_view);
+        let overrides_source = || None::<&Overrides>;
+        let host = HostCtx::new(this_client(), true, Toggles::new(&config, &view_source, &overrides_source));
         // A workspace member is the AU58 marker in the session view; its hooks are W§9.1.
-        let member = ctx.view.workspace.is_some();
-        let mut subagent_stop = vec![];
-        let mut failure = vec![];
-        if ctx.view.work_units {
-            let spec = this_client().spec();
-            let begin = (spec.mcp_tool)(SERVER, WORK_BEGIN);
-            let verdict = (spec.mcp_tool)(SERVER, WORK_VERDICT);
-            pre.push(entry(Some(&begin), "work --event begin"));
-            pre.push(entry(Some(&verdict), "work --event verdict"));
-            post.push(entry(Some("*"), "work"));
-            failure.push(entry(Some("*"), "work"));
-            subagent_stop.push(entry(None, "work"));
-        }
-        // W§9.1 and the tool count (W10 round 2, H1): a member registers every tool call at its start (`*`, the
-        // `Agent` deny of W§9.2 included) and at its end, also a failed one, and the end of the agent session.
-        if member {
-            pre.push(entry(Some("*"), "workspace --event pre-tool"));
-            post.push(entry(Some("*"), "workspace --event tool-end"));
-            failure.push(entry(Some("*"), "workspace --event tool-end"));
-            h.insert("Stop".into(), json!([entry(None, "workspace --event stop")]));
-            h.insert("StopFailure".into(), json!([entry(None, "workspace --event stop")]));
-            h.insert("SessionEnd".into(), json!([entry(None, "workspace --event session-end")]));
-            subagent_stop.push(entry(None, "workspace --event subagent-stop"));
-        }
-        if !failure.is_empty() {
-            h.insert("PostToolUseFailure".into(), json!(failure));
-        }
-        if !subagent_stop.is_empty() {
-            h.insert("SubagentStop".into(), json!(subagent_stop));
-        }
-        h.insert("PreToolUse".into(), json!(pre));
-        h.insert("PostToolUse".into(), json!(post));
-        // W§9.1, H1 D3: a member's `SessionStart` names its membership, so the hook knows it before it reads the view.
-        h.insert("SessionStart".into(), json!([entry(None, if member { "session-start --event member" } else { "session-start" })]));
-        // W§9.1, H1 D4: `zygo hook prompt` reads no session view unless `ZYGO_WORKSPACE` is set and a verb panicked
-        // (H1 round 4 T2); the member part is a second, member-only entry, so a launch that is not a member keeps its
-        // one `prompt` entry.
-        let mut prompt = vec![entry(None, "prompt")];
-        if member {
-            prompt.push(entry(None, "workspace --event prompt"));
-        }
-        h.insert("UserPromptSubmit".into(), json!(prompt));
-        // T§6.3 item 1: every launch; a member's workspace entry comes second.
-        let mut subagent_start = vec![entry(None, "session-start")];
-        if member {
-            subagent_start.push(entry(None, "workspace --event subagent-start"));
-        }
-        h.insert("SubagentStart".into(), json!(subagent_start));
-        h.insert("PreCompact".into(), json!([entry(None, "pre-compact")]));
-        Value::Object(h)
+        wire(&shell_quote(&self.zygo), &host, ctx.view.workspace.is_some(), &registry_tools())
     }
 
     /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false and
@@ -762,6 +711,286 @@ impl AgentAdapter for ClaudeCode {
         match saved_program(r.env, &self.program, r.program, r.cwd).as_deref().and_then(Path::to_str) {
             Some(p) => Resumed::Adapter(Box::new(ClaudeCode::new(p, self.managed_settings.clone(), self.zygo.clone()))),
             None => Resumed::Keep,
+        }
+    }
+}
+
+/// When a row of `WIRING` is written, in addition to the gate of its hook (FM§6.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum When {
+    Always,
+    Member,
+    NotMember,
+}
+
+/// One entry of the Claude Code hook wiring (FM§6.6): the event, the matcher, the hook and its arguments.
+#[derive(Debug)]
+struct Wire {
+    event: &'static str,
+    matcher: Option<&'static str>,
+    hook: &'static str,
+    args: &'static str,
+    when: When,
+}
+
+const fn row(event: &'static str, matcher: Option<&'static str>, hook: &'static str, args: &'static str) -> Wire {
+    Wire { event, matcher, hook, args, when: When::Always }
+}
+
+/// The Claude Code hook wiring (FM§6.6). The rows of one event are together, and the events are in the key order of
+/// the settings goldens (D47 (c)); an event with no written entry has no key. The gate of each row is the gate of its
+/// hook in the module registry.
+const WIRING: &[Wire] = &[
+    // W§9.1 and the tool count (W10 round 2, H1): a member registers every tool call at its start (`*`, the `Agent`
+    // deny of W§9.2 included) and at its end, also a failed one, and the end of the agent session.
+    row("Stop", None, "workspace", "--event stop"),
+    row("StopFailure", None, "workspace", "--event stop"),
+    row("SessionEnd", None, "workspace", "--event session-end"),
+    row("PostToolUseFailure", Some("*"), "work", ""),
+    row("PostToolUseFailure", Some("*"), "workspace", "--event tool-end"),
+    row("SubagentStop", None, "work", ""),
+    row("SubagentStop", None, "workspace", "--event subagent-stop"),
+    row("PreToolUse", Some("Edit|Write|NotebookEdit"), "role-guard", ""),
+    row("PreToolUse", Some("Edit|Write|NotebookEdit|Read|Bash"), "guard", ""),
+    row("PreToolUse", Some("*"), "workspace", "--event pre-tool"),
+    row("PostToolUse", Some("Bash|Read|Grep|Glob|WebFetch"), "trim", ""),
+    row("PostToolUse", Some("*"), "work", ""),
+    row("PostToolUse", Some("*"), "workspace", "--event tool-end"),
+    // W§9.1, H1 D3: a member's `SessionStart` names its membership, so the hook knows it before it reads the view.
+    Wire { when: When::Member, ..row("SessionStart", None, "session-start", "--event member") },
+    Wire { when: When::NotMember, ..row("SessionStart", None, "session-start", "") },
+    // W§9.1, H1 D4: `zygo hook prompt` reads no session view unless `ZYGO_WORKSPACE` is set and a verb panicked (H1
+    // round 4 T2); the member part is a second, member-only entry.
+    row("UserPromptSubmit", None, "prompt", ""),
+    row("UserPromptSubmit", None, "workspace", "--event prompt"),
+    // T§6.3 item 1: every launch; a member's workspace entry comes second.
+    row("SubagentStart", None, "session-start", ""),
+    row("SubagentStart", None, "workspace", "--event subagent-start"),
+    row("PreCompact", None, "pre-compact", ""),
+];
+
+/// The hook of the `PreToolUse` row after which the tool-bound entries go (FM§6.6 rule 2).
+const TOOL_CALLS_AFTER: &str = "guard";
+
+/// The declared hooks that a settings key calls, not a `hooks` entry: `apiKeyHelper` and `statusLine` (FM§6.6).
+#[cfg_attr(not(test), allow(dead_code))]
+const OWN_KEY: &[&str] = &["token", "statusline"];
+
+/// The declared hooks that Claude Code does not call, with the reason (FM§6.6); none.
+#[cfg_attr(not(test), allow(dead_code))]
+const NOT_CALLED: &[(&str, &str)] = &[];
+
+/// The tools of the registry in `order::TOOLS` order, each with its module (D47 (a)).
+fn registry_tools() -> Vec<(Module, &'static ToolDecl)> {
+    order::TOOLS.iter().filter_map(|name| Some((gate_of(Contribution::Tool, name)?.0, tool_decl(name)?))).collect()
+}
+
+/// The walk over `WIRING` (FM§6.6, D47 (a)): each row whose `when` holds and whose hook is listed by `host` gives one
+/// entry `<z> hook <hook> [<args>]`; directly after the `TOOL_CALLS_AFTER` row, each listed tool of `tools` with a
+/// `before` gives one entry, in the order of `tools` (rule 2).
+fn wire(z: &str, host: &HostCtx, member: bool, tools: &[(Module, &ToolDecl)]) -> Value {
+    let mut h = Map::new();
+    let mut push = |event: &str, matcher: Option<&str>, command: String| {
+        let hooks = json!([{ "type": "command", "command": command }]);
+        let entry = match matcher {
+            Some(m) => json!({ "matcher": m, "hooks": hooks }),
+            None => json!({ "hooks": hooks }),
+        };
+        if let Value::Array(a) = h.entry(event).or_insert_with(|| json!([])) {
+            a.push(entry);
+        }
+    };
+    for w in WIRING {
+        let when = match w.when {
+            When::Always => true,
+            When::Member => member,
+            When::NotMember => !member,
+        };
+        if when && gate_of(Contribution::Hook, w.hook).is_some_and(|(m, g)| host.listed(m, g)) {
+            let command = if w.args.is_empty() { format!("{z} hook {}", w.hook) } else { format!("{z} hook {} {}", w.hook, w.args) };
+            push(w.event, w.matcher, command);
+        }
+        if w.event == "PreToolUse" && w.hook == TOOL_CALLS_AFTER {
+            for (m, t) in tools {
+                if let Some(c) = t.before.filter(|_| host.listed(*m, &t.gate)) {
+                    let matcher = (host.agent().spec().mcp_tool)(SERVER, t.name);
+                    push(w.event, Some(&matcher), format!("{z} hook {} --event {}", c.hook, c.event));
+                }
+            }
+        }
+    }
+    Value::Object(h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zygo_core::module::{declared, Gate, HookCall, Need, OPEN};
+    use zygo_core::overrides::Overrides;
+    use zygo_core::registry::{table_faults, Words};
+    use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
+
+    /// The words of the table test (D47 (g)).
+    const WORDS: Words = Words { entry: "hook", table: "WIRING", set: "the module registry" };
+
+    /// A planted tool of the module `work_units` with a `before`; it is not in `Module::ALL`.
+    static PLANTED: ToolDecl = ToolDecl {
+        name: "planted_tool",
+        gate: Gate { needs: &[Need::SessionDir], ..OPEN },
+        before: Some(HookCall { hook: "work", event: "planted" }),
+        listed: "A-19.5",
+    };
+    /// The planted tool with no `before`.
+    static PLANTED_NO_HOOK: ToolDecl = ToolDecl { before: None, ..PLANTED };
+
+    /// The rows of the table test: the distinct hook names of `WIRING` in first-seen order, then `OWN_KEY`, then the
+    /// names of `NOT_CALLED` (D47 (g)).
+    fn rows() -> Vec<&'static str> {
+        let mut rows: Vec<&'static str> = vec![];
+        for w in WIRING {
+            if !rows.contains(&w.hook) {
+                rows.push(w.hook);
+            }
+        }
+        rows.extend(OWN_KEY);
+        rows.extend(NOT_CALLED.iter().map(|(name, _)| *name));
+        rows
+    }
+
+    /// The view of a launch: `lead`, `member` (a lead that is a workspace member) or `units-off`.
+    fn view(kind: &str) -> SessionView {
+        let mut v = SessionView { main_role: "lead".into(), effective_role: Some("lead".into()), work_units: true, ..Default::default() };
+        match kind {
+            "lead" => {}
+            "member" => {
+                v.workspace = Some(ViewWorkspace {
+                    member: Member { ws_id: "0123456789abcdef".into(), pane: "p1".into(), ..Default::default() },
+                    ..Default::default()
+                })
+            }
+            "units-off" => v.work_units = false,
+            _ => panic!("unknown launch kind {kind}"),
+        }
+        v
+    }
+
+    /// The hooks of `wire` for the view `v` and the tool list `tools`, with a session folder.
+    fn wired(v: &SessionView, tools: &[(Module, &ToolDecl)]) -> Value {
+        let config = |_: &str| None;
+        let view_source = || Some(v);
+        let overrides_source = || None::<&Overrides>;
+        let host = HostCtx::new(this_client(), true, Toggles::new(&config, &view_source, &overrides_source));
+        wire("Z", &host, v.workspace.is_some(), tools)
+    }
+
+    /// The `(matcher, command)` of each entry of `event`.
+    fn entries(h: &Value, event: &str) -> Vec<(Option<String>, String)> {
+        h[event]
+            .as_array()
+            .map(|a| a.iter().map(|e| (e["matcher"].as_str().map(str::to_string), e["hooks"][0]["command"].as_str().unwrap().to_string())).collect())
+            .unwrap_or_default()
+    }
+
+    fn pre(h: &Value) -> Vec<(Option<String>, String)> {
+        entries(h, "PreToolUse")
+    }
+
+    fn work_units() -> Module {
+        "work_units".parse::<Module>().unwrap()
+    }
+
+    fn planted_matcher() -> Option<String> {
+        Some((this_client().spec().mcp_tool)(SERVER, "planted_tool"))
+    }
+
+    #[test]
+    fn wiring_table_faults_none() {
+        assert_eq!(table_faults(&WORDS, &declared(Contribution::Hook), &rows()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn wiring_planted_hook_fails_table_faults() {
+        let mut names = declared(Contribution::Hook);
+        names.push("planted-hook");
+        assert_eq!(table_faults(&WORDS, &names, &rows()), ["hook planted-hook: no row in the WIRING table"]);
+    }
+
+    #[test]
+    fn wiring_planted_tool_adds_one_pre_tool_use_entry() {
+        let registry = registry_tools();
+        let planted_entry = (planted_matcher(), "Z hook work --event planted".to_string());
+        let last_bound = registry.iter().rposition(|(_, t)| t.before.is_some()).expect("a registry tool has a before");
+
+        // Case 1: after the last registry tool with a `before`; lead view.
+        let lead = view("lead");
+        let base = pre(&wired(&lead, &registry));
+        let mut tools = registry.clone();
+        tools.insert(last_bound + 1, (work_units(), &PLANTED));
+        let got = pre(&wired(&lead, &tools));
+        assert_eq!(got.len(), base.len() + 1, "{got:?}");
+        let i = got.iter().position(|e| *e == planted_entry).expect("the planted entry");
+        let guard = got.iter().position(|(_, c)| c == "Z hook guard").expect("the guard entry");
+        assert!(guard < i, "{got:?}");
+        assert_eq!(got[i - 1].0, Some((this_client().spec().mcp_tool)(SERVER, registry[last_bound].1.name)), "{got:?}");
+        let mut without = got.clone();
+        without.remove(i);
+        assert_eq!(without, base);
+
+        // Case 2: at the end of the list; member view: the last tool-bound entry, before the workspace entry.
+        let member = view("member");
+        let base = pre(&wired(&member, &registry));
+        let mut tools = registry.clone();
+        tools.push((work_units(), &PLANTED));
+        let got = pre(&wired(&member, &tools));
+        let i = got.iter().position(|e| *e == planted_entry).expect("the planted entry");
+        assert_eq!(got[i + 1], (Some("*".to_string()), "Z hook workspace --event pre-tool".to_string()), "{got:?}");
+        let mut without = got.clone();
+        without.remove(i);
+        assert_eq!(without, base);
+
+        // Case 3: no `before`: no entry more.
+        let mut tools = registry.clone();
+        tools.push((work_units(), &PLANTED_NO_HOOK));
+        assert_eq!(pre(&wired(&lead, &tools)), pre(&wired(&lead, &registry)));
+
+        // Case 4: the toggle of the module is off: no planted entry.
+        let off = view("units-off");
+        let mut tools = registry.clone();
+        tools.push((work_units(), &PLANTED));
+        let got = pre(&wired(&off, &tools));
+        assert!(got.iter().all(|(m, _)| *m != planted_matcher()), "{got:?}");
+    }
+
+    #[test]
+    fn wiring_not_called_is_empty() {
+        assert!(NOT_CALLED.is_empty(), "{NOT_CALLED:?}");
+    }
+
+    #[test]
+    fn wiring_tool_calls_after_is_one_pre_tool_use_row() {
+        assert_eq!(WIRING.iter().filter(|w| w.event == "PreToolUse" && w.hook == TOOL_CALLS_AFTER).count(), 1);
+    }
+
+    #[test]
+    fn wiring_rows_of_one_event_are_together() {
+        let mut events: Vec<&str> = vec![];
+        for w in WIRING {
+            if events.last() != Some(&w.event) {
+                assert!(!events.contains(&w.event), "the rows of {} are not together", w.event);
+                events.push(w.event);
+            }
+        }
+    }
+
+    #[test]
+    fn wiring_session_start_has_two_forms() {
+        let registry = registry_tools();
+        let member = wired(&view("member"), &registry);
+        let lead = wired(&view("lead"), &registry);
+        assert_eq!(entries(&member, "SessionStart"), [(None, "Z hook session-start --event member".to_string())]);
+        assert_eq!(entries(&lead, "SessionStart"), [(None, "Z hook session-start".to_string())]);
+        for h in [&member, &lead] {
+            assert_eq!(entries(h, "SubagentStart")[0], (None, "Z hook session-start".to_string()));
         }
     }
 }
