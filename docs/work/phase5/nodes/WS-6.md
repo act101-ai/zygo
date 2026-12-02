@@ -15,3 +15,36 @@ Parent: e26322f1075d828bb15171585b9a8d6b138e42d2
 - Code: `Tmux::server_pid` (the first line of `list-sessions -F '#{pid}'`) replaces the private `server_pid` of `down.rs`; `up.rs` reads `<proc_dir>/<pid>/cgroup` of the server and the first pane: item 7 after the AU62 check of the start (the `refuse` path), item 8 in the step 6 `Exists` arm before `release_all` (D65 k).
 - Tests: 16 `slice_cgroup_…` tests in `crates/zygo-workspace/tests/up_slice.rs`, not ignored; the stand-in answers `list-sessions`, `#{pane_pid}` and `list-panes`; `fx` writes good cgroup files under a `proc_dir` of the test.
 - Not run: the package-wide Acceptance command, `--include-ignored`, `forbidden_content` (D65 h, l).
+- Deviation from the plan: the stand-in loop reads `-s` as an option with a value, so `list-panes -s -t =zygo-app:` lost its target; the new `list-panes` arm takes the session from the text `-t =<session>:` of the call (found by the green run, see Test runs).
+
+## Test runs
+
+Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARGO_TARGET_DIR=/home/kagemartin/Work/zygo/.claude/worktrees/phase-5/target`. Wall time from `time`; it includes the build.
+
+| # | Command | Counts | Wall | Test run | Longest single test |
+|---|---|---|---|---|---|
+| 1 | Red: `cargo test -p zygo-workspace --locked --test up_slice` | 30 passed, 12 failed, 0 ignored (16 `slice_cgroup_`: 4 passed as planned (`both_in_the_slice_with_cgroup_v1_lines`, `file_of_64_kib_passes`, `live_session_in_the_slice_goes_on`, `no_slice_reads_no_cgroup`), 12 failed; 26 `slice_start_` passed) | 39.9 s | 17.2 s | not measured one by one; 42 tests under one lock in 17.2 s |
+| — | Build, not a test run: `cargo build -p zygo-workspace --locked --tests` | compiled, no warning | 44.8 s | — | — |
+| 2 | Green: the same command | 41 passed, 1 failed (`slice_cgroup_live_session_after_a_building_repair_refuses_and_keeps_it`: a stand-in defect, see the deviation), 0 ignored | 20.9 s | 20.6 s | not measured one by one; 42 tests under one lock in 20.6 s (mean 0.5 s) |
+| 2a | Rerun after the stand-in fix: `… --test up_slice slice_cgroup_live_session_after_a_building_repair` | 1 passed, 41 filtered out | 6.3 s | 0.56 s | 0.56 s |
+| 3 | Changed sources: `cargo test -p zygo-workspace --locked --no-fail-fast --test down --test up --test mux` | `down` 2 passed, 47 ignored; `mux` 21 passed, 37 ignored; `up` 23 passed, 82 ignored; 0 failed | 10.6 s | 6.5 s (`up` 6.42 s) | not measured one by one; `up` 23 tests in 6.42 s |
+| RP1 | `… --test up_slice slice_cgroup_xcapped` (proof edit in place) | 0 passed, 1 failed (expected) | 2.1 s | 0.27 s | 0.27 s |
+| RP2 | `… --test up_slice slice_cgroup_live_session_outside` (proof edit in place) | 0 passed, 1 failed (expected) | 2.5 s | 0.32 s | 0.32 s |
+| RP3 | `… --test up_slice slice_cgroup_file_over` (proof edit in place) | 0 passed, 1 failed (expected) | 2.3 s | 0.27 s | 0.27 s |
+
+- After the green run and the rerun: 42 tests in `up_slice`, 0 failed, 0 ignored: 16 `slice_cgroup_` and 26 `slice_start_`.
+- Test command wall time: 84.6 s; with the build of row "—": 129.4 s. Inside the 5-minute limit. No performance test.
+- `cargo fmt --all --check`: exit 1 once (one `Exit { … }` line too long), then `cargo fmt --all`, then exit 0.
+- Not run: the package-wide Acceptance command, `--include-ignored`, `forbidden_content` (D65 h, l).
+
+## Test logic edits
+
+- literals crates/zygo-workspace/tests/up_slice.rs: +"" x6, +"#{pane_pid}" x1, +"#{pid}" x1, +"-u list-sessions -F #{pid}" x1, +"../4242" x1, +"0::/user.slice/user-1000.slice/user@1000.service/a.slice/a-b.slice/run-p1.scope\n" x1, +"0::/user.slice/user-1000.slice/user@1000.service/a.slice/run-p1.scope\n" x1, +"0::/user.slice/user-1000.slice/user@1000.service/capped.slice/run-p1.scope\n" x1, +"0::/user.slice/user-1000.slice/user@1000.service/other.slice/run-p1.scope\n" x1, +"0::/user.slice/user-1000.slice/user@1000.service/xcapped.slice/run-p1.scope\n" x1, +"0|bash|1|layout|200|50|1|0|%0|0|1|{key}|{}\n" x1, +"12345678901" x1, +"12:cpu,cpuacct:/user.slice\n{IN_SLICE}" x1, +"12a" x3, +"4242" x1, +"4343" x1, +"a-b.slice" x2, +"a\u{1b}b" x1, +"case \"$sub\" in\n" x1, +"cgroup" x2, +"display-message -p -t =zygo-app:0 -- #{pane_pid}" x1, +"display-message -p -t =zygo-app:{}.{} -- #{{pane_pid}}" x1, +"kill-session" x1, +"list-sessions -F #{pid}" x1, +"no-proc" x1, +"pane.pid" x1, +"panes-zygo-app" x1, +"proc" x1, +"s" x1, +"self" x1, +"server.pid" x1, +"sock/s" x1, +"up-zygo-app" x2, +"xs" x1, +"zygo: app: its tmux server is not in slice capped.slice; run zygo down -- app, then zygo up\n" x1, +"zygo: app: loadout team (--loadout), slice capped.slice; zygo loadout show team prints it\n" x1, +"zygo: app: the tmux server is not in slice capped.slice; nothing started; if a tmux server runs already on the socket, stop it: tmux -S '{}' kill-server\n" x1, +"zygo: loadout team: slice a\\u{1b}b: must be a slice unit name, for example \"capped.slice\"; nothing started\n" x1, +"{LOADOUT_LINE}{}" x2, +"{e:?}" x1, +"{err}" x12, +"{log:?}" x5, +"{text}\n" x2, +"{},1,0" x1, +-6 x1, +0 x24, +0o700 x1, +1 x10, +2 x1, +5 x2, +58 x1, +64 x1, +65536 x1, +7 x1, +b"" x1, +b"9:x:/" x2, +b'\n' x2, +b'a' x2, +r##"if [ "$sub" = display-message ] && [ "$last" = '#{pane_pid}' ]; then\n  [ -f "$d/up-$s" ] || gone\n  if [ -f "$d/pane.pid" ]; then cat "$d/pane.pid"; else echo 4343; fi\n  exit 0\nfi\ncase "$sub" in\n  list-sessions)\n    ls "$d"/up-* >/dev/null 2>&1 || gone\n    if [ -f "$d/server.pid" ]; then cat "$d/server.pid"; else echo 4242; fi\n    echo 1 ;;\n  list-panes)\n    all="$*"; p=${all#*-t =}; p=${p%%:*}\n    if [ -f "$d/panes-$p" ]; then cat "$d/panes-$p"; else gone; fi ;;\n"## x1 — node WS-6: the stand-in answers list-sessions, #{pane_pid} and list-panes; fx writes cgroup files under proc_dir; 16 new slice_cgroup_ tests
+
+## Revert proofs
+
+Each a scratch edit of `crates/zygo-workspace/src/up.rs` after the code commit, undone with `git checkout --` before the next:
+- RP1 (`in_slice`: `path.contains(slice)` in place of a `/` part equal to the slice): `slice_cgroup_xcapped_part_is_not_the_slice` FAILED (exit 0, expected 1); 0 passed, 1 failed.
+- RP2 (the item 8 cgroup check in step 6 turned off with `false &&`): `slice_cgroup_live_session_outside_the_slice_refuses_and_keeps_it` FAILED (exit 0, expected 1); 0 passed, 1 failed.
+- RP3 (`in_slice`: no size limit, `read_to_end` with no `take` and no length check): `slice_cgroup_file_over_64_kib_fails` FAILED (exit 0, expected 1); 0 passed, 1 failed.
+- `git status` clean after RP3.
