@@ -296,20 +296,23 @@ fn h14_36_member_session_shows_the_phase_after_the_logo() {
     assert_eq!(d.phase.as_deref(), Some("draining"));
 
     let compact = ansi(&d, Style::Compact, 200);
-    assert_eq!(strip(&compact).find(&format!("▌▌▌ {LOGO} ws draining {BRANCH} main")), Some(0), "{compact:?}");
-    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31mws draining\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
+    assert_eq!(strip(&compact).find(&format!("▌▌▌ {LOGO} \u{ebc8} draining {BRANCH} main")), Some(0), "{compact:?}");
+    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31m\u{ebc8} draining\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
     let verbose = ansi(&d, Style::Verbose, 200);
-    assert_eq!(strip(&verbose).find(&format!("▌▌▌ {LOGO}  ws draining   {BRANCH} main")), Some(0), "{verbose:?}");
-    assert!(verbose.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m  \x1b[31mws draining\x1b[0m   \x1b[1;34m{BRANCH} main")), "{verbose:?}");
+    assert_eq!(strip(&verbose).find(&format!("▌▌▌ {LOGO}  \u{ebc8} draining   {BRANCH} main")), Some(0), "{verbose:?}");
+    assert!(
+        verbose.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m  \x1b[31m\u{ebc8} draining\x1b[0m   \x1b[1;34m{BRANCH} main")),
+        "{verbose:?}"
+    );
 
     // In both styles, at every `COLUMNS`.
     for width in [200, 115, 100, 80, 60, 40, 30, 20] {
         let compact = ansi(&d, Style::Compact, width);
-        assert!(strip(&compact).starts_with(&format!("▌▌▌ {LOGO} ws draining")), "{width}: {compact:?}");
-        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[31mws draining")), "{width}: {compact:?}");
+        assert!(strip(&compact).starts_with(&format!("▌▌▌ {LOGO} \u{ebc8} draining")), "{width}: {compact:?}");
+        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[31m\u{ebc8} draining")), "{width}: {compact:?}");
         let verbose = ansi(&d, Style::Verbose, width);
-        assert!(strip(&verbose).starts_with(&format!("▌▌▌ {LOGO}  ws draining")), "{width}: {verbose:?}");
-        assert!(verbose.contains(&format!("{LOGO}\x1b[0m  \x1b[31mws draining")), "{width}: {verbose:?}");
+        assert!(strip(&verbose).starts_with(&format!("▌▌▌ {LOGO}  \u{ebc8} draining")), "{width}: {verbose:?}");
+        assert!(verbose.contains(&format!("{LOGO}\x1b[0m  \x1b[31m\u{ebc8} draining")), "{width}: {verbose:?}");
     }
 }
 
@@ -326,9 +329,9 @@ fn h14_36_phase_colors_and_hidden_cases() {
         let d = hud(&fx);
         assert_eq!(d.phase.as_deref(), Some(phase));
         let compact = ansi(&d, Style::Compact, 200);
-        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[{sgr}mws {phase}")), "{compact:?}");
+        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[{sgr}m\u{ebc8} {phase}")), "{compact:?}");
         let verbose = ansi(&d, Style::Verbose, 200);
-        assert!(verbose.contains(&format!("{LOGO}\x1b[0m  \x1b[{sgr}mws {phase}")), "{verbose:?}");
+        assert!(verbose.contains(&format!("{LOGO}\x1b[0m  \x1b[{sgr}m\u{ebc8} {phase}")), "{verbose:?}");
     }
 
     // The render of a non-member session: the reference for each hidden case.
