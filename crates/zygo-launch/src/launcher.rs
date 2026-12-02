@@ -372,8 +372,8 @@ impl Launcher {
         };
         let probe_env = adapter.env_rows(&opts.env, &cfg, &[]).0;
         let agent_version = agent_version(&program, &probe_env, &opts.cwd);
-        // A version at or past the client's first unsupported version stops the launch before any session file is
-        // written; an unknown version or one below the minimum starts as before.
+        // A version below the client's `refuse_below`, or at or past its first unsupported version, stops the launch
+        // before any session file is written; an unknown version or one below the minimum starts as before.
         if let Some(line) = version_refusal(adapter.agent().spec(), &agent_version) {
             out.line(&line);
             return 1;
@@ -1185,15 +1185,18 @@ fn probe(program: &Path, env: &Env, cwd: &Path) -> Command {
     c
 }
 
-/// The refusal line for a detected client version at or past `spec.max_version`; `None` for any other version, an
-/// empty (unknown) one included.
+/// The refusal line for a detected client version below `spec.refuse_below` (OpenCode 2 design V§6.5) or at or past
+/// `spec.max_version`; `None` for any other version, an empty (unknown) one included.
 fn version_refusal(spec: &zygo_core::ClientSpec, detected: &str) -> Option<String> {
     let v = semver::Version::parse(detected).ok()?;
+    let name = spec.name;
+    if zygo_config::builtin::below_refusal(spec, &v) {
+        return Some(format!("zygo: {name} {v} is not supported; zygo supports {name} {} or later", spec.min_version));
+    }
     if !zygo_config::builtin::past_max_version(spec, &v) {
         return None;
     }
     let max = zygo_config::builtin::max_client_version(spec)?;
-    let name = spec.name;
     Some(format!(
         "zygo: {name} {v} is not supported; zygo supports {name} {} up to but not including {max}; {name} {} support is planned",
         spec.min_version, max.major
@@ -1286,9 +1289,6 @@ mod tests {
     use super::{known_version, unreachable_line, version_refusal};
     use zygo_core::Agent;
 
-    const REFUSED_243: &str = "zygo: OpenCode 2.4.3 is not supported; zygo supports OpenCode 1.18.16 up to but not \
-                               including 2.0.0; OpenCode 2 support is planned";
-
     #[test] // UP-4, D52 (d) to (f): the gate of the exit line
     fn exit_update_line_only_on_a_tty_after_a_spawn() {
         use super::exit_notice;
@@ -1329,34 +1329,41 @@ mod tests {
         assert_eq!(reads.get(), 1, "an open gate reads the state once");
     }
 
-    #[test]
-    fn opencode_versions_in_range_start() {
+    #[test] // OC-9, V§6.5 bullets 1 and 3: 2.0.0 and later start, also below the minimum 2.4.3
+    fn oc2_version_2_x_starts() {
         let spec = "opencode".parse::<Agent>().unwrap().spec();
-        assert_eq!(version_refusal(spec, "1.19.6"), None);
-        assert_eq!(version_refusal(spec, "1.18.16"), None);
-        assert_eq!(version_refusal(spec, "1.99.99"), None);
+        for v in ["2.0.0", "2.1.0", "2.4.3", "3.0.0"] {
+            assert_eq!(version_refusal(spec, v), None, "{v}");
+        }
     }
 
-    #[test]
-    fn opencode_2_is_refused() {
+    #[test] // OC-9, V§6.5 bullet 2: below `refuse_below`, a prerelease of 2.0.0 included
+    fn oc2_version_1_x_is_refused() {
         let spec = "opencode".parse::<Agent>().unwrap().spec();
-        assert_eq!(
-            version_refusal(spec, "2.0.0").as_deref(),
-            Some(
-                "zygo: OpenCode 2.0.0 is not supported; zygo supports OpenCode 1.18.16 up to but not including 2.0.0; OpenCode 2 support is planned"
-            )
-        );
-        assert_eq!(version_refusal(spec, "2.4.3").as_deref(), Some(REFUSED_243));
-        assert!(version_refusal(spec, "2.0.0-beta.1").is_some());
+        for v in ["1.19.6", "1.18.16", "1.0.0", "2.0.0-beta.1"] {
+            let want = format!("zygo: OpenCode {v} is not supported; zygo supports OpenCode 2.4.3 or later");
+            assert_eq!(version_refusal(spec, v), Some(want), "{v}");
+        }
     }
 
     #[test]
     fn below_minimum_and_unknown_versions_are_unchanged() {
         let spec = "opencode".parse::<Agent>().unwrap().spec();
-        assert_eq!(version_refusal(spec, "1.0.0"), None);
         assert_eq!(version_refusal(spec, ""), None);
         let claude = "claude-code".parse::<Agent>().unwrap().spec();
+        assert_eq!(version_refusal(claude, "1.0.0"), None);
         assert_eq!(version_refusal(claude, "99.0.0"), None);
+    }
+
+    #[test] // OC-9: the `max_version` refusal stays for a client that sets one (no client does today; R3 option A)
+    fn version_at_or_past_max_version_is_refused() {
+        let spec = zygo_core::ClientSpec { max_version: Some("3.0.0"), ..Agent::DEFAULT.spec().clone() };
+        let want = format!(
+            "zygo: Claude Code 3.0.0 is not supported; zygo supports Claude Code {} up to but not including 3.0.0; Claude Code 3 support is planned",
+            spec.min_version
+        );
+        assert_eq!(version_refusal(&spec, "3.0.0"), Some(want));
+        assert_eq!(version_refusal(&spec, "2.9.9"), None);
     }
 
     #[test]

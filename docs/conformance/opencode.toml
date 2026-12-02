@@ -1,6 +1,6 @@
 client = "opencode"
 name = "OpenCode"
-version = "1.18.16"
+version = "2.4.3"
 
 [[cell]]
 capability = "A-1"

@@ -210,6 +210,7 @@ pub fn agent_lines(specs: &[&ClientSpec], probe: &dyn Fn(&str) -> Probe) -> Vec<
         out.push(match (&probe, parsed_version(&probe)) {
             (Probe::NotFound, _) => format!("agent {name}: not found"),
             (_, None) => format!("agent {name}: unknown (minimum {min})"),
+            (_, Some(v)) if zygo_config::builtin::below_refusal(spec, &v) => format!("agent {name}: {v} (minimum {min}; not supported)"),
             (_, Some(v)) if v < min => format!("agent {name}: {v} (minimum {min}; below minimum)"),
             (_, Some(v)) if zygo_config::builtin::past_max_version(spec, &v) => {
                 let max = zygo_config::builtin::max_client_version(spec).expect("a client past its maximum has one");

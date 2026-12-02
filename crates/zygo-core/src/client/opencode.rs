@@ -11,10 +11,10 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     verb: "opencode",
     config_dir: ".opencode",
     install_hint: "zygo: opencode was not found on PATH; install OpenCode: https://opencode.ai/docs/",
-    min_version: "1.18.16",
-    // OpenCode 2 moves config to a shared background service, does not run V1 plugins and drops the top-level `-m` and
-    // `--agent`; zygo does not support it yet.
-    max_version: Some("2.0.0"),
+    min_version: "2.4.3",
+    max_version: None,
+    // A 1.x client does not load the V2 plugin, so a session would run with no guard (V§6.5, V-D15).
+    refuse_below: Some("2.0.0"),
     supported: true,
     status_line: false,
     // The V2 plugin runs `role-guard` for the lead's file edits (OpenCode 2 design V§6.4.5 step 3, L§6.9; P5-35).

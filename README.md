@@ -144,7 +144,7 @@ irm https://raw.githubusercontent.com/act101-ai/zygo/main/scripts/install.ps1 | 
 
 No administrator rights are needed. Options, environment variables and `zygo update`: [docs/install.md](docs/install.md).
 
-Requirements: Claude Code 2.1.332 or newer, or OpenCode 1.18.16 or newer and below 2.0.0 (OpenCode 2 is not supported yet); tmux 3.2 or newer for workspaces. `zygo doctor` shows each installed version against its minimum.
+Requirements: Claude Code 2.1.332 or newer, or OpenCode 2.4.3 or newer (`zygo opencode` refuses OpenCode 1.x); tmux 3.2 or newer for workspaces. `zygo doctor` shows each installed version against its minimum.
 
 Update check: `zygo claude`, `zygo opencode` and `zygo up` check for a new release at most once in 24 hours and ask `Update now? [y/N/s]` (`s` skips that version). The check runs only in a terminal, and never inside a zygo session or a workspace pane. It reads the release's public `VERSION` file and sends nothing else. To turn it off, set `[update] check = false` in user config or `ZYGO_NO_UPDATE_CHECK=1`.
 

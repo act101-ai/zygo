@@ -3,7 +3,7 @@
 Checks on the real pinned agents, one dated result per check. A pinned agent version is a minimum (operator, 2026-11-21). Spec: `docs/specs/2026-11-18-zygo-design.md` §20 #16b, #21, #28, #40; §19 P1; §7.6; the N24, N25, N14, N15, N28, N33, N34, N35 notes; `docs/specs/2026-11-21-statusline-hud-design.md` H§12 (P-HUD-1, and the PRB-1 probe); `docs/specs/2026-11-20-workspaces-design.md` W§17 (node P2); `docs/specs/2026-11-24-session-text-design.md` T§12.2 (P3-15); `docs/specs/2026-11-24-decision-records-design.md` D§18 (PD2, PD3); `docs/specs/2026-11-22-workspace-mail-design.md` M§14 (PM1, PM2, PM3), M§13 #12 (M12); `docs/specs/2026-11-24-mail-sync-design.md` S§20 (SP1); `docs/specs/2026-11-24-workspace-definition-design.md` R§19 (PR1, PR2); `docs/specs/2026-12-01-workspace-slice-design.md` WS§11 (PW19).
 
 Claude Code: 2.1.332 or later
-OpenCode: 1.18.16 or later
+OpenCode: 2.4.3 or later
 Codex: 0.172.0 or later
 
 ## Method
