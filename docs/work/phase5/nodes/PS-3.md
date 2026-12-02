@@ -100,6 +100,23 @@ Prefix of each cargo command: `env -u ZYGO_SESSION_DIR -u ZYGO_AGENT -u ZYGO_WOR
 | RP11 `select.rs` `list`: each single style marked; `cargo test --locked -p zygo-plugins --test style choose_list_marks_the_selected_style_and_prints_the_line` | fails as expected: `(selected)` on `team:one`, which the request does not name; change undone | 1.6 s | — |
 | Test-edit check: `env GIT_DIR=… GIT_WORK_TREE=… sh scripts/check-test-edits.sh eaa7658a73d790a0c2693d5234fb2877d3bc10dc docs/work/phase5/nodes/PS-3.md` (one run) | exit 0, `check-test-edits: ok (404 units)` | 9.1 s | — |
 
+### Review round 1 (H1, M1, M2)
+
+- H1: `count` of `scripts/accept/PS-3.sh` takes `$3` when `$2` is `unittests` (cargo prints `Running unittests src/lib.rs (...)` for the unit tests of a library).
+- M1: `run-PP1.sh` checks the folder that `lib.sh` uses (`N2_SCRATCH` when set, else `TMPDIR`) as a physical path, against `HOME` with no trailing `/` and against the physical `HOME`; it refuses HOME and each folder under it.
+- M2: the header comment of `run-PP1.sh` names both places of the detector. The PP1 record is the output of a second script run (below), with no hand-written line. The script writes each request file through `pp1_reduce`, so no separate `--reduce` run was made: a second reduction of a reduced file would drop the tool names. The second run has one text block less in each request than the first run: that block was the owner's `CLAUDE.md` of the first run (scratch folder under HOME).
+- Style names column of `named`: `npp1-plugin:pp1-style,pp1-plugin:pp1-style`. The first name is a match of the name pattern on the JSON text `\npp1-plugin:pp1-style` (the `n` of an escaped line break); the record is kept as the script wrote it.
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| `sh -n scripts/accept/PS-3.sh` | exit 0 | 0.00 s | — |
+| `cargo test --locked -p zygo-config --lib style_name_` (output in the scratch file `h1-lib.log`) | 4 passed | 1.0 s | — |
+| The fixed `count` awk program on `h1-lib.log` with `src/lib.rs` and `style_name_` | prints 4 | 0.00 s | — |
+| PP1 second run: `env -u N2_SCRATCH PATH=<link folder>:/usr/bin:/bin TMPDIR=<session scratchpad under /tmp> PP1_CLAUDE=<link to 2.1.332> timeout 400 sh scripts/premises/run-PP1.sh` (one run) | exit 0; named: tracer yes; bare, control: no. Outcome: verified (same branch) | 2.19 s | — |
+| `grep -rlI -i -e ASD-STE100 -e catastrophic -e kagemartin -e act101.ai -e CLAUDE.md fixtures/claude-code/pp1/` | no output | 0.00 s | — |
+
+No C-command reads the changed files (`scripts/accept/PS-3.sh`, `scripts/premises/run-PP1.sh`, `fixtures/claude-code/pp1/`), so none ran. No Rust file changed, so `cargo fmt --all --check` did not run.
+
 Not run red: C13, C14, C15, C19 (the code of S7 was in the tree before them; without it the targets do not compile). C19 does not read the two changed rows of T10: only the ignored timing test `slash_and_cli_same_reply_and_effect_for_every_verb` reads them. C8 has 15 `choose_` tests (plan: 16).
 
 PP1 note: the scratch folder of the run was under the owner's home (`TMPDIR=/home/kagemartin/.cache/zygo-test-tmp`). Claude Code reads `CLAUDE.md` of each parent folder, so it read the owner's `~/.claude/CLAUDE.md` (read only; sent only to the local mock; the scratch folder is deleted). The committed fixtures keep no prompt text: `run-PP1.sh --reduce` replaces each text block with `[omitted]`, except the output style part, and each tool with its name. The script now refuses a `TMPDIR` under `HOME`.

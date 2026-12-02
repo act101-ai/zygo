@@ -24,9 +24,9 @@
   "x-claude-code-prompt-id": "00000000-0000-4000-8000-000000000002",
   "x-claude-code-request-class": "main",
   "connection": "keep-alive",
-  "host": "127.0.0.1:36827",
+  "host": "127.0.0.1:41241",
   "accept-encoding": "gzip, deflate, br, zstd",
-  "content-length": "51620"
+  "content-length": "50234"
  },
  "credential_headers": [
   "x-api-key"
@@ -38,10 +38,6 @@
    {
     "role": "user",
     "content": [
-     {
-      "type": "text",
-      "text": "[omitted]"
-     },
      {
       "type": "text",
       "text": "[omitted]"

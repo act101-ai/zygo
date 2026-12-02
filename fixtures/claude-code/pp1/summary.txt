@@ -1,11 +1,6 @@
 PP1 summary (scripts/premises/run-PP1.sh)
 version arm tracer_in_system style_names
 claude --version: 2.1.332
-2.1.332 named yes pp1-plugin:pp1-style
+2.1.332 named yes npp1-plugin:pp1-style,pp1-plugin:pp1-style
 2.1.332 bare no -
 2.1.332 control no -
-Run 2026-12-02 (node PS-3), one run, print mode, mock upstream, loopback-only namespace.
-tracer_in_system: the tracer in body.system or in a message of role system. The run read body.system
-only and found the tracer in no arm there; 2.1.332 sends the output style in a message of role system
-("# Output Style: pp1-plugin:pp1-style" then the style body), which the scrubbed request of the named
-arm holds and the bare and control arms do not. The script now reads both places.

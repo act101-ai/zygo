@@ -9,7 +9,8 @@
 #   is the tracer text `PP1-STYLE-TRACER`; `--plugin-dir` names the folder `plugins` (as the zygo session
 #   does). Three arms for each program, each one print-mode turn on the mock upstream:
 #   `named` (`outputStyle` = `pp1-plugin:pp1-style`), `bare` (`outputStyle` = `pp1-style`), `control`
-#   (no key). The tracer is looked for in `body.system` of the raw request, before the scrub.
+#   (no key). The tracer is looked for in the system prompt of the raw request, before the scrub:
+#   `body.system` and each message of role `system` (Claude Code 2.1.332 puts the output style there).
 #   Writes fixtures/claude-code/pp1/summary.txt (version, arm, tracer_in_system, style names in the
 #   request) and fixtures/claude-code/pp1/<version>-<arm>.json (the scrubbed request). Not in
 #   run-all.sh: run it by hand.
@@ -24,7 +25,7 @@
 # The fixture keeps no prompt text: each text block of the request is `[omitted]`, except the
 # `# Output Style:` section of a block that holds the tracer; the tools keep their names only.
 # Claude Code reads each CLAUDE.md of the parent folders of its working folder: the scratch folder
-# (TMPDIR) must not be under the real HOME, so the script refuses such a TMPDIR.
+# (N2_SCRATCH when set, else TMPDIR) must not be the real HOME or under it, so the script refuses it.
 set -eu
 _pp1_self=$(cd "$(dirname "$0")" && pwd)/run-PP1.sh
 # pp1_reduce <in> <out>: the fixture form of one scrubbed request (see above).
@@ -62,8 +63,18 @@ if [ "${1:-}" = "--reduce" ]; then
   exit 0
 fi
 if [ "${1:-}" != "--inner" ]; then
-  case "${TMPDIR:-/tmp}/" in "${HOME:-/nonexistent}"/*)
-    echo "PP1: TMPDIR is under HOME; Claude Code would read the CLAUDE.md files of its parent folders (set TMPDIR to a folder outside HOME)"; exit 1 ;;
+  # The scratch folder that lib.sh uses: N2_SCRATCH when set, else a new folder in TMPDIR. Both it and HOME
+  # are compared as physical paths (symbolic links resolved), and HOME also as written, with no trailing `/`.
+  pp1_phys() {
+    if [ -d "$1" ]; then (cd -P "$1" && pwd -P); else realpath -m "$1" 2>/dev/null || printf '%s\n' "$1"; fi
+  }
+  _pp1_scratch=$(pp1_phys "${N2_SCRATCH:-${TMPDIR:-/tmp}}")
+  _pp1_home=${HOME:-/nonexistent}
+  _pp1_home=${_pp1_home%/}
+  _pp1_phome=$(pp1_phys "${_pp1_home:-/}")
+  _pp1_phome=${_pp1_phome%/}
+  case "$_pp1_scratch/" in "$_pp1_home"/* | "$_pp1_phome"/*)
+    echo "PP1: the scratch folder $_pp1_scratch is HOME or under HOME; Claude Code would read the CLAUDE.md files of its parent folders (set TMPDIR, or N2_SCRATCH, to a folder outside HOME)"; exit 1 ;;
   esac
   [ "$(uname -s)" = Linux ] || { echo "PP1: not run: no Linux user and network namespace on $(uname -s)"; exit 2; }
   command -v unshare >/dev/null 2>&1 || { echo "PP1: not run: no unshare program"; exit 2; }

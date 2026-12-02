@@ -22,10 +22,11 @@ git diff --quiet -- crates/zygo-plugins/data/act101-approved.toml || {
 }
 
 # count <source path of the target, as cargo prints it after `Running`> <test name prefix>: the passed tests of
-# that prefix in that target.
+# that prefix in that target. Cargo prints `Running tests/<x>.rs (...)` for a test target and
+# `Running unittests src/lib.rs (...)` for the unit tests of a library.
 count() {
 	awk -v src="$1" -v pre="$2" '
-		/^ *Running / { cur = $2 }
+		/^ *Running / { cur = ($2 == "unittests") ? $3 : $2 }
 		$1 == "test" && $NF == "ok" {
 			name = $2; sub(/^.*::/, "", name)
 			if (index(cur, src) == 1 && index(name, pre) == 1) n++
