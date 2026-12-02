@@ -319,9 +319,9 @@ fn agent_session_args_go_before_the_users_args_and_after_opencode_run() {
         (s(&["--model", "zygo/lead"]), s(&["--standalone", "--session=ses_1"])),
         (s(&["--", "run"]), s(&["--standalone", "--session=ses_1", "--", "run"])),
         // FIX-24 diff review round 3, finding 5: the walk of `subcommand` (the 1.19.6 rule gives an unlisted flag the
-        // next token)
+        // next token). OC-12: `run` after an unknown flag is the subcommand (oc-parse P7)
         (s(&["--zzunknown", "X", "run", "msg"]), s(&["--zzunknown", "X", "run", "--standalone", "--session=ses_1", "msg"])),
-        (s(&["--zzunknown", "run", "msg"]), s(&["--standalone", "--session=ses_1", "--zzunknown", "run", "msg"])),
+        (s(&["--zzunknown", "run", "msg"]), s(&["--zzunknown", "run", "--standalone", "--session=ses_1", "msg"])),
         (s(&[]), s(&["--standalone", "--session=ses_1"])),
     ] {
         let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| {
@@ -833,6 +833,21 @@ fn oc2_path_refused_launch_exits_2_and_the_agent_does_not_start() {
         let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(args));
         assert_eq!(r.code, 2, "{args:?}: {}", r.stderr);
         assert!(r.stderr.contains(&line), "{args:?}: {}", r.stderr);
+        assert!(!r.outcome.spawned, "{args:?}: the agent was spawned");
+        assert!(r.cap.argv.is_empty(), "{args:?}: the agent ran: {:?}", r.cap.argv);
+    }
+}
+
+#[test]
+fn oc12_a_word_after_a_non_root_flag_is_refused_and_the_agent_does_not_start() {
+    // OC-12 (oc-parse P7; V§6.1.3): a subcommand name after an unknown or non-root flag is the subcommand
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let service = |sub: &str| format!("zygo: opencode {sub} manages the shared OpenCode service; run it without zygo");
+    let rig = rig();
+    for (args, sub) in [(&["--pure", "service", "start"][..], "service"), (&["-m", "service", "--help"], "service"), (&["-x", "pair"], "pair")] {
+        let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(args));
+        assert_eq!(r.code, 2, "{args:?}: {}", r.stderr);
+        assert!(r.stderr.contains(&service(sub)), "{args:?}: {}", r.stderr);
         assert!(!r.outcome.spawned, "{args:?}: the agent was spawned");
         assert!(r.cap.argv.is_empty(), "{args:?}: the agent ran: {:?}", r.cap.argv);
     }

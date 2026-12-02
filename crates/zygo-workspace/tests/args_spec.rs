@@ -35,3 +35,12 @@ fn subcommand_reads_the_descriptor() {
     assert_eq!(subcommand(agent("opencode"), &s(&["--print-logs", "true"])), None);
     assert_eq!(subcommand(agent("claude-code"), &s(&["mcp", "list"])), None);
 }
+
+#[test] // OC-12 (oc-parse P7): `run` or `mini` after an unknown or non-root flag is the subcommand
+fn oc12_session_args_follow_run_after_an_unknown_flag() {
+    let o = agent("opencode");
+    assert_eq!(session_args_at(o, &s(&["--pure", "run", "hi"])), 2);
+    assert_eq!(session_args_at(o, &s(&["-m", "mini"])), 2);
+    assert_eq!(session_args_at(o, &s(&["--session", "run"])), 0);
+    assert_eq!(subcommand(o, &s(&["--format", "service"])), Some((1, "service")));
+}

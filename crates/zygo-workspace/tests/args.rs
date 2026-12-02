@@ -898,12 +898,13 @@ fn oc2_cli_subcommand_follows_the_root_booleans_of_2_4_3() {
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), None, "{f} X {sub}");
         }
     }
-    // Rows "F X S": F takes X, so S is the subcommand. Rows "F S": F takes S, so there is no subcommand. The 1.x
-    // flags `--mini`, `--mdns` and `--pure` are unknown flags of 2.4.3 (D61 k: the 1.19.6 value rule).
+    // Rows "F X S": F takes X, so S is the subcommand. Rows "F S": S is a name of SUBCOMMANDS, so it is the
+    // subcommand, not the value (OpenCode 2.4.3, oc-parse P7; OC-12). The 1.x flags `--mini`, `--mdns` and `--pure`
+    // are unknown flags of 2.4.3 (D61 k: the 1.19.6 value rule).
     for f in ["--mini", "--mdns", "--pure", "--zzunknown", "-x", "-xz"] {
         for sub in ["serve", "run"] {
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), Some((2, sub)), "{f} X {sub}");
-            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), None, "{f} {sub}");
+            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), Some((1, sub)), "{f} {sub}");
         }
     }
     type Row<'a> = (&'a [&'a str], Option<(usize, &'a str)>);
@@ -931,7 +932,7 @@ fn oc2_cli_subcommand_follows_the_root_booleans_of_2_4_3() {
         (&["--no-zz", "true", "serve"], None),
         // a token that starts with `-` is not a value
         (&["--zzunknown", "--print-logs", "serve"], Some((2, "serve"))),
-        (&["--zzunknown", "-x", "serve"], None),
+        (&["--zzunknown", "-x", "serve"], Some((2, "serve"))),
         // `=` carries the value
         (&["-x=X", "serve"], Some((1, "serve"))),
         (&["--zzunknown=X", "serve"], Some((1, "serve"))),

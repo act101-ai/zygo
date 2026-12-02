@@ -229,3 +229,92 @@ fn oc2_cli_session_args_after_holds_run_and_mini() {
     assert_eq!(spec("opencode").session_args_after, ["run", "mini"]);
     assert!(spec("claude-code").session_args_after.is_empty());
 }
+
+#[test] // OC-12 (oc-parse P7; D99 b): a name of SUBCOMMANDS after an unknown or non-root flag is the subcommand
+fn oc12_walk_a_subcommand_word_after_a_non_root_flag_is_the_subcommand() {
+    use zygo_core::client::opencode::subcommand;
+    type Row<'a> = (&'a [&'a str], Option<(usize, &'a str)>);
+    let rows: &[Row] = &[
+        (&["--pure", "service", "start"], Some((1, "service"))),
+        (&["-x", "pair"], Some((1, "pair"))),
+        (&["--format", "service", "start"], Some((1, "service"))),
+        (&["-m", "service", "--help"], Some((1, "service"))),
+        (&["--model", "acp"], Some((1, "acp"))),
+        (&["--agent", "run", "x"], Some((1, "run"))),
+        (&["-p", "run"], Some((1, "run"))),
+        // the last letter `m` is not a root value flag
+        (&["-xm", "pair"], Some((1, "pair"))),
+        // D61 (k): a word that is not a subcommand name stays the value
+        (&["--pure", "true", "service"], Some((2, "service"))),
+        (&["--pure", "X", "service"], Some((2, "service"))),
+        (&["--model", "zygo/lead", "run", "hi"], Some((2, "run"))),
+        (&["-m", "zygo/code"], None),
+        (&["--cors", "a", "b", "serve"], None),
+    ];
+    for (args, want) in rows {
+        assert_eq!(subcommand(&s(args)), *want, "{args:?}");
+    }
+}
+
+#[test] // OC-12 (D99 b, R2, R7): a root value flag of the pinned root help takes the next word as its help says
+fn oc12_walk_a_root_value_flag_keeps_its_value() {
+    use zygo_core::client::opencode::subcommand;
+    type Row<'a> = (&'a [&'a str], Option<(usize, &'a str)>);
+    let rows: &[Row] = &[
+        (&["--session", "pair"], None),
+        (&["-s", "service"], None),
+        (&["--prompt", "acp"], None),
+        (&["--completions", "run"], None),
+        (&["--server", "service"], None),
+        (&["--log-level", "run", "run"], Some((2, "run"))),
+        // the last letter `s` is `--session`
+        (&["-xs", "pair"], None),
+        (&["--session=x", "service"], Some((1, "service"))),
+    ];
+    for (args, want) in rows {
+        assert_eq!(subcommand(&s(args)), *want, "{args:?}");
+    }
+}
+
+#[test] // OC-12 (F2): print mode reads the walk
+fn oc12_is_print_follows_the_walk() {
+    let o = spec("opencode");
+    for (args, want) in [
+        (&["run", "task"][..], true),
+        (&["-p", "x"], false),
+        (&["--pure", "run", "task"], true),
+        (&["-m", "run"], true),
+        (&["--model", "zygo/lead", "run", "hi"], true),
+        (&["-m", "zygo/code"], false),
+        (&["--session", "run"], false),
+        (&["--prompt", "run"], false),
+        (&["--", "run"], false),
+    ] {
+        assert_eq!(o.is_print(&s(args)), want, "{args:?}");
+    }
+}
+
+#[test] // OC-12: ROOT_VALUE_FLAGS are the typed rows of FLAGS and GLOBAL FLAGS of the pinned root help
+fn oc12_root_value_flags_follow_the_pinned_root_help() {
+    use zygo_core::client::opencode::{COMMAND_BOOLEANS, ROOT_VALUE_FLAGS};
+    let files = oc2_help_files();
+    let root = &files.iter().find(|f| f.0 == "opencode.txt").unwrap().3;
+    let mut typed = Vec::new();
+    for block in ["FLAGS", "GLOBAL FLAGS"] {
+        for l in root.lines().skip_while(|l| *l != block).skip(1).take_while(|l| l.starts_with(' ')) {
+            let column = l.trim().split("  ").next().unwrap();
+            let words: Vec<&str> = column.split_whitespace().collect();
+            if words.iter().any(|w| !w.starts_with('-')) {
+                typed.extend(words.iter().filter(|w| w.starts_with('-')).map(|w| w.trim_end_matches(',').to_string()));
+            }
+        }
+    }
+    typed.sort();
+    let mut table: Vec<String> = ROOT_VALUE_FLAGS.iter().map(|f| f.to_string()).collect();
+    table.sort();
+    assert_eq!(table, ["--completions", "--log-level", "--prompt", "--server", "--session", "-s"]);
+    assert_eq!(typed, table);
+    for f in ROOT_VALUE_FLAGS {
+        assert!(!COMMAND_BOOLEANS.contains(f), "{f}");
+    }
+}

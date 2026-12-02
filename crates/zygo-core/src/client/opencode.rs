@@ -188,6 +188,11 @@ pub const COMMAND_BOOLEANS: &[&str] = &[
     "--yes",
 ];
 
+/// The flags of the pinned OpenCode 2 root help that take a value (`fixtures/opencode/help/opencode.txt`, FLAGS and
+/// GLOBAL FLAGS, the rows with a type). Only these take a name of [`SUBCOMMANDS`] as their value in [`walk`] (oc-parse
+/// P7, OC-12). A test compares the table with the help.
+pub const ROOT_VALUE_FLAGS: &[&str] = &["--server", "-s", "--session", "--prompt", "--completions", "--log-level"];
+
 /// Whether `s` is a number by the yargs-parser pattern `^-?\d+(\.\d*)?(e-?\d+)?$` (ASCII digits only, as in a
 /// JavaScript pattern without the `u` flag).
 fn yargs_number(s: &str) -> bool {
@@ -213,23 +218,28 @@ fn yargs_number(s: &str) -> bool {
 /// Whether the OpenCode flag `token` takes `after`, the next token, as its value (FIX-24 matrix; FIX-31): `=` or
 /// a `--no-` prefix: never; the name is the token for a long flag and `-<last letter>` for a short token, because the
 /// value goes to the last letter; a name in `booleans` takes only `true` or `false`; any other name takes the next token
-/// unless it starts with `-`. The one value rule of [`subcommand`] and of the AU30 walk. The booleans are the 2.x tables
-/// (V§6.3.1); the value rule is the yargs rule of 1.19.6, which no premise has measured for 2.x (D61 k, w).
+/// unless it starts with `-`. The one value rule of [`subcommand`] (with the subcommand-word rule of [`walk`]) and of
+/// the AU30 walk. The booleans are the 2.x tables (V§6.3.1); the value rule is the yargs rule of 1.19.6, which no
+/// premise has measured for 2.x (D61 k, w).
 fn takes_value(token: &str, after: Option<&str>, booleans: &[&str]) -> bool {
     if token.contains('=') || token.starts_with("--no-") {
         return false;
     }
-    let last;
-    let name = if token.starts_with("--") {
-        token
-    } else {
-        last = token.chars().last().map(|c| format!("-{c}")).unwrap_or_default();
-        last.as_str()
-    };
-    if booleans.contains(&name) {
+    let name = value_name(token);
+    if booleans.contains(&name.as_str()) {
         matches!(after, Some("true" | "false"))
     } else {
         after.is_some_and(|t| !t.starts_with('-'))
+    }
+}
+
+/// The name of the flag `token` for [`takes_value`]: the token for a long flag, `-<last letter>` for a short token
+/// (the value goes to the last letter).
+fn value_name(token: &str) -> String {
+    if token.starts_with("--") {
+        token.to_string()
+    } else {
+        token.chars().last().map(|c| format!("-{c}")).unwrap_or_default()
     }
 }
 
@@ -315,8 +325,9 @@ pub fn command_path(args: &[String]) -> Vec<(usize, &'static str)> {
 /// (W§7.2; FIX-24 diff review round 3, findings 2 and 5). Whether a flag (long or short, listed in the table or not)
 /// takes the next token is [`takes_value`] with the booleans of [`COMMAND_BOOLEANS`] (OpenCode 2 design V§6.3.1, D61 t):
 /// the root booleans of [`GLOBAL_BOOLEANS`] and also each command boolean, which is not a valid root form before a
-/// subcommand, so that no boolean hides the subcommand (and so the refusal). `--` ends the flags and there is no
-/// subcommand after it. [`subcommand`] filters it.
+/// subcommand, so that no boolean hides the subcommand (and so the refusal). A flag that is not in
+/// [`ROOT_VALUE_FLAGS`] does not take a name of [`SUBCOMMANDS`] (OpenCode 2.4.3 reads it as the subcommand, oc-parse
+/// P7; OC-12). `--` ends the flags and there is no subcommand after it. [`subcommand`] filters it.
 fn walk(args: &[String]) -> Option<(usize, &str)> {
     let mut next = 0;
     while next < args.len() {
@@ -328,7 +339,11 @@ fn walk(args: &[String]) -> Option<(usize, &str)> {
         if token == "-" || !token.starts_with('-') {
             return Some((next - 1, token));
         }
-        if takes_value(token, args.get(next).map(String::as_str), COMMAND_BOOLEANS) {
+        let after = args.get(next).map(String::as_str);
+        // OC-12 (oc-parse P7): a name of SUBCOMMANDS is the subcommand, not the value of an unknown flag or of a flag
+        // that is not a root value flag of 2.4.3; a root value flag takes the next word as its help says.
+        let subcommand_word = after.is_some_and(|w| SUBCOMMANDS.contains(&w));
+        if takes_value(token, after, COMMAND_BOOLEANS) && (!subcommand_word || ROOT_VALUE_FLAGS.contains(&value_name(token).as_str())) {
             next += 1;
         }
     }
