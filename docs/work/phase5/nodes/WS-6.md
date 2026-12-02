@@ -36,6 +36,7 @@ Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARG
 - Test command wall time: 84.6 s; with the build of row "—": 129.4 s. Inside the 5-minute limit. No performance test.
 - `cargo fmt --all --check`: exit 1 once (one `Exit { … }` line too long), then `cargo fmt --all`, then exit 0.
 - Not run: the package-wide Acceptance command, `--include-ignored`, `forbidden_content` (D65 h, l).
+- Test-edit check, one run (D65 o): `sh scripts/check-test-edits.sh e26322f1075d828bb15171585b9a8d6b138e42d2 docs/work/phase5/nodes/WS-6.md`: `check-test-edits: ok (390 units)`, exit 0, 9.0 s. The precomputed `literals` entry matched; no confirming run.
 
 ## Test logic edits
 
