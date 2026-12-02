@@ -1478,3 +1478,72 @@ fn launch_events_off_defaults_to_false_and_is_left_out_when_false() {
         .unwrap();
     assert!(store.read().unwrap().unwrap().members[KEY].launch.events_off);
 }
+
+#[test] // WS§6.3 "The state": a file with `slice` reads it as the typed field and a write keeps the file the same
+fn slice_key_state_with_slice_reads_and_writes_with_no_change() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    let mut v = doc();
+    v["slice"] = json!("capped.slice");
+    put(&store, &v);
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.slice.as_deref(), Some("capped.slice"));
+    assert!(!ws.extra.contains_key("slice"));
+    store.update(S5, &mut |_| Ok(())).unwrap();
+    let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    // A write adds the default fields; the same write of the file with no `slice` gives the same file less `slice`.
+    put(&store, &doc());
+    store.update(S5, &mut |_| Ok(())).unwrap();
+    let mut expected: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    expected["slice"] = json!("capped.slice");
+    assert_eq!(after, expected);
+    put(&store, &after);
+    store.update(S5, &mut |_| Ok(())).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&raw(&store)).unwrap(), after);
+}
+
+#[test] // WS-C5: a file of an older zygo has no `slice`; a write adds none
+fn slice_key_state_without_slice_writes_no_field() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    put(&store, &doc());
+    assert_eq!(store.read().unwrap().unwrap().slice, None);
+    store.update(S5, &mut |_| Ok(())).unwrap();
+    let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    assert!(after.get("slice").is_none(), "{after}");
+    assert_eq!(store.read().unwrap().unwrap().slice, None);
+    assert!(serde_json::to_value(Workspace::new(ID)).unwrap().get("slice").is_none());
+}
+
+#[test] // WS-C5, AU78: with `slice`, a field that this zygo does not know is kept by a write
+fn slice_key_state_keeps_a_field_that_zygo_does_not_know() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    let mut v = doc();
+    v["slice"] = json!("capped.slice");
+    v["future"] = json!({"a": 1});
+    put(&store, &v);
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
+    let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    assert_eq!(after["phase"], json!("down"));
+    assert_eq!(after["slice"], json!("capped.slice"));
+    assert_eq!(after["future"], json!({"a": 1}));
+}
+
+#[test] // W§10: a `slice` that is not a string does not parse, as for `loadout`
+fn slice_key_state_with_a_non_string_slice_does_not_parse() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    for (key, value) in [("slice", json!(3)), ("slice", json!(["capped.slice"])), ("loadout", json!(3))] {
+        let mut v = doc();
+        v[key] = value.clone();
+        put(&store, &v);
+        let e = store.read().unwrap_err();
+        assert!(matches!(&e, StateError::Invalid { path, .. } if path == &store.dir().join("workspace.json")), "{key} = {value}: {e}");
+    }
+}

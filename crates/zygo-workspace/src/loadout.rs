@@ -105,6 +105,9 @@ pub struct Plan {
     /// Why the name was taken: [`resolve`] gives `Flag` for a name and `DefaultLoadout` for none;
     /// [`resolve_repository`] gives `WorkspaceFiles`. `zygo up` sets the final value of its choice.
     pub source: PlanSource,
+    /// Workspace slice design WS§6.3: the `slice` of the loadout, as written; `up` checks it with
+    /// `zygo_config::check::valid_slice` before use.
+    pub slice: Option<String>,
 }
 
 /// Why a loadout does not resolve. `window` and `pane` are indexes in loadout order.
@@ -138,7 +141,7 @@ impl std::error::Error for LoadoutError {}
 /// main worktree.
 pub fn builtin_solo() -> Loadout {
     let pane = LoadoutPane { kind: Agent::DEFAULT.spec().id.into(), ..LoadoutPane::default() };
-    Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane] }] }
+    Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane] }] }
 }
 
 /// Each loadout name with its source, in name order. A user `[loadout.solo]` replaces the built-in one. The key
@@ -253,5 +256,5 @@ fn plan_of(
         }
         windows.push(PlanWindow { name: w.name.clone(), layout: w.layout.clone(), panes });
     }
-    Ok(Plan { loadout: name.to_string(), windows, warnings, source })
+    Ok(Plan { loadout: name.to_string(), windows, warnings, source, slice: loadout.slice.clone() })
 }

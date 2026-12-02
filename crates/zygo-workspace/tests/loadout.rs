@@ -21,7 +21,7 @@ fn window(panes: Vec<LoadoutPane>) -> LoadoutWindow {
 fn cfg(default: &str, loadouts: Vec<(&str, Vec<LoadoutWindow>)>) -> Config {
     Config {
         workspace: WorkspaceConfig { default_loadout: default.into(), ..WorkspaceConfig::default() },
-        loadout: loadouts.into_iter().map(|(n, w)| (n.to_string(), Loadout { window: w })).collect(),
+        loadout: loadouts.into_iter().map(|(n, w)| (n.to_string(), Loadout { slice: None, window: w })).collect(),
         ..Config::default()
     }
 }
@@ -53,12 +53,13 @@ fn trees() -> Vec<Worktree> {
 #[test]
 fn builtin_solo_is_one_claude_code_pane_in_the_main_worktree() {
     assert_eq!(BUILTIN_LOADOUT, "solo");
-    assert_eq!(builtin_solo(), Loadout { window: vec![window(vec![pane("claude-code")])] });
+    assert_eq!(builtin_solo(), Loadout { slice: None, window: vec![window(vec![pane("claude-code")])] });
     let solo = Plan {
         loadout: "solo".into(),
         windows: vec![PlanWindow { name: None, layout: None, panes: vec![plain(PaneKind::Agent("claude-code".parse::<Agent>().unwrap()))] }],
         warnings: vec![],
         source: PlanSource::DefaultLoadout,
+        slice: None,
     };
     assert_eq!(resolve(&Config::default(), None, &root(), &[]), Ok(solo.clone()));
     let flag = Plan { source: PlanSource::Flag, ..solo };
@@ -273,6 +274,7 @@ fn repository_default_set_panes_carry_job_pool_and_the_pin() {
             }],
             warnings: vec![],
             source: PlanSource::WorkspaceFiles,
+            slice: None,
         })
     );
 }
@@ -312,4 +314,34 @@ fn repository_list_reports_the_added_loadout_as_repository() {
 fn repository_user_written_key_lists_as_user() {
     let c = cfg("solo", vec![(REPOSITORY_LOADOUT, vec![window(vec![pane("shell")])])]);
     assert_eq!(list(&c, false), [(REPOSITORY_LOADOUT.to_string(), Source::User), ("solo".to_string(), Source::Builtin)]);
+}
+
+/// `cfg` with `slice` set on the loadout `name` (workspace slice design WS§6.3).
+fn with_slice(mut c: Config, name: &str, slice: &str) -> Config {
+    c.loadout.get_mut(name).unwrap().slice = Some(slice.into());
+    c
+}
+
+#[test] // WS§6.3 "The key": the plan holds the slice of the loadout
+fn slice_key_plan_holds_the_slice_of_the_loadout() {
+    let c = with_slice(cfg("team", vec![("team", vec![window(vec![pane("shell")])])]), "team", "capped.slice");
+    assert_eq!(resolve(&c, Some("team"), &root(), &[]).unwrap().slice.as_deref(), Some("capped.slice"));
+    assert_eq!(resolve(&c, None, &root(), &[]).unwrap().slice.as_deref(), Some("capped.slice"));
+    let plain = cfg("team", vec![("team", vec![window(vec![pane("shell")])])]);
+    assert_eq!(resolve(&plain, None, &root(), &[]).unwrap().slice, None);
+}
+
+#[test] // WS-D11: the built-in solo and the repository loadout have no slice; a user [loadout.solo] can have one
+fn slice_key_plan_of_solo_and_of_the_repository_loadout_has_no_slice() {
+    assert_eq!(resolve(&Config::default(), None, &root(), &[]).unwrap().slice, None);
+    let l = repository_loadout(&def(BTreeMap::new())).unwrap();
+    assert_eq!(resolve_repository(&l, &pin(), &root(), &trees()).unwrap().slice, None);
+    let c = with_slice(cfg("solo", vec![("solo", vec![window(vec![pane("shell")])])]), "solo", "capped.slice");
+    assert_eq!(resolve(&c, None, &root(), &[]).unwrap().slice.as_deref(), Some("capped.slice"));
+}
+
+#[test] // WS§6.3 item 3: `up` checks the value (WS-5); the plan copies it as written
+fn slice_key_plan_copies_the_value_and_does_not_check_it() {
+    let c = with_slice(cfg("team", vec![("team", vec![window(vec![pane("shell")])])]), "team", "a b");
+    assert_eq!(resolve(&c, None, &root(), &[]).unwrap().slice.as_deref(), Some("a b"));
 }

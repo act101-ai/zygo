@@ -1617,6 +1617,7 @@ drain_block_dispatch = true     # OP6
 drain_timeout = "10m"           # AU4; <n>s | <n>m | <n>h
 
 [loadout.pair]
+slice = "capped.slice"          # optional; a systemd slice unit (WS§6.3); user config only
 [[loadout.pair.window]]
 name = "agents"
 layout = "main-vertical"
@@ -1691,7 +1692,7 @@ fn loadout_parses_as_w11_writes_it() {
     };
     let shell = LoadoutPane { kind: "shell".into(), cwd: Some("branch:feature-x".into()), ..LoadoutPane::default() };
     let window = LoadoutWindow { name: Some("agents".into()), layout: Some("main-vertical".into()), pane: vec![agent, shell] };
-    assert_eq!(m.config.loadout["pair"], Loadout { window: vec![window] });
+    assert_eq!(m.config.loadout["pair"], Loadout { slice: Some("capped.slice".into()), window: vec![window] });
     assert_eq!(m.source_of("workspace.drain_timeout"), Layer::User);
     assert_eq!(m.source_of("loadout.pair.window"), Layer::User);
     let all = m.show(None, &|_| true);

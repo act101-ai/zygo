@@ -889,6 +889,10 @@ impl Default for WorkspaceConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Loadout {
+    /// Workspace slice design WS§6.3: the systemd slice unit of the tmux server of a workspace of this loadout;
+    /// checked by `check::valid_slice`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slice: Option<String>,
     pub window: Vec<LoadoutWindow>,
 }
 

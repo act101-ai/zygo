@@ -18,6 +18,21 @@ const MAIL_SYNC_GAP_FORM: &str = "must be <n>s, <n>m or <n>h";
 /// Mail sync design S§7.1.
 const MAIL_NO_HOST: &str = "set [mail] host to turn on mail sync; zygo does not publish the system host name";
 
+/// The `config check` and `up` message for a bad `slice` (workspace slice design WS§6.3 "The value"). It does not
+/// hold the value: the value is user text.
+pub const SLICE_RULE: &str = "must be a slice unit name, for example \"capped.slice\"";
+/// WS§6.3: the longest `slice`, `.slice` included.
+const SLICE_MAX: usize = 64;
+
+/// WS§6.3, WS§6.5 hostile input 1: one or more parts of `[A-Za-z0-9_]`, joined by one `-`, then `.slice`; 64
+/// characters at most. Pure: it reads no environment and no file.
+pub fn valid_slice(value: &str) -> bool {
+    value.len() <= SLICE_MAX
+        && value
+            .strip_suffix(".slice")
+            .is_some_and(|stem| stem.split('-').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     Error,
@@ -290,6 +305,9 @@ fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Sever
     }
     for (name, l) in &cfg.loadout {
         let lp = join(&["loadout", name.as_str()]);
+        if l.slice.as_deref().is_some_and(|s| !valid_slice(s)) {
+            v.push((Severity::Error, format!("{lp}.slice"), SLICE_RULE.into()));
+        }
         if l.window.is_empty() {
             v.push((Severity::Error, lp.clone(), "must have at least one window".into()));
         }

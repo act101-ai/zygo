@@ -34,6 +34,11 @@ pub struct Workspace {
     pub tmux_socket: Option<PathBuf>,
     pub tmux_session: String,
     pub loadout: String,
+    /// Workspace slice design WS§6.3 "The state": the slice of the loadout that `up` applied last; absent when none
+    /// (WS-C5: additive). Not checked at read: `up` checks it with `zygo_config::check::valid_slice` before use
+    /// (WS§6.5 hostile input 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slice: Option<String>,
     pub phase: Phase,
     pub phase_since: u64,
     #[serde(default)]
@@ -376,6 +381,7 @@ impl Workspace {
             tmux_socket: None,
             tmux_session: String::new(),
             loadout: String::new(),
+            slice: None,
             phase: Phase::Down,
             phase_since: 0,
             down_all: false,

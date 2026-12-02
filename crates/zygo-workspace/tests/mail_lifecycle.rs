@@ -799,7 +799,7 @@ fn lw(name: Option<&str>, layout: Option<&str>, pane: Vec<LoadoutPane>) -> Loado
 
 fn with_loadout(name: &str, window: Vec<LoadoutWindow>) -> Config {
     let mut c = Config::default();
-    c.loadout.insert(name.into(), Loadout { window });
+    c.loadout.insert(name.into(), Loadout { slice: None, window });
     c
 }
 
