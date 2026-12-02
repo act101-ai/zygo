@@ -43,7 +43,7 @@ Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARG
   - Proof (scratch edit `is_some_and` → `is_none_or` in the item 8 check of `up.rs`): `… --test up_slice slice_cgroup_live_session_with_no_stored_pane`: 0 passed, 1 failed (expected); wall 2 min 1.8 s (build 1 min 59 s, at 3 % CPU: the build waited, it did no test work), test run 2.55 s. Restored with `git checkout --`.
   - `cargo test -p zygo-workspace --locked --test up_slice slice_cgroup_`: 18 passed, 0 failed, 0 ignored, 26 filtered out; wall 31.2 s, test run 28.2 s (18 tests under one lock; mean 1.6 s; not measured one by one). The machine was slower than in the first runs (the same 16 tests ran inside 20.6 s with 26 more before).
   - `cargo fmt --all --check`: exit 0.
-  - Test-edit check: not run again (lead instruction). The `literals` entry below is recomputed by hand for the two new tests (`+"" x7`, `+0 x27`, `+1 x11`, `+5 x3`, and two new string keys); it is not confirmed by a run.
+  - Test-edit check: the `literals` entry below is recomputed for the two new tests (`+"" x7`, `+0 x27`, `+1 x11`, `+5 x3`, and two new string keys). Confirming run, one time (D65 o, lead instruction): `sh scripts/check-test-edits.sh e26322f1075d828bb15171585b9a8d6b138e42d2 docs/work/phase5/nodes/WS-6.md`: `check-test-edits: ok (390 units)`, exit 0, 14.4 s.
   - Round test time: 30.8 s of test run (2.55 s + 28.2 s); 2 min 33 s wall with the builds (2 min 1.8 s + 31.2 s).
 
 ## Test logic edits
