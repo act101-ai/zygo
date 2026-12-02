@@ -891,6 +891,36 @@ fn oc2_cli_a_root_boolean_does_not_bypass_the_refusal() {
     }
 }
 
+#[test] // OC-12 (oc-parse P7; V§6.1.3): an unknown flag or a flag that is not a root value flag does not hide the subcommand
+fn oc12_a_flag_without_a_root_value_does_not_bypass_the_refusal() {
+    let service = |sub: &str| Some(format!("opencode {sub} manages the shared OpenCode service; run it without zygo"));
+    for (args, sub) in [
+        (&["--pure", "service", "start"][..], "service"),
+        (&["-x", "pair"], "pair"),
+        (&["--format", "service", "start"], "service"),
+        (&["-m", "service", "--help"], "service"),
+        // PV6 did not run; its default branch `fails` refuses `acp`
+        (&["--agent", "acp"], "acp"),
+        (&["--pure", "true", "pair"], "pair"),
+        // D61 (k): `zygo/lead` stays the value of `--model`
+        (&["--model", "zygo/lead", "service"], "service"),
+    ] {
+        assert_eq!(oc2_refused(args), service(sub), "{args:?}");
+    }
+    // a root value flag takes the word (D99 R2); a model id is not a subcommand name
+    for args in [&["--session", "service"][..], &["--prompt", "pair"], &["-m", "zygo/code"], &["--pure"]] {
+        assert_eq!(oc2_refused(args), None, "{args:?}");
+    }
+}
+
+#[test] // OC-12 (oc-parse P7): `run` after an unknown or non-root flag is the subcommand, so it gets the places of `run`
+fn oc12_run_after_an_unknown_flag_gets_the_run_places() {
+    assert_eq!(oc2_built(&["--pure", "run", "x"], true), ["--pure", "run", "--standalone", "--auto", "x"]);
+    let (spec, cfg) = oc2_cli_built(&["-m", "run", "x"], false);
+    assert_eq!(spec.args, ["-m", "run", "--standalone", "x"]);
+    assert_eq!(cfg["model"], "zygo/lead", "no TUI pick");
+}
+
 #[test]
 fn build_fails_without_a_zygo_path() {
     let fx = fx();

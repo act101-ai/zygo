@@ -898,12 +898,13 @@ fn oc2_cli_subcommand_follows_the_root_booleans_of_2_4_3() {
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), None, "{f} X {sub}");
         }
     }
-    // Rows "F X S": F takes X, so S is the subcommand. Rows "F S": F takes S, so there is no subcommand. The 1.x
-    // flags `--mini`, `--mdns` and `--pure` are unknown flags of 2.4.3 (D61 k: the 1.19.6 value rule).
+    // Rows "F X S": F takes X, so S is the subcommand. Rows "F S": S is a name of SUBCOMMANDS, so it is the
+    // subcommand, not the value (OpenCode 2.4.3, oc-parse P7; OC-12). The 1.x flags `--mini`, `--mdns` and `--pure`
+    // are unknown flags of 2.4.3 (D61 k: the 1.19.6 value rule).
     for f in ["--mini", "--mdns", "--pure", "--zzunknown", "-x", "-xz"] {
         for sub in ["serve", "run"] {
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), Some((2, sub)), "{f} X {sub}");
-            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), None, "{f} {sub}");
+            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), Some((1, sub)), "{f} {sub}");
         }
     }
     type Row<'a> = (&'a [&'a str], Option<(usize, &'a str)>);
@@ -931,7 +932,7 @@ fn oc2_cli_subcommand_follows_the_root_booleans_of_2_4_3() {
         (&["--no-zz", "true", "serve"], None),
         // a token that starts with `-` is not a value
         (&["--zzunknown", "--print-logs", "serve"], Some((2, "serve"))),
-        (&["--zzunknown", "-x", "serve"], None),
+        (&["--zzunknown", "-x", "serve"], Some((2, "serve"))),
         // `=` carries the value
         (&["-x=X", "serve"], Some((1, "serve"))),
         (&["--zzunknown=X", "serve"], Some((1, "serve"))),
@@ -1092,6 +1093,23 @@ fn filter_and_opencode_subcommand_share_one_value_rule() {
         assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "serve"])), None, "{f} X serve: X is the directory");
         assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "serve"])), Some((1, "serve")), "{f} serve");
     }
+    // OC-12 review L1 (oc-parse P7): a name of SUBCOMMANDS after an unknown flag or a flag that is not a root value
+    // flag is not that flag's value: the walk gives the subcommand, the filter removes it as the positional
+    let o = "opencode".parse::<Agent>().unwrap();
+    for f in ["--pure", "--agent", "-x", "-m"] {
+        for w in ["run", "service"] {
+            assert_eq!(oc(&[f, w]).kept, s(&[f]), "{f} {w}: the flag keeps no value");
+            assert_eq!(removable(o, &s(&[f, w])), s(&[w]), "{f} {w}: the subcommand is removed");
+            assert_eq!(subcommand(o, &s(&[f, w])), Some((1, w)), "{f} {w}");
+        }
+    }
+    // a root value flag takes the word in both
+    assert_eq!(oc(&["--log-level", "run"]).kept, s(&["--log-level", "run"]), "--log-level run");
+    assert_eq!(subcommand(o, &s(&["--log-level", "run"])), None, "--log-level run");
+    // the resume of a saved `--pure run hi` is a TUI resume: no `run` is kept
+    let kept = oc(&["--pure", "run", "hi"]).kept;
+    assert_eq!(kept, s(&["--pure"]), "--pure run hi");
+    assert_eq!(zygo_workspace::args::session_args_at(o, &kept), 0, "--pure run hi: TUI resume");
 }
 
 #[test] // FIX-31 D2, AU30: the table is complete for 2.1.331; Claude Code stops at a flag it does not register
