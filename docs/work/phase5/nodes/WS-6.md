@@ -8,3 +8,10 @@
 **Premises:** the PW18 and PW19 records of WS-3: PW18 `verified`, or not run (the row `PW18` of `docs/live-checks.md`) → build the two checks as WS§6.3 items 7 and 8 say; PW18 `failed` → the state of this node is `DROPPED(PW18 failed)` with the evidence `fixtures/tmux/pw18.txt` (set at the close of WS-3), and no part of the node is built; PW19 says that a pane is outside the slice on a tmux version, or PW19 was not run → no change: the check reads the first pane and refuses the start on such a version (WS§11)
 
 ## Plan
+
+Parent: e26322f1075d828bb15171585b9a8d6b138e42d2
+
+- Plan: `WS-6-plan.md` (12 steps), with lead decision D65 (items (a)-(q)); D65 overrides the plan where they differ. The Parent is `git merge-base HEAD phase-5` (D65 o).
+- Code: `Tmux::server_pid` (the first line of `list-sessions -F '#{pid}'`) replaces the private `server_pid` of `down.rs`; `up.rs` reads `<proc_dir>/<pid>/cgroup` of the server and the first pane: item 7 after the AU62 check of the start (the `refuse` path), item 8 in the step 6 `Exists` arm before `release_all` (D65 k).
+- Tests: 16 `slice_cgroup_…` tests in `crates/zygo-workspace/tests/up_slice.rs`, not ignored; the stand-in answers `list-sessions`, `#{pane_pid}` and `list-panes`; `fx` writes good cgroup files under a `proc_dir` of the test.
+- Not run: the package-wide Acceptance command, `--include-ignored`, `forbidden_content` (D65 h, l).
