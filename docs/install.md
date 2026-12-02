@@ -42,7 +42,7 @@ After zygo is installed, the installers choose the plugin that gives agents code
 | `act-lite` | `act101:act-lite` is enabled; `act101:act101` is disabled |
 | neither | act-lite's own installer runs (its defaults and `ACT_LITE_*` variables apply), then as for `act-lite` |
 
-nektos/act, the GitHub Actions runner, is also named `act`. Its `act --version` prints `act version <version>`, so it does not count as act101's `act`. The choice is written with `zygo plugins enable` and `zygo plugins disable`. To change it later, run those commands yourself. If a step fails, the installer names the command and exits 1. The zygo binary stays installed.
+nektos/act, the GitHub Actions runner, is also named `act`. Its `act --version` prints `act version <version>`, so it does not count as act101's `act`. The choice is written with `zygo plugins enable` and `zygo plugins disable`. To change it later, run those commands yourself. A session never gets both plugins. When both are enabled, zygo delivers `act101:act101` if `act` is found and prints one line that names the plugin it left out. A profile chooses one with its `plugins` map, for example `plugins = { "act101:act-lite" = true, "act101:act101" = false }`. If a step fails, the installer names the command and exits 1. The zygo binary stays installed.
 
 On Windows, act-lite's installer adds its own directory to the user `PATH`.
 

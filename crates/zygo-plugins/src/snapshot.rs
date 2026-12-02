@@ -15,7 +15,7 @@ use zygo_core::Agent;
 
 use crate::approve::is_approved_in;
 use crate::embedded;
-use crate::select::{PluginId, Selection};
+use crate::select::{PluginId, Selection, NAV_PLUGINS};
 use crate::store::{self, ManifestState, StoreLock, StoreState, StoredEntry};
 
 pub(crate) const BUSY: &str = "store lock busy";
@@ -65,6 +65,8 @@ pub struct Delivered {
     pub plugins: Vec<DeliveredPlugin>,
     pub lines: Vec<String>,
     pub details: Vec<String>,
+    /// The choice line of NP§6.2 when the navigation choice left a plugin out; also in `lines`.
+    pub choice: Option<String>,
     pub lock: StoreLock,
 }
 
@@ -83,15 +85,16 @@ pub(crate) fn lock_failed(e: &anyhow::Error) -> String {
 }
 
 /// D1. `None` = the shared store lock was not obtained before `deadline`.
-fn deliver(paths: &Paths, sel: &Selection, deadline: Instant) -> anyhow::Result<Option<Delivered>> {
+fn deliver(paths: &Paths, sel: &Selection, search_path: Option<&OsStr>, deadline: Instant) -> anyhow::Result<Option<Delivered>> {
     let Some(lock) = store::lock_until(&paths.plugin_store, false, deadline)? else { return Ok(None) };
     let state = store::state(&paths.plugin_store);
-    Ok(Some(deliver_from(paths, sel, &state, lock)))
+    Ok(Some(deliver_from(paths, sel, &state, lock, search_path)))
 }
 
-/// D1 over `state`, read while `lock` (kept in the result) is held.
-pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, lock: StoreLock) -> Delivered {
-    let mut d = Delivered { plugins: vec![], lines: vec![], details: vec![], lock };
+/// D1 over `state`, read while `lock` (kept in the result) is held. `search_path` is the launch `PATH`, for the
+/// navigation choice (NP§6.1).
+pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, lock: StoreLock, search_path: Option<&OsStr>) -> Delivered {
+    let mut d = Delivered { plugins: vec![], lines: vec![], details: vec![], choice: None, lock };
     if matches!(state.manifest, ManifestState::Invalid(_)) {
         d.details.push(MANIFEST_INVALID.into());
     }
@@ -120,13 +123,56 @@ pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, l
         names.push((id.marketplace.clone(), id.plugin.clone()));
         d.plugins.push(DeliveredPlugin { id: id.clone(), entry: p.entry.clone(), dir: p.dir.clone() });
     }
+    choose_navigation(paths, &mut d, search_path);
     d
 }
 
+/// Why a delivered navigation plugin is not available (NP§6.1).
+enum Unavailable {
+    /// The command of its first MCP server whose command is not found.
+    Command(String),
+    /// Its `.mcp.json` cannot be read or has no server (D33).
+    NoServer,
+}
+
+/// `None` when one command of the plugin's MCP servers is found (NP-D4). `.mcp.json` is read from the store as the
+/// manifest lists it, and checked as `list` checks it.
+fn unavailable(paths: &Paths, p: &DeliveredPlugin, search_path: Option<&OsStr>) -> Option<Unavailable> {
+    let Ok(b) = store::read_verified(&paths.plugin_store, &p.entry, MCP) else { return Some(Unavailable::NoServer) };
+    let f = filter_mcp(&b, &p.dir, search_path);
+    if !f.kept.is_empty() {
+        return None;
+    }
+    Some(f.missing.into_iter().next().map_or(Unavailable::NoServer, |(_, c)| Unavailable::Command(c)))
+}
+
+/// NP§6.1, NP§6.2: when both `NAV_PLUGINS` are delivered, the first one stays if it is available, else the second one
+/// stays; the other one leaves `d.plugins`, and the choice line goes to `d.lines` (after the approval lines) and
+/// `d.choice`. With one candidate or none, delivery does not change.
+fn choose_navigation(paths: &Paths, d: &mut Delivered, search_path: Option<&OsStr>) {
+    let pos = |(m, n): (&str, &str)| d.plugins.iter().position(|p| p.id.marketplace == m && p.id.plugin == n);
+    let (Some(first), Some(second)) = (pos(NAV_PLUGINS[0]), pos(NAV_PLUGINS[1])) else { return };
+    let (a, b) = (&d.plugins[first].id, &d.plugins[second].id);
+    let (out, line) = match unavailable(paths, &d.plugins[first], search_path) {
+        None => (second, format!("plugin {b}: left out; {a} is the navigation plugin")),
+        Some(why) => {
+            let reason = match why {
+                Unavailable::Command(c) => format!("{} not found", zygo_core::esc(&c)),
+                Unavailable::NoServer => "no MCP server".to_string(),
+            };
+            (first, format!("plugin {a}: left out, {reason}; {b} is the navigation plugin"))
+        }
+    };
+    d.plugins.remove(out);
+    d.lines.push(line.clone());
+    d.choice = Some(line);
+}
+
 /// D1: the selected plugins that may be delivered, holding the shared store lock until dropped.
-/// `Err("store lock busy")` when the lock is not obtained.
-pub fn delivered_in(paths: &Paths, sel: &Selection, deadline: Instant) -> anyhow::Result<Delivered> {
-    deliver(paths, sel, deadline)?.ok_or_else(|| anyhow!(BUSY))
+/// `Err("store lock busy")` when the lock is not obtained. `search_path` is the launch `PATH`, for the navigation
+/// choice (NP§6.1).
+pub fn delivered_in(paths: &Paths, sel: &Selection, search_path: Option<&OsStr>, deadline: Instant) -> anyhow::Result<Delivered> {
+    deliver(paths, sel, search_path, deadline)?.ok_or_else(|| anyhow!(BUSY))
 }
 
 /// Skill, agent and command names of a plugin's files (default locations).
@@ -328,7 +374,7 @@ pub fn snapshot_in(
         mcp: vec![],
     });
 
-    let delivered = match deliver(paths, sel, deadline) {
+    let delivered = match deliver(paths, sel, search_path, deadline) {
         Ok(Some(d)) => d,
         // §15.5 "always in the snapshot": a busy lock or a lock I/O error leaves the embedded plugin only.
         Ok(None) => {

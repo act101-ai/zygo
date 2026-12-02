@@ -1640,6 +1640,7 @@ fn delivered(store: &Path, plugins: Vec<DeliveredPlugin>, lines: &[&str], detail
         plugins,
         lines: lines.iter().map(|s| s.to_string()).collect(),
         details: details.iter().map(|s| s.to_string()).collect(),
+        choice: None,
         lock: store::lock_until(store, false, deadline()).unwrap().unwrap(),
     }
 }
