@@ -8,3 +8,13 @@
 **Premises:** the `PV5` entry of `result.json` (OC-1): `branch` `holds` → the event names of V§6.4.4; `branch` `fails` → the plugin uses the names of `PV5.events`, and for a case whose name is `null` W§9.1 records the limit (the member stays busy until its next turn ends). The `PV8` entry: `branch` `holds` → V§6.4.4 "Load" as written; `branch` `fails` (`setup_at` `first-prompt`) → no code change, and AU92 and AU104 record for OpenCode that the pending start of a member stays open until its first prompt; `setup_at` `not-run` → "Load" as written, and AU92 and AU104 get the sentence that the time of `setup` for a TUI launch is not verified. An entry is absent → the test of item 16 fails; the node is not complete until OC-1 gives the entry
 
 ## Plan
+
+Parent: a1f00792564fb21cd5764dd959f57b8404be4e98
+
+The plan of the planner (14 steps), with decision D51 (plan choices a to u). The parent is `git merge-base HEAD phase-5` at the start (the plan named `a2d23d55`; the two commits after it change only `docs/work/phase5/`). Premise results at the parent:
+
+- PV5 is present: `result` `holds`, `branch` `holds`, `events` `{interrupted: "session.execution.interrupted", failed: "session.execution.failed"}` (`fixtures/opencode-v2/result.json`, `v-premises/pv5-events.txt`). The plugin ends a turn on these two names and on `session.execution.succeeded`.
+- PV8 is present: `result` `holds`, `branch` `holds`, `setup_at` `start` (`v-premises/pv8-setup.txt`). "Load" as written: `setup` sends `--event session` with `{}`; no AU92 or AU104 text.
+- `session.deleted` has no V2 evidence: it is not in `fixtures/opencode-v2/events.json` (43 types). Not a contract premise; the plugin uses the spec name (D51 r), and the live check is a backlog line.
+
+## Test logic edits
