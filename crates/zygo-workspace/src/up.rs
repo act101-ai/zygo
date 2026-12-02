@@ -28,10 +28,9 @@ use crate::identity::{
 };
 use crate::loadout::{self, LoadoutError, PaneKind as PlanKind, PlanPane, PlanSource};
 use crate::mail::{self, mail_dir, not_pruned_line, store as mail_store, MAIL_LOCK_WAIT};
-use crate::mux::tmux::Tmux;
 use crate::mux::{
-    check_path, check_window_name, hook_command, parse_pane_line, session_target, window_target, HookScope, Multiplexer, MuxError, NewSession,
-    NewWindow, SessionAnswer, Split, UnsafePath, MIN_VERSION,
+    self, check_path, check_window_name, hook_command, parse_pane_line, session_target, window_target, HookScope, Multiplexer, Mux, MuxError,
+    NewSession, NewWindow, SessionAnswer, Split, UnsafePath, MIN_VERSION,
 };
 use crate::pool;
 use crate::repair::{check_saved_socket, repair, repair_failure};
@@ -364,9 +363,9 @@ fn env_socket(tmux_env: &OsStr) -> Option<PathBuf> {
 }
 
 /// The tmux server of a workspace (D18): the saved socket, else the socket of `$TMUX`, else tmux's own choice.
-pub fn server(tmux: &Path, tmux_socket: Option<&Path>, tmux_env: Option<&OsStr>) -> Tmux {
+pub fn server(tmux: &Path, tmux_socket: Option<&Path>, tmux_env: Option<&OsStr>) -> Mux {
     let socket = tmux_socket.map(Path::to_path_buf).or_else(|| tmux_env.and_then(env_socket));
-    Tmux::new(tmux.to_path_buf(), socket)
+    mux::open(tmux.to_path_buf(), socket)
 }
 
 /// FIX-30 (AU54): the socket that `mux` passes to tmux with `-S`, saved or from `$TMUX` (D18), must pass
@@ -588,7 +587,7 @@ fn main_by_name(git: &OsStr, common_dir: &Path, main_root: &Path, cache: &Path, 
 /// (W8 D4).
 pub(crate) fn tmux_check(tmux: &Path) -> Result<(), Exit> {
     let usage = |m: String| Exit { code: 2, message: m };
-    match Tmux::new(tmux.to_path_buf(), None).version() {
+    match mux::open(tmux.to_path_buf(), None).version() {
         Ok(v) if v >= MIN_VERSION => Ok(()),
         Ok((major, minor)) => Err(usage(format!("zygo: tmux {major}.{minor} is too old; workspaces need tmux 3.2 or later"))),
         Err(MuxError::Spawn { .. }) => Err(usage(NO_TMUX.into())),
@@ -1416,7 +1415,7 @@ fn in_slice(proc_dir: &Path, pid: &str, slice: &str) -> bool {
 }
 
 /// WS§6.3 items 7 and 8: the server of `mux` and the pane `first_pane` are both in `slice`. A tmux error fails it.
-fn cgroup_ok(mux: &Tmux, proc_dir: &Path, slice: &str, first_pane: &str) -> bool {
+fn cgroup_ok(mux: &Mux, proc_dir: &Path, slice: &str, first_pane: &str) -> bool {
     let Ok(server) = mux.server_pid() else {
         return false;
     };
@@ -1601,7 +1600,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         }
         ws = read()?;
         let socket = ws.as_ref().and_then(|w| w.tmux_socket.clone());
-        let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), socket), &id, snapshot::OP_WAIT);
+        let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), socket), &id, snapshot::OP_WAIT);
     }
     // Step 6.
     let quiet = opts.no_attach || opts.zygo_session.is_some();
@@ -1641,12 +1640,12 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             };
             // Round 2 M2: a repair from `building` built panes; take the final snapshot as step 12 does.
             if was_building && ws.as_ref().is_some_and(|w| w.phase == Phase::Up) {
-                let snap = Tmux::new(opts.tmux.clone(), ws.as_ref().and_then(|w| w.tmux_socket.clone()));
+                let snap = mux::open(opts.tmux.clone(), ws.as_ref().and_then(|w| w.tmux_socket.clone()));
                 if let Err(e) = snapshot::run(&opts.paths, &snap, &id, None, true, snapshot::OP_WAIT) {
                     say(err, &format!("zygo: final snapshot not saved: {e:#}"));
                 }
                 let after = read()?.and_then(|w| w.tmux_socket);
-                if let Err(e) = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), after), &id, snapshot::OP_WAIT) {
+                if let Err(e) = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), after), &id, snapshot::OP_WAIT) {
                     say(err, &format!("zygo: final snapshot not saved: {e:#}"));
                 }
             }
@@ -1811,7 +1810,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if let Some(l) = &plan.pool_line {
         say(err, l);
     }
-    let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), written.tmux_socket.clone()), &id, snapshot::OP_WAIT);
+    let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), written.tmux_socket.clone()), &id, snapshot::OP_WAIT);
     // Step 9.
     let first = &plan.windows[0];
     let first_pane = &first.panes[0];
@@ -1848,7 +1847,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                 if older {
                     say(err, &no_build_plan_line(&name));
                 }
-                let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), w.tmux_socket.clone()), &id, snapshot::OP_WAIT);
+                let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), w.tmux_socket.clone()), &id, snapshot::OP_WAIT);
                 // M§5 P1: after the undo write, which put the `plan.forget` records back, the maildirs of the fresh
                 // records that `take_back_plan` dropped go.
                 if let Err(e) = mail::prune(&store, MAIL_LOCK_WAIT) {
@@ -1951,7 +1950,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             Ok(())
         })
         .map_err(write_err)?;
-    let mux = Tmux::new(opts.tmux.clone(), last.tmux_socket.clone());
+    let mux = mux::open(opts.tmux.clone(), last.tmux_socket.clone());
     let _ = snapshot::after_write(&opts.paths, &mux, &id, snapshot::OP_WAIT);
     // Steps 10-11.
     let b = Builder { mux: &mux, session: &session, zygo: &opts.zygo, id: &id, main_root: &target.main_root, dir: store.dir(), hold: true };
@@ -2002,7 +2001,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                 Ok(())
             })
             .map_err(write_err)?;
-        let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), last.tmux_socket.clone()), &id, snapshot::OP_WAIT);
+        let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), last.tmux_socket.clone()), &id, snapshot::OP_WAIT);
     }
     // Step 12: active panes and zoom per window, then the active window.
     for (w, wids) in plan.windows.iter().zip(&ids) {
@@ -2041,7 +2040,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         std::thread::sleep(CWD_POLL);
     }
     fire(store.dir(), "before_final_snapshot").map_err(tmux_err)?;
-    let snap = Tmux::new(opts.tmux.clone(), last.tmux_socket.clone());
+    let snap = mux::open(opts.tmux.clone(), last.tmux_socket.clone());
     if let Err(e) = snapshot::run(&opts.paths, &snap, &id, None, true, snapshot::OP_WAIT) {
         say(err, &format!("zygo: final snapshot not saved: {e:#}"));
     }
@@ -2060,7 +2059,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             Ok(())
         })
         .map_err(write_err)?;
-    if let Err(e) = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), done.tmux_socket.clone()), &id, snapshot::OP_WAIT) {
+    if let Err(e) = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), done.tmux_socket.clone()), &id, snapshot::OP_WAIT) {
         say(err, &format!("zygo: final snapshot not saved: {e:#}"));
     }
     // M§5 P1: after `phase = up`, the maildirs of the records this `up` dropped (`--reset`, `plan.forget`, members
@@ -2269,7 +2268,7 @@ fn clear_down_all(opts: &UpOpts, ws: &Workspace, mux: &dyn Multiplexer, err: &mu
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), written.tmux_socket), &ws.id, snapshot::OP_WAIT);
+    let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), written.tmux_socket), &ws.id, snapshot::OP_WAIT);
     Ok(())
 }
 

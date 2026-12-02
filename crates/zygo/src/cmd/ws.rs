@@ -21,7 +21,7 @@ use zygo_mail_sync::outbox;
 use zygo_mail_sync::state::SyncPaths;
 use zygo_workspace::admin;
 use zygo_workspace::identity::{valid_pane_key, valid_ws_id};
-use zygo_workspace::mux::tmux::Tmux;
+use zygo_workspace::mux;
 use zygo_workspace::snapshot::{self, SkipReason, SnapshotOutcome, HOOK_WAIT, OP_WAIT};
 use zygo_workspace::state::{CompactOverride, MemberRecord, Store, Workspace};
 
@@ -595,7 +595,7 @@ fn snapshot_cmd(paths: &Paths, ws_id: &str, event: Option<&str>, force: bool) {
             _ => None,
         };
         let wait = if force { OP_WAIT } else { HOOK_WAIT };
-        outcome = Some(snapshot::run(paths, &Tmux::new(tmux_program(), socket), ws_id, event, force, wait)?);
+        outcome = Some(snapshot::run(paths, &mux::open(tmux_program(), socket), ws_id, event, force, wait)?);
         Ok(())
     });
     match r {

@@ -26,8 +26,7 @@ use crate::activity::{self, Activity};
 use crate::drain::{self, Idle};
 use crate::enlist;
 use crate::identity::{valid_pane_key, valid_ws_id};
-use crate::mux::tmux::Tmux;
-use crate::mux::{check_path, parse_pane_line, Multiplexer, MuxError, SessionAnswer, MIN_VERSION};
+use crate::mux::{self, check_path, parse_pane_line, Multiplexer, MuxError, SessionAnswer, MIN_VERSION};
 use crate::repair::{check_saved_socket, repair, repair_failure};
 use crate::snapshot::{self, SkipReason, SnapshotOutcome, OP_WAIT};
 use crate::state::{list_all, MemberRecord, MemberState, OpLock, Phase, StateError, Store, Subagent, Workspace};
@@ -414,7 +413,7 @@ impl Drop for Signals {
 /// The tmux version check of W§8.1 step 2, with the texts of `up::preflight` (D5).
 fn tmux_check(tmux: &Path) -> Result<(), Exit> {
     let usage = |message: String| Exit { code: 2, message };
-    match Tmux::new(tmux.to_path_buf(), None).version() {
+    match mux::open(tmux.to_path_buf(), None).version() {
         Ok(v) if v >= MIN_VERSION => Ok(()),
         Ok((major, minor)) => Err(usage(format!("zygo: tmux {major}.{minor} is too old; workspaces need tmux 3.2 or later"))),
         Err(MuxError::Spawn { .. }) => Err(usage(NO_TMUX.into())),
@@ -949,7 +948,7 @@ impl Run<'_> {
     /// The `snapshot.pending` check after a write (D13).
     fn after_write(&mut self, id: &str, socket: Option<PathBuf>) {
         let opts = self.opts;
-        if let Err(e) = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), socket), id, OP_WAIT) {
+        if let Err(e) = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), socket), id, OP_WAIT) {
             self.e(&format!("zygo: final snapshot not saved: {e:#}"));
         }
     }
@@ -1174,7 +1173,7 @@ impl Run<'_> {
         }
         // Step 4 (D12).
         self.probe.fire("before_final_snapshot");
-        let snap = Tmux::new(opts.tmux.clone(), self.jobs[i].ws.tmux_socket.clone());
+        let snap = mux::open(opts.tmux.clone(), self.jobs[i].ws.tmux_socket.clone());
         let snapped = match self.probe.fault("snapshot") {
             Some(e) => Err(anyhow::Error::from(e)),
             None => snapshot::run(&opts.paths, &snap, &id, None, true, OP_WAIT),

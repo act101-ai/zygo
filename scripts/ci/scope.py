@@ -113,9 +113,10 @@ TEST_FOLDERS = ("tests", "benches", "examples")
 # `fixtures/` (`fn fixture(rel: &str)`); the folders that they read are the first arguments of the calls of that
 # helper, and scope_test.py resolves those calls. An entry for `fixtures` would change the hash of its crates for a
 # capture that no crate reads. A folder without an entry
-# (fixtures/tmux and fixtures/mail-sync: the sources name them in comments only) is an input of the scan and of
-# `premises` only. One file of fixtures/tmux has an entry of its own, fixtures/tmux/pw18.txt: a test of zygo-workspace
-# (tests/slice_premise.rs) reads that file and no other file of the folder.
+# (fixtures/mail-sync: the sources name it in comments only) is an input of the scan and of `premises` only.
+# fixtures/tmux has an entry for zygo-launch (a literal of tests/premise.rs names it; see the entry), and one file of
+# it has an entry of its own, fixtures/tmux/pw18.txt: a test of zygo-workspace (tests/slice_premise.rs) reads that
+# file and no other file of the folder.
 # Add a crate to `fixtures/<folder>` when it starts to read that folder (in ALONE_READS when only its tests read it);
 # do not add an entry for `fixtures`.
 OUTSIDE_READS = (
@@ -150,7 +151,9 @@ ALONE_READS = (
     (".gitattributes", ("zygo-hooks",)),
     # crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an
     # input of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
-    ("crates", ("zygo-core",)),
+    # crates/zygo-workspace/tests/mux.rs (`mux_one_construction_site`, FM§13 item 29) reads each file under crates/
+    # for the construction text of the tmux type, so the whole of crates/ is an input of zygo-workspace too.
+    ("crates", ("zygo-core", "zygo-workspace")),
     ("crates/zygo-hooks/src/mail.rs", ("zygo-mail-sync",)),
     # crates/zygo/tests/definition_hooks.rs joins `crates` to the repository root and reads `Cargo.toml` and `src/`
     # of the crates that it names (scope_test.py checks these lines). zygo depends on each other member but
@@ -178,6 +181,10 @@ ALONE_READS = (
     ("fixtures/codex", ("zygo-proxy",)),
     ("fixtures/opencode", ("zygo-core", "zygo-hooks", "zygo-workspace")),
     ("fixtures/shaping", ("zygo-hooks",)),
+    # crates/zygo-launch/tests/premise.rs calls `fx(f)` with a value (line 127), so the scan takes each literal of the
+    # file that names a path under fixtures/; the literal "tmux" (OC-11, the mark check of step f, line 999) names
+    # fixtures/tmux. The test reads no file of the folder.
+    ("fixtures/tmux", ("zygo-launch",)),
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),

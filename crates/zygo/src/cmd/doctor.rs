@@ -28,8 +28,7 @@ use zygo_plugins::store::{state, ManifestState, StoreState};
 use zygo_plugins::style;
 use zygo_work::policy::Policy;
 use zygo_workspace::loadout::builtin_solo;
-use zygo_workspace::mux::tmux::Tmux;
-use zygo_workspace::mux::{Multiplexer, MuxError, MIN_VERSION};
+use zygo_workspace::mux::{self, Multiplexer, MuxError, MIN_VERSION};
 use zygo_workspace::pool;
 use zygo_workspace::up::GIT_BOUND;
 
@@ -668,7 +667,7 @@ pub fn run() -> i32 {
         probe: &|prog| probe_version(prog, probe_path.as_deref(), PROBE_BOUND),
         server: merged.config.server.url.as_deref().map(zygo_launch::serve_client::reachability),
         tmux: match super::find_tmux() {
-            Some(p) => Tmux::new(p, None).version(),
+            Some(p) => mux::open(p, None).version(),
             None => Err(MuxError::Spawn { message: std::io::Error::from(std::io::ErrorKind::NotFound).to_string() }),
         },
         tty: std::io::IsTerminal::is_terminal(&std::io::stdout()),

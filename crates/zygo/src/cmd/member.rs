@@ -20,8 +20,7 @@ use zygo_launch::launcher::{resume_argv, AgentSession, LaunchOutcome, NotMember,
 use zygo_launch::{AgentAdapter, LaunchOpts, Launcher};
 use zygo_proxy::client::{SessionClient, SessionSettings};
 use zygo_workspace::identity::{valid_name, valid_ws_id};
-use zygo_workspace::mux::tmux::Tmux;
-use zygo_workspace::mux::{check_path, Multiplexer, UNSAFE_PATH_MESSAGE};
+use zygo_workspace::mux::{self, check_path, Multiplexer, Mux, UNSAFE_PATH_MESSAGE};
 use zygo_workspace::state::{valid_session_id, MemberRecord, MemberState, Pending, Phase, StateError, Store, Workspace};
 use zygo_workspace::{admin, args};
 use zygo_workspace::{repair, snapshot, up};
@@ -423,8 +422,8 @@ impl Callback {
 }
 
 /// The multiplexer of the state `ws` (AU62).
-fn mux_of(ws: &Workspace) -> Tmux {
-    Tmux::new(tmux_program(), ws.tmux_socket.clone())
+fn mux_of(ws: &Workspace) -> Mux {
+    mux::open(tmux_program(), ws.tmux_socket.clone())
 }
 
 /// The `snapshot.pending` check after a member write (W§7.3). The outcome and the error are ignored: the snapshot
@@ -1069,7 +1068,7 @@ pub(crate) fn hand_start(
         not_saved(&zygo_core::esc(&t));
         return HandStart::V1Said;
     }
-    let mux = Tmux::new(tmux, Some(sock));
+    let mux = mux::open(tmux, Some(sock));
     let Ok(answer) = mux.display(pane, "#{session_name} #{@zygo-ws}") else { return HandStart::V1 };
     let Some((session, _)) = workspace_of(&answer, &ws_var) else { return HandStart::V1 };
     if launch.server.as_deref().is_some_and(args::has_user_info) {

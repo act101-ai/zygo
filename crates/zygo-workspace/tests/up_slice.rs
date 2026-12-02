@@ -26,8 +26,7 @@ use zygo_config::{Config, Loadout, LoadoutPane, LoadoutWindow};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_workspace::identity::workspace_id;
-use zygo_workspace::mux::tmux::Tmux;
-use zygo_workspace::mux::{Multiplexer, NewSession};
+use zygo_workspace::mux::{self, Multiplexer, NewSession};
 use zygo_workspace::state::{MemberRecord, MemberState, Phase, Store, Workspace};
 use zygo_workspace::up::{self, UpOpts};
 
@@ -863,7 +862,7 @@ fn slice_start_wrapper_goes_only_on_new_session() {
     let own = f.own(&rt(&f));
     let sr = f.o.systemd_run.clone().unwrap();
     let wrapper: Vec<OsString> = vec![sr.into(), "--user".into(), "--".into()];
-    let mux = Tmux::new(f.o.tmux.clone(), Some(own)).with_start_wrapper(wrapper);
+    let mux = mux::open(f.o.tmux.clone(), Some(own)).with_start_wrapper(wrapper);
     assert!(matches!(mux.session_exists("zygo-app"), zygo_workspace::mux::SessionAnswer::Gone));
     let env = vec![(OsString::from("PATH"), std::env::var_os("PATH").unwrap_or_default())];
     let argv = vec![OsString::from("sh"), OsString::from("-c")];
@@ -1128,7 +1127,7 @@ fn slice_cgroup_no_slice_reads_no_cgroup() {
 fn slice_cgroup_server_pid_is_the_first_line_of_list_sessions() {
     let _g = serial();
     let f = fx(Some(SLICE));
-    let mux = Tmux::new(f.o.tmux.clone(), Some(f.bt().join("sock/s")));
+    let mux = mux::open(f.o.tmux.clone(), Some(f.bt().join("sock/s")));
     let e = mux.server_pid().unwrap_err();
     assert!(e.is_gone(), "{e:?}");
     fs::write(f.bt().join("up-zygo-app"), b"").unwrap();

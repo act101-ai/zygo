@@ -207,8 +207,8 @@ pub struct Tmux {
 
 impl Tmux {
     /// `program` is the tmux program. `socket` is passed as `-S` to every call; `None` passes no `-S`, so tmux (or a
-    /// wrapper's own `-S`) chooses the server.
-    pub fn new(program: PathBuf, socket: Option<PathBuf>) -> Tmux {
+    /// wrapper's own `-S`) chooses the server. Only `mux::open` calls it (FM§6.11.5).
+    pub(super) fn new(program: PathBuf, socket: Option<PathBuf>) -> Tmux {
         Tmux { program, socket, start_wrapper: Vec::new() }
     }
 
