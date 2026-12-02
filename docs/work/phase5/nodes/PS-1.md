@@ -69,5 +69,6 @@ C5 (narrowed, D85 q), written before it ran: `cargo test --locked -p zygo --lib 
 | Round 1 C3 `cargo test --locked -p zygo-plugins --test sync` | 95 passed, 9 ignored | 7.9 s | 6.86 s (binary) |
 | Round 1 `sh -n scripts/accept/PS-1.sh` | exit 0 | 0 s | — |
 | Round 1 `cargo fmt --all --check` | exit 1: 2 places (`cmd/marketplace.rs` the change line; `check.rs` the `repo` chain); fixed by hand; a second check gave exit 0 | — | — |
+| Round 1 test-edit check (at 3cd6e3b7): `sh scripts/check-test-edits.sh 41260ee9258e6384666da046662a75c003fbd09e docs/work/phase5/nodes/PS-1.md` | exit 0, `check-test-edits: ok (396 units)` | 4.4 s | — |
 
 Test time of the node (red, green, rerun and revert runs, wall time): 47 s. No single test is over 10 s (the largest binary time is 7.69 s, for 95 tests of `sync.rs`).
