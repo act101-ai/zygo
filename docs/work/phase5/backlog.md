@@ -142,7 +142,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - SL-12: `plan_status` stores U+2028 and U+2029; the print escape is not built yet; for SL-13 or the render node (D64 u, plan R13). SL-13: the verb escapes U+2028/U+2029 (`plan_cmd.rs` tests 6, 18); the render stays for SL-14.
 - SL-12: the `tool_build.rs` source test does not refuse `plan::` in a `build_from` body (D64 u, plan R14).
 - SL-3: a bad `[statusline] line2` in the server's user config stops `zygo serve`, as every `config check` error does (`crates/zygo-proxy/src/serve.rs:110`). The SL spec says nothing on the server case; decide and add the text (D63 w).
-- SL-3: `config check` says nothing on `[statusline] icons`, `line1`, `drop` or `colors` until SL-5/SL-6 add their rows (D63 y, SL-D6).
+- SL-3: `config check` says nothing on `[statusline] icons` or `colors` until SL-6 adds their rows (D63 y, SL-D6). SL-5: `line1` and `drop` are checked (D70 m).
 - Process (SL-3 report, D61 y, D63 u): parallel node checkouts that share one `CARGO_TARGET_DIR` write the same artifact names for path crates; one checkout overwrote `libzygo_core-<hash>.rlib` of another and Cargo treated it as fresh. A test result in a node run can come from another checkout's build. The full floor at graph completion runs from one checkout and is the control; for parallel nodes, give each checkout its own target directory.
 - SL-3 plan C7: the test path is `typed::diff::differential`, not `typed::tests::differential`. A tuple index such as `.0` counts as the integer literal `0` in the test-edit check.
 - WS-6 (D65 n): the line references of `docs/specs/2026-12-01-workspace-slice-design.md` to `up.rs` are old (item 7 now after `up.rs:1873`, item 8 after `up.rs:1569-1572`); for the spec owner.
