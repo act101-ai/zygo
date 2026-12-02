@@ -386,7 +386,7 @@ fi
 rall() {
   mkdir -p "$T/$1-pd"
   cp "$HERE/run-all.sh" "$HERE/lib.sh" "$HERE/ver.sh" "$T/$1-pd/"
-  for id in smoke P1 P1-interactive P2 P3 Q1 Q4 Q6 Q7-claude Q5 opencode P6 codex; do
+  for id in smoke P1 P1-interactive P2 P3 Q1 Q4 Q6 Q7-claude Q5 opencode P6 codex PU1; do
     printf '%s\n' "echo \"\$N2_SCRATCH\" >>'$T/$1.seen'" >"$T/$1-pd/run-$id.sh"
   done
 }
@@ -403,7 +403,7 @@ seen() {
 first_seen() { head -n 1 "$T/$1.seen" 2>/dev/null; }
 
 c=R1; prep $c own; ERR=$T/$c.err; rall $c; rrun $c
-r1() { D1=$(first_seen R1); seen R1 13 "$D1" && removed R1 "$D1"; }
+r1() { D1=$(first_seen R1); seen R1 14 "$D1" && removed R1 "$D1"; }
 res "R1 run-all own dir removed after exit 0" 0 r1
 
 c=R2; prep $c own; ERR=$T/$c.err; rall $c; echo 'exit 3' >>"$T/$c-pd/run-P2.sh"; rrun $c
@@ -411,7 +411,7 @@ r2() { D1=$(first_seen R2); seen R2 4 "$D1" && kept_n R2 3 "$D1"; }
 res "R2 run-all own dir kept after a failed child" 3 r2
 
 c=R3; prep $c caller; ERR=$T/$c.err; rall $c; rrun $c
-r3() { seen R3 13 "$T/keep-R3" && kept R3; }
+r3() { seen R3 14 "$T/keep-R3" && kept R3; }
 res "R3 run-all caller dir kept" 0 r3
 
 c=R4; prep $c own; ERR=$T/$c.err; rall $c
@@ -420,7 +420,7 @@ printf '%s\n' "[ -f \"\$N2_SCRATCH/child-mark\" ] && echo kept >'$T/R4.kept'" >>
 rrun $c
 r4() {
   [ "$(cat "$T/R4.kept" 2>/dev/null)" = kept ] || { why="a child sourcing lib.sh removed the dir"; return 1; }
-  D1=$(first_seen R4); seen R4 13 "$D1" && removed R4 "$D1"
+  D1=$(first_seen R4); seen R4 14 "$D1" && removed R4 "$D1"
 }
 res "R4 a child that sources lib.sh keeps run-all's dir" 0 r4
 

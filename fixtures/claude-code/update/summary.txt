@@ -1,0 +1,18 @@
+pu1: verified
+client: Claude Code 2.1.332
+zygo: zygo 0.4.5
+platform: Linux
+arms: zygo-1 zygo-2 control-1 control-2 alone-1
+hosts_zygo-1: api.anthropic.com downloads.claude.ai github.com raw.githubusercontent.com
+hosts_zygo-2: api.anthropic.com downloads.claude.ai github.com raw.githubusercontent.com
+hosts_control-1: api.anthropic.com github.com raw.githubusercontent.com
+hosts_control-2: api.anthropic.com github.com raw.githubusercontent.com
+hosts_alone-1: api.anthropic.com downloads.claude.ai raw.githubusercontent.com
+release_request_hosts: downloads.claude.ai
+alone_release_request_hosts: downloads.claude.ai
+observer: HTTPS_PROXY CONNECT log and loopback DNS log, loopback-only network namespace
+announces_own_updates: true
+npm_result: ok
+npm_name: @anthropic-ai/claude-code
+npm_version: 2.1.334
+release_source: https://registry.npmjs.org/@anthropic-ai/claude-code/latest version

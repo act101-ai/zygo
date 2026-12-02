@@ -7,4 +7,20 @@
 **Acceptance:** `sh scripts/accept/UP-5.sh` → exit 0. The script (new, of this node) runs in this order, and stops at the first failure: `sh scripts/check-premises.sh`; a count that is 1 of the PU1 records (the lines that start with `| PU1 |` in `docs/premises.md` and in `docs/live-checks.md`: exactly one PU1 record, in one of the two forms of **Produces**); a count that is 0 of the lines of `crates/zygo-launch/src` that match `autoupdate|DISABLE_AUTOUPDATER|check_for_update_on_startup` (the launcher source sets no update option of a client, item 52)
 **Premises:** PU1, measured by `sh scripts/premises/run-PU1.sh` with the pinned Claude Code under a zygo launch on the mock upstream, against a control run with the client's own notice off, and never on the owner's login: Claude Code requests its release source under the zygo launch → Results row `verified`, `announces_own_updates: true`; it does not (the zygo launch hides the notice) → Results row `failed`, `announces_own_updates: false`, and UP-7 sets the fact to `false`, so the flag of that client is on by default (K§6.5.4). The release source of K§6.5.4 (`https://registry.npmjs.org/@anthropic-ai/claude-code/latest`, field `version`), read by one GET of the script: the document has a `version` that is semver and that is the package of the pinned client → `release_source:` names it; it does not, or the executor has no network → `release_source: none`, and UP-7 declares no release source for Claude Code. The executor cannot run the measurement (no pinned Claude Code on `PATH`) → no Results row, one row `PU1` in the Results table of `docs/live-checks.md` with `not run: <reason>` and the default applied (fixed rule, lead decision D11, 2026-12-01), UP-7 uses `true` and no release source, and UP-8 grades A-22.2 for Claude Code `not-met` with that reason
 
+## Test logic edits
+
+- fixture fixtures/claude-code/update/alone-1-connect.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/alone-1-dns.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/control-1-connect.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/control-1-dns.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/control-1-screen.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/control-2-connect.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/control-2-dns.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/summary.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/zygo-1-connect.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/zygo-1-dns.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/zygo-1-screen.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/zygo-2-connect.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+- fixture fixtures/claude-code/update/zygo-2-dns.txt — new capture of the PU1 run (`scripts/premises/run-PU1.sh`, 2026-12-01; Files line)
+
 ## Plan
