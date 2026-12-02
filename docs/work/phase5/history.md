@@ -83,6 +83,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | DONE | judgment | P5-3; kept 0aa14b76; Acceptance target-level C1-C5 and review round 1 passed (D70 i) |
 | OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | DONE | implementation | P5-38; kept 79b9c72d; Acceptance target-level C1-C13 and review round 1 passed (D71) |
 | SL-6 | Icon set key and colors by slot for both lines; the color value grammar | SL-5 | DONE | judgment | P5-4; kept 898b9fdb; Acceptance target-level C1-C7 and review round 1 passed (D74 j) |
+| OC-11 | Live run of `zygo opencode` on OpenCode 2.4.3 or later, with its record | OC-10 | DONE | implementation | P5-38; kept ad85253a; Acceptance live run 2, T1-T4 and review round 1 passed (D75 k, aa) |
 
 ## Log
 

@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-11 | Live run of `zygo opencode` on OpenCode 2.4.3 or later, with its record | OC-10 | DONE | implementation | P5-38; kept ad85253a; Acceptance live run 2, T1-T4 and review round 1 passed (D75 k, aa) |
 | UP-6 | Premise PU2: OpenCode 2.x under a zygo launch announces its own updates; its release source | OC-10 | DONE | implementation | P5-32; kept d3e691cb; Acceptance live run 3 verified, T1-T5 and review round 1 passed (D76 v) |
 | SL-17 | OpenCode: the lead check for `plan_status` in the V2 plugin; the report in `zygo status` | SL-16, OC-10 | DONE | implementation | P5-9; kept e87001fe; Acceptance target-level C1-C8 and review round 1 passed (D77 h) |
 | SL-7 | Verb `zygo statusline`: five forms, `reset`, `--save`, the print form; the layers | OC-10, SL-6 | DONE | implementation | P5-5; kept 346de666; Acceptance target-level C1-C10 and review round 1 passed (D78) |
@@ -302,7 +301,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-22 | Multiplexer factory: `mux::open` and the alias `Mux` are the one construction site | WS-6, PS-3 | DONE | implementation | P5-26; kept 7f62cc40; Acceptance C1-C16 passed; RP1-RP6; review H1 and scope fault fixed, scripts/ci 149 OK; merge check tree test ok (D94) |
 | FM-31 | Conformance for each contribution kind: capability A-23, the check of each `capability` and `listed` id, `SegDecl.capability` | PS-3, HC-12 | DONE | implementation | P5-30; kept c3e8fb2f; Acceptance C1-C13 passed; RP1-RP4; merge check conformance 143 + usage_modules 9 passed (D95) |
 | FM-32 | Base-spec text follows the code: each change of FM§12 | FM-18, FM-22, FM-31, HC-13 | DONE | mechanical | P5-10 to P5-14, P5-16 to P5-24, P5-26, P5-28, P5-30; kept 5cb67f88; Acceptance scripts/accept/FM-32.sh exit 0 (rows, premises, forbidden_content 6, conformance 143); RP1, RP2 fail as planned |
-| PS-4 | Approval at a launch and the source approval: an interactive launch asks and writes the record of `zygo plugins approve`; the field `source` of the approval row for `act101:structured-dialog` (its later versions from the same source need no new answer); the gate, `zygo plugins list`, `zygo doctor`; base-spec §15.3, §15.7, item 40c; `docs/install.md` (D22) | FM-32 | IN-PROGRESS | judgment | P5-45; .worktrees/phase5/PS-4; phase-5--PS-4 |
+| PS-4 | Approval at a launch and the source approval: an interactive launch asks and writes the record of `zygo plugins approve`; the field `source` of the approval row for `act101:structured-dialog` (its later versions from the same source need no new answer); the gate, `zygo plugins list`, `zygo doctor`; base-spec §15.3, §15.7, item 40c; `docs/install.md` (D22) | FM-32 | DONE | judgment | P5-45; kept 300a9e5e; Acceptance PS-4.sh docs ok; node targets pass (C1-C15); RP1-RP8, RP-M1, RP-M2 fail as planned; S11 Ctrl-C gives 130, no row; package-wide part at graph completion (D97) |
 
 ## Log
 
