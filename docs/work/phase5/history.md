@@ -74,6 +74,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | DONE | implementation | P5-31; kept 8ced37f2; Acceptance target-level A1 12 passed, A2 passed (D52 n) |
 | OC-8 | OpenCode 2 command line: flag tables, the TUI pick, `--yolo`, resume, `events_off` | SL-2, FM-10 | DONE | implementation | P5-36; kept cf004626; Acceptance target-level F1-F7 passed (D61 q) |
 | WS-5 | A workspace with a slice: own socket, checks before a write, server start through `systemd-run` | OC-8 | DONE | judgment | P5-43; kept eda36839; Acceptance target-level T-green, T-files and review round 1 run passed (D62) |
+| SL-3 | Settings path: the `statusline` object in user config, `view.json` and `overrides.json`; the key `line2` | OC-8 | DONE | judgment | P5-2; kept eb376990; Acceptance target-level C1-C15 and review round 1 runs passed (D63 s) |
 
 ## Log
 
