@@ -11,6 +11,7 @@ Commands:
   compact       Set the compaction window: <tokens|on|off>
   profile       Model profiles: [<name>|none], list, show <name>, use <name>
   work          Current work item and report
+  plan          The plan lines and the lead's report: [report <text>|clear]
   usage         Usage and savings
   marketplace   Plugin marketplaces
   plugins       Plugins

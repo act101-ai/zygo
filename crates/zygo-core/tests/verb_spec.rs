@@ -105,6 +105,7 @@ fn verbspec_rows_keep_the_names_and_the_order_of_today() {
             "guards",
             "units",
             "work",
+            "plan",
             "plugins",
             "marketplace",
             "profile",

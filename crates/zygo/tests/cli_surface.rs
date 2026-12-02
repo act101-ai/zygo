@@ -38,6 +38,7 @@ fn help_lists_every_command() {
         "compact",
         "profile",
         "work",
+        "plan",
         "usage",
         "marketplace",
         "plugins",
@@ -142,7 +143,7 @@ fn flags() {
 
 #[test]
 fn verbs_match_spec() {
-    let want: [(&str, &str); 20] = [
+    let want: [(&str, &str); 21] = [
         ("help", "[<verb>]"),
         ("status", ""),
         ("usage", ""),
@@ -152,6 +153,7 @@ fn verbs_match_spec() {
         ("guards", "[<guard> <level>]"),
         ("units", "on|off"),
         ("work", "[<id>|clear]"),
+        ("plan", "[report <text>|clear]"),
         ("plugins", "[list|enable|disable|approve <m>:<p>]"),
         ("marketplace", "[list|add|update|remove …]"),
         ("profile", "[<name>|none]"),
@@ -182,6 +184,7 @@ fn verbs_match_spec() {
             "guards",
             "units",
             "work",
+            "plan",
             "plugins",
             "marketplace",
             "profile",
