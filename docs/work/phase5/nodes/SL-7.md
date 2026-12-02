@@ -58,3 +58,13 @@ Spec markers (D78 i): the lines moved by one since the plan (base spec `:879`, `
 Bless diffs (`git diff` after G1 and G2): `crates/zygo/tests/golden/help/verb-help.txt` line 16 `statusline — …` → `statusline [line1|drop|icons|line2|color …] — Status line settings (now: default)`; `crates/zygo-plugins/tests/golden/embedded/commands/statusline.md` one added line `argument-hint: "[line1|drop|icons|line2|color …]"` after `description`; `crates/zygo-plugins/tests/golden/embedded/skills/zygo-cli/SKILL.md` line 15, the text of plan §2.5. No other golden changed.
 
 Format: `cargo fmt --all --check` → exit 1 (seven places: one `match` arm and two test lines of `statusline.rs`, the `Guard` variant of `verbs.rs`, the two new constants of `slash_parity.rs`, two `assert_eq!` lines of `statusline_cmd.rs`). Each was fixed by hand as the check printed it (no literal changed). `cargo fmt --all` was not run; the check was not run again.
+
+Revert proofs (code committed first in `bada40c7`; each proof file restored with `git checkout -- <file>`, then `git status --short` was empty):
+
+| Run | Temporary change; command | Result | Test time | Wall time |
+|---|---|---|---|---|
+| RP1 | `statusline.rs` `parse`: no `check_line1`; `$E cargo test --locked -p zygo --lib -- --exact cmd::statusline::tests::slverb_bad_values_exit_2_with_the_reason_and_write_nothing` | 1 failed as expected: `unwrap_err()` on `Ok("statusline line1 set for this session; saved to user config")` | 0.68 s | 14.9 s |
+| RP2 | `select.rs` `remove_in`: no removal of an empty parent table; `$E cargo test --locked -p zygo --lib -- --exact cmd::verbs::tests::slverb_remove_user_key_keeps_other_bytes_and_removes_each_empty_table` | 1 failed as expected: the text keeps `[statusline.colors]\r\n` | 0.04 s | 1:05.0 |
+| RP3 | `verbs.rs` `StatuslineChange::apply`: a new object each time; `$E cargo test --locked -p zygo --lib -- --exact cmd::statusline::tests::slverb_each_form_sets_the_session_value_and_reset_removes_it` | 1 failed as expected: the session settings hold only `colors` (`left != right`) | 0.15 s | 7.3 s |
+
+Test-edit check: `sh scripts/check-test-edits.sh 4b2158ebbef4bbae0365500dc30b480c6e960b63 docs/work/phase5/nodes/SL-7.md` → exit 0, `check-test-edits: ok (395 units)`, 15.1 s wall. One run; the fifteen planned entries matched with no change.
