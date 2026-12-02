@@ -52,7 +52,7 @@ One function gives the start, for the HUD and for `zygo status` **(author)**. In
 
 | Property | Value |
 |---|---|
-| Text | Nerd set: `󰅐 <form>` (U+F0150, nf-md-clock_outline). Plain set: `run <form>`. One text form (SL§6.1 rule 5). |
+| Text | Nerd set: `󰅐 <form>` (U+F0150, nf-md-clock_outline). Plain set: `◷ <form>` (plain set changed by HUD OP15, 2026-12-02). One text form (SL§6.1 rule 5). |
 | Place | Its own group of the default layout of line 1 (segment id `runtime`, SL§6.1), after the trimmed group and before the `stale`/`offline`/`suspended`/`ended` group. |
 | Color | `2` (dim), as tokens and trimmed. |
 | Kind (H AU20) | Local: it renders from its own sources with or without status data, and `stale` does not change it. It is not proxy-derived. |
@@ -90,7 +90,7 @@ This section amends the HUD spec. HUD OP4 (no segment list, no format string) do
 | H AU9 verbose row 1 groups | `[workspace phase], [member name, mail], [work item, worktree, ahead/behind], [model · effort], [profile], [mode], [run time]`. Row 2 does not change. |
 | H AU20 | Add the run time to the list of local segments. |
 | H§6.4 color table | Add `Run time` · `2` · same. |
-| H§6.5 icon table | Add `Run time` · `󰅐` (nf-md-clock_outline) · U+F0150 · word `run` · —. |
+| H§6.5 icon table | Add `Run time` · `󰅐` (nf-md-clock_outline) · U+F0150 · `◷` (plain set changed by HUD OP15, 2026-12-02) · —. |
 | H§6.6 | Add a bullet: run time uses the T§2.3 form. It has no maximum width and no truncation. |
 | H§6.7 compact order | trimmed → cache → **run time** → tokens → threshold `⇣` → spend → profile → model → bar cells → `stale` → worktree → ctx numbers → work item. |
 | H§6.7 verbose row 1 order | mode → **run time** → profile → effort → ahead/behind → model → worktree → work item. |
@@ -192,3 +192,4 @@ What would change these calls: if the operator wants the run time never removed 
 |---|---|---|---|
 | 2026-11-30 | T§1, T§2.1, T§5 | operator (the rule, restated 2026-11-30); author's call for the direct member row (auto-enlistment design E§5.5) | The earlier text recorded the operator's decision wrongly: its case "Session outside a workspace (W-C6)" covered each session outside the workspace tmux session, because W-C6 said that such a session is no member. The operator's rule is that each zygo session in a git repository is a member. The case is now a session with no workspace (outside a git repository, or not enlisted), and a direct member follows the member rule. |
 | 2026-12-02 | T§2.4 (title, the operator line, rows Text, Place and Width; row Verbose place removed) | status line design SL§12 (P5-2), built by SL-2 | The status line has two lines and no style, so the verbose place of the run time goes. The run time is one segment of line 1, with one text form and its place in the default layout and drop order. |
+| 2026-12-02 | T§2.4 (row Text), T§3 (row H§6.5 icon table) | operator (HUD OP15); merged by SL-19 | The plain set shows `◷` U+25F7 in place of the word `run`: no label word. |
