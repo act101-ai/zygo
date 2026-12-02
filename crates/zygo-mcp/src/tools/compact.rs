@@ -4,7 +4,7 @@ use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
 
 pub const DESCRIPTION: &str = "Compact this conversation now. Call it at a boundary of your work, when what came before is no longer needed, for example before starting the next unit of a plan.";
 
-/// The `compact` tool. It applies no gate: `build_with` applies the gate of today.
+/// The `compact` tool. It applies no gate: `build_from` lists it through the gate of the registry (`gate_of`, `listed`).
 pub fn tools(_ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     vec![Box::new(Compact)]
 }

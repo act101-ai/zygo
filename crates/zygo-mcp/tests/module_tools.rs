@@ -9,7 +9,7 @@ use zygo_core::Agent;
 use zygo_mcp::McpCtx;
 
 /// The config value of the toggle `key`: the field of `features` that the key names. Another key is a fault of the
-/// test.
+/// test. It stays after FM-5: `hostgate_feature_covers_each_toggle_key` uses it to prove each toggle key has a field.
 fn feature(features: &Features, key: &str) -> Option<bool> {
     Some(match key {
         "results" => features.results,

@@ -58,14 +58,31 @@ fn row(first: &str) -> ToolGroup {
     ToolGroup { names: r.names, make: r.make, defs: r.defs }
 }
 
-/// The body of the function `name` of `src`: the text from the first `{` after the header to its `}`.
+/// The words that can come before `fn` in a function header.
+const QUALIFIERS: &[&str] = &["pub", "pub(crate)", "pub(super)", "const", "async", "unsafe", "extern", "\"C\"", "\"Rust\""];
+
+/// The name of the function that `line` declares: `fn` at any indent, after any visibility and qualifier words.
+fn fn_name(line: &str) -> Option<&str> {
+    let mut rest = line.trim_start();
+    loop {
+        if let Some(r) = rest.strip_prefix("fn ") {
+            let r = r.trim_start();
+            return Some(&r[..r.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(r.len())]);
+        }
+        let word = QUALIFIERS.iter().find(|q| rest.starts_with(**q) && rest[q.len()..].starts_with(char::is_whitespace))?;
+        rest = rest[word.len()..].trim_start();
+    }
+}
+
+/// The body of the function `name` of `src`: the text from the first `{` after its header to its `}`.
 fn body<'s>(src: &'s str, name: &str) -> &'s str {
+    let mut at = 0;
     let header = src
-        .match_indices(&format!("fn {name}"))
-        .map(|(i, _)| i)
-        .find(|&i| {
-            let rest = &src[i + 3 + name.len()..];
-            rest.starts_with('(') || rest.starts_with('<')
+        .split_inclusive('\n')
+        .find_map(|l| {
+            let start = at;
+            at += l.len();
+            (fn_name(l) == Some(name)).then_some(start)
         })
         .unwrap_or_else(|| panic!("no fn {name}"));
     let open = header + src[header..].find('{').expect("a body");
@@ -85,10 +102,13 @@ fn body<'s>(src: &'s str, name: &str) -> &'s str {
     panic!("the body of fn {name} has no end")
 }
 
-/// The names of the private functions of `src` (a line that starts with `fn `).
-fn private_fns(src: &str) -> Vec<&str> {
-    src.lines().filter_map(|l| l.strip_prefix("fn ")).map(|l| &l[..l.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(l.len())]).collect()
+/// The names of the functions of `src`, at any indent and with any visibility.
+fn fns(src: &str) -> Vec<&str> {
+    src.lines().filter_map(fn_name).collect()
 }
+
+/// The tool modules of `crates/zygo-mcp/src/tools/`.
+const TOOL_MODULES: &[&str] = &["compact", "results", "work", "workspace_down", "mail"];
 
 /// `needle` occurs in `text` with no identifier character before it.
 fn has_word(text: &str, needle: &str) -> bool {
@@ -98,8 +118,11 @@ fn has_word(text: &str, needle: &str) -> bool {
 #[test]
 fn toolbuild_source_has_no_feature_if_and_no_tool_function() {
     let src = include_str!("../src/tools/mod.rs");
-    let mut checked = vec!["build_with", "build_from"];
-    checked.extend(private_fns(src));
+    // Each function but `build`, which names the two closures of today (`results::tools`, `work::tools`).
+    let checked: Vec<&str> = fns(src).into_iter().filter(|f| *f != "build").collect();
+    for f in ["build_with", "build_from", "with_host"] {
+        assert!(checked.contains(&f), "fn {f} is checked: {checked:?}");
+    }
     let mut faults = Vec::new();
     for f in &checked {
         let b = body(src, f);
@@ -112,6 +135,17 @@ fn toolbuild_source_has_no_feature_if_and_no_tool_function() {
             if has_word(b, banned) {
                 faults.push(format!("{f}: names `{banned}`"));
             }
+        }
+        // A literal toggle key, a `Features` value, a read of a descriptor.
+        for banned in ["toggle(\"", "Features {", ".spec()"] {
+            if b.contains(banned) {
+                faults.push(format!("{f}: holds `{banned}`"));
+            }
+        }
+    }
+    for l in src.lines().map(str::trim).filter(|l| (l.starts_with("use ") || l.starts_with("pub use ")) && l.contains(" as ")) {
+        if TOOL_MODULES.iter().any(|m| has_word(l, m)) {
+            faults.push(format!("a use line renames a tool module: {l}"));
         }
     }
     assert!(faults.is_empty(), "{faults:#?}");
@@ -161,7 +195,7 @@ fn toolbuild_a_make_tool_not_of_its_row_is_an_error() {
     let table = [ToolGroup { names: &["compact"], make: |_| vec![Box::new(Named("mail_send"))], defs: compact::defs }];
     let c = ctx(agent("claude-code"), |_| {});
     let e = tools::build_from(&c, &table, never, never).err().expect("a tool not of its row is refused").to_string();
-    assert!(e.contains("mail_send") && e.contains("compact"), "{e}");
+    assert_eq!(e, "zygo mcp: the row `compact` made the tool `mail_send`, which is not a name of the row");
 }
 
 #[test]
@@ -178,8 +212,12 @@ fn toolbuild_tools_follow_order_tools() {
     let r = Cell::new(false);
     let w = Cell::new(false);
     let c = ctx(agent("claude-code"), |_| {});
-    let t = tools::build_from(&c, &table, fake(&r, &["result_tree", "zz_two"]), fake(&w, &["work_verdict", "work_begin", "zz_one"])).unwrap();
-    assert_eq!(names(&t), ["compact", "result_tree", "work_begin", "work_verdict", "zz_one", "zz_two"]);
+    // Seven unlisted names, not in name order, between the listed ones: a sort that is not stable would likely
+    // reorder them.
+    let work = fake(&w, &["zz_f", "work_verdict", "zz_c", "work_begin", "zz_a"]);
+    let results = fake(&r, &["zz_e", "result_tree", "zz_b", "zz_g", "zz_d"]);
+    let t = tools::build_from(&c, &table, results, work).unwrap();
+    assert_eq!(names(&t), ["compact", "result_tree", "work_begin", "work_verdict", "zz_f", "zz_c", "zz_a", "zz_e", "zz_b", "zz_g", "zz_d"]);
 }
 
 #[test]

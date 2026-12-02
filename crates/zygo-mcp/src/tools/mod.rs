@@ -6,7 +6,7 @@ pub mod workspace_down;
 
 use std::cell::OnceCell;
 
-use zygo_core::module::{gate_of, order, owner, Contribution, HostCtx, Module, Toggle, Toggles};
+use zygo_core::module::{gate_of, order, owner, Contribution, HostCtx, Module, Toggles};
 use zygo_core::overrides::Overrides;
 use zygo_core::session_view::SessionView;
 
@@ -107,12 +107,10 @@ pub fn build_from(
     Ok(v)
 }
 
-/// The toggle of the closure row of `module`: the value of its key in `ctx.features` (FM-D18, D50 a).
+/// The toggle of the closure row of `module`: the value of its key in `ctx.features` (FM-D18, D50 a). The id of a
+/// module with a toggle key is the key (HC-D7); a module with no key is on.
 fn toggle_on(ctx: &McpCtx, module: Module) -> bool {
-    match module.spec().toggle {
-        Toggle::Always => true,
-        Toggle::Key(k) => ctx.features.toggle(k.key).unwrap_or(k.default),
-    }
+    ctx.features.toggle(module.as_str()).unwrap_or(true)
 }
 
 /// One row of the tool behavior table (FM§5, FM§6.2): the tools of one feature that share state.

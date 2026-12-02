@@ -128,7 +128,8 @@ fn tooltable_make_gives_the_defs_of_its_member_kind() {
                 }
             }
         }
-        // `compact::tools` applies no gate: with `compact_tool` off it still makes the tool (`build_with` gates it).
+        // `compact::tools` applies no gate: with `compact_tool` off it still makes the tool (`build_from` lists it through
+        // the gate of the registry: `gate_of`, `listed`).
         let s = make("member-no-compact_tool", agent, &root);
         let mut warn = Vec::new();
         let ctx = McpCtx::resolve_with(agent, &s.paths, None, s.session_dir.clone(), &mut warn).unwrap();
