@@ -1957,6 +1957,57 @@ fn oc2_plugin_role_guard_only_for_edit_and_write() {
     assert_eq!(r.calls(), want);
 }
 
+/// A setup git call of `oc2_plugin_role_guard_measures_the_v2_edit_payload`: no global or system config, a pinned
+/// identity.
+#[cfg(unix)]
+fn rg_git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// A-15.3, L§10.2, V§6.4.5 step 3: `role-guard` reads the plugin's `execute.before` payload of `edit` and `write`
+/// (`path`, `oldString`, `newString`, with the `cwd` that the plugin adds) and measures the change before the edit: a
+/// main-loop edit inside the limit passes, one above the limit is refused, and an edit outside a repository passes.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_role_guard_measures_the_v2_edit_payload() {
+    let t = tempfile::tempdir().unwrap();
+    rg_git(t.path(), &["init", "-q", "-b", "main", "w"]);
+    let w = t.path().join("w");
+    let body = |n: usize| (0..n).map(|i| format!("line {i}\n")).collect::<String>();
+    std::fs::write(w.join("a"), body(10)).unwrap();
+    rg_git(&w, &["add", "-A"]);
+    rg_git(&w, &["commit", "-q", "-m", "a"]);
+    let out = t.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let dir = SessionDir::new(t.path().join("s"));
+    dir.create().unwrap();
+    SessionView { lead_edit_lines: 40, lead_edit_files: 5, ..view() }.save(&dir).unwrap();
+    let call = |tool: &str, cwd: &Path, args: Value| {
+        let v = json!({"input": {"tool": tool, "sessionID": "T", "callID": "c1", "agent": "build"}, "output": {"args": args}, "cwd": cwd.to_str().unwrap()});
+        zygo_hooks::role_guard::guard_at(&hook_input(&v), Some(&dir), deadline()).unwrap().to_stdout()
+    };
+    let path = |p: &Path| p.to_str().unwrap().to_string();
+    // Inside the limit: one changed line of 40.
+    assert_eq!(call("edit", &w, json!({"path": path(&w.join("a")), "oldString": "line 4\n", "newString": "LINE 4\n"})), "");
+    // Measured before the edit: a new file of 41 lines is above the limit.
+    let r = call("write", &w, json!({"path": path(&w.join("new.txt")), "content": body(41)}));
+    assert!(r.contains("would be 41 changed lines (limit 40)"), "{r}");
+    // Outside a repository: no limit.
+    let note = out.join("note.md");
+    assert_eq!(call("write", &out, json!({"path": path(&note), "content": body(500)})), "");
+    std::fs::write(&note, body(500)).unwrap();
+    assert_eq!(call("edit", &out, json!({"path": path(&note), "oldString": "line 4\n", "newString": body(300)})), "");
+}
+
 /// V§6.4.2: the `execute.before` payload of the recorded event.
 #[cfg(unix)]
 #[test]
