@@ -451,8 +451,8 @@ fn slverb_slash_and_cli_same_reply_and_files() {
         (true, "statusline icons fancy", 2, "zygo statusline: expected auto, nerd or plain"),
     ] {
         let ((ha, da), (hb, db)) = (statusline_arm(session), statusline_arm(session));
-        assert_eq!(slash_reply(ha.path(), &statusline_env(&da),&format!("/zygo:{line}")), want, "{line}");
-        let (c, out, err) = zygo(hb.path(), &line.split_whitespace().collect::<Vec<_>>(), &statusline_env(&db),b"");
+        assert_eq!(slash_reply(ha.path(), &statusline_env(&da), &format!("/zygo:{line}")), want, "{line}");
+        let (c, out, err) = zygo(hb.path(), &line.split_whitespace().collect::<Vec<_>>(), &statusline_env(&db), b"");
         let reply = if c == 0 { out } else { err };
         assert_eq!((c, reply.as_str()), (code, format!("{want}\n").as_str()), "{line}");
         assert_eq!(statusline_files(ha.path(), da.as_ref()), statusline_files(hb.path(), db.as_ref()), "{line}");
