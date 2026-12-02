@@ -20,6 +20,7 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(c.install_hint, "zygo: claude not found on PATH; install Claude Code: https://code.claude.com/docs/en/setup");
     assert_eq!(c.min_version, "2.1.332");
     assert_eq!(c.max_version, None);
+    assert_eq!(c.refuse_below, None);
     assert!(c.supported);
     assert!(c.status_line);
     assert!(c.lead_quick_edit);
@@ -30,8 +31,9 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(o.verb, "opencode");
     assert_eq!(o.config_dir, ".opencode");
     assert_eq!(o.install_hint, "zygo: opencode was not found on PATH; install OpenCode: https://opencode.ai/docs/");
-    assert_eq!(o.min_version, "1.18.16");
-    assert_eq!(o.max_version, Some("2.0.0"));
+    assert_eq!(o.min_version, "2.4.3");
+    assert_eq!(o.max_version, None);
+    assert_eq!(o.refuse_below, Some("2.0.0"));
     assert!(o.supported);
     assert!(!o.status_line);
     // OpenCode 2 design V§6.2.2, lead quick-edit design L§6.9 input 4: the V2 plugin gives OpenCode the rule (P5-35).

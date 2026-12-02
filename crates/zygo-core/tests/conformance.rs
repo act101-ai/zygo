@@ -823,7 +823,7 @@ fn check_clients_from_agent_all() {
         c,
         vec![
             Client { id: "claude-code".into(), name: "Claude Code".into(), version: "2.1.332".into(), supported: true },
-            Client { id: "opencode".into(), name: "OpenCode".into(), version: "1.18.16".into(), supported: true },
+            Client { id: "opencode".into(), name: "OpenCode".into(), version: "2.4.3".into(), supported: true },
         ]
     );
 }

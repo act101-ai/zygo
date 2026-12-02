@@ -707,7 +707,7 @@ fn opencode_inline_config_headers_match_the_spec() {
     let cfg: Value = serde_json::from_str(&e["OPENCODE_CONFIG_CONTENT"]).unwrap();
     assert_eq!(
         cfg["providers"]["zygo"]["headers"],
-        json!({"X-Zygo-Session": e["ZYGO_SESSION"], "X-Zygo-Agent-Version": "1.18.16", "X-Zygo-Repo": "example.com/acme/widgets", "X-Zygo-Work": "branch:main"})
+        json!({"X-Zygo-Session": e["ZYGO_SESSION"], "X-Zygo-Agent-Version": OPENCODE_VERSION, "X-Zygo-Repo": "example.com/acme/widgets", "X-Zygo-Work": "branch:main"})
     );
 }
 
@@ -739,17 +739,29 @@ fn windows_cmd_shim_receives_the_inline_agents_json_intact() {
     assert!(agents.get("zygo-code").is_some());
 }
 
-#[test]
-fn opencode_2_is_refused_before_any_session_file() {
+#[test] // OC-9, acceptance item 17 (V§6.5 bullet 2)
+fn oc2_version_1_19_6_is_refused_before_any_session_file() {
     let rig = rig();
-    let r = launch(&rig, &opencode(&rig), "2.4.3", |_| {});
+    let r = launch(&rig, &opencode(&rig), "1.19.6", |_| {});
     assert_eq!(r.code, 1, "{}", r.stderr);
-    let want = "zygo: OpenCode 2.4.3 is not supported; zygo supports OpenCode 1.18.16 up to but not including 2.0.0; \
-                OpenCode 2 support is planned";
+    let want = "zygo: OpenCode 1.19.6 is not supported; zygo supports OpenCode 2.4.3 or later";
     assert!(r.stderr.contains(want), "{}", r.stderr);
     assert!(r.cap.argv.is_empty(), "the agent ran: {:?}", r.cap.argv);
     let sessions = std::fs::read_dir(&rig.paths.sessions_dir).map(|d| d.count()).unwrap_or(0);
     assert_eq!(sessions, 0, "a session directory was written");
+}
+
+#[test] // OC-9, acceptance item 17 (V§6.5 bullets 1 and 3): 2.0.0 is below the minimum and starts
+fn oc2_version_2_0_0_and_2_4_3_start() {
+    let rig = rig();
+    for v in ["2.0.0", "2.4.3"] {
+        let r = launch(&rig, &opencode(&rig), v, |_| {});
+        assert_eq!(r.code, 0, "{v}: {}", r.stderr);
+        assert_eq!(r.cap.argv, ["--standalone"], "{v}");
+        // The probe read the version: an unknown version (a probe timeout) also starts.
+        let cfg: Value = serde_json::from_str(&r.cap.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        assert_eq!(cfg["providers"]["zygo"]["headers"]["X-Zygo-Agent-Version"], v, "{v}: detected version");
+    }
 }
 
 #[test]

@@ -325,7 +325,7 @@
     {
       "id": "opencode",
       "name": "OpenCode",
-      "version": "1.18.16",
+      "version": "2.4.3",
       "supported": true,
       "matrix": {
         "A-1": {

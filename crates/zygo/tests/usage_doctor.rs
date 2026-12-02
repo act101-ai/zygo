@@ -10,14 +10,14 @@ use std::time::Duration;
 use tempfile::TempDir;
 #[cfg(unix)]
 use zygo::cmd::doctor::probe_version;
-use zygo::cmd::doctor::{absolute_entries, compiled_act_lite_version, report as doctor_report, Env, Probe};
+use zygo::cmd::doctor::{absolute_entries, agent_lines, compiled_act_lite_version, report as doctor_report, Env, Probe};
 use zygo::cmd::usage::{self, Args};
 use zygo::cmd::verbs::VerbCtx;
 use zygo::cmd::UsageError;
 use zygo_config::keys::{Auto, Backend, FileStore, MemStore, Secret, SecretStore};
 use zygo_config::{load, LoadContext};
 use zygo_core::paths::Paths;
-use zygo_core::Agent;
+use zygo_core::{Agent, ClientSpec};
 use zygo_plugins::sync::SyncOpts;
 use zygo_usage::{ReadbackRow, RedactionCount, RequestRow, Store, TrimRow, WorkUnitRow};
 use zygo_work::policy::Policy;
@@ -611,23 +611,29 @@ fn doctor_agents_below_minimum_missing_unreadable() {
     assert!(has(&l, &format!("agent opencode: unknown (minimum {o})")), "{l:?}");
 }
 
-#[test]
-fn doctor_agents_opencode_supported_range() {
+#[test] // OC-9, V§6.5 bullet 4, acceptance item 18
+fn oc2_version_doctor_lines() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
     let o = mn("opencode".parse::<Agent>().unwrap());
+    assert_eq!(o, "2.4.3");
     let probe_oc = |v: &'static str| move |prog: &str| if prog == "opencode" { found(v) } else { Probe::NotFound };
     let l = lines(&p, &probe_oc("1.19.6"));
-    assert!(has(&l, &format!("agent opencode: 1.19.6 (minimum {o})")), "{l:?}");
-    let l = lines(&p, &probe_oc("1.18.16"));
-    assert!(has(&l, &format!("agent opencode: 1.18.16 (minimum {o})")), "{l:?}");
-    let l = lines(&p, &probe_oc("1.0.0"));
-    assert!(has(&l, &format!("agent opencode: 1.0.0 (minimum {o}; below minimum)")), "{l:?}");
-    for v in ["2.0.0", "2.4.3"] {
-        let l = lines(&p, &probe_oc(v));
-        let want = format!("agent opencode: {v} (supported {o} up to but not including 2.0.0; not supported)");
-        assert!(has(&l, &want), "{l:?}");
-    }
+    assert!(has(&l, "agent opencode: 1.19.6 (minimum 2.4.3; not supported)"), "{l:?}");
+    let l = lines(&p, &probe_oc("2.0.0-beta.1"));
+    assert!(has(&l, "agent opencode: 2.0.0-beta.1 (minimum 2.4.3; not supported)"), "{l:?}");
+    let l = lines(&p, &probe_oc("2.1.0"));
+    assert!(has(&l, "agent opencode: 2.1.0 (minimum 2.4.3; below minimum)"), "{l:?}");
+    let l = lines(&p, &probe_oc("2.4.3"));
+    assert!(has(&l, "agent opencode: 2.4.3 (minimum 2.4.3)"), "{l:?}");
+}
+
+#[test] // OC-9: the `max_version` line stays for a client that sets one (no client does today; R3 option A)
+fn doctor_agents_past_max_version_line() {
+    let spec = ClientSpec { max_version: Some("3.0.0"), ..Agent::DEFAULT.spec().clone() };
+    let c = mn(Agent::DEFAULT);
+    let want = format!("agent claude-code: 3.0.0 (supported {c} up to but not including 3.0.0; not supported)");
+    assert_eq!(agent_lines(&[&spec], &|_| found("3.0.0")), [want]);
 }
 
 #[test]

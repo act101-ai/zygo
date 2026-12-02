@@ -2,7 +2,7 @@
 
 use semver::Version;
 use serde_json::json;
-use zygo_config::builtin::min_agent_version;
+use zygo_config::builtin::{below_refusal, min_agent_version};
 use zygo_config::{load_with_builtin, LoadContext};
 use zygo_core::paths::Paths;
 use zygo_core::{Agent, Dialect};
@@ -13,7 +13,17 @@ fn min_agent_version_reads_the_descriptor() {
         assert_eq!(min_agent_version(a), Version::parse(a.spec().min_version).unwrap(), "{a}");
     }
     assert_eq!(min_agent_version("claude-code".parse().unwrap()), Version::new(2, 1, 332));
-    assert_eq!(min_agent_version("opencode".parse().unwrap()), Version::new(1, 18, 16));
+    assert_eq!(min_agent_version("opencode".parse().unwrap()), Version::new(2, 4, 3));
+}
+
+/// OC-9, V§6.5: `below_refusal` reads `refuse_below`; a prerelease of it is below it; a client with none refuses none.
+#[test]
+fn oc2_version_below_refusal_reads_refuse_below() {
+    let o = "opencode".parse::<Agent>().unwrap().spec();
+    for (v, below) in [("1.19.6", true), ("2.0.0-beta.1", true), ("2.0.0", false), ("2.4.3", false)] {
+        assert_eq!(below_refusal(o, &Version::parse(v).unwrap()), below, "{v}");
+    }
+    assert!(!below_refusal(Agent::DEFAULT.spec(), &Version::new(0, 0, 1)));
 }
 
 /// A user config file with each dialect name, read by the config loader, gives the `zygo_core::Dialect` values; the
