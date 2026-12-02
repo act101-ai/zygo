@@ -57,4 +57,17 @@ Prefix of each cargo command: `TMPDIR=/home/kagemartin/.cache/zygo-test-tmp CARG
 | Test-edit check: `sh scripts/check-test-edits.sh ec2927a47070956fda42c567c9919b5b36e13625 docs/work/phase5/nodes/PS-2.md` | exit 1: the `check.rs` entry lacked `+0 x1` (`r.plugins[0]`); entry corrected as printed | 8.4 s | — |
 | Test-edit check, confirming run (same command) | exit 0, `check-test-edits: ok (399 units)` | 4.2 s | — |
 
-Not run green: the two quoted-`false` asserts added after RP1 (in `style_forced_value_forms_are_forced_and_false_is_not`) ran only against the RP1 change (red); no green run with the committed code (one run per command). By the rule in `style.rs`, both values read `false`, so the asserts hold.
+Not run green: the two quoted-`false` asserts added after RP1 (in `style_forced_value_forms_are_forced_and_false_is_not`) ran only against the RP1 change (red); no green run with the committed code (one run per command). By the rule in `style.rs`, both values read `false`, so the asserts hold. Closed: the lead ran C1 on commit 7a5dd307: 12 passed, 0.29 s.
+
+### Review round 1 (M1 to M3: the forced check errs toward not delivering, D89)
+
+New test `style_forced_check_errs_toward_not_delivering` in `tests/style.rs` (a new file against the parent, so no test-edit entry): no closing `---` with `force-for-plugin: true` is forced (M1); `"force\x2dfor\x2dplugin": true` and `"force-for-plugin": true` are forced (M2); `fa lse`, `fal"se"`, `'fal''se'` are forced, and `false`, `"false"`, `'False'` are not (M3).
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| C1 red `cargo test --locked -p zygo-plugins --test style` (test written, no code change) | 12 passed, 1 failed: `style_forced_check_errs_toward_not_delivering` at the M1 assert (`forced: false`, want `true`); the test stops at the first failed assert, so the M2 and M3 asserts did not run | 0.9 s | 0.29 s (binary) |
+| C1 green, same command | 13 passed | 1.3 s | 0.30 s (binary) |
+| C2 `cargo test --locked -p zygo-plugins --test check` | 46 passed, 3 ignored | 0.9 s | 0.30 s (binary) |
+| C3 `cargo test --locked -p zygo-plugins --test snapshot` | 44 passed | 1.6 s | 0.66 s (binary) |
+| Revert proof: the M3 value rule back to the old rule (quotes and whitespace removed from the value), C1 | fails as expected: `style_forced_check_errs_toward_not_delivering` at `fa lse`; 12 passed; change undone | 1.2 s | 0.30 s (binary) |
+| `cargo fmt --all --check` | exit 0 | — | — |
