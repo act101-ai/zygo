@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdio MCP server for run-opencode-v2.sh: tools probe_tool and result_view; logs each request.
+"""Stdio MCP server for run-opencode.sh: tools probe_tool and result_view; logs each request.
 
 Each request is appended as one JSON line to $N2_MCP_LOG (when set), so the run can read the
 protocol version and client info that OpenCode sends in `initialize`, and the tool calls it makes.

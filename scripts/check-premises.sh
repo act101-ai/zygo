@@ -254,11 +254,11 @@ awk -F'|' '
 NT_TEXT=$(IFS=$NL
   LC_ALL=C command grep -alE -e '[!-~][!-~][!-~]' -- $(command awk '
     NR % 10 == 0 { n = split($0, a, /[ ]/); for (i = 1; i <= n; i++) if (!(a[i] in seen)) { seen[a[i]] = 1; print a[i] } }' "$W/rf" 2>/dev/null) \
-    fixtures/claude-code/help.txt fixtures/opencode/help.txt \
+    fixtures/claude-code/help.txt fixtures/opencode/help/opencode.txt \
     fixtures/claude-code/tool-output/Bash.json fixtures/claude-code/tool-output/Read.json \
     fixtures/claude-code/tool-output/Grep.json fixtures/claude-code/tool-output/Glob.json \
     fixtures/claude-code/tool-output/WebFetch.json fixtures/claude-code/settings-schema.json \
-    fixtures/opencode/config-precedence.json fixtures/opencode/load-result.json \
+    fixtures/opencode/debug-config.json fixtures/opencode/result.json \
     fixtures/act-lite/status.json fixtures/act-lite/README.md fixtures/act-lite/languages.json /dev/null 2>/dev/null)
 
 # Spec sections: §19 is from "## 19." to "## 19a."; §19a is from "## 19a." to "## 20.".
@@ -416,11 +416,11 @@ while IFS= read -r ln <&3; do
   CHECKED="${CHECKED:+$CHECKED }$id"
 done 3<"$W/rf"
 
-for f in fixtures/claude-code/help.txt fixtures/opencode/help.txt \
+for f in fixtures/claude-code/help.txt fixtures/opencode/help/opencode.txt \
   fixtures/claude-code/tool-output/Bash.json fixtures/claude-code/tool-output/Read.json \
   fixtures/claude-code/tool-output/Grep.json fixtures/claude-code/tool-output/Glob.json \
   fixtures/claude-code/tool-output/WebFetch.json fixtures/claude-code/settings-schema.json \
-  fixtures/opencode/config-precedence.json fixtures/opencode/load-result.json; do
+  fixtures/opencode/debug-config.json fixtures/opencode/result.json; do
   nontrivial "$f" || fail "required file $f is missing, not a regular file, or trivial"
 done
 nontrivial fixtures/act-lite/status.json || nontrivial fixtures/act-lite/languages.json ||

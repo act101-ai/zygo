@@ -1,120 +1,366 @@
-{
-  "$schema": "https://opencode.ai/config.json",
-  "model": "zygo/lead",
-  "provider": {
-    "zygo": {
-      "npm": "@ai-sdk/anthropic",
-      "options": {
-        "baseURL": "http://127.0.0.1:53243/v1",
-        "apiKey": "[omitted]",
-        "headers": {
-          "X-Layer": "inline",
-          "X-Layer-user": "1",
-          "X-Layer-project": "1",
-          "X-Layer-inline": "1"
+[
+  {
+    "type": "document",
+    "path": "/tmp/run/ocdir/opencode.json",
+    "info": {
+      "$schema": "https://opencode.ai/config.json",
+      "model": {
+        "providerID": "zygo",
+        "model": "configdir-model"
+      },
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        }
+      ],
+      "agents": {
+        "build": {
+          "model": {
+            "providerID": "zygo",
+            "model": "configdir-model"
+          }
         }
       },
-      "models": {
-        "user-model": {
-          "limit": {
-            "context": 111111,
-            "output": 4000
+      "mcp": {
+        "servers": {
+          "configdir-mcp": {
+            "type": "local",
+            "command": [
+              "python3",
+              "-I",
+              "/zygo/scripts/premises/opencode/mcp_probe_v2.py",
+              "configdir"
+            ],
+            "disabled": false
           }
-        },
-        "lead": {
-          "limit": {
-            "context": 333333,
-            "output": 4000
-          }
-        },
-        "project-model": {
-          "limit": {
-            "context": 222222,
-            "output": 4000
+        }
+      },
+      "providers": {
+        "zygo": {
+          "package": "aisdk:@ai-sdk/anthropic",
+          "settings": {
+            "apiKey": "***",
+            "baseURL": "http://127.0.0.1:PORT/v1"
+          },
+          "headers": {
+            "X-Layer": "***",
+            "X-Layer-configdir": "***"
+          },
+          "models": {
+            "configdir-model": {
+              "limit": {
+                "context": 444444,
+                "output": 4000
+              }
+            },
+            "lead": {
+              "limit": {
+                "context": 444444,
+                "output": 4000
+              }
+            }
           }
         }
       }
     }
   },
-  "agent": {
-    "build": {
-      "model": "zygo/lead",
-      "options": {},
-      "permission": {
-        "edit": "deny"
-      }
-    },
-    "zygo-code": {
-      "mode": "subagent",
-      "description": "tracer-oc-agent-description",
-      "prompt": "tracer-oc-agent-prompt",
-      "model": "zygo/lead",
-      "permission": {
-        "edit": "deny"
+  {
+    "type": "directory",
+    "path": "/tmp/run/ocdir"
+  },
+  {
+    "type": "document",
+    "path": "/repo/.opencode/opencode.json",
+    "info": {
+      "$schema": "https://opencode.ai/config.json",
+      "model": {
+        "providerID": "zygo",
+        "model": "project-model"
       },
-      "options": {}
-    },
-    "zygo-steps": {
-      "mode": "primary",
-      "description": "turn cap probe",
-      "model": "zygo/lead",
-      "steps": 2,
-      "options": {},
-      "permission": {}
-    }
-  },
-  "permission": {
-    "edit": "deny",
-    "bash": "allow",
-    "user-only": "allow",
-    "project-only": "allow",
-    "inline-only": "allow"
-  },
-  "mcp": {
-    "user-mcp": {
-      "type": "local",
-      "command": [
-        "python3",
-        "-I",
-        "/zygo/scripts/premises/mcp_probe.py"
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        }
       ],
-      "enabled": true
-    },
-    "project-mcp": {
-      "type": "local",
-      "command": [
-        "python3",
-        "-I",
-        "/zygo/scripts/premises/mcp_probe.py"
-      ],
-      "enabled": true
-    },
-    "zygo": {
-      "type": "local",
-      "command": [
-        "python3",
-        "-I",
-        "/zygo/scripts/premises/mcp_probe.py"
-      ],
-      "enabled": true
+      "agents": {
+        "build": {
+          "model": {
+            "providerID": "zygo",
+            "model": "project-model"
+          }
+        }
+      },
+      "mcp": {
+        "servers": {
+          "project-mcp": {
+            "type": "local",
+            "command": [
+              "python3",
+              "-I",
+              "/zygo/scripts/premises/opencode/mcp_probe_v2.py",
+              "project"
+            ],
+            "disabled": false
+          },
+          "zygo": {
+            "type": "local",
+            "command": [
+              "python3",
+              "-I",
+              "/zygo/scripts/premises/opencode/mcp_probe_v2.py",
+              "project-zygo"
+            ],
+            "disabled": false
+          }
+        }
+      },
+      "providers": {
+        "zygo": {
+          "package": "aisdk:@ai-sdk/anthropic",
+          "settings": {
+            "apiKey": "***",
+            "baseURL": "http://127.0.0.1:PORT/v1"
+          },
+          "headers": {
+            "X-Layer": "***",
+            "X-Layer-project": "***"
+          },
+          "models": {
+            "project-model": {
+              "limit": {
+                "context": 222222,
+                "output": 4000
+              }
+            },
+            "lead": {
+              "limit": {
+                "context": 222222,
+                "output": 4000
+              }
+            }
+          }
+        }
+      }
     }
   },
-  "mode": {},
-  "plugin": [
-    "file:///tmp/run/ocdir/plugins/zygo.js"
-  ],
-  "command": {
-    "zygo-cmd": {
-      "description": "tracer-oc-command description",
-      "template": "tracer-oc-command body: $ARGUMENTS"
-    }
+  {
+    "type": "directory",
+    "path": "/repo/.opencode"
   },
-  "plugin_origins": [
-    {
-      "spec": "file:///tmp/run/ocdir/plugins/zygo.js",
-      "source": "/tmp/run/ocdir",
-      "scope": "global"
+  {
+    "type": "document",
+    "info": {
+      "$schema": "https://opencode.ai/config.json",
+      "model": {
+        "providerID": "zygo",
+        "model": "lead"
+      },
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        }
+      ],
+      "policies": [
+        {
+          "action": "provider.use",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "provider.use",
+          "resource": "zygo",
+          "effect": "allow"
+        },
+        {
+          "action": "provider.use",
+          "resource": "amazon-bedrock",
+          "effect": "deny"
+        },
+        {
+          "action": "provider.use",
+          "resource": "google",
+          "effect": "deny"
+        }
+      ],
+      "agents": {
+        "build": {
+          "model": {
+            "providerID": "zygo",
+            "model": "lead"
+          },
+          "permissions": [
+            {
+              "action": "edit",
+              "resource": "*",
+              "effect": "deny"
+            }
+          ]
+        },
+        "plan": {
+          "model": {
+            "providerID": "zygo",
+            "model": "lead"
+          },
+          "permissions": [
+            {
+              "action": "edit",
+              "resource": "*",
+              "effect": "deny"
+            }
+          ]
+        },
+        "general": {
+          "model": {
+            "providerID": "zygo",
+            "model": "code"
+          }
+        },
+        "explore": {
+          "model": {
+            "providerID": "zygo",
+            "model": "read"
+          },
+          "permissions": [
+            {
+              "action": "edit",
+              "resource": "*",
+              "effect": "deny"
+            }
+          ]
+        },
+        "zygo-code": {
+          "model": {
+            "providerID": "zygo",
+            "model": "code"
+          },
+          "system": "tracer-v2-agent-prompt",
+          "description": "tracer-v2-agent-description",
+          "mode": "subagent"
+        },
+        "zygo-read": {
+          "model": {
+            "providerID": "zygo",
+            "model": "read"
+          },
+          "system": "tracer-v2-read-prompt",
+          "description": "read role",
+          "mode": "subagent",
+          "permissions": [
+            {
+              "action": "edit",
+              "resource": "*",
+              "effect": "deny"
+            }
+          ]
+        },
+        "zygo-steps": {
+          "model": {
+            "providerID": "zygo",
+            "model": "lead"
+          },
+          "description": "turn cap probe",
+          "mode": "primary",
+          "steps": 2
+        },
+        "zygo-ask": {
+          "model": {
+            "providerID": "zygo",
+            "model": "lead"
+          },
+          "description": "ask probe",
+          "mode": "primary",
+          "permissions": [
+            {
+              "action": "shell",
+              "resource": "*",
+              "effect": "ask"
+            }
+          ]
+        },
+        "title": {
+          "model": {
+            "providerID": "zygo",
+            "model": "read"
+          }
+        }
+      },
+      "mcp": {
+        "servers": {
+          "zygo": {
+            "type": "local",
+            "command": [
+              "python3",
+              "-I",
+              "/zygo/scripts/premises/opencode/mcp_probe_v2.py"
+            ]
+          }
+        }
+      },
+      "commands": {
+        "zygo-cmd": {
+          "template": "tracer-v2-command body: $ARGUMENTS",
+          "description": "tracer-v2-command description"
+        }
+      },
+      "providers": {
+        "zygo": {
+          "name": "zygo",
+          "package": "aisdk:@ai-sdk/anthropic",
+          "settings": {
+            "apiKey": "***",
+            "baseURL": "http://127.0.0.1:PORT/v1"
+          },
+          "headers": {
+            "X-Layer": "***",
+            "X-Layer-inline": "***",
+            "X-Zygo-Session": "***"
+          },
+          "models": {
+            "lead": {
+              "name": "lead",
+              "limit": {
+                "context": 333333,
+                "output": 4000
+              }
+            },
+            "code": {
+              "name": "code",
+              "limit": {
+                "context": 333333,
+                "output": 4000
+              }
+            },
+            "read": {
+              "name": "read",
+              "limit": {
+                "context": 333333,
+                "output": 4000
+              }
+            }
+          }
+        }
+      }
     }
-  ],
-  "username": "unknown"
-}
+  }
+]

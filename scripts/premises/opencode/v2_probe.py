@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper of run-opencode-v2.sh (P5-33, OpenCode 2.x premises). Python 3 stdlib only.
+"""Helper of run-opencode.sh (P5-33, OpenCode 2.x premises). Python 3 stdlib only.
 
 v2_probe.py summary                          -> a compaction summary in OpenCode 2's template
 v2_probe.py config <kind> <mock url> <run> <premises dir> <dummy key>
@@ -445,7 +445,6 @@ def analyze(run, fx, version, schema_url, date, key, server_pw, dummy):
             "ctx.tool keys": setup(s1).get("toolKeys"),
             "ctx.location": setup(s1).get("location"),
             "ctx.app": setup(s1).get("app"),
-            "1.x plugin file <config dir>/plugins/zygo.js: its init log exists (it ran)": os.path.exists(run + "/plog-s1/plugin-init.json"),
             "private server, before the first prompt: agent ids of GET /api/agent": [a.get("id") for a in data("agent-early")],
             "private server, before the first prompt: an agent of GET /api/agent has a model": any(a.get("model") for a in data("agent-early")),
             "private server, before the first prompt: MCP servers of GET /api/mcp": data("mcp"),
@@ -784,7 +783,7 @@ V_DEFAULTS = {
     "probe-server-socket": {"branch": "holds"},
     "probe-inline-paths": {"branch": "holds"},
 }
-V_EVIDENCE = "fixtures/opencode-v2/v-premises/"
+V_EVIDENCE = "fixtures/opencode/v-premises/"
 # PV7: the folder text of each platform; a platform is confirmed when a line of the strings capture holds its text.
 PV7_CANDIDATES = {"linux": (["/etc/opencode"], "/etc/opencode"),
                   "macos": (["/Library/Application Support/opencode"], "/Library/Application Support/opencode"),

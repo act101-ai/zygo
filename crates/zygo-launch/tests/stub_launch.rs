@@ -842,7 +842,7 @@ fn oc2_path_refused_launch_exits_2_and_the_agent_does_not_start() {
 fn oc2_path_acp_follows_the_pv6_entry() {
     // OpenCode 2 design acceptance item 5, premise PV6: `holds` passes `acp`; `fails` (the default) refuses it
     let result: Value = serde_json::from_str(
-        &std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2/result.json")).unwrap(),
+        &std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/result.json")).unwrap(),
     )
     .unwrap();
     let branch = result["v_premises"]["PV6"]["branch"].as_str().unwrap();

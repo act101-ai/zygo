@@ -68,7 +68,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     live_window: LiveWindow::Refused("OpenCode reads its window at start; relaunch with zygo opencode --compact <n>"),
 };
 
-/// One row for each flag name of the pinned OpenCode 2 help (`fixtures/opencode-v2/help/*.txt`; OpenCode 2 design
+/// One row for each flag name of the pinned OpenCode 2 help (`fixtures/opencode/help/*.txt`; OpenCode 2 design
 /// V§6.3.1, D61 b-f, u). The class is the V§6.3.1 table; a help flag that the table does not name is Remove, so that no
 /// value of a flag that zygo does not know is saved in the workspace state (W-C7). A typed row (`string`, `integer`,
 /// `choice`, `key=value`, `<…>`) is `Required`; `--worktree, -w [=name]` takes a value only with `=`, so it is `None`.
@@ -139,12 +139,12 @@ pub const ARG_FLAGS: &[ArgFlag] = &[
     flag(&["--env"], Arity::Variadic, ArgClass::Remove),            // secret: KEY=VALUE environment of an MCP server (D61 aa)
 ];
 
-/// The boolean rows of the pinned OpenCode 2 root help (`fixtures/opencode-v2/help/opencode.txt`, FLAGS and GLOBAL
+/// The boolean rows of the pinned OpenCode 2 root help (`fixtures/opencode/help/opencode.txt`, FLAGS and GLOBAL
 /// FLAGS; D61 c). Each takes no value, but a next token `true` or `false` is its value. Each is also in
 /// [`COMMAND_BOOLEANS`], which the walk of [`subcommand`] reads (D61 t).
 pub const GLOBAL_BOOLEANS: &[&str] = &["--standalone", "--auto", "-c", "--continue", "-h", "--help", "-v", "--version", "--wizard", "--print-logs"];
 
-/// The boolean rows of every file of `fixtures/opencode-v2/help/` (D61 c, e), without `-f` (the `-f`/`--file` row
+/// The boolean rows of every file of `fixtures/opencode/help/` (D61 c, e), without `-f` (the `-f`/`--file` row
 /// decides it, D61 d). `--worktree, -w [=name]` takes a value only with `=`, so it is here. `--no-<x>` is not listed
 /// ([`takes_value`] gives it no value).
 pub const COMMAND_BOOLEANS: &[&str] = &[
@@ -227,7 +227,7 @@ fn takes_value(token: &str, after: Option<&str>, booleans: &[&str]) -> bool {
     }
 }
 
-/// The subcommand names of the pinned OpenCode 2 root help (`fixtures/opencode-v2/help/opencode.txt`, the
+/// The subcommand names of the pinned OpenCode 2 root help (`fixtures/opencode/help/opencode.txt`, the
 /// `SUBCOMMANDS` block, with `update`, the second name of `upgrade`; OpenCode 2 design V§6.1.2).
 pub const SUBCOMMANDS: &[&str] = &[
     "upgrade",
@@ -252,7 +252,7 @@ pub const SUBCOMMANDS: &[&str] = &[
 ];
 
 /// The command paths whose pinned help lists `--standalone` (V§6.1.2): the root (the TUI, the empty path) first. A
-/// test compares the table with the help files of `fixtures/opencode-v2/help/`.
+/// test compares the table with the help files of `fixtures/opencode/help/`.
 pub const STANDALONE: &[&[&str]] = &[
     &[],
     &["run"],
@@ -371,7 +371,7 @@ pub(super) fn mcp_tool(server: &str, tool: &str) -> String {
 fn tool_name(t: &str) -> &str {
     match t {
         "shell" => "Bash",
-        // The 1.x name; OpenCode 2 has no `bash` tool. It stays while the 1.x fixtures are read (OC-5 D49 e).
+        // The 1.x name; OpenCode 2 has no `bash` tool. It stays until backlog line 101 is done (D49 e, D71 h).
         "bash" => "Bash",
         "read" => "Read",
         "edit" => "Edit",

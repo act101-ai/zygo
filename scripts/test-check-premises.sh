@@ -40,7 +40,7 @@ PR="$T/.pristine"
 # directories is a hard link to the pristine file (when cp can make one), so a case must replace such
 # a file (edit, mv, rm) and not write into it; pristine_guard fails the suite when a case writes into one.
 OWN="fixtures/claude-code/settings-schema.json fixtures/codex/config.schema.json
-    fixtures/codex/config.schema.source.txt fixtures/opencode/help.txt scripts/premises/live-claude.sh"
+    fixtures/codex/config.schema.source.txt fixtures/opencode/help/opencode.txt scripts/premises/live-claude.sh"
 # LINK: the cp option that makes a hard link for each file (set by mk_pristine), or nothing.
 LINK=""
 
@@ -785,13 +785,13 @@ expect_fail "a path in the scan scope holds ':': $SCH:x"
 
 CASE="a symlink under fixtures"
 D=$(mk link_fixture)
-ln -s ../opencode/help.txt "$D/fixtures/codex/link.txt"
+ln -s ../opencode/help/opencode.txt "$D/fixtures/codex/link.txt"
 run "$D"
 expect_fail "fixtures/codex/link.txt is a symlink; a symlink in the scan scope is not scanned and is not evidence"
 
 CASE="a symlink under the live scripts"
 D=$(mk link_live)
-ln -s ../../../fixtures/opencode/help.txt "$D/scripts/premises/live/link.txt"
+ln -s ../../../fixtures/opencode/help/opencode.txt "$D/scripts/premises/live/link.txt"
 run "$D"
 expect_fail "scripts/premises/live/link.txt is a symlink; a symlink in the scan scope is not scanned and is not evidence"
 
@@ -1074,7 +1074,7 @@ expect_ok_alone
 
 CASE="TF-3: under bash, a required file with a NUL"
 D=$(mk tf3_required)
-printf 'x\0\n' > "$D/fixtures/opencode/help.txt"
+printf 'x\0\n' > "$D/fixtures/opencode/help/opencode.txt"
 run_split "$D" '' bash
 expect_ok_alone
 

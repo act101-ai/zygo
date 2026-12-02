@@ -1,11 +1,11 @@
 #!/bin/sh
 # Smoke run and static captures: `claude -p hi` against the mock records one /v1/messages
-# request; `claude --help`, `opencode --help`, the settings JSON schema, and the modelPicker /
-# updatedToolOutput validation texts embedded in the pinned Claude Code binary.
+# request; `claude --help`, the settings JSON schema, and the modelPicker / updatedToolOutput
+# validation texts embedded in the pinned Claude Code binary. The OpenCode 2.x help files
+# (fixtures/opencode/help/) come from run-opencode.sh with OC2_PARTS=all (OC-10, V§6.5).
 . "$(dirname "$0")/lib.sh"
 FXC="$REPO_DIR/fixtures/claude-code"
-FXO="$REPO_DIR/fixtures/opencode"
-mkdir -p "$FXC/requests" "$FXO"
+mkdir -p "$FXC/requests"
 new_run smoke
 start_mock
 run_claude -p hi </dev/null >"$RUN/out.txt" 2>&1 || true
@@ -17,8 +17,6 @@ scrub "$f" >"$FXC/requests/smoke.json"
 
 (cd "$R" && $(agent_env) "$CLAUDE_BIN" --help) >"$RUN/claude-help.txt" 2>&1
 scrub "$RUN/claude-help.txt" >"$FXC/help.txt"
-(cd "$R" && $(agent_env) "$OPENCODE_BIN" --help) >"$RUN/opencode-help.txt" 2>&1
-scrub "$RUN/opencode-help.txt" >"$FXO/help.txt"
 
 # Settings schema: the schemastore file verbatim, and its source, date and checksum beside it.
 URL=https://json.schemastore.org/claude-code-settings.json

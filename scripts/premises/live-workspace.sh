@@ -1,8 +1,10 @@
 #!/bin/sh
-# Live premises PW1, PW2, PW3, PW4, PW5, PW7, PW9, PW10, PW16 (node P2; workspaces spec W§17):
-# what the pinned Claude Code and OpenCode do with session ids, hooks, resume and SIGTERM.
-# Usage: sh scripts/premises/live-workspace.sh [c1 c2 c5 c5l c7 oc]
-#   No argument: every part, one LIVE line for each of the nine ids, exit 0. The fixtures are written
+# Live premises PW1, PW2, PW3, PW5, PW7, PW9, PW10, PW16 (node P2; workspaces spec W§17): what the
+# pinned Claude Code does with session ids, hooks, resume and SIGTERM. PW4 and the OpenCode half of PW9
+# (OpenCode 2.x) come from run-opencode.sh with OC2_PARTS=all (OC-10, V§6.5); this script has no
+# OpenCode part.
+# Usage: sh scripts/premises/live-workspace.sh [c1 c2 c5 c5l c7]
+#   No argument: every part, one LIVE line for each of the eight ids, exit 0. The fixtures are written
 #   to the scratch folder and replace the committed ones only at the end of the full run.
 #   With part names: only those parts, for work on the script; fixtures stay in the scratch folder
 #   and the LIVE lines are not results (a sub-check of a part that did not run is a FAIL).
@@ -11,10 +13,9 @@
 # Run by hand only, with claude and opencode on PATH (the caller adds the OpenCode folder).
 #
 # What this run does to the machine:
-# - Parts c1, c2, c5, c7 (Claude Code) and oc (OpenCode) use a temporary HOME and config folder in
-#   the scratch folder, the dummy key and the mock upstream of lib.sh: no login is read, no model
-#   request leaves the machine, nothing under the real HOME is written. OpenCode fetches its
-#   provider package from the package registry into the temporary HOME.
+# - Parts c1, c2, c5, c7 (Claude Code) use a temporary HOME and config folder in the scratch folder,
+#   the dummy key and the mock upstream of lib.sh: no login is read, no model request leaves the
+#   machine, nothing under the real HOME is written.
 # - Part c5l (one sub-check of PW5) runs one print-mode turn of Claude Code on the stored login of
 #   the real HOME, with the caller's CLAUDE_CONFIG_DIR (else the default config folder):
 #   --setting-sources project leaves the user's settings, hooks and plugins out, --strict-mcp-config
@@ -45,9 +46,9 @@ zp_end() {
 }
 trap 'zp_end $?' EXIT; trap 'zp_end 129' HUP; trap 'zp_end 130' INT; trap 'zp_end 141' PIPE; trap 'zp_end 143' TERM
 
-PARTS="c1 c2 c5 c5l c7 oc"
+PARTS="c1 c2 c5 c5l c7"
 for _a in "$@"; do
-  case " $PARTS " in *" $_a "*) ;; *) echo "usage: live-workspace.sh [c1 c2 c5 c5l c7 oc]"; exit 2 ;; esac
+  case " $PARTS " in *" $_a "*) ;; *) echo "usage: live-workspace.sh [c1 c2 c5 c5l c7]"; exit 2 ;; esac
 done
 TMUX_BIN=$(command -v tmux) || { echo "live: tmux is not on PATH"; exit 1; }
 for _t in jq python3 perl; do command -v "$_t" >/dev/null || { echo "live: $_t is not on PATH"; exit 1; }; done
@@ -63,10 +64,10 @@ echo "live: Claude Code $LIVE_CC_VER, OpenCode $LIVE_OC_VER, $("$TMUX_BIN" -V)"
 BASE="$N2_SCRATCH/live-$$"
 REC="$BASE/ws-rec"; mkdir -p "$REC"
 # Fixtures are written to the scratch folder; only a full run copies them over the committed ones, at its end.
-FXC="$BASE/fx-claude-code"; FXO="$BASE/fx-opencode"
-OUTC="$REPO_DIR/fixtures/claude-code/workspace"; OUTO="$REPO_DIR/fixtures/opencode/workspace"
-[ $# -eq 0 ] || { OUTC=$FXC; OUTO=$FXO; echo "live: partial run ($*): fixtures stay in the scratch folder; the LIVE lines are not results"; }
-mkdir -p "$FXC" "$FXO"
+FXC="$BASE/fx-claude-code"
+OUTC="$REPO_DIR/fixtures/claude-code/workspace"
+[ $# -eq 0 ] || { OUTC=$FXC; echo "live: partial run ($*): fixtures stay in the scratch folder; the LIVE lines are not results"; }
+mkdir -p "$FXC"
 EXTRA_ENV="DISABLE_AUTOUPDATER=1"
 PW_TICKS=$(pw_ticks)   # polls per second of a wait bound (workspace_lib.sh: 10 unless PW_TEST=1)
 DENY="zygo: workspace is draining for down; finish your turn"
@@ -86,8 +87,6 @@ uuid() { python3 -I -c 'import uuid; print(uuid.uuid4())'; }
 yn() { if [ "$1" -eq 0 ]; then echo yes; else echo no; fi; }
 # pnote <PW id> <sub id> <detail>: note (workspace_lib.sh), and the same as one stdout line "note <PW id> <sub id> <detail>".
 pnote() { note "$@"; printf 'note %s %s %s\n' "$1" "$2" "$(clean "$3")"; }
-# pw4_rest <reason>: the notes 4.7, 4.8 and 4.9 when part oc ends before them (node E2).
-pw4_rest() { for n in 4.7 4.8 4.9; do pnote PW4 "$n" "not run: $1"; done; }
 WA="$PREMISES_DIR/workspace_analyze.py"
 # steps <prefix> <steps json>: SSE files and mock rules of one scripted sequence (steps.py)
 steps() {
@@ -547,249 +546,24 @@ PY
   kill "$EP" 2>/dev/null; unpid "$EP"
 }
 
-# --- oc: PW4, PW9 (OpenCode) ---------------------------------------------------------------------
-# oc <tag> <seconds> <opencode args>: one bounded OpenCode command, isolated HOME, plugin log $RUN/plog-<tag>
-oc() {
-  _t=$1 _s=$2; shift 2
-  LIVE_VARS="PW_OC_LOG=$RUN/plog-$_t${OC_BLOCK:+ PW_OC_BLOCK=$OC_BLOCK}"; LIVE_TIMEOUT=$_s
-  live_exec "$OPENCODE_BIN" "$@" </dev/null >"$RUN/out-$_t.txt" 2>"$RUN/err-$_t.txt"; _rc=$?
-  LIVE_VARS=""; LIVE_TIMEOUT=""
-  return $_rc
-}
-ocq() { jq -r -s "$2" "$RUN/plog-$1/events.jsonl" 2>/dev/null; }   # <tag> <jq program over the list of log lines>
-IDLE='select(.hook == "event" and (.type == "session.idle" or (.type == "session.status" and .status == "idle")))'
-oc_sid() { ocq "$1" '[.[] | select((.sessionID | type) == "string" and (.sessionID | startswith("ses_")))][0].sessionID // empty'; }
-oc_idle() { [ "$(ocq "$1" "[.[] | $IDLE] | length")" -gt 0 ]; }
-part_oc() {
-  ALLO="PW4:4.1 PW4:4.2 PW4:4.3 PW4:4.4 PW9:9.5 PW9:9.6 PW9:9.7"
-  live_run oc
-  OCD="$H/.config/opencode"; mkdir -p "$OCD/plugins"
-  cat >"$OCD/plugins/zygo-ws-probe.js" <<'JS'
-// Probe plugin of live-workspace.sh (node P2): one JSON line per plugin hook call in $PW_OC_LOG/events.jsonl.
-import { appendFileSync, mkdirSync } from "node:fs";
-
-const dir = process.env.PW_OC_LOG;
-const put = (o) => {
-  try {
-    mkdirSync(dir, { recursive: true });
-    appendFileSync(`${dir}/events.jsonl`, JSON.stringify({ t: Date.now(), ...o }) + "\n");
-  } catch {}
-};
-const sid = (e) => {
-  const p = e.properties || {};
-  const i = p.info || {};
-  return p.sessionID || i.sessionID || (String(e.type).startsWith("session.") ? i.id : undefined) || (p.part || {}).sessionID || null;
-};
-const status = (e) => {
-  const s = (e.properties || {}).status;
-  return s && typeof s === "object" ? s.type : s;
-};
-export const ZygoWsProbe = async () => {
-  put({ hook: "init" });
-  return {
-    event: async ({ event }) => put({ hook: "event", type: event.type, sessionID: sid(event), status: status(event) }),
-    "chat.message": async (input) => put({ hook: "chat.message", sessionID: input && input.sessionID }),
-    "tool.execute.before": async (input, output) => {
-      put({ hook: "tool.execute.before", tool: input.tool, sessionID: input.sessionID, argKeys: Object.keys((output && output.args) || {}).sort() });
-      if (process.env.PW_OC_BLOCK && process.env.PW_OC_BLOCK === input.tool) throw new Error("zygo: workspace is draining for down; finish your turn");
-    },
-    "tool.execute.after": async (input) => put({ hook: "tool.execute.after", tool: input.tool, sessionID: input.sessionID }),
-  };
-};
-JS
-  OCX='"extra": {"body": "\"tools\""}'
-  steps pw4 '{"trigger": "tracer-pw4-task go", '"$OCX"', "steps": [
-    {"tool": "task", "input": {"description": "pw4", "prompt": "tracer-pw4-sub say hi", "subagent_type": "pw-sub"}},
-    {"text": "pw4 lead done"}]}'
-  steps pw4b '{"trigger": "tracer-pw4-block go", '"$OCX"', "steps": [
-    {"tool": "task", "input": {"description": "pw4b", "prompt": "tracer-pw4-bsub say hi", "subagent_type": "pw-sub"}},
-    {"text": "pw4 block lead done"}]}'
-  start_mock "$RUN/rules.json"
-  jq -n --arg u "$MOCK_URL/v1" --arg k "$DUMMY_KEY" '{model: "zygo/lead",
-    provider: {zygo: {npm: "@ai-sdk/anthropic", options: {baseURL: $u, apiKey: $k}, models: {lead: {limit: {context: 200000, output: 4000}}}}},
-    agent: {"pw-sub": {mode: "subagent", description: "probe subagent", prompt: "Do what the message says.", model: "zygo/lead"}},
-    permission: {edit: "deny", bash: "deny", task: "allow"}}' >"$OCD/opencode.json"
-  OC_BLOCK=""
-  # Run a: one turn; the plugin's view of the session id and of the idle event.
-  oc a 180 run "tracer-pw4-a first turn"; rc=$?
-  OSID=$(oc_sid a)
-  oc la 60 session list --format json
-  t=1; [ -n "$OSID" ] && grep -qF "$OSID" "$RUN/out-la.txt" && t=0
-  first=$(ocq a '[.[] | select((.sessionID | type) == "string" and (.sessionID | startswith("ses_")))][0] | "\(.hook) \(.type // .tool // "")"')
-  sub PW4 4.1 $t "opencode run, exit $rc: the plugin saw a sessionID that opencode session list shows: $(yn $t); first hook that carries it: ${first:-none}"
-  if [ -z "$OSID" ]; then
-    rest "the plugin saw no sessionID in run a (output: $(said a))" PW4:4.2
-  else
-    oc b 180 run -s "$OSID" "tracer-pw4-b second turn"; rc=$?
-    same=$(ocq b '[.[] | select((.sessionID | type) == "string") | .sessionID] | unique | join(" ")')
-    t=1; req_both 'tracer-pw4-b' 'tracer-pw4-a' && [ "$same" = "$OSID" ] && t=0
-    sub PW4 4.2 $t "opencode run -s <id>, exit $rc: the request of the second prompt holds the first prompt and the plugin saw only the first id: $(yn $t)"
-  fi
-  idle=$(ocq a "[.[] | $IDLE | .type] | unique | join(\",\")")
-  t=1; oc_idle a && t=0
-  sub PW4 4.3 $t "idle event after the turn of run a: $(yn $t); event types: ${idle:-none}"
-  ocq a '[.[] | select(.hook == "event") | .type] | unique | .[]' >"$RUN/oc-event-types.txt"
-  pub "$RUN/oc-event-types.txt" plugin-event-types.txt "$FXO"
-  # Run c: the task tool; the plugin sees it before the subagent's first request.
-  oc c 180 run "tracer-pw4-task go"; rc=$?
-  r=$(python3 -I - "$RUN/plog-c/events.jsonl" "$RUN/rec" tracer-pw4-sub "$RUN/before-task.json" <<'PY'
-import json, os, sys
-log, rec, mark, out = sys.argv[1:5]
-before = None
-if os.path.exists(log):
-    for line in open(log):
-        e = json.loads(line)
-        if e.get("hook") == "tool.execute.before" and e.get("tool") == "task":
-            before = e
-            break
-first = None
-for f in sorted(os.listdir(rec)):
-    if not f[0].isdigit():
-        continue
-    b = json.load(open(os.path.join(rec, f))).get("body")
-    if isinstance(b, dict) and b.get("messages") and mark in json.dumps(b["messages"][0]):
-        first = os.path.getmtime(os.path.join(rec, f)) * 1000
-        break
-if before:
-    json.dump({k: v for k, v in before.items() if k != "t"}, open(out, "w"), indent=2)
-print("yes" if before else "no", "yes" if first else "no", "yes" if before and first and before["t"] <= first else "no")
-PY
-)
-  set -- ${r:-no no no}
-  t=1; [ "$1" = yes ] && [ "$2" = yes ] && [ "$3" = yes ] && t=0
-  sub PW4 4.4 $t "task tool, exit $rc: tool.execute.before saw task: $1; the subagent ran: $2; the hook came before the subagent's first request: $3"
-  pub "$RUN/before-task.json" tool.execute.before-task.json "$FXO"
-  # Run d (not part of the verdict): a throw in tool.execute.before for task.
-  OC_BLOCK=task
-  oc d 180 run "tracer-pw4-block go"; rc=$?
-  OC_BLOCK=""
-  ran=$(python3 -I -c 'import json, os, sys
-n = 0
-for f in sorted(os.listdir(sys.argv[1])):
-    if f[0].isdigit():
-        b = json.load(open(os.path.join(sys.argv[1], f))).get("body")
-        if isinstance(b, dict) and b.get("messages") and "tracer-pw4-bsub" in json.dumps(b["messages"][0]):
-            n += 1
-print(n)' "$RUN/rec")
-  t2=1; req_both 'toolu_pw4b_00_task' 'workspace is draining for down; finish your turn' && t2=0
-  note PW4 4.5 "a throw in tool.execute.before for task, exit $rc: subagent requests $ran; the next request of the lead holds the thrown text: $(yn $t2)"
-  # PW9, OpenCode: the TUI in a pane, one turn, SIGTERM to the idle agent, then the session is listed and resumed.
-  echo "cd '$R' && exec env -i PATH='$TOOL_PATH' TERM=xterm-256color HOME='$H' XDG_CONFIG_HOME='$H/.config' XDG_DATA_HOME='$H/.local/share' XDG_CACHE_HOME='$H/.cache' XDG_STATE_HOME='$H/.local/state' OPENCODE_DISABLE_AUTOUPDATE=1 PW_OC_LOG='$RUN/plog-t' '$OPENCODE_BIN'" >"$RUN/pane-zo9.sh"
-  if ! tm new-session -d -s zo9 -x 200 -y 50 -c "$R" -- /bin/sh "$RUN/pane-zo9.sh"; then
-    rest "tmux did not start the pane" PW9:9.5 PW9:9.6 PW9:9.7; pw4_rest "tmux did not start the pane"; stop_mock; return
-  fi
-  OCPID=$(tm display-message -p -t "=zo9:" '#{pane_pid}'); LIVE_PIDS="$LIVE_PIDS $OCPID"
-  if ! wait_for 60 test -s "$RUN/plog-t/events.jsonl"; then
-    pane_end zo9 "$OCPID"; rest "timeout 60 s: the OpenCode TUI did not load the plugin" PW9:9.5 PW9:9.6 PW9:9.7; pw4_rest "timeout 60 s: the OpenCode TUI did not load the plugin"; stop_mock; return
-  fi
-  nap 5
-  say zo9 "tracer-pw9-oc first turn"
-  if ! wait_for 90 req_has 'tracer-pw9-oc first'; then
-    pane_end zo9 "$OCPID"; rest "timeout 90 s: no request with the prompt typed into the OpenCode TUI" PW9:9.5 PW9:9.6 PW9:9.7; pw4_rest "timeout 90 s: no request with the prompt typed into the OpenCode TUI"; stop_mock; return
-  fi
-  t=1; wait_for 30 oc_idle t && t=0
-  TSID=$(oc_sid t)
-  note PW4 4.6 "in the TUI the plugin saw a sessionID: $(yn "$([ -n "$TSID" ]; echo $?)"); idle event within 30 s of the request: $(yn $t)"
-  # 4.7 (node E2): the TUI's typed prompt gives a session.status busy event of the main session before its first request.
-  r=$(python3 -I - "$RUN/plog-t/events.jsonl" "$RUN/rec" 'tracer-pw9-oc first' "$TSID" <<'PY'
-import json, os, sys
-log, rec, mark, sid = sys.argv[1:5]
-busy = None
-if os.path.exists(log):
-    for line in open(log):
-        e = json.loads(line)
-        if e.get("hook") == "event" and e.get("type") == "session.status" and e.get("status") == "busy" and sid and e.get("sessionID") == sid:
-            busy = e["t"]
-            break
-first = None
-for f in sorted(os.listdir(rec)):
-    if not f[0].isdigit():
-        continue
-    p = os.path.join(rec, f)
-    b = json.load(open(p)).get("body")
-    if isinstance(b, dict) and mark in json.dumps(b.get("messages", [])):
-        first = os.path.getmtime(p) * 1000
-        break
-print("yes" if busy else "no", "yes" if first else "no", "yes" if busy and first and busy <= first else "no")
-PY
-)
-  set -- ${r:-no no no}
-  if [ -z "$TSID" ]; then pnote PW4 4.7 "not run: the plugin saw no session id in the TUI"; else
-  pnote PW4 4.7 "TUI typed prompt: a session.status busy event of the main session: $1; a request with the prompt: $2; the busy event came before that request (request file time): $3"; fi
-  [ "$t" -eq 0 ] || nap 5
-  kill -TERM "$OCPID"
-  t=1; wait_for 15 gone "$OCPID" && t=0
-  sub PW9 9.5 $t "OpenCode TUI, idle, SIGTERM: process ended within 15 s: $(yn $t)"
-  pane_end zo9 "$OCPID"
-  oc lt 60 session list --format json
-  [ -n "$TSID" ] || TSID=$(jq -r 'map(select((.title // "") | test("tracer-pw9"))) | .[0].id // empty' "$RUN/out-lt.txt" 2>/dev/null)
-  t=1; [ -n "$TSID" ] && grep -qF "$TSID" "$RUN/out-lt.txt" && t=0
-  sub PW9 9.6 $t "OpenCode: opencode session list shows the session after SIGTERM: $(yn $t)"
-  if [ -z "$TSID" ]; then
-    rest "no session id of the TUI session" PW9:9.7
-  else
-    oc r 180 run -s "$TSID" "tracer-pw9-ocb second turn"; rc=$?
-    t=1; req_both 'tracer-pw9-ocb' 'tracer-pw9-oc first' && t=0
-    sub PW9 9.7 $t "OpenCode: opencode run -s <id>, exit $rc: the conversation saved at SIGTERM was resumed and continued: $(yn $t)"
-  fi
-  # 4.8 (node E2): a TUI started with --session=<id> resumes that session; the plugin's first session id is <id>.
-  if [ -z "$TSID" ]; then
-    pnote PW4 4.8 "not run: no session id of the TUI session"; pnote PW4 4.9 "not run: no session id of the TUI session"
-  else
-    tuienv="cd '$R' && exec env -i PATH='$TOOL_PATH' TERM=xterm-256color HOME='$H' XDG_CONFIG_HOME='$H/.config' XDG_DATA_HOME='$H/.local/share' XDG_CACHE_HOME='$H/.cache' XDG_STATE_HOME='$H/.local/state' OPENCODE_DISABLE_AUTOUPDATE=1"
-    echo "$tuienv PW_OC_LOG='$RUN/plog-t8' '$OPENCODE_BIN' --session=$TSID" >"$RUN/pane-zo8.sh"
-    t=1 f=no
-    if tm new-session -d -s zo8 -x 200 -y 50 -c "$R" -- /bin/sh "$RUN/pane-zo8.sh"; then
-      P8=$(tm display-message -p -t "=zo8:" '#{pane_id}'); PID8=$(tm display-message -p -t "$P8" '#{pane_pid}'); LIVE_PIDS="$LIVE_PIDS $PID8"
-      if wait_for 60 test -s "$RUN/plog-t8/events.jsonl"; then
-        nap 5
-        tm send-keys -t "$P8" -l "tracer-pw4-8 resumed turn"; sleep 0.5; tm send-keys -t "$P8" Enter
-        wait_for 90 req_both 'tracer-pw4-8' 'tracer-pw9-oc first' && t=0
-        [ "$(oc_sid t8)" = "$TSID" ] && f=yes
-      fi
-      pane_end zo8 "$PID8"
-    fi
-    pnote PW4 4.8 "TUI started with --session=<id>: the request of a new prompt holds the earlier prompt: $(yn $t); the plugin's first session id is <id>: $f"
-    # 4.9 (node E2, AU27 known limit 1): a new TUI, /sessions, Enter: a switch to the most recent session (the 4.8 one).
-    echo "$tuienv PW_OC_LOG='$RUN/plog-t9' '$OPENCODE_BIN'" >"$RUN/pane-zo9b.sh"
-    sw=no up=no types=""
-    if tm new-session -d -s zo9b -x 200 -y 50 -c "$R" -- /bin/sh "$RUN/pane-zo9b.sh"; then
-      P9=$(tm display-message -p -t "=zo9b:" '#{pane_id}'); PID9=$(tm display-message -p -t "$P9" '#{pane_pid}'); LIVE_PIDS="$LIVE_PIDS $PID9"
-      if wait_for 60 test -s "$RUN/plog-t9/events.jsonl"; then
-        nap 5
-        tm send-keys -t "$P9" -l "/sessions"; sleep 0.5; tm send-keys -t "$P9" Enter; nap 3; tm send-keys -t "$P9" Enter
-        wait_for 15 sh -c 'LC_ALL=C "$0" -S "$1" -f /dev/null capture-pane -p -t "$2" | grep -qF "tracer-pw4-8 resumed turn"' "$TMUX_BIN" "$SOCK" "$P9" && sw=yes
-        nap 3
-        up=$(ocq t9 "[.[] | select(.hook == \"event\" and .type == \"session.updated\" and .sessionID == \"$TSID\")] | length")
-        [ "${up:-0}" -gt 0 ] 2>/dev/null && up=yes || up=no
-        types=$(ocq t9 "[.[] | select(.hook == \"event\" and .sessionID == \"$TSID\") | .type] | unique | join(\",\")")
-      fi
-      pane_end zo9b "$PID9"
-    fi
-    pnote PW4 4.9 "TUI switch to an existing session (/sessions, Enter): the switch was seen in the pane: $sw; a session.updated event whose info.id is that session: $up; event types with that session id: ${types:-none}"
-  fi
-  stop_mock
-}
-
 # --- run the parts, then one LIVE line per id ------------------------------------------------------
 for p in ${*:-$PARTS}; do "part_$p"; done
 
 # finish (workspace_lib.sh): every sub-check of the list needs an ok or FAIL line; the fixture is
 # written in the scratch folder; the LIVE line names the path that the fixture has after the run.
-CC="Claude Code $LIVE_CC_VER"; OC="OpenCode $LIVE_OC_VER"
+CC="Claude Code $LIVE_CC_VER"
 finish PW1 "$LIVE_CC_VER" "$FXC/pw1.txt" "$CC" "1.1 1.2 1.3 1.4" "$OUTC/pw1.txt"
 finish PW2 "$LIVE_CC_VER" "$FXC/pw2.txt" "$CC" "2.1 2.2 2.3" "$OUTC/pw2.txt"
 finish PW3 "$LIVE_CC_VER" "$FXC/pw3.txt" "$CC" "3.1 3.2" "$OUTC/pw3.txt"
-finish PW4 "$LIVE_OC_VER" "$FXO/pw4.txt" "$OC" "4.1 4.2 4.3 4.4" "$OUTO/pw4.txt"
 finish PW5 "$LIVE_CC_VER" "$FXC/pw5.txt" "$CC" "5.1 5.2 5.3 5.4 5.5" "$OUTC/pw5.txt"
 finish PW7 "$LIVE_CC_VER" "$FXC/pw7.txt" "$CC" "7.1 7.2 7.3 7.4 7.5 7.6" "$OUTC/pw7.txt"
-finish PW9 "$LIVE_CC_VER + $LIVE_OC_VER" "$FXC/pw9.txt" "$CC + $OC" "9.1 9.2 9.3 9.5 9.6 9.7" "$OUTC/pw9.txt"
+finish PW9 "$LIVE_CC_VER" "$FXC/pw9.txt" "$CC" "9.1 9.2 9.3" "$OUTC/pw9.txt"
 finish PW10 "$LIVE_CC_VER" "$FXC/pw10.txt" "$CC" "10.1 10.2" "$OUTC/pw10.txt"
 finish PW16 "$LIVE_CC_VER" "$FXC/pw16.txt" "$CC" "16.1 16.2" "$OUTC/pw16.txt"
 tm kill-server 2>/dev/null
 # A full run that came this far replaces the committed fixtures with the new ones.
 if [ $# -eq 0 ]; then
-  rm -rf "$OUTC" "$OUTO" && mkdir -p "$OUTC" "$OUTO" && cp "$FXC"/* "$OUTC"/ && cp "$FXO"/* "$OUTO"/ ||
+  rm -rf "$OUTC" && mkdir -p "$OUTC" && cp "$FXC"/* "$OUTC"/ ||
     { echo "live: the fixtures could not be copied to the repository"; exit 1; }
 fi
 live_done "${OUTC%/claude-code/workspace}"

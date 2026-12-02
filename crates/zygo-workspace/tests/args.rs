@@ -336,12 +336,12 @@ fn binary_options() -> Vec<(Vec<String>, Arity)> {
         .collect()
 }
 
-/// OpenCode 2 (`fixtures/opencode-v2/help/*.txt`): a row is a line that starts with spaces and then `--`; the names
+/// OpenCode 2 (`fixtures/opencode/help/*.txt`): a row is a line that starts with spaces and then `--`; the names
 /// are the text up to the first run of two spaces, split at `, `, each its first word; a word after the last name is
 /// the value type (required), none or `[=name]` is a boolean. A short letter with two owners stays only on the row of
 /// the V§6.3.1 table (D61 d): `-f` on `--file`, `-m` on `--model`.
 fn opencode_options() -> Vec<(Vec<String>, Arity)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2/help");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/help");
     let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
     files.sort();
     let mut rows = vec![];

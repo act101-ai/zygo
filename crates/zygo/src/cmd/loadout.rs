@@ -1095,24 +1095,6 @@ mod tests {
                 ("{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}", H),
             ])
         );
-        assert_eq!(
-            help_words_changed("opencode/help.txt"),
-            pairs(&[
-                ("[]]", H),
-                ("[aliases:", H),
-                ("[array]", H),
-                ("[boolean]", H),
-                ("[choices:", H),
-                ("[default:", H),
-                ("[default]", H),
-                ("[message..]", H),
-                ("[number]", H),
-                ("[project]", H),
-                ("[provider]", H),
-                ("[sessionID]", H),
-                ("[string]", H),
-                ("[target]", H),
-            ])
-        );
+        assert_eq!(help_words_changed("opencode/help/opencode.txt"), pairs(&[("[<directory>]", H), ("[flags]", H)]));
     }
 }

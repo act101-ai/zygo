@@ -117,11 +117,11 @@ fn subcommand_and_events_off_follow_each_client() {
     assert!(!(o.events_off)(&s(&[]), &|| vec!["--bare"]));
 }
 
-/// The help files of OpenCode 2 (`fixtures/opencode-v2/help/`): each file's command path (the words of its USAGE line
+/// The help files of OpenCode 2 (`fixtures/opencode/help/`): each file's command path (the words of its USAGE line
 /// before the first `<` or `[`) and whether it has a flag row `--standalone` (a line that starts with spaces and then
 /// the flag; the `--print-logs` text that names the flag is not a row).
 fn oc2_help_files() -> Vec<(String, Vec<String>, bool, String)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode-v2/help");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/help");
     let mut out = Vec::new();
     for e in std::fs::read_dir(&dir).unwrap() {
         let p = e.unwrap().path();

@@ -732,7 +732,7 @@ fn tui_pick(args: &mut Vec<String>) -> (Option<String>, Option<String>) {
     (model, agent)
 }
 
-/// Premise PV6 (`fixtures/opencode-v2/result.json`, `v_premises.PV6`): `acp` reaches only a private server. The entry
+/// Premise PV6 (`fixtures/opencode/result.json`, `v_premises.PV6`): `acp` reaches only a private server. The entry
 /// is `not-run` with the default branch `fails`, so `refusal` refuses `acp`; the value and the stub launch test that
 /// reads the entry change together.
 const PV6_HOLDS: bool = false;
@@ -821,7 +821,7 @@ fn files_in(env: &Env, cwd: &Path, system_root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// PV7 (`fixtures/opencode-v2/result.json`, OpenCode 2.4.3): the system config paths of each platform. Windows: no path
+/// PV7 (`fixtures/opencode/result.json`, OpenCode 2.4.3): the system config paths of each platform. Windows: no path
 /// is confirmed. A platform not in the table has none (D43, D-h). The managed config is not measured on any platform,
 /// so none is read (D43, D-e).
 const SYSTEM_CONFIG: [(&str, &[&str]); 3] = [
@@ -1032,7 +1032,7 @@ mod tests {
     /// platform not in the record has none.
     #[test]
     fn oc2_preflight_system_paths_match_pv7_for_each_platform() {
-        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/opencode-v2/result.json");
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/opencode/result.json");
         let r: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
         for os in ["linux", "macos", "windows"] {
             let want: Vec<&str> = r["v_premises"]["PV7"]["paths"][os].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect();
