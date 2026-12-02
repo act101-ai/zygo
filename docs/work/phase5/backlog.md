@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OC-4 | Session folder by path: no `OPENCODE_CONFIG_DIR`, inline `plugins` and `skills`, the §15 plugin file | HC-8, OC-3 | TODO | implementation | P5-34 |
 | FM-4 | Tool behavior table `TOOLS`: group rows with `make` and `defs` | EN-5, FM-3 | TODO | judgment | P5-10 |
 | FM-9 | Claude Code hook wiring: `WIRING`, `OWN_KEY`, tool-bound entries from `ToolDecl.before` | FM-3 | TODO | judgment | P5-16 |
 | FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | TODO | implementation | P5-17 |
