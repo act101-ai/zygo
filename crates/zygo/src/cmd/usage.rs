@@ -1,9 +1,13 @@
 use std::fmt::Write;
 
 use anyhow::anyhow;
+use zygo_core::module::{order, owner, Contribution, Module, Unit};
 use zygo_core::tokens::BYTES_PER_TOKEN;
+use zygo_hooks::session_text::SENTENCES;
 use zygo_hooks::statusline::pct;
+use zygo_mcp::tools::TOOLS;
 use zygo_plugins::check::esc;
+use zygo_usage::module_metrics::{MetricValue, ModuleReport};
 use zygo_usage::{Filter, Rates, Savings, Store, Summary};
 use zygo_work::report::parse_since;
 
@@ -14,13 +18,14 @@ use zygo_launch::serve_client::{from_config, sync_pending, Unreachable};
 use super::verbs::{base, VerbCtx};
 use super::UsageError;
 
-const USAGE: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync]";
+const USAGE: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules]";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
     pub session: Option<String>,
     pub since: Option<String>,
     pub sync: bool,
+    pub modules: bool,
 }
 
 pub fn parse(args: &[String]) -> Result<Args, UsageError> {
@@ -34,6 +39,7 @@ pub fn parse(args: &[String]) -> Result<Args, UsageError> {
         };
         match flag {
             "--sync" if inline.is_none() => out.sync = true,
+            "--modules" if inline.is_none() => out.modules = true,
             "--session" | "--since" => {
                 let value = inline.or_else(|| it.next().cloned()).ok_or_else(bad)?;
                 let slot = if flag == "--session" { &mut out.session } else { &mut out.since };
@@ -43,6 +49,10 @@ pub fn parse(args: &[String]) -> Result<Args, UsageError> {
             }
             _ => return Err(bad()),
         }
+    }
+    // HC§6.9: `--modules` with `--sync` is a usage error.
+    if out.sync && out.modules {
+        return Err(bad());
     }
     Ok(out)
 }
@@ -97,19 +107,24 @@ fn usd(v: f64) -> String {
     }
 }
 
+/// The three forms of a spend amount (O§6.6, O§10): `unknown` when the config does not load, the count of requests
+/// with no price when it is over 0, else the amount. `zygo usage` and `zygo usage --modules` both print it.
+fn spend_text(usd_v: f64, unpriced: u64, priced: bool) -> String {
+    if !priced {
+        "unknown (config does not load)".to_string()
+    } else if unpriced > 0 {
+        format!("{} ({unpriced} requests had no price)", usd(usd_v))
+    } else {
+        usd(usd_v)
+    }
+}
+
 /// O§6.6: the net figures, the ratio and the breakdown; `priced` is false when the config does not load, and every
 /// amount (the total and each key's) is then `unknown` (O§10).
 fn savings_lines(o: &mut String, v: &Savings, priced: bool) {
     let n = |k: u64, one: &str| if k == 1 { format!("1 {one}") } else { format!("{k} {one}s") };
     let _ = writeln!(o, "bytes read back: {}\ntokens kept out of context (estimate): {}", v.bytes_read_back, v.kept_out_tokens);
-    let spend = if !priced {
-        "unknown (config does not load)".to_string()
-    } else if v.unpriced > 0 {
-        format!("{} ({} requests had no price)", usd(v.spend_usd), v.unpriced)
-    } else {
-        usd(v.spend_usd)
-    };
-    let _ = writeln!(o, "estimated spend avoided: {spend}");
+    let _ = writeln!(o, "estimated spend avoided: {}", spend_text(v.spend_usd, v.unpriced, priced));
     let ratio = if v.readbacks == 0 { "-".to_string() } else { format!("{:.2}", v.views as f64 / v.readbacks as f64) };
     let _ = writeln!(o, "views: {}, read-backs: {}, view to read-back ratio: {ratio}", v.views, v.readbacks);
     if v.by_key.is_empty() {
@@ -153,6 +168,15 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
     let price = |m: &str, pv: &str, n: u64| catalog.as_ref().and_then(|c| rates(c, m, pv, n));
     let fail = |e: anyhow::Error| anyhow!("zygo usage: {}", esc(&e.to_string()));
     let f = Filter { session, since };
+    if a.modules {
+        // HC§6.9: no database gives zero values and makes no file (`open_read_only` only when the file exists).
+        let r = if ctx.paths.usage_db.exists() {
+            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.module_report(&f, &price)).map_err(fail)?
+        } else {
+            ModuleReport::default()
+        };
+        return Ok(modules_text(&scope, &r, &context_tokens, catalog.is_some()));
+    }
     let (s, v) = if ctx.paths.usage_db.exists() {
         Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.report(&f, &price)).map_err(fail)?
     } else {
@@ -193,6 +217,71 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
         }
     }
     Ok(o)
+}
+
+/// HC§6.9 figure 2 for `module`: the bytes of the JSON of each declared tool definition (`defs(false)`, FM§6.2) and of
+/// each declared sentence text (FM§6.8), divided by `BYTES_PER_TOKEN`, rounded up. No gate, no client, no session. A
+/// declared name with no row adds 0.
+pub fn context_tokens(module: Module) -> u64 {
+    let spec = module.spec();
+    let mut bytes = 0usize;
+    for d in spec.tools {
+        let def = TOOLS.iter().flat_map(|g| (g.defs)(false)).find(|t| t.name == d.name);
+        bytes += def.and_then(|t| serde_json::to_vec(&t).ok()).map_or(0, |b| b.len());
+    }
+    for d in spec.sentences {
+        bytes += SENTENCES.iter().find(|s| s.name == d.name).map_or(0, |s| s.text.len());
+    }
+    (bytes as u64).div_ceil(BYTES_PER_TOKEN)
+}
+
+/// The text of `zygo usage --modules` (HC§6.9, FM-D17): the scope line; for each module of `Module::ALL` that declares
+/// a tool, a sentence or a metric, its id, its tools in `order::TOOLS` order, the context line when `context` is over
+/// 0, and its metrics in declaration order (a missing value is the zero of its unit); then `other:` with the count of
+/// the calls whose stored pair the registry does not hold, when it is over 0. No stored name is printed. No final
+/// newline.
+pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module) -> u64, priced: bool) -> String {
+    let mut o = format!("scope: {scope}");
+    for m in Module::ALL {
+        let s = m.spec();
+        if s.tools.is_empty() && s.sentences.is_empty() && s.metrics.is_empty() {
+            continue;
+        }
+        let _ = write!(o, "\n{}:", s.id);
+        for name in order::TOOLS.iter().filter(|n| owner(Contribution::Tool, n) == Some(m)) {
+            match report.tools.iter().find(|t| t.module == s.id && t.tool == *name) {
+                Some(t) => {
+                    let _ = write!(o, "\n  {name}: {} calls, {} failed, median {} ms, max {} ms", t.calls, t.failed, t.median_ms, t.max_ms);
+                }
+                None => {
+                    let _ = write!(o, "\n  {name}: 0 calls");
+                }
+            }
+        }
+        let c = context(m);
+        if c > 0 {
+            let _ = write!(o, "\n  context in each request (estimate): {c} tokens");
+        }
+        for d in s.metrics {
+            let value = report.metrics.iter().find(|r| r.module == m && r.name == d.name).map(|r| r.value).unwrap_or(match d.unit {
+                Unit::Count => MetricValue::Count(0),
+                Unit::Tokens => MetricValue::Tokens(0),
+                Unit::Usd => MetricValue::Usd { usd: 0.0, unpriced: 0 },
+            });
+            let text = match value {
+                MetricValue::Count(n) => n.to_string(),
+                MetricValue::Tokens(n) => n.to_string(),
+                MetricValue::Usd { usd, unpriced } => spend_text(usd, unpriced, priced),
+            };
+            let _ = write!(o, "\n  {}: {text}", d.label);
+        }
+    }
+    let other: u64 =
+        report.tools.iter().filter(|t| !owner(Contribution::Tool, &t.tool).is_some_and(|m| m.as_str() == t.module)).map(|t| t.calls).sum();
+    if other > 0 {
+        let _ = write!(o, "\nother:\n  {other} calls of names that this zygo does not know");
+    }
+    o
 }
 
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
