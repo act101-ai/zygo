@@ -1,0 +1,14 @@
+{
+  "role": "user",
+  "content": [
+    {
+      "type": "tool_result",
+      "tool_use_id": "toolu_c_00_write",
+      "content": "{\"error\":{\"type\":\"unknown\",\"message\":\"zygo: this edit is above the lead edit limit: the change that is not committed would be 41 changed lines (limit 40). Delegate this change to the zygo-code subagent with the files, the change and how to check it.\"},\"content\":[]}",
+      "is_error": true,
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ]
+}

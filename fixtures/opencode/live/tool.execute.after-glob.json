@@ -1,0 +1,38 @@
+{
+  "tool": "glob",
+  "info": {
+    "name": "glob",
+    "options": {
+      "codemode": false
+    },
+    "description": "Search file paths using a glob pattern (examples: \"**/*.ts\", \"src/**/*.tsx\").",
+    "id": "glob"
+  },
+  "codemode": false,
+  "sessionID": "ses_placeholder0001",
+  "agent": "build",
+  "messageID": "msg_237438fac001zC61P36aMoBBAb",
+  "id": "toolu_ocs_02_glob",
+  "input": {
+    "pattern": "**/*.txt"
+  },
+  "status": "completed",
+  "result": {
+    "output": [
+      {
+        "path": "files/README.txt",
+        "type": "file"
+      }
+    ],
+    "content": [
+      {
+        "type": "text",
+        "text": "/repo/files/README.txt"
+      }
+    ],
+    "metadata": {
+      "count": 1,
+      "truncated": false
+    }
+  }
+}

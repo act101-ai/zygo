@@ -1,0 +1,14 @@
+[
+  "tracer-oc21-b say hi",
+  "tracer-oc21-c go",
+  "",
+  "tracer-oc21-d go",
+  "",
+  "<background-result kind=\"subagent\" sessionID=\"ses_placeholder0001\" state=\"completed\" description=\"oc21 child\">\ntracer-oc21-d-child-reply\n</background-result>",
+  "zygo: 1 new messages; read them with mail_read",
+  "zygo: you have mail; read it with mail_read",
+  "zygo: 1 new messages; read them with mail_read",
+  "tracer-oc21-e go",
+  "zygo: 1 new messages; read them with mail_read",
+  "tracer-oc21-f go"
+]

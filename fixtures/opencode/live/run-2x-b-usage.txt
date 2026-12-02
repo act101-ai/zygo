@@ -1,0 +1,69 @@
+scope: session 01M8VM88DT5VGPTYM1W41GFEAV
+requests: 2
+tokens: 20 in, 6 out, 0 cache read, 0 cache write
+cache read share: 0%
+estimated cost: $0.0000
+bytes trimmed: 0
+tokens trimmed (estimate): 0
+bytes read back: 0
+tokens kept out of context (estimate): 0
+estimated spend avoided: ≈$0.0000
+views: 0, read-backs: 0, view to read-back ratio: -
+by tool and command: none
+compaction signals: 0
+compactions observed: 0
+guard events: none
+by role and model:
+  lead live-mock: 1 requests, 10 in, 5 out, 0 cache read, 0 cache write, $0.0000
+  read live-mock: 1 requests, 10 in, 1 out, 0 cache read, 0 cache write, $0.0000
+--- pane ---
+   ok                            +
+
+  ┃                                                                                                                                                             ok
+  ┃  tracer-oc21-b say hi
+  ┃                                                                                                                                                             Context
+                                                                                                                                                                15 tokens
+     tracer-oc21-b-reply                                                                                                                                        0% used
+
+     Build · lead · 111ms · 833.3 tok/s                                                                                                                         MCP
+                                                                                                                                                                • zygo                      Connected
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · lead zygo
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /repo:master                                                     15 (0%)  ctrl+p commands    /…/oc11…/live-2086921/oc21/repo:master
+

@@ -1,0 +1,78 @@
+scope: session 01M8VM88DT5VGPTYM1W41GFEAV
+requests: 7
+tokens: 70 in, 27 out, 0 cache read, 0 cache write
+cache read share: 0%
+estimated cost: $0.0000
+bytes trimmed: 0
+tokens trimmed (estimate): 0
+bytes read back: 0
+tokens kept out of context (estimate): 0
+estimated spend avoided: ≈$0.0000
+views: 0, read-backs: 0, view to read-back ratio: -
+by tool and command: none
+compaction signals: 0
+compactions observed: 0
+guard events: none
+by role and model:
+  code live-mock-code: 1 requests, 10 in, 5 out, 0 cache read, 0 cache write, $0.0000
+  lead live-mock: 5 requests, 50 in, 21 out, 0 cache read, 0 cache write, $0.0000
+  read live-mock: 1 requests, 10 in, 1 out, 0 cache read, 0 cache write, $0.0000
+--- usage rows (role_served, model) ---
+["read","live-mock"]
+["lead","live-mock"]
+["lead","live-mock"]
+["lead","live-mock"]
+["lead","live-mock"]
+["code","live-mock-code"]
+["lead","live-mock"]
+--- pane ---
+   ok                            +
+
+  ┃                                                                                                                                                             ok
+  ┃  tracer-oc21-b say hi
+  ┃                                                                                                                                                             Context
+                                                                                                                                                                11 tokens
+     tracer-oc21-b-reply                                                                                                                                        0% used
+
+     Build · lead · 111ms · 833.3 tok/s                                                                                                                         MCP
+                                                                                                                                                                • zygo                      Connected
+  ┃
+  ┃  tracer-oc21-c go
+  ┃
+
+     + 1 edit
+
+     tracer-oc21-c-done
+
+     Build · lead · 109ms · 1000.0 tok/s
+
+  ┃
+  ┃  tracer-oc21-d go
+  ┃
+
+     + 1 tool
+
+     ↳ Zygo-Code finished · oc21 child
+
+     ok
+
+     Build · lead · 173ms · 428.6 tok/s
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · lead zygo
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /repo:master                                                     11 (0%)  ctrl+p commands    /…/oc11…/live-2086921/oc21/repo:master
+

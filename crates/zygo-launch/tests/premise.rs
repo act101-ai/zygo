@@ -945,3 +945,125 @@ fn oc2_path_pv6_and_probe_entries_are_in_the_record() {
     let branch = v["PV6"]["branch"].as_str().unwrap_or_default();
     assert!(["holds", "fails"].contains(&branch), "PV6 branch {branch:?}");
 }
+
+/// OC-11 (V§13 item 21): the six steps of the live run record `fixtures/opencode/live/run-2x.json`, in order.
+const OC2_LIVE_STEPS: [&str; 6] = ["a", "b", "c", "d", "e", "f"];
+
+/// OC-11: the folder of the evidence files of the live run record.
+const OC2_LIVE_DIR: &str = "fixtures/opencode/live/";
+
+/// OC-11: the faults of the live run record; an empty list for a good record. `exists(path)` is true when the evidence
+/// file at `path` (from the repository root) exists and is not empty. A good record: each step `pass` with its mark and
+/// evidence files in `OC2_LIVE_DIR`, with no `..` part (step `e` also with its `tui` text) and an OpenCode version at or above 2.4.3; or
+/// each step `not-run` with its reason as the mark; or steps a to e `pass` and step f `not-run` with a reason that names
+/// tmux. A step `fail` is a fault. Reads no file itself.
+fn oc2_live_check(record: &Value, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let Some(steps) = record["steps"].as_object() else {
+        return vec!["steps is not an object".into()];
+    };
+    let mut f = Vec::new();
+    if steps.keys().map(String::as_str).ne(OC2_LIVE_STEPS) {
+        f.push(format!("the steps are {:?}, not a to f", steps.keys().collect::<Vec<_>>()));
+    }
+    let result = |id: &str| record["steps"][id]["result"].as_str().unwrap_or_default();
+    for id in OC2_LIVE_STEPS {
+        let step = &record["steps"][id];
+        let mark = step["mark"].as_str().unwrap_or_default();
+        match result(id) {
+            "pass" => {
+                if mark.is_empty() {
+                    f.push(format!("{id}: pass with no mark"));
+                }
+                let evidence: Vec<&str> = step["evidence"].as_array().into_iter().flatten().map(|p| p.as_str().unwrap_or_default()).collect();
+                if evidence.is_empty() {
+                    f.push(format!("{id}: pass with no evidence"));
+                }
+                for p in evidence {
+                    if !p.starts_with(OC2_LIVE_DIR) || p.split('/').any(|c| c == "..") || !exists(p) {
+                        f.push(format!("{id}: evidence {p:?} is not a file of {OC2_LIVE_DIR} that exists"));
+                    }
+                }
+            }
+            "not-run" if mark.is_empty() => f.push(format!("{id}: not-run with no reason")),
+            "not-run" => {}
+            "fail" => f.push(format!("{id}: fail: {mark}")),
+            other => f.push(format!("{id}: the result {other:?} is not pass, fail or not-run")),
+        }
+    }
+    if result("e") == "pass" && record["steps"]["e"]["tui"].as_str().unwrap_or_default().is_empty() {
+        f.push("e: pass with no tui text".into());
+    }
+    let all = |r: &str| OC2_LIVE_STEPS.into_iter().all(|id| result(id) == r);
+    let no_tmux = OC2_LIVE_STEPS[..5].iter().all(|&id| result(id) == "pass")
+        && result("f") == "not-run"
+        && record["steps"]["f"]["mark"].as_str().unwrap_or_default().contains("tmux");
+    if !all("pass") && !all("not-run") && !no_tmux {
+        f.push("the results are not all pass, not all not-run, and not a to e pass with f not-run for tmux".into());
+    }
+    let at_least = |v: &str| v.split('.').map(|n| n.parse::<u64>().unwrap_or(0)).cmp([2, 4, 3]).is_ge();
+    match record["opencode"].as_str() {
+        None => f.push("opencode is not a string".into()),
+        Some(v) if OC2_LIVE_STEPS.into_iter().any(|id| result(id) == "pass") && !at_least(v) => {
+            f.push(format!("opencode {v:?} is not 2.4.3 or later"));
+        }
+        Some(_) => {}
+    }
+    f
+}
+
+#[test]
+fn oc2_live_run_record_has_the_six_steps_and_its_evidence() {
+    let record: Value = serde_json::from_str(&fx("opencode/live/run-2x.json")).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let exists = |p: &str| std::fs::metadata(root.join(p)).is_ok_and(|m| m.is_file() && m.len() > 0);
+    let faults = oc2_live_check(&record, &exists);
+    assert!(faults.is_empty(), "faults of fixtures/opencode/live/run-2x.json: {faults:#?}");
+}
+
+#[test]
+fn oc2_live_run_check_refuses_a_bad_record() {
+    let pass = serde_json::json!({"result": "pass", "mark": "m", "evidence": ["fixtures/opencode/live/x.txt"]});
+    let mut good = serde_json::json!({"opencode": "2.4.3", "steps": {}});
+    for id in OC2_LIVE_STEPS {
+        good["steps"][id] = pass.clone();
+    }
+    good["steps"]["e"]["tui"] = "t".into();
+    let exists = |p: &str| p.ends_with("/x.txt");
+    assert_eq!(oc2_live_check(&good, &exists), Vec::<String>::new());
+    let mut none = good.clone();
+    for id in OC2_LIVE_STEPS {
+        none["steps"][id] = serde_json::json!({"result": "not-run", "mark": "no OpenCode 2.x binary", "evidence": []});
+    }
+    none["opencode"] = "".into();
+    assert_eq!(oc2_live_check(&none, &exists), Vec::<String>::new());
+    let mut no_reason = none.clone();
+    no_reason["steps"]["c"]["mark"] = "".into();
+    assert!(!oc2_live_check(&no_reason, &exists).is_empty(), "not refused: a not-run step with no reason");
+    let mut no_tmux = good.clone();
+    no_tmux["steps"]["f"] = serde_json::json!({"result": "not-run", "mark": "tmux is absent", "evidence": []});
+    assert_eq!(oc2_live_check(&no_tmux, &exists), Vec::<String>::new());
+    let refused = |change: &dyn Fn(&mut Value), why: &str| {
+        let mut r = good.clone();
+        change(&mut r);
+        assert!(!oc2_live_check(&r, &exists).is_empty(), "not refused: {why}");
+    };
+    refused(&|r| r["steps"]["c"]["result"] = "fail".into(), "a step with fail");
+    refused(&|r| r["steps"]["d"]["result"] = "not-run".into(), "one step not-run among pass");
+    refused(&|r| r["steps"]["a"]["mark"] = "".into(), "a pass with no mark");
+    refused(&|r| r["steps"]["b"]["evidence"] = serde_json::json!([]), "a pass with no evidence");
+    refused(&|r| r["steps"]["b"]["evidence"] = serde_json::json!(["fixtures/opencode/live/missing.txt"]), "missing evidence");
+    refused(&|r| r["steps"]["b"]["evidence"] = serde_json::json!(["fixtures/opencode/help/opencode.txt"]), "evidence outside live/");
+    refused(&|r| r["steps"]["b"]["evidence"] = serde_json::json!(["fixtures/opencode/live/../live/x.txt"]), "evidence with ..");
+    refused(&|r| r["steps"]["e"]["tui"] = "".into(), "step e with no tui text");
+    refused(&|r| r["opencode"] = "2.4.2".into(), "a version below 2.4.3");
+    refused(
+        &|r| {
+            r["steps"].as_object_mut().unwrap().remove("f");
+        },
+        "five steps",
+    );
+    refused(
+        &|r| r["steps"]["f"] = serde_json::json!({"result": "not-run", "mark": "no network", "evidence": []}),
+        "f not-run for a reason that is not tmux",
+    );
+}
