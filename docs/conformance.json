@@ -276,8 +276,8 @@
           "partial": 2,
           "none": 0,
           "na": 0,
-          "met": 40,
-          "applicable": 43
+          "met": 41,
+          "applicable": 44
         },
         "extra": {
           "full": 4,
@@ -292,8 +292,8 @@
           "partial": 4,
           "none": 0,
           "na": 0,
-          "met": 77,
-          "applicable": 82
+          "met": 78,
+          "applicable": 83
         },
         "bar": {
           "verdict": "meets bar",
@@ -474,10 +474,16 @@
         },
         "A-11": {
           "tier": "standard",
-          "grade": "full",
-          "value": 1.0,
+          "grade": "partial",
+          "value": 0.6666666666666666,
           "url": "https://opencode.ai/docs/skills/",
-          "missing": [],
+          "missing": [
+            {
+              "criterion": "A-11.3",
+              "text": "The output style that the zygo config selects, or with no key the default style, applies to the main conversation (plugin sources design PS§6.6).",
+              "reason": "OpenCode has no output style; a style that the config names gives one launch line (plugin sources design PS§6.7)"
+            }
+          ],
           "na": []
         },
         "A-12": {
@@ -677,12 +683,12 @@
           "applicable": 20
         },
         "standard": {
-          "full": 7,
-          "partial": 6,
+          "full": 6,
+          "partial": 7,
           "none": 0,
           "na": 0,
           "met": 30,
-          "applicable": 42
+          "applicable": 43
         },
         "extra": {
           "full": 3,
@@ -693,12 +699,12 @@
           "applicable": 18
         },
         "total": {
-          "full": 17,
-          "partial": 8,
+          "full": 16,
+          "partial": 9,
           "none": 1,
           "na": 0,
           "met": 64,
-          "applicable": 80
+          "applicable": 81
         },
         "bar": {
           "verdict": "meets bar",
@@ -712,7 +718,7 @@
       "score": {
         "total": 87,
         "core": 96,
-        "standard": 79,
+        "standard": 76,
         "extra": 78
       }
     }

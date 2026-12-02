@@ -21,6 +21,8 @@ MIDS="SP1 SP2 SP3 SP4 SP5 SP6"
 # Session text design T§12.1 item 4 (node SX-10): ST rows; a failed one needs its P3-15 note in this spec.
 SSPEC=docs/specs/2026-11-24-session-text-design.md
 SIDS="ST1 ST2 ST3 ST4"
+# Plugin sources design PS§11 (node PS-3, plan R2): PP rows; no spec-note rule.
+PIDS="PP1"
 
 fail() { printf '%s\n' "check-premises: $*"; exit 1; }
 
@@ -297,9 +299,9 @@ sp_answered() {
   return 1
 }
 
-# Each id of IDS, WIDS, MIDS and SIDS has exactly one row. bad: the first id that does not, a blank
+# Each id of IDS, WIDS, MIDS, SIDS and PIDS has exactly one row. bad: the first id that does not, a blank
 # and its number of rows.
-bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS" '{ c[$0]++ }
+bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS $PIDS" '{ c[$0]++ }
   END { n = split(req, r, " "); for (i = 1; i <= n; i++) if (c[r[i]] != 1) { print r[i] " " (c[r[i]] + 0); exit } }' "$W/ids")
 [ -z "$bad" ] || fail "${bad%% *}: expected exactly one row, found ${bad#* }"
 

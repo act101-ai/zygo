@@ -24,6 +24,9 @@ pub struct Profile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub features: Option<toml::Table>,
     pub roles: BTreeMap<String, CustomRole>,
+    /// The output style of the profile (plugin sources design PS§6.6): a style name or `"none"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<String>,
 }
 
 /// The profile name asked for: the flag, else `user.default_profile`; `none` means no profile.
@@ -44,6 +47,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
         plugins: c.plugins.clone(),
         features: c.features.clone(),
         roles: c.roles.clone(),
+        output_style: c.output_style.clone(),
     })
 }
 
@@ -82,7 +86,8 @@ pub fn validate(
         || !p.plugins.is_empty()
         || !p.roles.is_empty()
         || p.prompt.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || p.features.as_ref().is_some_and(|f| !f.is_empty());
+        || p.features.as_ref().is_some_and(|f| !f.is_empty())
+        || p.output_style.is_some();
     if !any {
         return Err(viol(base, "sets no part"));
     }

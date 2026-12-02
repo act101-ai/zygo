@@ -184,3 +184,342 @@ fn no_style_file_in_the_opencode_session_folder() {
         assert!(styled.is_empty(), "{version}: {styled:?}");
     }
 }
+
+// ---- PS-3: `outputStyle` of the session and the not-applied lines (PS§6.6, PS§6.7; items 17-20, 28-35) ----
+// The store is staged with no git (plan R12): `put_plugin`, then the manifest entry and the marketplace source.
+
+use zygo_config::Merged;
+use zygo_launch::client::claude_code::ClaudeCode;
+use zygo_launch::PluginRequest;
+use zygo_plugins::select::selection;
+use zygo_plugins::store::{PinEntry, StoredEntry};
+
+const MK: &str = "[[marketplace]]\nname = \"mk\"\nsource = \"/x/mk\"\nref = \"v1\"\n";
+const ACT: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+const SKILL: (&str, &str) = ("skills/hello/SKILL.md", "---\nname: hello\ndescription: d\n---\nbody\n");
+const SD_APPROVAL: &str = "plugin act101:structured-dialog: code needs approval; run zygo plugins approve act101:structured-dialog";
+
+static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `put_plugin` with a skill and `styles`, recorded in the store manifest with the source `/x/<mk>`.
+fn add(fx: &Fx, mk: &str, name: &str, styles: &[(&str, &str)]) -> StoredEntry {
+    let mut files = vec![SKILL];
+    files.extend_from_slice(styles);
+    let e = put_plugin(&fx.paths.plugin_store, mk, name, &files).entry;
+    let mut m = store::read_manifest(&fx.paths.plugin_store).unwrap().unwrap_or_default();
+    m.marketplaces.insert(mk.into(), PinEntry { source: format!("/x/{mk}"), ..Default::default() });
+    m.plugins.retain(|x| !(x.marketplace == e.marketplace && x.plugin == e.plugin));
+    m.plugins.push(e.clone());
+    store::write_manifest(&fx.paths.plugin_store, &m).unwrap();
+    e
+}
+
+fn approve(fx: &Fx, e: &StoredEntry) {
+    zygo_plugins::approve::approve_in(&fx.paths.approvals_file, &e.marketplace, &e.plugin, e.digest.as_deref().unwrap()).unwrap();
+}
+
+/// The user config `user` over the built-in layer with the marketplace blocks `builtin_mk` (or none).
+fn merged(fx: &Fx, user: &str, builtin_mk: &str) -> Merged {
+    std::fs::write(&fx.paths.config_file, user).unwrap();
+    let mut b = builtin();
+    if !builtin_mk.is_empty() {
+        let t: toml::Table = builtin_mk.parse().unwrap();
+        b.insert("marketplace".into(), t["marketplace"].clone());
+    }
+    load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: None }, b).unwrap()
+}
+
+struct Out {
+    lines: Vec<String>,
+    settings: Option<serde_json::Value>,
+    session: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+impl Out {
+    fn style(&self) -> Option<&str> {
+        self.settings.as_ref().and_then(|s| s.get("outputStyle")).and_then(|v| v.as_str())
+    }
+    fn style_lines(&self) -> Vec<&String> {
+        self.lines.iter().filter(|l| l.starts_with("output style")).collect()
+    }
+}
+
+struct Launch<'a> {
+    agent: &'a str,
+    user: String,
+    builtin_mk: &'a str,
+    profile: Option<&'a str>,
+    args: Vec<String>,
+    passthrough: bool,
+}
+
+fn cc(user: &str) -> Launch<'static> {
+    Launch { agent: "claude-code", user: user.to_string(), builtin_mk: "", profile: None, args: vec![], passthrough: false }
+}
+
+/// The selection, the adapter's delivery and `build`, as the launcher runs them, in a new session folder.
+fn launch(fx: &Fx, l: Launch<'_>) -> Out {
+    let cfg = merged(fx, &l.user, l.builtin_mk);
+    let p = zygo_config::profile::select(&cfg, l.profile);
+    let sel = selection(&cfg, p.as_ref());
+    let sd = SessionDir::new(fx.paths.sessions_dir.join(format!("L{}", RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst))));
+    sd.create().unwrap();
+    let agent = l.agent.parse::<Agent>().unwrap();
+    let mut v = view();
+    v.agent = agent;
+    v.save(&sd).unwrap();
+    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline() };
+    let claude = ClaudeCode::new("claude", fx.root.join("managed-settings.json"), fx.root.join("bin").join("zygo"));
+    let open = OpenCode { zygo: PathBuf::from("/opt/zy go/zygo") };
+    let delivery = if l.agent == "claude-code" { claude.deliver_plugins(&req) } else { open.deliver_plugins(&req) };
+    let session = sd.root.clone();
+    let c = ctx(fx, |c| {
+        c.agent = agent;
+        c.program = PathBuf::from(if l.agent == "claude-code" { "claude" } else { "opencode" });
+        c.agent_version = if l.agent == "claude-code" { "2.1.332".into() } else { "2.4.3".into() };
+        c.cfg = Arc::new(cfg);
+        c.profile = p;
+        c.session_dir = sd;
+        c.view = v;
+        c.plugins = delivery.value;
+        c.args = l.args;
+        c.passthrough = l.passthrough;
+    });
+    let spec = if l.agent == "claude-code" { claude.build(&c).unwrap() } else { open.build(&c).unwrap() };
+    let settings = std::fs::read(c.session_dir.settings_json()).ok().map(|b| serde_json::from_slice(&b).unwrap());
+    Out { lines: delivery.lines, settings, session, env: spec.env }
+}
+
+/// Each file text under the session folder, as one string.
+fn session_text(dir: &Path) -> String {
+    walk(dir).into_iter().filter(|p| p.is_file()).map(|p| String::from_utf8_lossy(&std::fs::read(p).unwrap()).into_owned()).collect()
+}
+
+fn acme(fx: &Fx, styles: &[(&str, &str)]) -> StoredEntry {
+    let e = add(fx, "mk", "acme", styles);
+    approve(fx, &e);
+    e
+}
+
+const ENABLE: &str = "[plugins]\nenable = [\"mk:acme\"]\n";
+
+#[test]
+fn output_style_user_key_writes_the_client_value() {
+    let fx = fx();
+    acme(&fx, &[("output-styles/a.md", "Be short.\n")]);
+    let o = launch(&fx, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")));
+    assert_eq!(o.style(), Some("acme:a"), "{:?}", o.lines);
+    assert!(o.style_lines().is_empty(), "{:?}", o.lines);
+}
+
+#[test]
+fn output_style_profile_key_wins_and_none_writes_no_key() {
+    let fx = fx();
+    acme(&fx, &[("output-styles/a.md", "A.\n"), ("output-styles/b.md", "B.\n")]);
+    let base = format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n");
+    let o = launch(&fx, Launch { profile: Some("r"), ..cc(&format!("{base}[profile.r]\noutput_style = \"mk:acme:b\"\n")) });
+    assert_eq!(o.style(), Some("acme:b"), "{:?}", o.lines);
+    let o = launch(&fx, Launch { profile: Some("r"), ..cc(&format!("{base}[profile.r]\noutput_style = \"none\"\n")) });
+    assert_eq!(o.style(), None, "{:?}", o.lines);
+    assert!(o.style_lines().is_empty(), "{:?}", o.lines);
+}
+
+#[test]
+fn output_style_no_key_and_no_default_plugin_writes_nothing() {
+    let fx = fx();
+    acme(&fx, &[("output-styles/a.md", "A.\n")]);
+    let o = launch(&fx, cc(&format!("{MK}{ENABLE}")));
+    assert_eq!(o.style(), None);
+    assert!(o.style_lines().is_empty(), "{:?}", o.lines);
+}
+
+#[test]
+fn output_style_each_not_applied_line_once() {
+    let once = |o: &Out, want: &str| {
+        assert_eq!(o.lines.iter().filter(|l| *l == want).count(), 1, "{want}: {:?}", o.lines);
+        assert_eq!(o.style(), None, "{want}");
+    };
+    // Not selected.
+    let fx1 = fx();
+    acme(&fx1, &[("output-styles/a.md", "A.\n")]);
+    once(
+        &launch(&fx1, cc(&format!("{MK}[plugins]\noutput_style = \"mk:acme\"\n"))),
+        "output style mk:acme: not applied, plugin mk:acme is not delivered",
+    );
+    // Not approved.
+    let fx2 = fx();
+    add(&fx2, "mk", "acme", &[("output-styles/a.md", "A.\n")]);
+    once(
+        &launch(&fx2, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n"))),
+        "output style mk:acme: not applied, plugin mk:acme is not delivered",
+    );
+    // No such style; a forced style; a value that is not a style name.
+    let fx3 = fx();
+    acme(&fx3, &[("output-styles/a.md", "A.\n"), ("output-styles/f.md", "---\nforce-for-plugin: true\n---\nF.\n")]);
+    once(
+        &launch(&fx3, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme:z\"\n"))),
+        "output style mk:acme:z: not applied, plugin mk:acme has no such style",
+    );
+    once(
+        &launch(&fx3, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme:f\"\n"))),
+        "output style mk:acme:f: not applied, the style sets force-for-plugin",
+    );
+    once(&launch(&fx3, cc(&format!("{MK}{ENABLE}output_style = \"bad\"\n"))), "output style: not applied, plugins.output_style is not a style name");
+}
+
+#[test]
+fn output_style_user_settings_value_wins() {
+    let fx = fx();
+    acme(&fx, &[("output-styles/a.md", "A.\n")]);
+    let o = launch(
+        &fx,
+        Launch { args: vec!["--settings".into(), "{\"outputStyle\":\"x\"}".into()], ..cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")) },
+    );
+    assert_eq!(o.style(), Some("x"));
+}
+
+#[test]
+fn output_style_opencode_prints_one_line_and_no_style_text() {
+    let fx = fx();
+    acme(&fx, &[("output-styles/a.md", "Be short.\n")]);
+    let o = launch(&fx, Launch { agent: "opencode", ..cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")) });
+    assert_eq!(o.lines, vec!["output style mk:acme: not applied, OpenCode has no output styles".to_string()]);
+    assert!(!session_text(&o.session).contains("Be short."));
+    assert!(!o.env.iter().any(|(_, v)| v.contains("Be short.")));
+    let o = launch(&fx, Launch { agent: "opencode", ..cc(&format!("{MK}{ENABLE}output_style = \"none\"\n")) });
+    assert!(o.lines.is_empty(), "{:?}", o.lines);
+}
+
+#[test]
+fn output_style_passthrough_writes_the_key() {
+    let fx = fx();
+    acme(&fx, &[("output-styles/a.md", "A.\n")]);
+    let o = launch(&fx, Launch { passthrough: true, ..cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")) });
+    assert_eq!(o.style(), Some("acme:a"));
+}
+
+// The default fixture without git: the built-in `act101` with the stored `structured-dialog`.
+
+fn sd_plugin(fx: &Fx, styles: &[(&str, &str)]) -> StoredEntry {
+    add(fx, "act101", "structured-dialog", styles)
+}
+
+const SD_STYLE: (&str, &str) = ("output-styles/structured-dialog.md", "Be structured.\n");
+
+fn dflt(user: &str) -> Launch<'static> {
+    Launch { builtin_mk: ACT, ..cc(user) }
+}
+
+#[test]
+fn default_style_after_approval_writes_output_style_and_no_line() {
+    let fx = fx();
+    let e = sd_plugin(&fx, &[SD_STYLE]);
+    approve(&fx, &e);
+    let o = launch(&fx, dflt(""));
+    assert!(o.session.join("plugins/structured-dialog/output-styles/structured-dialog.md").is_file());
+    assert_eq!(o.style(), Some("structured-dialog:structured-dialog"));
+    assert!(!o.lines.iter().any(|l| l.contains("output style") || l.contains("code needs approval")), "{:?}", o.lines);
+}
+
+#[test]
+fn default_style_before_approval_prints_only_the_approval_line() {
+    let fx = fx();
+    sd_plugin(&fx, &[SD_STYLE]);
+    let o = launch(&fx, dflt(""));
+    assert_eq!(o.lines, vec![SD_APPROVAL.to_string()]);
+    assert_eq!(o.style(), None);
+    assert!(!o.session.join("plugins/structured-dialog").exists());
+    assert!(!fx.paths.approvals_file.exists());
+}
+
+#[test]
+fn default_style_none_and_profiles() {
+    let fx = fx();
+    let e = sd_plugin(&fx, &[SD_STYLE]);
+    approve(&fx, &e);
+    let o = launch(&fx, dflt("[plugins]\noutput_style = \"none\"\n"));
+    assert!(o.session.join("plugins/structured-dialog/output-styles/structured-dialog.md").is_file());
+    assert_eq!(o.style(), None);
+    assert!(o.style_lines().is_empty(), "{:?}", o.lines);
+    let other = add(&fx, "mk", "other", &[("output-styles/o.md", "O.\n")]);
+    approve(&fx, &other);
+    let user = format!("{MK}[plugins]\nenable = [\"mk:other\"]\n[profile.r]\noutput_style = \"mk:other\"\n");
+    let o = launch(&fx, Launch { profile: Some("r"), ..dflt(&user) });
+    assert_eq!(o.style(), Some("other:o"), "{:?}", o.lines);
+    let user = format!("{MK}[plugins]\nenable = [\"mk:other\"]\noutput_style = \"mk:other\"\n[profile.r]\noutput_style = \"none\"\n");
+    let o = launch(&fx, Launch { profile: Some("r"), ..dflt(&user) });
+    assert_eq!(o.style(), None, "{:?}", o.lines);
+}
+
+#[test]
+fn default_style_disabled_writes_nothing() {
+    let fx = fx();
+    let e = sd_plugin(&fx, &[SD_STYLE]);
+    approve(&fx, &e);
+    let o = launch(&fx, dflt("[plugins]\ndisable = [\"act101:structured-dialog\"]\n"));
+    assert!(!o.session.join("plugins/structured-dialog").exists());
+    assert_eq!(o.style(), None);
+    assert!(!o.lines.iter().any(|l| l.contains("structured-dialog")), "{:?}", o.lines);
+}
+
+#[test]
+fn default_style_opencode_prints_no_style_line() {
+    let fx = fx();
+    let e = sd_plugin(&fx, &[SD_STYLE]);
+    for approved in [false, true] {
+        if approved {
+            approve(&fx, &e);
+        }
+        let o = launch(&fx, Launch { agent: "opencode", ..dflt("") });
+        assert!(o.style_lines().is_empty(), "{approved}: {:?}", o.lines);
+        assert!(!session_text(&o.session).contains("Be structured."), "{approved}");
+        assert!(!o.env.iter().any(|(_, v)| v.contains("Be structured.")), "{approved}");
+    }
+}
+
+#[test]
+fn default_style_failures_keep_the_launch() {
+    // Not stored.
+    let fx1 = fx();
+    let o = launch(&fx1, dflt(""));
+    assert_eq!(o.style(), None);
+    assert!(o.style_lines().is_empty(), "{:?}", o.lines);
+    // Two style files; one forced style file.
+    for styles in [
+        vec![SD_STYLE, ("output-styles/other.md", "Other.\n")],
+        vec![("output-styles/structured-dialog.md", "---\nforce-for-plugin: true\n---\nForced.\n")],
+    ] {
+        let fx = fx();
+        let e = sd_plugin(&fx, &styles);
+        approve(&fx, &e);
+        let o = launch(&fx, dflt(""));
+        assert_eq!(o.style(), None, "{styles:?}");
+        assert!(o.style_lines().is_empty(), "{styles:?}: {:?}", o.lines);
+    }
+}
+
+#[test]
+fn default_style_explicit_key_wins() {
+    let fx = fx();
+    let e = sd_plugin(&fx, &[SD_STYLE]);
+    approve(&fx, &e);
+    let other = add(&fx, "mk", "other", &[("output-styles/o.md", "O.\n")]);
+    approve(&fx, &other);
+    let o = launch(&fx, dflt(&format!("{MK}[plugins]\nenable = [\"mk:other\"]\noutput_style = \"mk:other\"\n")));
+    assert_eq!(o.style(), Some("other:o"), "{:?}", o.lines);
+}
+
+#[test]
+fn default_style_user_layer_act101_is_not_on_by_default() {
+    let fx = fx();
+    let e = sd_plugin(&fx, &[SD_STYLE]);
+    approve(&fx, &e);
+    let cfg = merged(&fx, ACT, "");
+    let id = PluginId { marketplace: "act101".into(), plugin: "structured-dialog".into() };
+    assert!(!selection(&cfg, None).default_on.contains(&id));
+    let o = launch(&fx, cc(ACT));
+    assert!(!o.session.join("plugins/structured-dialog").exists());
+    assert_eq!(o.style(), None);
+    assert!(o.style_lines().is_empty(), "{:?}", o.lines);
+}

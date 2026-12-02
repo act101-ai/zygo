@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use semver::Version;
 use zygo_config::keys::{default_store, error_kind, resolve_with, SecretStore};
 use zygo_config::repo_def::{repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
+use zygo_config::style_name::StyleName;
 use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, StatuslineConfig, BUILTIN_LOADOUT};
 use zygo_core::exit::ExitCode;
 use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
@@ -21,9 +22,10 @@ use zygo_hooks::statusline::preview;
 use zygo_hooks::statusline::render::{glyphs, icon_set_with, ColorMode, IconSet, RenderEnv};
 use zygo_mail_sync::identity::Stop;
 use zygo_plugins::check::esc;
-use zygo_plugins::select::selection;
+use zygo_plugins::select::{selection, PluginId, Selection, DEFAULT_STYLE_PLUGIN};
 use zygo_plugins::snapshot::missing_commands;
-use zygo_plugins::store::{state, ManifestState};
+use zygo_plugins::store::{state, ManifestState, StoreState};
+use zygo_plugins::style;
 use zygo_work::policy::Policy;
 use zygo_workspace::loadout::builtin_solo;
 use zygo_workspace::mux::tmux::Tmux;
@@ -578,6 +580,36 @@ fn plugin_lines(env: &Env, merged: &Merged, out: &mut Vec<String>) {
         for key in own_keys.iter().filter(|k| k.split_once('@').map_or(k.as_str(), |(p, _)| p) == id.plugin) {
             out.push(format!("plugin {name}: also installed in Claude Code as {}; it would load twice", esc(key)));
         }
+    }
+    style_lines(env, merged, &sel, &st, out);
+}
+
+/// Plugin sources design PS§6.8 (plan R10): the output style lines. `[plugins] output_style` (or, with no key, the
+/// default style plugin when it is selected), then each profile key in name order; `"none"` gives no line.
+fn style_lines(env: &Env, merged: &Merged, sel: &Selection, st: &StoreState, out: &mut Vec<String>) {
+    let explicit = |key: &str, text: &str, sel: &Selection, out: &mut Vec<String>| {
+        if text == "none" {
+            return;
+        }
+        out.push(match StyleName::parse(text) {
+            None => format!("output style: {key} is not a style name"),
+            Some(n) => style::doctor_line(&esc(text), &n, sel, &env.paths, st),
+        });
+    };
+    match &merged.config.plugins.output_style {
+        Some(t) => explicit("plugins.output_style", t, sel, out),
+        None => {
+            let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
+            if sel.selected.contains(&id) {
+                let n = StyleName { marketplace: id.marketplace.clone(), plugin: id.plugin.clone(), style: None };
+                out.push(style::doctor_line(&format!("{id} (default)"), &n, sel, &env.paths, st));
+            }
+        }
+    }
+    for (name, p) in &merged.config.profile {
+        let Some(t) = &p.output_style else { continue };
+        let psel = selection(merged, zygo_config::profile::select(merged, Some(name)).as_ref());
+        explicit(&format!("profile.{}.output_style", esc(name)), t, &psel, out);
     }
 }
 

@@ -15,6 +15,7 @@ use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_plugins::select::{Selection, NAV_PLUGINS};
 use zygo_plugins::snapshot::{delivered_in, missing_commands, snapshot_in, Snapshot};
+use zygo_plugins::style::{self, Choice};
 use zygo_proxy::client::WindowArg;
 use zygo_proxy::session::SessionConfig;
 use zygo_proxy::Url;
@@ -155,7 +156,16 @@ fn navigation_plugin(delivered: impl Fn(&str, &str) -> bool) -> Option<&'static 
 /// it fails.
 pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDelivery {
     let (lines, snap) = match snapshot_in(req.paths, &req.session_dir.root, agent, req.selection, req.search, req.deadline) {
-        Ok(s) => (s.lines.clone(), s),
+        Ok(mut s) => {
+            let mut lines = s.lines.clone();
+            // PS§6.6: the output style of the session, or its not-applied line.
+            match style::choose(&req.selection.output_style, &s.plugins) {
+                Choice::Apply(v) => s.output_style = Some(v),
+                Choice::NotApplied(l) => lines.push(l),
+                Choice::None => {}
+            }
+            (lines, s)
+        }
         Err(_) => (vec!["plugins: partial".to_string()], Snapshot::default()),
     };
     let navigation_plugin = navigation_plugin(|m, n| snap.plugins.iter().any(|p| p.marketplace == m && p.name == n && !p.mcp.is_empty()));
@@ -171,7 +181,8 @@ pub fn converted_delivery(req: &PluginRequest<'_>) -> PluginDelivery {
         })
     });
     PluginDelivery {
-        lines: vec![],
+        // PS§6.7: OpenCode has no output style; an explicit request gives one line.
+        lines: style::opencode_line(&req.selection.output_style).into_iter().collect(),
         navigation: navigation_plugin.is_some(),
         navigation_plugin,
         value: d.map_or_else(PluginValue::none, PluginValue::new),

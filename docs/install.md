@@ -46,6 +46,17 @@ nektos/act, the GitHub Actions runner, is also named `act`. Its `act --version` 
 
 On Windows, act-lite's installer adds its own directory to the user `PATH`.
 
+## Output style
+
+The style `structured-dialog` of the plugin `act101:structured-dialog` is the default output style of a Claude Code session. The first launch fetches the plugin. The plugin has code, so it needs one approval: before the approval, a launch with no terminal prints `plugin act101:structured-dialog: code needs approval; run zygo plugins approve act101:structured-dialog`, and the session gets no style. Run `zygo plugins approve act101:structured-dialog` one time, in a shell, to start the delivery. The installers do not approve the plugin.
+
+- `output_style = "none"` in `[plugins]` or in a profile selects no style.
+- `zygo plugins disable act101:structured-dialog` removes the plugin and its line.
+- `output_style = "<marketplace>:<plugin>"` (a plugin with one style) or `"<marketplace>:<plugin>:<style>"` in `[plugins]` or in a profile selects another style; the profile value wins.
+- `zygo doctor` gives the state of the selected style, and `zygo plugins list` marks it with ` (selected)`.
+
+OpenCode has no output style: a launch whose config names a style prints one line, and the default style gives no line.
+
 ## Platforms
 
 | Platform | Release asset |

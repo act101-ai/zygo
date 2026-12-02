@@ -391,6 +391,9 @@ pub struct ProfileConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub features: Option<toml::Table>,
     pub roles: BTreeMap<String, CustomRole>,
+    /// The output style of a launch with this profile (PS§6.6): a style name or `"none"`; over `[plugins]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1065,6 +1068,10 @@ pub struct Approval {
 pub struct PluginsConfig {
     pub enable: Vec<String>,
     pub disable: Vec<String>,
+    /// The output style of each launch with no profile key (plugin sources design PS§6.6): a style name
+    /// (`zygo_config::style_name`) or `"none"`. No key in any layer: the default style.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<String>,
 }
 
 // ---- redaction (§16) ----

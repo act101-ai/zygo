@@ -258,3 +258,200 @@ fn style_only_plugin_is_not_delivered_before_approval() {
     let d = delivered_in(&paths, &sel, None, far()).unwrap();
     assert_eq!(d.plugins.iter().map(|p| p.id.to_string()).collect::<Vec<_>>(), ["team:demo"]);
 }
+
+// ---- PS-3: the choice of the output style (PS§6.6, PS§6.7, PS§6.8; items 17, 18, 21, 25-27) ----
+
+use zygo_config::style_name::StyleName;
+use zygo_plugins::select::{StyleRequest, DEFAULT_STYLE_PLUGIN};
+use zygo_plugins::snapshot::SnapshotPlugin;
+use zygo_plugins::style::{choose, opencode_line, Choice};
+
+fn sp(m: &str, name: &str, styles: &[(&str, bool)]) -> SnapshotPlugin {
+    SnapshotPlugin {
+        marketplace: m.to_string(),
+        name: name.to_string(),
+        dir: None,
+        skills: vec![],
+        agents: vec![],
+        commands: vec![],
+        mcp: vec![],
+        styles: styles.iter().map(|(n, f)| style(n, &format!("output-styles/{n}.md"), *f)).collect(),
+    }
+}
+
+fn named(text: &str) -> StyleRequest {
+    StyleRequest::Named { text: text.to_string(), key: "plugins.output_style".to_string() }
+}
+
+fn not_applied(name: &str, reason: &str) -> Choice {
+    Choice::NotApplied(format!("output style {name}: not applied, {reason}"))
+}
+
+#[test]
+fn choose_off_gives_none() {
+    assert_eq!(choose(&StyleRequest::Off, &[sp("team", "p", &[("a", false)])]), Choice::None);
+}
+
+#[test]
+fn choose_default_with_one_style_applies_the_client_value() {
+    assert_eq!(DEFAULT_STYLE_PLUGIN, ("act101", "structured-dialog"));
+    let plugins = [sp("act101", "structured-dialog", &[("structured-dialog", false)])];
+    assert_eq!(choose(&StyleRequest::DefaultStyle, &plugins), Choice::Apply("structured-dialog:structured-dialog".into()));
+}
+
+#[test]
+fn choose_default_other_cases_give_none() {
+    let cases = [
+        vec![],
+        vec![sp("act101", "structured-dialog", &[])],
+        vec![sp("act101", "structured-dialog", &[("a", false), ("b", false)])],
+        vec![sp("act101", "structured-dialog", &[("structured-dialog", true)])],
+        vec![sp("team", "structured-dialog", &[("structured-dialog", false)])],
+    ];
+    for plugins in cases {
+        assert_eq!(choose(&StyleRequest::DefaultStyle, &plugins), Choice::None, "{plugins:?}");
+    }
+}
+
+#[test]
+fn choose_bad_form_names_the_key_path() {
+    let r = StyleRequest::Named { text: "nope".into(), key: "profile.rust.output_style".into() };
+    assert_eq!(choose(&r, &[]), Choice::NotApplied("output style: not applied, profile.rust.output_style is not a style name".into()));
+}
+
+#[test]
+fn choose_plugin_not_delivered() {
+    assert_eq!(choose(&named("team:p"), &[sp("team", "q", &[("a", false)])]), not_applied("team:p", "plugin team:p is not delivered"));
+}
+
+#[test]
+fn choose_short_form_one_style_applies() {
+    assert_eq!(choose(&named("team:p"), &[sp("team", "p", &[("a", false)])]), Choice::Apply("p:a".into()));
+}
+
+#[test]
+fn choose_short_form_two_styles_gives_the_list_line() {
+    let plugins = [sp("team", "p", &[("a", false), ("b", false)])];
+    assert_eq!(choose(&named("team:p"), &plugins), not_applied("team:p", "plugin team:p has 2 styles (a, b); write team:p:<style>"));
+}
+
+#[test]
+fn choose_short_form_no_style_line() {
+    assert_eq!(choose(&named("team:p"), &[sp("team", "p", &[])]), not_applied("team:p", "plugin team:p has no output style"));
+}
+
+#[test]
+fn choose_long_form_selects_the_named_style() {
+    let two = [sp("team", "p", &[("a", false), ("b", false)])];
+    assert_eq!(choose(&named("team:p:b"), &two), Choice::Apply("p:b".into()));
+    assert_eq!(choose(&named("team:p:a"), &[sp("team", "p", &[("a", false)])]), Choice::Apply("p:a".into()));
+    assert_eq!(choose(&named("team:p:z"), &two), not_applied("team:p:z", "plugin team:p has no such style"));
+}
+
+#[test]
+fn choose_forced_style_line() {
+    let plugins = [sp("team", "p", &[("a", false), ("f", true)])];
+    assert_eq!(choose(&named("team:p:f"), &plugins), not_applied("team:p:f", "the style sets force-for-plugin"));
+    assert_eq!(choose(&named("team:p"), &[sp("team", "p", &[("f", true)])]), not_applied("team:p", "the style sets force-for-plugin"));
+}
+
+#[test]
+fn choose_escapes_each_printed_name() {
+    let plugins = [sp("team", "p", &[("a\u{1b}[31m", false), ("b", false)])];
+    for text in ["team:p", "team:p:\u{202e}x"] {
+        let Choice::NotApplied(line) = choose(&named(text), &plugins) else { panic!("{text:?}") };
+        assert!(!line.contains('\u{1b}') && !line.contains('\u{202e}'), "{line:?}");
+    }
+}
+
+#[test]
+fn choose_request_follows_the_profile_then_plugins_then_default() {
+    let fx = Fx::new();
+    let req = |user: &str, profile: Option<&str>| {
+        let cfg = merged(&fx, user, None);
+        let p = zygo_config::profile::select(&cfg, profile);
+        selection(&cfg, p.as_ref()).output_style
+    };
+    let prof = |v: &str| format!("[profile.r]\noutput_style = \"{v}\"\n");
+    assert_eq!(
+        req(&format!("[plugins]\noutput_style = \"none\"\n{}", prof("team:p")), Some("r")),
+        StyleRequest::Named { text: "team:p".into(), key: "profile.r.output_style".into() }
+    );
+    assert_eq!(req(&format!("[plugins]\noutput_style = \"team:p\"\n{}", prof("none")), Some("r")), StyleRequest::Off);
+    assert_eq!(req("[plugins]\noutput_style = \"team:p\"\n[profile.r]\nprompt = \"x\"\n", Some("r")), named("team:p"));
+    assert_eq!(req("[plugins]\noutput_style = \"none\"\n", None), StyleRequest::Off);
+    assert_eq!(req("", None), StyleRequest::DefaultStyle);
+    assert_eq!(zygo_plugins::select::Selection::default().output_style, StyleRequest::Off);
+}
+
+#[test]
+fn choose_opencode_line_is_for_an_explicit_request_only() {
+    assert_eq!(opencode_line(&named("team:p")).as_deref(), Some("output style team:p: not applied, OpenCode has no output styles"));
+    let bad = StyleRequest::Named { text: "bad".into(), key: "plugins.output_style".into() };
+    assert_eq!(opencode_line(&bad).as_deref(), Some("output style: not applied, plugins.output_style is not a style name"));
+    assert_eq!(opencode_line(&StyleRequest::Off), None);
+    assert_eq!(opencode_line(&StyleRequest::DefaultStyle), None);
+}
+
+#[test]
+fn choose_name_rule_matches_valid_name() {
+    let long = "a".repeat(64);
+    let longer = "a".repeat(65);
+    let names = [
+        "a",
+        "act101",
+        "structured-dialog",
+        "a-b-c",
+        "0",
+        long.as_str(),
+        "",
+        "-a",
+        "a-",
+        "a--b",
+        "A",
+        "a_b",
+        "a.b",
+        "a b",
+        "\u{e9}",
+        longer.as_str(),
+        "x1-y2",
+        "9-9",
+        "z\u{7}",
+        "Ab-c",
+    ];
+    for n in names {
+        assert_eq!(StyleName::parse(&format!("m:{n}")).is_some(), zygo_plugins::check::valid_name(n), "{n:?}");
+    }
+}
+
+#[test]
+fn choose_list_marks_the_selected_style_and_prints_the_line() {
+    let fx = Fx::new();
+    let two = PluginSpec::new("two").file("output-styles/a.md", "A.\n").file("output-styles/b.md", "B.\n");
+    let one = PluginSpec::new("one").file("output-styles/s.md", "S.\n");
+    let (paths, _) = stored(&fx, &[two, one], "");
+    let block = mp("team", &origin_src(&fx), "v1.0.0", None, &["two", "one"]);
+    let rows_of = |style: &str| {
+        let cfg = merged(&fx, &format!("{block}[plugins]\noutput_style = \"{style}\"\n"), None);
+        list(&cfg, None, &paths, None)
+    };
+    let row = |rows: &[String], p: &str| rows.iter().find(|r| r.starts_with(&format!("team:{p} "))).unwrap_or_else(|| panic!("{rows:?}")).clone();
+    let rows = rows_of("team:one");
+    assert!(row(&rows, "one").contains(" · styles: s (selected) · "), "{rows:?}");
+    assert_eq!(rows.last().map(String::as_str), Some("  output style team:one: not applied, plugin team:one is not delivered"), "{rows:?}");
+    approve(&paths, "team", "one");
+    approve(&paths, "team", "two");
+    let rows = rows_of("team:one");
+    assert!(row(&rows, "one").contains(" · styles: s (selected) · "), "{rows:?}");
+    assert!(!rows.iter().any(|r| r.starts_with("  output style")), "{rows:?}");
+    let rows = rows_of("team:two");
+    assert!(!rows.iter().any(|r| r.contains("(selected)")), "{rows:?}");
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("  output style team:two: not applied, plugin team:two has 2 styles (a, b); write team:two:<style>"),
+        "{rows:?}"
+    );
+    let rows = rows_of("team:two:b");
+    assert!(row(&rows, "two").contains(" · styles: a, b (selected) · "), "{rows:?}");
+    assert!(!row(&rows, "one").contains("(selected)"), "{rows:?}");
+}

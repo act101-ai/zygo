@@ -319,6 +319,11 @@ status = "met"
 evidence = ["test:crates/zygo-plugins/tests/snapshot.rs::claude_snapshot_has_plugin_dirs_and_the_embedded_plugin", "test:crates/zygo-launch/tests/claude_code.rs::settings_env_agents_and_mcp_match_fixtures"]
 
 [[grade]]
+criterion = "A-11.3"
+status = "met"
+evidence = ["test:crates/zygo-launch/tests/output_style.rs::output_style_user_key_writes_the_client_value", "test:crates/zygo-launch/tests/output_style.rs::default_style_after_approval_writes_output_style_and_no_line", "test:crates/zygo-plugins/tests/style.rs::style_snapshot_with_no_forced_file_writes_each_style_file", "premise:docs/premises.md#PP1"]
+
+[[grade]]
 criterion = "A-12.1"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/claude_code.rs::alias_of_a_disabled_role_picks_the_redirect_role", "test:crates/zygo-proxy/tests/request_path.rs::route_profile_override_serves", "test:crates/zygo-proxy/tests/session_api.rs::profile_applied_to_session_config"]

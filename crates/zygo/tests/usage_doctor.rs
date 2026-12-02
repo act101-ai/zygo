@@ -1675,3 +1675,160 @@ fn preview_doctor_fault_line_escapes_a_control_key() {
     assert_eq!(faults, [r"statusline: colors.a\u{1b}b ignored: unknown slot"], "{out}");
     assert!(!out.contains('\u{1b}'), "{out}");
 }
+
+// ---- PS-3: the `zygo doctor` output style lines and the `plugins list` mark (PS§6.8; items 21, 25, 26, 28-31, 33) ----
+// Library calls (plan R14); the store is staged with no git, as in `zygo-launch` `tests/output_style.rs` (plan R12).
+
+const ST_MK: &str = "[[marketplace]]\nname = \"mk\"\nsource = \"/x/mk\"\nref = \"v1\"\n";
+const ST_ACT: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+const ST_ENABLE: &str = "[plugins]\nenable = [\"mk:acme\"]\n";
+
+/// The plugin `<mk>:<name>` with a skill and `styles`, staged into the store of `p` and recorded in its manifest with
+/// the source `/x/<mk>`.
+fn st_put(p: &Paths, mk: &str, name: &str, styles: &[(&str, &str)]) -> zygo_plugins::store::StoredEntry {
+    use zygo_plugins::store;
+    let t = TempDir::new().unwrap();
+    let mut files: Vec<(&str, String)> = vec![
+        (".claude-plugin/plugin.json", format!(r#"{{"name":"{name}","version":"1.0.0"}}"#)),
+        ("skills/hello/SKILL.md", "---\nname: hello\ndescription: d\n---\nbody\n".to_string()),
+    ];
+    files.extend(styles.iter().map(|(r, b)| (*r, b.to_string())));
+    for (rel, text) in &files {
+        write(t.path(), rel, text);
+    }
+    let copied: Vec<String> = files.iter().map(|(r, _)| r.to_string()).collect();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let staged = store::stage(&p.plugin_store, mk, t.path(), &copied, &Default::default(), deadline).unwrap();
+    store::swap_in(&p.plugin_store, &staged).unwrap();
+    let mut m = store::read_manifest(&p.plugin_store).unwrap().unwrap_or_default();
+    m.marketplaces.insert(mk.into(), store::PinEntry { source: format!("/x/{mk}"), ..Default::default() });
+    m.plugins.retain(|x| !(x.marketplace == mk && x.plugin == name));
+    m.plugins.push(staged.entry.clone());
+    store::write_manifest(&p.plugin_store, &m).unwrap();
+    staged.entry
+}
+
+fn st_approve(p: &Paths, e: &zygo_plugins::store::StoredEntry) {
+    zygo_plugins::approve::approve_in(&p.approvals_file, &e.marketplace, &e.plugin, e.digest.as_deref().unwrap()).unwrap();
+}
+
+/// The user config `user` over the built-in layer with the marketplace blocks `builtin_mk` (or none).
+fn st_merged(p: &Paths, user: &str, builtin_mk: &str) -> zygo_config::Merged {
+    std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
+    std::fs::write(&p.config_file, user).unwrap();
+    let mut b = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
+    b.remove("marketplace");
+    if !builtin_mk.is_empty() {
+        let t: toml::Table = builtin_mk.parse().unwrap();
+        b.insert("marketplace".into(), t["marketplace"].clone());
+    }
+    zygo_config::load_with_builtin(&LoadContext { paths: p.clone(), repo: None, team: None }, b).unwrap()
+}
+
+/// The `output style` lines of `zygo doctor`.
+fn st_lines(p: &Paths, user: &str, builtin_mk: &str) -> Vec<String> {
+    let m = st_merged(p, user, builtin_mk);
+    let env = Env {
+        paths: p,
+        repo: None,
+        search_path: None,
+        claude_config_dir: None,
+        secrets: &MemStore::new(),
+        env: &no_env,
+        probe: &never,
+        server: None,
+        tmux: Err(MuxError::TimedOut),
+        tty: false,
+    };
+    doctor_report(&env, &m).into_iter().filter(|l| l.starts_with("output style")).collect()
+}
+
+fn st_list(p: &Paths, user: &str, builtin_mk: &str) -> Vec<String> {
+    zygo_plugins::select::list(&st_merged(p, user, builtin_mk), None, p, None)
+}
+
+#[test]
+fn output_style_doctor_lines() {
+    let d = TempDir::new().unwrap();
+    let key = |v: &str| format!("{ST_MK}{ST_ENABLE}output_style = \"{v}\"\n");
+    // Approved, not selected, not stored, not approved.
+    let p = paths(&d.path().join("a"));
+    let e = st_put(&p, "mk", "acme", &[("output-styles/a.md", "A.\n"), ("output-styles/f.md", "---\nforce-for-plugin: true\n---\nF.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, &key("mk:acme:a"), ""), ["output style mk:acme:a: ok"]);
+    assert_eq!(
+        st_lines(&p, &format!("{ST_MK}[plugins]\noutput_style = \"mk:acme:a\"\n"), ""),
+        ["output style mk:acme:a: plugin mk:acme is not selected"]
+    );
+    assert_eq!(st_lines(&p, &key("mk:acme:z"), ""), ["output style mk:acme:z: plugin mk:acme has no such style"]);
+    assert_eq!(st_lines(&p, &key("mk:acme:f"), ""), ["output style mk:acme:f: the style sets force-for-plugin"]);
+    assert_eq!(st_lines(&p, &key("bad"), ""), ["output style: plugins.output_style is not a style name"]);
+    assert_eq!(
+        st_lines(&p, &format!("{}[profile.r]\noutput_style = \"mk:acme:a\"\n", key("mk:acme:a")), ""),
+        ["output style mk:acme:a: ok", "output style mk:acme:a: ok"]
+    );
+    assert!(st_lines(&p, &key("none"), "").is_empty());
+    let p = paths(&d.path().join("b"));
+    assert_eq!(st_lines(&p, &key("mk:acme"), ""), ["output style mk:acme: plugin mk:acme is not in the store; run zygo plugins sync"]);
+    st_put(&p, "mk", "acme", &[("output-styles/a.md", "A.\n")]);
+    assert_eq!(st_lines(&p, &key("mk:acme"), ""), ["output style mk:acme: plugin mk:acme needs approval; run zygo plugins approve mk:acme"]);
+}
+
+#[test]
+fn output_style_short_form_doctor_and_list() {
+    let d = TempDir::new().unwrap();
+    let user = format!("{ST_MK}{ST_ENABLE}output_style = \"mk:acme\"\n");
+    let p = paths(&d.path().join("one"));
+    let e = st_put(&p, "mk", "acme", &[("output-styles/a.md", "A.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, &user, ""), ["output style mk:acme: ok"]);
+    let rows = st_list(&p, &user, "");
+    assert!(rows.iter().any(|r| r.starts_with("mk:acme ") && r.contains(" · styles: a (selected) · ")), "{rows:?}");
+    let p = paths(&d.path().join("two"));
+    let e = st_put(&p, "mk", "acme", &[("output-styles/a.md", "A.\n"), ("output-styles/b.md", "B.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, &user, ""), ["output style mk:acme: plugin mk:acme has 2 styles (a, b); write mk:acme:<style>"]);
+    let rows = st_list(&p, &user, "");
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("  output style mk:acme: not applied, plugin mk:acme has 2 styles (a, b); write mk:acme:<style>")
+    );
+}
+
+const SD_LABEL: &str = "output style act101:structured-dialog (default)";
+
+#[test]
+fn default_style_doctor_ok_needs_approval_and_disabled() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let e = st_put(&p, "act101", "structured-dialog", &[("output-styles/structured-dialog.md", "Be structured.\n")]);
+    assert_eq!(
+        st_lines(&p, "", ST_ACT),
+        [format!("{SD_LABEL}: plugin act101:structured-dialog needs approval; run zygo plugins approve act101:structured-dialog")]
+    );
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, "", ST_ACT), [format!("{SD_LABEL}: ok")]);
+    let rows = st_list(&p, "", ST_ACT);
+    assert!(
+        rows.iter().any(|r| r.starts_with("act101:structured-dialog ") && r.contains("(default)") && r.contains("structured-dialog (selected)")),
+        "{rows:?}"
+    );
+    assert!(st_lines(&p, "[plugins]\ndisable = [\"act101:structured-dialog\"]\n", ST_ACT).is_empty());
+    assert!(st_lines(&p, "[plugins]\noutput_style = \"none\"\n", ST_ACT).is_empty());
+}
+
+#[test]
+fn default_style_doctor_reasons_of_a_bad_plugin() {
+    let d = TempDir::new().unwrap();
+    let p = paths(&d.path().join("two"));
+    let e = st_put(&p, "act101", "structured-dialog", &[("output-styles/a.md", "A.\n"), ("output-styles/b.md", "B.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(
+        st_lines(&p, "", ST_ACT),
+        [format!("{SD_LABEL}: plugin act101:structured-dialog has 2 styles (a, b); write act101:structured-dialog:<style>")]
+    );
+    let p = paths(&d.path().join("forced"));
+    let e = st_put(&p, "act101", "structured-dialog", &[("output-styles/f.md", "---\nforce-for-plugin: true\n---\nF.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, "", ST_ACT), [format!("{SD_LABEL}: the style sets force-for-plugin")]);
+}

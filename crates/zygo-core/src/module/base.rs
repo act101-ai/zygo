@@ -68,6 +68,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         check("provider-flags"),
         check("redaction"),
         check("update-clients"),
+        check("output-style"),
     ],
     guards: &[
         GuardDecl { name: "redaction", gate: OPEN, capability: "A-19" },

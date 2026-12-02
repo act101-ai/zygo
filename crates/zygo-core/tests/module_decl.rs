@@ -184,6 +184,7 @@ fn decl_order_config_holds_each_declared_config_check_once() {
             "provider-flags",
             "redaction",
             "update-clients",
+            "output-style",
         ],
     );
 }
