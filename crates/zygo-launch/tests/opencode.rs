@@ -101,7 +101,7 @@ fn normalize_maps_tool_and_argument_names() {
         assert_eq!(normalize(before(tool, json!({})))["tool_name"], want, "{tool}");
     }
     let n = normalize(before("edit", json!({"filePath":"/r/a.rs","oldString":"a","newString":"b"})));
-    assert_eq!(n["tool_input"], json!({"file_path":"/r/a.rs","oldString":"a","new_string":"b"}));
+    assert_eq!(n["tool_input"], json!({"file_path":"/r/a.rs","old_string":"a","new_string":"b"}));
     let n = normalize(before("read", json!({"filePath":"/r/a.rs","limit":5})));
     assert_eq!(n["tool_input"], json!({"file_path":"/r/a.rs","limit":5}));
     let n = normalize(before("write", json!({"filePath":"/r/a.rs","content":"c"})));

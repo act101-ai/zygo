@@ -441,6 +441,9 @@ pub struct SegRow {
 /// `zygo_core::module::segments()` (SL§6.1). The coupled rules belong to the rows (SL§6.1 rule 6): `name` is hidden
 /// while `worktree` shows the same name; `bar` and `percent` go with `ctx`. Each segment has one text form (rule 5).
 pub const SEGMENTS: &[SegRow] = &[
+    SegRow { name: "trimmed", render: |h, _| h.trimmed() },
+    SegRow { name: "name", render: |h, drops| h.member_name(!drops.contains(&"worktree")) },
+    SegRow { name: "mail", render: |h, _| h.mail() },
     SegRow { name: "phase", render: |h, _| h.phase() },
     SegRow { name: "work", render: |h, _| h.work() },
     SegRow { name: "worktree", render: |h, _| h.worktree() },
@@ -461,9 +464,6 @@ pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "effort", render: |h, _| h.effort() },
     SegRow { name: "mode", render: |h, _| h.mode() },
     SegRow { name: "percent", render: |h, drops| if drops.contains(&"ctx") { None } else { h.percent() } },
-    SegRow { name: "trimmed", render: |h, _| h.trimmed() },
-    SegRow { name: "name", render: |h, drops| h.member_name(!drops.contains(&"worktree")) },
-    SegRow { name: "mail", render: |h, _| h.mail() },
 ];
 
 /// The cells of the context bar (SL§6.1 rule 5).

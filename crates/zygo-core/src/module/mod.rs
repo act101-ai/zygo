@@ -16,6 +16,7 @@ mod compact_tool;
 mod gate;
 mod mail;
 mod results;
+mod statusline;
 mod work_units;
 mod workspace_tool;
 
@@ -47,12 +48,12 @@ pub use gate::{HostCtx, Toggles};
 /// ```
 /// use zygo_core::module::Module;
 ///
-/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail"]);
+/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline"]);
 /// assert_eq!(Module::ALL.map(|m| m.as_str().parse::<Module>().unwrap()), Module::ALL);
 /// assert_ne!(Module::ALL[0], Module::ALL[1]);
 /// assert_eq!(
 ///     Module::ALL.map(|m| format!("{m:?}")),
-///     ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail"]
+///     ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline"]
 /// );
 /// ```
 ///
@@ -195,7 +196,7 @@ macro_rules! modules {
     };
 }
 
-modules! { Base, Results, WorkUnits, CompactTool, WorkspaceTool, Mail }
+modules! { Base, Results, WorkUnits, CompactTool, WorkspaceTool, Mail, Statusline }
 
 /// The id of each module of `Module::ALL`, in that order, read from the descriptors when the crate compiles.
 static IDS: [&str; Module::COUNT] = {
@@ -218,6 +219,7 @@ impl Module {
             Kind::CompactTool => &compact_tool::SPEC,
             Kind::WorkspaceTool => &workspace_tool::SPEC,
             Kind::Mail => &mail::SPEC,
+            Kind::Statusline => &statusline::SPEC,
         }
     }
 
@@ -230,6 +232,7 @@ impl Module {
             Kind::CompactTool => 3,
             Kind::WorkspaceTool => 4,
             Kind::Mail => 5,
+            Kind::Statusline => 6,
         }
     }
 
@@ -253,7 +256,7 @@ const _: () = {
     }
 };
 
-/// The kind's name (`Base`, `Results`, `WorkUnits`, `CompactTool`, `WorkspaceTool`, `Mail`).
+/// The kind's name (`Base`, `Results`, `WorkUnits`, `CompactTool`, `WorkspaceTool`, `Mail`, `Statusline`).
 impl fmt::Debug for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, f)
@@ -738,6 +741,7 @@ mod tests {
                 Kind::CompactTool => 3,
                 Kind::WorkspaceTool => 4,
                 Kind::Mail => 5,
+                Kind::Statusline => 6,
             }
         }
         for (i, m) in Module::ALL.iter().enumerate() {
@@ -749,7 +753,7 @@ mod tests {
     #[test]
     fn module_all_len_is_the_variant_count() {
         assert_eq!(Module::ALL.len(), Module::COUNT);
-        assert_eq!(Module::COUNT, 6);
+        assert_eq!(Module::COUNT, 7);
         let mut seen = [false; Module::COUNT];
         for m in Module::ALL {
             assert!(!seen[m.index()], "{m:?} seen twice");
