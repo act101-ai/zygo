@@ -889,3 +889,35 @@ fn oc2_plugin_pv3_and_pv4_entries_decide_the_plugin() {
     assert_eq!(pv4["branch"], "holds", "the plugin has no PV4 `fails` branch");
     assert!(plugin.contains("const KIND_MS = 10000;"));
 }
+
+/// OC-6, acceptance item 16 (V§11 PV5, PV8): the two entries are present and decide the plugin. PV5 `holds`: the
+/// plugin ends a turn on each event name of `PV5.events`. PV8 `holds`: "Load" as written, `setup` sends
+/// `--event session` with `{}`.
+#[test]
+fn oc2_member_pv5_and_pv8_entries_decide_the_plugin() {
+    let result: Value = serde_json::from_str(&fx("opencode-v2/result.json")).unwrap();
+    let (pv5, pv8) = (&result["v_premises"]["PV5"], &result["v_premises"]["PV8"]);
+    assert!(pv5.is_object() && pv8.is_object(), "the PV5 and PV8 entries (OC-1)");
+    let plugin = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/client/opencode/opencode-plugin.js")).unwrap();
+    match pv5["branch"].as_str() {
+        Some("holds") => {
+            let events = pv5["events"].as_object().expect("PV5.events");
+            assert_eq!(events.len(), 2, "{events:?}");
+            for name in events.values() {
+                let name = name.as_str().expect("a PV5 event name");
+                assert!(plugin.contains(&format!("\"{name}\"")), "{name}");
+            }
+        }
+        Some("fails") => panic!("the plugin has no PV5/PV8 `fails` branch"),
+        other => panic!("PV5 branch {other:?}"),
+    }
+    match pv8["branch"].as_str() {
+        Some("holds") => {
+            let setup = plugin.find("async setup(ctx)").expect("setup");
+            let load = plugin.find("ws(\"session\", {})").expect("the load call");
+            assert!(setup < load);
+        }
+        Some("fails") => panic!("the plugin has no PV5/PV8 `fails` branch"),
+        other => panic!("PV8 branch {other:?}"),
+    }
+}

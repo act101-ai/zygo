@@ -1096,6 +1096,7 @@ fn plugin_text_matches_the_fixtures() {
         ("tool.execute.after", "ctx.tool.hook(\"execute.after\""),
         ("session.context", "ctx.session.hook(\"context\""),
         ("session.compaction", "ctx.session.hook(\"compaction\""),
+        ("session.prompt", "ctx.session.hook(\"prompt\""),
     ] {
         assert!(hooks.get(key).is_some(), "{key}");
         assert!(TEMPLATE.contains(point), "{point}");
@@ -1133,6 +1134,7 @@ fn plugin_text_matches_the_fixtures() {
         "\"session.created\"",
         "parentID",
         "performance.now()",
+        "description: \"zygo mail\"",
     ] {
         assert!(TEMPLATE.contains(t), "{t}");
     }
@@ -1172,21 +1174,43 @@ impl NodeRun {
         let text = std::fs::read_to_string(self.dir.join(format!("stdin-{name}.jsonl"))).unwrap_or_default();
         text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
     }
+
+    /// The `--event` value of each `zygo hook workspace` call, in call order. The plugin's one chain (`ws`) starts
+    /// each call after the one before it ended, so this order is the plugin's decision order (D51 a, s).
+    fn ws_calls(&self) -> Vec<&str> {
+        self.calls().into_iter().filter_map(|l| l.strip_prefix("hook workspace --agent opencode --event ")).collect()
+    }
+
+    /// The stdin of each `zygo hook workspace` call, in call order.
+    fn ws_payloads(&self) -> Vec<Value> {
+        self.stdins("workspace")
+    }
 }
 
-/// The recording stub `zygo` of [v2_run]: it appends its arguments to `$V2_OUT/calls.txt` and its stdin to
-/// `$V2_OUT/stdin-<hook>.json(l)`, and answers by `STUB_MODE`: `fail` exits 1; `rgdeny` denies `role-guard` with
+/// The recording stub `zygo` of [v2_run]: it appends its stdin to `$V2_OUT/stdin-<hook>.json(l)`, then its arguments
+/// to `$V2_OUT/calls.txt` (so a call that `calls()` shows has its stdin recorded), and answers by `STUB_MODE`: `fail` exits 1; `rgdeny` denies `role-guard` with
 /// `RG`; `gdeny` denies `guard` with `G`; `ok` gives the `trim` view `VIEW`, the `session-start` text `TEXT` plus its
 /// `--event` value, and the `pre-compact` text `KEEP`; `hang` does not return (the plugin's call timer ends it); each
-/// other case gives no output.
+/// other case gives no output. A `workspace` call (`$6` is its `--event` value) answers by its own modes (OC-6):
+/// `wshang` does not return, `wsfail` exits 1, `mail` gives the mail line for `message`, `agentdeny` denies `pre-tool`
+/// with `WS`; each other `workspace` call gives no output.
 #[cfg(unix)]
 const V2_STUB: &str = r##"#!/bin/sh
 d="$V2_OUT"
-echo "$*" >> "$d/calls.txt"
 cat > "$d/stdin-$2.json"
 { cat "$d/stdin-$2.json"; echo; } >> "$d/stdin-$2.jsonl"
+echo "$*" >> "$d/calls.txt"
 if [ "$STUB_MODE" = fail ]; then exit 1; fi
 if [ "$STUB_MODE" = hang ]; then exec sleep 60; fi
+if [ "$2" = workspace ]; then
+  case "$6:$STUB_MODE" in
+    *:wshang) exec sleep 60 ;;
+    *:wsfail) exit 1 ;;
+    message:mail) printf '%s\n' 'zygo: 2 new messages; read them with mail_read' ;;
+    pre-tool:agentdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"WS"}}' ;;
+  esac
+  exit 0
+fi
 case "$2:$STUB_MODE" in
   role-guard:rgdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"RG"}}' ;;
   guard:gdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"G"}}' ;;
@@ -1199,14 +1223,15 @@ esac
 /// The driver: a stub `@opencode/plugin` package resolves the plugin's import (D49 a), and a stub `ctx` records each
 /// hook and each `ctx.session.synthetic` call and feeds `ctx.event.subscribe()` from the script. The script runs after
 /// `setup` returned, with these helpers: `before(e)` (the thrown reason or `null`), `after(e)` (the event),
-/// `context(e)` and `compaction(e)` (the pushed `system` list), `emit(type, data)`, `advance(ms)`, `until(f)`, `calls()`,
+/// `context(e)` and `compaction(e)` (the pushed `system` list), `prompt(e)` (the event), `emit(type, data)`, `advance(ms)`, `until(f)`, `calls()`,
 /// `fixture(key)` (the `first.event` of `fixtures/opencode-v2/plugin-hooks.json`), `tool(name, sessionID, id, input)`,
 /// `ended(e, status, result)` and `probe(sessionID)` (`"top"` when an `edit` call of the session runs `role-guard`,
 /// else `"child"`; it needs `ZYGO_MAIN_ROLE`). The script writes its findings to `res`.
 ///
 /// The clock is fake: `performance.now()`, `setTimeout` and `clearTimeout` are the driver's, and only `advance(ms)`
-/// moves the time and runs the timers that are due. So the K2 and K3 windows (`KIND_MS`) and the call timer
-/// (`CALL_MS`) end only when a test says so; no test depends on real time.
+/// moves the time and runs the timers that are due. So the K2 and K3 windows (`KIND_MS`), the call timer (`CALL_MS`)
+/// and the member hold (`HOLD_MS`) end only when a test says so; no test depends on real time. Only `until(f)` reads
+/// the real clock: it throws when `f` did not become true in 5 s, so a test whose condition never comes fails fast.
 #[cfg(unix)]
 const V2_DRIVER: &str = r##"import { readFileSync, existsSync } from "node:fs";
 import plugin from "./plugin/index.js";
@@ -1261,6 +1286,7 @@ const before = async (e) => {
 const after = async (e) => (await fire("tool.execute.after", e), e);
 const context = async (e) => ((e.system ??= []), await fire("session.context", e), e.system);
 const compaction = async (e) => ((e.system ??= []), await fire("session.compaction", e), e.system);
+const prompt = async (e) => (await fire("session.prompt", e), e);
 let emitted = 0;
 const emit = async (type, data) => {
   queue.push({ id: "evt-" + ++emitted, created: 0, type, location: { directory: "/r" }, data });
@@ -1275,7 +1301,11 @@ const advance = async (ms) => {
   for (let i = 0; i < 4; i++) await tick();
 };
 const until = async (f) => {
-  while (!f()) await tick();
+  const end = Date.now() + 5000;
+  while (!f()) {
+    if (Date.now() > end) throw new Error("until: no change in 5 s");
+    await tick();
+  }
 };
 const calls = () => (existsSync("calls.txt") ? readFileSync("calls.txt", "utf8") : "");
 const HOOKS = JSON.parse(readFileSync(process.env.V2_HOOKS, "utf8"));
@@ -1379,9 +1409,10 @@ fn oc2_plugin_is_one_v2_definition() {
         ("ctx.tool.hook(\"execute.after\"", &["trim", "work"][..]),
         ("ctx.session.hook(\"context\"", &["session-start"][..]),
         ("ctx.session.hook(\"compaction\"", &["pre-compact"][..]),
+        ("ctx.session.hook(\"prompt\"", &[][..]),
     ];
     assert_eq!(t.matches(".hook(\"").count(), points.len());
-    assert!(!t.contains("\"title\"") && !t.contains("hook(\"prompt\""));
+    assert!(!t.contains("\"title\""));
     let at: Vec<usize> = points.iter().map(|(p, _)| t.find(p).unwrap_or_else(|| panic!("{p}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
     let mut names = 0;
@@ -1392,7 +1423,10 @@ fn oc2_plugin_is_one_v2_definition() {
         assert!(found.windows(2).all(|w| w[0] < w[1]), "{p}: order {runs:?}");
         names += runs.len();
     }
-    assert_eq!(t.matches("run(\"").count(), names, "a `zygo hook` name outside the wiring table");
+    // OC-6, D51 a: the one other `run` name is `workspace`, in the member chain `ws`.
+    assert_eq!(t.matches("run(\"workspace\"").count(), 1);
+    assert!(t.find("run(\"workspace\"").unwrap() < at[0]);
+    assert_eq!(t.matches("run(\"").count(), names + 1, "a `zygo hook` name outside the wiring table");
     assert_eq!(t.matches("ctx.event.subscribe(").count(), 1);
 }
 
@@ -1858,12 +1892,12 @@ fn oc2_plugin_normalize_maps_the_shell_payload_of_the_fixture() {
 #[test]
 fn oc2_plugin_setup_does_not_wait_for_zygo() {
     let fx = fx();
-    let r = v2_run(&fx, "", &[LEAD, ("ZYGO_WORKSPACE", "0123456789abcdef")]);
+    let r = v2_run(&fx, "", &[LEAD]);
     let s = &r.result["setup"];
     assert_eq!(s["id"], "zygo");
     assert_eq!(s["stop"], "function");
     assert_eq!(s["calls"], "");
-    assert_eq!(s["hooks"], json!(["session.compaction", "session.context", "tool.execute.after", "tool.execute.before"]));
+    assert_eq!(s["hooks"], json!(["session.compaction", "session.context", "session.prompt", "tool.execute.after", "tool.execute.before"]));
     assert_eq!(r.result["synthetic"], json!([]));
 }
 
@@ -1931,6 +1965,516 @@ fn oc2_plugin_context_item_8_fixed_per_session_end_to_end() {
     assert_eq!(request("ses_E2E"), first);
     let other = request("ses_E2F");
     assert!(other[0]["text"].as_str().unwrap().contains("Members: `elena, kai, lena`."), "{other}");
+}
+
+// ---- OC-6: the workspace member of the V2 plugin (V§6.4.4, V§6.4.5 steps 1 and 2, `execute.after` step 1, V§6.4.8;
+// V§13 items 13, 16a). Each test checks the order inside the one member chain (`ws_calls`) only; calls that are not on
+// the chain run in parallel processes, and a test orders them against the chain only where the plugin waits (D51 s).
+
+#[cfg(unix)]
+const MEMBER: (&str, &str) = ("ZYGO_WORKSPACE", "0123456789abcdef");
+
+/// The `sessionID` of each `workspace` call of `event`, in chain order (`null` for a payload with none).
+#[cfg(unix)]
+fn ws_ids(r: &NodeRun, event: &str) -> Vec<Value> {
+    r.ws_calls().iter().zip(r.ws_payloads()).filter(|(e, _)| **e == event).map(|(_, p)| p.get("sessionID").cloned().unwrap_or(Value::Null)).collect()
+}
+
+/// V§6.4.4 "Load", PV8 `holds`: `setup` sends `--event session` with no session id, and does not wait for it.
+#[cfg(unix)]
+#[test]
+fn oc2_member_load_sends_session_with_no_id() {
+    let fx = fx();
+    let r = v2_run(&fx, "", &[MEMBER]);
+    assert_eq!(r.ws_calls(), ["session"]);
+    assert_eq!(r.ws_payloads(), [json!({"cwd": "/r"})]);
+}
+
+/// V§6.4.4: only a member (`ZYGO_WORKSPACE` set) calls `zygo hook workspace`.
+#[cfg(unix)]
+#[test]
+fn oc2_member_not_a_member_sends_no_workspace_call() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "T" });
+await emit("session.execution.started", { sessionID: "T" });
+const s = tool("subagent", "T", "s1", {});
+await before(s);
+await after(ended(s));
+await before(tool("shell", "T", "c1", { command: "ls" }));
+await prompt(fixture("session.prompt"));
+await emit("session.execution.succeeded", { sessionID: "T" });"#;
+    for env in [&[("STUB_MODE", "mail")][..], &[("STUB_MODE", "mail"), ("ZYGO_WORKSPACE", "")][..]] {
+        let r = v2_run(&fx, script, env);
+        assert!(r.ws_calls().is_empty(), "{env:?}: {:?}", r.calls());
+        assert!(r.calls().iter().any(|c| *c == GUARD), "{env:?}");
+        assert_eq!(r.result["synthetic"], json!([]), "{env:?}");
+    }
+}
+
+/// V§6.4.4 "Activation", "Main session": a top session is activated by `session.created`, by
+/// `session.execution.started` and by the prompt hook; the last one is the main session; one `session` call for each
+/// change, none for a repeat.
+#[cfg(unix)]
+#[test]
+fn oc2_member_main_session_is_the_last_activated_top_session() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "A" });
+await emit("session.created", { sessionID: "A" });
+await emit("session.created", { sessionID: "B" });
+await emit("session.execution.started", { sessionID: "A" });
+await prompt({ sessionID: "B", messageID: "m1", prompt: { text: "x", files: [] } });
+await prompt({ sessionID: "B", messageID: "m2", prompt: { text: "y", files: [] } });
+await emit("session.execution.started", { sessionID: "A" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "session", "session", "prompt", "session", "message", "message", "session"]);
+    assert_eq!(ws_ids(&r, "session"), [Value::Null, json!("A"), json!("B"), json!("A"), json!("B"), json!("A")]);
+    assert_eq!(ws_ids(&r, "prompt"), [json!("A")]);
+}
+
+/// V§6.4.4: a child (K1 by `data.parentID`, K3 by a first sight while `pending` is not empty) is never activated and
+/// never sent; its turn still makes the member busy, with the main session's id.
+#[cfg(unix)]
+#[test]
+fn oc2_member_a_child_is_never_the_main_session() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+await emit("session.created", { sessionID: "C", parentID: "T" });
+await emit("session.execution.started", { sessionID: "C" });
+await prompt({ sessionID: "C", messageID: "m1", prompt: { text: "x", files: [] } });
+await before(tool("subagent", "T", "s1", {}));
+await prompt({ sessionID: "K", messageID: "m2", prompt: { text: "y", files: [] } });
+await emit("session.execution.started", { sessionID: "K" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "pre-tool"]);
+    assert_eq!(ws_ids(&r, "session"), [Value::Null, json!("T")]);
+    assert_eq!(ws_ids(&r, "prompt"), [json!("T")]);
+}
+
+/// V§6.4.4 "Deleted": a deleted session is never the main session; a deleted main session gives the main session to
+/// the newest top session that is not deleted; with none left, nothing is sent.
+#[cfg(unix)]
+#[test]
+fn oc2_member_deleted_session_is_never_main() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "A" });
+await emit("session.created", { sessionID: "B" });
+await emit("session.deleted", { sessionID: "B" });
+await emit("session.deleted", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "B" });
+await emit("session.execution.succeeded", { sessionID: "B" });
+await emit("session.created", { sessionID: "C" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(ws_ids(&r, "session"), [Value::Null, json!("A"), json!("B"), json!("A"), json!("C")]);
+    assert_eq!(r.ws_calls(), ["session", "session", "session", "session", "prompt", "stop", "session"]);
+    assert_eq!(ws_ids(&r, "prompt"), [Value::Null]);
+}
+
+/// Item 13, item 16a: the order of `fixtures/opencode-v2/event-order-subagent.txt:19-25`. The child ends after its
+/// parent; the hold keeps the member busy until the parent starts again: one `prompt`, one `stop`.
+#[cfg(unix)]
+#[test]
+fn oc2_member_turn_set_child_ends_after_its_parent() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.created", { sessionID: "C", parentID: "P" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "P" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "stop"]);
+}
+
+/// Item 16a: the child ends while its parent's turn runs; the parent's end leaves the hold open, and the parent's next
+/// turn ends it.
+#[cfg(unix)]
+#[test]
+fn oc2_member_hold_child_ends_while_parent_runs() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "P" });
+await emit("session.created", { sessionID: "C", parentID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "P" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "stop"]);
+}
+
+/// Item 13: the hold ends 10 s (`HOLD_MS`, fake clock) after the turn set became empty, and not before. The waited
+/// `pre-tool` of a `subagent` call marks the chain position at 9999 ms.
+#[cfg(unix)]
+#[test]
+fn oc2_member_hold_ends_10_s_after_the_turn_set_empties() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "P" });
+await emit("session.created", { sessionID: "C", parentID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await advance(9999);
+await before(tool("subagent", "P", "mark", {}));
+await advance(1);"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "pre-tool", "stop"]);
+    assert_eq!(ws_ids(&r, "stop"), [json!("P")]);
+}
+
+/// V§6.4.4 "Hold": the 10 s count starts again at the last moment at which the turn set had a session.
+#[cfg(unix)]
+#[test]
+fn oc2_member_hold_window_counts_from_the_last_session_in_the_turn_set() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "P" });
+await emit("session.created", { sessionID: "C", parentID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await prompt({ sessionID: "P", messageID: "m1", prompt: { text: "x", files: [] } });
+await advance(6000);
+await emit("session.execution.started", { sessionID: "X" });
+await emit("session.execution.succeeded", { sessionID: "X" });
+await advance(9999);
+await prompt({ sessionID: "X", messageID: "m2", prompt: { text: "y", files: [] } });
+await advance(1);"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "message", "session", "message", "stop"]);
+    assert_eq!(ws_ids(&r, "stop"), [json!("X")]);
+}
+
+/// Item 16, PV5 `holds`: `session.execution.interrupted` and `session.execution.failed` (the names of `PV5.events`)
+/// end a turn as `session.execution.succeeded` does.
+#[cfg(unix)]
+#[test]
+fn oc2_member_interrupted_and_failed_end_the_turn() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "A" });
+await emit("session.execution.interrupted", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "A" });
+await emit("session.execution.failed", { sessionID: "A" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "stop", "prompt", "stop"]);
+}
+
+/// V§6.4.4 "Signals": `prompt` and `stop` carry the main session's id, or no id when there is no main session; only a
+/// change of the busy state sends a signal.
+#[cfg(unix)]
+#[test]
+fn oc2_member_signals_carry_the_main_session_id() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "A" });
+await emit("session.execution.succeeded", { sessionID: "A" });
+await emit("session.execution.succeeded", { sessionID: "A" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "stop"]);
+    assert_eq!((ws_ids(&r, "prompt"), ws_ids(&r, "stop")), (vec![json!("A")], vec![json!("A")]));
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await before(tool("subagent", "C", "mark", {}));
+await advance(10000);"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "prompt", "pre-tool", "stop"]);
+    assert_eq!((ws_ids(&r, "prompt"), ws_ids(&r, "stop")), (vec![Value::Null], vec![Value::Null]));
+}
+
+/// V§6.4.5 step 1: a member's `subagent` call waits for `pre-tool` with `tool_name` `Agent`; then the guards run, and
+/// the call enters `pending` (step 5).
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_subagent_waits_for_pre_tool_then_guards() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+res.threw = await before(tool("subagent", "T", "s1", {}));
+res.b = await probe("B");"#,
+        &[MEMBER, LEAD],
+    );
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.result["b"], "child");
+    assert_eq!(r.ws_calls(), ["session", "session", "pre-tool"]);
+    assert_eq!(r.ws_payloads()[2], json!({"sessionID": "T", "tool_name": "Agent", "cwd": "/r"}));
+    let calls = r.calls();
+    let pre = calls.iter().position(|c| c.ends_with("--event pre-tool")).unwrap();
+    let guard = calls.iter().position(|c| *c == GUARD).unwrap();
+    assert!(pre < guard, "{calls:?}");
+}
+
+/// V§6.4.5 step 1: a `deny` reply throws its reason before `role-guard` and `guard`; the call is not counted (no
+/// `tool-end`) and does not enter `pending`.
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_subagent_deny_throws_before_the_guards() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+const s = tool("subagent", "T", "s1", {});
+res.threw = await before(s);
+res.calls = calls();
+await after(ended(s));
+res.b = await probe("B");"#,
+        &[MEMBER, LEAD, ("STUB_MODE", "agentdeny")],
+    );
+    assert_eq!(r.result["threw"], "WS");
+    let first = r.result["calls"].as_str().unwrap();
+    assert!(!first.contains("hook guard") && !first.contains("hook role-guard"), "{first}");
+    assert_eq!(r.result["b"], "top");
+    assert_eq!(r.ws_calls(), ["session", "session", "pre-tool", "pre-tool"]);
+    let tools: Vec<Value> = r.ws_payloads()[2..].iter().map(|p| p["tool_name"].clone()).collect();
+    assert_eq!(tools, [json!("Agent"), json!("edit")]);
+}
+
+/// V§6.4.5 step 1 is for each session: a child's `subagent` call sends `pre-tool` too.
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_subagent_in_a_child_still_sends_pre_tool() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = await before(tool("subagent", "C", "s1", {}));"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.ws_calls(), ["session", "pre-tool"]);
+    assert_eq!(r.ws_payloads()[1], json!({"sessionID": "C", "tool_name": "Agent", "cwd": "/r"}));
+}
+
+/// V§6.4.5 step 2: another tool queues `pre-tool` with the OpenCode tool name and does not wait: here the chain hangs
+/// (`wshang`), and `guard` still runs and `before` returns. Each hung call ends with `advance(10000)` (D51 s).
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_other_tool_queues_pre_tool_without_wait() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await until(() => calls().includes("--event session"));
+res.threw = await before(tool("shell", "T", "c1", { command: "ls" }));
+res.calls = calls();
+await advance(10000);
+await until(() => calls().includes("--event pre-tool"));
+await advance(10000);"#,
+        &[MEMBER, ("STUB_MODE", "wshang")],
+    );
+    assert_eq!(r.result["threw"], Value::Null);
+    let first = r.result["calls"].as_str().unwrap();
+    assert!(first.contains(GUARD) && !first.contains("--event pre-tool"), "{first}");
+    assert_eq!(r.ws_calls(), ["session", "pre-tool"]);
+    assert_eq!(r.ws_payloads()[1], json!({"sessionID": "T", "tool_name": "shell", "cwd": "/r"}));
+}
+
+/// V§6.4.5 step 2: no `pre-tool` for another tool in a child session.
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_other_tool_in_a_child_sends_no_pre_tool() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+const s = tool("shell", "C", "c1", { command: "ls" });
+await before(s);
+await after(ended(s));"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session"]);
+    assert!(r.calls().contains(&GUARD));
+}
+
+/// Item 13, V§6.4.5: the steps of `execute.before` in order. An `edit` in a top session queues `pre-tool` and runs
+/// `role-guard`, then `guard`, while the chain hangs; a `subagent` call waits for its `pre-tool` behind the queued
+/// calls, and only then runs `guard` and enters `pending`.
+#[cfg(unix)]
+#[test]
+fn oc2_member_five_steps_in_order() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"const n = (re) => (calls().match(re) || []).length;
+await until(() => calls().includes("--event session"));
+res.edit = await before(tool("edit", "T", "e1", { path: "a", oldString: "x", newString: "y" }));
+res.first = calls();
+const p = before(tool("subagent", "T", "s1", {}));
+await advance(10000);
+await until(() => n(/--event pre-tool/g) === 1);
+res.g1 = n(/^hook guard /gm);
+await advance(10000);
+await until(() => n(/--event pre-tool/g) === 2);
+res.g2 = n(/^hook guard /gm);
+await advance(10000);
+res.sub = await p;
+res.g3 = n(/^hook guard /gm);
+res.b = await probe("B");"#,
+        &[MEMBER, LEAD, ("STUB_MODE", "wshang")],
+    );
+    let v = &r.result;
+    assert_eq!((&v["edit"], &v["sub"]), (&Value::Null, &Value::Null));
+    let first: Vec<&str> = v["first"].as_str().unwrap().lines().filter(|l| !l.starts_with("hook workspace")).collect();
+    assert_eq!(first, [ROLE_GUARD, GUARD]);
+    assert!(!v["first"].as_str().unwrap().contains("--event pre-tool"));
+    assert_eq!([&v["g1"], &v["g2"], &v["g3"]], [&json!(1), &json!(1), &json!(2)]);
+    assert_eq!(v["b"], "child");
+    assert_eq!(r.ws_calls(), ["session", "pre-tool", "pre-tool"]);
+    let tools: Vec<Value> = r.ws_payloads()[1..].iter().map(|p| p["tool_name"].clone()).collect();
+    assert_eq!(tools, [json!("edit"), json!("Agent")]);
+}
+
+/// V§6.4.5 `execute.after` step 1: a counted call queues `tool-end` with its session id, once; a call that was not
+/// counted (no `before`, or a child's call) queues none.
+#[cfg(unix)]
+#[test]
+fn oc2_member_after_counted_call_queues_tool_end_first() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+await emit("session.created", { sessionID: "C", parentID: "T" });
+const s = tool("shell", "T", "c1", { command: "ls" });
+await before(s);
+await after(ended(s));
+await after(ended(s));
+await after(ended(tool("shell", "T", "c2", {})));
+const c = tool("shell", "C", "c3", {});
+await before(c);
+await after(ended(c));"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "pre-tool", "tool-end"]);
+    assert_eq!(r.ws_payloads()[3], json!({"sessionID": "T", "cwd": "/r"}));
+}
+
+/// V§6.4.2: the chain keeps the decision order when `zygo` fails, is absent or does not return (each hung call ends
+/// with `advance(10000)`).
+#[cfg(unix)]
+#[test]
+fn oc2_member_chain_keeps_its_order_when_zygo_fails_or_hangs() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "T" });
+await emit("session.execution.started", { sessionID: "T" });
+const s = tool("shell", "T", "c1", { command: "ls" });
+res.threw = await before(s);
+await after(ended(s));
+await emit("session.execution.succeeded", { sessionID: "T" });
+if (process.env.STUB_MODE === "wshang") {
+  for (let i = 1; i <= 6; i++) {
+    await until(() => (calls().match(/^hook workspace /gm) || []).length >= i);
+    await advance(10000);
+  }
+}"#;
+    let want = ["session", "session", "prompt", "pre-tool", "tool-end", "stop"];
+    for mode in ["wsfail", "wshang", "missing"] {
+        let r = v2_run(&fx, script, &[MEMBER, ("STUB_MODE", mode)]);
+        assert_eq!(r.result["threw"], Value::Null, "{mode}");
+        assert_eq!(r.ws_calls(), if mode == "missing" { &[][..] } else { &want[..] }, "{mode}");
+    }
+}
+
+/// V§6.4.8, V-D13, M§7.2: the prompt hook of a member's top session waits for `--event message`; the reply line goes to
+/// one `ctx.session.synthetic` call with the description `zygo mail`, then `message-seen` is queued.
+#[cfg(unix)]
+#[test]
+fn oc2_member_mail_line_is_one_synthetic_call_then_message_seen() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"await prompt(fixture("session.prompt"));"#, &[MEMBER, ("STUB_MODE", "mail")]);
+    let id = fixture_v2("plugin-hooks.json")["session.prompt"]["first"]["event"]["sessionID"].clone();
+    assert_eq!(
+        r.result["synthetic"],
+        json!([{"sessionID": id, "text": "zygo: 2 new messages; read them with mail_read", "description": "zygo mail"}])
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "message", "message-seen"]);
+    assert_eq!(ws_ids(&r, "message"), [id.clone()]);
+    assert_eq!(ws_ids(&r, "message-seen"), [id]);
+}
+
+/// V§6.4.8, item 13: no mail line and no `message` call for a child session (K1, and K3 while `pending` is not empty).
+#[cfg(unix)]
+#[test]
+fn oc2_member_no_mail_line_for_a_child_session() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+await prompt({ sessionID: "C", messageID: "m1", prompt: { text: "x", files: [] } });
+await before(tool("subagent", "T", "s1", {}));
+await prompt({ sessionID: "K", messageID: "m2", prompt: { text: "y", files: [] } });"#,
+        &[MEMBER, ("STUB_MODE", "mail")],
+    );
+    assert_eq!(r.ws_calls(), ["session", "pre-tool"]);
+    assert_eq!(r.result["synthetic"], json!([]));
+}
+
+/// V§6.4.8: no mail line for a launch that is not a member, and none for an empty `message` reply (no `message-seen`).
+#[cfg(unix)]
+#[test]
+fn oc2_member_no_mail_line_for_a_non_member_or_an_empty_reply() {
+    let fx = fx();
+    let script = r#"await prompt(fixture("session.prompt"));"#;
+    let r = v2_run(&fx, script, &[("STUB_MODE", "mail")]);
+    assert!(r.ws_calls().is_empty());
+    assert_eq!(r.result["synthetic"], json!([]));
+    let r = v2_run(&fx, script, &[MEMBER]);
+    assert_eq!(r.ws_calls(), ["session", "session", "message"]);
+    assert_eq!(r.result["synthetic"], json!([]));
+}
+
+/// HC§6.10, D51 k: the generated V2 plugin for the zygo path `/opt/zygo/bin/zygo` is the golden file byte for byte.
+/// `ZYGO_BLESS=1` writes the file again.
+#[test]
+fn oc2_member_plugin_text_matches_the_golden() {
+    let fx = fx();
+    let js = plugin_js(&ctx(&fx, |_| {}), Path::new("/opt/zygo/bin/zygo"));
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/opencode/plugin-v2.golden");
+    if std::env::var("ZYGO_BLESS").as_deref() == Ok("1") {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &js).unwrap();
+    }
+    let want = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e}; write it with ZYGO_BLESS=1 cargo test -p zygo-launch --test opencode oc2_member_plugin_text_matches_the_golden",
+            path.display()
+        )
+    });
+    assert!(js == want, "the plugin text differs from {}; write it again with ZYGO_BLESS=1", path.display());
 }
 
 /// The fail-safe bound of a [v2_run_with] run and of each stub `zygo` call in it (SX-10 review F1). A pass does not

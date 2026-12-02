@@ -8,6 +8,10 @@ const CALL_MS = 10000;
 const KIND_MS = 10000;
 // The file-edit tools of the lead rule (V§6.4.5 step 3; premise PV3: the names of `PV3.tools`).
 const FILE_EDIT = ["edit", "write"];
+// The end of the member hold: 10 s after the last moment at which the turn set had a session (V§6.4.4).
+const HOLD_MS = 10000;
+// The events that end a session's turn (V§6.4.4; premise PV5: the names of `PV5.events`).
+const TURN_END = ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"];
 
 // The one OpenCode V2 plugin of zygo (V§6.4.1). `setup` registers the hooks, starts the event loop without a wait and
 // returns; it waits for no `zygo` call.
@@ -53,9 +57,14 @@ export default Plugin.define({
     };
     const denied = (h) => h && h.permissionDecision === "deny";
     const isId = (s) => typeof s === "string" && s !== "";
-    // A workspace member (W§9.1). OC-6 adds the member rules of V§6.4.4, V§6.4.5 steps 1 and 2 and V§6.4.8.
+    // A workspace member (W§9.1): the member rules of V§6.4.4, V§6.4.5 steps 1 and 2, `execute.after` step 1 and
+    // V§6.4.8.
     const MEMBER = typeof process.env.ZYGO_WORKSPACE === "string" && process.env.ZYGO_WORKSPACE !== "";
-    void MEMBER;
+    // The one member chain (V§6.4.2): `zygo hook workspace --event <event>`, each call after the one before it ended,
+    // in decision order; it gives that call's stdout. `run` never rejects, so the chain cannot break. A call with no
+    // `await` is queued; an `await` waits for it.
+    let chain = Promise.resolve("");
+    const ws = (event, payload) => (chain = chain.then(() => run("workspace", payload, ["--event", event])));
 
     // Session kind (V§6.4.3). `kinds`: the final K1 kind of each session with a `session.created` event. `seen`: the
     // K3 kind of a session first seen in a hook, with the time of that sight. `pending`: the `event.id` of each open
@@ -97,9 +106,99 @@ export default Plugin.define({
       kinds.set(id, child ? "child" : "top");
       seen.delete(id);
       if (child) {
+        if (isId(data.parentID)) parents.set(id, data.parentID);
         prune();
         const oldest = pending.values().next();
         if (!oldest.done) leave(oldest.value);
+      }
+    };
+
+    // The member state (V§6.4.4). `activated`: the activation number of each activated top session; `deleted`: the
+    // sessions of a `session.deleted` event; `sent`: the last main session sent; `turn`: the turn set; `holds`: the
+    // parent id of each open hold (`null` for a child with no known parent); `counted`: the counted tool calls
+    // (V§6.4.5). The hold timer is the plugin's one timer outside `run`.
+    const parents = new Map();
+    const activated = new Map();
+    const deleted = new Set();
+    const turn = new Set();
+    const counted = new Set();
+    let holds = [];
+    let activations = 0;
+    let sent = null;
+    let busy = false;
+    let holdTimer = null;
+    // The top session, not deleted, that was activated last; `null` when there is none.
+    const mainSession = () => {
+      let main = null;
+      let at = -1;
+      for (const [id, n] of activated) {
+        if (n > at && !deleted.has(id) && kind(id) === "top") {
+          main = id;
+          at = n;
+        }
+      }
+      return main;
+    };
+    // A change of the main session sends `--event session` with its id; no main session sends nothing.
+    const sendMain = () => {
+      const main = mainSession();
+      if (main !== null && main !== sent) {
+        sent = main;
+        ws("session", { sessionID: main });
+      }
+    };
+    const activate = (id) => {
+      if (!isId(id) || deleted.has(id) || kind(id) !== "top") return;
+      activated.set(id, ++activations);
+      sendMain();
+    };
+    // Busy while the turn set is not empty or a hold is open; only a change sends a signal, which forgets the counted
+    // calls (AU27). The hold timer runs while the turn set is empty and a hold is open.
+    const signal = () => {
+      if (turn.size > 0 && holdTimer !== null) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      if (turn.size === 0 && holds.length > 0 && holdTimer === null) {
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          holds = [];
+          signal();
+        }, HOLD_MS);
+      }
+      const now = turn.size > 0 || holds.length > 0;
+      if (now === busy) return;
+      busy = now;
+      counted.clear();
+      const main = mainSession();
+      ws(now ? "prompt" : "stop", main === null ? {} : { sessionID: main });
+    };
+    const key = (event) => (isId(event.sessionID) && isId(event.id) ? event.sessionID + "\n" + event.id : null);
+    // The member events of the event loop (V§6.4.4).
+    const member = (type, data) => {
+      const id = data && data.sessionID;
+      if (type === "session.created") {
+        // K1 can make an activated session a child: the main session is computed again.
+        if (isId(id) && kind(id) === "top") activate(id);
+        else sendMain();
+        return;
+      }
+      if (!isId(id)) return;
+      if (type === "session.deleted") {
+        deleted.add(id);
+        turn.delete(id);
+        sendMain();
+        signal();
+      } else if (type === "session.execution.started") {
+        const k = sight(id);
+        holds = holds.filter((p) => p !== id && !(p === null && k === "top"));
+        turn.add(id);
+        activate(id);
+        signal();
+      } else if (TURN_END.includes(type)) {
+        turn.delete(id);
+        if (kind(id) === "child") holds.push(parents.has(id) ? parents.get(id) : null);
+        signal();
       }
     };
 
@@ -120,10 +219,21 @@ export default Plugin.define({
 
     // The wiring table: the only place where a `zygo hook` name is bound to an OpenCode hook point.
 
-    // V§6.4.5 `execute.before`. OC-6 adds steps 1 and 2 (member `pre-tool`).
+    // V§6.4.5 `execute.before`.
     await ctx.tool.hook("execute.before", async (event) => {
       const k = sight(event.sessionID);
       const payload = { input: toolInput(event), output: { args: event.input } };
+      const call = key(event);
+      if (MEMBER && event.tool === "subagent") {
+        // Step 1: in each session; wait.
+        const r = hookOutput(await ws("pre-tool", { sessionID: event.sessionID, tool_name: "Agent" }));
+        if (denied(r)) throw new Error(r.permissionDecisionReason);
+        if (call) counted.add(call);
+      } else if (MEMBER && k !== "child") {
+        // Step 2: queued, with the OpenCode tool name.
+        ws("pre-tool", { sessionID: event.sessionID, tool_name: event.tool });
+        if (call) counted.add(call);
+      }
       // Step 3: the lead rule.
       const role = process.env.ZYGO_MAIN_ROLE;
       if (role && k === "top" && FILE_EDIT.includes(event.tool)) {
@@ -140,10 +250,13 @@ export default Plugin.define({
       }
     });
 
-    // V§6.4.5 `execute.after`. OC-6 adds step 1 (member `tool-end`).
+    // V§6.4.5 `execute.after`.
     await ctx.tool.hook("execute.after", async (event) => {
       sight(event.sessionID);
       if (event.tool === "subagent" && event.status === "error") leave(event.id);
+      // Step 1: a counted call, once; queued.
+      const call = key(event);
+      if (MEMBER && call && counted.delete(call)) ws("tool-end", { sessionID: event.sessionID });
       const payload = { input: { ...toolInput(event), args: event.input, status: event.status }, output: { output: textOf(event) } };
       // Step 2.
       const h = hookOutput(await run("trim", payload));
@@ -174,15 +287,42 @@ export default Plugin.define({
       if (text && Array.isArray(event.system)) event.system.push({ type: "text", text });
     });
 
-    // The one event loop, not awaited. OC-6 adds the member events.
+    // V§6.4.4 (activation by the prompt hook), V§6.4.8 (the mail line): only a member's top session waits for
+    // `--event message`; the first line of a reply becomes one synthetic message, then `message-seen` is queued.
+    await ctx.session.hook("prompt", async (event) => {
+      const id = event.sessionID;
+      sight(id);
+      if (!MEMBER || !isId(id)) return;
+      activate(id);
+      if (kind(id) !== "top") return;
+      const line = (await ws("message", { sessionID: id })).split("\n")[0].trim();
+      if (!line) return;
+      try {
+        await ctx.session.synthetic({ sessionID: id, text: line, description: "zygo mail" });
+      } catch {
+        return;
+      }
+      ws("message-seen", { sessionID: id });
+    });
+
+    // V§6.4.4 "Load" (premise PV8 `holds`): commits the pending start; not awaited.
+    if (MEMBER) ws("session", {});
+
+    // The one event loop, not awaited.
     const controller = new AbortController();
     void (async () => {
       try {
         for await (const e of ctx.event.subscribe({ signal: controller.signal })) {
-          if (e && e.type === "session.created") created(e.data);
+          if (!e) continue;
+          if (e.type === "session.created") created(e.data);
+          if (MEMBER) member(e.type, e.data);
         }
       } catch {}
     })();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (holdTimer !== null) clearTimeout(holdTimer);
+      holdTimer = null;
+    };
   },
 });

@@ -2332,6 +2332,37 @@ fn mail_opencode_message_event_gives_the_line() {
     assert_eq!(ws(&g, "message", oc("ses_A")).unwrap(), None);
 }
 
+#[test] // OC-6, D51 n: V§6.4.4, V§6.4.5, V§6.4.8, M§7.2; the call sequence of the V2 plugin, in its payload form
+fn oc2_member_hook_takes_the_v2_call_sequence() {
+    let _s = serial();
+    let o = fx("opencode".parse::<Agent>().unwrap());
+    mail_on(&o);
+    ws_state(&o, Phase::Up, rec_main("ses_A"));
+    put_new(&o, 2);
+    set_act(&o, false, 0);
+    // Load, then the main session.
+    assert_eq!(ws(&o, "session", json!({"cwd": "/repo"})).unwrap(), None);
+    assert_eq!(ws(&o, "session", oc("ses_A")).unwrap(), None);
+    assert_eq!(bt(&o), (false, 0));
+    // The turn set becomes non-empty.
+    assert_eq!(ws(&o, "prompt", oc("ses_A")).unwrap(), None);
+    assert_eq!(bt(&o), (true, 0));
+    // A counted call (`execute.before` step 2, `execute.after` step 1), with the OpenCode tool name.
+    assert_eq!(ws(&o, "pre-tool", json!({"sessionID": "ses_A", "tool_name": "shell", "cwd": "/repo"})).unwrap(), None);
+    assert_eq!(bt(&o), (true, 1));
+    assert_eq!(ws(&o, "tool-end", oc("ses_A")).unwrap(), None);
+    assert_eq!(bt(&o), (true, 0));
+    // The prompt hook of the main session: the line, then `message-seen` announces the ids.
+    assert_eq!(ws(&o, "message", oc("ses_A")).unwrap(), Some(L2.to_string()));
+    assert_eq!(ws(&o, "message-seen", oc("ses_A")).unwrap(), None);
+    assert_eq!(mail_seen(&o), Some(new_ids(&o)));
+    // Another session id gives no line.
+    assert_eq!(ws(&o, "message", oc("ses_CHILD")).unwrap(), None);
+    // The turn set and the holds are empty.
+    assert_eq!(ws(&o, "stop", oc("ses_A")).unwrap(), None);
+    assert_eq!(bt(&o), (false, 0));
+}
+
 #[test] // M§7.3 (OpenCode turn end), M§7.2; FX-33 review F1
 fn opencode_turn_end_wakes_once_for_mail_that_came_during_the_turn() {
     let _s = serial();
