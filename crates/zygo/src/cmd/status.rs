@@ -1,4 +1,4 @@
-//! `zygo status` and `/zygo:status` (§17, §17.1).
+//! `zygo status` and `/zygo:status` (§17, §17.1), and the plan lines (SL§6.9).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -97,6 +97,10 @@ pub fn run(ctx: &VerbCtx, repo: Option<&Path>, hide: bool, now: u64) -> anyhow::
     lines.push(Policy::resolve(&m, repo.unwrap_or(Path::new(""))).describe());
     lines.extend(session);
     lines.extend(update_line(&read_zygo(&ctx.paths.cache_dir), &running));
+    // SL§6.9 (SL-16): the plan lines last, after the update line of UP-4; none with no plan and no report. Each line
+    // is escaped in `plan::lines`; the git budget of `plan::current` gives no `plan:` line and no error (SL-16 P2).
+    let (plan, report) = super::plan::current(ctx, repo, now);
+    lines.extend(super::plan::lines(plan.as_ref(), report.as_ref(), now));
     Ok(lines.join("\n"))
 }
 

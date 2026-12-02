@@ -7,9 +7,12 @@ use std::process::{Command, Stdio};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use zygo::cmd::plan::lines;
+use zygo::cmd::status::run as status_run;
+use zygo::cmd::verbs::VerbCtx;
+use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_work::plan::Plan;
-use zygo_work::plan_report::{load, Report, FILE, SECRET_FOUND, SECRET_NOT_RUN};
+use zygo_work::plan_report::{load, store, Report, Secret, FILE, SECRET_FOUND, SECRET_NOT_RUN};
 
 mod common;
 
@@ -421,4 +424,148 @@ fn planverb_slash_show_form_matches_the_command() {
     let want = format!("{FX}; round 2\nreport: waiting on CI (<1m)");
     assert_eq!(p.plan(&p.repo(), true, &[]), ok(&want));
     assert_eq!(p.slash(&p.repo(), true, "plan"), want);
+}
+
+// ---- `zygo status` (SL-16; SL§6.9, SL§6.7 "Outside a session"; item 36) ----
+
+/// The lines of `zygo status` of today with `NO_SOURCES`, outside a session.
+const TODAY: &str = "mode: local\nprofile: none\nwork: none\nrepo policy: defaults";
+
+/// A user config with no work source: the `work:` line is `none` with no git wait.
+const NO_SOURCES: &str = "[work]\nsources = []\n";
+
+/// The time of each direct call; a report stored at `NOW` is `<1m` old.
+const NOW: u64 = 1_800_000_000;
+
+impl Place {
+    /// The verb context of the scratch home; `session` gives the session folder (no proxy url: unreachable).
+    fn ctx(&self, session: bool) -> VerbCtx {
+        let h = self.home();
+        let paths = Paths {
+            config_file: h.join("config.toml"),
+            cache_dir: h.join("cache"),
+            data_dir: h.join("data"),
+            sessions_dir: h.join("cache/sessions"),
+            marketplaces_dir: h.join("cache/marketplaces"),
+            plugin_store: h.join("data/plugins"),
+            approvals_file: h.join("data/approvals.toml"),
+            usage_db: h.join("data/usage.db"),
+        };
+        VerbCtx { slash: false, save: false, session_dir: session.then(|| SessionDir::new(self.session())), paths }
+    }
+
+    /// Stores a report in the session folder at `NOW`, with no secret pass.
+    fn store_report(&self, text: &str, program: Option<&str>, round: Option<i64>) {
+        store(&SessionDir::new(self.session()), text, program, round, NOW, &|_| Secret::Clear).unwrap();
+    }
+
+    /// `zygo::cmd::status::run` at `NOW`.
+    fn status(&self, session: bool, repo: Option<PathBuf>, hide: bool) -> String {
+        status_run(&self.ctx(session), repo.as_deref(), hide, NOW).unwrap()
+    }
+}
+
+#[test] // item 36: `zygo status` ends with the two lines that `zygo plan` prints (the CLI in a session: hide true, C7)
+fn planlines_status_fixture_with_a_report_ends_with_the_plan_lines() {
+    let p = Place::new("");
+    p.program("fx");
+    assert_eq!(p.plan(&p.repo(), true, &["report", "waiting", "on", "CI", "--program", "fx", "--round", "2"]), ok("noted"));
+    let plan = p.plan(&p.repo(), true, &[]);
+    assert_eq!(plan, ok(&format!("{FX}; round 2\nreport: waiting on CI (<1m)")));
+    let (code, status, err) = p.zygo(&p.repo(), true, None, &["status"], b"");
+    assert_eq!(code, 0, "{err}");
+    assert!(status.ends_with(&format!("\n{}", plan.1)), "{status}");
+}
+
+#[test] // SL§6.9, graph 107: no plan and no report give neither line; the output is that of today
+fn planlines_status_no_plan_and_no_report_is_the_output_of_today() {
+    let p = Place::new(NO_SOURCES);
+    assert_eq!(p.status(false, Some(p.repo()), false), TODAY);
+    let inside = p.status(true, Some(p.repo()), false);
+    assert!(inside.starts_with(&format!("{TODAY}\nsession: unreachable (")), "{inside}");
+    assert_eq!(inside.lines().count(), 5, "{inside}");
+    assert_eq!(p.zygo(&p.plain(), false, None, &["status"], b""), ok(TODAY));
+}
+
+#[test] // SL§6.9: a report and no graph give `plan: round 2`; with no round there is no `plan:` line
+fn planlines_status_report_and_no_graph_gives_the_round() {
+    let p = Place::new(NO_SOURCES);
+    p.store_report("x", None, Some(2));
+    let out = p.status(true, Some(p.repo()), false);
+    assert!(out.ends_with("\nplan: round 2\nreport: x (<1m)"), "{out}");
+    p.store_report("x", None, None);
+    let out = p.status(true, Some(p.repo()), false);
+    assert!(out.ends_with("\nreport: x (<1m)") && !out.contains("plan:"), "{out}");
+}
+
+#[test] // SL§6.7 "Outside a session": the `plan:` line by rule 3, and no `report:` line
+fn planlines_status_outside_a_session_rule_3_and_no_report() {
+    let p = Place::new(NO_SOURCES);
+    p.program("fx");
+    p.store_report("x", Some("fx"), Some(2));
+    assert_eq!(p.status(false, Some(p.repo()), false), format!("{TODAY}\n{FX}"));
+    assert_eq!(p.zygo(&p.repo(), false, None, &["status"], b""), ok(&format!("{TODAY}\n{FX}")));
+}
+
+#[test] // the session is unreachable: the two lines still print, after `session: unreachable (…)`
+fn planlines_status_session_unreachable_still_prints_the_two_lines() {
+    let p = Place::new(NO_SOURCES);
+    p.program("fx");
+    p.store_report("waiting on CI", Some("fx"), Some(2));
+    let out = p.status(true, Some(p.repo()), false);
+    assert!(out.lines().nth(4).is_some_and(|l| l.starts_with("session: unreachable (")), "{out}");
+    assert!(out.ends_with(&format!("\n{FX}; round 2\nreport: waiting on CI (<1m)")), "{out}");
+}
+
+#[test] // P1: the update line of UP-4 comes first; the plan lines are the last lines
+fn planlines_status_follow_the_update_line() {
+    let p = Place::new(NO_SOURCES);
+    p.store_report("x", None, Some(2));
+    let cache = p.home().join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("update.json"), r#"{"checked_at": 1, "latest": "9999.0.0", "skip": null}"#).unwrap();
+    let out = p.status(true, None, false);
+    let update = format!("update: zygo 9999.0.0 is available (you have {}); run zygo update", env!("CARGO_PKG_VERSION"));
+    assert!(out.ends_with(&format!("\n{update}\nplan: round 2\nreport: x (<1m)")), "{out}");
+}
+
+#[test] // H-C4, C7: with `hide` true the two lines are the same and hold no window number (exact compare)
+fn planlines_status_hide_keeps_the_two_lines() {
+    let p = Place::new(NO_SOURCES);
+    p.program("fx");
+    p.store_report("x", Some("fx"), Some(2));
+    let want = format!("\n{FX}; round 2\nreport: x (<1m)");
+    for hide in [false, true] {
+        let out = p.status(true, Some(p.repo()), hide);
+        assert!(out.ends_with(&want), "{hide}: {out}");
+    }
+}
+
+#[test] // the slash form `/zygo:status` gives the two lines; not in a repository, so git fails fast
+fn planlines_slash_status_outside_a_repository() {
+    let p = Place::new("");
+    assert_eq!(p.plan(&p.plain(), true, &["report", "x", "--round", "2"]), ok("noted"));
+    let out = p.slash(&p.plain(), true, "status");
+    assert!(out.ends_with("\nplan: round 2\nreport: x (<1m)"), "{out}");
+    assert_eq!(p.slash(&p.plain(), false, "status"), TODAY);
+}
+
+#[test] // item 36, the slash form in a repository ends with the lines of `zygo plan`
+#[ignore = "timing: the 4.5 s prompt hook deadline in the zygo binary"]
+fn planlines_slash_status_fixture_matches_the_command() {
+    let p = Place::new("");
+    p.program("fx");
+    assert_eq!(p.plan(&p.repo(), true, &["report", "x", "--program", "fx", "--round", "2"]), ok("noted"));
+    let plan = p.plan(&p.repo(), true, &[]);
+    assert_eq!(plan, ok(&format!("{FX}; round 2\nreport: x (<1m)")));
+    let out = p.slash(&p.repo(), true, "status");
+    assert!(out.ends_with(&format!("\n{}", plan.1.trim_end())), "{out}");
+}
+
+#[test] // P2: no root (no repository, as when the git budget ends first): no `plan:` line and no error
+fn planlines_status_no_root_gives_no_plan_line_and_no_error() {
+    let p = Place::new(NO_SOURCES);
+    std::fs::create_dir_all(p.plain().join("docs/work/fx")).unwrap();
+    std::fs::write(p.plain().join("docs/work/fx/graph.md"), GRAPH).unwrap();
+    assert_eq!(p.status(false, Some(p.plain()), false), TODAY);
 }
