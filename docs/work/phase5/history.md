@@ -81,6 +81,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | SL-4 | Premise PS2: the row count changes between refreshes; the live script part; the latch only on "false" | UP-5, SL-3 | DONE | implementation | P5-2; kept 455f21ba; Acceptance target-level C1-C8, live SL-PS2 verified, review round 1 runs passed (D67 g) |
 | SL-13 | Verb `zygo plan`: show, `report`, `clear`; the `plan:` and `report:` lines | FM-24 | DONE | judgment | P5-7; kept a8650299; Acceptance target-level C1-C8 and review round 1 runs passed (D68 n) |
 | SL-5 | Line 1 layout config: `line1`, `drop`, the derived drop order, the checks in three places | OC-9 | DONE | judgment | P5-3; kept 0aa14b76; Acceptance target-level C1-C5 and review round 1 passed (D70 i) |
+| OC-10 | OpenCode 2 evidence: fixtures and scripts renamed, grades again, `docs/premises.md` rows again | SL-13, OC-9 | DONE | implementation | P5-38; kept 79b9c72d; Acceptance target-level C1-C13 and review round 1 passed (D71) |
 
 ## Log
 

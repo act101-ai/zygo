@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-32 | Base-spec text follows the code: each change of FM§12 | FM-18, FM-22, FM-31, HC-13 | TODO | mechanical | P5-10 to P5-14, P5-16 to P5-24, P5-26, P5-28, P5-30 |
 | PS-4 | Approval at a launch and the source approval: an interactive launch asks and writes the record of `zygo plugins approve`; the field `source` of the approval row for `act101:structured-dialog` (its later versions from the same source need no new answer); the gate, `zygo plugins list`, `zygo doctor`; base-spec §15.3, §15.7, item 40c; `docs/install.md` (D22) | FM-32 | TODO | judgment | P5-45 |
 | REL-1 | Release 0.5.1: version, tag, release notes that name issue #28, the comment and the close of the issue; then the roadmap rows marked done and the graph files deleted | EN-6, OC-11, FM-6, FM-8, FM-19, FM-20, FM-21, PS-4 | TODO | judgment | P5-42, P5-43; roadmap "Plan of work" items 9, 10 |
 
@@ -202,3 +201,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - HC-13 review L5: `zygo usage --modules=x` (and `--sync=x`, each verb flag) from the shell gets clap's "unexpected value" text, not the `USAGE` text; exit 2 in both paths.
 - FM-31 review L1: the main item 12 test `check_each_declared_capability_is_in_the_registry` (`crates/zygo-core/tests/conformance.rs:1158`) does not have the `check_capability_` prefix that the FM-31 Acceptance names; a run filtered on the prefix skips it.
 - FM-31 review L2: the Claude Code A-23.1 grade counts only `slverb_slash_and_cli_same_reply_and_files` and `lead_edit_slash_form_only` (2 verbs; hook output only); the proxy check `assert_no_upstream` is only in the ignored `slash_and_cli_same_reply_and_effect_for_every_verb`.
+- FM-22 review L1: the `scripts/ci/scope.py` entry `("crates", ("zygo-core", "zygo-workspace"))` makes every change under `crates/` run the whole zygo-workspace suite (tmux tests included) in CI, also for crates that cannot name the type; narrow it to zygo-workspace and its dependents.
+- FM-22 review L2: `mux_one_construction_site` (`crates/zygo-workspace/tests/mux.rs:44-68`) matches `Tmux::new` inside `Tmux::new_session`, `FakeTmux::new` and similar names in comments, and reads untracked files under `crates/` (`*.orig`, editor backups).
+- FM-22 review L3: `crates/zygo-workspace/tests/mux_open.rs:9` compares the exact `Debug` text with private field names; a renamed or added field fails it with no change in behavior.
+- FM-22: `crates/zygo-workspace/tests/up_slice.rs:1126` comment names `Tmux::server_pid`; it can name `Mux::server_pid`.
