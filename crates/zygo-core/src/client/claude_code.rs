@@ -3,8 +3,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, LiveWindow, ModelAlias, PluginForm, ReleaseSource, ResumeKind,
-    SessionText, TurnEnd,
+    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, LiveWindow, ModelAlias, PluginForm, PrintMode, ReleaseSource,
+    ResumeKind, SessionText, TurnEnd,
 };
 use crate::hook::HookReply;
 
@@ -62,6 +62,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     subcommand,
     session_args_after: &[],
     session_id_flags: &["--resume", "--session-id"],
+    print_mode: PrintMode::Flags(&["-p", "--print"]),
     events_off,
     bare_env: Some(BareEnv { name: "CLAUDE_CODE_SIMPLE", is_on: simple_mode }),
     resume: ResumeKind::Preassign,

@@ -453,6 +453,7 @@ mod start {
     use zygo::cmd::update::{start_check, PromptIo, StartOutcome};
     use zygo_config::Config;
     use zygo_core::paths::Paths;
+    use zygo_core::{Agent, ClientSpec};
 
     /// A terminal that is not one: the TTY flag, the answers to give, and what was asked and said.
     struct FakeIo {
@@ -511,19 +512,23 @@ mod start {
         Home { dir, paths, exe }
     }
 
-    fn check_cfg(h: &Home, cfg: &Config, base: &str, args: &[&str], env: &[(&str, &str)], io: &mut FakeIo) -> StartOutcome {
-        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    fn spec(id: &str) -> &'static ClientSpec {
+        id.parse::<Agent>().unwrap().spec()
+    }
+
+    fn check_cfg(h: &Home, spec: &ClientSpec, cfg: &Config, base: &str, args: &[&str], env: &[(&str, &str)], io: &mut FakeIo) -> StartOutcome {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let env = |k: &str| {
             if k == "ZYGO_RELEASE_BASE" {
                 return Some(OsString::from(base));
             }
             env.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))
         };
-        start_check(&h.paths, cfg, &args, &env, &h.exe, io)
+        start_check(&h.paths, cfg, spec, &args, &env, &h.exe, io)
     }
 
     fn check(h: &Home, base: &str, io: &mut FakeIo) -> StartOutcome {
-        check_cfg(h, &Config::default(), base, &[], &[], io)
+        check_cfg(h, spec("claude-code"), &Config::default(), base, &[], &[], io)
     }
 
     fn prompt(new: &str) -> String {
@@ -674,10 +679,13 @@ mod start {
         };
         let on = Config::default();
         type Case<'a> = (&'a str, bool, &'a Config, &'a [&'a str], &'a [(&'a str, &'a str)]);
-        let cases: [Case; 10] = [
+        let cases: [Case; 12] = [
             ("non-TTY", false, &on, &[], &[]),
-            ("-p", true, &on, &["-p", "hi"], &[]),
-            ("--print", true, &on, &["--model", "x", "--print"], &[]),
+            ("claude-code -p", true, &on, &["-p", "hi"], &[]),
+            ("claude-code --print", true, &on, &["--model", "x", "--print"], &[]),
+            // Review finding F2: OpenCode's print mode is the subcommand `run`.
+            ("opencode run", true, &on, &["run", "task"], &[]),
+            ("opencode --model m run", true, &on, &["--model", "m", "run", "task"], &[]),
             ("ZYGO_SESSION", true, &on, &[], &[("ZYGO_SESSION", "01ABC")]),
             // M5 round 2 finding 6: an empty marker counts as set, as AU64 and AU95 count it (`cmd/mod.rs:112-116`).
             ("empty ZYGO_SESSION", true, &on, &[], &[("ZYGO_SESSION", "")]),
@@ -690,7 +698,8 @@ mod start {
         for (name, tty, cfg, args, env) in cases {
             let h = home();
             let mut io = FakeIo { tty, ..FakeIo::tty(&["y"]) };
-            assert_eq!(check_cfg(&h, cfg, &f.base(), args, env, &mut io), StartOutcome::Continue, "{name}");
+            let client = spec(if name.starts_with("opencode") { "opencode" } else { "claude-code" });
+            assert_eq!(check_cfg(&h, client, cfg, &f.base(), args, env, &mut io), StartOutcome::Continue, "{name}");
             assert!(io.asked.is_empty() && io.said.is_empty(), "{name}: {:?} {:?}", io.asked, io.said);
             assert!(f.requests().is_empty(), "{name}: {:?}", f.requests());
             assert!(!cache_file(&h).exists(), "{name}: a skipped check wrote update.json");
@@ -706,6 +715,14 @@ mod start {
         assert_eq!(io.asked, vec![prompt(NEW)]);
         assert_eq!(f.requests(), vec!["/latest/download/VERSION"]);
         assert_not_installed(&h);
+
+        // Review finding F2: OpenCode's `-p` is `--password`, not print mode, so the check asks.
+        let f = Fixture::start(vec![version_file(NEW)]);
+        let h = home();
+        let mut io = FakeIo::tty(&["n"]);
+        assert_eq!(check_cfg(&h, spec("opencode"), &on, &f.base(), &["-p", "x"], &[], &mut io), StartOutcome::Continue);
+        assert_eq!(io.asked, vec![prompt(NEW)]);
+        assert_eq!(f.requests(), vec!["/latest/download/VERSION"]);
     }
 
     #[test] // auto-update #6

@@ -330,7 +330,11 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
     let zygo = member::zygo_binary(&exe);
     // D9 (feature `test-hooks` only): the hold point after the first read and before the update check.
     member::gate("update");
-    if !skip_update && std::env::var_os(zygo_workspace::env::RELAUNCHED).is_none() && super::start_check(&[]) == Some(0) {
+    // No agent arguments, so no client is in print mode: the default client stands for all.
+    if !skip_update
+        && std::env::var_os(zygo_workspace::env::RELAUNCHED).is_none()
+        && super::start_check(zygo_core::Agent::DEFAULT.spec(), &[]) == Some(0)
+    {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         let e = match &exe {
             Ok(p) => relaunch(p, &args),

@@ -64,7 +64,7 @@ pub(crate) fn run(l: &Launch) -> i32 {
     };
     match launch_opts(l, Env::from_process(), cwd, Paths::from_env()) {
         Ok(mut opts) => {
-            connect_approval(&mut opts, &terminal());
+            connect_approval(this_client().spec(), &mut opts, &terminal());
             let launch = saved_launch(l);
             let kind = launch.kind;
             member::launch_hand(&|z| adapter_for(kind, z), opts, launch, l.name.clone())

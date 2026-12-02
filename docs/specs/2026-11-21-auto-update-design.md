@@ -36,7 +36,7 @@ The check runs in `zygo claude`, `zygo opencode` and `zygo up`, before the launc
 ### When the check is skipped
 
 - stdin or stderr is not a TTY.
-- `-p` or `--print` is given.
+- `-p` or `--print` is given. *(Note 2026-12-02, completion review F2: the print mode is per client: Claude Code `-p` or `--print`; OpenCode the subcommand `run`. OpenCode's `-p` is `--password` and does not skip the check.)*
 - The command is `zygo serve`.
 - The command runs inside a zygo session (`ZYGO_SESSION` is set, an empty value too, as AU64 and AU95 count it).
 - The command runs in a workspace pane (`ZYGO_WORKSPACE` is set, an empty value too): the workspace's `zygo up` already asked. `ws run` runs the check before it cleans its environment, so it sees `ZYGO_WORKSPACE` and skips too. `up` gives the first pane of a new session `ZYGO_WORKSPACE=<id>` with `new-session -e` (W§8.1 step 9), because that pane starts before step 10 sets the session environment.
@@ -130,3 +130,4 @@ All cited line numbers were verified against the repo on 2026-11-21 (branch feat
 | 2026-11-23 | When the check is skipped (`ZYGO_WORKSPACE` bullet) | author's call (FIX-28, folded into M5; M5 diff review round 2, finding 1) | The first pane of a new session starts before `up` sets the session environment; `new-session -e` gives it `ZYGO_WORKSPACE`, so it skips too. |
 | 2026-11-23 | When the check is skipped (`ZYGO_SESSION` and `ZYGO_WORKSPACE` bullets) | author's call (M5 diff review round 2, finding 6) | One meaning everywhere: an empty value counts as set, as AU64 and AU95 count it (`crates/zygo/src/cmd/mod.rs:112-116`). This also applies to `zygo claude` and `zygo opencode`. |
 | 2026-12-01 | Check | lead (K§12 row "U", K-D36) | UP-1: the start check reads and writes update.json through zygo_core::update_state. |
+| 2026-12-02 | When the check is skipped (print-mode bullet) | phase-5 completion review F2 | The print mode is per client (`ClientSpec::print_mode`): Claude Code `-p`/`--print`, OpenCode `run`. `zygo opencode run` asked; `zygo opencode -p <password>` did not. |

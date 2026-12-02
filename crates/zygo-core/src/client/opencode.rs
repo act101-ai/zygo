@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, LiveWindow, PluginForm, ResumeKind, SessionText, TurnEnd};
+use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, LiveWindow, PluginForm, PrintMode, ResumeKind, SessionText, TurnEnd};
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
     id: "opencode",
@@ -57,6 +57,8 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     subcommand,
     session_args_after: &["run", "mini"],
     session_id_flags: &["--session"],
+    // `opencode run` is the non-interactive mode; `-p` is `--password` (ARG_FLAGS).
+    print_mode: PrintMode::Subcommand("run"),
     events_off,
     bare_env: None,
     resume: ResumeKind::Capture,

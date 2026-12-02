@@ -5,6 +5,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use zygo_config::Config;
 use zygo_core::paths::Paths;
+use zygo_core::ClientSpec;
 use zygo_launch::update_check::{check_latest, latest, parsed, release_base, Http};
 
 /// `zygo update [--version <v>] [--check]` (§17). Exit 0, 1 or 2.
@@ -179,10 +180,11 @@ fn live_sessions(sessions_dir: &Path) -> usize {
     entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && zygo_core::session_dir::live(&e.path())).count()
 }
 
-/// The update check before an agent launch (auto-update design). `args` are the arguments passed to the agent, `env`
-/// reads the environment, `exe` is the binary an install replaces.
+/// The update check before an agent launch (auto-update design). `args` are the arguments passed to the agent `spec`,
+/// `env` reads the environment, `exe` is the binary an install replaces.
 ///
-/// No request and no prompt when: `io` is not a terminal; `-p` or `--print` is in `args`; `ZYGO_SESSION` or
+/// No request and no prompt when: `io` is not a terminal; `args` put the client in print mode
+/// ([`ClientSpec::is_print`]: Claude Code `-p`/`--print`, OpenCode `run`); `ZYGO_SESSION` or
 /// `ZYGO_WORKSPACE` is set, an empty value too (the AU64 and AU95 meaning, `cmd/mod.rs:112-116`);
 /// `ZYGO_NO_UPDATE_CHECK` is set and not empty; `[update] check = false`; or the last check is less than 24 h old.
 /// Else one GET for the release's public VERSION file, bounded by 2 s, the system proxy not used; a failure is silent. A newer version that was not skipped is asked about: `y` installs it and returns `Exit`, `s`
@@ -190,7 +192,8 @@ fn live_sessions(sessions_dir: &Path) -> usize {
 pub fn start_check(
     paths: &Paths,
     cfg: &Config,
-    args: &[OsString],
+    spec: &ClientSpec,
+    args: &[String],
     env: &dyn Fn(&str) -> Option<OsString>,
     exe: &Path,
     io: &mut dyn PromptIo,
@@ -199,13 +202,7 @@ pub fn start_check(
     // needs a value.
     let marked = |k: &str| env(k).is_some();
     let opted_out = env("ZYGO_NO_UPDATE_CHECK").is_some_and(|v| !v.is_empty());
-    if !io.is_tty()
-        || args.iter().any(|a| a.as_os_str() == "-p" || a.as_os_str() == "--print")
-        || marked("ZYGO_SESSION")
-        || marked("ZYGO_WORKSPACE")
-        || opted_out
-        || !cfg.update.check
-    {
+    if !io.is_tty() || spec.is_print(args) || marked("ZYGO_SESSION") || marked("ZYGO_WORKSPACE") || opted_out || !cfg.update.check {
         return StartOutcome::Continue;
     }
     let state = zygo_core::update_state::read_zygo(&paths.cache_dir);

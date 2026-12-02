@@ -15,6 +15,7 @@ use zygo::cmd::verbs::VerbCtx;
 use zygo::cmd::{approval_callback, interactive_launch};
 use zygo_config::{load_with_builtin, LoadContext};
 use zygo_core::paths::Paths;
+use zygo_core::{Agent, ClientSpec};
 use zygo_plugins::select::{selection, PluginId, Selection};
 use zygo_plugins::store::{self, Origin, PinEntry};
 use zygo_plugins::sync::SyncOpts;
@@ -209,18 +210,29 @@ fn launch_approval_not_interactive_never_reads() {
     let none = |_: &str| -> Option<OsString> { None };
     let session = |k: &str| (k == "ZYGO_SESSION").then(OsString::new);
     let pane = |k: &str| (k == "ZYGO_WORKSPACE").then(|| OsString::from("w"));
-    let cases: [(&str, Vec<String>, &dyn Fn(&str) -> Option<OsString>, bool); 5] = [
-        ("no terminal", s(&[]), &none, false),
-        ("-p", s(&["-p", "x"]), &none, true),
-        ("--print", s(&["--print"]), &none, true),
-        ("ZYGO_SESSION empty", s(&[]), &session, true),
-        ("ZYGO_WORKSPACE", s(&[]), &pane, true),
+    let spec = |id: &str| -> &'static ClientSpec { id.parse::<Agent>().unwrap().spec() };
+    let (cc, oc) = (spec("claude-code"), spec("opencode"));
+    type Case<'a> = (&'a str, &'a ClientSpec, Vec<String>, &'a dyn Fn(&str) -> Option<OsString>, bool);
+    let cases: [Case; 7] = [
+        ("no terminal", cc, s(&[]), &none, false),
+        ("Claude Code -p", cc, s(&["-p", "x"]), &none, true),
+        ("Claude Code --print", cc, s(&["--print"]), &none, true),
+        // Review finding F2: OpenCode's print mode is the subcommand `run`.
+        ("OpenCode run", oc, s(&["run", "task"]), &none, true),
+        ("OpenCode --model m run", oc, s(&["--model", "m", "run", "task"]), &none, true),
+        ("ZYGO_SESSION empty", cc, s(&[]), &session, true),
+        ("ZYGO_WORKSPACE", oc, s(&[]), &pane, true),
     ];
-    for (case, args, env, tty) in cases {
-        assert!(!interactive_launch(&args, env, tty), "{case}");
-        assert!(approval_callback(&args, env, tty, p.clone(), || panic!("io made")).is_none(), "{case}");
+    for (case, spec, args, env, tty) in cases {
+        assert!(!interactive_launch(spec, &args, env, tty), "{case}");
+        assert!(approval_callback(spec, &args, env, tty, p.clone(), || panic!("io made")).is_none(), "{case}");
     }
-    assert!(interactive_launch(&[], &none, true));
+    // Review finding F2: OpenCode's `-p` is `--password`, not print mode; Claude Code's `run` is a prompt.
+    for (case, spec, args) in
+        [("no args", cc, s(&[])), ("no args", oc, s(&[])), ("OpenCode -p", oc, s(&["-p", "x"])), ("Claude Code run", cc, s(&["run"]))]
+    {
+        assert!(interactive_launch(spec, &args, &none, true), "{case} {}", spec.id);
+    }
     let panics = || {
         struct Never;
         impl Read for Never {
@@ -230,7 +242,7 @@ fn launch_approval_not_interactive_never_reads() {
         }
         io(std::io::BufReader::new(Never), &Shared::default(), || false)
     };
-    assert!(approval_callback(&[], &none, true, p.clone(), panics).is_some());
+    assert!(approval_callback(cc, &[], &none, true, p.clone(), panics).is_some());
 }
 
 #[test] // item 46, focus 134: a store change and an invalid approvals file give one `zygo:` line

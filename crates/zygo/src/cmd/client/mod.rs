@@ -39,11 +39,12 @@ pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
     SHIMS.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("client {id}: no row in the shim table (test the_shim_table_has_one_row_per_client)"))
 }
 
-/// PS§6.11: the approval question of an interactive launch, for each shim. `term` gives the terminal state
-/// (`ZYGO_TEST_ASSUME_TTY=1` under `test-hooks`, else stdin and stderr); the answer is read from the process's terminal.
-pub(crate) fn connect_approval(opts: &mut LaunchOpts, term: &dyn PromptIo) {
+/// PS§6.11: the approval question of an interactive launch of the client `spec`, for each shim. `term` gives the
+/// terminal state (`ZYGO_TEST_ASSUME_TTY=1` under `test-hooks`, else stdin and stderr); the answer is read from the
+/// process's terminal.
+pub(crate) fn connect_approval(spec: &ClientSpec, opts: &mut LaunchOpts, term: &dyn PromptIo) {
     let env = |k: &str| opts.env.get(k).map(Into::into);
-    let approve = approval_callback(&opts.args, &env, term.is_tty(), opts.paths.clone(), AnswerIo::terminal);
+    let approve = approval_callback(spec, &opts.args, &env, term.is_tty(), opts.paths.clone(), AnswerIo::terminal);
     opts.approve = approve;
 }
 
@@ -85,11 +86,22 @@ mod tests {
             usage_db: p("u"),
         };
         let tty = super::super::update::Terminal::new(true);
-        for (args, want) in [(vec![], true), (vec!["-p".to_string()], false), (vec!["--print".to_string()], false)] {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+        let (cc, oc) = (claude_code::this_client().spec(), opencode::this_client().spec());
+        let cases = [
+            (cc, s(&[]), true),
+            (cc, s(&["-p"]), false),
+            (cc, s(&["--print"]), false),
+            (oc, s(&[]), true),
+            // Review finding F2: OpenCode's print mode is `run`; its `-p` is `--password`.
+            (oc, s(&["run", "task"]), false),
+            (oc, s(&["-p", "x"]), true),
+        ];
+        for (spec, args, want) in cases {
             let mut o = LaunchOpts::new(Env::default(), p("w"), paths.clone());
             o.args = args.clone();
-            connect_approval(&mut o, &tty);
-            assert_eq!(o.approve.is_some(), want, "{args:?}");
+            connect_approval(spec, &mut o, &tty);
+            assert_eq!(o.approve.is_some(), want, "{} {args:?}", spec.id);
         }
     }
 }

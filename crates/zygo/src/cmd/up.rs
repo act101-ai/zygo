@@ -36,7 +36,8 @@ pub fn run(a: &UpArgs) -> i32 {
     if let Some(code) = op5_exit() {
         return code;
     }
-    if let Some(code) = super::start_check(&[]) {
+    // No agent arguments, so no client is in print mode: the default client stands for all.
+    if let Some(code) = super::start_check(zygo_core::Agent::DEFAULT.spec(), &[]) {
         return code;
     }
     let paths = Paths::from_env();

@@ -316,6 +316,9 @@ pub struct ClientSpec {
     pub session_args_after: &'static [&'static str],
     /// The long names of the flags whose one value is the session id of the launch (AU94, concern 7).
     pub session_id_flags: &'static [&'static str],
+    /// The client's print mode (a run with no interactive session): a launch in print mode asks no approval question
+    /// (PS§6.11 item 2) and makes no update start check; read through [`ClientSpec::is_print`] (concern 7).
+    pub print_mode: PrintMode,
     /// Whether the client started with the arguments (1st argument) sends no member events (W§7.2
     /// `member.launch.events_off`, AU26); the 2nd argument runs AU30's walk and gives the long name of each table flag
     /// in the arguments, in order. A rule calls it only when it reads it (the "bare" rule, concern 7).
@@ -357,6 +360,25 @@ pub enum ResumeKind {
     Preassign,
     /// The client reports its session id after the start, through its member hook (the `session` event).
     Capture,
+}
+
+/// How the arguments of a launch put the client in print mode (K§6.1.2 concern 7; PS§6.11 item 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrintMode {
+    /// Any argument is one of these flags (Claude Code: `-p`, `--print`).
+    Flags(&'static [&'static str]),
+    /// The subcommand of the arguments ([`ClientSpec::subcommand`]) is this name (OpenCode: `run`).
+    Subcommand(&'static str),
+}
+
+impl ClientSpec {
+    /// Whether the client started with `args` (the arguments as the client receives them) runs in print mode.
+    pub fn is_print(&self, args: &[String]) -> bool {
+        match self.print_mode {
+            PrintMode::Flags(flags) => args.iter().any(|a| flags.contains(&a.as_str())),
+            PrintMode::Subcommand(name) => (self.subcommand)(args).is_some_and(|(_, sub)| sub == name),
+        }
+    }
 }
 
 /// What a client gives at the end of a main-loop turn (K§6.1.2 concern 8).

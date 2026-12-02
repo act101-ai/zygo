@@ -531,36 +531,37 @@ pub(crate) fn terminal() -> update::Terminal {
     update::Terminal::new(assume_tty)
 }
 
-/// PS§6.11: a launch asks the approval question only when stdin and stderr are a terminal (`tty`), `args` hold no
-/// `-p` and no `--print`, and neither `ZYGO_SESSION` nor `ZYGO_WORKSPACE` is set (any value, an empty one too).
-pub fn interactive_launch(args: &[String], env: &dyn Fn(&str) -> Option<OsString>, tty: bool) -> bool {
-    tty && !args.iter().any(|a| a == "-p" || a == "--print") && env("ZYGO_SESSION").is_none() && env("ZYGO_WORKSPACE").is_none()
+/// PS§6.11: a launch of the client `spec` asks the approval question only when stdin and stderr are a terminal
+/// (`tty`), `args` do not put the client in print mode ([`ClientSpec::is_print`]: Claude Code `-p`/`--print`,
+/// OpenCode `run`), and neither `ZYGO_SESSION` nor `ZYGO_WORKSPACE` is set (any value, an empty one too).
+pub fn interactive_launch(spec: &ClientSpec, args: &[String], env: &dyn Fn(&str) -> Option<OsString>, tty: bool) -> bool {
+    tty && !spec.is_print(args) && env("ZYGO_SESSION").is_none() && env("ZYGO_WORKSPACE").is_none()
 }
 
 /// PS§6.11: the approval callback of a launch; `None` for a launch that is not interactive, and then `io` is not
 /// called (no stream is made, no byte is read or written).
 pub fn approval_callback(
+    spec: &ClientSpec,
     args: &[String],
     env: &dyn Fn(&str) -> Option<OsString>,
     tty: bool,
     paths: Paths,
     io: impl FnOnce() -> plugins::AnswerIo,
 ) -> Option<zygo_launch::ApprovalCallback> {
-    interactive_launch(args, env, tty).then(|| plugins::launch_callback(paths, io()))
+    interactive_launch(spec, args, env, tty).then(|| plugins::launch_callback(paths, io()))
 }
 
 /// The update check before an agent launch (auto-update design), with the process's own environment, binary and
-/// terminal. `rest` holds the arguments passed to the agent. `Some(code)`: exit with `code` and do not launch.
+/// terminal. `rest` holds the arguments passed to the agent `spec`. `Some(code)`: exit with `code` and do not launch.
 /// A user config that does not load gives no check: the launch reports the error.
-fn start_check(rest: &[String]) -> Option<i32> {
+fn start_check(spec: &ClientSpec, rest: &[String]) -> Option<i32> {
     let env = |k: &str| std::env::var_os(k);
     let mut io = terminal();
     let paths = Paths::from_env();
     // `[update]` comes from user config only: no repository and no team layer.
     let cfg = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).ok()?.config;
     let exe = std::env::current_exe().and_then(std::fs::canonicalize).ok()?;
-    let args: Vec<std::ffi::OsString> = rest.iter().map(std::ffi::OsString::from).collect();
-    match update::start_check(&paths, &cfg, &args, &env, &exe, &mut io) {
+    match update::start_check(&paths, &cfg, spec, rest, &env, &exe, &mut io) {
         update::StartOutcome::Continue => None,
         update::StartOutcome::Exit { code } => Some(code),
     }
@@ -635,8 +636,8 @@ pub fn run() -> i32 {
     // of `lead-edit` is refused in its handler (L§6.11), with no sweep before it (`skips_sweep`). A new command that
     // is not a verb needs an arm here: the test `verb_table` names each one that has none.
     match &command {
-        Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| client::claude_code::run(l)),
-        Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| client::opencode::run(a)),
+        Cmd::Claude(l) => return start_check(client::claude_code::this_client().spec(), &l.rest).unwrap_or_else(|| client::claude_code::run(l)),
+        Cmd::Opencode(a) => return start_check(client::opencode::this_client().spec(), &a.rest).unwrap_or_else(|| client::opencode::run(a)),
         Cmd::Serve { .. } => return serve::run(),
         Cmd::Doctor => return doctor::run(),
         Cmd::Plugin { sub: PluginCmd::Check { dir } } => return plugin::run(dir),
