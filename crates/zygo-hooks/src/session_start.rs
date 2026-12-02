@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use zygo_core::client::SessionText;
 use zygo_core::hook::{error_line, HookInput, HookOutput, HookReply};
+use zygo_core::module::{Module, Toggle};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -60,17 +61,26 @@ fn text_of(dir: &SessionDir, v: &SessionView) -> String {
     build(&with_overrides(dir, v))
 }
 
-/// `mechanics(v)` with the `results` and `work_units` overrides of the session folder applied (T-C5).
+/// `mechanics(v)` with the session overrides of the module toggles applied (T-C5).
 pub fn mechanics_with_overrides(dir: &SessionDir, v: &SessionView) -> String {
     mechanics(&with_overrides(dir, v))
 }
 
-/// A copy of `v` with the `results` and `work_units` overrides of the session folder applied.
+/// A copy of `v` with the overrides of the session folder applied: for each module toggle key with `session: true`
+/// (FM§6.3), a set override replaces the copy in the view. A key that the view does not hold is skipped
+/// (`set_toggle` gives `false`).
 fn with_overrides(dir: &SessionDir, v: &SessionView) -> SessionView {
     let mut v = v.clone();
     let ov = Overrides::load(dir);
-    v.results = ov.results.unwrap_or(v.results);
-    v.work_units = ov.work_units.unwrap_or(v.work_units);
+    for m in Module::ALL {
+        let Toggle::Key(k) = m.spec().toggle else { continue };
+        if !k.session {
+            continue;
+        }
+        if let Some(on) = ov.toggle(k.key) {
+            v.set_toggle(k.key, on);
+        }
+    }
     v
 }
 
