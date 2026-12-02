@@ -114,6 +114,7 @@ Prefix of each cargo command: `env -u ZYGO_SESSION_DIR -u ZYGO_AGENT -u ZYGO_WOR
 | The fixed `count` awk program on `h1-lib.log` with `src/lib.rs` and `style_name_` | prints 4 | 0.00 s | — |
 | PP1 second run: `env -u N2_SCRATCH PATH=<link folder>:/usr/bin:/bin TMPDIR=<session scratchpad under /tmp> PP1_CLAUDE=<link to 2.1.332> timeout 400 sh scripts/premises/run-PP1.sh` (one run) | exit 0; named: tracer yes; bare, control: no. Outcome: verified (same branch) | 2.19 s | — |
 | `grep -rlI -i -e ASD-STE100 -e catastrophic -e kagemartin -e act101.ai -e CLAUDE.md fixtures/claude-code/pp1/` | no output | 0.00 s | — |
+| Test-edit check, same command as above (one run, on the commit of these fixes) | exit 0, `check-test-edits: ok (404 units)` | 4.4 s | — |
 
 No C-command reads the changed files (`scripts/accept/PS-3.sh`, `scripts/premises/run-PP1.sh`, `fixtures/claude-code/pp1/`), so none ran. No Rust file changed, so `cargo fmt --all --check` did not run.
 
