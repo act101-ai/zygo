@@ -125,3 +125,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - OC-6: `session.deleted` has no V2 evidence: not in `fixtures/opencode-v2/events.json`, and the probe saw no such event. Check it live (D51 r).
 - OC-6: a prompt sent during a turn (`delivery: "steer"`) can get the mail line in the middle of the turn (D51 u).
 - OC-6 for OC-9: WA-2.2 can become `met` now that PV5 holds (D51 u).
+- SL-1 for FM-23: FM-23 moves the `base` segments to the `statusline` module, but its Files line does not list `crates/zygo-core/tests/module_segments.rs`, which checks the module id of each entry (D53).
