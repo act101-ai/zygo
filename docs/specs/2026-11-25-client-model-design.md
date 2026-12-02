@@ -751,7 +751,7 @@ The inventory of K§1 is evidence of the pattern, not the work list. P4-6 starts
 | K-D38 | A per-client `announce_client_updates` flag in the contract; default = NOT `announces_own_updates` | operator (the flag and the default rule); author (the reading "fill the gap, never double") | the addition on client updates |
 | K-D39 | `[update.clients.<id>] announce` overrides the flag, user config only | author | the `[update]` table is already user-only (`layers.rs:68`) |
 | K-D40 | `announces_own_updates` is a measured premise per client under a zygo launch; zygo sets no client update option | author | a zygo setting could hide the notice |
-| K-D41 | `<client> <running> ungraded` from a local comparison only; `zygo status`, `zygo doctor`; not the HUD | author | no network; a pin is a minimum, so the HUD would show it nearly always |
+| K-D41 | `<client> <running> ungraded` from a local comparison only; verbose HUD, `zygo status`, `zygo doctor`; not the compact HUD *(Note 2026-12-02, SL-2: the verbose HUD is removed (SL§6.2); the notice shows in `zygo status` and `zygo doctor` only.)* | author | no network; a pin is a minimum, so the compact HUD would show it nearly always |
 | K-D42 | Update notices are capability A-22 (extra), not criteria of A-13 (core) | author | a notice is not needed to run a session; a core criterion waiting on a live check would put the shipped clients below the bar |
 | K-D43 | Codex and OpenCode users see the notice in `zygo status` and the launcher exit line, never in the session text | author | the session text is model context; the notice is for the user |
 | K-D45 | The spec is approved, with the instruction to plan and build; rows in the order of K§6.9 | operator | the decision of 2026-11-25 |
