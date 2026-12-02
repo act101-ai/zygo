@@ -6,7 +6,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| FM-5 | `build_with` lists the tools through the gate and `TOOLS`; `with_host`, `build_from` | FM-4 | TODO | judgment | P5-12 |
 | OC-6 | V2 plugin, part 2: the workspace member (main session, turn set, hold, signals, tool events, mail line) | EN-3, OC-5 | TODO | judgment | P5-35 |
 | UP-4 | The zygo update line of `zygo status`, the launcher exit line, capability A-22 with A-22.1 graded | UP-2, UP-3, OC-5 | TODO | implementation | P5-31 |
 | OC-7 | The one command path rule, `--standalone`, and the launch refusals | UP-4, OC-6 | TODO | judgment | P5-34 |

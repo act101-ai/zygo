@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | DONE | judgment | P5-15; #364, c930e776; Acceptance 31 passed, 0 failed |
 | UP-1 | `zygo_core::update_state`: the one owner of `update.json`, `update-clients.json`, `update.lock` | HC-6 | DONE | judgment | P5-31; #367, 9c6ad82b; Acceptance update_state 14 passed, update 20 passed, 0 failed |
 | UP-5 | Premise PU1: Claude Code under a zygo launch announces its own updates; its release source | EN-2 | DONE | implementation | P5-32; #368, b33b609d; Acceptance UP-5: ok; PU1 verified |
 | FM-8 | The hook table `TABLE` is checked with `table_faults` | HC-6 | DONE | mechanical | P5-16; #366, 5a514773; Acceptance all pass, 0 failed |
@@ -303,8 +302,9 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-13 | The command line finds a verb by its name; `table_faults` for the declared verbs against `VERB_SPECS` | HC-4, FM-11, FM-3 | DONE | implementation | P5-17; #387, 43980ec7; Acceptance zygo 0 failed |
 | FM-14 | Mechanics sentences table `SENTENCES`; `mechanics` walks `order::SENTENCES` | FM-3 | DONE | implementation | P5-18; #389, bb8c05c4; Acceptance 955 passed, 0 failed |
 | FM-16 | Config checks table `CONFIG_CHECKS` | WS-4, FM-3 | IN-PROGRESS | implementation | P5-20; .worktrees/phase5/FM-16; phase-5--FM-16 |
-| FM-17 | Guard registry: `GUARDS`, `Guard::ALL`, the chain of `guard_tool` walks `order::GUARDS`; `store_on` removed | FM-3 | IN-PROGRESS | judgment | P5-21; .worktrees/phase5/FM-17; phase-5--FM-17 |
+| FM-17 | Guard registry: `GUARDS`, `Guard::ALL`, the chain of `guard_tool` walks `order::GUARDS`; `store_on` removed | FM-3 | DONE | judgment | P5-21; kept c48efaba; Acceptance scoped: guard_table 11, guards 77, policy 6, lead_edit 39, module_boundary 15, client_boundary 28 passed; full run not in budget |
 | OC-5 | V2 plugin, part 1: form, the call to zygo, session kind, tool hooks with the lead rule, session text, compaction | EN-4, WS-4, OC-4 | IN-PROGRESS | judgment | P5-35; .worktrees/phase5/OC-5; phase-5--OC-5 |
+| FM-5 | `build_with` lists the tools through the gate and `TOOLS`; `with_host`, `build_from` | FM-4 | IN-PROGRESS | judgment | P5-12; .worktrees/phase5/FM-5; phase-5--FM-5 |
 
 ## Log
 

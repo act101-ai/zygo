@@ -33,6 +33,7 @@ Closed node rows and Log entries moved from graph.md, verbatim. Append-only.
 | EN-3 | The direct start: the missing rules and lines of E§5.1, E§5.4, E§5.5, E§7.2, E§8; the tests of E§11 steps 4 and 5 | NP-1, WS-1 | DONE | judgment | P5-40; #363, bc5b1157; Acceptance 42 passed, 0 failed |
 | EN-4 | A direct member in the hooks: Stop block in each phase, item 8 tails for each client, HUD phase | NP-1, EN-2 | DONE | implementation | P5-40; #361, 280d08e8; Acceptance 15 passed |
 | WS-2 | Loadout line: `zygo up` names the loadout and its source on stderr | WS-1, EN-7 | DONE | implementation | P5-42; #365, cf25680e; Acceptance 0 failed, 16 loadout_line_ tests |
+| HC-7 | The gate: `Toggles` and `HostCtx` (`supported`, `active`, `listed`), proven against the goldens of HC-1 and HC-2 | HC-1, HC-2, HC-6 | DONE | judgment | P5-15; #364, c930e776; Acceptance 31 passed, 0 failed |
 
 ## Log
 
