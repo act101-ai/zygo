@@ -4024,21 +4024,29 @@ fn oc2_folder_build_sets_the_inline_config_only() {
 }
 
 /// V§13 item 6, first form (V-D5, V-G4): a launch gives the child no `OPENCODE_CONFIG_DIR` of zygo, and the user's own
-/// value reaches the child without change.
+/// value reaches the child without change. zygo writes no file in the user's folder (V-C2).
 #[test]
 fn oc2_folder_the_user_config_dir_reaches_the_child_unchanged() {
     let l = launch_fx();
+    let user_dir = l.fx.root.join("user-opencode");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    let empty = |after: &str| {
+        let left: Vec<PathBuf> = std::fs::read_dir(&user_dir).unwrap().flatten().map(|e| e.path()).collect();
+        assert!(left.is_empty(), "V-C2: zygo wrote into the user's folder ({after}): {left:?}");
+    };
     let (code, err) = launch(&l, &[]);
     assert_eq!(code, 0, "{err}");
     let env: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("env.json")).expect("the child ran")).unwrap();
     assert!(env.contains_key("OPENCODE_CONFIG_CONTENT"));
     assert!(!env.contains_key("OPENCODE_CONFIG_DIR"), "{:?}", env.get("OPENCODE_CONFIG_DIR"));
-    let user = l.fx.root.join("user-opencode").to_string_lossy().into_owned();
+    empty("no variable");
+    let user = user_dir.to_string_lossy().into_owned();
     for v in [user.as_str(), "rel/oc", ""] {
         let (code, err) = launch(&l, &[("OPENCODE_CONFIG_DIR", v)]);
         assert_eq!(code, 0, "{err}");
         let env: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("env.json")).unwrap()).unwrap();
         assert_eq!(env.get("OPENCODE_CONFIG_DIR").map(String::as_str), Some(v), "{v:?}");
+        empty(v);
     }
 }
 
