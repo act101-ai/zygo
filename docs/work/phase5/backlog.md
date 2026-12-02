@@ -153,3 +153,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - SL-12 / SL-17: OpenCode lists `plan_status` with no lead check until SL-17 (D64 u, plan R10).
 - SL-12: `plan_status` stores U+2028 and U+2029; the print escape is not built yet; for SL-13 or the render node (D64 u, plan R13).
 - SL-12: the `tool_build.rs` source test does not refuse `plan::` in a `build_from` body (D64 u, plan R14).
+- SL-3: a bad `[statusline] line2` in the server's user config stops `zygo serve`, as every `config check` error does (`crates/zygo-proxy/src/serve.rs:110`). The SL spec says nothing on the server case; decide and add the text (D63 w).
+- SL-3: `config check` says nothing on `[statusline] icons`, `line1`, `drop` or `colors` until SL-5/SL-6 add their rows (D63 y, SL-D6).
