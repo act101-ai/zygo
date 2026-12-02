@@ -28,6 +28,23 @@ const PLUGIN: &str = include_str!("opencode-plugin.js");
 /// The place of the zygo plugin in the session folder (V§6.4.1); the inline `plugins` list names its folder.
 const PLUGIN_FILE: &str = "plugins/zygo/index.js";
 
+/// The declared hooks that the V2 plugin (`PLUGIN`) runs, in the order of its `run` calls (FM§6.6, PF1). The tests
+/// of `tests/opencode.rs` that see each call run: `workspace` `oc2_member_load_sends_session_with_no_id`; `role-guard`,
+/// `guard` `oc2_plugin_before_runs_role_guard_then_guard`; `trim`, `work` `oc2_plugin_after_runs_trim_then_work`;
+/// `session-start` `oc2_plugin_context_receiver_rule`; `pre-compact` `oc2_plugin_compaction_pushes_the_text`.
+/// Only the hook list tests read it (D58 (a)).
+#[cfg_attr(not(test), allow(dead_code))]
+const CALLED: &[&str] = &["workspace", "role-guard", "guard", "trim", "work", "session-start", "pre-compact"];
+
+/// The declared hooks that the V2 plugin does not run, with the reason (FM§6.6 rule 5). Only the hook list tests read
+/// it (D58 (a)).
+#[cfg_attr(not(test), allow(dead_code))]
+const NOT_CALLED: &[(&str, &str)] = &[
+    ("token", "OpenCode has no key helper hook: the provider key is a {file:...} reference to the session token file"),
+    ("statusline", "OpenCode has no status surface (the descriptor's status_line is false)"),
+    ("prompt", "the /zygo:<verb> commands reach OpenCode as commands of the inline config, not through a prompt hook"),
+];
+
 /// The client id of this adapter's row in `client::ADAPTERS` (K§6.1.1); the descriptor's `id`.
 pub const ID: &str = "opencode";
 
@@ -900,6 +917,64 @@ fn strip_jsonc(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zygo_core::module::{declared, Contribution};
+    use zygo_core::registry::{table_faults, Words};
+
+    /// The words of the hook list test (D58 (c)).
+    const HOOK_WORDS: Words = Words { entry: "hook", table: "CALLED and NOT_CALLED", set: "the module registry" };
+
+    /// The rows of the hook list test: `CALLED`, then the names of `NOT_CALLED` (D58 (c)).
+    fn hook_rows() -> Vec<&'static str> {
+        CALLED.iter().copied().chain(NOT_CALLED.iter().map(|(name, _)| *name)).collect()
+    }
+
+    /// The text of a call of the hook `name` in the plugin text (D58 (d)).
+    fn call_of(name: &str) -> String {
+        format!("run(\"{name}\"")
+    }
+
+    /// FM§13 item 13: each declared hook is in one list, and each list entry is declared.
+    #[test]
+    fn opencode_hook_lists_table_faults_none() {
+        assert_eq!(table_faults(&HOOK_WORDS, &declared(Contribution::Hook), &hook_rows()), Vec::<String>::new());
+    }
+
+    /// FM§13 item 13: a declared hook that no list names fails the table test.
+    #[test]
+    fn opencode_hook_lists_planted_hook_fails_table_faults() {
+        let mut names = declared(Contribution::Hook);
+        names.push("planted-hook");
+        assert_eq!(table_faults(&HOOK_WORDS, &names, &hook_rows()), ["hook planted-hook: no row in the CALLED and NOT_CALLED table"]);
+    }
+
+    /// FM§13 item 14: the plugin text has a call of each `CALLED` hook; its one `spawn` is in `run`, and the names of
+    /// its `run` calls are the names of `CALLED` (D58 (e)).
+    #[test]
+    fn opencode_hook_lists_called_hooks_run_in_the_plugin() {
+        for name in CALLED {
+            assert!(PLUGIN.contains(&call_of(name)), "{name}");
+        }
+        assert_eq!(PLUGIN.matches("spawn(").count(), 1);
+        let names: BTreeSet<&str> =
+            PLUGIN.split("run(").skip(1).map(|c| c.strip_prefix('"').and_then(|c| c.split('"').next()).unwrap_or("<no literal name>")).collect();
+        assert_eq!(names, CALLED.iter().copied().collect::<BTreeSet<_>>());
+    }
+
+    /// FM§13 item 14: the plugin text has no call of a `NOT_CALLED` hook.
+    #[test]
+    fn opencode_hook_lists_not_called_hooks_do_not_run_in_the_plugin() {
+        for (name, _) in NOT_CALLED {
+            assert!(!PLUGIN.contains(&call_of(name)), "{name}");
+        }
+    }
+
+    /// FM§6.6 rule 5: each `NOT_CALLED` entry has a reason.
+    #[test]
+    fn opencode_hook_lists_each_not_called_entry_has_a_reason() {
+        for (name, reason) in NOT_CALLED {
+            assert!(!reason.trim().is_empty(), "{name}");
+        }
+    }
 
     /// PV7, D43 (D-e, D-h): the system config paths of each platform are those of `result.json`; a root moves them; a
     /// platform not in the record has none.
