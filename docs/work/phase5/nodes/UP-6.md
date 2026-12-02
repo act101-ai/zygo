@@ -8,3 +8,23 @@
 **Premises:** PU2, measured by `sh scripts/premises/run-PU2.sh` with the pinned OpenCode 2.x under a zygo launch on the mock upstream, with an isolated home, against a control run with `autoupdate` off: OpenCode requests its release source under the zygo launch → Results row `verified`, `announces_own_updates: true`; it does not → Results row `failed`, `announces_own_updates: false`, and UP-7 sets the fact to `false`. The release source of K§6.5.4 (`https://registry.npmjs.org/opencode-ai/latest`, field `version`), read by one GET of the script: the document has a `version` that is semver and that is the package of the pinned client → `release_source:` names it; it does not, or the executor has no network → `release_source: none`. The executor cannot run the measurement (no OpenCode 2.x binary, or zygo refuses that version when the node starts) → no Results row, one row `PU2` in the Results table of `docs/live-checks.md` with `not run: <reason>` and the default applied (fixed rule, lead decision D11, 2026-12-01), UP-7 uses `true` and no release source, and UP-8 grades A-22.2 for OpenCode `not-met` with that reason
 
 ## Plan
+Parent: b2426f296794a658cb3f5b9e1c796cd329338b78
+
+Plan `UP-6-plan.md`, lead decision D76. PU2 result: not run (D11 row in `docs/live-checks.md`, default applied). The live run ended with a harness error in run zygo-2; the node allows no third run.
+
+## Test logic edits
+
+No entry: the run gave `not run`, so no fixture is written (plan §6).
+
+## Test runs
+
+| Command | Result | Wall time | Longest single test |
+|---|---|---|---|
+| Live run L1, attempt 1: `sh scripts/premises/run-PU2.sh` (mock upstream, temporary `HOME`, dummy key, loopback-only namespace) | exit 4, `PU2 not run: no OpenCode 2.x binary (opencode v2.4.3)`: a harness defect (OpenCode 2.x prints `opencode v<version>`; the script read the first word) | 1.9 s | — |
+| Live run L1, attempt 2 (named harness failure: version text; fixed) | exit 1: zygo-1 had its request; in zygo-2 the typed prompt went into OpenCode's "Connect an integration" dialog, no request with `tracer-pu2` in 2 tries; control and alone runs did not start. Seen in zygo-1 and zygo-2: `opencode.ai:443`, `github.com:443` `CONNECT`s, log line `update check failed` | 2 min 17 s | — |
+| T1 `sh scripts/premises/lib_test.sh` | 203 ok, 0 failed (R1, R3, R4 at 15; R6; V1-V7) | 41.7 s | one script; no case waits 10 s (no per-case timer) |
+| T2 `sh scripts/accept/UP-6.sh`, before the record | exit 1, `UP-6: expected exactly one PU2 record, found 0` | 1.1 s | — |
+| T2 `sh scripts/accept/UP-6.sh`, after the record | exit 0, `UP-6: ok` | 0.8 s | — |
+| T3 `cargo test --locked -p zygo-config --test builtin minimum_agent_versions_match_premises` | 1 passed, 12 filtered out | 7.1 s (compile 7.1 s) | 0.00 s |
+| T4 `cargo test --locked -p zygo-hooks --test shaping_hook equals_the_premise_row` | 2 passed, 28 filtered out | 21.4 s (compile 20.9 s) | 0.50 s (both) |
+| T5 `cargo test --locked -p zygo-workspace --test slice_premise pw18_record_is_in_the_premises_document` | 1 passed, 9 filtered out | 4.6 s (compile 4.5 s) | 0.00 s |
