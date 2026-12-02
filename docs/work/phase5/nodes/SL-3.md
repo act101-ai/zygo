@@ -32,11 +32,23 @@ RP1 and RP2 ran before the first commit, so they were restored by the inverse ed
 - **Files outside the Files line (D63 m, n, v):** `crates/zygo-hooks/tests/statusline_data.rs`, `statusline_phase.rs`, `statusline_model_switch.rs`, `statusline_team.rs` (the wrapper, input only); `crates/zygo-config/tests/module_toggles.rs` (`:242`); `crates/zygo/tests/session_verbs.rs` (the member-copy test in place of `workspace_member.rs`, which does not change); base spec §6.1 and its change log; HUD spec AU1, H§8 rows Launch and Session, and its change log.
 - **Spec text (Step 7):** `grep -n "P5-5 \`line2\`\|it writes no such object\|hold no \`statusline\` setting" docs/specs/` prints nothing. The verb markers (row P5-5) stay.
 
+## Test runs
+
+Review round 1 (L1, L2, L3, L6, L7; L4 and L5 no change, D63 o, k). Own target directory `/home/kagemartin/.cache/zygo-test-tmp/target-SL-3` (cold build first: `cargo build --tests -p zygo-config -p zygo-launch --locked`, 1:59, not a test run).
+
+| Command | Result | Wall time |
+|---|---|---|
+| `cargo test -p zygo-config --locked --test config_layers -- slset statusline` | 10 passed, 2 ignored (5 slset, 3 of them new) | 30.0 s (dependency rebuild; run 0.05 s) |
+| `cargo test -p zygo-launch --locked --test launcher -- slset twoline_style view_` | 8 passed (3 slset, 1 of them new) | 1.7 s |
+| Proof: `json_of` converts an array or table with `serde_json::to_value` (recursion commented out); `cargo test -p zygo-config --locked --test config_layers slset_line2_with_a_nested_value_of_no_json_form_is_not_a_json_value` | FAILED (`statusline.line2: expected a boolean` in place of `not a JSON value`); restored with `git checkout`, `git diff --exit-code` 0 | 3.4 s |
+
+`cargo fmt --all --check`: exit 0. The new tests change the `literals` counts of `config_layers.rs` and `launcher.rs`; both entries were recomputed before one test-edit check run.
+
 ## Test logic edits
 
 - fixture crates/zygo-launch/src/launcher.rs — a test source includes it (toggle_sites.rs include_str!); the statusline object of the view and the fault line (SL-3)
-- literals crates/zygo-config/tests/config_layers.rs: +"2026-12-02" x1, +"[statusline]\nline2 = \"no\"\n" x1, +"[statusline]\nline2 = false\n" x1, +"[statusline]\nline2 = nan\n" x1, +"line2" x1, +"not a JSON value" x1, +"statusline.line2: expected a boolean" x1, +"statusline.line2: not a JSON value" x1 — SL-3 slset tests (SL§6.5, SL-D6 rule 1)
-- literals crates/zygo-launch/tests/launcher.rs: +"[statusline]" x1, +"[statusline]\nline2 = \"no\"\n" x1, +"[statusline]\nline2 = false\n" x1, +"dump" x1, +"line2" x1, +"view.json was written" x1, +"zygo: [statusline] line2 ignored: expected a boolean" x1, +"{err}" x3, +2 x1 — SL-3 slset tests (SL§6.5, SL-D6 rule 2)
+- literals crates/zygo-config/tests/config_layers.rs: +"2026-12-02" x2, +"[statusline]\nicons = 7\nline2 = false\n" x1, +"[statusline]\nline2 = [nan]\n" x1, +"[statusline]\nline2 = \"no\"\n" x1, +"[statusline]\nline2 = false\n" x1, +"[statusline]\nline2 = nan\n" x1, +"[statusline]\nline2 = { a = nan }\n" x1, +"[statusline]\nstyle = \"verbose\"\nline2 = \"no\"\n" x1, +"a" x1, +"line2" x2, +"not a JSON value" x2, +"statusline.line2: expected a boolean" x2, +"statusline.line2: not a JSON value" x3, +"statusline.style: not used; the status line has two lines (remove the key)" x1 — SL-3 slset tests (SL§6.5, SL-D6 rule 1; review round 1 L1-L3)
+- literals crates/zygo-launch/tests/launcher.rs: +"[statusline]" x1, +"[statusline]\nicons = 7\nline2 = false\n" x1, +"[statusline]\nline2 = \"no\"\n" x1, +"[statusline]\nline2 = false\n" x1, +"dump" x1, +"line2" x2, +"view.json was written" x1, +"zygo: [statusline] line2 ignored: expected a boolean" x1, +"{err}" x4, +2 x1 — SL-3 slset tests (SL§6.5, SL-D6 rule 2; review round 1 L3)
 - literals crates/zygo-hooks/tests/statusline_render.rs: +"line2" x1, +"plan x" x1, +"{name}" x1, +"{text}" x1, +'\n' x4, +7 x1, +r#"{"statusline":"verbose","results":false}"# x1, +r#"{"statusline":{"icons":7,"line2":false},"results":false}"# x1, +r#"{"statusline":{"line2":true}}"# x1 — SL-3 slset tests (SL§6.5, SL-D6 rule 4; SL§13 items 6 and 34)
 - literals crates/zygo/tests/session_verbs.rs: +"overrides.json" x1, +"results off for this session\n" x1, +"results off" x1, +"statusline" x1, +"the mirror wrote the copy" x1, +"{text}" x2, +0 x2, +r#"{"statusline":"verbose"}"# x1, +r#"{"statusline":{"icons":7,"line2":false}}"# x1 — SL-3 slset test of the member copy (SL§13 item 6)
 - literals crates/zygo/tests/statusline_cmd.rs: +"" x2, +"S1" x1, +"ZYGO_TEST_LINE2" x1, +"[statusline]\nline2 = \"no\"\n" x1, +"config check" x1, +"error: statusline.line2: expected a boolean" x1, +"hook" x1, +"line2" x2, +"plan x" x1, +"statusline" x2, +"timing: the 3 s statusline hook bound in the zygo binary" x1, +"{out:?}" x1, +"{out}" x2, +0 x1, +1 x1, +2 x1, +b"{}" x1 — SL-3 slset test of config check; the ignored binary test of item 34
