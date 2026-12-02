@@ -7,7 +7,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | OC-3 | Preflight for OpenCode 2: the files, each rule in the two shapes, the provider disable | OC-2 | TODO | judgment | P5-37 |
-| FM-3 | Declaration types and declarations of each kind in `zygo_core::module`: `ToolDecl`, `HookCall`, `VerbDecl`, `SentenceDecl`, `GuardDecl`, `HookDecl.capability`, four order lists, `gate_of`, `tool_decl` | HC-8, FM-1 | TODO | judgment | P5-10, P5-16, P5-17, P5-18, P5-20, P5-21 |
 | FM-12 | `Verb.now`: the `now:` text of `zygo help` comes from the verb row, with the toggle read through `Toggles` | HC-4, LQ-2, FM-1 | TODO | implementation | P5-17, P5-28 |
 | FM-28 | Feature `work_units`: `units_on` reads the toggle through `Toggles` with its three sources | FM-1 | TODO | judgment | P5-28 |
 | FM-29 | Session-start hook applies the overrides of each session key in a loop over the registry | FM-1 | TODO | implementation | P5-28 |
@@ -120,3 +119,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - FM-11 review L3 (2026-12-01): no `verbspec_` test guards the prompt hook against a new verb-name list; check `verb_names_in` of `run_with` and allow only `lead-edit` and `help`.
 - FM-27 review L3 (2026-12-01): the `trimtoggle_` source test sees only the `.results` field-access form; a destructuring read (`let Overrides { results, .. } = ov;`) passes it.
 - OC-2 plan D-c (2026-12-01, for OC-10): the OC-2 schema test reads `fixtures/opencode/config-schema.json`; when OC-10 deletes `fixtures/opencode/`, move this file and its reader.
+- OC-2 review L1 (2026-12-01, for OC-9): `docs/premises.md` row POC2 names the deleted `user_disabled` and an inline `disabled_providers`; `docs/conformance/opencode.toml` A-1.3 reason names `enabled_providers`. Rewrite both texts for the `policies` rules.
+- OC-2 review L2 (2026-12-01, for OC-3): `tests/opencode.rs` asserts `Ok(())` for a user `disabled_providers` that names `zygo`; with the V§6.2.3 preflight it must expect `Err(Preflight { key: "disabled_providers" })`.
