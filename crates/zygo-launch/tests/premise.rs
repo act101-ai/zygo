@@ -223,9 +223,9 @@ fn opencode_inline_config_keys_flags_and_env_are_in_the_pinned_schema() {
     let flags: Vec<&str> = r.cap.argv.iter().map(String::as_str).filter(|a| a.starts_with('-')).collect();
     assert_eq!(flags, ["--auto"]);
     let binary = fx("opencode/binary-names.txt");
-    for n in ["OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR"] {
-        assert!(r.cap.env.contains_key(n) && binary.contains(n), "{n}");
-    }
+    assert!(r.cap.env.contains_key("OPENCODE_CONFIG_CONTENT") && binary.contains("OPENCODE_CONFIG_CONTENT"));
+    // OC-4, V§6.1.4: zygo sets no `OPENCODE_CONFIG_DIR`; the preflight reads the user's own value (V§6.2.3 item 2).
+    assert!(!r.cap.env.contains_key("OPENCODE_CONFIG_DIR") && binary.contains("OPENCODE_CONFIG_DIR"));
 }
 
 /// OC-1: the default `branch` of each entry of `v_premises` that did not run (contract line **Premises**).

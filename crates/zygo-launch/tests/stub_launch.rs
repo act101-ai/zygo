@@ -651,8 +651,10 @@ fn opencode_child_environment_flags_and_inline_config_match_the_spec() {
     assert_eq!(e["GH_TOKEN"], "gh-launch-1");
     assert_no_denied(e, &[]); // OpenCode gets no ANTHROPIC_* row: the parent's ANTHROPIC_BASE_URL is removed too
     let sd = PathBuf::from(&e["ZYGO_SESSION_DIR"]);
-    assert_eq!(PathBuf::from(&e["OPENCODE_CONFIG_DIR"]), sd.join("opencode"));
+    assert!(!e.contains_key("OPENCODE_CONFIG_DIR"), "OC-4, V§6.1.4: zygo sets no OPENCODE_CONFIG_DIR");
     let cfg: Value = serde_json::from_str(&e["OPENCODE_CONFIG_CONTENT"]).unwrap();
+    // OC-4, V§6.1.4: the session folder by path; the zygo plugin folder is the first `plugins` entry.
+    assert_eq!(PathBuf::from(cfg["plugins"][0].as_str().unwrap()), sd.join("opencode").join("plugins").join("zygo"));
     let url = e["ZYGO_URL"].trim_end_matches('/');
     let token = r.cap.session["token"].trim();
     assert_eq!(cfg["model"], "zygo/lead");
@@ -681,7 +683,7 @@ fn opencode_child_environment_flags_and_inline_config_match_the_spec() {
         cfg["mcp"]["servers"]["zygo"],
         json!({"type": "local", "command": [rig.zygo.to_string_lossy(), "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})
     );
-    assert!(r.cap.ocdir.contains_key("plugins/zygo.js") && r.cap.ocdir.contains_key("skills/zygo-zygo-cli/SKILL.md"));
+    assert!(r.cap.ocdir.contains_key("plugins/zygo/index.js") && r.cap.ocdir.contains_key("skills/zygo-zygo-cli/SKILL.md"));
     // C3, A-10.2: the token is only in the `token` file of the session dir
     let leaks: Vec<&String> = r.cap.session.iter().filter(|(k, v)| *k != "token" && v.contains(token)).map(|(k, _)| k).collect();
     assert!(leaks.is_empty(), "{leaks:?}");

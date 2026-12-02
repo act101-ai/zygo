@@ -647,7 +647,7 @@ fn env_rows_and_args() {
     });
     let (spec, cfg) = built(&c);
     let get = |k: &str| spec.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-    assert_eq!(get("OPENCODE_CONFIG_DIR").unwrap(), c.session_dir.root.join("opencode").to_string_lossy());
+    assert_eq!(get("OPENCODE_CONFIG_DIR"), None); // OC-4, V§6.1.4
     assert_eq!(spec.args, ["run", "--auto"]);
     assert_eq!(spec.lines, ["plugins: partial"]);
     assert_eq!(cfg["model"], "zygo/lead");
@@ -1080,7 +1080,7 @@ const TEMPLATE: &str = include_str!("../src/client/opencode/opencode-plugin.js")
 
 fn plugin_js(c: &LaunchCtx, zygo: &Path) -> String {
     OpenCode { zygo: zygo.to_path_buf() }.build(c).unwrap();
-    std::fs::read_to_string(c.session_dir.root.join("opencode/plugins/zygo.js")).unwrap()
+    std::fs::read_to_string(c.session_dir.root.join("opencode/plugins/zygo/index.js")).unwrap()
 }
 
 #[test]
@@ -1992,7 +1992,7 @@ fn delivery_writes_the_opencode_forms() {
     let root = oc_dir.join("plugin-root/acme");
     assert_eq!(text(&oc_dir.join("skills/acme-review/SKILL.md")), "---\nname: acme-review\ndescription: d\n---\nbody\n");
     assert!(oc_dir.join("skills/acme-review/ref.md").exists());
-    assert_eq!(text(&oc_dir.join("plugins/plugin-acme.js")), "export default {}\n");
+    assert_eq!(text(&oc_dir.join("plugins/plugin-acme/index.js")), "export default {}\n");
     for f in ["bin/srv", "scripts/run.sh"] {
         let p = root.join(f);
         assert!(p.exists(), "{f}");
@@ -2601,7 +2601,8 @@ fn stub_child() {
         std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
     std::fs::write(out.join("env.json"), serde_json::to_vec(&vars).unwrap()).unwrap();
     let mut tree = BTreeMap::new();
-    if let Some(dir) = std::env::var_os("OPENCODE_CONFIG_DIR").map(PathBuf::from) {
+    // OC-4: the session's OpenCode folder (V§6.1.4); zygo no longer names it in `OPENCODE_CONFIG_DIR`.
+    if let Some(dir) = std::env::var_os("ZYGO_SESSION_DIR").map(|d| PathBuf::from(d).join("opencode")) {
         let mut todo = vec![dir.clone()];
         while let Some(d) = todo.pop() {
             for e in std::fs::read_dir(&d).unwrap().flatten() {
@@ -2686,7 +2687,7 @@ fn launch_sets_the_opencode_environment() {
     assert_eq!(env["GH_TOKEN"], "gh-test-value");
     assert!(!env.contains_key("ANTHROPIC_API_KEY") && !env.contains_key("OPENAI_API_KEY"));
     let tree: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("tree.json")).unwrap()).unwrap();
-    assert!(tree.contains_key("plugins/zygo.js"), "{:?}", tree.keys());
+    assert!(tree.contains_key("plugins/zygo/index.js"), "{:?}", tree.keys());
     assert!(tree.contains_key("skills/zygo-zygo-cli/SKILL.md"));
     let cfg: Value = serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
     // OC-1: apiKey is a `{file:}` reference to the session's `token` file, not the token.
@@ -2694,7 +2695,7 @@ fn launch_sets_the_opencode_environment() {
     assert_eq!(key, format!("{{file:{}/token}}", env["ZYGO_SESSION_DIR"].replace('\\', "/")));
     // C3: the token lives only in the session's `token` file, never in another file, the environment, argv or stderr.
     let session: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("session.json")).unwrap()).unwrap();
-    for f in ["token", "view.json", "session.log", "opencode/plugins/zygo.js", "opencode/skills/zygo-zygo-cli/SKILL.md"] {
+    for f in ["token", "view.json", "session.log", "opencode/plugins/zygo/index.js", "opencode/skills/zygo-zygo-cli/SKILL.md"] {
         assert!(session.contains_key(f), "{f}: {:?}", session.keys());
     }
     let token = session["token"].trim();
@@ -4002,4 +4003,76 @@ fn plugin_tool_denied_task_of_a_child_is_not_counted() {
 fn new_takes_the_given_binary() {
     let z = PathBuf::from("/opt/zygo/bin/zygo");
     assert_eq!(OpenCode::new(z.clone()).zygo, z);
+}
+
+// ---- OC-4: the session folder by path (V§6.1.4, V§6.4.1, V§6.4.9, V-D5, V-G4; PV1 `holds`; V§13 items 1, 6 and 7) ----
+
+/// The absolute path of `rel` (`/`-separated) in the session's OpenCode folder, in the form the inline config gives.
+fn oc_path(c: &LaunchCtx, rel: &str) -> String {
+    let p = rel.split('/').fold(c.session_dir.root.join("opencode"), |p, s| p.join(s));
+    zygo_core::paths::plain(&p).to_string_lossy().into_owned()
+}
+
+/// V§13 item 6, first form (PV1 `holds`): `build` sets `OPENCODE_CONFIG_CONTENT` and no `OPENCODE_CONFIG_DIR`. The
+/// OC-4 tests are the first form of items 6 and 7; they hold only while the PV1 entry of `result.json` is `holds`.
+#[test]
+fn oc2_folder_build_sets_the_inline_config_only() {
+    assert_eq!(fixture_v2("result.json")["v_premises"]["PV1"]["branch"], "holds", "PV1 branch: the OC-4 tests need the first form");
+    let fx = fx();
+    let (spec, _) = built(&with_plugins(&fx, vec![acme(&fx)], &[], &[]));
+    assert_eq!(spec.env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["OPENCODE_CONFIG_CONTENT"]);
+}
+
+/// V§13 item 6, first form (V-D5, V-G4): a launch gives the child no `OPENCODE_CONFIG_DIR` of zygo, and the user's own
+/// value reaches the child without change.
+#[test]
+fn oc2_folder_the_user_config_dir_reaches_the_child_unchanged() {
+    let l = launch_fx();
+    let (code, err) = launch(&l, &[]);
+    assert_eq!(code, 0, "{err}");
+    let env: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("env.json")).expect("the child ran")).unwrap();
+    assert!(env.contains_key("OPENCODE_CONFIG_CONTENT"));
+    assert!(!env.contains_key("OPENCODE_CONFIG_DIR"), "{:?}", env.get("OPENCODE_CONFIG_DIR"));
+    let user = l.fx.root.join("user-opencode").to_string_lossy().into_owned();
+    for v in [user.as_str(), "rel/oc", ""] {
+        let (code, err) = launch(&l, &[("OPENCODE_CONFIG_DIR", v)]);
+        assert_eq!(code, 0, "{err}");
+        let env: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("env.json")).unwrap()).unwrap();
+        assert_eq!(env.get("OPENCODE_CONFIG_DIR").map(String::as_str), Some(v), "{v:?}");
+    }
+}
+
+/// V§13 items 1 and 7, first form (PV1 `holds`): the zygo plugin is `plugins/zygo/index.js`, a §15 plugin file is
+/// `plugins/plugin-<plugin>/index.js` (a byte copy), and the inline `plugins` and `skills` lists hold the absolute path
+/// of each delivered plugin folder (the zygo plugin first) and of each delivered skill folder.
+#[test]
+fn oc2_folder_plugins_and_skills_are_named_by_absolute_path() {
+    let fx = fx();
+    let c = with_plugins(&fx, vec![acme(&fx)], &[], &[]);
+    let (_, cfg) = built(&c);
+    let oc_dir = c.session_dir.root.join("opencode");
+    let plugin = text(&oc_dir.join("plugins/zygo/index.js"));
+    assert!(!plugin.contains("__ZYGO_PATH__") && plugin.contains(r#""/opt/zy go/zygo""#));
+    assert!(!oc_dir.join("plugins/zygo.js").exists());
+    assert_eq!(text(&oc_dir.join("plugins/plugin-acme/index.js")), "export default {}\n");
+    assert!(!oc_dir.join("plugins/plugin-acme.js").exists());
+    assert_eq!(cfg["plugins"], json!([oc_path(&c, "plugins/zygo"), oc_path(&c, "plugins/plugin-acme")]));
+    let skills: Vec<String> = cfg["skills"].as_array().expect("a skills list").iter().map(|s| s.as_str().unwrap().to_string()).collect();
+    let on_disk: BTreeSet<String> = std::fs::read_dir(oc_dir.join("skills"))
+        .unwrap()
+        .flatten()
+        .map(|e| oc_path(&c, &format!("skills/{}", e.file_name().to_string_lossy())))
+        .collect();
+    assert_eq!(skills.iter().cloned().collect::<BTreeSet<_>>(), on_disk);
+    assert_eq!(skills.len(), on_disk.len(), "{skills:?}");
+    assert!(skills.contains(&oc_path(&c, "skills/zygo-zygo-cli")) && skills.contains(&oc_path(&c, "skills/acme-review")), "{skills:?}");
+    for p in cfg["plugins"].as_array().unwrap().iter().chain(cfg["skills"].as_array().unwrap()) {
+        let p = Path::new(p.as_str().unwrap());
+        assert!(p.is_absolute() && p.is_dir(), "{}", p.display());
+    }
+    // Without delivered plugins: the zygo plugin alone, and the embedded skills.
+    let c = ctx(&fx, |_| {});
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg["plugins"], json!([oc_path(&c, "plugins/zygo")]));
+    assert!(cfg["skills"].as_array().unwrap().contains(&json!(oc_path(&c, "skills/zygo-zygo-cli"))));
 }

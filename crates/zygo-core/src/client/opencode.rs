@@ -63,7 +63,8 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     // The base applied these rows to every child; K-D3, K-D27.
     env_deny: &["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"],
     env_markers: &[],
-    env_set: &["OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR"],
+    // OpenCode 2 design V§6.1.4 (PV1 holds): zygo does not set OPENCODE_CONFIG_DIR, so the user's own value stays.
+    env_set: &["OPENCODE_CONFIG_CONTENT"],
     live_window: LiveWindow::Refused("OpenCode reads its window at start; relaunch with zygo opencode --compact <n>"),
 };
 

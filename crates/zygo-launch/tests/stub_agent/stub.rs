@@ -326,8 +326,9 @@ fn main() {
     if let Some(d) = var("ZYGO_SESSION_DIR") {
         put("session.json", &tree(Path::new(&d)));
     }
-    if let Some(d) = var("OPENCODE_CONFIG_DIR") {
-        put("ocdir.json", &tree(Path::new(&d)));
+    // OpenCode's session folder (V§6.1.4): `<ZYGO_SESSION_DIR>/opencode`, named by path in the inline config.
+    if let (Some(_), Some(d)) = (var("OPENCODE_CONFIG_CONTENT"), var("ZYGO_SESSION_DIR")) {
+        put("ocdir.json", &tree(&Path::new(&d).join("opencode")));
     }
     let ctl = var("ZYGO_STUB_CONTROL").map(PathBuf::from);
     if let Some(sh) = var("ZYGO_STUB_SHELL").filter(|_| ctl.is_none()) {
