@@ -1338,8 +1338,9 @@ class OutsideReads(unittest.TestCase):
         with open(os.path.join(self.root, list), "rb") as fh:
             files = [e["file"] for e in tomllib.load(fh)["exception"]]
         # 11 until D44 removed the help.rs site (FM-12), 10 until FM-13 removed cmd/mod.rs, 9 until SL-2 removed the
-        # four status line style sites, 5 until SL-7 added crates/zygo/src/cmd/statusline.rs
-        self.assertEqual(len(files), 6)
+        # four status line style sites, 5 until SL-7 added crates/zygo/src/cmd/statusline.rs, 6 until L§6.12 added
+        # crates/zygo-hooks/src/session_start.rs
+        self.assertEqual(len(files), 7)
         for f in files:
             self.assertTrue(any(scope.under(f, p) and c == ("zygo-core",) for p, c in reads.items()), f)
 
