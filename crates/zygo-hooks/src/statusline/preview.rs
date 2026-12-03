@@ -119,7 +119,8 @@ mod tests {
         let off = &lines(&PLAIN_OFF, &s)[0];
         assert_ne!(off, &lines(&PLAIN_OFF, &Settings::default())[0]);
         let model = sample().status.unwrap().model.unwrap();
-        let (m, c) = (off.find(model.as_str()), off.find("ctx "));
+        let ctx = super::super::render::glyphs(IconSet::Plain).iter().find(|(n, _)| *n == "ctx").unwrap().1;
+        let (m, c) = (off.find(model.as_str()), off.find(&format!("{ctx} ")));
         assert!(m.is_some() && c.is_some() && m < c, "{off:?}");
     }
 
