@@ -607,6 +607,12 @@ pub fn node_plugin(h: &Harness, key: &str, events: &str, transform: bool) -> Val
     let repo = h.repo().display().to_string();
     let n = NODE_RUNS.fetch_add(1, Ordering::SeqCst);
     let drv = h.root().join(format!("drv-{n}.mjs"));
+    // The stub `@opencode/plugin` package that resolves the V2 plugin's import (the stub of `zygo-launch`'s
+    // `tests/opencode.rs`, `v2_run_with`).
+    let pkg = h.root().join("node_modules/@opencode/plugin");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("package.json"), r#"{"name":"@opencode/plugin","type":"module","main":"index.js"}"#).unwrap();
+    std::fs::write(pkg.join("index.js"), "export const Plugin = { define: (d) => d };\n").unwrap();
     let body = format!(
         "import {{ ZygoPlugin }} from {plugin};\n\
          const h = await ZygoPlugin({{ directory: {repo} }});\n\
