@@ -162,6 +162,11 @@ fn t2(files: u64, limit: u32) -> String {
     ))
 }
 
+/// The refusal of zygo's own data outside an execute run (L§6.12): a reset cannot help, so the text names none.
+fn own_outside() -> String {
+    deny(&format!("zygo: this edit is refused: the file is zygo's own data. {DELEGATE}"))
+}
+
 fn t3(reason: &str) -> String {
     deny(&format!("zygo: the lead edit limit cannot be measured ({reason}). {TAIL}"))
 }
@@ -1005,8 +1010,8 @@ fn outside_an_execute_run_each_lead_edit_is_permitted() {
     let zero = idle_session(fx.t.path(), "zero", &view(0, 0));
     assert_eq!(out_in(Some(&zero), &write(&fx.w.join("new.txt"), &body(41))), "");
     assert!(log_lines(&idle, "main").is_empty() && log_lines(&zero, "main").is_empty());
-    // zygo's own data stays refused (L§6.4 step 3b), with a guard line.
-    let own = t3("the file is zygo's own data");
+    // zygo's own data stays refused (L§6.4 step 3b), with a guard line and a text with no reset.
+    let own = own_outside();
     assert_eq!(out_in(Some(&idle), &write(&idle.view_json(), "{}")), own);
     assert_eq!(out_in(Some(&zero), &write(&zero.root.join("overrides.json"), "{}")), own);
     assert_eq!(out_roots(&idle, &write(&fx.out.join("config.toml"), "x\n"), std::slice::from_ref(&fx.out)), own);
@@ -1014,6 +1019,64 @@ fn outside_an_execute_run_each_lead_edit_is_permitted() {
     // The same session in a run: today's refusals.
     lead_edit::start_run(&idle.root, "execute-work").unwrap();
     assert_eq!(out_in(Some(&idle), &write(&fx.w.join("new.txt"), "x\n")), t2(7, 5));
+}
+
+#[cfg(unix)]
+#[test]
+fn outside_an_execute_run_only_zygos_own_data_is_refused() {
+    // L§6.12: a target that steps 2 to 3a cannot check passes outside a run, unless its path resolves into zygo's own
+    // data.
+    use std::os::unix::fs::symlink;
+    let fx = fx();
+    let idle = idle_session(fx.t.path(), "idle", &view(40, 5));
+    let pass = |v: &Value| assert_eq!(out_in(Some(&idle), v), "", "{v}");
+    // A link to a repository file (CLAUDE.md -> AGENTS.md), and a link to a file outside a repository.
+    fs::write(fx.w.join("AGENTS.md"), "x\n").unwrap();
+    symlink("AGENTS.md", fx.w.join("CLAUDE.md")).unwrap();
+    pass(&write(&fx.w.join("CLAUDE.md"), "y\n"));
+    pass(&edit(&fx.w.join("CLAUDE.md"), "x", "y", false));
+    symlink(fx.out.join("note.md"), fx.out.join("note-link")).unwrap();
+    pass(&write(&fx.out.join("note-link"), "y\n"));
+    // A `..` component inside the repository, through a folder that exists and through one that does not.
+    fs::create_dir(fx.w.join("sub")).unwrap();
+    pass(&write(&fx.w.join("sub").join("..").join("new.txt"), &body(41)));
+    pass(&write(&fx.w.join("none").join("..").join("new.txt"), "x\n"));
+    // A `..` out of the session directory into the repository.
+    pass(&write(&idle.root.join("..").join("w").join("new.txt"), "x\n"));
+    // A folder of the path that is a link to nothing outside zygo's data.
+    symlink(fx.t.path().join("nowhere"), fx.w.join("dangling")).unwrap();
+    pass(&write(&fx.w.join("dangling").join("x.txt"), "x\n"));
+    // An input that is not complete: no path, a relative path with no `cwd`, white space at an end, a final separator.
+    pass(&call("Write", &fx.w, json!({"content": "x"})));
+    let mut relative = call("Write", &fx.w, json!({"file_path": "new.txt", "content": "x"}));
+    relative.as_object_mut().unwrap().remove("cwd");
+    pass(&relative);
+    pass(&call("Write", &fx.w, json!({"file_path": format!("{} ", text(&fx.w.join("new.txt"))), "content": "x"})));
+    pass(&call("Write", &fx.w, json!({"file_path": format!("{}/", text(&fx.w.join("sub"))), "content": "x"})));
+    assert!(log_lines(&idle, "main").is_empty());
+    // Each such path that resolves into the session directory is refused with the own-data text.
+    let own = own_outside();
+    let refuse = |v: &Value| assert_eq!(out_in(Some(&idle), v), own, "{v}");
+    symlink(idle.view_json(), fx.out.join("view-link")).unwrap();
+    refuse(&write(&fx.out.join("view-link"), "{}"));
+    // A link to a file that does not exist yet, and a chain of two links.
+    symlink(idle.root.join("new.json"), fx.out.join("new-link")).unwrap();
+    refuse(&write(&fx.out.join("new-link"), "{}"));
+    symlink(fx.out.join("view-link"), fx.w.join("chain")).unwrap();
+    refuse(&write(&fx.w.join("chain"), "{}"));
+    // A `..` path into the session directory.
+    refuse(&write(&fx.out.join("..").join("idle").join("view.json"), "{}"));
+    refuse(&write(&fx.w.join("none").join("..").join("..").join("idle").join("overrides.json"), "{}"));
+    // A folder link to a folder of the session directory that does not exist yet.
+    symlink(idle.root.join("newdir"), fx.out.join("dir-link")).unwrap();
+    refuse(&write(&fx.out.join("dir-link").join("x.json"), "{}"));
+    // An input that is not complete, whose path is in the session directory.
+    refuse(&call("Write", &fx.w, json!({"file_path": format!("{} ", text(&idle.view_json())), "content": "x"})));
+    assert_eq!(log_lines(&idle, "main").len(), 7);
+    // A loop of links resolves to nothing: it passes.
+    symlink(fx.out.join("loop-b"), fx.out.join("loop-a")).unwrap();
+    symlink(fx.out.join("loop-a"), fx.out.join("loop-b")).unwrap();
+    pass(&write(&fx.out.join("loop-a"), "x\n"));
 }
 
 #[test]

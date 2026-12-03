@@ -22,6 +22,9 @@ const TAIL: &str = "Delegate this change to the zygo-code subagent with the file
 /// The sentence of T1 and T2 before `TAIL` (L§6.12): the count is of the whole checkout, not of this edit only.
 const COUNT: &str = "The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code.";
 
+/// The delegation sentence of T0 and of the own-data refusal outside an execute run (L§6.6, L§6.12): no reset.
+const DELEGATE: &str = "Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
+
 /// L§6.6 T0: the limit is 0, or there is no readable session view.
 const DENY_REASON: &str =
     "zygo: the lead does not edit files. Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
@@ -67,9 +70,9 @@ pub fn guard_roots(input: &HookInput, dir: Option<&SessionDir>, deadline: Instan
     let own: Vec<PathBuf> = own.iter().cloned().chain(dir.map(|d| d.root.clone())).collect();
     let reason = if !dir.is_some_and(|d| lead_edit::in_run(&d.root)) {
         // L§6.12: no execute run (no session directory, no record, or a record that cannot be read): no limit, also
-        // a limit of 0; steps 2 to 3b only, so zygo's own data stays refused.
+        // a limit of 0; only a path that resolves into zygo's own data is refused. A reset cannot help there.
         match lead_edit::decide_outside_run(tool, input.tool_input.as_ref(), cwd, &own) {
-            Decision::NoCount(why) => format!("zygo: the lead edit limit cannot be measured ({why}). {TAIL}"),
+            Decision::NoCount(why) => format!("zygo: this edit is refused: {why}. {DELEGATE}"),
             _ => return Ok(HookOutput::None),
         }
     } else if limit.lines == 0 || limit.files == 0 {

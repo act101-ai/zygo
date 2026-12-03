@@ -652,8 +652,7 @@ fn plain_path(path: &str) -> bool {
     !(first.is_whitespace() || last.is_whitespace() || first == '~' || separator(last) || dot)
 }
 
-/// L§6.4 steps 2 to 3b: the absolute target of the call, or the reason of its refusal. No git call. Outside an execute
-/// run (L§6.12) these steps are the only ones.
+/// L§6.4 steps 2 to 3b: the absolute target of the call, or the reason of its refusal. No git call.
 fn checked_target(tool: &str, input: Option<&Value>, cwd: Option<&str>, own: &[PathBuf]) -> Result<PathBuf, String> {
     let notebook = tool.eq_ignore_ascii_case("NotebookEdit");
     let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
@@ -684,12 +683,73 @@ fn checked_target(tool: &str, input: Option<&Value>, cwd: Option<&str>, own: &[P
     Ok(target)
 }
 
-/// L§6.12: the decision for one lead call outside an execute run: L§6.4 steps 2 to 3b only, so the call passes unless
-/// it targets zygo's own data (or a path that the steps cannot check). `own` is as for [`decide`]. No git call.
+/// The most symbolic links that [`followed`] follows for one path; more is a loop.
+const MAX_LINKS: usize = 40;
+
+/// L§6.12: the absolute `path` with each symbolic link followed, also a link to nothing, and each `..` applied to the
+/// part before it, so the result is the file that the client writes. No file system call but `read_link`. None for a
+/// relative path or after [`MAX_LINKS`] links.
+fn followed(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let parts = |p: &Path| p.components().rev().map(|c| PathBuf::from(c.as_os_str())).collect::<Vec<_>>();
+    let mut todo = parts(path);
+    let mut done = PathBuf::new();
+    let mut links = 0;
+    while let Some(next) = todo.pop() {
+        match next.components().next() {
+            Some(Component::ParentDir) => {
+                done.pop();
+            }
+            Some(Component::CurDir) | None => {}
+            Some(Component::Normal(_)) => {
+                done.push(&next);
+                if let Ok(link) = std::fs::read_link(&done) {
+                    links += 1;
+                    if links > MAX_LINKS {
+                        return None;
+                    }
+                    done.pop();
+                    if link.is_absolute() {
+                        done = PathBuf::new();
+                    }
+                    todo.extend(parts(&link));
+                }
+            }
+            Some(_) => done.push(&next),
+        }
+    }
+    Some(done)
+}
+
+/// L§6.12: true when `target` is in zygo's own data as the client would write it: its literal path (when it has no
+/// `..` component) or its [`followed`] path is one of `own` or below one, each root literal or resolved. A path that
+/// does not resolve is compared literally only.
+fn own_data_outside_run(target: &Path, own: &[PathBuf]) -> bool {
+    let literal = (!target.components().any(|c| c == Component::ParentDir)).then(|| target.to_path_buf());
+    let targets: Vec<PathBuf> = literal.into_iter().chain(followed(target)).collect();
+    let roots: Vec<PathBuf> = own.iter().flat_map(|root| std::iter::once(root.clone()).chain(resolved(root))).collect();
+    targets.iter().any(|t| roots.iter().any(|root| t.starts_with(root)))
+}
+
+/// L§6.12: the decision for one lead call outside an execute run. The call passes unless its path resolves into
+/// zygo's own data (L§6.4 step 3b): then the result is `NoCount` with [`OWN_DATA`]. A path that steps 2 to 3a refuse
+/// (an input that is not complete, a symbolic link, a `..` component) is resolved and tested too; a path that is
+/// missing or does not resolve passes. `own` is as for [`decide`]. No git call.
 pub fn decide_outside_run(tool: &str, input: Option<&Value>, cwd: Option<&str>, own: &[PathBuf]) -> Decision {
-    match checked_target(tool, input, cwd, own) {
-        Ok(_) => Decision::Permit,
-        Err(why) => Decision::NoCount(why),
+    let key = if tool.eq_ignore_ascii_case("NotebookEdit") { "notebook_path" } else { "file_path" };
+    let Some(path) = input.and_then(|i| i.get(key)).and_then(Value::as_str) else { return Decision::Permit };
+    let absolute = |p: &str| match (Path::new(p).is_absolute(), cwd) {
+        (true, _) => Some(PathBuf::from(p)),
+        (false, Some(cwd)) if Path::new(cwd).is_absolute() && !p.is_empty() => Some(Path::new(cwd).join(p)),
+        _ => None,
+    };
+    let own_target = [path, path.trim()].into_iter().filter_map(absolute).any(|t| own_data_outside_run(&t, own));
+    if own_target {
+        Decision::NoCount(OWN_DATA.into())
+    } else {
+        Decision::Permit
     }
 }
 
@@ -784,6 +844,31 @@ fn decide_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn followed_applies_links_to_nothing_parent_components_and_stops_at_a_loop() {
+        use std::os::unix::fs::symlink;
+        let t = tempfile::TempDir::new().unwrap();
+        let root = std::fs::canonicalize(t.path()).unwrap();
+        std::fs::create_dir(root.join("own")).unwrap();
+        // A relative link, a link to a folder that does not exist, and `..` after a link.
+        symlink("own", root.join("rel")).unwrap();
+        symlink(root.join("own").join("new"), root.join("dangling")).unwrap();
+        assert_eq!(followed(&root.join("rel").join("x")), Some(root.join("own").join("x")));
+        assert_eq!(followed(&root.join("dangling").join("x")), Some(root.join("own").join("new").join("x")));
+        assert_eq!(followed(&root.join("rel").join("..").join("rel").join("y")), Some(root.join("own").join("y")));
+        assert_eq!(followed(&root.join("none").join("..").join("own")), Some(root.join("own")));
+        assert_eq!(followed(Path::new("relative")), None);
+        symlink(root.join("b"), root.join("a")).unwrap();
+        symlink(root.join("a"), root.join("b")).unwrap();
+        assert_eq!(followed(&root.join("a")), None);
+        // The own-data test outside a run: through the dangling link into `own`, and not for a sibling of `own`.
+        let own = [root.join("own")];
+        assert!(own_data_outside_run(&root.join("dangling").join("x"), &own));
+        assert!(!own_data_outside_run(&root.join("own").join("..").join("other"), &own));
+        assert!(!own_data_outside_run(&root.join("a"), &own));
+    }
 
     fn far() -> Instant {
         Instant::now() + Duration::from_secs(3600)
