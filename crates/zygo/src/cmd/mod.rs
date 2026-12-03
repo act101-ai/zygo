@@ -548,7 +548,7 @@ pub fn approval_callback(
     paths: Paths,
     io: impl FnOnce() -> plugins::AnswerIo,
 ) -> Option<zygo_launch::ApprovalCallback> {
-    interactive_launch(spec, args, env, tty).then(|| plugins::launch_callback(paths, io()))
+    interactive_launch(spec, args, env, tty).then(|| client::launch_callback(paths, io()))
 }
 
 /// The update check before an agent launch (auto-update design), with the process's own environment, binary and

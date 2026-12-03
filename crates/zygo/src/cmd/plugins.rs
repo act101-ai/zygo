@@ -1,13 +1,11 @@
 //! `zygo plugins sync|enable|disable|approve` (spec §15.2, §15.3, §15.7, §17, §17.1).
 
 use std::io::{BufRead, Read, Write};
-use std::sync::{mpsc, Mutex};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
-use zygo_core::paths::Paths;
-use zygo_launch::ApprovalCallback;
 use zygo_plugins::approve::{approve_in, approve_source_in};
 use zygo_plugins::select::{list, selection, set_enabled, PluginId, Selection};
 use zygo_plugins::snapshot::{approval_of, delivered_in, source_approvable, Approval};
@@ -166,7 +164,7 @@ fn inspected(ctx: &VerbCtx, id: &PluginId) -> anyhow::Result<Option<(StoredEntry
 }
 
 /// What `approve_one` did.
-enum Asked {
+pub(crate) enum Asked {
     /// The plugin has no code.
     NoCode,
     /// The plugin is approved (a version or a source approval).
@@ -184,7 +182,7 @@ enum Asked {
 /// built-in `act101` gets a source approval (gate rules (a) and (b)); `--yes` and an answer with no terminal give a
 /// version approval. `stop`: a stop signal recorded with the answer writes nothing.
 #[allow(clippy::too_many_arguments)]
-fn approve_one(
+pub(crate) fn approve_one(
     ctx: &VerbCtx,
     sel: &Selection,
     id: &PluginId,
@@ -296,16 +294,16 @@ pub struct AnswerIo {
 
 impl AnswerIo {
     /// The process's terminal: the answer from stdin, read so that a stop signal ends the read (PS§10 item 7), the
-    /// prompt to stderr, the stop record of the launcher.
-    pub fn terminal() -> AnswerIo {
+    /// prompt to stderr, the stop test `stop` (the launcher's stop record: `client::terminal_answer`).
+    pub(crate) fn terminal_with(stop: fn() -> bool) -> AnswerIo {
         let stdin_line = || -> LineSource {
             Box::new(|| {
                 let mut line = String::new();
                 std::io::stdin().read_line(&mut line).map(|_| line)
             })
         };
-        let stdin = StopAwareStdin::new(Box::new(stdin_line), Box::new(zygo_launch::stop_recorded));
-        AnswerIo { input: Box::new(std::io::BufReader::new(stdin)), prompt: Box::new(std::io::stderr()), stop: Box::new(zygo_launch::stop_recorded) }
+        let stdin = StopAwareStdin::new(Box::new(stdin_line), Box::new(stop));
+        AnswerIo { input: Box::new(std::io::BufReader::new(stdin)), prompt: Box::new(std::io::stderr()), stop: Box::new(stop) }
     }
 }
 
@@ -369,33 +367,6 @@ impl Read for StopAwareStdin {
         self.pos += n;
         Ok(n)
     }
-}
-
-/// PS§6.11, PS-D20 (f): the approval callback of an interactive launch. For each id in order: the question of
-/// `approve_one` at a terminal; "yes" gives the result line, any other answer gives no line (the gate prints its
-/// line), a failure gives one line `zygo: <error>`. A stop signal ends the questions.
-pub fn launch_callback(paths: Paths, io: AnswerIo) -> ApprovalCallback {
-    let io = Mutex::new(io);
-    Box::new(move |ids: &[PluginId], sel: &Selection| {
-        let mut g = io.lock().unwrap_or_else(|e| e.into_inner());
-        let AnswerIo { input, prompt, stop } = &mut *g;
-        let ctx = VerbCtx { slash: false, save: false, session_dir: None, paths: paths.clone() };
-        let mut lines = vec![];
-        for id in ids {
-            if stop() {
-                break;
-            }
-            match approve_one(&ctx, sel, id, false, true, input.as_mut(), prompt.as_mut(), &**stop) {
-                Ok(Asked::Approved(l)) => lines.push(l),
-                Ok(_) => {}
-                Err(e) => lines.push(format!("zygo: {}", zygo_core::esc(&e.to_string()))),
-            }
-            if stop() {
-                break;
-            }
-        }
-        lines
-    })
 }
 
 #[cfg(test)]
@@ -1235,7 +1206,7 @@ mod tests {
             prompt: Box::new(std::io::sink()),
             stop: Box::new(move || s.load(Ordering::SeqCst)),
         };
-        let ask = launch_callback(c.paths.clone(), io);
+        let ask = super::super::client::launch_callback(c.paths.clone(), io);
         let id = PluginId { marketplace: "act101".into(), plugin: "structured-dialog".into() };
         let lines = ask(&[id], &selection(&cfg, None));
         assert!(lines.is_empty(), "{lines:?}");

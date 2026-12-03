@@ -1,16 +1,19 @@
 //! The CLI shims (K§6.1.1): one module per client, and the shim table that reaches a shim from a saved member launch.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use zygo_core::paths::Paths;
 use zygo_core::{Agent, ClientSpec};
 use zygo_launch::env::Env;
-use zygo_launch::LaunchOpts;
+use zygo_launch::{ApprovalCallback, LaunchOpts};
+use zygo_plugins::select::{PluginId, Selection};
 use zygo_workspace::state::MemberRecord;
 
 use super::approval_callback;
-use super::plugins::AnswerIo;
+use super::plugins::{approve_one, AnswerIo, Asked};
 use super::update::PromptIo;
+use super::verbs::VerbCtx;
 
 pub mod claude_code;
 pub mod opencode;
@@ -44,8 +47,40 @@ pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
 /// process's terminal.
 pub(crate) fn connect_approval(spec: &ClientSpec, opts: &mut LaunchOpts, term: &dyn PromptIo) {
     let env = |k: &str| opts.env.get(k).map(Into::into);
-    let approve = approval_callback(spec, &opts.args, &env, term.is_tty(), opts.paths.clone(), AnswerIo::terminal);
+    let approve = approval_callback(spec, &opts.args, &env, term.is_tty(), opts.paths.clone(), terminal_answer);
     opts.approve = approve;
+}
+
+/// The streams of the approval question at the process's terminal, with the stop record of the launcher.
+pub fn terminal_answer() -> AnswerIo {
+    AnswerIo::terminal_with(zygo_launch::stop_recorded)
+}
+
+/// PS§6.11, PS-D20 (f): the approval callback of an interactive launch. For each id in order: the question of
+/// `approve_one` at a terminal; "yes" gives the result line, any other answer gives no line (the gate prints its
+/// line), a failure gives one line `zygo: <error>`. A stop signal ends the questions.
+pub fn launch_callback(paths: Paths, io: AnswerIo) -> ApprovalCallback {
+    let io = Mutex::new(io);
+    Box::new(move |ids: &[PluginId], sel: &Selection| {
+        let mut g = io.lock().unwrap_or_else(|e| e.into_inner());
+        let AnswerIo { input, prompt, stop } = &mut *g;
+        let ctx = VerbCtx { slash: false, save: false, session_dir: None, paths: paths.clone() };
+        let mut lines = vec![];
+        for id in ids {
+            if stop() {
+                break;
+            }
+            match approve_one(&ctx, sel, id, false, true, input.as_mut(), prompt.as_mut(), &**stop) {
+                Ok(Asked::Approved(l)) => lines.push(l),
+                Ok(_) => {}
+                Err(e) => lines.push(format!("zygo: {}", zygo_core::esc(&e.to_string()))),
+            }
+            if stop() {
+                break;
+            }
+        }
+        lines
+    })
 }
 
 /// K§6.2.7: a client is listed by `zygo --help` and `zygo doctor` only when its descriptor is supported.

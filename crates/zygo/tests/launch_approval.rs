@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
-use zygo::cmd::plugins::{launch_callback, run_term, AnswerIo};
+use zygo::cmd::client::launch_callback;
+use zygo::cmd::plugins::{run_term, AnswerIo};
 use zygo::cmd::verbs::VerbCtx;
 use zygo::cmd::{approval_callback, interactive_launch};
 use zygo_config::{load_with_builtin, LoadContext};
