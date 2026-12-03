@@ -168,10 +168,11 @@ const CHECK_EVERY: u64 = 24 * 60 * 60;
 const CHECK_LIMIT: Duration = Duration::from_secs(2);
 
 /// The lock wait of the write after the GET, when the check has used `elapsed` of [`CHECK_LIMIT`]: the time left,
-/// at most [`zygo_core::update_state::LOCK_WAIT`]. `None`: no time is left, so no write.
+/// at most [`zygo_core::update_state::LOCK_WAIT`]. When no time is left, a zero wait: one lock attempt, so that a
+/// stalled check still counts as the check of these 24 h.
 fn write_wait(elapsed: Duration) -> Option<Duration> {
     let left = CHECK_LIMIT.saturating_sub(elapsed);
-    (!left.is_zero()).then(|| left.min(zygo_core::update_state::LOCK_WAIT))
+    Some(left.min(zygo_core::update_state::LOCK_WAIT))
 }
 
 /// The number of live sessions under `sessions_dir` ([`zygo_core::session_dir::live`]).
@@ -473,7 +474,7 @@ mod tests {
         assert_eq!(write_wait(ms(1500)), Some(zygo_core::update_state::LOCK_WAIT));
         assert_eq!(write_wait(ms(1800)), Some(ms(200)));
         assert_eq!(write_wait(ms(1999)), Some(ms(1)));
-        assert_eq!(write_wait(CHECK_LIMIT), None);
-        assert_eq!(write_wait(ms(3000)), None);
+        assert_eq!(write_wait(CHECK_LIMIT), Some(Duration::ZERO));
+        assert_eq!(write_wait(ms(3000)), Some(Duration::ZERO));
     }
 }
