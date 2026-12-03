@@ -662,7 +662,7 @@ fn h14_22_stdin_is_bounded_and_never_breaks_the_hud() {
 
     // Outside passthrough (op13 has passthrough false) the stdin `model` is a role name: the served model shows (AU10).
     let (_, row) = run(json!({ "effort": "high", "cwd": cwd, "model": { "id": "role-lead", "display_name": "Lead" } }).to_string().into_bytes());
-    assert!(row.contains(&format!("{CPU} opus-4.7")) &&!row.contains("role-lead") && !row.contains("Lead"), "{row}");
+    assert!(row.contains(&format!("{CPU} opus-4.7")) && !row.contains("role-lead") && !row.contains("Lead"), "{row}");
 
     // A stdin string that the HUD uses prints escaped.
     let (d, row) = run(json!({ "effort": "\x1b]0;x\x07\u{202e}", "cwd": cwd }).to_string().into_bytes());
