@@ -277,7 +277,6 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| SL-17 | OpenCode: the lead check for `plan_status` in the V2 plugin; the report in `zygo status` | SL-16, OC-10 | DONE | implementation | P5-9; kept e87001fe; Acceptance target-level C1-C8 and review round 1 passed (D77 h) |
 | SL-7 | Verb `zygo statusline`: five forms, `reset`, `--save`, the print form; the layers | OC-10, SL-6 | DONE | implementation | P5-5; kept 346de666; Acceptance target-level C1-C10 and review round 1 passed (D78) |
 | SL-14 | Line 2 content and width: nine plan segments, `LINE_2`, the sentence and its age, four golden files | FM-25, SL-10 | DONE | judgment | P5-8; kept 4a2576ce; Acceptance target-level C1-C4 and review round 1 passed (D80 u) |
 | UP-7 | Client update facts, the flag `[update.clients.<id>] announce`, the release sources, the client check | UP-6, SL-6 | DONE | judgment | P5-32; kept 5c508e43; Acceptance target-level C1-C6 and review round 1 passed (D81 h) |
@@ -302,7 +301,7 @@ Feature modules (prefix FM); spec: `docs/specs/2026-12-01-feature-modules-design
 | FM-32 | Base-spec text follows the code: each change of FM§12 | FM-18, FM-22, FM-31, HC-13 | DONE | mechanical | P5-10 to P5-14, P5-16 to P5-24, P5-26, P5-28, P5-30; kept 5cb67f88; Acceptance scripts/accept/FM-32.sh exit 0 (rows, premises, forbidden_content 6, conformance 143); RP1, RP2 fail as planned |
 | PS-4 | Approval at a launch and the source approval: an interactive launch asks and writes the record of `zygo plugins approve`; the field `source` of the approval row for `act101:structured-dialog` (its later versions from the same source need no new answer); the gate, `zygo plugins list`, `zygo doctor`; base-spec §15.3, §15.7, item 40c; `docs/install.md` (D22) | FM-32 | DONE | judgment | P5-45; kept 300a9e5e; Acceptance PS-4.sh docs ok; node targets pass (C1-C15); RP1-RP8, RP-M1, RP-M2 fail as planned; S11 Ctrl-C gives 130, no row; package-wide part at graph completion (D97) |
 | OC-12 | The OpenCode subcommand walk reads the word after an unknown or non-root flag as OpenCode 2.4.3 does (OC-11 P7), so the V§6.1.3 refusal holds for `--pure service`, `-x pair`, `--format service` and `-m service` | OC-11, PS-4 | DONE | judgment | P5-34 to P5-38; D98 (1); kept d26e654b; Acceptance OC-12.sh ok (27 tests in 5 targets); RP1-RP4, RP-L1 fail as planned; review round 1 filter walk fix |
-| SL-19 | Merge PR #391 (HUD OP15: icon and color in place of a fixed label; no tmux state segment for a direct member) from `origin/phase-5-implementation` into `phase-5`, on the status line of the SL nodes | FM-32, PS-4 | IN-PROGRESS | judgment | D98 (2); .worktrees/phase5/SL-19; phase-5--SL-19 |
+| SL-19 | Merge PR #391 (HUD OP15: icon and color in place of a fixed label; no tmux state segment for a direct member) from `origin/phase-5-implementation` into `phase-5`, on the status line of the SL nodes | FM-32, PS-4 | DONE | judgment | D98 (2); kept b22dbad1; Acceptance SL-19.sh exit 0 (11bb38ae ancestor; 7 targets); RP1-RP9 fail as planned; review round 1 text fixes |
 
 ## Log
 
