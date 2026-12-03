@@ -1,0 +1,11 @@
+# Decisions
+
+The decisions of the Phase 6 work graph (`docs/work/phase6/graph.md`). The decisions of the auth providers design are in `docs/work/auth-providers/decisions.md`; this file cites them as A-D<n> and does not repeat them.
+
+| ID | Date | Decision | By | Reason | State |
+|----|------|----------|----|--------|-------|
+| D1 | 2026-12-03 | The design and the graph as pushed. | author | — | proposed |
+| D2 | 2026-12-03 | Serve refusal (A§5.9): `zygo serve` (start and reload) and `zygo config check` on a config with a `[serve]` token refuse a subscription provider, a route to one or a pin to one that a config file names. The built-in `claude` and `codex` entries and their built-in routes are not an error; a server does not load them. A server refuses a session request in login mode with 403 `zygo_subscription_local_only` (AP-12). | author | The built-in catalog holds `claude` and `codex` (A§5.2), so the literal rule refuses every server. | proposed |
+| D3 | 2026-12-03 | The operator's `~/.config/zygo/config.toml` is not changed by a node or by the pull request. AP-17 writes a converted copy, checks it with the new binary (`zygo config check`), and records the path; the operator puts it in place when the operator installs the release. | author | The file is outside the repository, and the installed zygo that runs the work sessions reads it in the old form (A§5.2, A§9). | proposed |
+| D4 | 2026-12-03 | The live premises PA1, PA2, PA3 and PA5 run on the operator's logins that exist (`~/.codex`, the Claude Code login), in AP-1, AP-2 and AP-17 only. No node runs `codex login`. With no login, the node is BLOCKED and the operator logs in. | author | A§7 says "Live runs on the operator's accounts"; K-C5 forbids the operator's ChatGPT login in tests and any `codex login` step. A§7 is later and applies to the premises only. | proposed |
+| D5 | 2026-12-03 | A loadout pane key `passthrough` is a `config check` error that names the pin form (no compatibility, as A-D19). A saved workspace state with `passthrough = true` is read without error, the value is not used and not written again; a restored member gets its mode from the config, and a pool member from `pool` (AP-9). | author | A§5.8 removes the key and the saved value and does not say what an old file does. | proposed |

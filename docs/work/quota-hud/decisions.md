@@ -1,0 +1,18 @@
+# Decisions
+
+The decisions of the quota HUD program (P6-6). The design is `docs/specs/2026-12-03-quota-hud-design.md` (Q§n). The frame is the Phase 6 design `docs/specs/2026-12-03-phase-6-design.md` (P6§7, P6-D7).
+
+| ID | Date | Decision | By | Reason | State |
+|----|------|----------|----|--------|-------|
+| D1 | 2026-12-03 | The design as written. | author | — | proposed |
+| D2 | 2026-12-03 | The quota bar drains: a full bar is a fresh quota, and the filled cells show what is left (P6§7 as written). It has its own color rule, not the context bar's (Q§5.4). | operator | — | approved 2026-12-03 "A" (to "Which direction does the bar move: A, it drains, or B, it fills like the context bar?") |
+| D3 | 2026-12-03 | Three color levels by quota left, at the context bar's points: green above 40% left, yellow from 40% to 15%, red below 15%. New HUD color slots `quota.low`, `quota.mid`, `quota.high`, overridable in config (Q§5.4). | operator | The gauge warns before a long run. | approved 2026-12-03 "A" (to "The bar's colors: A, three levels at the context bar's points, or B, one color?") |
+| D4 | 2026-12-03 | The gauge sits on line 1 in a new default group right after the context group `ctx`, `bar`, `threshold` (Q§5.2). | author | The two gauges of what is used are read together. | proposed |
+| D5 | 2026-12-03 | Two segments: `quota` and `quota.reset`, coupled as `bar` with `ctx`. Drop order: `quota.reset` rank 1, before `update`; `quota` after `spend` and before `profile` (Q§5.1, Q§5.2, Q§5.6). | author | The fit removes whole segments only, so the countdown must be its own segment to go first (P6§7). The gauge outranks the token, cache and spend detail. | proposed |
+| D6 | 2026-12-03 | The bar has 5 cells and the icon set's filled and empty glyphs, not the 10 cells of the P6§7 drawing (Q§5.4). | author | The context bar has 5 cells; line 1 is short of width in a split pane. | proposed |
+| D7 | 2026-12-03 | The countdown uses the HUD run-time form: `· resets in 2d04h`, not `2d 4h` (Q§5.5). | author | One duration form on the HUD. | proposed |
+| D8 | 2026-12-03 | L = round_half_up(100 − U); filled cells round half up, at least 1 when L > 0; the level comes from L. Empty cells, the `7d` label and the `<L>% left` text have fixed styles; `quota.reset` has the slot `quota.reset`, default `dim` (Q§5.1, Q§5.4). | author | Integer math on the shown number keeps the text, the bar and the color in step. | proposed |
+| D9 | 2026-12-03 | Login mode comes from the status line data that AP-11 adds; no status data gives no gauge. The payload is read at each run and never cached; stale status data does not dim the gauge (Q§5.3). | author | H AU4 keeps the payload out of the cache; the gauge data is not proxy data. | proposed |
+| D10 | 2026-12-03 | U is valid as a finite JSON number from 0 to 100; R is valid as a JSON integer of Unix seconds after `now`. An invalid U hides the gauge; an invalid or expired R hides only `quota.reset` (Q§5.3). | author | P6§7: an absent or invalid percentage hides the segment; an absent or expired reset still permits the bar. | proposed |
+| D11 | 2026-12-03 | Conformance criterion A-9.12: Claude Code met; OpenCode and the Antigravity assessment not-met (Q§5.8). | author | Phase 6 grades each new client-visible capability against the supported clients (P6§1). | proposed |
+| D12 | 2026-12-03 | Premise PQ1: Claude Code in login mode through the zygo proxy sends `rate_limits.seven_day` in the payload; record a signed-in fixture (Q§7). | author | P6§7 asks for a signed-in fixture; the proxy must pass the rate-limit headers. | proposed |
