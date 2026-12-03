@@ -81,7 +81,7 @@ jobs:
       - name: Release repository matches the binary
         shell: bash
         run: |
-          grep -q "RELEASE_REPO: &str = \"${{ github.repository }}\"" crates/zygo/src/cmd/update.rs
+          grep -q "RELEASE_REPO: &str = \"${{ github.repository }}\"" crates/zygo-launch/src/update_check.rs
       - name: Build
         shell: bash
         run: cargo build --release --locked -p zygo --target ${{ matrix.target }}

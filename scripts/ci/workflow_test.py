@@ -427,6 +427,13 @@ class Release(unittest.TestCase):
         self.assertTrue(job(self.text, "build").startswith("  build:\n    needs: ci\n    strategy:\n"))
         self.assertNotIn("\n    if:", job(self.text, "build"))
 
+    def test_release_repository_check_finds_the_constant(self):
+        # The step reads the source file that holds RELEASE_REPO; a move of the constant must move the step (v0.5.1).
+        run = script(step(job(self.text, "build"), "Release repository matches the binary"))
+        run = run.replace("${{ github.repository }}", "act101-ai/zygo")
+        root = os.path.join(WORKFLOWS, "..", "..")
+        self.assertEqual(subprocess.run(["bash", "-c", run], cwd=root).returncode, 0, run)
+
     def test_no_other_job_changed(self):
         publish = job(self.text, "publish")
         self.assertIn("    needs: build\n", publish)
