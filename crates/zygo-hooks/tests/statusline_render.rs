@@ -37,25 +37,27 @@ const TREE: &str = "\u{f0645}";
 const CPU: &str = "\u{f4bc}";
 const PROFILE: &str = "\u{f0626}";
 const DB: &str = "\u{f01bc}";
+const CTX: &str = "\u{f035b}";
+const TMUX: &str = "\u{ebc8}";
 
 /// The compact `printf` of H§6.3 without its final `\n`.
 fn op13_compact() -> String {
     format!(
-        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  ctx 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[2m↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
+        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[2m↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
     )
 }
 
 /// H§6.4 example 1: compact, threshold 600k, main worktree.
 fn example_1() -> String {
     format!(
-        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  ctx 196k/\x1b[2m1m\x1b[0m \x1b[32m▰▰\x1b[2m▱▱▱\x1b[0m \x1b[2m⇣600k  ↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
+        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰▰\x1b[2m▱▱▱\x1b[0m \x1b[2m⇣600k  ↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
     )
 }
 
 /// H§6.4 example 3: compact, OP13 data, status data 100 s old.
 fn example_3() -> String {
     format!(
-        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2mctx 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  stale\x1b[0m"
+        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2m{CTX} 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  stale\x1b[0m"
     )
 }
 
@@ -435,42 +437,42 @@ fn h14_04_emission_examples_1_and_3_are_golden() {
 fn h14_08_ctx_numbers_bar_and_threshold_mark() {
     // Model window 1,000,000, used 196,000, no threshold.
     let none = compact_text(&op13());
-    assert!(none.contains("ctx 196k/1m ▰▱▱▱▱") && !none.contains('⇣'), "{none}");
+    assert!(none.contains(&format!("{CTX} 196k/1m ▰▱▱▱▱")) && !none.contains('⇣'), "{none}");
     // A threshold below the window.
     let set = with(|s| (s.threshold, s.effective_window) = (Some(600_000), Some(600_000)));
-    assert!(compact_text(&set).contains("ctx 196k/1m ▰▰▱▱▱ ⇣600k  "), "{}", compact_text(&set));
+    assert!(compact_text(&set).contains(&format!("{CTX} 196k/1m ▰▰▱▱▱ ⇣600k  ")), "{}", compact_text(&set));
     // Override `off`.
     let off = with(|s| s.compact = Some(WindowArg::Off));
-    assert!(compact_text(&off).contains("ctx 196k/1m ▰▱▱▱▱ ⇣off  "), "{}", compact_text(&off));
+    assert!(compact_text(&off).contains(&format!("{CTX} 196k/1m ▰▱▱▱▱ ⇣off  ")), "{}", compact_text(&off));
     // A threshold that is not below the window.
     let at = with(|s| (s.threshold, s.effective_window) = (Some(1_000_000), Some(1_000_000)));
-    assert!(!compact_text(&at).contains('⇣') && compact_text(&at).contains("ctx 196k/1m ▰▱▱▱▱"));
+    assert!(!compact_text(&at).contains('⇣') && compact_text(&at).contains(&format!("{CTX} 196k/1m ▰▱▱▱▱")));
     // H§6.6, FIX-15: ctx numbers in the `b` range.
     let big = with(|s| {
         (s.context_window, s.effective_window, s.threshold, s.used_context) = (Some(2_000_000_000), Some(2_000_000_000), None, Some(1_250_000_000));
     });
-    assert!(compact_text(&big).contains("ctx 1.2b/2b "), "{}", compact_text(&big));
+    assert!(compact_text(&big).contains(&format!("{CTX} 1.2b/2b ")), "{}", compact_text(&big));
 
     // Safety only: window 200,000, `effective_window` 180,000, no `threshold`, used 90,000 → no mark, fraction 0.5.
     let safety = with(|s| {
         (s.context_window, s.effective_window, s.threshold, s.used_context) = (Some(200_000), Some(180_000), None, Some(90_000));
     });
-    assert!(compact_text(&safety).contains("ctx 90k/200k ▰▰▰▱▱"), "{}", compact_text(&safety));
+    assert!(compact_text(&safety).contains(&format!("{CTX} 90k/200k ▰▰▰▱▱")), "{}", compact_text(&safety));
     assert!(!compact_text(&safety).contains('⇣'));
 
-    // Model window unknown: `ctx 196k/-`, no bar, no percent, no numeric mark.
+    // Model window unknown: `󰍛 196k/-`, no bar, no percent, no numeric mark.
     let unknown = with(|s| (s.context_window, s.effective_window, s.threshold) = (None, None, Some(600_000)));
-    assert!(compact_text(&unknown).contains("ctx 196k/-  ↑1.2m"), "{}", compact_text(&unknown));
+    assert!(compact_text(&unknown).contains(&format!("{CTX} 196k/-  ↑1.2m")), "{}", compact_text(&unknown));
     let out = compact_text(&unknown);
     assert!(!out.contains('▰') && !out.contains('▱') && !out.contains('⇣') && !out.contains("20%"), "{out}");
     // Window unknown with `compact = off`.
     let unknown_off = with(|s| (s.context_window, s.effective_window, s.compact) = (None, None, Some(WindowArg::Off)));
-    assert!(compact_text(&unknown_off).contains("ctx 196k/- ⇣off  "), "{}", compact_text(&unknown_off));
+    assert!(compact_text(&unknown_off).contains(&format!("{CTX} 196k/- ⇣off  ")), "{}", compact_text(&unknown_off));
 
-    // `used_context` unknown: `ctx -/1m`, no bar, no percent.
+    // `used_context` unknown: `󰍛 -/1m`, no bar, no percent.
     let unused = with(|s| s.used_context = None);
     let out = compact_text(&unused);
-    assert!(out.contains("ctx -/1m  "), "{out}");
+    assert!(out.contains(&format!("{CTX} -/1m  ")), "{out}");
     assert!(!out.contains('▰') && !out.contains('▱'), "{out}");
     // Window known: the line never holds `/-`.
     for d in [op13(), set, off, at, safety, unused] {
@@ -479,20 +481,20 @@ fn h14_08_ctx_numbers_bar_and_threshold_mark() {
 
     // Soft 190,000 with safety 180,000 on a 200,000 window: the status has `threshold` 180,000.
     let clamped = with(|s| (s.context_window, s.effective_window, s.threshold) = (Some(200_000), Some(180_000), Some(180_000)));
-    assert!(compact_text(&clamped).contains("ctx 196k/200k ▰▰▰▰▰ ⇣180k  "), "{}", compact_text(&clamped));
+    assert!(compact_text(&clamped).contains(&format!("{CTX} 196k/200k ▰▰▰▰▰ ⇣180k  ")), "{}", compact_text(&clamped));
 
     // `[1m]` on a 200k model: `context_window` 200,000, `effective_window` 180,000, used 150,000 → 150/180.
     let one_m = with(|s| {
         (s.context_window, s.effective_window, s.threshold, s.used_context) = (Some(200_000), Some(180_000), None, Some(150_000));
     });
-    assert!(compact_text(&one_m).contains("ctx 150k/200k ▰▰▰▰▱  "), "{}", compact_text(&one_m));
+    assert!(compact_text(&one_m).contains(&format!("{CTX} 150k/200k ▰▰▰▰▱  ")), "{}", compact_text(&one_m));
     assert!(render(&one_m, &nerd()).contains("\x1b[33m▰▰▰▰\x1b[2m▱\x1b[0m"));
 
     // The window number is dim; `used/` has the terminal default (H§6.4).
-    assert!(render(&op13(), &nerd()).contains("\x1b[0m  ctx 196k/\x1b[2m1m\x1b[0m "));
+    assert!(render(&op13(), &nerd()).contains(&format!("\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m ")));
     // The plain set marks the threshold with U+25BC.
     let plain = render(&threshold_case(), &renv(IconSet::Plain, ColorMode::Off, 200));
-    assert!(plain.contains("ctx 196k/1m ■■□□□ ▼600k  "), "{plain}");
+    assert!(plain.contains("◔ 196k/1m ■■□□□ ▼600k  "), "{plain}");
 }
 
 // ---- H§14 #9: bar ----
@@ -510,17 +512,17 @@ fn h14_09_bar_colors_and_fill() {
     assert!(compact_text(&op13()).contains(" ▰▱▱▱▱  "));
     assert!(render(&op13(), &nerd()).contains("\x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m"));
     // One token: one cell.
-    assert!(compact_text(&used(1)).contains("ctx 1/1m ▰▱▱▱▱  "), "{}", compact_text(&used(1)));
+    assert!(compact_text(&used(1)).contains(&format!("{CTX} 1/1m ▰▱▱▱▱  ")), "{}", compact_text(&used(1)));
     // No token: no filled cell; the empty cells are dim with the default foreground.
     // The window number, the cells and the tokens are then one dim run (gap absorption).
-    assert!(render(&used(0), &nerd()).contains("ctx 0/\x1b[2m1m ▱▱▱▱▱  ↑1.2m ↓48k\x1b[0m  "), "{:?}", render(&used(0), &nerd()));
+    assert!(render(&used(0), &nerd()).contains(&format!("{CTX} 0/\x1b[2m1m ▱▱▱▱▱  ↑1.2m ↓48k\x1b[0m  ")), "{:?}", render(&used(0), &nerd()));
     // Used above the threshold: every cell, red.
     let over = with(|s| (s.threshold, s.effective_window, s.used_context) = (Some(600_000), Some(600_000), Some(700_000)));
     assert!(compact_text(&over).contains(" ▰▰▰▰▰ ⇣600k"), "{}", compact_text(&over));
     assert!(render(&over, &nerd()).contains("\x1b[31m▰▰▰▰▰\x1b[0m \x1b[2m⇣600k"), "{:?}", render(&over, &nerd()));
     // AU17: threshold 600k and used 300k is a fraction of 0.5, not 0.3.
     let half = with(|s| (s.threshold, s.effective_window, s.used_context) = (Some(600_000), Some(600_000), Some(300_000)));
-    assert!(compact_text(&half).contains("ctx 300k/1m ▰▰▰▱▱ ⇣600k"), "{}", compact_text(&half));
+    assert!(compact_text(&half).contains(&format!("{CTX} 300k/1m ▰▰▰▱▱ ⇣600k")), "{}", compact_text(&half));
     // The plain set draws the bar with U+25A0 and U+25A1.
     assert!(render(&op13(), &renv(IconSet::Plain, ColorMode::Off, 200)).contains(" ■□□□□  "));
 }
@@ -565,7 +567,7 @@ fn h14_20_compact_drops_segments_in_order_and_width_sources() {
     let head = format!("▌▌▌ {LOGO}");
     let (work, tree) = (format!(" {BRANCH} main"), format!(" {TREE} hud-work"));
     let (model, profile) = (format!("{CPU} opus-4.7"), format!("{PROFILE} fast"));
-    let (ctx, bar, mark, tokens, spend) = ("ctx 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
+    let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
     let (cache, trimmed) = (format!("{DB} 92%"), "✂ 23k");
     // One step per segment, in the H§6.7 order.
     let steps = [
@@ -590,11 +592,11 @@ fn h14_20_compact_drops_segments_in_order_and_width_sources() {
     };
     // The row for the fit width w.
     let at = |w: usize| cols(w + usize::from(STATUS_INDENT + STATUS_RIGHT_GAP));
-    assert_eq!(cells(&steps[0].1), 115);
+    assert_eq!(cells(&steps[0].1), 114);
     assert_eq!(cols(200), steps[0].1);
-    // PH4: the status area is 4 cells narrower than the terminal: the 115-cell row needs `COLUMNS` 119.
-    assert_eq!(cols(119), steps[0].1);
-    assert_eq!(cols(118), steps[1].1);
+    // PH4: the status area is 4 cells narrower than the terminal: the 114-cell row needs `COLUMNS` 118.
+    assert_eq!(cols(118), steps[0].1);
+    assert_eq!(cols(117), steps[1].1);
     for pair in steps.windows(2) {
         let (before, (name, after)) = (&pair[0].1, &pair[1]);
         // The row before this step still fits at its own width; one cell less drops exactly this segment.
@@ -613,11 +615,11 @@ fn h14_20_compact_drops_segments_in_order_and_width_sources() {
     for columns in [200, 115, 100, 80, 60, 40, 30, 20] {
         let env = env_of(&v, &[("COLUMNS", columns.to_string().as_str())]);
         let out = strip(&render(&draining, &renv_from(&env)));
-        assert!(out.starts_with(&format!("{head} ws draining")), "{columns}: {out}");
+        assert!(out.starts_with(&format!("{head} {TMUX} draining")), "{columns}: {out}");
         assert!(cols(columns).starts_with(&head), "{columns}");
     }
     let env = env_of(&v, &[("COLUMNS", "20")]);
-    assert_eq!(strip(&render(&draining, &renv_from(&env))), format!("{head} ws draining"));
+    assert_eq!(strip(&render(&draining, &renv_from(&env))), format!("{head} {TMUX} draining"));
     // `offline` is never removed.
     let offline = HudData { status: None, outcome: Outcome::Offline, ..data(&v) };
     assert_eq!(strip(&render(&offline, &renv(IconSet::Nerd, ColorMode::Ansi256, 20))), format!("{head}  offline"));
@@ -761,7 +763,8 @@ fn the_glyph_table_names_each_icon_of_a_set() {
         ("stripe", "▌", "▌"),
         ("logo", LOGO, "zygo"),
         ("reflection", REFLECTION, ""),
-        ("mail", "\u{2709}", "mail"),
+        ("tmux", TMUX, "▣"),
+        ("mail", "\u{2709}", "✉"),
         ("branch", BRANCH, ""),
         ("github", "\u{f408}", ""),
         ("work-graph", "◆", "♦"),
@@ -771,18 +774,19 @@ fn the_glyph_table_names_each_icon_of_a_set() {
         ("behind", "↓", "↓"),
         ("model", CPU, ""),
         ("profile", PROFILE, "≡"),
+        ("ctx", CTX, "◔"),
         ("bar-filled", "▰", "■"),
         ("bar-empty", "▱", "□"),
         ("threshold", "⇣", "▼"),
         ("notional", "≈", "≈"),
-        ("cache", DB, "cache"),
-        ("trimmed", "✂", "trim"),
-        ("clock", CLOCK, "run"),
+        ("cache", DB, "↺"),
+        ("trimmed", "✂", "✂"),
+        ("clock", CLOCK, "◷"),
         ("truncation", "…", "…"),
     ] {
         assert_eq!((n[name], p[name]), (nerd, plain), "{name}");
     }
-    assert_eq!(n.len(), 21);
+    assert_eq!(n.len(), 23);
 }
 
 // ---- segments ----
@@ -902,7 +906,7 @@ fn tokens_spend_cache_trimmed() {
     let notional = with(|s| (s.spend_usd, s.spend_notional) = (Some(1.84), Some(true)));
     assert!(render(&notional, &nerd()).contains("\x1b[2m↑1.2m ↓48k  ≈\x1b[0m\x1b[32m$1.84\x1b[0m  "), "{:?}", render(&notional, &nerd()));
     let plain = render(&notional, &renv(IconSet::Plain, ColorMode::Off, 200));
-    assert_eq!(plain, "zygo main ⌂ hud-work  opus-4.7 ≡ fast  ctx 196k/1m ■□□□□  ↑1.2m ↓48k  ≈$1.84  cache 92%  trim 23k");
+    assert_eq!(plain, "zygo main ⌂ hud-work  opus-4.7 ≡ fast  ◔ 196k/1m ■□□□□  ↑1.2m ↓48k  ≈$1.84  ↺ 92%  ✂ 23k");
     // A team session has no `spend_usd` yet: no spend segment.
     let team = with(|s| (s.spend_usd, s.requests_priced, s.spend_notional) = (None, None, Some(true)));
     assert!(compact_text(&team).contains(&format!("↑1.2m ↓48k  {DB} 92%")), "{}", compact_text(&team));
@@ -919,7 +923,7 @@ fn tokens_spend_cache_trimmed() {
     // Trimmed: estimated tokens = ceil(bytes ÷ 4).
     let trimmed = |bytes: Option<u64>| HudData { trimmed_bytes: bytes, ..op13() };
     assert!(compact_text(&trimmed(Some(92_160))).ends_with("  ✂ 23k"));
-    assert!(render(&trimmed(Some(92_160)), &renv(IconSet::Plain, ColorMode::Off, 200)).ends_with("  trim 23k"));
+    assert!(render(&trimmed(Some(92_160)), &renv(IconSet::Plain, ColorMode::Off, 200)).ends_with("  ✂ 23k"));
     assert!(compact_text(&trimmed(Some(5))).ends_with("  ✂ 2"));
     assert!(compact_text(&trimmed(Some(0))).ends_with("  ✂ 0"));
     assert!(compact_text(&trimmed(None)).ends_with(&format!("  {DB} 92%")));
@@ -929,7 +933,7 @@ fn tokens_spend_cache_trimmed() {
     assert!(!compact_text(&half).contains("↑1.2m"));
 }
 
-/// H§14 #18 (render part), OP1: 92,160 trimmed bytes show as `✂ 23k`, plain `trim 23k` (one text form, SL§6.1
+/// H§14 #18 (render part), OP1: 92,160 trimmed bytes show as `✂ 23k` in both sets (HUD OP15; one text form, SL§6.1
 /// rule 5). The number is `ceil(bytes ÷ BYTES_PER_TOKEN)` in the `short` form, in SGR `2`.
 #[test]
 fn h14_18_trimmed_bytes_show_as_estimated_tokens() {
@@ -937,7 +941,7 @@ fn h14_18_trimmed_bytes_show_as_estimated_tokens() {
     let plain = |d: &HudData| render(d, &renv(IconSet::Plain, ColorMode::Off, 200));
     let d = trimmed(92_160);
     assert!(compact_text(&d).ends_with("  ✂ 23k"), "{}", compact_text(&d));
-    assert!(plain(&d).ends_with("  trim 23k"), "{}", plain(&d));
+    assert!(plain(&d).ends_with("  ✂ 23k"), "{}", plain(&d));
     assert!(render(&d, &nerd()).ends_with("  ✂ 23k\x1b[0m"));
     assert_eq!(zygo_core::tokens::BYTES_PER_TOKEN, 4);
     let cases = [
@@ -957,10 +961,10 @@ fn h14_18_trimmed_bytes_show_as_estimated_tokens() {
     for (bytes, want) in cases {
         let d = trimmed(bytes);
         assert!(compact_text(&d).ends_with(&format!("  ✂ {want}")), "{bytes}: {}", compact_text(&d));
-        assert!(plain(&d).ends_with(&format!("  trim {want}")), "{bytes}: {}", plain(&d));
+        assert!(plain(&d).ends_with(&format!("  ✂ {want}")), "{bytes}: {}", plain(&d));
     }
     let none = HudData { trimmed_bytes: None, ..op13() };
-    assert!(!plain(&none).contains("trim"), "{}", plain(&none));
+    assert!(!plain(&none).contains('✂'), "{}", plain(&none));
 }
 
 #[test]
@@ -970,7 +974,7 @@ fn failure_markers_and_stale_dimming() {
     assert_eq!(render(&stale, &nerd()), example_3());
     // A profile that comes from the status is proxy-derived.
     let fallback = HudData { profile: None, ..stale.clone() };
-    assert!(render(&fallback, &nerd()).contains(&format!("\x1b[2m{CPU} opus-4.7 {PROFILE} fast  ctx 196k/1m")));
+    assert!(render(&fallback, &nerd()).contains(&format!("\x1b[2m{CPU} opus-4.7 {PROFILE} fast  {CTX} 196k/1m")));
     // A red cache share is dim too.
     let mut team = HudData { team_host: Some("h".into()), ..stale.clone() };
     status(&mut team).team_session = Some(true);
@@ -996,7 +1000,7 @@ fn failure_markers_and_stale_dimming() {
         let out = render(&d, &nerd());
         assert!(out.ends_with("  \x1b[33msuspended\x1b[0m"), "{out:?}");
         assert!(!out.contains("offline") && !out.contains("stale"), "{out:?}");
-        assert_eq!(out.contains("ctx 196k/"), d.status.is_some());
+        assert_eq!(out.contains(&format!("{CTX} 196k/")), d.status.is_some());
     }
     // Ended: the cached data is ignored.
     let ended = HudData { outcome: Outcome::Ended, stale: true, profile: None, ..op13() };
@@ -1009,7 +1013,7 @@ fn failure_markers_and_stale_dimming() {
         "used_context":412345,"effective_window":600000,"compact":600000,"cache_read_share":0.6,"expires_at":""}))
     .unwrap();
     let d = HudData { status: Some(old), trimmed_bytes: Some(92_160), ..Default::default() };
-    assert_eq!(compact_text(&d), format!("{LOGO} ENG-42  {PROFILE} p1  ctx 412k/-  {DB} 60%  ✂ 23k"));
+    assert_eq!(compact_text(&d), format!("{LOGO} ENG-42  {PROFILE} p1  {CTX} 412k/-  {DB} 60%  ✂ 23k"));
     // Nothing at all.
     assert_eq!(compact_text(&HudData::default()), format!("{LOGO}  offline"));
 }
@@ -1019,10 +1023,10 @@ fn workspace_phase() {
     let phase = |p: &str| HudData { phase: Some(p.into()), worktree: None, ..op13() };
     for (p, sgr) in [("building", "33"), ("draining", "31"), ("stopping", "1;31"), ("down", "2")] {
         let compact = render(&phase(p), &nerd());
-        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[{sgr}mws {p}\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
+        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[{sgr}m{TMUX} {p}\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
     }
     for p in ["up", "other", "", "DRAINING", "ws\x1b"] {
-        assert!(!compact_text(&phase(p)).contains("ws "), "{p}");
+        assert!(!compact_text(&phase(p)).contains(TMUX), "{p}");
         assert_eq!(compact_text(&phase(p)), compact_text(&HudData { worktree: None, ..op13() }));
     }
     // The serve mockup of H§6.3.
@@ -1044,7 +1048,9 @@ fn workspace_phase() {
     d.ahead = None;
     assert_eq!(
         compact_text(&d),
-        format!("{LOGO} ws draining {BRANCH} main  {CPU} opus-4.7 {PROFILE} fast  ctx 512k/1m ▰▰▰▰▱ ⇣600k  ↑9.8m ↓210k  ≈$21.07  {DB} 88%  ✂ 1.1m")
+        format!(
+            "{LOGO} {TMUX} draining {BRANCH} main  {CPU} opus-4.7 {PROFILE} fast  {CTX} 512k/1m ▰▰▰▰▱ ⇣600k  ↑9.8m ↓210k  ≈$21.07  {DB} 88%  ✂ 1.1m"
+        )
     );
     assert!(
         render(&d, &nerd()).contains("\x1b[31m▰▰▰▰\x1b[2m▱\x1b[0m \x1b[2m⇣600k  ↑9.8m ↓210k  ≈\x1b[0m\x1b[32m$21.07\x1b[0m"),
@@ -1113,12 +1119,12 @@ fn mailed(name: Option<&str>, unread: Option<usize>) -> HudData {
 fn member_mail_groups_and_colors() {
     let d = HudData { phase: Some("draining".into()), ..mailed(Some("ana"), Some(3)) };
     let compact = render(&d, &nerd());
-    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31mws draining\x1b[0m \x1b[1mana\x1b[0m \x1b[33m✉ 3\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[35m{CPU} opus-4.7")), "{compact:?}");
+    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31m{TMUX} draining\x1b[0m \x1b[1mana\x1b[0m \x1b[33m✉ 3\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[35m{CPU} opus-4.7")), "{compact:?}");
     let d = mailed(Some("ana"), Some(3));
     assert!(compact_text(&d).starts_with(&format!("{LOGO} ana ✉ 3 {BRANCH} main {TREE} hud-work  {CPU} opus-4.7")));
 }
 
-#[test] // M§13 #10: `✉ 3` / `mail 3`, nothing at zero, `99+` above 99
+#[test] // M§13 #10: `✉ 3` in both sets, nothing at zero, `99+` above 99
 fn mail_count_forms() {
     for (n, want) in [(1, "✉ 1"), (3, "✉ 3"), (99, "✉ 99"), (100, "✉ 99+"), (500, "✉ 99+")] {
         assert!(compact_text(&mailed(None, Some(n))).starts_with(&format!("{LOGO} {want} {BRANCH} main")), "{n}");
@@ -1126,9 +1132,9 @@ fn mail_count_forms() {
     assert_eq!(render(&mailed(None, Some(0)), &nerd()), op13_compact());
     assert_eq!(render(&mailed(None, None), &nerd()), op13_compact());
     let plain = render(&mailed(Some("ana"), Some(3)), &renv(IconSet::Plain, ColorMode::Off, 200));
-    assert!(plain.starts_with("zygo ana mail 3 main ⌂ hud-work  "), "{plain:?}");
+    assert!(plain.starts_with("zygo ana ✉ 3 main ⌂ hud-work  "), "{plain:?}");
     let plain = render(&mailed(Some("ana"), Some(100)), &renv(IconSet::Plain, ColorMode::Off, 200));
-    assert!(plain.starts_with("zygo ana mail 99+ main ⌂ hud-work  "), "{plain:?}");
+    assert!(plain.starts_with("zygo ana ✉ 99+ main ⌂ hud-work  "), "{plain:?}");
 }
 
 #[test] // M§13 #11, H AU19, H-C6
@@ -1204,7 +1210,7 @@ fn run_time_segment_op13_compact_bytes() {
     assert_eq!(
         render(&d, &nerd()),
         format!(
-            "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  ctx 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[2m↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k  {CLOCK} 5h12m\x1b[0m"
+            "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[2m↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k  {CLOCK} 5h12m\x1b[0m"
         )
     );
     // Without a run time the bytes are the reference bytes (T§3.1 last row).
@@ -1218,7 +1224,7 @@ fn run_time_segment_example_3_stale_bytes_and_a_local_run() {
     assert_eq!(
         render(&stale, &nerd()),
         format!(
-            "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2mctx 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  {CLOCK} 5h12m  stale\x1b[0m"
+            "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2m{CTX} 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  {CLOCK} 5h12m  stale\x1b[0m"
         )
     );
     // `stale` leaves the run-time run unchanged: same cells, style (dim, default).
@@ -1240,12 +1246,12 @@ fn run_time_segment_example_3_stale_bytes_and_a_local_run() {
     );
 }
 
-#[test] // T§2.4 "Text", T§7 item 6: the plain set shows `run 5h12m`
+#[test] // T§2.4 "Text", T§7 item 6: the plain set shows `◷ 5h12m`
 fn run_time_segment_plain_set_shows_run() {
     let d = HudData { run_time: collected_run_time(OWN + 18_720), ..op13() };
     let plain = |color: ColorMode| render(&d, &renv(IconSet::Plain, color, 200));
-    assert_eq!(plain(ColorMode::Off), format!("{}  run 5h12m", golden("compact-plain-nocolor")));
-    assert!(plain(ColorMode::Ansi256).ends_with("\x1b[2mcache 92%  trim 23k  run 5h12m\x1b[0m"), "{:?}", plain(ColorMode::Ansi256));
+    assert_eq!(plain(ColorMode::Off), format!("{}  ◷ 5h12m", golden("compact-plain-nocolor")));
+    assert!(plain(ColorMode::Ansi256).ends_with("\x1b[2m↺ 92%  ✂ 23k  ◷ 5h12m\x1b[0m"), "{:?}", plain(ColorMode::Ansi256));
 }
 
 #[test] // T§2.3, T§7 item 3: start > now gives `0m`
@@ -1263,7 +1269,7 @@ fn run_time_width_compact_goes_third_after_trimmed_and_cache() {
     let head = format!("▌▌▌ {LOGO}");
     let (work, tree) = (format!(" {BRANCH} main"), format!(" {TREE} hud-work"));
     let (model, profile) = (format!("{CPU} opus-4.7"), format!("{PROFILE} fast"));
-    let (ctx, bar, mark, tokens, spend) = ("ctx 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
+    let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
     let (cache, trimmed, rt) = (format!("{DB} 92%"), "✂ 23k", format!("{CLOCK} 5h12m"));
     // The Nerd clock counts 2 cells (H§6.7).
     assert_eq!(cells(&rt), 8);
@@ -1309,7 +1315,7 @@ fn update_segment_is_removed_first_for_width_compact() {
     let head = format!("▌▌▌ {LOGO}");
     let (work, tree) = (format!(" {BRANCH} main"), format!(" {TREE} hud-work"));
     let (model, profile) = (format!("{CPU} opus-4.7"), format!("{PROFILE} fast"));
-    let (ctx, bar, mark, tokens, spend) = ("ctx 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
+    let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
     let (cache, trimmed) = (format!("{DB} 92%"), "✂ 23k");
     let steps = [
         ("all", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale  update 0.5.0")),
@@ -1526,7 +1532,7 @@ const CUSTOM: &[&[&str]] = &[
 /// The bytes of `layout-custom.ansi`: the OP13 data with `CUSTOM`, Nerd icons, 256 colors (SL§9).
 fn layout_custom() -> String {
     format!(
-        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m \x1b[36m↑1  {PROFILE} fast\x1b[0m  ctx 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
+        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m \x1b[36m↑1  {PROFILE} fast\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
     )
 }
 
@@ -1571,7 +1577,7 @@ fn layout_coupled_segments_follow_the_segments_shown() {
     assert_eq!(laid_text(&op13(), &laid(&[&["bar"]], None), 200), format!("{LOGO} {bar}"));
     assert_eq!(laid_text(&op13(), &laid(&[&["bar"]], Some(&["ctx"])), 1), format!("{LOGO} {bar}"));
     let both = laid(&[&["ctx", "bar"], &["work"]], Some(&["ctx"]));
-    assert_eq!(laid_text(&op13(), &both, 200), format!("{LOGO} ctx 196k/1m {bar}  {BRANCH} main"));
+    assert_eq!(laid_text(&op13(), &both, 200), format!("{LOGO} {CTX} 196k/1m {bar}  {BRANCH} main"));
     assert_eq!(laid_text(&op13(), &both, 20), format!("{LOGO}  {BRANCH} main"));
     let named = HudData { member_name: Some("hud-work".into()), ..op13() };
     assert_eq!(laid_text(&named, &laid(&[&["name", "worktree"]], None), 200), format!("{LOGO} {TREE} hud-work"));
@@ -1583,7 +1589,7 @@ fn layout_coupled_segments_follow_the_segments_shown() {
 #[test]
 fn layout_of_only_pinned_or_of_no_pinned_segments_renders() {
     let pinned = HudData { phase: Some("building".into()), status: None, outcome: Outcome::Offline, ..op13() };
-    assert_eq!(laid_text(&pinned, &laid(&[&["phase"], &["marker"]], None), 1), format!("{LOGO} ws building  offline"));
+    assert_eq!(laid_text(&pinned, &laid(&[&["phase"], &["marker"]], None), 1), format!("{LOGO} {TMUX} building  offline"));
     let none = laid(&[&["spend"], &["cache"]], None);
     assert_eq!(laid_text(&op13(), &none, 200), format!("{LOGO} $3.41  {DB} 92%"));
     assert_eq!(laid_text(&op13(), &none, 1), LOGO);
@@ -1616,9 +1622,9 @@ fn layout_session_line1_that_adds_git_drops_git_at_its_rank() {
     let session = r#"{"statusline":{"line1":[["work","git"],["ctx","bar","threshold"],["tokens"]]}}"#;
     let s = hook_settings(Some(session), Some(user));
     assert_eq!(s.drop_order(), ["tokens", "git", "threshold", "bar", "ctx", "work"]);
-    let full = format!("{LOGO} {BRANCH} main ↑1  ctx 196k/1m ▰▰▱▱▱ ⇣600k  ↑1.2m ↓48k");
-    let no_tokens = format!("{LOGO} {BRANCH} main ↑1  ctx 196k/1m ▰▰▱▱▱ ⇣600k");
-    let no_git = format!("{LOGO} {BRANCH} main  ctx 196k/1m ▰▰▱▱▱ ⇣600k");
+    let full = format!("{LOGO} {BRANCH} main ↑1  {CTX} 196k/1m ▰▰▱▱▱ ⇣600k  ↑1.2m ↓48k");
+    let no_tokens = format!("{LOGO} {BRANCH} main ↑1  {CTX} 196k/1m ▰▰▱▱▱ ⇣600k");
+    let no_git = format!("{LOGO} {BRANCH} main  {CTX} 196k/1m ▰▰▱▱▱ ⇣600k");
     let at = |w: usize| laid_text(&width_all(), &s, w as u16);
     assert_eq!(at(cells(&full)), full);
     assert_eq!(at(cells(&full) - 1), no_tokens);
@@ -1826,10 +1832,10 @@ fn line2_bytes(name: &str) -> &'static str {
             "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[2;37mzʎƃo\x1b[0m \x1b[1;34m◆ phase5\x1b[0m  \x1b[32m▰\x1b[0m\x1b[2m▱▱▱▱\x1b[0m 12/31  \x1b[36m▶ CX-3 CX-4\x1b[0m  \x1b[31m✖ PR-2\x1b[0m  \x1b[2mr2  ▷ HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
         }
         "compact-plain-color" => {
-            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m      \x1b[1;34m♦ phase5\x1b[0m  \x1b[32m■\x1b[0m\x1b[2m□□□□\x1b[0m 12/31  \x1b[36mrun CX-3 CX-4\x1b[0m  \x1b[31mblocked PR-2\x1b[0m  \x1b[2mr2  next HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
+            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m      \x1b[1;34m♦ phase5\x1b[0m  \x1b[32m■\x1b[0m\x1b[2m□□□□\x1b[0m 12/31  \x1b[36m▶ CX-3 CX-4\x1b[0m  \x1b[31m✖ PR-2\x1b[0m  \x1b[2mr2  ▷ HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
         }
         "compact-nerd-nocolor" => "zʎƃo ◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
-        "compact-plain-nocolor" => "     ♦ phase5  ■□□□□ 12/31  run CX-3 CX-4  blocked PR-2  r2  next HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
+        "compact-plain-nocolor" => "     ♦ phase5  ■□□□□ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
         other => panic!("{other}"),
     }
 }
@@ -1849,7 +1855,7 @@ fn line2_golden_files_hold_each_segment_in_the_four_cases() {
         let nine = if name.contains("nerd") {
             ["◆ phase5", "▰▱▱▱▱", "12/31", "▶ CX-3 CX-4", "✖ PR-2", "r2", "▷ HC-1 HC-2 HC-5 +4", "waiting on CI for CX-3", " 3m"]
         } else {
-            ["♦ phase5", "■□□□□", "12/31", "run CX-3 CX-4", "blocked PR-2", "r2", "next HC-1 HC-2 HC-5 +4", "waiting on CI for CX-3", " 3m"]
+            ["♦ phase5", "■□□□□", "12/31", "▶ CX-3 CX-4", "✖ PR-2", "r2", "▷ HC-1 HC-2 HC-5 +4", "waiting on CI for CX-3", " 3m"]
         };
         for want in nine {
             assert!(text.contains(want), "{file}: {want:?} in {text:?}");

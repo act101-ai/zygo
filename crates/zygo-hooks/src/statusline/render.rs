@@ -193,6 +193,8 @@ struct Glyphs {
     logo: &'static str,
     /// Empty in the plain set: four spaces take its place (AU8).
     reflection: &'static str,
+    /// The tmux state segment `phase` (H AU25, HUD OP15).
+    tmux: &'static str,
     branch: &'static str,
     github: &'static str,
     graph: &'static str,
@@ -200,6 +202,8 @@ struct Glyphs {
     worktree: &'static str,
     model: &'static str,
     profile: &'static str,
+    /// The ctx segment (HUD OP15).
+    ctx: &'static str,
     filled: &'static str,
     empty: &'static str,
     threshold: &'static str,
@@ -208,7 +212,8 @@ struct Glyphs {
     mail: &'static str,
     /// The run time (T§2.4).
     clock: &'static str,
-    /// The running, blocked and ready ids of line 2 (SL§6.8); not in the `glyphs()` table.
+    /// The running, blocked and ready ids of line 2 (SL§6.8); the same glyphs in both sets (HUD OP15); not in the
+    /// `glyphs()` table.
     running: &'static str,
     blocked: &'static str,
     ready: &'static str,
@@ -223,6 +228,7 @@ const TRUNCATION: &str = "…";
 const NERD: Glyphs = Glyphs {
     logo: "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}",
     reflection: "z\u{28e}\u{183}o",
+    tmux: "\u{ebc8}",
     branch: "\u{e0a0}",
     github: "\u{f408}",
     graph: "◆",
@@ -230,6 +236,7 @@ const NERD: Glyphs = Glyphs {
     worktree: "\u{f0645}",
     model: "\u{f4bc}",
     profile: "\u{f0626}",
+    ctx: "\u{f035b}",
     filled: "▰",
     empty: "▱",
     threshold: "⇣",
@@ -245,6 +252,7 @@ const NERD: Glyphs = Glyphs {
 const PLAIN: Glyphs = Glyphs {
     logo: "zygo",
     reflection: "",
+    tmux: "▣",
     branch: "",
     github: "",
     graph: "♦",
@@ -252,23 +260,25 @@ const PLAIN: Glyphs = Glyphs {
     worktree: "⌂",
     model: "",
     profile: "≡",
+    ctx: "◔",
     filled: "■",
     empty: "□",
     threshold: "▼",
-    cache: "cache",
-    trimmed: "trim",
-    mail: "mail",
-    clock: "run",
-    running: "run",
-    blocked: "blocked",
-    ready: "next",
+    cache: "↺",
+    trimmed: "✂",
+    mail: "✉",
+    clock: "◷",
+    running: "▶",
+    blocked: "✖",
+    ready: "▷",
 };
 
-const fn table(g: &Glyphs) -> [(&'static str, &'static str); 21] {
+const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
     [
         ("stripe", STRIPE),
         ("logo", g.logo),
         ("reflection", g.reflection),
+        ("tmux", g.tmux),
         ("mail", g.mail),
         ("branch", g.branch),
         ("github", g.github),
@@ -279,6 +289,7 @@ const fn table(g: &Glyphs) -> [(&'static str, &'static str); 21] {
         ("behind", BEHIND),
         ("model", g.model),
         ("profile", g.profile),
+        ("ctx", g.ctx),
         ("bar-filled", g.filled),
         ("bar-empty", g.empty),
         ("threshold", g.threshold),
@@ -290,8 +301,8 @@ const fn table(g: &Glyphs) -> [(&'static str, &'static str); 21] {
     ]
 }
 
-static NERD_TABLE: [(&str, &str); 21] = table(&NERD);
-static PLAIN_TABLE: [(&str, &str); 21] = table(&PLAIN);
+static NERD_TABLE: [(&str, &str); 23] = table(&NERD);
+static PLAIN_TABLE: [(&str, &str); 23] = table(&PLAIN);
 
 /// The (name, glyph) table of a set, in the order of H§6.5, for the `zygo doctor` icon test line (AU2). A use that
 /// has no glyph in the plain set has an empty glyph there.
@@ -652,6 +663,7 @@ impl<'a> Hud<'a> {
         }
     }
 
+    /// H AU25, HUD OP15: the tmux icon and the state of the tmux session; no label.
     fn phase(&self) -> Option<Vec<Run>> {
         let phase = self.d.phase.as_deref()?;
         let slot = match phase {
@@ -661,7 +673,7 @@ impl<'a> Hud<'a> {
             "down" => "phase.down",
             _ => return None,
         };
-        Some(vec![run(self.slot(slot), format!("ws {phase}"))])
+        Some(vec![run(self.slot(slot), format!("{} {phase}", self.g.tmux))])
     }
 
     /// M§9a: the slot `name` (bold, default foreground); hidden while the worktree segment shows the same name (M§13 #11).
@@ -745,12 +757,12 @@ impl<'a> Hud<'a> {
         }])
     }
 
-    /// OP2, AU7: `ctx used/window`; an unknown number is `-`.
+    /// OP2, AU7, HUD OP15: `<ctx icon> used/window`; an unknown number is `-`.
     fn ctx(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let number = |n: Option<u64>| n.map_or_else(|| "-".to_string(), short);
         Some(vec![
-            run(self.proxy(self.slot("ctx")), format!("ctx {}/", number(s.used_context))),
+            run(self.proxy(self.slot("ctx")), format!("{} {}/", self.g.ctx, number(s.used_context))),
             run(self.proxy(self.slot("ctx.window")), number(s.context_window)),
         ])
     }
@@ -834,7 +846,7 @@ impl<'a> Hud<'a> {
         Some(vec![run(self.slot("trimmed"), format!("{} {tokens}", self.g.trimmed))])
     }
 
-    /// T§2.4: `󰅐 <form>` / `run <form>`, dim. A local segment (H AU20): `stale` does
+    /// T§2.4: `󰅐 <form>` / `◷ <form>`, dim. A local segment (H AU20): `stale` does
     /// not dim it and `ended` does not drop it.
     fn run_time(&self) -> Option<Vec<Run>> {
         Some(vec![run(self.slot("runtime"), iconed(self.g.clock, &run_time_text(self.d.run_time?)))])
@@ -1135,9 +1147,9 @@ mod tests {
         let s = Settings::default();
         let hud = Hud::new(&d, &env, LINE_1, &s);
         let all = hud.fit(&[], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
-        assert!(all.contains("ws building") && all.contains("main") && all.contains("offline"), "{all:?}");
+        assert!(all.contains("▣ building") && all.contains("main") && all.contains("offline"), "{all:?}");
         let fitted = hud.fit(&["phase", "work", "marker"], |drops| hud.row(false, LINE_1, [1, 2], 2, drops));
-        assert!(fitted.contains("ws building"), "{fitted:?}");
+        assert!(fitted.contains("▣ building"), "{fitted:?}");
         assert!(fitted.contains("offline"), "{fitted:?}");
         assert!(!fitted.contains("main"), "{fitted:?}");
     }
