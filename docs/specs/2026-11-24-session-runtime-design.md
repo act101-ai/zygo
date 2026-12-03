@@ -167,7 +167,7 @@ Unit tests, each with an injected `now`. No test reads the wall clock or waits (
 3. **Clock behind start:** start > now gives `0m`.
 4. **Commit:** a hook commit and an exit commit of a record with no field set it to `pending.started_at`; a second commit does not change it; a commit with `pending.started_at = 0` leaves it absent; a `NotStarted` exit does not set it.
 5. **Migration:** a `workspace.json` member without the field parses, and a write keeps every other field unchanged; a record with the field read and written by the state code keeps it.
-6. **HUD bytes:** the T§3.1 compact, verbose and stale examples, byte for byte, with `now` = start + 18720 (`ZYGO_TEST_NOW`, `test-hooks`); the plain set shows `run 5h12m`; `stale` does not change the run time run.
+6. **HUD bytes:** the T§3.1 compact, verbose and stale examples, byte for byte, with `now` = start + 18720 (`ZYGO_TEST_NOW`, `test-hooks`); the plain set shows `◷ 5h12m` (HUD OP15, 2026-12-02); `stale` does not change the run time run.
 7. **Width:** a compact row that fits only without trimmed, cache and run time keeps tokens; one cell more of width keeps the run time. A verbose row 1 that fits only without mode and run time keeps profile.
 8. **`zygo status`:** with a session dir and `now` = start + 187200, the output has `runtime: 2d04h` right after the `session:` line, also when the proxy is unreachable; outside a session there is no `runtime:` line; the existing `inside_a_session` and `outside_a_session` tests (`status.rs:103-139`) pass.
 
@@ -192,4 +192,4 @@ What would change these calls: if the operator wants the run time never removed 
 |---|---|---|---|
 | 2026-11-30 | T§1, T§2.1, T§5 | operator (the rule, restated 2026-11-30); author's call for the direct member row (auto-enlistment design E§5.5) | The earlier text recorded the operator's decision wrongly: its case "Session outside a workspace (W-C6)" covered each session outside the workspace tmux session, because W-C6 said that such a session is no member. The operator's rule is that each zygo session in a git repository is a member. The case is now a session with no workspace (outside a git repository, or not enlisted), and a direct member follows the member rule. |
 | 2026-12-02 | T§2.4 (title, the operator line, rows Text, Place and Width; row Verbose place removed) | status line design SL§12 (P5-2), built by SL-2 | The status line has two lines and no style, so the verbose place of the run time goes. The run time is one segment of line 1, with one text form and its place in the default layout and drop order. |
-| 2026-12-02 | T§2.4 (row Text), T§3 (row H§6.5 icon table) | operator (HUD OP15); merged by SL-19 | The plain set shows `◷` U+25F7 in place of the word `run`: no label word. |
+| 2026-12-02 | T§2.4 (row Text), T§3 (row H§6.5 icon table), T§7 (item 6) | operator (HUD OP15); merged by SL-19 | The plain set shows `◷` U+25F7 in place of the word `run`: no label word. |

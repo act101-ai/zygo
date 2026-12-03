@@ -607,7 +607,9 @@ hud_stop() {
 }
 # wsrc [<file>]: "<source> <width>" of each width-source line of a session log.
 wsrc() { sed -n 's/.*width source \([^,]*\), width \([0-9]*\).*/\1 \2/p' "$@"; }
-has_data() { pane "$1" | grep -F "$LOGO" | tail -n 1 | grep -qE 'ctx [0-9]'; }
+# has_data <session>: line 1 shows the ctx numbers `<used>/<window>` (the `short` forms 999, 412k, 1.2m, 1b; the
+# window can be `-`); the ctx segment has an icon, no word (HUD OP15).
+has_data() { pane "$1" | grep -F "$LOGO" | tail -n 1 | grep -qE ' [0-9]+(\.[0-9])?[kmb]?/([0-9]|-)'; }
 log_has() { grep -q "$1" "$SD/session.log" 2>/dev/null; }
 # wcount: the number of width-source lines in the session log; log_more <n>: there are more than <n>.
 wcount() { wsrc "$SD/session.log" 2>/dev/null | grep -c . || true; }
