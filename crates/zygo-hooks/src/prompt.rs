@@ -27,6 +27,10 @@ static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/zygo:([a-z][a-z0-9-
 /// `deadline`, measured from the hook start as in `run_with`, so after a panic seen near the deadline the hook still
 /// ends within its 5 s bound (§17.1; round 4 follow-up F1). Without `ZYGO_WORKSPACE` nothing else is read: a launch
 /// that is not a member keeps its v1 behaviour.
+///
+/// Before the dispatch, a typed `execute-work` skill of the main loop (`execute_work_skill`) writes the execute run
+/// record in the session directory of `ZYGO_SESSION_DIR` (lead quick-edit design L§6.12); the line passes to the
+/// model. A write error is a C6 error.
 pub fn run_in_env(
     input: &HookInput,
     dispatch: Option<SlashDispatch>,
@@ -35,6 +39,10 @@ pub fn run_in_env(
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> anyhow::Result<HookOutput> {
     let start = Instant::now();
+    let skill = input.raw.get("prompt").and_then(Value::as_str).and_then(execute_work_skill).filter(|_| !input.has_agent_id);
+    if let (Some(skill), Some(dir)) = (skill, env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty())) {
+        zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill)?;
+    }
     match run_with(input, dispatch, deadline) {
         Err(e) if e.is::<VerbPanicked>() && env("ZYGO_WORKSPACE").is_some_and(|v| !v.is_empty()) => {
             let bound = deadline.saturating_sub(start.elapsed()).min(zygo_workspace::activity::LOCK_BOUND);
@@ -93,6 +101,13 @@ pub fn with_verb_deadline<R>(deadline: Instant, f: impl FnOnce() -> R) -> R {
     }
     let _restore = Restore(VERB_DEADLINE.with(|d| d.replace(Some(deadline))));
     f()
+}
+
+/// L§6.12: the skill name of a typed prompt whose first word is `/execute-work` or `/<plugin>:execute-work`; else None.
+pub fn execute_work_skill(prompt: &str) -> Option<&str> {
+    let word = prompt.split_whitespace().next().filter(|_| prompt.starts_with('/'))?;
+    let name = word.strip_prefix('/')?;
+    zygo_work::lead_edit::is_execute_work(name).then_some(name)
 }
 
 /// A `/zygo:<verb>` line, trailing whitespace trimmed: the line test of `run_with` (§17.1).

@@ -63,6 +63,11 @@ const BASE_MAX: u64 = 64 * 1024;
 /// regular file and is not read. At most [`BASE_MAX`] bytes and one more are read; a file that grew above the bound
 /// after the test of its size is no base.
 fn base_map(file: &Path) -> Option<BTreeMap<String, Base>> {
+    serde_json::from_slice(&read_bounded(file)?).ok()
+}
+
+/// The bytes of the regular file `file`, at most [`BASE_MAX`]; None by the rules of [`base_map`].
+fn read_bounded(file: &Path) -> Option<Vec<u8>> {
     let mut open = std::fs::OpenOptions::new();
     open.read(true);
     #[cfg(unix)]
@@ -80,7 +85,7 @@ fn base_map(file: &Path) -> Option<BTreeMap<String, Base>> {
     if bytes.len() as u64 > BASE_MAX {
         return None;
     }
-    serde_json::from_slice(&bytes).ok()
+    Some(bytes)
 }
 
 /// L§6.11: the base entry of the checkout `top` in the session directory. None for no file, a path that is not a
@@ -101,6 +106,48 @@ pub fn write_base(session_dir: &Path, top: &Path, base: &Base) -> std::io::Resul
     map.insert(key.to_string(), base.clone());
     let bytes = serde_json::to_vec(&map).map_err(std::io::Error::other)?;
     zygo_core::session_dir::write_atomic(&file, &bytes).map_err(std::io::Error::other)
+}
+
+/// L§6.12: the name of the file in the session directory that marks an execute run. It exists from the start of the
+/// `execute-work` skill by the main loop until `/clear`.
+pub const RUN_FILE: &str = "execute-run.json";
+
+/// L§6.12: the record of an execute run: the skill name that started it and the start time (Unix seconds).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Run {
+    pub skill: String,
+    #[serde(default)]
+    pub started: i64,
+}
+
+/// L§6.12: true for the name of the `execute-work` skill: `execute-work`, or `<plugin>:execute-work` with a plugin
+/// name that is not empty and has no `:`.
+pub fn is_execute_work(name: &str) -> bool {
+    match name.split_once(':') {
+        None => name == "execute-work",
+        Some((plugin, rest)) => !plugin.is_empty() && rest == "execute-work",
+    }
+}
+
+/// L§6.12: writes the run record (a new file and a rename). A record that exists is replaced.
+pub fn start_run(session_dir: &Path, skill: &str) -> std::io::Result<()> {
+    let run = Run { skill: skill.to_string(), started: time::OffsetDateTime::now_utc().unix_timestamp() };
+    let bytes = serde_json::to_vec(&run).map_err(std::io::Error::other)?;
+    zygo_core::session_dir::write_atomic(&session_dir.join(RUN_FILE), &bytes).map_err(std::io::Error::other)
+}
+
+/// L§6.12: true while the session directory holds a run record that reads as [`Run`]. A record that cannot be read
+/// (not a regular file, above 64 KiB, not the object) counts as no run. It writes nothing.
+pub fn in_run(session_dir: &Path) -> bool {
+    read_bounded(&session_dir.join(RUN_FILE)).is_some_and(|b| serde_json::from_slice::<Run>(&b).is_ok())
+}
+
+/// L§6.12: deletes the run record. No record is no error.
+pub fn end_run(session_dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(session_dir.join(RUN_FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
 }
 
 /// L§6.7: `limits.lead_edit_lines` and `limits.lead_edit_files`.
@@ -605,6 +652,47 @@ fn plain_path(path: &str) -> bool {
     !(first.is_whitespace() || last.is_whitespace() || first == '~' || separator(last) || dot)
 }
 
+/// L§6.4 steps 2 to 3b: the absolute target of the call, or the reason of its refusal. No git call. Outside an execute
+/// run (L§6.12) these steps are the only ones.
+fn checked_target(tool: &str, input: Option<&Value>, cwd: Option<&str>, own: &[PathBuf]) -> Result<PathBuf, String> {
+    let notebook = tool.eq_ignore_ascii_case("NotebookEdit");
+    let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
+    // Step 2.
+    let path = text(if notebook { "notebook_path" } else { "file_path" }).filter(|p| plain_path(p)).ok_or(INCOMPLETE)?;
+    let target = match (Path::new(path).is_absolute(), cwd) {
+        (true, _) => PathBuf::from(path),
+        (false, Some(cwd)) if Path::new(cwd).is_absolute() => Path::new(cwd).join(path),
+        _ => return Err(INCOMPLETE.into()),
+    };
+    // Step 3: before G1, so that a link outside a repository cannot point into one.
+    if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(SYMLINK.into());
+    }
+    // A folder of the path that is a link to nothing: the client can make what the link names, in a repository or not.
+    let dangling = |a: &Path| std::fs::symlink_metadata(a).is_ok_and(|m| m.file_type().is_symlink()) && std::fs::metadata(a).is_err();
+    if target.ancestors().skip(1).any(dangling) {
+        return Err(SYMLINK.into());
+    }
+    // Step 3a: a `..` component (also a failure of G1 in `locate`; here it is before step 3b, which resolves the path).
+    if target.components().any(|c| c == Component::ParentDir) {
+        return Err(git_reason("rev-parse", RunError::Failed));
+    }
+    // Step 3b: before the "outside" permit. The limit and the role are read from files there.
+    if own_data(&target, own) {
+        return Err(OWN_DATA.into());
+    }
+    Ok(target)
+}
+
+/// L§6.12: the decision for one lead call outside an execute run: L§6.4 steps 2 to 3b only, so the call passes unless
+/// it targets zygo's own data (or a path that the steps cannot check). `own` is as for [`decide`]. No git call.
+pub fn decide_outside_run(tool: &str, input: Option<&Value>, cwd: Option<&str>, own: &[PathBuf]) -> Decision {
+    match checked_target(tool, input, cwd, own) {
+        Ok(_) => Decision::Permit,
+        Err(why) => Decision::NoCount(why),
+    }
+}
+
 /// L§6.4 steps 2 to 13 for one lead call. `tool` is `Edit`, `Write` or `NotebookEdit` (compared without case);
 /// `input` is the tool input; `cwd` is the `cwd` of the hook input, for a relative target; `limit` has no 0 (step 1
 /// is the caller's); `own` holds the folders and files of zygo's own data (step 3b); `session_dir` is the session
@@ -633,30 +721,7 @@ fn decide_in(
     let notebook = tool.eq_ignore_ascii_case("NotebookEdit");
     let write = tool.eq_ignore_ascii_case("Write");
     let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
-    // Step 2.
-    let path = text(if notebook { "notebook_path" } else { "file_path" }).filter(|p| plain_path(p)).ok_or(INCOMPLETE)?;
-    let target = match (Path::new(path).is_absolute(), cwd) {
-        (true, _) => PathBuf::from(path),
-        (false, Some(cwd)) if Path::new(cwd).is_absolute() => Path::new(cwd).join(path),
-        _ => return Err(INCOMPLETE.into()),
-    };
-    // Step 3: before G1, so that a link outside a repository cannot point into one.
-    if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(SYMLINK.into());
-    }
-    // A folder of the path that is a link to nothing: the client can make what the link names, in a repository or not.
-    let dangling = |a: &Path| std::fs::symlink_metadata(a).is_ok_and(|m| m.file_type().is_symlink()) && std::fs::metadata(a).is_err();
-    if target.ancestors().skip(1).any(dangling) {
-        return Err(SYMLINK.into());
-    }
-    // Step 3a: a `..` component (also a failure of G1 in `locate`; here it is before step 3b, which resolves the path).
-    if target.components().any(|c| c == Component::ParentDir) {
-        return Err(git_reason("rev-parse", RunError::Failed));
-    }
-    // Step 3b: before the "outside" permit. The limit and the role are read from files there.
-    if own_data(&target, own) {
-        return Err(OWN_DATA.into());
-    }
+    let target = checked_target(tool, input, cwd, own)?;
     // Steps 4 and 5.
     let place = match locate(&target, deadline)? {
         Found::Outside => return Ok(Decision::Permit),

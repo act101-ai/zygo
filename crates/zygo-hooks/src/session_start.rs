@@ -32,7 +32,32 @@ pub fn run_in(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput>
         return subagent_text(dir);
     }
     let v = SessionView::load(dir)?;
+    lead_edit_at_start(input, dir, &v);
     Ok(output(v.agent, text_of(dir, &v)))
+}
+
+/// Lead quick-edit design L§6.12, for a `SessionStart` of the main loop: `source` `clear` ends the execute run (the
+/// record is deleted); `source` `compact` or `clear` resets the lead edit count of the checkout of the input `cwd`, as
+/// `/zygo:lead-edit reset` does, when lead quick edit is on. Each failure (no absolute `cwd`, no repository, a git
+/// error or the bound, a write error) is silent: it changes no output of the hook (C6).
+fn lead_edit_at_start(input: &HookInput, dir: &SessionDir, v: &SessionView) {
+    if input.has_agent_id || input.event.as_deref() != Some("SessionStart") {
+        return;
+    }
+    let source = input.raw.get("source").and_then(Value::as_str);
+    if source == Some("clear") {
+        let _ = zygo_work::lead_edit::end_run(&dir.root);
+    }
+    if !matches!(source, Some("compact" | "clear")) || !v.lead_quick_edit() {
+        return;
+    }
+    let Some(cwd) = input.raw.get("cwd").and_then(Value::as_str).map(Path::new).filter(|c| c.is_absolute()) else { return };
+    let deadline = std::time::Instant::now() + zygo_work::lead_edit::BOUND;
+    if let Ok(Some((top, base))) = zygo_work::lead_edit::checkout_count(cwd, deadline)
+        && std::time::Instant::now() < deadline
+    {
+        let _ = zygo_work::lead_edit::write_base(&dir.root, &top, &base);
+    }
 }
 
 /// T§6.3 item 2: the output for an input with `agent_id`. A `zygo-` agent type (the rule of
@@ -501,6 +526,7 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         }
         Err(e) => return Err(e),
     };
+    lead_edit_at_start(input, dir, &v);
     let text = text_of(dir, &v);
     if v.workspace.is_none() || workspace::check_folder(dir).is_err() {
         return Ok(output(v.agent, text));

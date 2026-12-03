@@ -63,9 +63,17 @@ fn role_guard_deny_bytes() {
     // 523402a0 `role_guard.rs:28-32`: json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
     // "permissionDecision": "deny", "permissionDecisionReason": DENY_REASON}}); DENY_REASON at `role_guard.rs:10`.
     let want = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead does not edit files. Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#;
+    // Lead quick-edit design L§6.12: a lead session with a limit of 0, in an execute run (its record file).
     for id in CLIENTS {
+        let t = TempDir::new().unwrap();
+        let dir = SessionDir::new(t.path().join("s"));
+        dir.create().unwrap();
+        let view =
+            SessionView { agent: agent(id), main_role: "lead".into(), effective_role: Some("lead".into()), lead_edit_lines: 0, ..Default::default() };
+        view.save(&dir).unwrap();
+        fs::write(dir.root.join("execute-run.json"), r#"{"skill":"execute-work"}"#).unwrap();
         let i = input(id, &json!({"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": "a"}}));
-        assert_eq!(json_bytes(role_guard::guard_in(&i, None).unwrap()), want, "{id}");
+        assert_eq!(json_bytes(role_guard::guard_in(&i, Some(&dir)).unwrap()), want, "{id}");
     }
 }
 

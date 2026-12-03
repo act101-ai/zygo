@@ -70,20 +70,26 @@ fn nav_text(v: &SessionView) -> Option<String> {
     Some(NAV.replace("act-lite", name))
 }
 
-/// §8.6 item 6a (lead quick-edit design L§6.8): the lead edit sentence, in the text when the effective role is the
-/// main role, whatever roles are enabled.
+/// L§6.8, L§6.12: the sentence that sends a refused repository file to `zygo-code`, in both lead edit sentences.
+const REFUSED_FILE: &str =
+    "A file that belongs in the repository and that zygo refuses goes to the zygo-code subagent; never put it in a file outside the repository in its place.";
+
+/// §8.6 item 6a (lead quick-edit design L§6.8, L§6.12): the lead edit sentence, in the text when the effective role is
+/// the main role, whatever roles are enabled. zygo limits lead edits only during an execute run.
 fn lead_edit(v: &SessionView) -> Option<String> {
     if v.effective_role.as_deref() != Some(v.main_role.as_str()) {
         return None;
     }
     Some(if v.lead_quick_edit() {
         format!(
-            "Your file edits: in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {}, files {}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there.",
+            "Your file edits: zygo limits them only during an execute run, from the start of the execute-work skill until /clear. During an execute run, in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {}, files {}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there. Outside an execute run, zygo permits each edit. {REFUSED_FILE}",
             v.lead_edit_limit()[0],
             v.lead_edit_limit()[1]
         )
     } else {
-        "Your file edits: each one is refused.".into()
+        format!(
+            "Your file edits: during an execute run, from the start of the execute-work skill until /clear, zygo refuses each one; outside an execute run, zygo permits each one. {REFUSED_FILE}"
+        )
     })
 }
 
