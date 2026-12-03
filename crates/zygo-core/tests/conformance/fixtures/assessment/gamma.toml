@@ -1,0 +1,37 @@
+client = "gamma"
+name = "Gamma"
+version = "3.0.0"
+note = "Projected grades for a test: not a client."
+
+[[cell]]
+capability = "A-1"
+url = "https://example.com/gamma/transport"
+
+[[cell]]
+capability = "A-3"
+url = "https://example.com/gamma/models"
+
+[[cell]]
+capability = "WA-2"
+url = "https://example.com/gamma/turns"
+
+[[grade]]
+criterion = "A-1.1"
+status = "met"
+reason = "Mechanism: a base URL setting. The terms allow it."
+source = ["https://example.com/gamma/terms"]
+
+[[grade]]
+criterion = "A-1.2"
+status = "not-met"
+reason = "Mechanism: none. Gamma has no key helper."
+
+[[grade]]
+criterion = "A-3.1"
+status = "n/a"
+reason = "Gamma has no model picker."
+
+[[grade]]
+criterion = "WA-2.1"
+status = "met"
+reason = "Mechanism: a turn hook."
