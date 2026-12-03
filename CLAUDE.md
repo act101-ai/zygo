@@ -46,6 +46,7 @@ Configuration layers, lowest first (§6.1): built-in defaults, team config, user
 
 ## Work graphs
 
+- Size work items in 🥟 as `docs/sizing.md` says.
 - Work programs live in `docs/work/<program>/`.
 - When a work graph is complete (every node `DONE` or `DROPPED`), the delivery pull request deletes `graph.md`, `history.md` and `nodes/`. `decisions.md` and `design.md` stay. A `backlog.md` stays only when it has open lines. Git history keeps the deleted files.
 - A graph with an open node keeps all its files.

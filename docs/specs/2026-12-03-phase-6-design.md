@@ -13,7 +13,7 @@ The phase also sharpens two inputs to the agent. Build output keeps the informat
 | P6-1 Output shaping | One built-in `cargo build` filter experiment |
 | P6-3 Continuation at Stop | Deterministic continuation for an active Claude Code execute run |
 | P6-4 Loop detection | Notify by default. At enforce, deny the repeated attempt and give the lead the evidence |
-| P6-6 Quota HUD | Remaining seven-day quota on the first HUD line in Claude Code passthrough |
+| P6-6 Quota HUD | Remaining seven-day quota on the first HUD line in a Claude Code session in login mode |
 | P6-7 Auth providers | Provider kinds (`api-key`, `claude`, `codex`), role pins, `zygo auth`, and the end of `--passthrough`, as in the [auth providers design](2026-12-03-auth-providers-design.md); the `grok` kind is Phase 7 |
 
 P6-3 can ship before P6-4 by treating the loop signal as absent. Swarm (P6-5) and dependency docs (P6-2) moved to Phase 7 (`docs/roadmap/phase-7.md`). P6-6 depends on P6-7. The other items can proceed independently. The first integrated execute and swarm target is Claude Code. Grade each new client-visible capability against the supported clients when it lands, including clients that deliver only part of it. Use the existing [feature-module](2026-12-01-feature-modules-design.md) and [client contracts](2026-11-25-client-model-design.md).
