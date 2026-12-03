@@ -623,12 +623,14 @@ fn a_hand_start_whose_agent_sends_no_member_events_is_saved_with_events_off() {
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[], &mut |_| {});
-    let cases: [(Agent, &[&str], &[&str]); 3] = [
-        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "attach", "http://127.0.0.1:1"], &[]),
-        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "run", "--attach", "http://127.0.0.1:1"], &[]),
-        ("claude-code".parse::<Agent>().unwrap(), &["claude", "--", "--bare"], &["--bare"]),
+    // An OpenCode member sends its member events through the V2 plugin in each mode, so it is not saved with
+    // events_off (V§6.3.5).
+    let cases: [(Agent, &[&str], &[&str], bool); 3] = [
+        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "attach", "http://127.0.0.1:1"], &[], false),
+        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "run", "--attach", "http://127.0.0.1:1"], &[], false),
+        ("claude-code".parse::<Agent>().unwrap(), &["claude", "--", "--bare"], &["--bare"], true),
     ];
-    for (i, (kind, args, want_args)) in cases.into_iter().enumerate() {
+    for (i, (kind, args, want_args, want_off)) in cases.into_iter().enumerate() {
         let pane = split(&h, "=zygo-app:", "cat");
         let (_out, env) = h.stub(kind, &format!("e{i}"));
         let o = Guarded::spawn(hand(&h, &pane, args, &pairs(&env))).output("hand start");
@@ -636,8 +638,10 @@ fn a_hand_start_whose_agent_sends_no_member_events_is_saved_with_events_off() {
         let key = pane_key(&h, &pane);
         let m = member(&h, &key).unwrap();
         let want: Vec<String> = want_args.iter().map(|a| a.to_string()).collect();
-        assert_eq!((m.launch.kind, m.launch.events_off, m.launch.args.clone()), (kind, true, want), "{args:?}");
-        assert_eq!(raw_member(&h, &key)["launch"]["events_off"], json!(true), "{args:?}");
+        assert_eq!((m.launch.kind, m.launch.events_off, m.launch.args.clone()), (kind, want_off, want), "{args:?}");
+        // The field is absent when false (`state.rs`, `skip_serializing_if`).
+        let raw = if want_off { json!(true) } else { Value::Null };
+        assert_eq!(raw_member(&h, &key)["launch"]["events_off"], raw, "{args:?}");
     }
 }
 
