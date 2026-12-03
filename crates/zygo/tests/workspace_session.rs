@@ -348,7 +348,7 @@ fn w18_74_an_opencode_member_commits_at_load_and_gets_the_note() {
     node_plugin(
         &h,
         &k,
-        r#"[["session.created",{"info":{"id":"ses_e2a"}}],["session.status",{"sessionID":"ses_e2a","status":{"type":"busy"}}],["session.idle",{"sessionID":"ses_e2a"}]]"#,
+        r#"[["session.created",{"sessionID":"ses_e2a"}],["session.execution.started",{"sessionID":"ses_e2a"}],["session.execution.succeeded",{"sessionID":"ses_e2a"}]]"#,
         false,
     );
     assert!(until(BOUND, || member(&h, &id, &k).agent_session.as_deref() == Some("ses_e2a")), "{:?}", member(&h, &id, &k));

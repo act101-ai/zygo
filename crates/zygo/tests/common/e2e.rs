@@ -592,14 +592,55 @@ pub fn node_exe() -> PathBuf {
     which::which("node").unwrap_or_else(|_| panic!("w18_74: node is not on PATH; it is required to run the OpenCode plugin logic"))
 }
 
+/// The node driver of [node_plugin]; `@@PLUGIN@@` and `@@REPO@@` are JSON strings.
+const NODE_DRIVER: &str = r##"import plugin from @@PLUGIN@@;
+const queue = [];
+let wake = () => {};
+const hooks = {};
+const reg = (k) => async (name, fn) => {
+  (hooks[k + name] ??= []).push(fn);
+};
+const ctx = {
+  location: { directory: @@REPO@@, project: { id: "p", directory: @@REPO@@ } },
+  tool: { hook: reg("tool.") },
+  session: { hook: reg("session."), synthetic: async () => ({ id: "msg-s" }) },
+  event: {
+    subscribe: async function* ({ signal } = {}) {
+      while (!(signal && signal.aborted)) {
+        if (queue.length > 0) {
+          yield queue.shift();
+          continue;
+        }
+        await new Promise((r) => (wake = r));
+      }
+    },
+  },
+};
+await plugin.setup(ctx);
+let n = 0;
+for (const [type, data] of JSON.parse(process.env.EVENTS)) {
+  queue.push({ id: "evt-" + ++n, created: 0, type, location: { directory: @@REPO@@ }, data });
+  wake();
+  await new Promise((r) => setImmediate(r));
+}
+if (process.env.TRANSFORM === "1") {
+  const e = { agent: "build", model: { id: process.env.ZYGO_MAIN_ROLE, providerID: "zygo" }, system: [] };
+  for (const fn of hooks["session.context"] ?? []) await fn(e);
+  console.log(JSON.stringify({ system: e.system.map((p) => (typeof p === "string" ? p : p.text)) }));
+} else console.log("{}");
+"##;
+
 static NODE_RUNS: AtomicUsize = AtomicUsize::new(0);
 
 /// Runs the member's own generated plugin (`<ZYGO_SESSION_DIR>/opencode/plugins/zygo/index.js` of the stub of `key`)
-/// under `node` with the stub's environment, as OpenCode would load it: the factory call, then one `event` call per
-/// `[type, properties]` item of the JSON list `events`, then, when `transform`, one
-/// `experimental.chat.system.transform` call for the main role. Returns the printed JSON (`{"system": [...]}` or
-/// `{}`); exit 0 is asserted. OpenCode runs plugins in Bun; `node` runs the same file as a proxy for the plugin logic,
-/// and the live W§17 PW4 check covers the real runtime.
+/// under `node` with the stub's environment, as OpenCode 2.x loads it (V§6.4.1): the default export
+/// `Plugin.define({ id, setup })`, one `setup(ctx)` call with a stub `ctx` (the shape of `zygo-launch`'s
+/// `tests/opencode.rs`, `V2_DRIVER`), then one bus event `{ id, type, data }` per `[type, data]` item of the JSON list
+/// `events` through `ctx.event.subscribe()`, then, when `transform`, one `session.context` hook call for the main
+/// role. Returns the printed JSON (`{"system": [...]}` with the text of each pushed part, or `{}`); exit 0 is
+/// asserted. The driver does not call the plugin's stop function (a stop ends the queued member calls, V-C5); node
+/// exits when the last `zygo` call ended. OpenCode runs plugins in Bun; `node` runs the same file as a proxy for the
+/// plugin logic, and the live W§17 PW4 check covers the real runtime.
 pub fn node_plugin(h: &Harness, key: &str, events: &str, transform: bool) -> Value {
     let env = stub_env(h, key);
     let dir = env["ZYGO_SESSION_DIR"].as_str().unwrap_or_else(|| panic!("no ZYGO_SESSION_DIR in {env}"));
@@ -613,18 +654,7 @@ pub fn node_plugin(h: &Harness, key: &str, events: &str, transform: bool) -> Val
     std::fs::create_dir_all(&pkg).unwrap();
     std::fs::write(pkg.join("package.json"), r#"{"name":"@opencode/plugin","type":"module","main":"index.js"}"#).unwrap();
     std::fs::write(pkg.join("index.js"), "export const Plugin = { define: (d) => d };\n").unwrap();
-    let body = format!(
-        "import {{ ZygoPlugin }} from {plugin};\n\
-         const h = await ZygoPlugin({{ directory: {repo} }});\n\
-         for (const [type, properties] of JSON.parse(process.env.EVENTS)) await h.event({{ event: {{ type, properties }} }});\n\
-         if (process.env.TRANSFORM === \"1\") {{\n\
-         \x20 const out = {{ system: [] }};\n\
-         \x20 await h[\"experimental.chat.system.transform\"]({{ model: {{ id: process.env.ZYGO_MAIN_ROLE, providerID: \"zygo\" }} }}, out);\n\
-         \x20 console.log(JSON.stringify({{ system: out.system }}));\n\
-         }} else console.log(\"{{}}\");\n",
-        plugin = Value::String(plugin),
-        repo = Value::String(repo),
-    );
+    let body = NODE_DRIVER.replace("@@PLUGIN@@", &Value::String(plugin).to_string()).replace("@@REPO@@", &Value::String(repo).to_string());
     std::fs::write(&drv, body).unwrap();
     let mut c = Command::new(node_exe());
     c.arg(&drv).env_clear();
