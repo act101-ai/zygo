@@ -1295,6 +1295,15 @@ fn twoline_collect_reads_zygo_test_line2() {
     assert_eq!(fx.run(&[], T).test_line2, None);
 }
 
+/// L§6.12: `ZYGO_TEST_IN_RUN=1` makes the HUD read as inside an execute run with no run record; another value does not.
+#[test]
+fn twoline_collect_reads_zygo_test_in_run() {
+    let fx = Fx::new();
+    assert!(fx.run(&[("ZYGO_TEST_IN_RUN", "1")], T).in_run);
+    assert!(!fx.run(&[("ZYGO_TEST_IN_RUN", "0")], T).in_run);
+    assert!(!fx.run(&[], T).in_run);
+}
+
 // ---- premise SL-PS2 (status line design SL§11) ----
 
 /// SL-PS2, D67 (a): `ZYGO_TEST_LINE2_EVERY=n` gives the `ZYGO_TEST_LINE2` text only on each n-th run in one session

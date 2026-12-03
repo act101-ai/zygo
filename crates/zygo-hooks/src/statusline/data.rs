@@ -592,9 +592,21 @@ struct Seams {
     /// (premise SL-PS2, SL§11; D67 a). A whole number of 2 or more; any other value, or an empty one, is ignored.
     #[cfg(feature = "test-hooks")]
     line2_every: Option<u64>,
+    /// `ZYGO_TEST_IN_RUN=1`: the HUD reads as inside an execute run (L§6.12), so a live premise shows line 2 with no
+    /// run record.
+    #[cfg(feature = "test-hooks")]
+    in_run: bool,
 }
 
 impl Seams {
+    /// The seam `ZYGO_TEST_IN_RUN`; false in a build with no test hooks.
+    fn in_run(&self) -> bool {
+        #[cfg(feature = "test-hooks")]
+        return self.in_run;
+        #[cfg(not(feature = "test-hooks"))]
+        false
+    }
+
     #[cfg(feature = "test-hooks")]
     fn read(env: &dyn Fn(&str) -> Option<OsString>) -> Seams {
         let set = |key: &str| env(key).filter(|v| !v.is_empty());
@@ -612,6 +624,7 @@ impl Seams {
             dump: set("ZYGO_TEST_HUD_DUMP").map(PathBuf::from),
             test_line2: set("ZYGO_TEST_LINE2").map(|v| v.to_string_lossy().into_owned()),
             line2_every: number("ZYGO_TEST_LINE2_EVERY").filter(|n| *n >= 2),
+            in_run: set("ZYGO_TEST_IN_RUN").is_some_and(|v| v == "1"),
         }
     }
 
@@ -951,7 +964,7 @@ pub fn collect(
         plan,
         report,
         now,
-        in_run: zygo_work::lead_edit::in_run(session_dir),
+        in_run: zygo_work::lead_edit::in_run(session_dir) || seams.in_run(),
         #[cfg(feature = "test-hooks")]
         test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
     }
