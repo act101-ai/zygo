@@ -2475,6 +2475,8 @@ fn conformance_tree() {
     let mut md = render::markdown(&reg, &grades, &clients, &resolved);
     md.push('\n');
     md.push_str(include_str!("../../../docs/conformance/assessments/codex-passthrough.md"));
+    md.push('\n');
+    md.push_str(include_str!("../../../docs/conformance/assessments/pi.md"));
     let json = render::json(&reg, &grades, &clients, &resolved);
     if let Err(f) = render::compare_or_write(&root, &md, &json) {
         panic!("item {}: {}", f.item, f.text);

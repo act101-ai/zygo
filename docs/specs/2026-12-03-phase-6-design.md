@@ -21,6 +21,8 @@ P6-5 depends on P6-3 and P6-4. P6-3 can ship before P6-4 by treating the loop si
 
 The operator declined the Codex adapter. The passthrough probe and the **65%** projection under the current rubric belong to the [Codex conformance assessment](../conformance.md#codex-passthrough-assessment). The existing Responses API proxy work remains available.
 
+Pi remains a candidate for a later phase. Its projected conformance is **83%** through the Zygo gateway and **68%** in direct ChatGPT subscription mode. [Pi conformance assessment](../conformance.md#pi-conformance-assessment)
+
 ## 2. Output shaping
 
 Use the existing Zygo shaping pipeline. Its dedup step already collapses runs of at least three identical consecutive nonblank lines to one line followed by `[repeated N times]`. Retain its existing eligibility and text-reuse rules. The first new command filter targets a recognized noisy `cargo build` transcript. [Output shaping design](2026-11-24-output-shaping-design.md)
@@ -115,3 +117,4 @@ Acceptance covers 0%, 40% and 100% used, missing inputs, a narrow pane, and abse
 | P6-D7 | Show remaining seven-day quota in the first HUD line in Claude Code passthrough. | Operator accepted |
 | P6-D8 | Leave Codex out of Phase 6. | Operator decided 2026-12-03 |
 | P6-D9 | Use four occurrences of the same failing attempt within eight eligible calls as the first loop threshold. Compare that threshold against the acceptance traces before enabling enforcement in a live run. | Proposed |
+| P6-D10 | Keep Pi as a later-phase candidate. | Operator decided 2026-12-03 |
