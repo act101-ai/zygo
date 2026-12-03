@@ -22,7 +22,8 @@ The input of a whole-tree crate (WHOLE_TREE: zygo-scan) is the root tree.
 Environment: GH_TOKEN (the token of the read; it can be empty), GITHUB_REPOSITORY (<owner>/<repo>; with none the read
 is a failed read), GITHUB_SERVER_URL (default https://github.com), CI_DEFAULT_BRANCH (default main), GITHUB_OUTPUT and
 GITHUB_STEP_SUMMARY (files to append to, when set).
-Output: a table on stdout and in GITHUB_STEP_SUMMARY (unit, system, hash, `recorded at <commit>` or `run`); one line
+Output: a table on stdout and in GITHUB_STEP_SUMMARY (unit, system, hash, `recorded at <commit>`, `recorded at
+<commit> (legacy hash)` for a record of the old input set (LEGACY_COMMIT), or `run`); one line
 `record read request: git fetch, <n> refspecs` on stdout for each fetch; four lines in GITHUB_OUTPUT:
   plan=<JSON>          {"ubuntu-latest": {"system": "ubuntu", "crates": [{"name": ..., "hash": ...}], "install": <hash
                        or null>, "premises": <hash or null>}, "macos-latest": {...}, "windows-latest": {...}}
@@ -303,7 +304,23 @@ OBJECT_ID = re.compile(r"[0-9a-f]{40,64}")
 
 # The inputs of each unit, and the inputs of each crate unit but a whole-tree crate. A root entry whose name starts
 # with `rust-toolchain` is a build input too.
-MECHANISM_INPUTS = (".github/workflows/ci.yml", "scripts/ci")
+# The mechanism input is the workflow that runs the legs: only it can change the result of a leg. The files in
+# scripts/ci (this script, the tests of the scripts) are no input of a unit (C-G3): they cannot change the result of
+# a leg, and the scope-test job runs their tests on each run. A change to the form of the hash increases SCHEMA.
+MECHANISM_INPUTS = (".github/workflows/ci.yml",)
+
+# Transition from the old input set, in which scripts/ci was a mechanism input too. The new input set changes each
+# hash, so no record of an earlier run matches it. For a unit with no record of its hash, plan_main reads one more
+# hash: the hash of the old input set (legacy_hashes), with the object id of scripts/ci at LEGACY_COMMIT (main after
+# pull request #392; the records of its tree are from the run of #392 and the push run of main). This is correct only
+# when ci.yml is the same object as at LEGACY_COMMIT; with a different ci.yml there is no legacy hash.
+# Remove the LEGACY_* constants, legacy_hashes, legacy_names and with_legacy when ci-prune.yml has deleted the records
+# of LEGACY_COMMIT: 14 days after its commit date, 2026-12-17.
+LEGACY_COMMIT = "1b9815da9091b06998fdb85c10492d13dfc18314"
+LEGACY_MECHANISM_INPUTS = (".github/workflows/ci.yml", "scripts/ci")
+# git rev-parse LEGACY_COMMIT:.github/workflows/ci.yml and LEGACY_COMMIT:scripts/ci
+LEGACY_CI_ID = "8c39632eed6f878c4311aff9b554012482ec4f1b"
+LEGACY_SCRIPTS_CI_ID = "b8f2a412f5b749afebd32801ccec3f59a69eda70"
 BUILD_INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo", ".gitattributes")
 INSTALL_INPUTS = ("scripts/install.sh", "scripts/install.ps1", "scripts/test-install.sh", "scripts/test-install.ps1",
                   "crates/zygo/src/cmd/update.rs")
@@ -424,6 +441,37 @@ def unit_hashes(members, inputs, ids, root_tree, whole_tree=WHOLE_TREE, schema=S
     return hashes
 
 
+def legacy_hashes(members, inputs, ids, root_tree, whole_tree=WHOLE_TREE, schema=SCHEMA, entries=None):
+    """{unit: hash} of the old input set (LEGACY_MECHANISM_INPUTS), with scripts/ci at LEGACY_SCRIPTS_CI_ID, or {}
+    when ci.yml of `ids` is not LEGACY_CI_ID. The value is the hash that scope.py of LEGACY_COMMIT computes for the
+    same tree with the scripts/ci of LEGACY_COMMIT."""
+    if ids.get(".github/workflows/ci.yml") != LEGACY_CI_ID:
+        return {}
+    old = dict(inputs, mechanism=list(LEGACY_MECHANISM_INPUTS))
+    return unit_hashes(members, old, dict(ids, **{"scripts/ci": LEGACY_SCRIPTS_CI_ID}), root_tree, whole_tree, schema,
+                       entries)
+
+
+def legacy_names(names, legacy):
+    """{record name: record name of the legacy hash} for each name whose unit has a different legacy hash."""
+    return {(s, u, h): (s, u, legacy[u]) for s, u, h in names if u in legacy and legacy[u] != h}
+
+
+def with_legacy(names, old, records):
+    """(records, names that have a record of the legacy hash only). `records` is the read of the names and of the
+    legacy names; the result holds the names only. A failed read (None) stays None."""
+    if records is None:
+        return None, set()
+    merged, via = {}, set()
+    for name in names:
+        if name in records:
+            merged[name] = records[name]
+        elif name in old and old[name] in records:
+            merged[name] = records[old[name]]
+            via.add(name)
+    return merged, via
+
+
 def input_paths(inputs):
     """Each input path of each unit, sorted. The root folder (the directory of a member in the root) is not in it."""
     paths = set(inputs["mechanism"] + inputs["build"] + inputs["install"] + inputs["premises"])
@@ -495,12 +543,19 @@ def real_inputs(root, members):
     return unit_inputs(members, toolchain, programs(root), OUTSIDE_READS, alone_reads(root))
 
 
-def real_hashes(root, members, run_cmd=None, rev="HEAD"):
-    """The unit hashes of the checked-out HEAD, or of the commit or tree `rev`. Two git processes: one for the object
-    ids of the input paths and one for the top-level entries of the member folders."""
+def real_hash_sets(root, members, run_cmd=None, rev="HEAD"):
+    """(unit hashes, legacy hashes) of the checked-out HEAD, or of the commit or tree `rev`. Two git processes: one
+    for the object ids of the input paths and one for the top-level entries of the member folders."""
     inputs = real_inputs(root, members)
     ids, root_tree = object_ids(root, input_paths(inputs), rev, run_cmd)
-    return unit_hashes(members, inputs, ids, root_tree, entries=top_entries(root, members, rev, run_cmd))
+    entries = top_entries(root, members, rev, run_cmd)
+    return (unit_hashes(members, inputs, ids, root_tree, entries=entries),
+            legacy_hashes(members, inputs, ids, root_tree, entries=entries))
+
+
+def real_hashes(root, members, run_cmd=None, rev="HEAD"):
+    """The unit hashes of the checked-out HEAD, or of the commit or tree `rev`."""
+    return real_hash_sets(root, members, run_cmd, rev)[0]
 
 
 def record_names(hashes):
@@ -594,11 +649,14 @@ def plan_lists(plan):
             [v for v, leg in plan.items() if leg["premises"]])
 
 
-def table(names, records):
+def table(names, records, via=()):
+    """The plan table. A name in `via` has a record of its legacy hash only."""
     rows = ["| unit | system | hash | state |", "|---|---|---|---|"]
     for name in sorted(names, key=lambda n: (n[1], SYSTEMS.index(n[0]))):
         system, unit, h = name
         state = "recorded at " + records[name] if records is not None and name in records else "run"
+        if name in via:
+            state += " (legacy hash)"
         rows.append("| %s | %s | %s | %s |" % (unit, system, h, state))
     return "\n".join(rows) + "\n"
 
@@ -613,13 +671,17 @@ def plan_main():
     root = run(["git", "rev-parse", "--show-toplevel"], os.getcwd()).strip()
     members = members_from_metadata(json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps"], root)))
     check_names(members)
-    names = record_names(real_hashes(root, members))
+    hashes, legacy = real_hash_sets(root, members)
+    names = record_names(hashes)
+    old = legacy_names(names, legacy)
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     remote = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/") + "/" + repo if repo else ""
-    records = read_records(remote, names, os.environ.get("CI_DEFAULT_BRANCH") or "main", os.environ.get("GH_TOKEN", ""))
+    records = read_records(remote, sorted(set(names) | set(old.values())),
+                           os.environ.get("CI_DEFAULT_BRANCH") or "main", os.environ.get("GH_TOKEN", ""))
+    records, via = with_legacy(names, old, records)
     plan = plan_from_read(names, records)
     test_os, install_os, premises_os = plan_lists(plan)
-    text = table(names, records)
+    text = table(names, records, via)
     print(text, end="", flush=True)
     append(os.environ.get("GITHUB_STEP_SUMMARY"), text)
     append(os.environ.get("GITHUB_OUTPUT"), "".join("%s=%s\n" % (key, json.dumps(value, separators=(",", ":"))) for key, value in (

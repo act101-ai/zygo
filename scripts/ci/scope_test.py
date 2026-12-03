@@ -1309,10 +1309,12 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(self.changed("docs/x.md"), {"zygo-scan"})
         self.assertEqual(self.changed(".gitignore"), {"zygo-scan"})
         self.assertEqual(self.changed("scripts/install.sh"), {"zygo-scan", "install"})
-        # A mechanism input changes each unit.
+        # The mechanism input (ci.yml) changes each unit.
         every = set(self.members) | {"install", "premises"}
-        self.assertEqual(self.changed("scripts/ci/scope.py"), every)
         self.assertEqual(self.changed(".github/workflows/ci.yml"), every)
+        # A file of the CI scripts is no input of a unit (C-G3): it changes the scan alone, which reads each file.
+        self.assertEqual(self.changed("scripts/ci/scope.py"), {"zygo-scan"})
+        self.assertEqual(self.changed("scripts/ci/workflow_test.py"), {"zygo-scan"})
         # A build input changes each crate unit, and no other unit.
         self.assertEqual(self.changed("Cargo.lock"), set(self.members))
 
@@ -1761,6 +1763,70 @@ class C11(unittest.TestCase):
         new = self.hashes(members=members, entries=fixture_entries(), root="t2")
         self.assertEqual({u for u in base if base[u] != new[u]}, {"top", "leaf"})
 
+    def test_ci_scripts_are_no_input_of_a_unit(self):
+        # Only the workflow that runs the legs can change the result of a leg (C-G3). The files in scripts/ci cannot;
+        # the scope-test job runs their tests on each run.
+        self.assertEqual(scope.MECHANISM_INPUTS, (".github/workflows/ci.yml",))
+        self.assertEqual(self.changed(ids=fixture_ids(**{"scripts/ci": "x"})), set())
+        self.assertEqual(self.changed(ids=fixture_ids(**{".github/workflows/ci.yml": "x"})),
+                         self.crates | {"install", "premises"})
+
+    def legacy(self, ids, whole=()):
+        inputs = scope.unit_inputs(self.members, ("rust-toolchain.toml",), ("prog",), TABLE, ALONE)
+        return scope.legacy_hashes(self.members, inputs, ids, "t1", whole)
+
+    def test_legacy_hash_is_the_hash_of_the_old_input_set(self):
+        ids = fixture_ids(**{".github/workflows/ci.yml": scope.LEGACY_CI_ID, "scripts/ci": "now"})
+        # The old code: scripts/ci was a mechanism input; its id is the id at LEGACY_COMMIT.
+        inputs = scope.unit_inputs(self.members, ("rust-toolchain.toml",), ("prog",), TABLE, ALONE)
+        old = scope.unit_hashes(self.members, dict(inputs, mechanism=[".github/workflows/ci.yml", "scripts/ci"]),
+                                dict(ids, **{"scripts/ci": scope.LEGACY_SCRIPTS_CI_ID}), "t1", ())
+        self.assertEqual(self.legacy(ids), old)
+        # The legacy hash differs from the hash of the new input set, and does not depend on scripts/ci of HEAD.
+        new = self.hashes(ids=ids)
+        self.assertEqual({u for u in new if new[u] == old[u]}, set())
+        self.assertEqual(self.legacy(fixture_ids(**{".github/workflows/ci.yml": scope.LEGACY_CI_ID,
+                                                    "scripts/ci": "other"})), old)
+
+    def test_legacy_hash_needs_the_ci_workflow_of_the_legacy_commit(self):
+        # An old record does not cover a different workflow: no legacy hash.
+        self.assertEqual(self.legacy(fixture_ids()), {})
+        self.assertEqual(self.legacy(fixture_ids(**{".github/workflows/ci.yml": scope.LEGACY_CI_ID + "0"})), {})
+
+    def test_legacy_names_skip_equal_hashes(self):
+        ids = fixture_ids(**{".github/workflows/ci.yml": scope.LEGACY_CI_ID})
+        hashes = self.hashes(ids=ids, whole=("solo",))
+        legacy = self.legacy(ids, whole=("solo",))
+        names = scope.record_names(hashes)
+        old = scope.legacy_names(names, legacy)
+        # The whole-tree crate has no mechanism input, so its legacy hash is its hash: no second name.
+        self.assertEqual(set(old), {n for n in names if n[1] != "solo"})
+        self.assertEqual(old[("ubuntu", "core", hashes["core"])], ("ubuntu", "core", legacy["core"]))
+        self.assertEqual(scope.legacy_names(names, {}), {})
+
+    def test_record_of_the_legacy_hash_counts(self):
+        ids = fixture_ids(**{".github/workflows/ci.yml": scope.LEGACY_CI_ID})
+        hashes = self.hashes(ids=ids)
+        names = scope.record_names(hashes)
+        old = scope.legacy_names(names, self.legacy(ids))
+        # core has a record of its new hash, mid a record of its legacy hash, each other unit no record.
+        core = ("ubuntu", "core", hashes["core"])
+        mid = ("ubuntu", "mid", hashes["mid"])
+        with tempfile.TemporaryDirectory() as folder:
+            remote, commit = make_remote(folder, records=[core, old[mid]])
+            read = sorted(set(names) | set(old.values()))
+            records, _ = quiet(scope.read_records, remote, read, "main", wait=0)
+            merged, via = scope.with_legacy(names, old, records)
+            self.assertEqual(merged, {core: commit, mid: commit})
+            self.assertEqual(via, {mid})
+            plan = scope.make_plan(names, merged)
+            self.assertEqual([c["name"] for c in plan["ubuntu-latest"]["crates"]], sorted(self.crates - {"core", "mid"}))
+            table = scope.table(names, merged, via)
+            self.assertEqual(table.count("recorded at " + commit), 2)
+            self.assertEqual(table.count("recorded at " + commit + " (legacy hash)"), 1)
+        # A failed read stays a failed read.
+        self.assertEqual(scope.with_legacy(names, old, None), (None, set()))
+
     def test_schema_is_not_the_first_one(self):
         # The split of the inputs changed each crate hash; SCHEMA 2 makes the records of SCHEMA 1 not match.
         self.assertGreaterEqual(scope.SCHEMA, 2)
@@ -1807,8 +1873,8 @@ class C11(unittest.TestCase):
     def test_item_03(self):
         for path in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".gitattributes", ".cargo"):
             self.assertEqual(self.changed(ids=fixture_ids(**{path: "x"})), self.crates, path)
-        for path in (".github/workflows/ci.yml", "scripts/ci"):
-            self.assertEqual(self.changed(ids=fixture_ids(**{path: "x"})), self.crates | {"install", "premises"}, path)
+        self.assertEqual(self.changed(ids=fixture_ids(**{".github/workflows/ci.yml": "x"})),
+                         self.crates | {"install", "premises"})
         inputs = scope.unit_inputs(self.members, (), ("prog",), TABLE, ALONE)
         base = scope.unit_hashes(self.members, inputs, fixture_ids(), "t1", ())
         new = scope.unit_hashes(self.members, inputs, fixture_ids(), "t1", (), schema=scope.SCHEMA + 1)
@@ -2141,7 +2207,10 @@ class C11(unittest.TestCase):
                 # A spec file that no premise script reads.
                 ("docs/specs/2026-11-29-ci-result-cascade-design.md", {"zygo-scan"}, every - {"zygo-scan"}),
                 ("scripts/install.sh", {"install", "zygo-scan"}, every - {"install", "zygo-scan"}),
-                ("scripts/ci/scope.py", every, set()),
+                # A file of the CI scripts changes the scan alone (C-G3); ci.yml changes each unit.
+                ("scripts/ci/scope.py", {"zygo-scan"}, every - {"zygo-scan"}),
+                ("scripts/ci/workflow_test.py", {"zygo-scan"}, every - {"zygo-scan"}),
+                (".github/workflows/ci.yml", every, set()),
             ]
             for path, must, must_not in cases:
                 got = changed(path)

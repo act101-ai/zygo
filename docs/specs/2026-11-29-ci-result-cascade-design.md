@@ -141,12 +141,11 @@ The script reads file content only where it does today: the manifests, through `
 
 Inputs:
 
-- **Mechanism inputs** (in each unit): the constant `SCHEMA` in `scope.py` (start value 1; 2 since the test folders of a crate are alone inputs); `.github/workflows/ci.yml`; `scripts/ci/`.
+- **Mechanism inputs** (in each unit): the constant `SCHEMA` in `scope.py` (start value 1; 2 since the test folders of a crate are alone inputs); `.github/workflows/ci.yml`. `scripts/ci/` is no input of a unit since 2026-12-02 (C-G3): a file of the CI scripts cannot change the result of a leg, and the `scope-test` job runs their tests on each run. A change to the form of the hash increases `SCHEMA`.
 - **Build inputs** (in each crate unit): `Cargo.toml`, `Cargo.lock`, each root entry whose name starts with `rust-toolchain`, `.cargo/`, `.gitattributes`.
 
-The mechanism inputs and the build inputs together are the global inputs. They are today's `ALL_FILES` and `ALL_PREFIXES` (`scope.py:33-34`) with two additions **(author)**:
+The mechanism inputs and the build inputs together are the global inputs. They are today's `ALL_FILES` and `ALL_PREFIXES` (`scope.py:33-34`) with one addition **(author)**:
 
-- `scripts/ci/`: a change to the mechanism must not pass on old records.
 - `.gitattributes`: it sets how git writes each file to the work tree (`* text=auto eol=lf`). A change to it can change the bytes that a test reads, with no change to an object id.
 
 Definitions:
@@ -398,7 +397,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 **7.19 `scope` fails.** No plan exists. The legs are skipped and the run is red. `record` writes nothing.
 
-**7.20 A change to `scripts/ci/` or to `ci.yml`.** These are mechanism inputs. Each hash changes, so no old record matches. A change to the mechanism cannot use old records to pass. The run is a full run of all 21 pairs.
+**7.20 A change to `scripts/ci/` or to `ci.yml`.** `ci.yml` is a mechanism input: each hash changes, so no old record matches, and the run is a full run of all 21 pairs. A change to `scripts/ci/` changes no unit hash but the hash of the whole-tree crate (C§6.4); the `scope-test` job runs the tests of the scripts. Transition: up to 2026-12-02, `scripts/ci/` was a mechanism input. For a unit with no record of its hash, `scope.py` reads one more hash, the hash of the old input set with `scripts/ci/` at commit `1b9815da` (`LEGACY_COMMIT`), only when `ci.yml` is the same object as at that commit. This lookup goes away when `ci-prune.yml` has deleted the records of that commit (2026-12-17).
 
 **7.21 A docs change that is an input of a unit.** The change starts its own run (D11), and that run tests the unit. Example: `docs/specs/2026-11-18-zygo-design.md` is an input of `premises` and of `zygo-config`. With this design, the pull request of such a document runs these units itself. This document is no input of a unit but the scan.
 
@@ -475,7 +474,7 @@ Each flow was walked again after the changes of 2026-11-30 (result lists, no doc
 
 1. A changed object id of a top-level entry of a crate directory that is not `tests`, `benches` or `examples` changes the hash of that crate and of each crate that depends on it. A changed object id of `tests`, `benches` or `examples` of a crate directory changes the hash of that crate and of no crate that depends on it. Each of the two changes no other unit hash, with two exceptions that the test also shows: the crate with an alone input in or above that directory (in the real tree: `zygo-core`, through `ALONE_READS` and the conformance citations), and `install` when the change is to its input file (in the real tree: `crates/zygo/src/cmd/update.rs`). On the real tree: a change in `crates/zygo-core/tests` changes `zygo-core` and `zygo-scan` only; a change in `crates/zygo-core/src` changes `zygo-core`, each crate that depends on it, and `zygo-scan`.
 2. A changed object id of a propagating outside read (`OUTSIDE_READS`) changes the hash of each crate that it names and of their dependents, and of no other unit. A changed object id of a test-only outside read (`ALONE_READS`) changes the hash of each crate that it names, and of no other unit.
-3. A changed build input changes each crate hash, but not `install` and not `premises`. A changed mechanism input changes each unit hash.
+3. A changed build input changes each crate hash, but not `install` and not `premises`. A changed mechanism input changes each unit hash. A changed object id of `scripts/ci/` changes no unit hash. In the transition of C§7.20, the legacy hash is the hash of the old input set, a record of it counts for its unit, there is no legacy hash when `ci.yml` is not the object of `LEGACY_COMMIT`, and the fetch also holds one refspec for each legacy hash that differs from its unit hash.
 4. A changed alone input changes the hash of its crate only. The guards of C§6.3 fail on a read outside the test folders that only an alone entry covers, on a read of a file in the test folders of another crate that no table names, on a literal that names such a folder, on a link in a crate folder and on a cargo call that is not judged; they pass on the real tree. A change of the mode only of a top-level entry of a crate folder changes the hash of the dependents.
 5. The same input gives the same hashes on each call.
 6. A graph with a dependency cycle gives a hash for each crate.
