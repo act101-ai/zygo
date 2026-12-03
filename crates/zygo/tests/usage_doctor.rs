@@ -1045,6 +1045,7 @@ fn doctor_plugins_echoed_fields_are_escaped() {
         "icons:",
         "preview: ",
         "repo policy:",
+        "output style",
     ];
     let sane = |l: &[String]| {
         assert!(!l.iter().any(|x| x.starts_with("forged:") || x.contains('\u{1b}')), "{l:?}");
