@@ -662,12 +662,13 @@ fn h14_22_stdin_is_bounded_and_never_breaks_the_hud() {
 
     // Outside passthrough (op13 has passthrough false) the stdin `model` is a role name: the served model shows (AU10).
     let (_, row) = run(json!({ "effort": "high", "cwd": cwd, "model": { "id": "role-lead", "display_name": "Lead" } }).to_string().into_bytes());
-    assert!(row.contains(&format!("{CPU} opus-4.7 · high")) && !row.contains("role-lead") && !row.contains("Lead"), "{row}");
+    assert!(row.contains(&format!("{CPU} opus-4.7")) &&!row.contains("role-lead") && !row.contains("Lead"), "{row}");
 
     // A stdin string that the HUD uses prints escaped.
     let (d, row) = run(json!({ "effort": "\x1b]0;x\x07\u{202e}", "cwd": cwd }).to_string().into_bytes());
     assert_eq!(d.effort.as_deref(), Some("\x1b]0;x\x07\u{202e}"));
-    assert!(row.contains("opus-4.7 · \\u{1b}]"), "{row:?}");
+    // The row does not show the effort (SL-2), escaped or raw.
+    assert!(row.contains("opus-4.7") && !row.contains("\\u{1b}]"), "{row:?}");
     assert!(!row.contains('\x1b') && !row.contains('\x07') && !row.contains('\u{202e}'), "{row:?}");
     // `effort` as an object with a string level (PH5); another shape drops the effort part.
     assert_eq!(run(json!({ "effort": { "level": "low" }, "cwd": cwd }).to_string().into_bytes()).0.effort.as_deref(), Some("low"));
