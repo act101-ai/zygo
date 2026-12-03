@@ -1257,6 +1257,34 @@ fn twoline_view_json_with_statusline_style_renders_one_line() {
     assert!(row.starts_with(LOGO), "{row}");
 }
 
+/// SL§6.8, L§6.12: `collect` sets `in_run` from the run record of the session directory. No record, or a record that
+/// cannot be read (not the object, or a directory), gives no line 2 with line 2 content; a record gives line 2.
+#[test]
+fn twoline_line_2_only_with_a_readable_run_record() {
+    let line2 = [("ZYGO_TEST_LINE2", "plan x")];
+    let record = |fx: &Fx| fx.dir.join(zygo_work::lead_edit::RUN_FILE);
+    let fx = Fx::new();
+    let d = fx.run(&line2, T);
+    assert!(!d.in_run);
+    assert_eq!(text(&d).lines().count(), 1, "no record: {}", text(&d));
+
+    zygo_work::lead_edit::start_run(&fx.dir, "act101:execute-work").unwrap();
+    let d = fx.run(&line2, T);
+    assert!(d.in_run);
+    assert_eq!(text(&d).lines().count(), 2, "record: {}", text(&d));
+
+    std::fs::write(record(&fx), b"not json").unwrap();
+    let d = fx.run(&line2, T);
+    assert!(!d.in_run);
+    assert_eq!(text(&d).lines().count(), 1, "bad record: {}", text(&d));
+
+    let fx = Fx::new();
+    std::fs::create_dir(record(&fx)).unwrap();
+    let d = fx.run(&line2, T);
+    assert!(!d.in_run);
+    assert_eq!(text(&d).lines().count(), 1, "directory: {}", text(&d));
+}
+
 /// SL§6.2, D59 (c), (y): `collect` copies `ZYGO_TEST_LINE2` into `HudData.test_line2`.
 #[test]
 #[ignore = "timing: collect runs workers with wall-time caps"]

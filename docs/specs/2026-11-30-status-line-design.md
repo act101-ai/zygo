@@ -136,6 +136,8 @@ Rules of the table:
 
 **Output.** The hook prints line 1. When line 2 has content, it prints `\n` and line 2. There is no final newline. When line 2 has no content, or `line2 = false` (SL§6.5), the output is line 1 only.
 
+**Only during an execute run** *(operator, 2026-12-03)*. The hook prints line 2 only when the session directory holds a readable run record (`execute-run.json`, lead quick-edit design L§6.12). With no record, or a record that cannot be read, the output is line 1 only. The `line2` setting has no effect then. During a run, the rules above apply. The preview of `zygo doctor` and `zygo statusline` (SL§6.5) always shows line 2 as a sample.
+
 **Line 1** is the layout of SL§6.3. Gaps are today's compact gaps and are fixed: one space after the logo when the first group of the layout shows, two when a later group is first; two between groups; one inside a group (`row`, `render.rs:818-834`).
 
 **Line 2 head (SL-D3).** The stripe, one space, the logo reflection `zʎƃo` in `2;37`; with the plain icon set, four spaces in place of the reflection; with `NO_COLOR`, no stripe (H OP10, H OP11, H AU8 as they were for verbose row 2). One space follows, then the content of SL§6.8. The space after the head of line 2 is always one.
@@ -313,7 +315,7 @@ The slash form `/zygo:plan` does the same; `slash_parity.rs` gets rows for the t
 
 ### 6.8 Line 2 content and width (P5-8)
 
-Line 2 has content when the plan has a derived part or a report is stored. The layout is fixed:
+Line 2 has content when the plan has a derived part or a report is stored. The hook shows line 2 only during an execute run (SL§6.2, L§6.12) *(operator, 2026-12-03)*. The layout is fixed:
 
 ```
 ▌▌▌ zʎƃo ◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m
@@ -578,3 +580,4 @@ P5-9:
 - 2026-12-02 (SL-17, lead decision D77 o): the SL§12 row of V§6.4.5 and V§13 item 13 counts six steps: V§6.4.5 had five steps when SL-17 added the lead check of `plan_status` as step 4.
 - 2026-12-02 (FM-32; feature modules design FM§12 row "SL§6.1, SL§6.7, SL§6.8, SL-D11", FM-D1, FM-D2; built by FM-23 and FM-26): the line 1 segments that are not of `results` or `mail` are of `statusline`; the tool `plan_status`, the verb `plan` and the line 2 segments are of `plan`, and the tool has `also: ["work_units"]`. The `SegDecl` block of SL§6.1 has `capability` (FM§6.14, FM-31).
 - 2026-12-02 (SL-19, D100; HUD OP15, operator): PR #391 is merged. The segment `phase` shows the tmux icon, `ctx` the ctx icon; the plain set has symbols in place of label words, on line 1 and line 2 (SL-D7, SL§6.8, SL§11 PS1). The segment ids and slots do not change. `update <new>` (K§6.5.5) and `r<n>` keep their text: no glyph is approved for them (backlog).
+- 2026-12-03 (operator): line 2 shows only during an execute run (SL§6.2, SL§6.8). The hook reads the run record of lead quick-edit design L§6.12. With no readable record, the HUD is line 1 only, whatever the `line2` setting. The preview keeps line 2 as a sample.

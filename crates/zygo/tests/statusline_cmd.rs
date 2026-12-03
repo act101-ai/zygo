@@ -245,13 +245,14 @@ fn slset_config_check_gives_the_statusline_line2_error() {
     assert!(out.lines().any(|l| l == "error: statusline.line2: expected a boolean"), "{out}");
 }
 
-/// SL§13 item 34 through the binary (SL-3): `line2` false in `view.json` gives one line; `line2` true in
-/// `overrides.json` over it gives two; no stderr line.
+/// SL§13 item 34 through the binary (SL-3): in an execute run (L§6.12), `line2` false in `view.json` gives one line;
+/// `line2` true in `overrides.json` over it gives two; no stderr line.
 #[test]
 #[ignore = "timing: the 3 s statusline hook bound in the zygo binary"]
 fn hook_statusline_takes_line2_from_the_overrides_then_the_view() {
     let f = fx("", false);
     let sd = SessionDir::new(f.dir.clone());
+    zygo_work::lead_edit::start_run(&f.dir, "execute-work").unwrap();
     SessionView { session: "S1".into(), statusline: Some(json!({ "line2": false })), ..Default::default() }.save(&sd).unwrap();
     for (overrides, lines) in [(None, 1), (Some(json!({ "statusline": { "line2": true } })), 2)] {
         if let Some(o) = overrides {

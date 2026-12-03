@@ -951,6 +951,7 @@ pub fn collect(
         plan,
         report,
         now,
+        in_run: zygo_work::lead_edit::in_run(session_dir),
         #[cfg(feature = "test-hooks")]
         test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
     }
