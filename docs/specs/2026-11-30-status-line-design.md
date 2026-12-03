@@ -95,7 +95,7 @@ A test fails unless: each name in the four lists is a declared segment of that l
 | Id | H§6.2 | Module | Default group | Drop rank | Pinned | Slots and defaults |
 |---|---|---|---|---|---|---|
 | `phase` (the tmux state, HUD OP15 (4)) | 2 | `statusline` | 1 | | yes | `phase.building` `yellow`, `phase.draining` `red`, `phase.stopping` `bold red`, `phase.down` `dim` |
-| `name` | 2a | `mail` | 1 | | yes | `name` `bold` |
+| `name` | 2a | `mail` | 1 | | yes | `name` `green` |
 | `mail` | 2b | `mail` | 1 | | yes | `mail` `yellow` |
 | `work` | 3 | `statusline` | 1 | 18 | no | `work` `bold blue`; `work.branch` `blue` (a live branch when the session has no work item, `render.rs:605`) |
 | `worktree` | 4 | `statusline` | 1 | 16 | no | `worktree` `172/yellow` |
@@ -159,7 +159,7 @@ P5-2 gives line 2 as a slot with no content. P5-8 fills it.
 
 ```toml
 [statusline]
-line1 = [["phase", "name", "mail", "work", "worktree"], ["model", "profile"], ["ctx", "bar", "threshold"],
+line1 = [["phase", "name", "mail", "work", "worktree"], ["profile", "model"], ["ctx", "bar", "threshold"],
          ["tokens"], ["spend"], ["cache"], ["trimmed"], ["runtime"], ["stale", "marker"], ["update"]]
 drop  = ["update", "trimmed", "cache", "runtime", "tokens", "threshold", "spend", "profile", "model", "bar",
          "stale", "worktree", "ctx", "work"]
@@ -578,3 +578,4 @@ P5-9:
 - 2026-12-02 (SL-17, lead decision D77 o): the SL§12 row of V§6.4.5 and V§13 item 13 counts six steps: V§6.4.5 had five steps when SL-17 added the lead check of `plan_status` as step 4.
 - 2026-12-02 (FM-32; feature modules design FM§12 row "SL§6.1, SL§6.7, SL§6.8, SL-D11", FM-D1, FM-D2; built by FM-23 and FM-26): the line 1 segments that are not of `results` or `mail` are of `statusline`; the tool `plan_status`, the verb `plan` and the line 2 segments are of `plan`, and the tool has `also: ["work_units"]`. The `SegDecl` block of SL§6.1 has `capability` (FM§6.14, FM-31).
 - 2026-12-02 (SL-19, D100; HUD OP15, operator): PR #391 is merged. The segment `phase` shows the tmux icon, `ctx` the ctx icon; the plain set has symbols in place of label words, on line 1 and line 2 (SL-D7, SL§6.8, SL§11 PS1). The segment ids and slots do not change. `update <new>` (K§6.5.5) and `r<n>` keep their text: no glyph is approved for them (backlog).
+- 2026-12-03 (operator): "there should probably be hud representation of which model profile is selected. we only need to show instance name in the hud if it it is communicating with other instances in the workspace, in which case it should be green and have an appropriate icon. I would put profile right before model." The default `line1` (`LINE_1`, SL§6.3) has the group `["profile", "model"]` in place of `["model", "profile"]`: the profile shows right before the model. The drop order (`LINE_1_DROPS`) does not change. The segment `name` (M§9a) shows only when the workspace has a member other than this session: the HUD reads the keys of `members` in `workspace.json`, in the same read that gives `phase` and the run time. The default of the slot `name` is `green` in place of `bold`, and the segment has the icon `member` (Nerd U+F0849, plain `@`), which is also in the `zygo doctor` icon line. The rule that hides the name while `worktree` shows the same name does not change.

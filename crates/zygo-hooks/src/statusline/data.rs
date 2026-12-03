@@ -942,7 +942,8 @@ pub fn collect(
         effort,
         trimmed_bytes,
         phase: member.phase,
-        member_name,
+        // The name shows only when the workspace has another member (operator request 2026-12-03, M§9a).
+        member_name: member_name.filter(|_| member.peers),
         unread,
         run_time: member.start.map(|start| now.saturating_sub(start)),
         team_host: var(env, "ZYGO_URL").and_then(|u| zygo_proxy::Url::parse(&u).ok()?.host_str().map(str::to_string)),

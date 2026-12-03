@@ -39,25 +39,26 @@ const PROFILE: &str = "\u{f0626}";
 const DB: &str = "\u{f01bc}";
 const CTX: &str = "\u{f035b}";
 const TMUX: &str = "\u{ebc8}";
+const MEMBER: &str = "\u{f0849}";
 
 /// The compact `printf` of H§6.3 without its final `\n`.
 fn op13_compact() -> String {
     format!(
-        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[2m↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
+        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[36m{PROFILE} fast\x1b[0m \x1b[35m{CPU} opus-4.7\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[2m↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
     )
 }
 
 /// H§6.4 example 1: compact, threshold 600k, main worktree.
 fn example_1() -> String {
     format!(
-        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰▰\x1b[2m▱▱▱\x1b[0m \x1b[2m⇣600k  ↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
+        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m  \x1b[36m{PROFILE} fast\x1b[0m \x1b[35m{CPU} opus-4.7\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰▰\x1b[2m▱▱▱\x1b[0m \x1b[2m⇣600k  ↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
     )
 }
 
 /// H§6.4 example 3: compact, OP13 data, status data 100 s old.
 fn example_3() -> String {
     format!(
-        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2m{CTX} 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  stale\x1b[0m"
+        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[36m{PROFILE} fast\x1b[0m \x1b[2m{CPU} opus-4.7  {CTX} 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  stale\x1b[0m"
     )
 }
 
@@ -571,12 +572,12 @@ fn h14_20_compact_drops_segments_in_order_and_width_sources() {
     let (cache, trimmed) = (format!("{DB} 92%"), "✂ 23k");
     // One step per segment, in the H§6.7 order.
     let steps = [
-        ("all", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale")),
-        ("trimmed", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  stale")),
-        ("cache", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  stale")),
-        ("tokens", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {spend}  stale")),
-        ("threshold", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar}  {spend}  stale")),
-        ("spend", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar}  stale")),
+        ("all", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale")),
+        ("trimmed", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  stale")),
+        ("cache", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  stale")),
+        ("tokens", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {spend}  stale")),
+        ("threshold", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar}  {spend}  stale")),
+        ("spend", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar}  stale")),
         ("profile", format!("{head}{work}{tree}  {model}  {ctx} {bar}  stale")),
         ("model", format!("{head}{work}{tree}  {ctx} {bar}  stale")),
         ("bar cells", format!("{head}{work}{tree}  {ctx}  stale")),
@@ -764,6 +765,7 @@ fn the_glyph_table_names_each_icon_of_a_set() {
         ("logo", LOGO, "zygo"),
         ("reflection", REFLECTION, ""),
         ("tmux", TMUX, "▣"),
+        ("member", MEMBER, "@"),
         ("mail", "\u{2709}", "✉"),
         ("branch", BRANCH, ""),
         ("github", "\u{f408}", ""),
@@ -786,7 +788,7 @@ fn the_glyph_table_names_each_icon_of_a_set() {
     ] {
         assert_eq!((n[name], p[name]), (nerd, plain), "{name}");
     }
-    assert_eq!(n.len(), 23);
+    assert_eq!(n.len(), 24);
 }
 
 // ---- segments ----
@@ -795,10 +797,10 @@ fn worked(work: &str, branch: Option<&str>) -> HudData {
     HudData { work: Some(work.into()), branch: branch.map(str::to_string), worktree: None, ..op13() }
 }
 
-/// The compact row up to the model group.
+/// The compact row up to the profile and model group.
 fn first_group(d: &HudData, env: &RenderEnv) -> String {
     let out = render(d, env);
-    let cut = out.find(if env.icons == IconSet::Nerd { CPU } else { "opus" }).unwrap();
+    let cut = out.find(if env.icons == IconSet::Nerd { PROFILE } else { "≡" }).unwrap();
     strip(&out[..cut]).trim_end().to_string()
 }
 
@@ -833,7 +835,7 @@ fn work_item_markers() {
     assert_eq!(first_group(&live, &plain), "zygo feat");
     let none = HudData { work: None, branch: None, worktree: None, ..with(|s| s.work = None) };
     assert_eq!(first_group(&none, &text_env()), LOGO);
-    assert!(compact_text(&none).starts_with(&format!("{LOGO}  {CPU} opus-4.7 ")), "{}", compact_text(&none));
+    assert!(compact_text(&none).starts_with(&format!("{LOGO}  {PROFILE} fast {CPU} opus-4.7  ")), "{}", compact_text(&none));
     // Escaped, then cut to 32 cells.
     let forged = worked("x\x1b[31m\ny", None);
     assert_eq!(first_group(&forged, &text_env()), format!("{LOGO} x\\u{{1b}}[31m\\ny"));
@@ -850,7 +852,7 @@ fn worktree_git_marks_model_profile() {
     assert!(long.contains(&format!("{TREE} {}…  ", "w".repeat(23))), "{long}");
     assert!(!compact_text(&HudData { worktree: None, ..op13() }).contains(TREE));
     let plain = render(&op13(), &renv(IconSet::Plain, ColorMode::Off, 200));
-    assert!(plain.starts_with("zygo main ⌂ hud-work  opus-4.7 ≡ fast  "), "{plain}");
+    assert!(plain.starts_with("zygo main ⌂ hud-work  ≡ fast opus-4.7  "), "{plain}");
 
     // Git marks: not in line 1 (an optional segment, SL§6.1); its text is a `render.rs` unit test.
     let marks = |ahead: Option<u32>, behind: Option<u32>| HudData { ahead, behind, ..op13() };
@@ -863,7 +865,7 @@ fn worktree_git_marks_model_profile() {
 
     // Model: the served model without a leading `claude-`; never the effort (SL§6.1 rule 3); none without a status
     // `model`.
-    assert!(compact_text(&op13()).contains(&format!("{CPU} opus-4.7 {PROFILE}")));
+    assert!(compact_text(&op13()).contains(&format!("{PROFILE} fast {CPU} opus-4.7")));
     assert!(!compact_text(&op13()).contains("high"));
     let other = with(|s| s.model = Some("gpt-5.5\x07".into()));
     assert!(compact_text(&other).contains(&format!("{CPU} gpt-5.5\\u{{07}} ")));
@@ -875,11 +877,11 @@ fn worktree_git_marks_model_profile() {
 
     // Profile: `view.json`, else the status; 16 cells at most.
     let fallback = HudData { profile: None, ..with(|s| s.profile = Some("deep".into())) };
-    assert!(compact_text(&fallback).contains(&format!("{PROFILE} deep  ")));
+    assert!(compact_text(&fallback).contains(&format!("{PROFILE} deep {CPU}")));
     let none = HudData { profile: None, ..with(|s| s.profile = None) };
     assert!(!compact_text(&none).contains(PROFILE));
     let long = HudData { profile: Some("p".repeat(30)), ..op13() };
-    assert!(compact_text(&long).contains(&format!("{PROFILE} {}…  ", "p".repeat(15))));
+    assert!(compact_text(&long).contains(&format!("{PROFILE} {}… {CPU}", "p".repeat(15))));
 }
 
 #[test]
@@ -906,7 +908,7 @@ fn tokens_spend_cache_trimmed() {
     let notional = with(|s| (s.spend_usd, s.spend_notional) = (Some(1.84), Some(true)));
     assert!(render(&notional, &nerd()).contains("\x1b[2m↑1.2m ↓48k  ≈\x1b[0m\x1b[32m$1.84\x1b[0m  "), "{:?}", render(&notional, &nerd()));
     let plain = render(&notional, &renv(IconSet::Plain, ColorMode::Off, 200));
-    assert_eq!(plain, "zygo main ⌂ hud-work  opus-4.7 ≡ fast  ◔ 196k/1m ■□□□□  ↑1.2m ↓48k  ≈$1.84  ↺ 92%  ✂ 23k");
+    assert_eq!(plain, "zygo main ⌂ hud-work  ≡ fast opus-4.7  ◔ 196k/1m ■□□□□  ↑1.2m ↓48k  ≈$1.84  ↺ 92%  ✂ 23k");
     // A team session has no `spend_usd` yet: no spend segment.
     let team = with(|s| (s.spend_usd, s.requests_priced, s.spend_notional) = (None, None, Some(true)));
     assert!(compact_text(&team).contains(&format!("↑1.2m ↓48k  {DB} 92%")), "{}", compact_text(&team));
@@ -974,7 +976,7 @@ fn failure_markers_and_stale_dimming() {
     assert_eq!(render(&stale, &nerd()), example_3());
     // A profile that comes from the status is proxy-derived.
     let fallback = HudData { profile: None, ..stale.clone() };
-    assert!(render(&fallback, &nerd()).contains(&format!("\x1b[2m{CPU} opus-4.7 {PROFILE} fast  {CTX} 196k/1m")));
+    assert!(render(&fallback, &nerd()).contains(&format!("\x1b[2m{PROFILE} fast {CPU} opus-4.7  {CTX} 196k/1m")));
     // A red cache share is dim too.
     let mut team = HudData { team_host: Some("h".into()), ..stale.clone() };
     status(&mut team).team_session = Some(true);
@@ -1049,7 +1051,7 @@ fn workspace_phase() {
     assert_eq!(
         compact_text(&d),
         format!(
-            "{LOGO} {TMUX} draining {BRANCH} main  {CPU} opus-4.7 {PROFILE} fast  {CTX} 512k/1m ▰▰▰▰▱ ⇣600k  ↑9.8m ↓210k  ≈$21.07  {DB} 88%  ✂ 1.1m"
+            "{LOGO} {TMUX} draining {BRANCH} main  {PROFILE} fast {CPU} opus-4.7  {CTX} 512k/1m ▰▰▰▰▱ ⇣600k  ↑9.8m ↓210k  ≈$21.07  {DB} 88%  ✂ 1.1m"
         )
     );
     assert!(
@@ -1119,9 +1121,9 @@ fn mailed(name: Option<&str>, unread: Option<usize>) -> HudData {
 fn member_mail_groups_and_colors() {
     let d = HudData { phase: Some("draining".into()), ..mailed(Some("ana"), Some(3)) };
     let compact = render(&d, &nerd());
-    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31m{TMUX} draining\x1b[0m \x1b[1mana\x1b[0m \x1b[33m✉ 3\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[35m{CPU} opus-4.7")), "{compact:?}");
+    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31m{TMUX} draining\x1b[0m \x1b[32m{MEMBER} ana\x1b[0m \x1b[33m✉ 3\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[36m{PROFILE} fast\x1b[0m \x1b[35m{CPU} opus-4.7")), "{compact:?}");
     let d = mailed(Some("ana"), Some(3));
-    assert!(compact_text(&d).starts_with(&format!("{LOGO} ana ✉ 3 {BRANCH} main {TREE} hud-work  {CPU} opus-4.7")));
+    assert!(compact_text(&d).starts_with(&format!("{LOGO} {MEMBER} ana ✉ 3 {BRANCH} main {TREE} hud-work  {PROFILE} fast {CPU} opus-4.7")));
 }
 
 #[test] // M§13 #10: `✉ 3` in both sets, nothing at zero, `99+` above 99
@@ -1132,14 +1134,14 @@ fn mail_count_forms() {
     assert_eq!(render(&mailed(None, Some(0)), &nerd()), op13_compact());
     assert_eq!(render(&mailed(None, None), &nerd()), op13_compact());
     let plain = render(&mailed(Some("ana"), Some(3)), &renv(IconSet::Plain, ColorMode::Off, 200));
-    assert!(plain.starts_with("zygo ana ✉ 3 main ⌂ hud-work  "), "{plain:?}");
+    assert!(plain.starts_with("zygo @ ana ✉ 3 main ⌂ hud-work  "), "{plain:?}");
     let plain = render(&mailed(Some("ana"), Some(100)), &renv(IconSet::Plain, ColorMode::Off, 200));
-    assert!(plain.starts_with("zygo ana ✉ 99+ main ⌂ hud-work  "), "{plain:?}");
+    assert!(plain.starts_with("zygo @ ana ✉ 99+ main ⌂ hud-work  "), "{plain:?}");
 }
 
 #[test] // M§13 #11, H AU19, H-C6
 fn member_name_shows_once_escaped_and_cut() {
-    assert!(compact_text(&HudData { worktree: None, ..mailed(Some("ana"), None) }).starts_with(&format!("{LOGO} ana {BRANCH} main  ")));
+    assert!(compact_text(&HudData { worktree: None, ..mailed(Some("ana"), None) }).starts_with(&format!("{LOGO} {MEMBER} ana {BRANCH} main  ")));
     // Equal to the worktree name: only the worktree segment shows it.
     assert_eq!(render(&mailed(Some("hud-work"), None), &nerd()), op13_compact());
     // Width removes the worktree segment: the name shows in its place, once.
@@ -1147,12 +1149,12 @@ fn member_name_shows_once_escaped_and_cut() {
     assert_eq!((narrow.matches("hud-work").count(), narrow.contains(TREE)), (1, false), "{narrow:?}");
     assert_eq!(render(&mailed(Some(""), None), &nerd()), op13_compact());
     let long = "a".repeat(40);
-    assert!(compact_text(&mailed(Some(&long), None)).starts_with(&format!("{LOGO} {}… {BRANCH} main", "a".repeat(31))));
+    assert!(compact_text(&mailed(Some(&long), None)).starts_with(&format!("{LOGO} {MEMBER} {}… {BRANCH} main", "a".repeat(31))));
     let hostile = compact_text(&mailed(Some("ana\x1b[31m\n"), None));
-    assert!(hostile.starts_with(&format!("{LOGO} ana\\u{{1b}}[31m\\n {BRANCH} main")), "{hostile:?}");
+    assert!(hostile.starts_with(&format!("{LOGO} {MEMBER} ana\\u{{1b}}[31m\\n {BRANCH} main")), "{hostile:?}");
     // Escape first, then cut (AU19): 20 newlines are 40 cells of `\n`.
     let lines = compact_text(&mailed(Some(&"\n".repeat(20)), None));
-    assert!(lines.starts_with(&format!("{LOGO} {}\\… {BRANCH} main", "\\n".repeat(15))), "{lines:?}");
+    assert!(lines.starts_with(&format!("{LOGO} {MEMBER} {}\\… {BRANCH} main", "\\n".repeat(15))), "{lines:?}");
 }
 
 #[test] // M§9a: neither segment is dropped for width
@@ -1160,7 +1162,7 @@ fn member_mail_never_dropped_for_width() {
     let d = mailed(Some("ana"), Some(3));
     for width in [200, 115, 100, 80, 60, 40, 30, 20, 1] {
         let c = strip(&render(&d, &renv(IconSet::Nerd, ColorMode::Ansi256, width)));
-        assert!(c.starts_with(&format!("▌▌▌ {LOGO} ana ✉ 3")), "{width}: {c}");
+        assert!(c.starts_with(&format!("▌▌▌ {LOGO} {MEMBER} ana ✉ 3")), "{width}: {c}");
     }
 }
 
@@ -1210,7 +1212,7 @@ fn run_time_segment_op13_compact_bytes() {
     assert_eq!(
         render(&d, &nerd()),
         format!(
-            "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[2m↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k  {CLOCK} 5h12m\x1b[0m"
+            "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[36m{PROFILE} fast\x1b[0m \x1b[35m{CPU} opus-4.7\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰\x1b[2m▱▱▱▱\x1b[0m  \x1b[2m↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k  {CLOCK} 5h12m\x1b[0m"
         )
     );
     // Without a run time the bytes are the reference bytes (T§3.1 last row).
@@ -1224,7 +1226,7 @@ fn run_time_segment_example_3_stale_bytes_and_a_local_run() {
     assert_eq!(
         render(&stale, &nerd()),
         format!(
-            "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2m{CTX} 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  {CLOCK} 5h12m  stale\x1b[0m"
+            "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m \x1b[38;5;172m{TREE} hud-work\x1b[0m  \x1b[36m{PROFILE} fast\x1b[0m \x1b[2m{CPU} opus-4.7  {CTX} 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  {CLOCK} 5h12m  stale\x1b[0m"
         )
     );
     // `stale` leaves the run-time run unchanged: same cells, style (dim, default).
@@ -1274,11 +1276,11 @@ fn run_time_width_compact_goes_third_after_trimmed_and_cache() {
     // The Nerd clock counts 2 cells (H§6.7).
     assert_eq!(cells(&rt), 8);
     let steps = [
-        ("all", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  {rt}  stale")),
-        ("trimmed", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {rt}  stale")),
-        ("cache", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {rt}  stale")),
-        ("run time", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  stale")),
-        ("tokens", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {spend}  stale")),
+        ("all", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  {rt}  stale")),
+        ("trimmed", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {rt}  stale")),
+        ("cache", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  {rt}  stale")),
+        ("run time", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  stale")),
+        ("tokens", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {spend}  stale")),
     ];
     assert_eq!(at(200), steps[0].1);
     for pair in steps.windows(2) {
@@ -1318,9 +1320,9 @@ fn update_segment_is_removed_first_for_width_compact() {
     let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
     let (cache, trimmed) = (format!("{DB} 92%"), "✂ 23k");
     let steps = [
-        ("all", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale  update 0.5.0")),
-        ("update", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale")),
-        ("trimmed", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  stale")),
+        ("all", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale  update 0.5.0")),
+        ("update", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale")),
+        ("trimmed", format!("{head}{work}{tree}  {profile} {model}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  stale")),
     ];
     assert_eq!(at(200), steps[0].1);
     for pair in steps.windows(2) {
@@ -1566,7 +1568,7 @@ fn layout_drop_order_is_derived_and_a_set_drop_removes_only_its_ids() {
     }
     let full = laid_text(&d, &Settings::default(), 200);
     let one = laid_text(&d, &laid(LINE_1, Some(&["model"])), 1);
-    assert_eq!(one, full.replace(&format!("  {CPU} opus-4.7 "), "  "));
+    assert_eq!(one, full.replace(&format!(" {CPU} opus-4.7"), ""));
 }
 
 /// SL§13 item 10, SL§6.1 rule 6: a layout with `bar` and no `ctx` shows the bar, also with `ctx` in `drop`; with
@@ -1581,8 +1583,8 @@ fn layout_coupled_segments_follow_the_segments_shown() {
     assert_eq!(laid_text(&op13(), &both, 20), format!("{LOGO}  {BRANCH} main"));
     let named = HudData { member_name: Some("hud-work".into()), ..op13() };
     assert_eq!(laid_text(&named, &laid(&[&["name", "worktree"]], None), 200), format!("{LOGO} {TREE} hud-work"));
-    assert_eq!(laid_text(&named, &laid(&[&["name"]], None), 200), format!("{LOGO} hud-work"));
-    assert_eq!(laid_text(&named, &laid(&[&["name", "worktree"]], Some(&["worktree"])), 1), format!("{LOGO} hud-work"));
+    assert_eq!(laid_text(&named, &laid(&[&["name"]], None), 200), format!("{LOGO} {MEMBER} hud-work"));
+    assert_eq!(laid_text(&named, &laid(&[&["name", "worktree"]], Some(&["worktree"])), 1), format!("{LOGO} {MEMBER} hud-work"));
 }
 
 /// SL-D5: a layout of pinned segments only, and one with no pinned segment, render; width removes no pinned one.

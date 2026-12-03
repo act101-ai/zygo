@@ -398,7 +398,7 @@ fn start_of(record: serde_json::Value) -> Option<u64> {
 fn start_rule_first_started_at_when_the_record_names_this_session() {
     let fx = Fx::new();
     fx.state(ID, &with_record(serde_json::json!({ "zygo_session": SID, "first_started_at": 1_700_000_000u64 })));
-    assert_eq!(member_read(&fx.paths(), &member(SID, ID)), MemberRead { phase: Some("up".into()), start: Some(1_700_000_000) });
+    assert_eq!(member_read(&fx.paths(), &member(SID, ID)), MemberRead { phase: Some("up".into()), start: Some(1_700_000_000), peers: false });
     let p = serde_json::json!({ "zygo_session": SID, "started_at": 1_750_000_000u64 });
     assert_eq!(start_of(serde_json::json!({ "zygo_session": SID, "pending": p, "first_started_at": 1_700_000_000u64 })), Some(1_700_000_000));
     // The record belongs through `pending` only (`record_of`, `crates/zygo-hooks/src/workspace.rs:480-482`).
@@ -461,18 +461,18 @@ fn start_rule_no_start_when_workspace_json_fails_a_read_check() {
     // The pane's record does not decode: no start; the phase still shows.
     for bad in [serde_json::json!({ "zygo_session": SID, "first_started_at": "x" }), serde_json::json!(7)] {
         fx.state(ID, &with_record(bad));
-        assert_eq!(member_read(&fx.paths(), &member(SID, ID)), MemberRead { phase: Some("up".into()), start: None });
+        assert_eq!(member_read(&fx.paths(), &member(SID, ID)), MemberRead { phase: Some("up".into()), start: None, peers: false });
     }
     // `members` is not an object: no start; the phase still shows.
     fx.state(ID, br#"{"version":1,"phase":"up","members":[]}"#);
-    assert_eq!(member_read(&fx.paths(), &member(SID, ID)), MemberRead { phase: Some("up".into()), start: None });
+    assert_eq!(member_read(&fx.paths(), &member(SID, ID)), MemberRead { phase: Some("up".into()), start: None, peers: false });
 }
 
 #[test] // rule 1: outside a workspace, the ULID time of `view.session`; no file read
 fn start_rule_outside_a_workspace() {
     let fx = Fx::new();
     let own = |s: &str| member_read(&fx.paths(), &SessionView { session: s.into(), ..Default::default() });
-    assert_eq!(own(SID), MemberRead { phase: None, start: Some(OWN) });
+    assert_eq!(own(SID), MemberRead { phase: None, start: Some(OWN), peers: false });
     for bad in ["S1", "", "80000000000000000000000000"] {
         assert_eq!(own(bad), MemberRead::default(), "{bad:?}");
     }
@@ -540,7 +540,7 @@ fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
     let sd = SessionDir::new(fx.dir.clone());
     fx.state(
         ID,
-        &serde_json::json!({ "version": 1, "phase": "draining", "members": { PANE: { "zygo_session": SID, "first_started_at": 1_700_000_000u64 } } })
+        &serde_json::json!({ "version": 1, "phase": "draining", "members": { PANE: { "zygo_session": SID, "first_started_at": 1_700_000_000u64 }, "kzzzz2222": {} } })
             .to_string()
             .into_bytes(),
     );
@@ -558,7 +558,7 @@ fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
     };
 
     let direct = view(true);
-    assert_eq!(member_read(&fx.paths(), &direct), MemberRead { phase: None, start: Some(1_700_000_000) });
+    assert_eq!(member_read(&fx.paths(), &direct), MemberRead { phase: None, start: Some(1_700_000_000), peers: true });
     let d = hud_of(&direct);
     assert_eq!(fx.read(), None);
     assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (None, Some("wt-en"), Some(1)));
@@ -569,10 +569,28 @@ fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
 
     // Control: the same member on a pane shows the phase.
     let pane = view(false);
-    assert_eq!(member_read(&fx.paths(), &pane), MemberRead { phase: Some("draining".into()), start: Some(1_700_000_000) });
+    assert_eq!(member_read(&fx.paths(), &pane), MemberRead { phase: Some("draining".into()), start: Some(1_700_000_000), peers: true });
     let d = hud_of(&pane);
     assert_eq!(fx.read().as_deref(), Some("draining"));
     assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (Some("draining"), Some("wt-en"), Some(1)));
     let line = strip(&ansi(&d, 200));
     assert!(line.contains(&format!("{TMUX} draining")) && line.contains("wt-en"), "{line}");
+}
+
+#[test] // operator request 2026-12-03: `peers` is true when `members` holds a key other than the session's pane
+fn member_read_peers_counts_the_other_members() {
+    let fx = Fx::new();
+    let peers = |members: serde_json::Value| {
+        fx.state(ID, serde_json::json!({ "version": 1, "phase": "up", "members": members }).to_string().as_bytes());
+        member_read(&fx.paths(), &member(SID, ID)).peers
+    };
+    assert!(!peers(serde_json::json!({})));
+    assert!(!peers(serde_json::json!({ PANE: {} })));
+    assert!(peers(serde_json::json!({ PANE: {}, "kzzzz2222": {} })));
+    assert!(peers(serde_json::json!({ "kzzzz2222": {} })));
+    // The pane's record does not decode: the other member still counts.
+    assert!(peers(serde_json::json!({ PANE: 7, "kzzzz2222": {} })));
+    assert!(!peers(serde_json::json!([])));
+    fx.state(ID, br#"{"version":1,"phase":"up"}"#);
+    assert!(!member_read(&fx.paths(), &member(SID, ID)).peers);
 }

@@ -205,7 +205,7 @@ mod tests {
     use crate::cmd::verbs::tests::{cfg, ov, sd, usage_text, v};
 
     /// The no-argument form with no value in any layer: `LINE_1`, the derived drop order, the optional segments.
-    const DEFAULT: &str = "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend cache trimmed runtime stale,marker update (default)\ndrop: update trimmed cache runtime tokens threshold spend profile model bar stale worktree ctx work (default)\nicons: auto (default)\nline2: on (default)\ncolors: default\nnot shown: git effort mode percent";
+    const DEFAULT: &str = "line1: phase,name,mail,work,worktree profile,model ctx,bar,threshold tokens spend cache trimmed runtime stale,marker update (default)\ndrop: update trimmed cache runtime tokens threshold spend profile model bar stale worktree ctx work (default)\nicons: auto (default)\nline2: on (default)\ncolors: default\nnot shown: git effort mode percent";
 
     /// The session settings of `overrides.json` in `dir`, read by the rule of the hook.
     fn session(dir: &Path) -> Settings {

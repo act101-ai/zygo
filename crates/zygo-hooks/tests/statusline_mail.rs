@@ -199,6 +199,15 @@ fn collect_gives_the_member_name_and_the_unread_count() {
         v.save(&sd).unwrap();
         collect(Box::new(Cursor::new(Vec::new())), &dir, &p, &|_: &str| None, later(), &|_, _| false)
     };
+    // The name shows only when the workspace has another member (operator request 2026-12-03).
+    let state = |members: serde_json::Value| {
+        let body = serde_json::json!({ "version": 1, "phase": "up", "members": members }).to_string();
+        std::fs::write(p.workspaces_dir().join(ID).join("workspace.json"), body).unwrap();
+    };
+    state(serde_json::json!({ KEY: {} }));
+    let d = run(view(ID, KEY, Some("ana")));
+    assert_eq!((d.member_name.as_deref(), d.unread), (None, Some(3)));
+    state(serde_json::json!({ KEY: {}, "kzzzz2222": {} }));
     let d = run(view(ID, KEY, Some("ana")));
     assert_eq!((d.member_name.as_deref(), d.unread), (Some("ana"), Some(3)));
     assert!(!format!("{d:?}").contains("s3cr3t"));

@@ -1208,14 +1208,15 @@ fn icon_lines(p: &Paths, vars: &[(&str, &str)]) -> Vec<String> {
     l.into_iter().filter(|x| x.starts_with("icons: ")).collect()
 }
 
-/// The Nerd glyphs of H§6.5, in its order: stripe, logo, reflection, tmux, mail, branch, GitHub issue, work graph,
+/// The Nerd glyphs of H§6.5, in its order: stripe, logo, reflection, tmux, member, mail, branch, GitHub issue, work graph,
 /// bead, worktree, ahead, behind, model, profile, ctx, bar filled, bar empty, threshold, notional, cache, trimmed, run
 /// time, truncation.
-const NERD_GLYPHS: [&str; 23] = [
+const NERD_GLYPHS: [&str; 24] = [
     "\u{258c}",
     "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}",
     "z\u{28e}\u{183}o",
     "\u{ebc8}",
+    "\u{f0849}",
     "\u{2709}",
     "\u{e0a0}",
     "\u{f408}",

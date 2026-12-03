@@ -87,7 +87,7 @@ pub const CONFIG: &[&str] = &[
 /// `percent` are declared and not in it.
 pub const LINE_1: &[&[&str]] = &[
     &["phase", "name", "mail", "work", "worktree"],
-    &["model", "profile"],
+    &["profile", "model"],
     &["ctx", "bar", "threshold"],
     &["tokens"],
     &["spend"],

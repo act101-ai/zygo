@@ -12,7 +12,7 @@ type Row = (&'static str, &'static str, bool, &'static [(&'static str, &'static 
 /// The 22 entries of SL§6.1, in the order of `segments()`: `Module::ALL` order, then declaration order.
 const TABLE: &[Row] = &[
     ("trimmed", "results", false, &[("trimmed", "dim")]),
-    ("name", "mail", true, &[("name", "bold")]),
+    ("name", "mail", true, &[("name", "green")]),
     ("mail", "mail", true, &[("mail", "yellow")]),
     ("phase", "statusline", true, &[("phase.building", "yellow"), ("phase.draining", "red"), ("phase.stopping", "bold red"), ("phase.down", "dim")]),
     ("work", "statusline", false, &[("work", "bold blue"), ("work.branch", "blue")]),
@@ -89,7 +89,7 @@ fn segreg_each_gate_is_the_gate_of_its_module() {
 fn segreg_order_lists_have_the_default_values() {
     let line_1: &[&[&str]] = &[
         &["phase", "name", "mail", "work", "worktree"],
-        &["model", "profile"],
+        &["profile", "model"],
         &["ctx", "bar", "threshold"],
         &["tokens"],
         &["spend"],

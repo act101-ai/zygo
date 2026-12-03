@@ -54,11 +54,14 @@ struct PendingStart {
     started_at: u64,
 }
 
-/// The phase and the run-time start of one `workspace.json` read.
+/// The phase, the run-time start and the peer flag of one `workspace.json` read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemberRead {
     pub phase: Option<String>,
     pub start: Option<u64>,
+    /// True when `members` is an object with a key other than the session's pane key: the workspace has another
+    /// member, so the HUD shows the member name (operator request 2026-12-03, M§9a).
+    pub peers: bool,
 }
 
 /// `^[0-9a-f]{16}$` on the whole string (WS§5, WS AU84); equal to `zygo_workspace::identity::valid_ws_id`.
@@ -109,20 +112,25 @@ fn member_marker(paths: &Paths, view: &SessionView) -> Option<(Marker, Vec<u8>)>
 pub fn member_read(paths: &Paths, view: &SessionView) -> MemberRead {
     let own = zygo_core::ids::ulid_secs(&view.session).filter(|&s| s != 0);
     let Some(workspace) = &view.workspace else {
-        return MemberRead { phase: None, start: own };
+        return MemberRead { phase: None, start: own, peers: false };
     };
     let Some((marker, bytes)) = member_marker(paths, view) else {
         return MemberRead::default();
     };
-    let start = match serde_json::from_slice::<Members>(&bytes).map(|m| m.members) {
-        Ok(serde_json::Value::Null) => own,
-        Ok(serde_json::Value::Object(members)) => match members.get(&workspace.member.pane) {
-            None => own,
-            Some(value) => Record::deserialize(value).ok().and_then(|r| record_start(&r, &view.session, own)),
-        },
-        _ => None,
+    let pane = &workspace.member.pane;
+    let (start, peers) = match serde_json::from_slice::<Members>(&bytes).map(|m| m.members) {
+        Ok(serde_json::Value::Null) => (own, false),
+        Ok(serde_json::Value::Object(members)) => {
+            let peers = members.keys().any(|k| k != pane);
+            let start = match members.get(pane) {
+                None => own,
+                Some(value) => Record::deserialize(value).ok().and_then(|r| record_start(&r, &view.session, own)),
+            };
+            (start, peers)
+        }
+        _ => (None, false),
     };
-    MemberRead { phase: shown_phase(view, marker.phase), start }
+    MemberRead { phase: shown_phase(view, marker.phase), start, peers }
 }
 
 /// `phase`, or `None` for a direct member (automatic enlistment E§5.8 row "HUD"): the phase is the state of the

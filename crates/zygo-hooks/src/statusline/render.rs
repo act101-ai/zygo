@@ -69,7 +69,8 @@ pub struct HudData {
     pub trimmed_bytes: Option<u64>,
     /// The workspace phase; only `building`, `draining`, `stopping` and `down` show (AU25).
     pub phase: Option<String>,
-    /// The member name of `view.json`, checked at the read (M§6, M§9a).
+    /// The member name of `view.json`, checked at the read (M§6, M§9a); `None` when the workspace has no other member
+    /// (operator request 2026-12-03).
     pub member_name: Option<String>,
     /// The store's unread count: regular `<ULID>.json` files in `mail/<pane key>/new/` (M§9a).
     pub unread: Option<usize>,
@@ -195,6 +196,8 @@ struct Glyphs {
     reflection: &'static str,
     /// The tmux state segment `phase` (H AU25, HUD OP15).
     tmux: &'static str,
+    /// The member name segment `name` (M§9a; operator request 2026-12-03).
+    member: &'static str,
     branch: &'static str,
     github: &'static str,
     graph: &'static str,
@@ -229,6 +232,7 @@ const NERD: Glyphs = Glyphs {
     logo: "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}",
     reflection: "z\u{28e}\u{183}o",
     tmux: "\u{ebc8}",
+    member: "\u{f0849}",
     branch: "\u{e0a0}",
     github: "\u{f408}",
     graph: "◆",
@@ -253,6 +257,7 @@ const PLAIN: Glyphs = Glyphs {
     logo: "zygo",
     reflection: "",
     tmux: "▣",
+    member: "@",
     branch: "",
     github: "",
     graph: "♦",
@@ -273,12 +278,13 @@ const PLAIN: Glyphs = Glyphs {
     ready: "▷",
 };
 
-const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
+const fn table(g: &Glyphs) -> [(&'static str, &'static str); 24] {
     [
         ("stripe", STRIPE),
         ("logo", g.logo),
         ("reflection", g.reflection),
         ("tmux", g.tmux),
+        ("member", g.member),
         ("mail", g.mail),
         ("branch", g.branch),
         ("github", g.github),
@@ -301,8 +307,8 @@ const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
     ]
 }
 
-static NERD_TABLE: [(&str, &str); 23] = table(&NERD);
-static PLAIN_TABLE: [(&str, &str); 23] = table(&PLAIN);
+static NERD_TABLE: [(&str, &str); 24] = table(&NERD);
+static PLAIN_TABLE: [(&str, &str); 24] = table(&PLAIN);
 
 /// The (name, glyph) table of a set, in the order of H§6.5, for the `zygo doctor` icon test line (AU2). A use that
 /// has no glyph in the plain set has an empty glyph there.
@@ -676,13 +682,14 @@ impl<'a> Hud<'a> {
         Some(vec![run(self.slot(slot), format!("{} {phase}", self.g.tmux))])
     }
 
-    /// M§9a: the slot `name` (bold, default foreground); hidden while the worktree segment shows the same name (M§13 #11).
+    /// M§9a: the member icon and the name in the slot `name` (green; operator request 2026-12-03); hidden while the
+    /// worktree segment shows the same name (M§13 #11).
     fn member_name(&self, worktree_shown: bool) -> Option<Vec<Run>> {
         let n = present(&self.d.member_name)?;
         if worktree_shown && present(&self.d.worktree) == Some(n) {
             return None;
         }
-        Some(vec![run(self.slot("name"), name(n, MEMBER_CELLS))])
+        Some(vec![run(self.slot("name"), iconed(self.g.member, &name(n, MEMBER_CELLS)))])
     }
 
     /// M§9a, M§13 #10: the slot `mail` (yellow); nothing at zero; `99+` above 99.
@@ -1239,7 +1246,7 @@ mod tests {
             ("phase.draining", RED),
             ("phase.stopping", bold(31)),
             ("phase.down", DIM),
-            ("name", Sgr { intensity: Intensity::Bold, fg: Fg::Default }),
+            ("name", GREEN),
             ("mail", fg(33)),
             ("work", bold(34)),
             ("work.branch", fg(34)),
