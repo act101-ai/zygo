@@ -2472,7 +2472,9 @@ fn tree_missing_client_grade_file_refused() {
 fn conformance_tree() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (reg, grades, clients, resolved) = tree_check(&root, &root.join("docs/conformance"));
-    let md = render::markdown(&reg, &grades, &clients, &resolved);
+    let mut md = render::markdown(&reg, &grades, &clients, &resolved);
+    md.push('\n');
+    md.push_str(include_str!("../../../docs/conformance/assessments/codex-passthrough.md"));
     let json = render::json(&reg, &grades, &clients, &resolved);
     if let Err(f) = render::compare_or_write(&root, &md, &json) {
         panic!("item {}: {}", f.item, f.text);
